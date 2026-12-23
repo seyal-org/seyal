@@ -17,6 +17,10 @@ pub(super) enum Status {
     Completed,
     Failed,
     Idle,
+    /// The program ended; that says it is over, not that the work succeeded.
+    Exited,
+    /// The last report lapsed and nothing newer says what the program is doing.
+    Stale,
 }
 
 impl Status {
@@ -53,6 +57,8 @@ impl Status {
             Self::Completed => "Done",
             Self::Failed => "Failed",
             Self::Idle => "Idle",
+            Self::Exited => "Exited",
+            Self::Stale => "Out of date",
         }
     }
 
@@ -67,7 +73,7 @@ impl Status {
             Self::Approval | Self::AwaitingInput => 3,
             Self::Working => 2,
             Self::Running | Self::Succeeded | Self::Background(_) => 1,
-            Self::Idle | Self::Completed => 0,
+            Self::Idle | Self::Completed | Self::Exited | Self::Stale => 0,
         }
     }
 }
@@ -154,6 +160,8 @@ pub(super) struct Appearance {
     statuses: [Option<UiColor>; 5],
     pub metrics: Metrics,
     pub header: HeaderDensity,
+    /// Rows a pane header uses (`ui.pane_header_lines`, 1 to 3).
+    pub header_lines: u8,
     pub show_header: bool,
     pub show_cwd: bool,
     pub show_process: bool,
@@ -175,6 +183,7 @@ impl Default for Appearance {
             statuses: [None; 5],
             metrics: Metrics::default(),
             header: HeaderDensity::Minimal,
+            header_lines: 1,
             show_header: true,
             show_cwd: true,
             show_process: true,
@@ -257,6 +266,7 @@ impl Appearance {
                 Some("detailed") => HeaderDensity::Detailed,
                 _ => HeaderDensity::Minimal,
             },
+            header_lines: number("ui.pane_header_lines", 1.0).clamp(1.0, 3.0) as u8,
             show_header: enabled("ui.show_pane_header", defaults.show_header),
             show_cwd: enabled("ui.show_pane_cwd", defaults.show_cwd),
             show_process: enabled("ui.show_process", defaults.show_process),
@@ -454,7 +464,7 @@ impl ChromeColors {
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle | Status::Background(_) => 4,
+            Status::Idle | Status::Background(_) | Status::Exited | Status::Stale => 4,
         }
     }
 
@@ -655,6 +665,15 @@ mod tests {
             colors.pane_edge(Some(Status::Failed), classic),
             colors.border
         );
+    }
+
+    #[test]
+    fn pane_header_lines_default_to_one_and_are_clamped() {
+        assert_eq!(Appearance::from_settings(&json!({})).header_lines, 1);
+        for (value, want) in [(json!(2), 2), (json!(3), 3), (json!(7), 3), (json!(0), 1)] {
+            let s = json!([{"key": "ui.pane_header_lines", "value": value}]);
+            assert_eq!(Appearance::from_settings(&s).header_lines, want, "{value}");
+        }
     }
 
     #[test]

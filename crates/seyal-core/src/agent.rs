@@ -22,6 +22,16 @@ pub enum State {
 }
 
 impl State {
+    pub(crate) fn validate_reply(self, has_reply: bool) -> Result<(), crate::proto::ErrorBody> {
+        if has_reply && !matches!(self, Self::Idle | Self::Done | Self::Failed) {
+            return Err(crate::runtime::err(
+                "invalid_params",
+                "reply goes with idle, done or failed: it is what ended the turn",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn to_string_lower(self) -> &'static str {
         match self {
             State::Idle => "idle",
@@ -126,7 +136,7 @@ const MAX_COUNT: u32 = 10_000;
 
 /// A wait as a report carries it (`agent.report`, `pane.report`). Always a claim, so its source
 /// is `reported`; the daemon masks and bounds the free text before keeping it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct WaitIn {
     pub kind: WaitKind,
@@ -136,13 +146,7 @@ pub struct WaitIn {
 }
 
 impl WaitIn {
-    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
-    /// text; it runs before the text is cut to its bound so a secret is never split in two.
-    pub fn into_wait(
-        self,
-        state: State,
-        mask: impl Fn(&str) -> String,
-    ) -> Result<Wait, crate::proto::ErrorBody> {
+    pub(crate) fn validate(&self, state: State) -> Result<(), crate::proto::ErrorBody> {
         if !Wait::fits(self.kind, state) {
             return Err(crate::runtime::err(
                 "invalid_params",
@@ -167,6 +171,17 @@ impl WaitIn {
                 "a background wait needs a count of at least 1",
             ));
         }
+        Ok(())
+    }
+
+    /// Validates this wait against the state it is reported with. `mask` hides secrets in free
+    /// text; it runs before the text is cut to its bound so a secret is never split in two.
+    pub fn into_wait(
+        self,
+        state: State,
+        mask: impl Fn(&str) -> String,
+    ) -> Result<Wait, crate::proto::ErrorBody> {
+        self.validate(state)?;
         let clean = |s: &str, max: usize| {
             let wide = crate::agents::sanitize(s, 1024, false);
             crate::agents::sanitize(&mask(&wide), max, false)
@@ -194,117 +209,15 @@ impl WaitIn {
     }
 }
 
-/// Kinds with a known launch command. Anything else needs an explicit argv.
-pub fn command_for(kind: &str) -> Option<&'static [&'static str]> {
-    Some(match kind {
-        "claude" => &["claude"],
-        "codex" => &["codex"],
-        "gemini" => &["gemini"],
-        "opencode" => &["opencode"],
-        "amp" => &["amp"],
-        "pi" => &["pi"],
-        "droid" => &["droid"],
-        "copilot" => &["copilot"],
-        _ => return None,
-    })
-}
+/// Default for `agent.settle_ms`: how long a recognised idle prompt must stand still before
+/// it reads as idle.
+pub const SETTLE_DEFAULT_MS: u64 = 1500;
 
-/// Launch argv that resumes a provider conversation, for kinds with a known resume form.
-/// Anything else cannot be resumed safely, so the caller must start fresh (never guess).
-pub fn resume_command(kind: &str, id: &str) -> Option<Vec<String>> {
-    let id_ok = !id.is_empty()
-        && !id.starts_with('-')
-        && id.len() <= 128
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    if !id_ok {
-        return None;
-    }
-    let v = |a: &[&str]| {
-        a.iter()
-            .map(|s| s.to_string())
-            .chain([id.to_string()])
-            .collect::<Vec<_>>()
-    };
-    Some(match kind {
-        "claude" => v(&["claude", "--resume"]),
-        "codex" => v(&["codex", "resume"]),
-        _ => return None,
-    })
-}
-
-/// What the screen shows. Conservative: `Unknown` when nothing recognisable is present.
-pub fn observe(screen_text: &str) -> State {
-    let tail: String = screen_text
-        .lines()
-        .rev()
-        .take(25)
-        .collect::<Vec<_>>()
-        .join("\n")
-        .to_lowercase();
-    const BLOCKED: &[&str] = &[
-        "do you want to",
-        "(y/n)",
-        "[y/n]",
-        "allow this",
-        "approve",
-        "press enter to confirm",
-        "yes, and don't ask again",
-        // Not the bare word: an idle screen can list a "/permissions" command.
-        "permission to",
-        "requires permission",
-        // Auth screens: sign-in, login, 2FA, API keys
-        "password:",
-        "enter your password",
-        "please authenticate",
-        "authentication required",
-        "sign in to",
-        "sign in with",
-        "sign-in required",
-        "log in to",
-        "log in with",
-        "login required",
-        "login:",
-        "api key:",
-        "enter your api key",
-        "enter your api_key",
-        "enter your code",
-        "enter your 2fa",
-        "enter your two-factor",
-        "enter your verification code",
-        "verification code:",
-        "code required",
-        // Config/setup: theme selection, preferences
-        "choose theme",
-        "select theme",
-        "choose a theme",
-        "select a theme",
-        "select a color scheme",
-        "select language",
-        "choose a language",
-        // Generic waiting prompts that need user interaction
-        "press enter",
-        "press any key",
-        "[enter]",
-        "[y/n",
-    ];
-    const WORKING: &[&str] = &[
-        "esc to interrupt",
-        "ctrl+c to interrupt",
-        "ctrl-c to interrupt",
-        "press esc to cancel",
-        "working (",
-        "thinking",
-    ];
-    if BLOCKED.iter().any(|m| tail.contains(m)) {
-        State::Blocked
-    } else if WORKING.iter().any(|m| tail.contains(m)) {
-        State::Working
-    } else if tail.trim().is_empty() {
-        State::Unknown
-    } else {
-        State::Idle
+/// Require a recognised idle prompt to remain visible through the settle window.
+pub fn settle_idle(observed: State, quiet: Option<Duration>, settle: Duration) -> State {
+    match (observed, quiet) {
+        (State::Idle, Some(q)) if q < settle => State::Unknown,
+        _ => observed,
     }
 }
 
@@ -313,6 +226,10 @@ pub struct Report {
     pub state: State,
     pub message: Option<String>,
     pub seq: u64,
+    /// Assigned by Core when the report arrives (`next_report_id`), unlike `seq`, which the
+    /// reporter may leave at 0: tells one report from the next, so a cleared outcome comes back
+    /// when a new report states it again.
+    pub id: u64,
     pub at: Instant,
     pub wait: Option<Wait>,
     /// The screen generation when the report arrived: only later screens can show what followed.
@@ -321,6 +238,30 @@ pub struct Report {
     /// prompt). Set once, under the agents lock, so a later screen that reads idle cannot bring
     /// it back; a newer report replaces the whole record.
     pub set_aside: bool,
+    /// What the agent said ended its turn (a hook or report carried it): masked, at most 8 KiB.
+    pub reply: Option<String>,
+}
+
+/// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
+/// stays unique across restarts (a cleared outcome is stored under it), and only grows after.
+pub fn next_report_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut cur = NEXT.load(Ordering::Relaxed);
+    loop {
+        let start = if cur == 0 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_millis() as u64)
+                .max(1)
+        } else {
+            cur
+        };
+        match NEXT.compare_exchange_weak(cur, start + 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return start,
+            Err(seen) => cur = seen,
+        }
+    }
 }
 
 /// How long a hook-reported approval or question must stand before the screen may end it, and
@@ -453,6 +394,45 @@ pub fn resolve_at(
     }
 }
 
+/// The lifecycle state used for automated actions. Uncorrelated terminal reports
+/// can describe the agent in status views, but cannot establish readiness or end a submitted turn.
+pub(crate) fn lifecycle(
+    report: Option<&Report>,
+    hint: Option<&Report>,
+    (observed, live_view): (State, bool),
+    exited: bool,
+    submitted: bool,
+    awaiting_evidence: bool,
+    limits: Limits,
+) -> (State, Source) {
+    let now = Instant::now();
+    let hint = hint
+        .filter(|r| r.is_fresh(now, limits))
+        .filter(|r| match r.state {
+            State::Working | State::Blocked => true,
+            State::Done => !submitted,
+            State::Failed => !submitted && observed != State::Idle,
+            State::Idle | State::Unknown => false,
+        });
+    let report = report.filter(|r| r.is_fresh(now, limits));
+    let observed = if awaiting_evidence && matches!(observed, State::Idle | State::Unknown) {
+        State::Working
+    } else {
+        observed
+    };
+    // A newer approval hint is a safety signal even when a correlated report says idle.
+    let report = hint
+        .filter(|h| h.state == State::Blocked && report.is_some_and(|r| h.at > r.at))
+        .or(report)
+        .or(hint);
+    let (state, source) = resolve_at(report, observed, exited, limits, now);
+    if !live_view && !exited && matches!(state, State::Idle | State::Done | State::Failed) {
+        (State::Unknown, Source::Observed)
+    } else {
+        (state, source)
+    }
+}
+
 /// The wait that goes with a resolved state. A fresh report's own wait (a hook said why) wins;
 /// otherwise a blocked state that only the screen text showed is `input`, observed, low
 /// confidence: text cannot tell a question from an approval, and never shows background work.
@@ -489,6 +469,285 @@ pub enum Lifetime {
     Persistent,
 }
 
+/// A transcript path an agent's own hook reported, with the kind whose `transcript` profile
+/// reads it. Deliberately not `Serialize` or `Debug`: the path is never printed.
+#[derive(Clone)]
+pub struct TranscriptRef {
+    pub kind: String,
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct Submission {
+    pub session: String,
+    pub generation: u64,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ReportDetails {
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub(crate) submission: Option<Submission>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    pub(crate) wait: Option<WaitIn>,
+}
+
+/// A working report remains a readiness barrier even after its display hint expires or is replaced.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ReportedWork {
+    at: Instant,
+    screen: Option<u64>,
+    deferred: bool,
+    /// The output instant of a live screen that showed recognised work or a question this
+    /// barrier accepted as fresh. It stands in for the comparison with the screen the barrier
+    /// started on, and for nothing else (see `awaits_after_work`).
+    work_seen: Option<Instant>,
+}
+
+impl ReportedWork {
+    pub(crate) fn new(at: Instant, screen: Option<u64>) -> Self {
+        Self {
+            at,
+            screen,
+            deferred: false,
+            work_seen: None,
+        }
+    }
+
+    pub(crate) fn after_pending_output(at: Instant) -> Self {
+        Self {
+            at,
+            screen: None,
+            deferred: true,
+            work_seen: None,
+        }
+    }
+
+    pub(crate) fn with_work_seen(self, output_at: Instant) -> Self {
+        Self {
+            work_seen: Some(output_at),
+            ..self
+        }
+    }
+
+    /// The output instant of this sample when it shows fresh work for this barrier: recognised
+    /// work or a question on the live view, after newer output, on a screen unlike the one the
+    /// barrier started on. `None` once work was seen, or when the sample shows none.
+    pub(crate) fn fresh_output(
+        self,
+        observed: State,
+        text: &str,
+        snap: &crate::session::Snapshot,
+    ) -> Option<Instant> {
+        if self.work_seen.is_some()
+            || !matches!(observed, State::Working | State::Blocked)
+            || snap.screen.scroll.offset != 0
+            || self.awaits_live_output(text, snap)
+        {
+            return None;
+        }
+        snap.output_at
+    }
+
+    fn awaits_output(
+        self,
+        text: &str,
+        output_at: Option<Instant>,
+        viewport_baseline: Option<(Instant, u64)>,
+    ) -> bool {
+        let (baseline_at, baseline) = viewport_baseline
+            .filter(|(at, _)| *at >= self.at)
+            .map_or((self.at, self.screen), |(at, hash)| (at, Some(hash)));
+        !output_at.is_some_and(|t| t > baseline_at)
+            || !baseline.is_some_and(|before| before != crate::session::screen_fingerprint(text))
+    }
+
+    pub(crate) fn awaits_live_output(self, text: &str, snap: &crate::session::Snapshot) -> bool {
+        if snap.screen.scroll.offset != 0 {
+            return true;
+        }
+        if let Some(work_output) = self.work_seen {
+            return awaits_after_work(work_output, text, snap.output_at, snap.viewport_baseline);
+        }
+        let baseline = if self.deferred {
+            let Some((at, screen)) = snap.work_baseline(self.at) else {
+                return true;
+            };
+            Self::new(at, screen)
+        } else {
+            self
+        };
+        baseline.awaits_output(text, snap.output_at, snap.viewport_baseline)
+    }
+}
+
+/// Whether a barrier that saw work in output at `work_output` still waits. Seen work replaces
+/// only the comparison with the screen the turn started on: the screen must come from output
+/// newer than the work frame, and a viewport change since then needs newer output that changed
+/// the screen, as for any barrier.
+fn awaits_after_work(
+    work_output: Instant,
+    text: &str,
+    output_at: Option<Instant>,
+    viewport_baseline: Option<(Instant, u64)>,
+) -> bool {
+    match viewport_baseline.filter(|(at, _)| *at > work_output) {
+        Some((at, before)) => {
+            !output_at.is_some_and(|t| t > at) || before == crate::session::screen_fingerprint(text)
+        }
+        None => !output_at.is_some_and(|t| t > work_output),
+    }
+}
+
+// An absent field is optional. An explicitly supplied value must have the
+// expected shape, including when it is JSON null.
+fn deserialize_present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
+}
+
+/// What Core has established about the current submission, shared by every reader of the
+/// agent: the completion event, the prompt waiter and worker settlement decide from this one
+/// record. Replaced with each new submission or reported turn.
+#[derive(Clone, Default)]
+pub(crate) struct TurnRecord {
+    /// The screen the text was submitted into and the typed text, as the terminal echoes them.
+    echo: Option<std::sync::Arc<Echo>>,
+    /// Recognised work or a question was seen for this submission, by any reader, or a stamped
+    /// working or blocked report was accepted for it.
+    activity: bool,
+    acceptance: Acceptance,
+}
+
+/// A stamped terminal report for the current submission, as the live view has borne it out.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Acceptance {
+    /// No stamped end accepted for this submission.
+    #[default]
+    Open,
+    /// Accepted; no sample has yet shown the worker without work or a question.
+    Pending,
+    /// A sample showed the accepted end with no work or question: the worker is settled.
+    Settled,
+    /// Work or a question was recognised after the end counted (or, while it was pending, once
+    /// its report was no longer fresh). Only a newer stamped end accepts the turn again.
+    Revoked,
+}
+
+/// The pre-submit screen and its row boundaries, in the same form as the typed text.
+struct Echo {
+    before: String,
+    rows: Vec<usize>,
+    typed: String,
+}
+
+/// `text` without any whitespace: a soft wrap (a row break inside the typed text), a trimmed row
+/// end and a wide glyph's padding at a wrap all vanish, so an echo compares equal however the
+/// terminal laid it out. Bounded by the screen it is given.
+fn echo_key(text: &str) -> String {
+    text.chars().filter(|c| !c.is_whitespace()).collect()
+}
+
+impl TurnRecord {
+    /// The record of a submission typed into the live screen.
+    pub(crate) fn submitted(before: &str, typed: Option<&str>) -> Self {
+        Self {
+            echo: typed.map(|typed| {
+                let mut key = String::new();
+                let mut rows = Vec::new();
+                for row in before.split('\n') {
+                    rows.push(key.len());
+                    key.extend(row.chars().filter(|c| !c.is_whitespace()));
+                }
+                rows.dedup();
+                rows.retain(|offset| *offset < key.len() || *offset == 0);
+                std::sync::Arc::new(Echo {
+                    before: key,
+                    rows,
+                    typed: echo_key(typed),
+                })
+            }),
+            ..Self::default()
+        }
+    }
+
+    /// A scrolling viewport can lose whole rows of the previous screen, and the PTY can echo
+    /// only part of the input before a sample. Anchor against the longest visible screen suffix
+    /// so that another copy of a work marker appended after the echo does not match.
+    pub(crate) fn is_echo(&self, text: &str) -> bool {
+        self.echo.as_ref().is_some_and(|echo| {
+            let key = echo_key(text);
+            if echo.before.is_empty() {
+                if !key.is_empty() && echo.typed.starts_with(&key) {
+                    return true;
+                }
+            } else if let Some(added) = echo
+                .rows
+                .iter()
+                .find_map(|offset| key.strip_prefix(&echo.before[*offset..]))
+            {
+                return !added.is_empty() && echo.typed.starts_with(added);
+            }
+            // An echo that filled the viewport may have scrolled its anchor away.
+            // A final Enter can leave the bottom row blank.
+            let mut rows = text.lines();
+            rows.next().is_some_and(|row| !row.trim().is_empty())
+                && rows.rev().take(2).any(|row| !row.trim().is_empty())
+                && echo.typed.contains(&key)
+        })
+    }
+
+    pub(crate) fn activity(&self) -> bool {
+        self.activity
+    }
+
+    /// An accepted stamped report for this submission.
+    fn note_stamped(&mut self, state: State) {
+        match state {
+            State::Idle | State::Done | State::Failed => self.acceptance = Acceptance::Pending,
+            State::Working | State::Blocked => {
+                self.activity = true;
+                self.acceptance = Acceptance::Open;
+            }
+            State::Unknown => {}
+        }
+    }
+
+    /// One lifecycle sample of the live worker: `busy` is a working or blocked projection,
+    /// `live` an unscrolled view, `report_fresh` whether the stamped end still decides it.
+    pub(crate) fn observe_acceptance(&mut self, busy: bool, live: bool, report_fresh: bool) {
+        self.acceptance = match self.acceptance {
+            Acceptance::Settled if busy => Acceptance::Revoked,
+            Acceptance::Pending if busy && !report_fresh => Acceptance::Revoked,
+            Acceptance::Pending if !busy && live => Acceptance::Settled,
+            other => other,
+        };
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.acceptance == Acceptance::Settled
+    }
+}
+
+/// What an agent record keeps of its conversation for `thread.*` and `context.*`: in memory
+/// only and owned by the record, so it moves with a rename and ends with the occupant.
+#[derive(Default)]
+pub(crate) struct Conversation {
+    pub(crate) thread: Vec<serde_json::Value>,
+    pub(crate) context: Option<ContextUsage>,
+}
+
+/// The context window use an adapter last reported (`context.report`). It carries no agent name:
+/// `context.get` names the record's holder at the time of the read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ContextUsage {
+    pub(crate) used: u64,
+    pub(crate) limit: u64,
+    pub(crate) at_ms: u64,
+}
+
 pub struct Agent {
     pub name: String,
     pub kind: String,
@@ -498,11 +757,34 @@ pub struct Agent {
     pub role: Option<String>,
     pub lifetime: Lifetime,
     pub report: Option<Report>,
+    pub(crate) submission_generation: u64,
+    /// The submission generation `report` was recorded in: a report of the same state in a later
+    /// turn is a new outcome.
+    pub(crate) report_generation: u64,
+    pub(crate) submission_report: Option<Report>,
+    /// Highest accepted agent.report sequence for this generation.
+    pub(crate) submission_seq: u64,
+    /// A turn started outside managed input after a correlated terminal report.
+    pub(crate) awaiting_reported_idle: bool,
+    pub(crate) reported_work: Option<ReportedWork>,
+    /// Shared by the observed fallback and correlated report intake for this generation.
+    pub(crate) completion_emitted: bool,
+    /// What the current submission has shown: shared work evidence and the acceptance of its
+    /// stamped end. Replaced with every submission or reported turn.
+    pub(crate) turn_record: TurnRecord,
+    /// This record's conversation for `thread.*` and `context.*`.
+    pub(crate) conversation: Conversation,
     /// The provider's own conversation id, if the agent or its hook reported it.
     pub provider_session: Option<String>,
+    /// The transcript file this occupant's own hook named, private to Core: never serialized,
+    /// logged or shown. See `agents::transcript`.
+    pub transcript: Option<TranscriptRef>,
     pub created: Instant,
     pub state_since: Instant,
+    /// First recognized idle frame while the prompt settles after observed work.
+    pub(crate) observed_work_ended: Option<Instant>,
     pub last_state: State,
+    pub last_display_state: State,
     /// The wait kind last announced with `last_state`, and since when.
     pub last_wait: Option<WaitKind>,
     pub wait_since: Instant,
@@ -515,9 +797,221 @@ pub fn valid_name(n: &str) -> bool {
         && c.all(|x| x.is_ascii_lowercase() || x.is_ascii_digit() || x == '_' || x == '-')
 }
 
+// Unique across agent records, including successive occupants of the same session.
+static SUBMISSION_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn next_submission_generation() -> Option<u64> {
+    use std::sync::atomic::Ordering::Relaxed;
+    SUBMISSION_GENERATION
+        .try_update(Relaxed, Relaxed, |n| n.checked_add(1))
+        .ok()
+        .map(|n| n + 1)
+}
+
+impl Agent {
+    /// Store an accepted report for lifecycle projection.
+    pub(crate) fn record_report(
+        &mut self,
+        mut report: Report,
+        correlated: bool,
+        unstamped: bool,
+        work: Option<ReportedWork>,
+    ) {
+        // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
+        // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
+        let new_turn = (unstamped && self.starts_reported_turn(report.state))
+            || self.report_generation != self.submission_generation;
+        let prev = [self.report.as_ref(), self.submission_report.as_ref()][usize::from(correlated)];
+        if let Some(prev) = prev.filter(|p| p.state == report.state && !new_turn) {
+            report.id = prev.id;
+        }
+        if report.state == State::Working {
+            self.reported_work = work;
+        } else if correlated && matches!(report.state, State::Idle | State::Done | State::Failed) {
+            self.reported_work = None;
+        }
+        if correlated {
+            self.awaiting_reported_idle &= report.state != State::Idle;
+            self.submission_seq = self.submission_seq.max(report.seq);
+            self.turn_record.note_stamped(report.state);
+            self.submission_report = Some(report.clone());
+        } else if unstamped && self.starts_reported_turn(report.state) {
+            self.awaiting_reported_idle = true;
+            if let Some(generation) = next_submission_generation() {
+                self.submission_generation = generation;
+                self.submission_seq = 0;
+                self.completion_emitted = false;
+            }
+            self.turn_record = TurnRecord::default();
+            self.submission_report = None;
+        }
+        self.report = Some(report);
+        self.report_generation = self.submission_generation;
+    }
+
+    /// Record work a live sample showed against `work`, the barrier that sample read, with the
+    /// output instant of that screen. Every reader goes through here, so the completion event
+    /// and the prompt waiter see the same evidence.
+    pub(crate) fn note_fresh_work(&mut self, work: ReportedWork, output_at: Instant) {
+        if self.reported_work == Some(work) {
+            self.reported_work = Some(work.with_work_seen(output_at));
+            self.turn_record.activity = true;
+        }
+    }
+
+    pub(crate) fn starts_reported_turn(&self, state: State) -> bool {
+        state == State::Working
+            && self.submission_report.as_ref().is_some_and(|report| {
+                matches!(report.state, State::Idle | State::Done | State::Failed)
+            })
+    }
+
+    pub(crate) fn matches_submission(&self, submission: &Submission) -> bool {
+        submission.session == self.session
+            && submission.generation != 0
+            && submission.generation == self.submission_generation
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seen_work_relaxes_only_the_turns_first_screen() {
+        let t0 = Instant::now();
+        let work = t0 + Duration::from_millis(10);
+        let resize = work + Duration::from_millis(5);
+        let later = work + Duration::from_millis(10);
+        let fp = crate::session::screen_fingerprint;
+        // The same prompt drawn again by output after the work frame no longer waits.
+        assert!(!awaits_after_work(work, "> ", Some(later), None));
+        // Only the work frame's own output, or none: still waits.
+        assert!(awaits_after_work(work, "> ", Some(work), None));
+        assert!(awaits_after_work(work, "> ", None, None));
+        // A resize after the work frame hid its marker and nothing was printed: still waits.
+        assert!(awaits_after_work(
+            work,
+            "> ",
+            Some(work),
+            Some((resize, fp("> ")))
+        ));
+        // Output after the resize that left the resized screen as it was: still waits.
+        assert!(awaits_after_work(
+            work,
+            "> ",
+            Some(later),
+            Some((resize, fp("> ")))
+        ));
+        // Output after the resize that changed the screen settles.
+        assert!(!awaits_after_work(
+            work,
+            "done\n> ",
+            Some(later),
+            Some((resize, fp("> ")))
+        ));
+        // A resize before the work frame was already answered by the work frame's output.
+        assert!(!awaits_after_work(
+            work,
+            "> ",
+            Some(later),
+            Some((t0, fp("> ")))
+        ));
+    }
+
+    #[test]
+    fn the_echo_of_the_submitted_text_is_not_work() {
+        let t = TurnRecord::submitted("ready\n> \n\n", Some("What does (y/n) mean?"));
+        assert!(t.is_echo("ready\n> What does (y/n) mean?"));
+        assert!(t.is_echo("ready\n> What does (y/n) mean?\n\n"));
+        assert!(!t.is_echo("ready\n> What does (y/n) mean?\nDo you want to proceed? (y/n)"));
+        assert!(!t.is_echo("other\n> What does (y/n) mean?"));
+        assert!(!t.is_echo("rea"));
+        assert!(!TurnRecord::submitted("ready", None).is_echo("ready"));
+    }
+
+    #[test]
+    fn a_wrapped_echo_is_still_the_echo() {
+        let typed = "word word word esc to interrupt";
+        let t = TurnRecord::submitted("> \n\n", Some(typed));
+        // Wrapped at a space (the row end is trimmed) and inside a word.
+        assert!(t.is_echo("> word word word\nesc to interrupt\n"));
+        assert!(t.is_echo("> word word wo\nrd esc to interrupt"));
+        // Anything the agent draws besides the input is not the echo.
+        assert!(!t.is_echo("> word word word\nesc to interrupt\nthinking"));
+        assert!(t.is_echo("> word word word"));
+        assert!(!t.is_echo("esc to interrupt"));
+    }
+
+    #[test]
+    fn scrolling_and_split_echoes_are_not_work() {
+        let echo = TurnRecord::submitted(
+            "first row\nsecond row\nthird row\n> ",
+            Some("esc to interrupt (y/n) in my question"),
+        );
+        assert!(echo.is_echo("second row\nthird row\n> esc to\ninterrupt"));
+        assert!(echo.is_echo("third row\n> esc to\ninterrupt (y/n)\nin my"));
+        assert!(echo.is_echo("third row\n> esc to\ninterrupt (y/n)\nin my question"));
+        assert!(!echo.is_echo("> esc to\ninterrupt (y/n)\nin my question\nesc to interrupt"));
+    }
+
+    #[test]
+    fn a_full_viewport_of_echo_remains_echo_without_an_old_anchor() {
+        let blank = TurnRecord::submitted("\n\n\n", Some("older input\nwork\nquestion"));
+        assert!(blank.is_echo("work\nquestion\n\n"));
+        let echo = TurnRecord::submitted(
+            "> \n\n\n",
+            Some("a long preamble\nesc to interrupt\n(y/n)\nmore input\nand a suffix"),
+        );
+        assert!(echo.is_echo("esc to interrupt\n(y/n)\nmore input\n"));
+        assert!(!echo.is_echo("esc to interrupt\n(y/n)\nmore input\nesc to interrupt\n"));
+        assert!(!echo.is_echo("esc to interrupt\n\n\n"));
+    }
+
+    #[test]
+    fn a_settled_end_is_withdrawn_for_good_by_later_work() {
+        let mut t = TurnRecord::default();
+        t.note_stamped(State::Idle);
+        // A question still on screen when the end is accepted keeps it pending, not revoked.
+        t.observe_acceptance(true, true, true);
+        assert!(!t.settled());
+        // A scrolled view decides nothing.
+        t.observe_acceptance(false, false, true);
+        assert!(!t.settled());
+        t.observe_acceptance(false, true, true);
+        assert!(t.settled());
+        // Later work withdraws it; quiet or idle screens afterwards do not restore it.
+        t.observe_acceptance(true, true, false);
+        for _ in 0..2 {
+            t.observe_acceptance(false, true, false);
+            assert!(!t.settled());
+        }
+        // A newer stamped end accepts the turn again.
+        t.note_stamped(State::Done);
+        t.observe_acceptance(false, true, true);
+        assert!(t.settled());
+        // Pending past the report's freshness: work then withdraws it too.
+        let mut t = TurnRecord::default();
+        t.note_stamped(State::Idle);
+        t.observe_acceptance(true, true, false);
+        t.observe_acceptance(false, true, false);
+        assert!(!t.settled());
+        // A stamped working report reopens the turn and counts as activity.
+        let mut t = TurnRecord::default();
+        t.note_stamped(State::Idle);
+        t.observe_acceptance(false, true, true);
+        t.note_stamped(State::Working);
+        assert!(!t.settled());
+        assert!(t.activity());
+    }
+
+    /// The built-in rules, as an agent of a kind with no entry of its own reads them.
+    fn observe(text: &str) -> State {
+        crate::agents::manifest::Store::default()
+            .active
+            .detect("unlisted", text)
+            .observed()
+    }
 
     #[test]
     fn observation_is_conservative() {
@@ -544,15 +1038,34 @@ mod tests {
     }
 
     #[test]
+    fn an_unrecognised_screen_is_unknown_until_it_has_stood_still() {
+        let settle = Duration::from_millis(1500);
+        let ms = |n| Some(Duration::from_millis(n));
+        // Still changing, or changed a moment ago: not idle, not known.
+        assert_eq!(settle_idle(State::Idle, ms(0), settle), State::Unknown);
+        assert_eq!(settle_idle(State::Idle, ms(1499), settle), State::Unknown);
+        // Quiet for the whole window: idle.
+        assert_eq!(settle_idle(State::Idle, ms(1500), settle), State::Idle);
+        // No change ever seen: nothing suggests motion.
+        assert_eq!(settle_idle(State::Idle, None, settle), State::Idle);
+        // Recognised states are never softened or promoted.
+        for s in [State::Blocked, State::Working, State::Unknown, State::Done] {
+            assert_eq!(settle_idle(s, ms(0), settle), s);
+        }
+    }
+
+    #[test]
     fn observed_blocked_beats_reported_working_and_exit_wins() {
         let r = Report {
             state: State::Working,
             message: None,
             seq: 1,
+            id: crate::agent::next_report_id(),
             at: Instant::now(),
             wait: None,
             screen_gen: 0,
             set_aside: false,
+            reply: None,
         };
         let ttl = limits(30);
         assert_eq!(
@@ -582,6 +1095,71 @@ mod tests {
             ttl: Duration::from_secs(ttl_secs),
             wait_max: Duration::from_secs(900),
         }
+    }
+
+    #[test]
+    fn reported_work_needs_new_output_and_changed_text_to_settle() {
+        let now = Instant::now();
+        let work = ReportedWork::new(
+            now - Duration::from_secs(60),
+            Some(crate::session::screen_fingerprint("> ")),
+        );
+        let working = report(State::Working, None, work.at);
+        let idle = report(State::Idle, None, now);
+        let project = |correlated, hint, observed, text, output_at, exited| {
+            lifecycle(
+                correlated,
+                hint,
+                (observed, true),
+                exited,
+                true,
+                work.awaits_output(text, output_at, None),
+                limits(30),
+            )
+        };
+        // The current hint may be expired working or a later unstamped idle.
+        for hint in [Some(&working), Some(&idle)] {
+            assert_eq!(
+                project(None, hint, State::Idle, "shifted\n> ", Some(work.at), false).0,
+                State::Working,
+                "a client-only change cannot establish readiness"
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "> ", Some(now), false).0,
+                State::Working,
+                "repainting the same prompt cannot establish readiness"
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "finished\n> ", Some(now), false).0,
+                State::Idle
+            );
+            assert_eq!(
+                project(None, hint, State::Blocked, "> ", Some(work.at), false).0,
+                State::Blocked
+            );
+            assert_eq!(
+                project(None, hint, State::Idle, "> ", Some(work.at), true).0,
+                State::Done
+            );
+        }
+        // Output and viewport updates cannot be combined into a different live prompt.
+        let moved_view = "history\n> ";
+        let baseline = Some((now, crate::session::screen_fingerprint(moved_view)));
+        assert!(work.awaits_output(moved_view, Some(now), baseline));
+        let later = now + Duration::from_secs(1);
+        assert!(work.awaits_output(moved_view, Some(later), baseline));
+        assert!(!work.awaits_output("new output\n> ", Some(later), baseline));
+        assert_eq!(
+            project(
+                Some(&idle),
+                Some(&working),
+                State::Idle,
+                "> ",
+                Some(work.at),
+                false
+            ),
+            (State::Idle, Source::Reported)
+        );
     }
 
     /// A pending approval or question sticks, but only up to the ceiling, then the screen
@@ -679,10 +1257,12 @@ mod tests {
             state,
             message: None,
             seq: 1,
+            id: crate::agent::next_report_id(),
             at,
             wait: wait.map(reported),
             screen_gen: 5,
             set_aside: false,
+            reply: None,
         }
     }
 
@@ -913,27 +1493,5 @@ mod tests {
         );
         // Unlike a failure, a plain idle report still ends at the ttl.
         assert!(!report(State::Idle, None, ago(600)).is_fresh(now, lim));
-    }
-}
-
-#[cfg(test)]
-mod resume_tests {
-    use super::*;
-
-    #[test]
-    fn resume_is_only_for_known_kinds_and_safe_ids() {
-        assert_eq!(
-            resume_command("claude", "abc-123").unwrap(),
-            vec!["claude", "--resume", "abc-123"]
-        );
-        assert_eq!(resume_command("codex", "x").unwrap()[1], "resume");
-        assert!(resume_command("pi", "x").is_none());
-        assert!(
-            resume_command("claude", "--evil").is_none(),
-            "an id can never be an option"
-        );
-        assert!(
-            resume_command("claude", "a b").is_none() && resume_command("claude", "").is_none()
-        );
     }
 }

@@ -305,18 +305,21 @@ impl Runtime {
                 }
                 let a: Rename = params(p)?;
                 self.get(&a.session)?;
-                self.model
-                    .locked()
-                    .rename_session(&a.session, &a.name)
-                    .map_err(|e| match e {
-                        LayoutError::NotFound(m) => err("not_found", m),
-                        LayoutError::Invalid(m) => err("invalid_params", m),
-                    })?;
+                let changed = {
+                    let mut model = self.model.locked();
+                    let before = model.session_names.get(&a.session).cloned();
+                    model
+                        .rename_session(&a.session, &a.name)
+                        .map_err(LayoutError::into_error)?;
+                    model.session_names.get(&a.session) != before.as_ref()
+                };
                 self.save_layout();
-                self.emit(
-                    "session.renamed",
-                    json!({"session":a.session,"name":a.name}),
-                );
+                if changed {
+                    self.emit(
+                        "session.renamed",
+                        json!({"session":a.session,"name":a.name}),
+                    );
+                }
                 Ok(Value::Null)
             }
             "session.close" => {
@@ -338,6 +341,7 @@ impl Runtime {
             "session.type_text" => {
                 let a: Text = params(p)?;
                 self.get(&a.session)?.type_text(a.text);
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.insert_path" => {
@@ -354,11 +358,13 @@ impl Runtime {
                     ));
                 }
                 self.get(&a.session)?.type_text(shell_quote_path(&a.path));
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.paste" => {
                 let a: Text = params(p)?;
                 self.get(&a.session)?.paste(a.text);
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.paste_image" => {
@@ -375,6 +381,7 @@ impl Runtime {
                 // Use remote_path if provided (image was copied to remote), otherwise use local path
                 let paste_path = a.remote_path.as_ref().unwrap_or(&a.path);
                 self.get(&a.session)?.paste(shell_quote_path(paste_path));
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.send_key" => {
@@ -408,6 +415,7 @@ impl Runtime {
                     },
                     text,
                 });
+                crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
             "session.select" => {
@@ -621,7 +629,8 @@ impl Runtime {
 
 /// Calls an action on behalf of the ambient caller, limited to scopes read, input and task.
 /// The call runs only if the *caller's* scopes and targets allow it (the intersection with that
-/// ceiling), so a composed call can never reach more than its entry point could.
+/// ceiling), so a composed call can never reach more than its entry point could. A step that comes
+/// up after the caller's grant ended (it waited its turn, or for an earlier step) does not run.
 pub(crate) fn call_low(
     rt: &std::sync::Arc<crate::runtime::Runtime>,
     action: &str,
@@ -639,5 +648,11 @@ pub(crate) fn call_low(
         ));
     }
     rt.gate(&crate::access::current(), action, &params)?;
+    if Runtime::grant_token().is_some_and(|g| !rt.grant_alive(&g)) {
+        return Err(err(
+            "auth_failed",
+            format!("{action} did not run: the grant this call was made under has ended"),
+        ));
+    }
     rt.call(action, params)
 }

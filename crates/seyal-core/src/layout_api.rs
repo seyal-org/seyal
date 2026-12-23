@@ -156,10 +156,7 @@ pub(crate) fn handles(m: &str) -> bool {
 }
 
 fn le(e: LayoutError) -> ErrorBody {
-    match e {
-        LayoutError::NotFound(m) => err("not_found", m),
-        LayoutError::Invalid(m) => err("invalid_params", m),
-    }
+    e.into_error()
 }
 
 /// A variable name a workspace may set: not one that changes how programs load or reach core.
@@ -227,6 +224,7 @@ impl Runtime {
     pub(crate) fn layout_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         let a: A = params(p)?;
         let shape_before = self.model.locked().shapes();
+        let before = self.layout_before(m);
         let changed = |out: Value| -> CallResult {
             let default = self
                 .settings
@@ -238,7 +236,9 @@ impl Runtime {
             self.model.locked().remember_active_tab();
             self.save_layout();
             let (kind, _) = m.split_once('.').unwrap_or(("layout", ""));
-            self.emit(&format!("{kind}.changed"), json!({"action": m}));
+            if self.layout_changed(&before) {
+                self.emit(&format!("{kind}.changed"), json!({"action": m}));
+            }
             Ok(out)
         };
         match m {

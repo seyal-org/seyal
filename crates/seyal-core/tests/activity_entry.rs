@@ -90,9 +90,9 @@ fn hook_stdin_is_bounded_typed_and_a_bad_payload_changes_nothing() {
         let (code, text) = hook(&sock, &pane, "start", &input);
         assert_eq!(code, 2, "{what}: {text}");
     }
-    // Valid JSON padded past the 64 KiB cap is refused whole, not accepted as a prefix.
+    // Valid JSON padded past the 1 MiB cap is refused whole, not accepted as a prefix.
     let mut big = br#"{"agent_id":"padded","pad":""#.to_vec();
-    big.extend(std::iter::repeat_n(b'x', 70_000));
+    big.extend(std::iter::repeat_n(b'x', 1_100_000));
     big.extend(br#""}"#);
     let (code, text) = hook(&sock, &pane, "start", &big);
     assert_eq!(code, 2, "{text}");

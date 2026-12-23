@@ -12,6 +12,6 @@ Steps:
    6b. Pushes (AGT-078): per-repo reflog read position for `refs/remotes/*` `update by push`; attribution by live window, upgraded by matching tool event; `--is-ancestor` check → `rewritten`, pin `pushed-over/<n>`; reported fallback; no hooks or config writes.
 7. Timeline bounds and text policies; `run.timeline` paging; `run.export` json/markdown.
 8. Retention, auto prune, `run.cleanup` plan/digest/apply; `run.pin`.
-9. Restore after restart: `agents.resume_on_restore` ask|auto|off, pty resume through the profile `resume` argv in restored panes (STATE-005/008 rules, made profile-driven), `resumed_from` link; ACP resume hook for A5.
+9. Restore after restart: offered on the startup card (`core.restore_card`), started only by an explicit `resume.run` (no automatic resume), pty resume through the profile `resume` argv in restored panes (STATE-005/008 rules, made profile-driven), `resumed_from` link; ACP resume hook for A5.
 Tests: design/agent-runs.md "Tests" (stand-ins, temp repos, private state dir); perf: 50 live runs in 5 repos → one worktree list per repo per interval, event apply p99 < 1 ms, no regression in PTY throughput gates.
 Final note <= 6 lines.

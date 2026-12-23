@@ -142,6 +142,23 @@ fn a_run_command_is_listed_under_recent_next_time() {
     assert_eq!(actions[0]["name"], "tab.create");
 }
 
+/// Typing "launch agent" finds Start Agent with the default filter, without Tab first (#145).
+#[test]
+fn launch_agent_finds_start_agent_without_show_advanced() {
+    let mut app = opened();
+    assert!(!app.palette_advanced);
+    app.push_palette_query("launch agent");
+    app.refilter_now();
+    let actions = actions_only(&app);
+    assert_eq!(
+        actions.first().map(|r| r["name"].clone()),
+        Some(json!("agent.start")),
+        "{:?}",
+        titles(&app)
+    );
+    assert_ne!(actions[0]["advanced"], true);
+}
+
 #[test]
 fn start_agent_opens_a_form_built_from_what_core_detects() {
     let mut app = opened();
@@ -894,5 +911,311 @@ fn reset_settings_confirmation_states_the_consequence() {
     assert!(
         lead.contains("defaults") && lead.contains("config file"),
         "{lead}"
+    );
+}
+
+#[test]
+fn keyboard_shortcuts_is_a_help_entry_found_by_plain_words_that_opens_the_key_list() {
+    let mut app = opened();
+    for query in ["shortcuts", "hotkeys", "keybindings"] {
+        app.query = query.into();
+        app.refilter_now();
+        assert!(
+            titles(&app).iter().any(|t| t == "Keyboard Shortcuts…"),
+            "{query:?} should find it: {:?}",
+            titles(&app)
+        );
+    }
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["title"] == "Keyboard Shortcuts…")
+        .unwrap();
+    app.run_palette_entry(at);
+    assert!(app.overlay == Overlay::Keymap, "the shortcut list opens");
+}
+
+#[test]
+fn a_row_says_so_when_its_shortcut_does_something_else_in_another_context() {
+    let mut app = opened();
+    let bindings = app.call("keys.list", json!({}));
+    let chord = bindings["bindings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|b| b["action"] == "pane.close" && b["context"] == "global")
+        .and_then(|b| b["chord"].as_str().map(str::to_owned))
+        .expect("pane.close has a global chord");
+    app.call(
+        "keys.bind",
+        json!({"chord": chord, "context": "focus", "action": "pane.zoom_toggle"}),
+    );
+    app.query = "close pane".into();
+    app.refilter_now();
+    let row = app
+        .filtered
+        .iter()
+        .find(|r| r["name"] == "pane.close")
+        .expect("listed");
+    let note = row["conflict"].as_str().expect("a conflict note");
+    assert!(note.contains("focus"), "{note}");
+    let other = app.filtered.iter().find(|r| r["name"] == "pane.reopen");
+    assert!(other.is_none_or(|r| r["conflict"].is_null()));
+}
+
+/// Median and worst of the sorted samples, in milliseconds.
+fn spread(mut ms: Vec<f64>) -> (f64, f64) {
+    ms.sort_by(f64::total_cmp);
+    (ms[ms.len() / 2], ms[ms.len() - 1])
+}
+
+/// Palette latency at scale (#145). Prints the figures (`--nocapture`); the budgets are loose
+/// multiples of the reference run, so a loaded host passes and an order-of-magnitude regression
+/// fails. Figures and hardware are recorded in `docs/perf-core.md`.
+#[test]
+fn the_palette_stays_responsive_with_many_panes_and_many_rows() {
+    // 40 panes: the jump list holds every tab, and each typed letter asks Core again.
+    let (mut app, _) = app_with_real_tabs(40);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.set_overlay(Overlay::Palette);
+    let mut keystroke = Vec::new();
+    for query in ["", "s", "sp", "spl", "split", "t3", "rename tab", "ssh"] {
+        for _ in 0..5 {
+            app.query = query.into();
+            let start = Instant::now();
+            app.refilter_now();
+            keystroke.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    let (p50, worst) = spread(keystroke);
+    eprintln!("palette 40 tabs: keystroke to rows p50 {p50:.2} ms, worst {worst:.2} ms");
+    assert!(
+        worst < 500.0,
+        "40-tab palette worst {worst:.1} ms (budget 500)"
+    );
+
+    // 1 000 and 10 000 rows: ranking and arranging what Core returned.
+    for n in [1_000usize, 10_000] {
+        let rows: Vec<Value> = (0..n)
+            .map(|i| {
+                json!({"name": format!("plug.action_{i}"), "title": format!("Plugin Action {i}"),
+                    "description": format!("Does thing {i} for you."),
+                    "group": format!("Group {}", i % 12), "advanced": i % 3 == 0,
+                    "available": true, "chips": []})
+            })
+            .collect();
+        let mut samples = Vec::new();
+        for _ in 0..5 {
+            let mut work = rows.clone();
+            let start = Instant::now();
+            work.sort_by_key(|row| crate::app::palette::title_rank(row, "action 9"));
+            let (arranged, _) = palette_rows::arrange(work, "action 9", &[], &[], true);
+            samples.push(start.elapsed().as_secs_f64() * 1000.0);
+            assert_eq!(arranged.len(), n);
+        }
+        let (p50, worst) = spread(samples);
+        eprintln!("palette {n} rows: rank + arrange p50 {p50:.2} ms, worst {worst:.2} ms");
+        assert!(
+            worst < if n > 1_000 { 500.0 } else { 100.0 },
+            "{n} rows worst {worst:.1} ms (budget 100 at 1k, 500 at 10k)"
+        );
+    }
+}
+
+fn type_text(app: &mut App, text: &str) {
+    for c in text.chars() {
+        let key = WinitKey::Character(c.to_string().into());
+        app.handle_key(&KeyInput {
+            logical: key.clone(),
+            bare: key,
+            text: Some(c.to_string()),
+            repeat: false,
+        });
+    }
+    app.settle_palette();
+}
+
+fn named(app: &mut App, key: NamedKey) {
+    press(app, WinitKey::Named(key), ModifiersState::empty());
+    app.settle_palette();
+}
+
+/// The palette and a decision card, driven with the keyboard only (#145): type, move, run,
+/// Escape at each level, and the window you came from is the one you return to. Decision
+/// surfaces in the window: this card (Cancel is the default; Tab then Enter accepts), the pane
+/// strip (same keys), the form (Escape steps back), and a typed word only for deleting stored
+/// data or removing a checkout with uncommitted changes, never for an ordinary yes or no.
+#[test]
+fn the_palette_and_a_decision_card_work_by_keyboard_alone_and_escape_returns() {
+    let (mut app, _) = app_with_real_tabs(2);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.viewport_size = (1200, 720);
+    app.call("settings.set", json!({"key":"confirm.tab","value":true}));
+    let before = app.focused.clone();
+    let tab_count = |app: &mut App| {
+        app.refresh_layout();
+        active_workspace_tabs(&app.last_layout).len()
+    };
+    let start = tab_count(&mut app);
+
+    // Escape on an empty palette closes it and nothing changed.
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.reset_palette_items();
+    app.settle_palette();
+    named(&mut app, NamedKey::Escape);
+    assert!(app.overlay == Overlay::None);
+    assert_eq!(app.focused, before, "the pane you came from keeps focus");
+
+    // Typing narrows the list, the arrows move, Enter runs the selected command: "Close Tab".
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.reset_palette_items();
+    app.settle_palette();
+    type_text(&mut app, "close tab");
+    assert!(!app.filtered.is_empty());
+    assert_eq!(app.query, "close tab");
+    let at = row_titled(&app, "Close Tab");
+    app.selected = at;
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::ArrowUp);
+    assert_eq!(app.selected, at, "arrows move and come back");
+    named(&mut app, NamedKey::Enter);
+    assert!(
+        app.overlay == Overlay::Confirm,
+        "closing a tab with a program running asks first"
+    );
+    {
+        // Enter on the default button cancels: nothing is closed.
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::None);
+        assert_eq!(tab_count(&mut app), start, "Enter on Cancel closed nothing");
+        assert_eq!(app.focused, before, "focus is back where it was");
+
+        // Escape cancels the same way.
+        app.set_overlay(Overlay::Palette);
+        app.query.clear();
+        app.reset_palette_items();
+        app.settle_palette();
+        type_text(&mut app, "close tab");
+        let at = row_titled(&app, "Close Tab");
+        app.selected = at;
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::Confirm);
+        named(&mut app, NamedKey::Escape);
+        assert!(app.overlay == Overlay::None);
+        assert_eq!(tab_count(&mut app), start);
+
+        // Tab moves to the action and Enter accepts.
+        app.set_overlay(Overlay::Palette);
+        app.query.clear();
+        app.reset_palette_items();
+        app.settle_palette();
+        type_text(&mut app, "close tab");
+        let at = row_titled(&app, "Close Tab");
+        app.selected = at;
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::Confirm);
+        named(&mut app, NamedKey::Tab);
+        named(&mut app, NamedKey::Enter);
+        assert!(app.overlay == Overlay::None);
+        assert_eq!(tab_count(&mut app), start - 1, "Tab then Enter accepted");
+    }
+}
+
+/// The favorite key (#145) adds the selected row to `palette.favorites`, which Core keeps: the
+/// next opening lists it first under Favorites, with the selection left on the row, and the same
+/// key takes it out again.
+#[test]
+fn the_favorite_key_keeps_a_command_under_favorites_next_time() {
+    let mut app = opened();
+    search_for(&mut app, "new tab");
+    let at = app
+        .filtered
+        .iter()
+        .position(|r| r["name"] == "tab.create")
+        .expect("New Tab is listed");
+    app.selected = at;
+    press(&mut app, ch("d"), ModifiersState::CONTROL);
+    app.settle_palette();
+    assert_eq!(app.query, "new tab", "the chord is not typed");
+    assert_eq!(app.filtered[app.selected]["name"], "tab.create");
+    let stored = app.call("settings.get", json!({"key": "palette.favorites"}));
+    assert_eq!(stored["value"], "tab.create");
+    // Close and open again with nothing typed.
+    app.set_overlay(Overlay::None);
+    app.palette_favorites.clear();
+    app.set_overlay(Overlay::Palette);
+    app.query.clear();
+    app.reset_palette_items();
+    app.settle_palette();
+    let actions = actions_only(&app);
+    assert_eq!(actions[0]["section"], "Favorites");
+    assert_eq!(actions[0]["name"], "tab.create");
+    assert_eq!(
+        actions.iter().filter(|r| r["name"] == "tab.create").count(),
+        1,
+        "listed once"
+    );
+    // The same key takes it out.
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|r| r["section"] == "Favorites")
+        .unwrap();
+    press(&mut app, ch("d"), ModifiersState::CONTROL);
+    app.settle_palette();
+    let stored = app.call("settings.get", json!({"key": "palette.favorites"}));
+    assert_eq!(stored["value"], "");
+    assert!(app.filtered.iter().all(|r| r["section"] != "Favorites"));
+}
+
+/// An advanced command can be a favorite: it is listed under Favorites with the default filter,
+/// though the rest of the advanced list stays hidden until Tab.
+#[test]
+fn an_advanced_favorite_is_listed_without_show_advanced() {
+    let mut app = opened();
+    app.call(
+        "settings.set",
+        json!({"key": "palette.favorites", "value": "agent.handover,no.such_action"}),
+    );
+    app.reset_palette_items();
+    app.settle_palette();
+    let actions = actions_only(&app);
+    assert_eq!(actions[0]["section"], "Favorites");
+    assert_eq!(actions[0]["name"], "agent.handover");
+    assert_eq!(
+        actions
+            .iter()
+            .filter(|r| r["section"] == "Favorites")
+            .count(),
+        1,
+        "an id that no longer exists is skipped"
+    );
+    assert!(
+        actions[1..].iter().all(|r| r["advanced"] != true),
+        "no other advanced row"
+    );
+    app.call(
+        "settings.set",
+        json!({"key": "palette.favorites", "value": ""}),
+    );
+}
+
+/// A row only this window runs (a tab jump) cannot be a favorite: the key says so and nothing is
+/// stored.
+#[test]
+fn a_tab_row_is_not_made_a_favorite() {
+    let mut app = opened();
+    assert_eq!(app.filtered[app.selected]["section"], "Tabs");
+    press(&mut app, ch("d"), ModifiersState::CONTROL);
+    let stored = app.call("settings.get", json!({"key": "palette.favorites"}));
+    assert_eq!(stored["value"], "");
+    assert!(
+        app.result
+            .as_ref()
+            .is_some_and(|(m, _)| m.contains("Only a command"))
     );
 }

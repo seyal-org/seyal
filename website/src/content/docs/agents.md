@@ -11,7 +11,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
 3. Look in the pane header or the tab list for agent status. In the release, select an agent from the bell’s list to jump to its pane, or press **Cmd+J** to go to the next blocked agent. On the development branch, click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** also visits panes with pending requests. (**Not in release 2026.12.16** applies to those two changes.)
 
-For agents you launch regularly, search the command palette for agent actions. On the development branch, press **Tab** to include advanced commands such as **Start Agent…**. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
+For agents you launch regularly, search the command palette for agent actions. On the development branch, type "start agent" or "launch agent" to find **Start Agent…**. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
@@ -41,12 +41,30 @@ If you expect a prompt but see no blocked state, inspect the pane directly. A ne
 
 ## Detection manifests and labels
 
-Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place.
+Detection manifests describe process names and terminal patterns for particular agent kinds. Inspect the active manifest with `agent.manifest`. If you maintain custom rules, use `agent.manifest_load` to merge a local manifest, and `agent.manifest_rollback` to restore the previous one. Invalid manifests leave the active rules in place. Adding or changing launch commands, resume forms, model, effort or permission arguments, MCP registration, hooks or transcript profiles requires the `approve` scope. This also applies when `agent.manifest_rollback` would restore different values for those capabilities. Detection-only kinds and additional screen rules can still be loaded with `control`. Removing or changing an effective blocked rule, or changing the keys that `agent.answer` types for approve or deny, requires `approve`, including on rollback. **Not in release 2026.12.16.**
+
+**Not in release 2026.12.16.** An entry for a built-in kind that leaves out `resume`, `mcp_list`, `mcp_add`, `hooks`, `legacy_hooks` or `transcript` (as every manifest written before they existed does) keeps what the kind already has for them. An entry that names one replaces it, and an empty list or `null` removes it; removing one needs the `approve` scope, like any change to what a kind runs. MCP registration is kept only for an entry that has a launch `command`.
+
+Agents and programs using a token do not hold the `approve` scope, so they get `denied` for those changes. Make them yourself in the app or in a terminal outside Seyal.
 
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
 ```sh
 seyal --ctl agent.label '{"agent":"review","alias":"Review test failures","labels":{"project":"example"}}'
+```
+
+**Not in release 2026.12.16.** Seyal classifies screens with manifest rules. A rule can match all of its `contains` strings and optionally require the last non-blank line to equal one of its `last_line` strings. Matching ignores case. A rule needs one or both fields. `tail` defaults to 25 lines and can be set from 1 to 200. A kind can declare up to 64 rules in addition to inherited defaults. Each rule can name up to eight exact last lines.
+
+Blocked rules take precedence over working and idle rules. Within a state, a kind's rules take precedence over the shared `generic` rules. `agent.explain` identifies the matched rule. The shared `prompt-mark` rule reads a line containing only `>`, `❯` or `›` as an idle prompt.
+
+An incoming `generic` entry merges rules by ID and its explicit rules take precedence within each state. Set `drop_rules` to remove specific shared IDs before merging, or use `["*"]` to remove every shared rule. For any other kind, an incoming entry replaces its own rules. It can override a shared rule by reusing the ID or ignore it with `drop_rules`.
+
+```json
+{"version": 1, "kinds": {
+  "generic": {"rules": [{"id": "prompt-mark", "state": "idle", "last_line": [">", "❯", "›", "λ"]}]},
+  "example": {"drop_rules": ["thinking"],
+    "rules": [{"id": "ready", "state": "idle", "last_line": ["example>"]}]}
+}}
 ```
 
 ## Reopen or resume

@@ -127,6 +127,21 @@ struct Root {
     origin: Origin,
     pid: i32,
     tty: Option<String>,
+    /// `pid` is the id of a terminal session whose leader has exited: only a process still in
+    /// that session matches. The pid itself may be another process's now once the session is
+    /// empty, so it never matches as a process or group.
+    session_only: bool,
+}
+
+impl Root {
+    fn holds(&self, pid: i32, sid: i32, pgid: i32) -> bool {
+        self.pid > 0
+            && if self.session_only {
+                sid == self.pid
+            } else {
+                pid == self.pid || sid == self.pid || pgid == self.pid
+            }
+    }
 }
 
 fn same_tty(a: &str, b: &str) -> bool {
@@ -321,48 +336,106 @@ fn place(rt: &Arc<Runtime>, peer: Option<u32>) -> Placed {
 
 /// The root whose program `pid` is, or whose session or process group it is in.
 fn by_group(roots: &[Root], pid: i32, sid: i32, pgid: i32) -> Option<&Root> {
-    roots
-        .iter()
-        .find(|r| r.pid > 0 && (pid == r.pid || sid == r.pid || pgid == r.pid))
+    roots.iter().find(|r| r.holds(pid, sid, pgid))
 }
 
 fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
     let mut roots: Vec<Root> = vec![];
-    let sessions: Vec<(String, Arc<crate::session::Session>)> = rt
-        .sessions
-        .locked()
-        .iter()
-        .map(|(id, s)| (id.clone(), s.clone()))
-        .collect();
-    if !sessions.is_empty() {
+    // `end_session` holds the session-table lock while transferring an entry to the closing
+    // table. Taking that same lock before the closing table makes the two snapshots gap-free.
+    // The orphan table is read last, in the same order as the sweep that fills it.
+    // Each session with whether it is closing and whether its exited child's leftovers are
+    // settled; that flag is read under the orphan lock, which the sweep holds to settle it.
+    type Tracked = (String, Arc<crate::session::Session>, bool, bool);
+    let (sessions, orphans): (Vec<Tracked>, Vec<(i32, String)>) = {
+        let active = rt.sessions.locked();
+        let closing = rt.closing_sessions.locked();
+        let sessions: Vec<(String, Arc<crate::session::Session>, bool)> = active
+            .iter()
+            .map(|(id, session)| (id.clone(), Arc::clone(session), false))
+            .chain(closing.iter().flat_map(|(id, sessions)| {
+                sessions
+                    .iter()
+                    .map(move |session| (id.clone(), Arc::clone(session), true))
+            }))
+            .collect();
+        let o = rt.orphans.locked();
+        let sessions = sessions
+            .into_iter()
+            .map(|(id, session, closing)| {
+                let settled = session.leftovers_settled();
+                (id, session, closing, settled)
+            })
+            .collect();
+        let orphans = o
+            .tracked
+            .iter()
+            .map(|(sid, o)| (*sid, o.session.clone()))
+            .collect();
+        (sessions, orphans)
+    };
+    if !sessions.is_empty() || !orphans.is_empty() {
         // A pane that is still being created has its id reserved already.
-        let panes: Vec<Option<String>> = {
+        let (panes, orphan_panes): (Vec<Option<String>>, Vec<Option<String>>) = {
             let m = rt.model.locked();
-            sessions
-                .iter()
-                .map(|(sid, _)| {
-                    m.panes
-                        .iter()
-                        .find(|p| p.session == *sid)
-                        .map(|p| p.id.as_str())
-                        .or_else(|| m.reserved_pane(sid))
-                        .map(str::to_owned)
-                })
-                .collect()
+            let pane_of = |sid: &str| {
+                m.panes
+                    .iter()
+                    .find(|p| p.session == sid)
+                    .map(|p| p.id.as_str())
+                    .or_else(|| m.reserved_pane(sid))
+                    .map(str::to_owned)
+            };
+            (
+                sessions.iter().map(|(sid, ..)| pane_of(sid)).collect(),
+                orphans.iter().map(|(_, sid)| pane_of(sid)).collect(),
+            )
         };
-        for ((sid, s), pane) in sessions.into_iter().zip(panes) {
+        for ((sid, s, closing, settled), pane) in sessions.into_iter().zip(panes) {
             let (child, tty) = s.process_identity();
             let origin = Origin::Pane { pane, session: sid };
+            let exited = s.exit_info().is_some();
+            let leader = child.and_then(|c| i32::try_from(c).ok());
+            // Processes an exited child left in its terminal session are placed by session id
+            // until the sweep has read that session and handed what remains to `orphans`.
+            if exited
+                && !settled
+                && let Some(leader) = leader
+            {
+                roots.push(Root {
+                    origin: origin.clone(),
+                    pid: leader,
+                    tty: None,
+                    session_only: true,
+                });
+            }
+            // A closing session's terminal may be reused once its child exits, so its tty no
+            // longer places anyone.
+            if closing && exited {
+                continue;
+            }
             // A pid of an exited shell may be someone else's now: only a live one is a root.
-            let alive = child.filter(|_| s.exit_info().is_none());
+            let alive = child.filter(|_| !exited);
             if alive.is_some() || tty.is_some() {
                 roots.push(Root {
                     origin,
                     pid: alive.map_or(-1, |c| c as i32),
                     tty,
+                    session_only: false,
                 });
             }
         }
+        roots.extend(
+            orphans
+                .into_iter()
+                .zip(orphan_panes)
+                .map(|((sid, session), pane)| Root {
+                    origin: Origin::Pane { pane, session },
+                    pid: sid,
+                    tty: None,
+                    session_only: true,
+                }),
+        );
     }
     let job_roots: Vec<i32> = rt
         .jobs
@@ -378,6 +451,7 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
         origin: Origin::Job,
         pid,
         tty: None,
+        session_only: false,
     }));
     roots
 }
@@ -416,7 +490,7 @@ fn walk(
             Probe::Gone | Probe::Failed => return (Walk::Unplaced, seen),
         };
         for r in roots {
-            let by_tree = r.pid > 0 && (row.pid == r.pid || row.pgid == r.pid);
+            let by_tree = r.pid > 0 && !r.session_only && (row.pid == r.pid || row.pgid == r.pid);
             let by_tty = r.tty.as_deref().is_some_and(|t| same_tty(&row.tty, t));
             if by_tree || by_tty {
                 return (Walk::Inside(r.origin.clone()), seen);
@@ -467,7 +541,25 @@ mod tests {
             },
             pid,
             tty: tty.map(str::to_owned),
+            session_only: false,
         }
+    }
+
+    #[test]
+    fn an_exited_leader_places_only_processes_still_in_its_session() {
+        let root = Root {
+            session_only: true,
+            ..pane(100, None)
+        };
+        // A background job the shell left behind keeps the shell's session id.
+        assert!(root.holds(400, 100, 400));
+        // Once that session is empty the pid may be anyone's: neither the pid nor a group of
+        // that number matches.
+        assert!(!root.holds(100, 900, 900));
+        assert!(!root.holds(500, 900, 100));
+        let t = rows("100 1 100 ??\n500 100 100 ??\n");
+        assert!(place(&t, std::slice::from_ref(&root), 500).is_none());
+        assert!(place(&t, &[pane(100, None)], 500).is_some());
     }
 
     #[test]
@@ -636,12 +728,322 @@ mod tests {
         let rt = Runtime::new();
         let argv = ["/bin/sh".to_string(), "-c".into(), "sleep 30".into()];
         let session = rt.new_session(&argv, None, None).unwrap();
-        let reserved = rt.model.locked().reserve_pane(&session);
+        let reserved = rt.model.locked().reserve_pane(&session).unwrap();
         let origins: Vec<Origin> = roots(&rt).into_iter().map(|r| r.origin).collect();
         assert!(origins.contains(&Origin::Pane {
             session: session.clone(),
             pane: Some(reserved),
         }));
         rt.end_session(&session);
+    }
+
+    #[test]
+    fn a_closing_pane_stays_restricted_until_its_child_exits_and_cannot_be_attached() {
+        let rt = Runtime::new();
+        let target = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
+            .unwrap();
+        let detached = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
+            .unwrap();
+        let target_pane = target["pane"].as_str().unwrap().to_owned();
+        let session_id = detached["session"].as_str().unwrap().to_owned();
+        let detached_pane = detached["pane"].as_str().unwrap();
+        rt.call("pane.detach", serde_json::json!({"pane":detached_pane}))
+            .unwrap();
+        let session = rt.session(&session_id).unwrap();
+        let peer = session.process_identity().0.unwrap();
+
+        // Pause after removal from `sessions` and publication in `closing_sessions`, but before
+        // terminate signals the process. Dropping the release sender also frees the closer if an
+        // assertion fails.
+        let entered = Arc::new(std::sync::Barrier::new(2));
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel::<()>();
+        let resume_rx = std::sync::Mutex::new(resume_rx);
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new({
+            let entered = Arc::clone(&entered);
+            move |_, _| {
+                entered.wait();
+                let _ = resume_rx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .recv();
+            }
+        }));
+        let closing_rt = Arc::clone(&rt);
+        let closing_id = session_id.clone();
+        let closer = std::thread::spawn(move || closing_rt.end_session(&closing_id));
+        entered.wait();
+
+        assert!(!rt.sessions.locked().contains_key(&session_id));
+        assert!(rt.closing_sessions.locked().contains_key(&session_id));
+        assert_eq!(
+            rt.occupied_session_count(),
+            2,
+            "closing sessions still consume the session limit"
+        );
+        assert!(
+            session.exit_info().is_none(),
+            "child exited before teardown resumed"
+        );
+        rt.sweep_closing_sessions();
+        assert!(
+            rt.closing_sessions.locked().contains_key(&session_id),
+            "live closing identity was released"
+        );
+        let origin = classify(&rt, Some(peer)).expect("closing child must be placed");
+        assert_eq!(
+            origin,
+            Origin::Pane {
+                session: session_id.clone(),
+                pane: None,
+            }
+        );
+        assert_eq!(origin.scopes(), ["read", "input"]);
+        let attach = rt
+            .call(
+                "pane.attach",
+                serde_json::json!({
+                    "session":session_id,
+                    "pane":target_pane,
+                    "dir":"right"
+                }),
+            )
+            .unwrap_err();
+        assert_eq!(attach.code, "not_found");
+
+        drop(resume_tx);
+        closer.join().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while session.exit_info().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "terminated pane child did not exit"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // The terminal may be reused now: only processes still in the exited child's session
+        // could be placed (there are none here), never one on its tty or with its pid.
+        assert!(
+            roots(&rt)
+                .iter()
+                .filter(|root| matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id))
+                .all(|root| root.session_only && root.tty.is_none()),
+            "exited closing identity remained classifiable by terminal or pid"
+        );
+        rt.sweep_closing_sessions();
+        assert!(!rt.closing_sessions.locked().contains_key(&session_id));
+        // Once the sweep has read the empty session (reads are rate limited), nothing of the
+        // closed pane is placed any more.
+        while roots(&rt).iter().any(
+            |root| matches!(&root.origin, Origin::Pane { session, .. } if session == &session_id),
+        ) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "an empty session of a closed pane remained classifiable"
+            );
+            rt.sweep_closing_sessions();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
+
+    /// A shell leaves a job that ignores the terminal's hangup (as `nohup` does) and then ends,
+    /// either by itself with its pane left open, or because the pane is closed. The job stays in
+    /// that session's pane, before and after the sweep, until it exits.
+    fn a_left_job_stays_in_its_pane_until_it_exits(close: bool) {
+        use std::time::{Duration, Instant};
+        let dir = crate::test_support::unique_dir("left-job");
+        let pidfile = dir.join("job.pid");
+        let end = if close { "wait" } else { "exit 0" };
+        let script = format!(
+            "trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; {end}",
+            pidfile.display()
+        );
+        let rt = Runtime::new();
+        // Hold table reads off until checked: before its leftovers are read, the session itself
+        // must keep placing them (and a closing one must not be released).
+        rt.orphans.locked().read_at = Some(Instant::now() + Duration::from_secs(3600));
+        let created = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c",script]}),
+            )
+            .unwrap();
+        let session_id = created["session"].as_str().unwrap().to_owned();
+        let session = rt.session(&session_id).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        let job = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "the job never started");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        let in_pane = |rt: &Arc<Runtime>| {
+            matches!(
+                classify(rt, u32::try_from(job).ok()),
+                Some(Origin::Pane { ref session, .. }) if session == &session_id
+            )
+        };
+        let tracked = |rt: &Arc<Runtime>| {
+            rt.orphans
+                .locked()
+                .tracked
+                .values()
+                .any(|o| o.session == session_id)
+        };
+        assert!(in_pane(&rt));
+
+        if close {
+            rt.end_session(&session_id);
+        }
+        while session.exit_info().is_none() {
+            assert!(Instant::now() < until, "the pane shell did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(
+            crate::platform::sys::exists(job),
+            "the job did not outlive its shell"
+        );
+        assert_eq!(
+            rt.sessions.locked().contains_key(&session_id),
+            !close,
+            "an exited shell's pane stays open unless it is closed"
+        );
+        assert!(in_pane(&rt), "job lost its restriction before the sweep");
+        for _ in 0..3 {
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!tracked(&rt));
+        assert_eq!(
+            rt.closing_sessions.locked().contains_key(&session_id),
+            close,
+            "a closing session went before its leftovers were read"
+        );
+        assert!(
+            in_pane(&rt),
+            "job lost its restriction while its session was unread"
+        );
+        rt.orphans.locked().read_at = None;
+        // Table reads are rate limited, and the supervisor sweeps too.
+        while !tracked(&rt) {
+            assert!(Instant::now() < until, "the job was never tracked");
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(!rt.closing_sessions.locked().contains_key(&session_id));
+        assert_eq!(rt.occupied_session_count(), rt.sessions.locked().len());
+        assert!(in_pane(&rt), "job lost its restriction after the sweep");
+
+        crate::platform::sys::signal(job, rustix::process::Signal::KILL).unwrap();
+        while crate::platform::sys::exists(job) {
+            assert!(Instant::now() < until, "the job was not reaped");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        while tracked(&rt) {
+            assert!(Instant::now() < until, "the empty session stayed tracked");
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let _ = rt.shutdown(Duration::from_secs(1));
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    /// What a session's earlier child left behind is settled per child: a replacement under the
+    /// same session id whose child leaves a job is read again.
+    #[test]
+    fn a_job_left_by_a_replacement_of_an_exited_session_stays_restricted() {
+        use std::time::{Duration, Instant};
+        let dir = crate::test_support::unique_dir("left-job-resume");
+        let pidfile = dir.join("job.pid");
+        let rt = Runtime::new();
+        let created = rt
+            .call(
+                "pane.new",
+                serde_json::json!({"argv":["/bin/sh","-c","exit 0"]}),
+            )
+            .unwrap();
+        let session_id = created["session"].as_str().unwrap().to_owned();
+        let first = rt.session(&session_id).unwrap();
+        let until = Instant::now() + Duration::from_secs(30);
+        while !first.leftovers_settled() {
+            assert!(Instant::now() < until, "the first child was never settled");
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        rt.st.meta.locked().get_mut(&session_id).unwrap().origin = Some("restored");
+        let script = format!(
+            "trap '' HUP; sleep 300 </dev/null >/dev/null 2>&1 & echo $! > '{}'; exit 0",
+            pidfile.display()
+        );
+        rt.call(
+            "session.resume",
+            serde_json::json!({"session":session_id,"argv":["/bin/sh","-c",script]}),
+        )
+        .unwrap();
+        let second = rt.session(&session_id).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second));
+        let job = loop {
+            if let Some(pid) = std::fs::read_to_string(&pidfile)
+                .ok()
+                .and_then(|text| text.trim().parse::<i32>().ok())
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until, "the job never started");
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        while second.exit_info().is_none() {
+            assert!(Instant::now() < until, "the second child did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let tracked = |rt: &Arc<Runtime>| {
+            rt.orphans
+                .locked()
+                .tracked
+                .values()
+                .any(|o| o.session == session_id)
+        };
+        while !tracked(&rt) {
+            assert!(
+                Instant::now() < until,
+                "the second child's job was never tracked"
+            );
+            rt.sweep_closing_sessions();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(matches!(
+            classify(&rt, u32::try_from(job).ok()),
+            Some(Origin::Pane { ref session, .. }) if session == &session_id
+        ));
+        crate::platform::sys::signal(job, rustix::process::Signal::KILL).unwrap();
+        let _ = rt.shutdown(Duration::from_secs(1));
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn a_job_left_by_a_closed_pane_stays_restricted_until_it_exits() {
+        a_left_job_stays_in_its_pane_until_it_exits(true);
+    }
+
+    #[test]
+    fn a_job_left_by_an_exited_shell_in_an_open_pane_stays_restricted_until_it_exits() {
+        a_left_job_stays_in_its_pane_until_it_exits(false);
     }
 }

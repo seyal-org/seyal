@@ -31,7 +31,7 @@ Use the config file for custom key sequences, file-based overrides and advanced 
 | `[actions."pane.split"]` (**Not in release 2026.12.16**) | Rename a command in the palette, hide or show it, add search words, and set how its form asks for details. |
 | `[workspace_colors]` | Give a workspace a color by its exact name. In the release, right-click a workspace and choose **Change Color…**. On the development branch, use a swatch or **Custom Color…** in the workspace menu (**Not in release 2026.12.16**). |
 | Test runners (**Not in release 2026.12.16**) | Programs such as `cargo test`, `go test`, `npm test`, `pytest`, `jest` and `vitest` get a flask tile, and the sidebar names `cargo test` rather than `cargo`. Add your own in `ui.process_icons`, for example `test #2fa36b make+check` (a `+` joins a program and its subcommand). |
-| Settings that suit text | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `workspace.name_adjectives` and `workspace.name_nouns`. Its Settings window shows the list under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`, which only other clients use. (**Not in release 2026.12.16** applies to the four added keys and the Settings window.) |
+| Settings that suit text | `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns` and `palette.favorites`. Its Settings window shows the list under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`, which only other clients use. (**Not in release 2026.12.16** applies to the six added keys and the Settings window.) |
 
 The config file also holds finer settings such as sidebar spacing and the sequence timeout. The first part of a key in the [settings reference](/configure/config-reference/) is its table name. For example, `confirm.pane` is `pane` in the `[confirm]` table.
 
@@ -51,6 +51,7 @@ Set these limits in the config file. Settings also shows some limits, such as ti
 | `browser.max_instances` | Agent browsers open together | A new one is refused until one closes | 4 |
 | `agents.detect_interval_ms` | How often Seyal looks for newly started agents | 0 turns automatic detection off | 1000 ms |
 | `agent.report_ttl_secs` | How long what an agent reports about itself outranks what Seyal sees | Seyal's own observation takes over again | 120 seconds |
+| `agent.settle_ms` (**Not in release 2026.12.16**) | How long a recognised idle prompt must remain still before the agent reads as idle | Unrecognised output stays unknown | 1500 ms |
 | `agent.wait_max_secs` (**Not in release 2026.12.16**) | How long an unanswered approval or question keeps an agent shown as waiting | Seyal stops showing it as waiting | 900 seconds |
 | `jobs.retention_secs` | How long a finished job and its log are kept | They are deleted (a job can set its own time) | 3600 seconds |
 | `remote.stale_secs` | How long a remote host may stay silent | It is shown as stale | 60 seconds |
@@ -96,7 +97,7 @@ Shared changes made with `settings.set` persist in app data. Overrides sent with
 seyal --ctl config check
 ```
 
-It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
+It prints the file path and `ok`, or one line per problem as `path:line: setting: message`, and exits 1 when there are problems. With no file it says so. `seyal --ctl config print --changed` omits settings whose source is the built-in default.
 
 ## Reset
 

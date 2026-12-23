@@ -136,7 +136,7 @@ struct Walk<'a, F> {
     truncated: bool,
 }
 
-impl<'a, F: FnMut(i64) -> String> Walk<'a, F> {
+impl<'a, F: FnMut(i64) -> Option<String>> Walk<'a, F> {
     fn children(&mut self, node: &'a Value, depth: usize, parent_name: &str) {
         let Some(ids) = node["childIds"].as_array() else {
             return;
@@ -213,8 +213,9 @@ impl<'a, F: FnMut(i64) -> String> Walk<'a, F> {
         }
         if (interactive || REF_EXTRA.contains(&role))
             && let Some(backend) = node["backendDOMNodeId"].as_i64()
+            && let Some(name) = (self.ref_for)(backend)
         {
-            line.push_str(&format!(" [ref={}]", (self.ref_for)(backend)));
+            line.push_str(&format!(" [ref={name}]"));
             self.refs += 1;
         }
         self.emit(line);
@@ -227,8 +228,13 @@ impl<'a, F: FnMut(i64) -> String> Walk<'a, F> {
     }
 }
 
-/// Renders `nodes` (as returned by the browser's full accessibility tree) from its root.
-pub fn render(nodes: &[Value], opts: &Opts, ref_for: impl FnMut(i64) -> String) -> Rendered {
+/// Renders `nodes` (as returned by the browser's full accessibility tree) from its root. An element
+/// `ref_for` has no ref for is shown without one.
+pub fn render(
+    nodes: &[Value],
+    opts: &Opts,
+    ref_for: impl FnMut(i64) -> Option<String>,
+) -> Rendered {
     let by_id: HashMap<&str, &Value> = nodes
         .iter()
         .filter_map(|n| Some((n["nodeId"].as_str()?, n)))
@@ -305,7 +311,7 @@ mod tests {
                 interactive_only: false,
                 max_lines: 100,
             },
-            |b| format!("e{b}"),
+            |b| Some(format!("e{b}")),
         );
         assert_eq!(
             r.text,
@@ -325,7 +331,7 @@ mod tests {
                 interactive_only: true,
                 max_lines: 1,
             },
-            |b| format!("e{b}"),
+            |b| Some(format!("e{b}")),
         );
         assert_eq!(r.text, "- button \"Save \\\"now\\\"\" [disabled] [ref=e40]");
         assert!(r.truncated);

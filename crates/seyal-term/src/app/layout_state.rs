@@ -198,6 +198,7 @@ impl App {
             return;
         };
         let mut layout_changed = false;
+        let mut reap_after = false;
         for e in items {
             self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
             if e["kind"] == backend::GAP_KIND {
@@ -246,6 +247,16 @@ impl App {
             {
                 self.refresh_agent_status();
             }
+            // A shell that exited closed its pane inside the service: tidy up as for a close
+            // made here (empty tab, last tab closes the window).
+            // Only for a session that had a pane here: any other session ending (a headless
+            // run, an undo expiring) leaves the layout alone.
+            if e["kind"] == "session.closed"
+                && let Some(session) = e["data"]["session"].as_str()
+                && self.layout_has_session(session)
+            {
+                reap_after = true;
+            }
             if e["kind"] == "session.bell" {
                 self.bell_until = Some(Instant::now() + Duration::from_millis(900));
                 if let Some(window) = &self.window {
@@ -261,8 +272,19 @@ impl App {
                 layout_changed = true;
             }
         }
+        if reap_after {
+            // Once for the whole batch: it reads the layout from the service.
+            self.reap_empty_tabs();
+        }
         if layout_changed {
             self.request_layout();
         }
+    }
+
+    /// Whether a pane of the layout this window last read runs `session`.
+    fn layout_has_session(&self, session: &str) -> bool {
+        self.last_layout["model"]["panes"]
+            .as_array()
+            .is_some_and(|panes| panes.iter().any(|p| p["session"] == session))
     }
 }

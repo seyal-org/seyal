@@ -172,6 +172,15 @@ impl App {
     }
 
     pub(super) fn terminal_input(&self, method: &'static str, params: Value) {
+        // The first thing typed into a restored pane ends its "restored" strip for good.
+        // Only typing, a key or a dropped path counts: a mouse report, wheel or focus does not.
+        if matches!(
+            method,
+            "session.type_text" | "session.send_key" | "session.insert_path"
+        ) && let Some(session) = params["session"].as_str()
+        {
+            self.restore_notices.clear(session);
+        }
         let Some(proxy) = self.proxy.clone() else {
             let _ = self.rt.call(method, params);
             return;
@@ -532,6 +541,156 @@ mod tests {
             )
             .unwrap();
         assert_eq!(arrived["matched"], true);
+    }
+
+    /// An agent waiting in a pane of workspace One, while the window shows workspace Two and a
+    /// new tab is being created there (input is held until it is confirmed). Returns the runtime,
+    /// the app, and the waiting pane and session.
+    fn waiting_elsewhere() -> (Arc<Runtime>, App, String, String, Value) {
+        let rt = Runtime::new();
+        let one = rt
+            .call("workspace.create", json!({"name":"One","focus":true}))
+            .unwrap();
+        rt.call(
+            "tab.create",
+            json!({"workspace":one["workspace"],"argv":["/bin/cat"]}),
+        )
+        .unwrap();
+        let agent = rt
+            .call(
+                "agent.start",
+                json!({"name":"asks","kind":"standin","placement":"split","argv":["/bin/cat"]}),
+            )
+            .unwrap();
+        rt.call("agent.report", json!({"agent":"asks","state":"blocked"}))
+            .unwrap();
+        let two = rt
+            .call("workspace.create", json!({"name":"Two","focus":true}))
+            .unwrap();
+        rt.call(
+            "tab.create",
+            json!({"workspace":two["workspace"],"argv":["/bin/cat"]}),
+        )
+        .unwrap();
+        let mut app = App::with_runtime(None, rt.clone());
+        app.refresh_layout();
+        let pane = agent["pane"].as_str().unwrap().to_owned();
+        assert_ne!(app.focused, pane);
+        app.input_transition.pending = true;
+        let session = agent["session"].as_str().unwrap().to_owned();
+        (rt, app, pane, session, two["workspace"].clone())
+    }
+
+    /// Types while the tab is still being created, then lets the creation finish: the jump came
+    /// later, so it wins, and the typed keys reach the jumped-to pane.
+    fn finish_and_type(rt: &Arc<Runtime>, app: &mut App, jumped: (&str, &str), workspace: Value) {
+        let (pane, session) = jumped;
+        // What the event loop does with text typed while input is held (`events.rs`).
+        assert!(app.input_transition.holds_input());
+        app.input_transition
+            .push(DeferredInput::Text("after jump\n".into()));
+        let new = rt
+            .call(
+                "tab.create",
+                json!({"workspace":workspace,"argv":["/bin/cat"]}),
+            )
+            .unwrap();
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        app.finish_tab(app.layout_serial, Ok(new.clone()), Some(layout));
+        assert_eq!(app.focused, pane, "the window follows the jump");
+        assert_eq!(
+            rt.call("panel.state", json!({"processes": false})).unwrap()["focused"]["pane"],
+            pane,
+            "Core's focused pane is the target"
+        );
+        let arrived = rt
+            .call(
+                "session.wait",
+                json!({"session":session,"contains":"after jump","timeout_ms":20000}),
+            )
+            .unwrap();
+        assert_eq!(arrived["matched"], true, "keys reach the jumped-to pane");
+        let other = rt
+            .call("session.read", json!({"session":new["session"]}))
+            .unwrap();
+        assert!(!other["text"].as_str().unwrap().contains("after jump"));
+    }
+
+    #[test]
+    fn jump_to_attention_keeps_typed_keys_on_the_pane_it_reveals() {
+        // The window holds every key while a change is pending, the jump key too, so the jump
+        // runs with nothing pending; it then goes through the same confirmed focus change as a
+        // click, and what is typed next reaches the jumped-to pane.
+        let (rt, mut app, pane, session, _) = waiting_elsewhere();
+        app.input_transition.pending = false;
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        assert_eq!(app.focused, pane, "the window follows the jump");
+        assert_eq!(
+            rt.call("panel.state", json!({"processes": false})).unwrap()["focused"]["pane"],
+            pane,
+            "Core's focused pane is the target"
+        );
+        app.ime_commit("after jump\n".into());
+        let arrived = rt
+            .call(
+                "session.wait",
+                json!({"session":session,"contains":"after jump","timeout_ms":20000}),
+            )
+            .unwrap();
+        assert_eq!(arrived["matched"], true, "keys reach the jumped-to pane");
+    }
+
+    #[test]
+    fn jump_to_attention_during_a_focus_change_wins_over_its_late_result() {
+        // A focus change is on the worker: it already ran and read the layout, but its result
+        // has not reached the window yet. A jump that runs now (from the palette or a menu,
+        // which the held keys do not cover) must not be undone by that late, older result, and
+        // keys typed after the jump must reach the jumped-to pane.
+        let (rt, mut app, pane, session, _) = waiting_elsewhere();
+        let before = app.focused.clone();
+        let other = app.active_session().unwrap().to_owned();
+        let target = FocusTarget::Pane(before.clone());
+        let result = focus(|method, params| rt.call(method, params), &target);
+        let layout = rt.call("layout.get", json!({})).ok();
+        assert!(app.input_transition.holds_input());
+        app.run_command(crate::app::keys::Command::JumpToAttention);
+        app.input_transition
+            .push(DeferredInput::Text("after jump\n".into()));
+        // The worker's result arrives, as `UserEvent::FocusReady` delivers it.
+        let keep = app.apply_focus(target, result, layout);
+        app.complete_input_transition(keep);
+        assert_eq!(app.focused, pane, "the jump came later, so it wins");
+        assert_eq!(
+            rt.call("panel.state", json!({"processes": false})).unwrap()["focused"]["pane"],
+            pane,
+            "Core's focused pane is the target"
+        );
+        let arrived = rt
+            .call(
+                "session.wait",
+                json!({"session":session,"contains":"after jump","timeout_ms":20000}),
+            )
+            .unwrap();
+        assert_eq!(arrived["matched"], true, "keys reach the jumped-to pane");
+        let text = rt.call("session.read", json!({"session":other})).unwrap();
+        assert!(!text["text"].as_str().unwrap().contains("after jump"));
+    }
+
+    #[test]
+    fn the_inbox_show_button_closes_it_and_keeps_typed_keys_on_that_pane() {
+        let (rt, mut app, pane, session, workspace) = waiting_elsewhere();
+        app.animations = false;
+        app.open_bell();
+        let entries = app.inbox_entries();
+        let (index, entry) = entries
+            .iter()
+            .enumerate()
+            .find(|(_, e)| app.panels.bell[e.source]["agent"] == "asks")
+            .expect("the waiting agent is listed");
+        assert_eq!(entry.primary, crate::app::panels::Act::Show);
+        app.inbox_act(index, crate::app::panels::Act::Show);
+        assert!(app.overlay != Overlay::Bell, "the inbox closed");
+        finish_and_type(&rt, &mut app, (&pane, &session), workspace);
     }
 
     #[test]

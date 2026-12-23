@@ -105,7 +105,14 @@ pub fn replay(s: &Screen) -> String {
     o
 }
 
-fn send_with_fds(sock: &UnixStream, data: &[u8], fds: &[BorrowedFd<'_>]) -> std::io::Result<()> {
+fn send_with_fds(
+    mut sock: &UnixStream,
+    data: &[u8],
+    fds: &[BorrowedFd<'_>],
+) -> std::io::Result<()> {
+    if fds.is_empty() {
+        return sock.write_all(data);
+    }
     use rustix::net::{SendAncillaryBuffer, SendAncillaryMessage, SendFlags, sendmsg};
     let mut space = vec![MaybeUninit::<u8>::uninit(); rustix::cmsg_space!(ScmRights(fds.len()))];
     let mut control = SendAncillaryBuffer::new(&mut space);
@@ -284,14 +291,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         parts.push(fd);
         sessions.push(
             json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
-            "generation": s.generation(), "replay": replay(&snap.screen)}),
+            "generation": s.generation(), "login_shell": s.is_login_shell(),
+            "replay": replay(&snap.screen)}),
         );
-    }
-    if sessions.is_empty() {
-        return Err(err(
-            "not_found",
-            "no live sessions to hand off; core.stop {restart:true} is the cold restart",
-        ));
     }
     if sessions.len() > MAX_FDS {
         return Err(bad(format!(
@@ -499,6 +501,7 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
             cols,
             rows,
             s["replay"].as_str().unwrap_or("").as_bytes(),
+            s["login_shell"].as_bool().unwrap_or(false),
             SessMeta {
                 origin: Some("handed_off"),
                 note: Some("live handoff; the original process continues".into()),
@@ -534,6 +537,7 @@ impl Runtime {
         cols: u16,
         rows: u16,
         replay: &[u8],
+        login_shell: bool,
         metadata: SessMeta,
     ) -> Result<(), ErrorBody> {
         let wake = self.session_wake.locked().clone();
@@ -545,6 +549,9 @@ impl Runtime {
             }
         })
         .map_err(|e| err("spawn_failed", e.to_string()))?;
+        // The predecessor's default shell stays one, so `exit` still closes its pane.
+        let mut s = s;
+        s.set_login_shell(login_shell);
         let mut sessions = self.sessions.locked();
         sessions.insert(id.to_string(), Arc::new(s));
         self.st.meta.locked().insert(id.to_string(), metadata);

@@ -227,7 +227,11 @@ impl App {
                         .position(|row| row.target() == *target)?;
                     let layout = self.panels.sidebar_view(rect);
                     let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
-                    let text_x = row[0] + 10.0 + 22.0 + 10.0 - 6.0;
+                    let text_x = row[0]
+                        + crate::app::icon_metrics::SIDEBAR_TILE_INSET
+                        + crate::app::icon_metrics::TILE_ROW
+                        + crate::app::icon_metrics::TILE_LABEL_GAP
+                        - 6.0;
                     // The design's 120 pt field over the title line only: the subtitle and the
                     // status chip stay where they are.
                     return Some([
@@ -259,7 +263,12 @@ impl App {
                     .position(|row| row.target() == *target)?;
                 let layout = self.panels.sidebar_view(rect);
                 let (row, _) = layout.rows.iter().find(|(_, i)| *i == index)?;
-                let text_x = row[0] + 24.0 + 8.0 + 18.0 + 9.0 - 6.0;
+                let text_x = row[0]
+                    + 24.0
+                    + crate::app::icon_metrics::NESTED_TILE_INSET
+                    + crate::app::icon_metrics::TILE_COMPACT
+                    + 9.0
+                    - 6.0;
                 Some([
                     text_x,
                     row[1] + 3.0,
@@ -658,6 +667,9 @@ impl App {
     pub(super) fn close_confirm(&mut self, accept: bool) {
         let asked = self.confirm.take();
         self.set_overlay(Overlay::None);
+        let resume_card = asked
+            .as_ref()
+            .is_some_and(|a| a.action == "resume.run" && self.restore_offer.is_some());
         if accept && let Some(asked) = asked {
             if let Some(kind) = asked.remember.filter(|_| asked.dont_ask) {
                 self.call(
@@ -666,6 +678,9 @@ impl App {
                 );
             }
             self.launch_action(asked.action.clone(), asked.accepted_params());
+        }
+        if resume_card {
+            self.resume_card_answered(accept);
         }
         self.force_dirty = true;
     }

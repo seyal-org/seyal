@@ -89,6 +89,9 @@ pub fn scope_of(key: &str) -> &'static str {
     }
 }
 
+/// Most entries `palette.favorites` may hold.
+pub const PALETTE_FAVORITES_MAX: usize = 20;
+
 /// Most clients and settings per client that keep their own values.
 const MAX_CLIENTS: usize = 32;
 
@@ -105,6 +108,43 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         let (ok, bad) = crate::workspace::keys::parse_prefixes(text);
         if !bad.is_empty() || (ok.len() == 1 && text.trim().is_empty()) {
             return Err(format!("keys.prefix: {}", bad.join("; ")));
+        }
+    }
+    if d.key == "palette.favorites"
+        && let Some(text) = v.as_str()
+    {
+        let ids: Vec<&str> = text
+            .split(',')
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .collect();
+        if ids.len() > PALETTE_FAVORITES_MAX {
+            return Err(format!(
+                "palette.favorites: at most {PALETTE_FAVORITES_MAX} entries"
+            ));
+        }
+        if let Some(bad) = ids
+            .iter()
+            .find(|id| id.len() > 160 || id.chars().any(char::is_control))
+        {
+            return Err(format!("palette.favorites: {bad:?} is not an action id"));
+        }
+    }
+    if d.key == "palette.favorite_key"
+        && let Some(text) = v.as_str()
+    {
+        let modified = |c: &str| ["ctrl+", "alt+", "cmd+"].iter().any(|m| c.contains(m));
+        match crate::workspace::keys::normalize_in("global", text) {
+            // A plain key (Enter, Esc, an arrow) would take over the palette's own keys.
+            Ok(chord) if !chord.contains(' ') && !modified(&chord) => {
+                return Err("palette.favorite_key: the chord needs ctrl, alt or cmd".into());
+            }
+            Ok(chord) if chord == text && !chord.contains(' ') => {}
+            Ok(chord) if !chord.contains(' ') => {
+                return Err(format!("palette.favorite_key: write it as {chord}"));
+            }
+            Ok(_) => return Err("palette.favorite_key: one chord, not a sequence".into()),
+            Err(e) => return Err(format!("palette.favorite_key: {e}")),
         }
     }
     match d.kind {
@@ -224,6 +264,10 @@ impl Settings {
         if let Some(v) = s.consent.approved.get("mcp.grant") {
             s.values.insert("mcp.grant".into(), v.clone());
         }
+        let stored = s.consent.opt_in.clone();
+        s.renew_opt_in();
+        // An id made here has to reach the store, or the next start would make another.
+        s.consent.unsaved |= s.consent.opt_in.is_some() && s.consent.opt_in != stored;
         s
     }
 
@@ -248,6 +292,17 @@ impl Settings {
                 None => ((d.default)(), "default"),
             },
         )
+    }
+
+    /// An integer setting, kept within the range its definition allows; None for a key that is
+    /// not an integer setting.
+    pub(crate) fn int(&self, key: &str) -> Option<i64> {
+        let d = DEFS.iter().find(|d| d.key == key)?;
+        let Kind::Int(lo, hi) = d.kind else {
+            return None;
+        };
+        let v = self.get(key)?.as_i64().or_else(|| (d.default)().as_i64())?;
+        Some(v.clamp(lo, hi))
     }
 
     pub fn get(&self, key: &str) -> Option<Value> {
@@ -570,7 +625,7 @@ impl Runtime {
                 // token) cannot turn one on, whatever else it may do to settings.
                 require_consent(d.key)?;
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
-                let seq = {
+                let (changed, seq) = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
                     if a.config {
@@ -605,26 +660,30 @@ impl Runtime {
                                     "too many clients with their own settings",
                                 ));
                             }
-                            s.per_client
+                            let old = s
+                                .per_client
                                 .entry(c.clone())
                                 .or_default()
                                 .insert(a.key.clone(), a.value.clone());
-                            0
+                            (old.as_ref() != Some(&a.value), 0)
                         }
                         None => {
-                            s.values.insert(a.key.clone(), a.value.clone());
+                            let old = s.values.insert(a.key.clone(), a.value.clone());
                             // A person's own change is the new approved value.
                             s.consent.approve(d.key, &a.value);
-                            s.save()
+                            s.renew_opt_in();
+                            (old.as_ref() != Some(&a.value), s.save())
                         }
                     }
                 };
                 // The reply follows a write that covers this change (see `store_writer`).
                 self.acknowledge_settings(seq)?;
-                self.emit(
-                    "settings.changed",
-                    json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
-                );
+                if changed {
+                    self.emit(
+                        "settings.changed",
+                        json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
+                    );
+                }
                 if is_consent_key(&a.key) {
                     self.consent_settle();
                 }
@@ -689,28 +748,34 @@ impl Runtime {
                 } else {
                     None
                 };
+                let mut changed = vec![];
                 let seq = {
                     let mut s = self.settings.locked();
                     crate::runtime::refuse_if_handed_off(&s.store.frozen)?;
                     for k in &keys {
                         match &a.client {
                             Some(c) => {
-                                if let Some(m) = s.per_client.get_mut(c) {
-                                    m.remove(*k);
+                                if let Some(m) = s.per_client.get_mut(c)
+                                    && m.remove(*k).is_some()
+                                {
+                                    changed.push(*k);
                                 }
                             }
                             None => {
-                                s.values.remove(*k);
+                                if s.values.remove(*k).is_some() {
+                                    changed.push(*k);
+                                }
                                 if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
                                     s.consent.approve(k, &(d.default)());
                                 }
                             }
                         }
                     }
+                    s.renew_opt_in();
                     if a.client.is_none() { s.save() } else { 0 }
                 };
                 self.acknowledge_settings(seq)?;
-                for k in &keys {
+                for k in &changed {
                     self.emit(
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),

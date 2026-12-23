@@ -1,9 +1,11 @@
 # Measured debt counts (see scripts/check-standards-counts.py and docs/rust-standards.md).
 # The source must equal these numbers. A number may only go UP together with a new
 # `growth-approved: <reason>` line in the same change (compared with the merge base).
-result-string=153
-unsafe-blocks=23
+result-string=152
+unsafe-blocks=24
 growth-approved: agent browser launch needs one pre_exec block (fcntl/dup2) to place the DevTools pipe on fds 3 and 4
 growth-approved: opt-in latency bench helper (feature latency-bench, macOS) needs 17 FFI blocks for ScreenCaptureKit, CGEvent, CoreVideo pixel locking and an AppKit calibration window; objc2 exposes these calls only as unsafe and no safe wrapper exists
 growth-approved: latency bench `request` command needs one FFI block for AXIsProcessTrustedWithOptions with the prompt option; objc2 exposes it and the CFBoolean/option-key statics only as unsafe
-unsafe-in-tests=55
+growth-approved: the service caps glibc malloc arenas with one mallopt call (Linux glibc only): with one thread per connection, per-thread arenas kept about 630 MiB of freed reply memory under 128 slow clients; libc exposes mallopt only as unsafe and no safe wrapper exists
+growth-approved: limits_stress applies the service's arena cap itself (one mallopt block), since the harness keeps a second thread
+unsafe-in-tests=56

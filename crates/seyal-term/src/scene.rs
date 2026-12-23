@@ -9,6 +9,8 @@ const BOTTOM_MARGIN: f32 = 6.0;
 /// The pane grid starts right under the title bar: tabs live in the sidebar or in the title bar.
 pub(super) const GRID_TOP: f32 = TITLE_HEIGHT;
 pub(super) const HEADER_HEIGHT: f32 = 42.0;
+/// What each header row after the first adds (`ui.pane_header_lines`).
+pub(super) const HEADER_EXTRA_LINE: f32 = 16.0;
 /// Space between a card header and the first terminal row.
 const HEADER_TEXT_GAP: f32 = 4.0;
 pub(super) const PANE_CONTROL_SIZE: f32 = 24.0;
@@ -185,9 +187,10 @@ impl Geometry {
         let card_h = (y + bottom * h + inset(bottom, -1.0) - card_y).max(0.0);
         let card = [card_x, card_y, card_w, card_h];
         let first_line = HEADER_HEIGHT.max(self.appearance.metrics.text_size + 5.0);
-        // One row in every header density: detail shares the title's row (`chrome::pane_header`).
+        // One row by default: detail shares the title's row. `ui.pane_header_lines` adds rows
+        // under it (`chrome::header`), and the terminal starts below the last.
         let header_height = if self.appearance.show_header {
-            first_line
+            first_line + f32::from(self.appearance.header_lines.clamp(1, 3) - 1) * HEADER_EXTRA_LINE
         } else {
             0.0
         };

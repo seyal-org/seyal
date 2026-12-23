@@ -13,13 +13,13 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "actions.search",
         description: "Palette search: fuzzy-rank actions by title, id and keywords, with each one's presentation (title, description, group, visibility), shortcuts and whether it is available here (with a machine-readable reason)",
         scope: "read",
-        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?}, available?, visibility?:[string], limit?, offset?, brief?}",
+        params: "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}, available?, visibility?:[string], limit?, offset?, brief?}",
     },
     ActionSpec {
         name: "core.restrict",
-        description: "Narrow this connection to scopes (read,input,task,control,admin,approve) and/or targets; cannot widen. Restricted connections are denied other panes, sessions and hosts",
+        description: "Narrow this connection to scopes (read,input,task,control,admin,approve) and/or targets; cannot widen. Restricted connections are denied other panes, sessions and hosts. A token-bound socket may always narrow its own authority. grant:true marks the connection as acting for a grant, not a person; it cannot be undone",
         scope: "read",
-        params: "{scopes?:[string], target?:{sessions?:[string], panes?:[string], hosts?:[string]}}",
+        params: "{scopes?:[string], target?:{sessions?:[string], panes?:[string], hosts?:[string]}, grant?:bool}",
     },
     ActionSpec {
         name: "core.info",

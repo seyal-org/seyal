@@ -110,6 +110,8 @@ impl Fixture {
             std::env::set_var("SHELL", shell);
             std::env::set_var("HOME", &home);
             std::env::remove_var("ZDOTDIR");
+            // The runner may itself be inside a Seyal pane or another terminal that sets it.
+            std::env::remove_var("TERM_PROGRAM");
             std::env::set_var("SEYAL_CLI", env!("CARGO_BIN_EXE_seyalctl"));
         }
         let rt = Runtime::with_state(Some(root.join("state/terminal-runtime.json")));
@@ -316,6 +318,45 @@ fn setting_off_and_explicit_programs_get_no_integration_but_keep_the_pane_enviro
     );
 }
 
+#[test]
+fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let f = Fixture::new(shells()[0]);
+    let probe = |extra: Value, tag: &str| {
+        let mut p = json!({"pane": f.base, "dir": "down", "argv": ["/bin/sh", "-c",
+            format!("echo \"{tag} img=${{CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}} tp=${{TERM_PROGRAM-unset}} x=${{X_ONE-unset}} s=${{SEYAL_FORGED-unset}}\"; sleep 30")]});
+        if !extra.is_null() {
+            p["env"] = extra;
+        }
+        s(&ok(&f.rt, "pane.split", p)["session"])
+    };
+    // The default turns image previews on for Claude Code.
+    let sid = probe(Value::Null, "a");
+    wait_text(&f.rt, &sid, "a img=1 tp=ghostty x=unset s=unset");
+    // The setting is a list; Seyal's own names and malformed entries are ignored.
+    ok(
+        &f.rt,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": "X_ONE=two words, TERM_PROGRAM=custom, bad name=1, SEYAL_FORGED=1, 9X=1, noequals"}),
+    );
+    let sid = probe(Value::Null, "b");
+    wait_text(&f.rt, &sid, "b img=unset tp=custom x=two words s=unset");
+    // A variable the pane sets itself is never replaced.
+    let sid = probe(json!({"X_ONE": "mine", "TERM_PROGRAM": "mine"}), "c");
+    wait_text(&f.rt, &sid, "c img=unset tp=mine x=mine s=unset");
+    // Empty adds nothing.
+    ok(
+        &f.rt,
+        "settings.set",
+        json!({"key": "terminal.pane_env", "value": ""}),
+    );
+    let sid = probe(Value::Null, "d");
+    wait_text(&f.rt, &sid, "d img=unset tp=");
+    // The fixture clears the inherited name, so an empty setting adds none.
+    assert!(text(&f.rt, &sid).contains("d img=unset tp=unset "));
+    assert!(text(&f.rt, &sid).contains(" x=unset s=unset"));
+}
+
 fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
     let dir = tmp("sock");
     std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
@@ -469,6 +510,44 @@ fn zsh_runs_the_dotfiles_of_a_zdotdir_the_user_set_and_gives_it_back() {
     until("marks", || f.prompts(&sid)["available"] == true);
     // SAFETY: ENV_LOCK is held.
     unsafe { std::env::remove_var("ZDOTDIR") };
+}
+
+#[test]
+fn zsh_keeps_the_fpath_path_and_hooks_a_user_sets_in_their_zshrc() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+    else {
+        common::skipped("zsh is not installed");
+        return;
+    };
+    let f = Fixture::new(zsh);
+    // `typeset` and these changes run at the top level of the user's file: they must still be
+    // in effect once the shell is at its prompt, or plugins that depend on them break.
+    std::fs::write(
+        f.home.join(".zshrc"),
+        "typeset -U path fpath\n\
+         fpath=(/seyal-test-fpath $fpath)\n\
+         path=(/seyal-test-path $path)\n\
+         seyal_test_hook() { :; }\n\
+         precmd_functions+=(seyal_test_hook)\n\
+         PROMPT='zs> '\n",
+    )
+    .unwrap();
+    let (_, sid) = f.shell_pane(&f.base, &[]);
+    wait_text(&f.rt, &sid, "zs>");
+    send(
+        &f.rt,
+        &sid,
+        "echo \"fp=${fpath[(r)/seyal-test-fpath]} path=${path[(r)/seyal-test-path]} hook=${precmd_functions[(r)seyal_test_hook]}\"",
+    );
+    wait_text(
+        &f.rt,
+        &sid,
+        "fp=/seyal-test-fpath path=/seyal-test-path hook=seyal_test_hook",
+    );
+    until("marks", || f.prompts(&sid)["available"] == true);
 }
 
 fn cursor(r: &Arc<Runtime>, sid: &str) -> (u64, u64) {

@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  merge_group:
 
 concurrency:
   group: ci-quick-${{ github.ref }}
@@ -19,7 +20,7 @@ jobs:
     permissions:
       contents: read
     env:
-      BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+      BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false, fetch-depth: 0 }
@@ -41,6 +42,7 @@ jobs:
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
+      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
       - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
 
   docs:

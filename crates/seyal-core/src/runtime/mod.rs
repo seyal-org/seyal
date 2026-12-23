@@ -34,6 +34,9 @@ mod hints;
 #[cfg(test)]
 mod idle_tests;
 mod layout_call;
+#[cfg(test)]
+mod layout_id_tests;
+mod layout_ids;
 pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
@@ -74,7 +77,8 @@ pub(crate) struct SessionIds {
     reserved: u64,
     block: u64,
 }
-/// File (in the state directory) holding the highest pane, tab or workspace number ever saved.
+/// File (in the state directory) holding the highest pane, tab or workspace number that may have
+/// been issued: the end of the reserved block (`layout_ids`), written before any id in it is used.
 /// It survives a lost or damaged layout file, so such ids are not issued twice either.
 const LAYOUT_ID_MARK: &str = "layout-id-hwm";
 
@@ -106,6 +110,14 @@ pub struct Runtime {
     pub(crate) life: Arc<lifecycle::Lifecycle>,
     pub(crate) extension_actions: Mutex<crate::runtime::embedder::ExtensionActions>,
     pub(crate) sessions: crate::lockrank::Ranked<HashMap<String, Arc<Session>>>,
+    /// Sessions removed from the public table whose child has not yet been confirmed exited.
+    /// Peer classification preserves their restriction; creation counts these against the session
+    /// cap while their child is alive; the supervisor sweep drops them once it has exited.
+    pub(crate) closing_sessions: Mutex<HashMap<String, Vec<Arc<Session>>>>,
+    /// Processes a session's exited child left in its terminal session (background jobs), kept
+    /// classified as that session's pane until the last one exits. Taken after
+    /// `closing_sessions`.
+    pub(crate) orphans: Mutex<Orphans>,
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
@@ -114,6 +126,8 @@ pub struct Runtime {
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
+    #[cfg(test)]
+    pub(crate) session_end_checkpoint: Mutex<Option<SessionEndHook>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -142,8 +156,13 @@ pub struct Runtime {
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
     state_lock: Mutex<Option<crate::statelock::Claim>>,
-    /// The layout id mark already on disk (written before the layout that uses it).
+    /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
+    /// Serialises writes of that mark; see `layout_ids`.
+    mark_w: Mutex<layout_ids::MarkWriter>,
+    /// Set when the persisted layout id mark is unreadable: no pane, tab or workspace id is
+    /// issued (fail closed).
+    layout_ids_blocked: Option<String>,
     pub(crate) model: crate::lockrank::Ranked<Model>,
     undo_closed: Mutex<VecDeque<ClosedPane>>,
     pub(crate) state_file: Option<std::path::PathBuf>,
@@ -167,13 +186,41 @@ pub struct Runtime {
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
-    observed_agents: Mutex<std::collections::HashMap<String, String>>,
+    pub(crate) observed_agents: Mutex<std::collections::HashMap<String, String>>,
     pub(crate) timeline: Mutex<crate::timeline::Recorder>,
 }
 
 #[cfg(test)]
 pub(crate) type SessionStartHook =
     Arc<dyn Fn(&Runtime, SessionStartCheckpoint, Option<i32>) + Send + Sync>;
+
+/// Processes that sessions' exited children left in their terminal sessions. A terminal
+/// session's id is its leader's pid, and the OS does not reuse a pid while it still names a live
+/// session, so a process in that session is one the child left behind. Whether a session's
+/// leftovers have been read is kept on that `Session`, never by pid.
+#[derive(Default)]
+pub(crate) struct Orphans {
+    /// Terminal-session id to what is tracked there. Bounded by `MAX_SESSIONS`: when full, an
+    /// exited child's leftovers stay unread, and so still placed through its session (fail
+    /// closed), until there is room.
+    pub(crate) tracked: HashMap<i32, Orphaned>,
+    /// When the process table was last read: at most once a second.
+    pub(crate) read_at: Option<Instant>,
+}
+
+pub(crate) struct Orphaned {
+    pub(crate) session: String,
+    /// Processes last seen in the terminal session. Checked each sweep without starting a
+    /// process; the table is read again only once none of them is left.
+    pub(crate) members: Vec<i32>,
+}
+
+/// Failed process-table reads after which an exited child's leftovers are settled unread (they
+/// are then no longer placed, as before this tracking existed).
+pub(crate) const ORPHAN_READ_ATTEMPTS: u8 = 10;
+
+#[cfg(test)]
+pub(crate) type SessionEndHook = Arc<dyn Fn(&Runtime, &str) + Send + Sync>;
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -273,12 +320,17 @@ impl Runtime {
 
     /// Where the standard runtime keeps its layout (settings and other state sit beside it).
     pub fn default_state_file() -> std::path::PathBuf {
-        // SEYAL_STATE_DIR points tests and tools at a private directory; the user's real state is
-        // never touched by them.
+        let dir = Self::default_state_dir();
+        let _ = crate::private::create_dir(&dir);
+        if std::env::var_os("SEYAL_STATE_DIR").is_none() {
+            let _ = crate::private::tighten_dir(&dir);
+        }
+        dir.join("terminal-runtime.json")
+    }
+
+    pub(crate) fn default_state_dir() -> std::path::PathBuf {
         if let Some(dir) = std::env::var_os("SEYAL_STATE_DIR") {
-            let dir = std::path::PathBuf::from(dir);
-            let _ = std::fs::create_dir_all(&dir);
-            return dir.join("terminal-runtime.json");
+            return dir.into();
         }
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(std::path::PathBuf::from)
@@ -287,10 +339,7 @@ impl Runtime {
                     .map(|home| std::path::PathBuf::from(home).join(".local/state"))
             })
             .unwrap_or_else(std::env::temp_dir);
-        let dir = base.join("seyal-next");
-        let _ = crate::private::create_dir(&dir);
-        let _ = crate::private::tighten_dir(&dir);
-        dir.join("terminal-runtime.json")
+        base.join("seyal-next")
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
@@ -390,6 +439,7 @@ impl Runtime {
             },
             Some(Err(e)) => (0, Some(format!("{SESSION_HWM} is unreadable: {e}"))),
         };
+        let layout_ids_blocked = mark_blocked.clone();
         let ids_blocked = ids_blocked.or(mark_blocked);
         let next_session_id = model
             .panes
@@ -408,6 +458,7 @@ impl Runtime {
             .max(hwm);
         let work = crate::work::Store::load(work_dir);
         let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
+        let claimed = claim.is_some();
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
@@ -424,6 +475,8 @@ impl Runtime {
                 "sessions",
                 HashMap::new(),
             ),
+            closing_sessions: Mutex::new(HashMap::new()),
+            orphans: Mutex::new(Orphans::default()),
             requests: Mutex::new(Default::default()),
             pane_tree: crate::lockrank::Ranked::with_default(
                 crate::lockrank::rank::PANE_TREE,
@@ -433,6 +486,8 @@ impl Runtime {
             saved_host_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            session_end_checkpoint: Mutex::new(None),
             #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -469,6 +524,8 @@ impl Runtime {
             ids_blocked,
             state_lock: Mutex::new(claim),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
+            mark_w: layout_ids::mark_writer(),
+            layout_ids_blocked,
             log: Mutex::new(Log::default()),
             log_cv: std::sync::Condvar::new(),
             save_ticket: std::sync::atomic::AtomicU64::new(0),
@@ -489,6 +546,7 @@ impl Runtime {
             observed_agents: Mutex::new(HashMap::new()),
             timeline: Mutex::default(),
         });
+        rt.limit_layout_ids();
         {
             let st = rt.st.persist.locked();
             if st.migrated_from.is_some() || st.recovered_from.is_some() {
@@ -498,6 +556,10 @@ impl Runtime {
         }
         if let Some(d) = &rt.st.dir {
             rt.restore_jobs(d.join("jobs"));
+            // Only the directory's one writer may remove files an earlier run left.
+            if claimed {
+                crate::agents::sweep_report_dir(d);
+            }
         }
         rt.drop_stale_pane_tokens();
         // The approved record of the consent settings exists from the first start, with or
@@ -531,6 +593,7 @@ impl Runtime {
                     crate::system_theme::refresh_system_is_dark();
                 }
                 runtime.expire_closed();
+                runtime.sweep_closing_sessions();
                 runtime.sweep_jobs();
                 runtime.sweep_requests();
                 runtime.sweep_auto_detect();
@@ -631,6 +694,19 @@ impl Runtime {
         }
     }
 
+    /// Runs after an ended or replaced process is published as closing, before it is signalled.
+    #[cfg(test)]
+    pub(crate) fn checkpoint_session_end(&self, id: &str) {
+        let hook = self
+            .session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(self, id);
+        }
+    }
+
     /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
     /// Every use that decides access goes through here, so a poisoned table is never served as is.
     pub(crate) fn tokens(&self) -> crate::lockrank::RankGuard<'_, crate::security::token::Tokens> {
@@ -674,6 +750,7 @@ impl Runtime {
                 .locked()
                 .frozen
                 .get_or_insert_with(|| HANDED_OFF.into());
+            self.set_layout_mark_handed_off(true);
         }
         *self.state_lock.locked() = None;
     }
@@ -717,6 +794,8 @@ impl Runtime {
                     if p.frozen.as_deref() == Some(HANDED_OFF) {
                         p.frozen = None;
                     }
+                    // The mark is ours again, whatever else keeps the layout file frozen.
+                    self.set_layout_mark_handed_off(false);
                 }
                 self.save_layout();
                 self.flush_stores();
@@ -903,8 +982,10 @@ impl Runtime {
     }
 
     /// Saves the layout. The model is copied under its lock and the lock is released before any
-    /// file I/O, so a slow disk never blocks layout readers or writers. A ticket taken under the
-    /// model lock orders the writes: a snapshot older than the one already on disk is dropped.
+    /// file I/O, so a slow disk never blocks layout readers or writers here (the layout id mark is
+    /// the exception: it is synced under the model lock once per 64 new ids, see `layout_ids`).
+    /// A ticket taken under the model lock orders the writes: a snapshot older than the one
+    /// already on disk is dropped.
     pub(crate) fn save_layout(&self) {
         if self.state_file.is_none() {
             return;
@@ -938,21 +1019,13 @@ impl Runtime {
         }
         // The id mark is durable before the layout that uses those ids is written, and whether or not
         // the layout may be written: a frozen layout still issues ids that a restart must not reuse.
-        let mark = snap.id_mark();
-        let mut mark_err = None;
-        if let Some(d) = self
-            .st
-            .dir
-            .as_ref()
-            .filter(|_| mark > self.layout_mark.load(Ordering::SeqCst))
-        {
-            let r =
-                crate::private::write_durable(&d.join(LAYOUT_ID_MARK), mark.to_string().as_bytes());
-            if r.is_ok() {
-                self.layout_mark.store(mark, Ordering::SeqCst);
-            }
-            mark_err = r.err().map(|e| format!("{:?}", e.kind()));
-        }
+        // Ids are reserved ahead (`layout_ids`), so this writes only for a layout from before the
+        // mark existed (its ids came from the layout file).
+        let mark_err = match self.write_layout_mark(snap.id_mark()) {
+            Ok(()) => None,
+            Err(layout_ids::MarkError::HandedOff) => Some("handed off".to_string()),
+            Err(layout_ids::MarkError::Io(e)) => Some(format!("{:?}", e.kind())),
+        };
         if self.model.is_poisoned() {
             // A panic left the layout half-changed: it is never written (until a restart).
             self.st
@@ -1048,6 +1121,11 @@ impl Runtime {
         let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
         let mut detected: HashMap<String, String> = HashMap::new();
         let live: std::collections::HashSet<String> = sessions.iter().cloned().collect();
+        // Records this sweep itself made earlier (not a person's or an agent's own start). Read
+        // here, before `agents` is locked below, so the two locks keep one order.
+        let auto_names: std::collections::HashSet<String> =
+            self.observed_agents.locked().values().cloned().collect();
+
         // A session an agent was started or registered on already has its agent: a record seen
         // from the foreground program would be a second one for the same pane, with its own
         // (unknown) state. The registered agent is the one; detection only fills the gaps.
@@ -1079,9 +1157,18 @@ impl Runtime {
                     for (kind, km) in &manifest.manifest.kinds {
                         if km.process_names.contains(&proc_name) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
-                            detected.insert(sid.clone(), agent_name.clone());
-
                             let mut agents = self.agents.locked();
+                            // One record per occupant: a session that already holds an agent (a
+                            // manual start, a hook's registration) is that agent. A second record
+                            // from the process name alone would show the same program twice.
+                            if agents.values().any(|a| {
+                                a.session == sid
+                                    && a.name != agent_name
+                                    && !auto_names.contains(&a.name)
+                            }) {
+                                break;
+                            }
+                            detected.insert(sid.clone(), agent_name.clone());
                             if !agents.contains_key(&agent_name) {
                                 let now = Instant::now();
                                 let pane = self
@@ -1102,12 +1189,24 @@ impl Runtime {
                                         role: None,
                                         lifetime: crate::agent::Lifetime::Persistent,
                                         report: None,
+                                        submission_generation: 0,
+                                        report_generation: 0,
+                                        submission_report: None,
+                                        submission_seq: 0,
+                                        awaiting_reported_idle: false,
+                                        reported_work: None,
+                                        completion_emitted: false,
                                         provider_session: None,
+                                        transcript: None,
                                         created: now,
                                         state_since: now,
+                                        observed_work_ended: None,
                                         last_state: crate::agent::State::Unknown,
+                                        last_display_state: crate::agent::State::Unknown,
                                         last_wait: None,
                                         wait_since: now,
+                                        turn_record: Default::default(),
+                                        conversation: Default::default(),
                                     },
                                 );
                                 drop(agents);
@@ -1118,6 +1217,9 @@ impl Runtime {
                                         "kind": kind,
                                         "session": sid,
                                         "source": "observed",
+                                        // The program's name matched; nothing on screen was
+                                        // checked and nothing was reported. Not authority.
+                                        "evidence": "process_name",
                                     }),
                                 );
                             }

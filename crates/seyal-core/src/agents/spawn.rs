@@ -22,7 +22,39 @@ const ON_DESCENDANT: &[(&str, &str)] = &[
     ("agent.describe", "agent"),
     ("agent.explain", "agent"),
     ("agent.focus", "agent"),
+    ("thread.get", "agent"),
+    ("thread.transcript", "agent"),
 ];
+
+/// The parameter of `method` that names the agent or task [`Runtime::spawn_gate`] decides about,
+/// when there is one.
+pub(crate) fn target_param(method: &str) -> Option<&'static str> {
+    match method {
+        "agent.result" | "agent.delegation" | "agent.handovers" => Some("task"),
+        "agent.wait" => Some("agents"),
+        "agent.handover" => Some("to"),
+        _ => ON_DESCENDANT
+            .iter()
+            .find(|(m, _)| *m == method)
+            .map(|d| d.1),
+    }
+}
+
+/// Whether [`Runtime::spawn_gate`] decides `method` for a pane's own agent.
+pub(crate) fn decided_by_spawn(method: &str) -> bool {
+    matches!(
+        method,
+        "agent.start"
+            | "agent.handover"
+            | "agent.handovers"
+            | "agent.result"
+            | "agent.delegation"
+            | "agent.wait"
+            | "approval.request"
+            | "approval.status"
+            | "approval.run"
+    ) || ON_DESCENDANT.iter().any(|(m, _)| *m == method)
+}
 
 impl Runtime {
     fn owns_agent(&self, session: &str, name: &str) -> bool {
@@ -39,19 +71,7 @@ impl Runtime {
         params: &Value,
     ) -> Option<Result<(), ErrorBody>> {
         let (pane, session) = crate::access::spawn_source(caller)?;
-        let handled = matches!(
-            method,
-            "agent.start"
-                | "agent.handover"
-                | "agent.handovers"
-                | "agent.result"
-                | "agent.delegation"
-                | "agent.wait"
-                | "approval.request"
-                | "approval.status"
-                | "approval.run"
-        ) || ON_DESCENDANT.iter().any(|(m, _)| *m == method);
-        if !handled {
+        if !decided_by_spawn(method) {
             return None;
         }
         let denied = |m: String| Some(Err(err("denied", m)));
@@ -61,8 +81,8 @@ impl Runtime {
         {
             return denied(format!("{method} needs scope {scope}"));
         }
-        // A pane with no agent record gets one, as it would for pane.report.
-        let me = self.register_pane_agent(pane, session);
+        // Asking creates nothing; only a start or a handover that goes ahead makes the record.
+        let me = self.pane_agent_name(pane, session);
         match method {
             "agent.start" | "agent.handover" => {
                 let start = if method == "agent.handover" {
@@ -184,6 +204,8 @@ impl Runtime {
                         | "agent.explain"
                         | "agent.close_impact"
                         | "agent.children"
+                        | "thread.get"
+                        | "thread.transcript"
                 );
                 if self.owns_agent(session, target) || (read_only && target == me) {
                     Some(Ok(()))
@@ -194,5 +216,58 @@ impl Runtime {
                 }
             }
         }
+    }
+}
+
+/// One agent record: the session it occupies and when the record was made.
+pub(crate) type Occupant = (String, std::time::Instant);
+
+impl Runtime {
+    /// The record `name` names now, if the ambient caller may reach it; `Ok(None)` when no
+    /// agent has the name. `spawn_gate` decided for the name before the handler ran. This
+    /// decides the same lineage rule again for the exact record the handler will read, so a
+    /// rename or a reused name in between cannot redirect the read. Callers that are not pane
+    /// tokens are left to the gate.
+    pub(crate) fn reachable_occupant(&self, name: &str) -> Result<Option<Occupant>, ErrorBody> {
+        let Some(occupant) = self
+            .agents
+            .locked()
+            .get(name)
+            .map(|a| (a.session.clone(), a.created))
+        else {
+            return Ok(None);
+        };
+        let caller = crate::access::current();
+        if let Some((_, own)) = crate::access::spawn_source(&caller)
+            && own != occupant.0
+            && !self.pane_tree.locked().owns(own, &occupant.0)
+        {
+            return Err(err(
+                "denied",
+                format!("{name} is not your own agent or one of its descendants"),
+            ));
+        }
+        Ok(Some(occupant))
+    }
+
+    /// Runs `f` on the record `name` names, under the agents lock, only while it is still the
+    /// record `occupant` identified. Keep `f` short: it runs with the lock held.
+    pub(crate) fn with_occupant<T>(
+        &self,
+        name: &str,
+        occupant: &Occupant,
+        f: impl FnOnce(&mut crate::agent::Agent) -> T,
+    ) -> Result<T, ErrorBody> {
+        let mut agents = self.agents.locked();
+        let agent = agents
+            .get_mut(name)
+            .filter(|a| a.session == occupant.0 && a.created == occupant.1)
+            .ok_or_else(|| {
+                err(
+                    "agent_replaced",
+                    format!("agent {name} changed while it was read; ask again"),
+                )
+            })?;
+        Ok(f(agent))
     }
 }

@@ -11,13 +11,15 @@ At startup, the desktop attempts to register the server with installed clients w
 
 For a manual setup, add an MCP server named `seyal` with **stdio** transport, the absolute path to the bundled executable, and one argument, `--mcp`. For a standard macOS install the executable is `/Applications/Seyal.app/Contents/MacOS/seyal-term`. Adjust it if the app lives elsewhere.
 
-With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview its built-in registration commands.
+With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable with no arguments. Core can preview registration commands without running the profile’s list or add command. **Not in release 2026.12.16**
 
 ```sh
 seyalctl setup --dry-run
 ```
 
-Run `seyalctl setup` to register both supported clients found on the machine, or `seyalctl setup codex` to register only Codex. See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
+With the daemon running and `mcp.grant` enabled, run `seyalctl setup` to register installed clients that have registration forms in the active manifest, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. **Not in release 2026.12.16**
+
+See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
 
 ## Grant access
 
@@ -59,13 +61,31 @@ The shared profile permits reading, terminal input, task actions, and session co
 
 ## Discover tools and verify
 
-Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. Each call is checked against the grant.
+Ask the MCP client to use `tools/list` and try a read action such as listing the recognized agents. An empty agent list is a valid result. The curated names include `seyal_agent_list` and `seyal_layout_get`. `seyal_call` can dispatch other allowed actions by name. **Not in release 2026.12.16:** that includes `thread.transcript`, which an agent in a pane can use to read its descendants' newest assistant messages, or its own newest messages ([coordinate agents](/agents/coordination/#read-an-agents-transcript)). Each call is checked against the grant.
 
 Set `SEYAL_MCP_PROFILE=full` in the client environment to list all tools available to the caller. This changes discovery only. If calls report that the MCP profile is off, check the selected runtime, token or shared grant, and requested scope.
+
+## Long waits and concurrent calls
+
+**Not in release 2026.12.16.** The stdio adapter can run up to eight waits on dedicated connections. Routine calls such as reads and lists use a separate connection and run in input order, with room for eight queued calls. Wait replies can arrive out of order. Match replies by their JSON-RPC `id`. The same grant applies to every connection.
+
+**Not in release 2026.12.16.** Presenting a token with `core.auth` binds the adapter to that token on future waits and reconnects. An adapter already bound to an environment or in-band token refuses a second presentation. If Seyal refuses the presentation or the result is uncertain, later calls require an adapter restart. Use a reusable token to authorize additional connections.
+
+**Not in release 2026.12.16.** A ninth outstanding wait receives JSON-RPC error `-32000` while routine calls can still run. A full routine queue also returns `-32000`. Retry after a call finishes. The reader handles `initialize`, `ping`, and cancellation directly.
+
+**Not in release 2026.12.16.** A call counts as a wait when Seyal would hold it: the waiting actions, `agent.prompt`, `agent.start` with `wait_ready: true`, `agent.delegate` with a `prompt`, and `agent.cancel` unless it passes `wait_ms: 0`. To stop an agent while every wait is busy, call `agent.cancel` with `wait_ms: 0`. It sends the cancel and returns at once without waiting for the agent to stop; read the agent's state afterwards.
+
+**Not in release 2026.12.16.** To cancel a wait, send a `notifications/cancelled` notification with the wait's original JSON-RPC ID in `params.requestId`. A cancelled observation returns error `-32800` on its original ID. An action that may already have changed state returns `outcome_unknown`. Other waits continue.
+
+**Not in release 2026.12.16.** When the client narrows the adapter with `core.restrict`, the adapter applies the same restriction to the connection of every later wait. It keeps up to 32 distinct restrictions for each adapter process. Repeating a restriction it already applied always works. A new one past that limit is refused with `too many distinct restrictions in one session` and is not sent. Restart the adapter to start over.
+
+**Not in release 2026.12.16.** If Seyal refuses a restriction, the connection that asked holds no access. If the connection fails after the restriction was sent, the adapter cannot tell whether it applied. In both cases the adapter refuses later waits and reconnections with an error that ends `restart the adapter`, so no connection holds more than you asked for. A restriction that could not be sent at all changes nothing: retry it. Losing the daemon between calls is not a refusal: the adapter reconnects on the next call and applies the restrictions again.
 
 ## Revoke access
 
 Set `mcp.grant` to `false` to disable the shared profile. Seyal immediately invokes cleanup for jobs, agents and sessions tracked under that grant. It refuses each shared-profile connection's next call. You can also switch off **Integrate with installed agents** in **Settings > Agents** (**Not in release 2026.12.16**).
+
+Turning the profile on again does not restart what agents scheduled or queued before. (**Not in release 2026.12.16**: there, that work continues when you turn the profile back on.)
 
 In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns the shared profile off and can immediately stop its tracked work. The development branch enables the shared profile on the same reset (**Not in release 2026.12.16**). To reset another preference, use a [single-key reset](/configure/customize/#reset).
 
@@ -73,6 +93,8 @@ In release 2026.12.16, a shared CLI reset that includes `mcp.grant` turns the sh
 seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
 ```
 
-Revoke individually issued tokens with `token.revoke` and the token ID. Change or remove the client's server configuration if it should no longer launch the adapter.
+Revoke individually issued tokens with `token.revoke` and the token ID. Work the token started after you approved a request for it stops too, and messages it left waiting are not sent. (**Not in release 2026.12.16**: there, work started through an approval keeps running.) Change or remove the client's server configuration if it should no longer launch the adapter.
 
 Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md) for the complete shared profile and token behavior.
+
+**Not in release 2026.12.16.** Cancelling a wait after dispatching an action that can change state can return `outcome_unknown`. Inspect the target before retrying. For example, `agent.get` can show the submission stamp of a prompt that was already sent.

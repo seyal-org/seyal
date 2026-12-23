@@ -1,6 +1,7 @@
 //! Host check and the remote API bridge.
 
 use super::profile::Profile;
+use crate::access;
 use crate::proto::ErrorBody;
 use crate::remote::Output;
 use crate::remote::hosts::Op;
@@ -57,6 +58,68 @@ pub(crate) fn refusal_ran_nothing(code: &str) -> bool {
             | "unsupported"
             | "missing_feature"
     )
+}
+
+/// The option of `seyalctl` that holds the call it makes to the limits given with it.
+pub(crate) const LIMITS: &str = "--limits";
+/// How that `seyalctl` exits when the limits could not be applied, so it made no call.
+pub(crate) const NOT_CALLED: i32 = 75;
+
+/// What a caller holds, as `core.restrict` parameters for another daemon: a fresh connection there
+/// holds every scope. It gets this caller's scopes and the one `method`. Target lists are this
+/// daemon's ids and mean nothing there, so a caller limited to some targets gets none; a grant is
+/// named as one, or that daemon would take it for a person.
+fn limits_there(caller: &access::Caller, method: &str) -> Value {
+    let mut limits = json!({"scopes": caller.scopes, "actions": [method]});
+    let none = |l: &Option<Vec<String>>| l.as_ref().map(|_| json!([]));
+    if caller.restricted() {
+        limits["target"] = json!({"sessions": none(&caller.sessions),
+            "panes": none(&caller.panes), "hosts": none(&caller.hosts)});
+    }
+    if caller.is_grant() {
+        limits["grant"] = json!(true);
+    }
+    limits
+}
+
+/// Narrows `c`, a connection to another daemon, to `limits` (`core.restrict` parameters that name
+/// scopes and actions). Believes the answer, not the request: an error means the connection may
+/// hold more, and nothing may be called over it. A passing refusal keeps its code.
+pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<(), ErrorBody> {
+    use crate::client::ClientError;
+    let got = c
+        .call("core.restrict", limits.clone())
+        .map_err(|e| match e {
+            ClientError::Service(e) if matches!(e.code.as_str(), "busy" | "shutting_down") => e,
+            e => err(
+                "remote_failed",
+                format!("remote would not narrow the connection: {e}"),
+            ),
+        })?;
+    let within = |got: &Value, asked: &Value| {
+        let (Some(got), Some(asked)) = (got.as_array(), asked.as_array()) else {
+            return false;
+        };
+        got.iter().all(|x| asked.contains(x))
+    };
+    let targets = ["sessions", "panes", "hosts"].iter().all(|k| {
+        let asked = &limits["target"][*k];
+        asked.is_null() || within(&got["target"][*k], asked)
+    });
+    if !within(&got["scopes"], &limits["scopes"]) || got["actions"] != limits["actions"] || !targets
+    {
+        return Err(err(
+            "remote_failed",
+            "remote did not narrow the connection to this caller's limits and this action; nothing was called",
+        ));
+    }
+    if limits["grant"] == true && got["grant"] != true {
+        return Err(err(
+            "missing_feature",
+            "Seyal on the other machine cannot tell a grant from a person; nothing was called. Update Seyal there, or make the call yourself",
+        ));
+    }
+    Ok(())
 }
 
 /// What an ssh run of a state-changing request tells about its key. A spawn failure sent nothing;
@@ -148,8 +211,14 @@ impl Runtime {
                 ))?
             ),
         };
-        let owner = crate::access::ambient()
+        let owner = access::ambient()
             .and_then(|c| c.token)
+            // One owner for every opt-in, also after it was renewed: a key that already ran on the
+            // host must still be found, or a retry would run it again.
+            .map(|t| match crate::profiles::is_opt_in(&t) {
+                true => crate::profiles::OPT_IN_TOKEN.into(),
+                false => t,
+            })
             .unwrap_or_else(|| "local".into());
         let id = (owner, host.to_string(), key.clone());
         let retry = p["retry_uncertain"].as_bool().unwrap_or(false);
@@ -433,7 +502,7 @@ impl Runtime {
         };
         // The bridged action must be one this caller could run here: a bridge never widens scope
         // or target limits (it is not a way to reach `approve` actions on another host).
-        self.gate(&crate::access::current(), method, &params)?;
+        self.gate(&access::current(), method, &params)?;
         if let Some(fid) = p["forward_id"].as_str() {
             let sock = {
                 let f = self.rx.fwd.locked();
@@ -450,39 +519,14 @@ impl Runtime {
             // drops after the request was written leaves the outcome unknown (`outcome_uncertain`).
             // The outer error is the link (nothing known about the outcome); the inner one is the
             // remote daemon's own typed answer, which settles the key like any reply.
-            let caller = crate::access::current();
+            let caller = access::current();
             let send = || -> Result<Result<Value, ErrorBody>, KeyedErr> {
                 let mut c = crate::client::Client::connect(&sock).map_err(|e| {
                     KeyedErr::Forget(err("remote_failed", format!("forwarded socket: {e}")))
                 })?;
                 // The forwarded socket is the remote daemon's own: a fresh connection there holds
-                // every scope. Narrow it to what this caller holds here (scopes) and to this one
-                // method before anything is sent; if the remote will not narrow, nothing is called.
-                // Target lists are this daemon's ids and mean nothing there: a caller limited to
-                // some sessions or panes gets none on the remote.
-                let mut restrict = json!({"scopes": caller.scopes, "actions": [method]});
-                if caller.sessions.is_some() || caller.panes.is_some() {
-                    restrict["target"] = json!({"sessions": [], "panes": []});
-                }
-                let narrowed = c.call("core.restrict", restrict).map_err(|e| {
-                    KeyedErr::Forget(err(
-                        "remote_failed",
-                        format!("remote would not narrow the connection: {e}"),
-                    ))
-                })?;
-                // Believe the answer, not the request.
-                let within = narrowed["scopes"].as_array().is_some_and(|l| {
-                    l.iter().all(|s| {
-                        s.as_str()
-                            .is_some_and(|s| caller.scopes.iter().any(|c| c == s))
-                    })
-                }) && narrowed["actions"] == json!([method]);
-                if !within {
-                    return Err(KeyedErr::Forget(err(
-                        "remote_failed",
-                        "remote did not narrow the connection to this caller's scopes and this action; nothing was called",
-                    )));
-                }
+                // every scope. Narrowed before anything is sent; if that fails, nothing is called.
+                narrow(&mut c, &limits_there(&caller, method)).map_err(KeyedErr::Forget)?;
                 match c.call_checked(method, params.clone()) {
                     // A refusal that ran nothing (the client's own size check before anything is
                     // sent, the remote's busy or shutting down) is not a completed operation.
@@ -507,14 +551,57 @@ impl Runtime {
             return reply;
         }
         // No shell interpolation of untrusted text: every argument is single-quoted.
-        let cmd = format!("seyalctl {} {}", quote(method), quote(&params.to_string()));
+        let request = format!("{} {}", quote(method), quote(&params.to_string()));
+        // `seyalctl` there opens a connection that holds every scope, so it is told what this
+        // caller holds. One that holds everything has nothing to tell, and its call also works
+        // with a remote from before the option.
+        let caller = access::current();
+        let limited = !caller.unlimited();
+        let cmd = if limited {
+            let limits = limits_there(&caller, method).to_string();
+            format!("seyalctl {LIMITS} {} {request}", quote(&limits))
+        } else {
+            format!("seyalctl {request}")
+        };
+        let to = dur(p, 30_000);
+        let send = || -> Result<Output, KeyedErr> {
+            let o = self.host_run(&prof, &cmd, None, to).map_err(|e| {
+                if nothing_sent(&e.code) {
+                    KeyedErr::Forget(e)
+                } else {
+                    KeyedErr::Uncertain(e)
+                }
+            })?;
+            if limited && o.status != Some(0) {
+                // An older `seyalctl` takes the option for the action's name.
+                if o.stderr.contains(&format!("no action {LIMITS}")) {
+                    return Err(KeyedErr::Forget(err(
+                        "missing_feature",
+                        format!(
+                            "Seyal on {} cannot hold this call to the caller's limits; nothing was called. Update Seyal there, or make the call yourself",
+                            prof.label
+                        ),
+                    )));
+                }
+                let e = remote_error(&o.stderr);
+                if o.status == Some(NOT_CALLED) || refusal_ran_nothing(&e.code) {
+                    return Err(KeyedErr::Forget(e));
+                }
+            }
+            Ok(o)
+        };
         let changing = self
             .policy_of(method)
             .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
         let o = if changing {
-            self.run_op(&prof, p, &cmd, dur(p, 30_000))?.0
+            // The key names the request, whatever limits it was sent with.
+            let digest = op_digest("exec", &format!("seyalctl {request}"));
+            self.run_keyed(&prof.id, p, digest, send)?.0
         } else {
-            self.host_run(&prof, &cmd, None, dur(p, 30_000))?
+            match send() {
+                Ok(o) => o,
+                Err(KeyedErr::Forget(e) | KeyedErr::Uncertain(e)) => return Err(e),
+            }
         };
         if o.status != Some(0) {
             let msg = o.stderr;

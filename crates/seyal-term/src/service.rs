@@ -14,6 +14,8 @@ use std::{
 };
 
 use serde_json::json;
+#[cfg(any(feature = "embedded", test))]
+use seyal_client::ClientError;
 use seyal_client::{Client, socket};
 #[cfg(feature = "embedded")]
 use seyal_core::runtime::{ActionSpec, Runtime};
@@ -22,6 +24,29 @@ use seyal_protocol::ErrorBody;
 
 #[cfg(feature = "embedded")]
 use super::{diagnostics, notify, windows};
+
+#[derive(Debug)]
+pub(crate) struct ServiceError(String);
+
+impl std::fmt::Display for ServiceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ServiceError {}
+
+impl From<&'static str> for ServiceError {
+    fn from(message: &'static str) -> Self {
+        Self(message.into())
+    }
+}
+
+impl From<String> for ServiceError {
+    fn from(message: String) -> Self {
+        Self(message)
+    }
+}
 
 /// Bumped when a window and a service of different builds can no longer talk (screen sync, the
 /// window actions). Version 1 keeps the plain socket name so `seyalctl` finds it unchanged.
@@ -80,7 +105,7 @@ fn log_file_for(name: Option<&str>) -> PathBuf {
 }
 
 #[cfg(feature = "embedded")]
-fn quit_all_action(rt: &Arc<Runtime>) -> Result<(), ErrorBody> {
+pub(crate) fn quit_all_action(rt: &Arc<Runtime>) -> Result<(), ErrorBody> {
     let weak = Arc::downgrade(rt);
     rt.register_untargeted_action(
         ActionSpec {
@@ -108,13 +133,28 @@ fn quit_all_action(rt: &Arc<Runtime>) -> Result<(), ErrorBody> {
 /// Runs the service until it is stopped. Does not return while serving.
 #[cfg(feature = "embedded")]
 pub(crate) fn run(name: Option<String>) -> Result<(), String> {
+    let socket = socket_for(name.as_deref(), SERVICE_PROTOCOL);
+    run_on_socket(name, socket, None).map_err(|error| error.to_string())
+}
+
+#[cfg(feature = "embedded")]
+pub(crate) fn adopt(handoff: PathBuf, public: PathBuf) -> Result<(), ServiceError> {
+    let name = session_for_socket(&public)?;
+    run_on_socket(name, public, Some(handoff))
+}
+
+#[cfg(feature = "embedded")]
+fn run_on_socket(
+    name: Option<String>,
+    socket: PathBuf,
+    adopt: Option<PathBuf>,
+) -> Result<(), ServiceError> {
     if let Some(name) = &name
         && !valid_name(name)
     {
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
     detach_from_terminal();
-    let socket = socket_for(name.as_deref(), SERVICE_PROTOCOL);
     eprintln!(
         "seyal service {} starting on {}",
         env!("CARGO_PKG_VERSION"),
@@ -122,14 +162,14 @@ pub(crate) fn run(name: Option<String>) -> Result<(), String> {
     );
     // One writer per state directory: a second service on the same state is refused.
     let rt = Runtime::try_with_state(Some(state_file_for(name.as_deref()))).map_err(|e| {
-        format!(
+        ServiceError(format!(
             "{}; or start this one with --service --session <name>",
             e.message
-        )
+        ))
     })?;
-    let windows = windows::install(&rt).map_err(|e| e.message)?;
-    quit_all_action(&rt).map_err(|e| e.message)?;
-    diagnostics::install(&rt, windows.clone()).map_err(|e| e.message)?;
+    let windows = windows::install(&rt).map_err(|e| ServiceError(e.message))?;
+    quit_all_action(&rt).map_err(|e| ServiceError(e.message))?;
+    diagnostics::install(&rt, windows.clone()).map_err(|e| ServiceError(e.message))?;
     notify::start(rt.clone(), windows, notify::system());
     let mut args = vec!["--service".to_owned()];
     if let Some(name) = &name {
@@ -137,12 +177,13 @@ pub(crate) fn run(name: Option<String>) -> Result<(), String> {
     }
     // The default session is the user's one daemon: another live one on a candidate socket (the
     // old in-window runtime, `seyald`) must be stopped first. Named sessions are separate.
-    let others = if name.is_none() {
+    let others = if name.is_none() && adopt.is_none() {
         socket::candidates()
     } else {
         Vec::new()
     };
-    seyal_core::daemon::run(rt, socket, args, None, &others).map_err(|e| format!("{e:#}"))
+    seyal_core::daemon::run(rt, socket, args, adopt, &others)
+        .map_err(|e| ServiceError(format!("{e:#}")))
 }
 
 /// Outlives the terminal or window that started it: its own session, and no hangup.
@@ -161,6 +202,88 @@ fn live(socket: &Path) -> bool {
     Client::connect(socket).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
 }
 
+/// Whether the service's `workspace.create` requires `name`: `Some(true)` is the legacy contract,
+/// `Some(false)` the current one, `None` an answer this build does not recognise.
+fn name_required_by_service(client: &mut Client) -> Option<bool> {
+    let schema = client
+        .call("api.schema", json!({"action": "workspace.create"}))
+        .ok()?;
+    workspace_name_required(&schema)
+}
+
+fn workspace_name_required(schema: &serde_json::Value) -> Option<bool> {
+    let method = schema["methods"].as_array()?.first()?;
+    if method["name"] != "workspace.create" {
+        return None;
+    }
+    method["inputs"]
+        .as_array()?
+        .iter()
+        .find(|input| input["name"] == "name")?["required"]
+        .as_bool()
+}
+
+#[cfg(feature = "embedded")]
+fn session_for_socket(public: &Path) -> Result<Option<String>, ServiceError> {
+    session_for_socket_at(&socket::default_socket(), public)
+}
+
+#[cfg(any(feature = "embedded", test))]
+fn session_for_socket_at(base: &Path, public: &Path) -> Result<Option<String>, ServiceError> {
+    let stem = base
+        .file_stem()
+        .ok_or("cannot identify the service socket name")?
+        .to_string_lossy();
+    let default = base.with_file_name(format!("{stem}.sock"));
+    if public == default {
+        return Ok(None);
+    }
+    let prefix = format!("{stem}-");
+    let session = public
+        .file_stem()
+        .and_then(|file| file.to_str())
+        .and_then(|file| file.strip_prefix(&prefix))
+        .filter(|name| valid_name(name))
+        .ok_or("handoff target is not a valid Seyal service socket")?;
+    let expected = base.with_file_name(format!("{stem}-{session}.sock"));
+    if expected != public {
+        return Err("handoff target does not match this service's socket configuration".into());
+    }
+    Ok(Some(session.to_owned()))
+}
+
+/// `path` as one POSIX shell word, safe to paste whatever characters it holds.
+#[cfg(any(feature = "embedded", test))]
+fn shell_quote(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', r"'\''"))
+}
+
+#[cfg(any(feature = "embedded", test))]
+/// Why the legacy service could not be upgraded and what to do next. The stop command it may
+/// suggest names only this session's service, never the others and their shells.
+fn upgrade_failure(error: &ClientError, exe: &Path, session: Option<&str>) -> String {
+    let next = match error {
+        ClientError::Service(e) if e.code == "busy" && e.message.contains("job(s) running") => {
+            "Finish or stop the running jobs, then relaunch. Stopping or restarting the older service ends its shells, so do that only if it is acceptable.".to_owned()
+        }
+        ClientError::Service(e)
+            if e.code == "not_found" && e.message.contains("no live sessions") =>
+        {
+            format!(
+                "The older service was left running because it cannot hand off with no live terminals. If no shells need preserving, stop only that service with `{}{} --ctl core.stop '{{}}'`, then relaunch.",
+                shell_quote(exe),
+                session.map_or_else(String::new, |name| format!(" --session {name}"))
+            )
+        }
+        _ => {
+            "The old service was left running. Do not stop it unless you are willing to end its shells; resolve the reported problem and relaunch.".to_owned()
+        }
+    };
+    format!(
+        "the running service requires a workspace name and could not be upgraded safely: {error}. {next}"
+    )
+}
+
 /// The socket of a running service for this session name, starting one (detached) if needed.
 pub(crate) fn ensure(name: Option<&str>) -> Result<PathBuf, String> {
     if let Some(name) = name
@@ -169,16 +292,78 @@ pub(crate) fn ensure(name: Option<&str>) -> Result<PathBuf, String> {
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
     let socket = socket_for(name, SERVICE_PROTOCOL);
+    ensure_on_socket(name, socket).map_err(|error| error.to_string())
+}
+
+fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, ServiceError> {
     crate::trace::mark("service_ensure_begin");
-    if live(&socket) {
-        crate::trace::mark("service_already_live");
-        return Ok(socket);
+    if live(&socket)
+        && let Ok(mut client) = Client::connect(&socket)
+        && client.call("core.info", json!({})).is_ok()
+    {
+        // Only an explicit legacy answer starts an upgrade: an unrecognised or failed check keeps
+        // the pre-check behaviour of using the live service.
+        let required = name_required_by_service(&mut client);
+        if required.is_none() {
+            crate::trace::mark("service_schema_unrecognised");
+        }
+        if required != Some(true) {
+            crate::trace::mark("service_already_live");
+            return Ok(socket);
+        }
+
+        crate::trace::mark("service_legacy_workspace_schema");
+        #[cfg(feature = "embedded")]
+        {
+            let exe = std::env::current_exe().map_err(|e| ServiceError(e.to_string()))?;
+            match client.call("handoff.live", json!({"exe": exe})) {
+                Ok(_) => {}
+                Err(ClientError::Link(_) | ClientError::OutcomeUnknown(_)) => {
+                    crate::trace::mark("service_handoff_outcome_unknown");
+                }
+                Err(error) => {
+                    return Err(ServiceError(upgrade_failure(&error, &exe, name)));
+                }
+            }
+
+            let deadline = Instant::now() + Duration::from_secs(15);
+            let mut last_error = "the successor did not become ready".to_owned();
+            while Instant::now() < deadline {
+                match Client::connect(&socket) {
+                    Ok(mut successor) => match successor.call("core.info", json!({})) {
+                        Ok(_) => match name_required_by_service(&mut successor) {
+                            Some(false) => {
+                                crate::trace::mark("service_handoff_complete");
+                                return Ok(socket);
+                            }
+                            Some(true) => last_error = "the old service is still answering".into(),
+                            None => {
+                                last_error =
+                                    "the service's workspace.create schema was not recognised"
+                                        .into();
+                            }
+                        },
+                        Err(error) => last_error = error.to_string(),
+                    },
+                    Err(error) => last_error = error.to_string(),
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            return Err(ServiceError(format!(
+                "the running service requires a workspace name and its safe upgrade did not complete; the service was not stopped: {last_error}"
+            )));
+        }
+        #[cfg(not(feature = "embedded"))]
+        {
+            return Err(
+                "the running service requires a workspace name, but this client-only build cannot host a successor; relaunch with the embedded Seyal app to upgrade it safely"
+                    .into(),
+            );
+        }
     }
-    let started = start_detached(name, &socket);
-    if started.is_ok() {
-        crate::trace::mark("service_ready");
-    }
-    started
+    let started = start_detached(name, &socket).map_err(ServiceError)?;
+    crate::trace::mark("service_ready");
+    Ok(started)
 }
 
 /// Without the embedded runtime this binary cannot host a service: only an already running one
@@ -338,6 +523,89 @@ pub(crate) fn list() -> Vec<(String, &'static str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    #[cfg(feature = "embedded")]
+    use std::{
+        os::unix::net::UnixListener,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        thread,
+        time::{Duration, Instant},
+    };
+
+    #[cfg(feature = "embedded")]
+    fn mock_legacy_service(
+        socket: &Path,
+        refuse_empty_handoff: bool,
+    ) -> (thread::JoinHandle<()>, Arc<AtomicUsize>) {
+        let listener = UnixListener::bind(socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let handoffs = Arc::new(AtomicUsize::new(0));
+        let observed_handoffs = handoffs.clone();
+        let server = thread::spawn(move || {
+            for _ in 0..3 {
+                let deadline = Instant::now() + Duration::from_secs(10);
+                let (mut stream, _) = loop {
+                    match listener.accept() {
+                        Ok(accepted) => break accepted,
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                && Instant::now() < deadline =>
+                        {
+                            thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(error) => panic!("mock service accept failed: {error}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(10)))
+                    .unwrap();
+                while let Some(seyal_protocol::Frame::Request(request)) =
+                    seyal_protocol::read_frame(&mut stream).unwrap()
+                {
+                    let handoff = request.method == "handoff.live";
+                    let response = match request.method.as_str() {
+                        "api.schema" => {
+                            let required = refuse_empty_handoff
+                                || observed_handoffs.load(Ordering::SeqCst) == 0;
+                            seyal_protocol::Response::success(
+                                request.id,
+                                json!({
+                                    "methods": [{
+                                        "name": "workspace.create",
+                                        "inputs": [{"name": "name", "required": required}]
+                                    }]
+                                }),
+                            )
+                        }
+                        "handoff.live" => {
+                            observed_handoffs.fetch_add(1, Ordering::SeqCst);
+                            if refuse_empty_handoff {
+                                seyal_protocol::Response::failure(
+                                    request.id,
+                                    seyal_protocol::ErrorBody::new(
+                                        "not_found",
+                                        "no live sessions to hand off",
+                                    ),
+                                )
+                            } else {
+                                seyal_protocol::Response::success(request.id, json!({}))
+                            }
+                        }
+                        _ => seyal_protocol::Response::success(request.id, json!({})),
+                    };
+                    seyal_protocol::write_frame(&mut stream, &response).unwrap();
+                    if handoff && !refuse_empty_handoff {
+                        break;
+                    }
+                }
+            }
+        });
+        (server, handoffs)
+    }
 
     #[test]
     fn session_names_are_short_and_safe_in_file_names() {
@@ -360,5 +628,130 @@ mod tests {
         let v2 = socket_for(Some("work"), 2);
         assert!(v2.to_string_lossy().ends_with("-v2-work.sock"));
         assert_eq!(v2.parent(), d.parent());
+    }
+
+    #[test]
+    fn service_schema_requires_an_upgrade_only_for_legacy_workspace_names() {
+        let legacy = json!({
+            "methods": [{
+                "name": "workspace.create",
+                "inputs": [{"name": "name", "required": true}]
+            }]
+        });
+        let current = json!({
+            "methods": [{
+                "name": "workspace.create",
+                "inputs": [{"name": "name", "required": false}]
+            }]
+        });
+        assert_eq!(workspace_name_required(&legacy), Some(true));
+        assert_eq!(workspace_name_required(&current), Some(false));
+        // Unrecognised answers are not treated as the legacy contract.
+        assert_eq!(workspace_name_required(&json!({"methods": []})), None);
+        let renamed = json!({
+            "methods": [{"name": "workspace.create", "inputs": [{"name": "title", "required": true}]}]
+        });
+        assert_eq!(workspace_name_required(&renamed), None);
+    }
+
+    #[test]
+    fn failed_legacy_upgrade_reports_safe_next_steps() {
+        let empty = ClientError::Service(seyal_protocol::ErrorBody::new(
+            "not_found",
+            "no live sessions to hand off",
+        ));
+        let exe = Path::new("/opt/seyal app/seyal-term");
+        let default = upgrade_failure(&empty, exe, None);
+        assert!(default.contains("no live terminals"), "{default}");
+        assert!(
+            default.contains("`'/opt/seyal app/seyal-term' --ctl core.stop '{}'`"),
+            "{default}"
+        );
+        // Only the blocked service is named: stopping every service could end other shells.
+        assert!(!default.contains("--stop-all"), "{default}");
+        let named = upgrade_failure(&empty, exe, Some("work"));
+        assert!(
+            named.contains("`'/opt/seyal app/seyal-term' --session work --ctl core.stop '{}'`"),
+            "{named}"
+        );
+        assert_eq!(
+            shell_quote(Path::new("/tmp/it's $HOME/seyal-term")),
+            r"'/tmp/it'\''s $HOME/seyal-term'"
+        );
+
+        let busy = ClientError::Service(seyal_protocol::ErrorBody::new(
+            "busy",
+            "1 job(s) running; jobs are not handed off. Wait for them or use core.stop restart (a cold restart)",
+        ));
+        let busy = upgrade_failure(&busy, exe, None);
+        assert!(
+            busy.contains("Finish or stop the running jobs, then relaunch."),
+            "{busy}"
+        );
+        assert!(
+            busy.contains("ends its shells, so do that only if it is acceptable"),
+            "{busy}"
+        );
+        assert!(!busy.contains("--stop-all"), "{busy}");
+
+        // A full worker pool also answers `busy`, but no job is to blame: use the generic advice.
+        let pool = ClientError::Service(seyal_protocol::ErrorBody::new(
+            "busy",
+            "the worker pool is full (8 running, 64 queued)",
+        ));
+        let pool = upgrade_failure(&pool, exe, None);
+        assert!(!pool.contains("running jobs"), "{pool}");
+        assert!(
+            pool.contains("Do not stop it unless you are willing to end its shells"),
+            "{pool}"
+        );
+    }
+
+    #[cfg(feature = "embedded")]
+    #[test]
+    fn legacy_empty_service_upgrade_refuses_without_stopping_the_service() {
+        let dir = crate::test_support::unique_dir("service-upgrade");
+        let socket = dir.join("core.sock");
+        let (server, handoffs) = mock_legacy_service(&socket, true);
+
+        let error = ensure_on_socket(None, socket.clone()).unwrap_err();
+        let error = error.to_string();
+        assert!(
+            error.contains("cannot hand off with no live terminals"),
+            "{error}"
+        );
+        assert!(error.contains("service was left running"), "{error}");
+        {
+            let mut client = Client::connect(&socket).unwrap();
+            client.call("core.info", json!({})).unwrap();
+        }
+        server.join().unwrap();
+        assert_eq!(handoffs.load(Ordering::SeqCst), 1);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[cfg(feature = "embedded")]
+    #[test]
+    fn legacy_service_upgrade_verifies_the_successor_schema() {
+        let dir = crate::test_support::unique_dir("service-upgrade-success");
+        let socket = dir.join("core.sock");
+        let (server, handoffs) = mock_legacy_service(&socket, false);
+
+        assert_eq!(ensure_on_socket(None, socket.clone()).unwrap(), socket);
+        server.join().unwrap();
+        assert_eq!(handoffs.load(Ordering::SeqCst), 1);
+        crate::test_support::remove_own(&dir).unwrap();
+    }
+
+    #[test]
+    fn handoff_target_recovers_default_and_named_service_names() {
+        let base = PathBuf::from("/tmp/seyal/core.sock");
+        assert_eq!(session_for_socket_at(&base, &base).unwrap(), None);
+        assert_eq!(
+            session_for_socket_at(&base, Path::new("/tmp/seyal/core-work_1.sock")).unwrap(),
+            Some("work_1".into())
+        );
+        assert!(session_for_socket_at(&base, Path::new("/tmp/seyal/core-../x.sock")).is_err());
+        assert!(session_for_socket_at(&base, Path::new("/tmp/other/core-work.sock")).is_err());
     }
 }

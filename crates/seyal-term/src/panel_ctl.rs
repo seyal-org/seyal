@@ -46,6 +46,8 @@ pub(super) struct SidebarDrag {
     moved: bool,
 }
 
+#[path = "panel_ctl/outcomes.rs"]
+mod outcomes;
 #[path = "panel_ctl/preferences.rs"]
 mod preferences;
 #[path = "panel_ctl/right_resize.rs"]
@@ -1038,12 +1040,8 @@ impl App {
                 json!({"action":"agent.focus","params":{"agent":agent["agent"]}}),
             ));
         }
-        out.push(palette_rows::local_row(
-            "Settings…",
-            "Open the settings window.",
-            "Settings",
-            Value::Null,
-        ));
+        out.push(palette_rows::settings_row());
+        out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(
             "Check for Updates",
             "Look for a newer Seyal release.",
@@ -1129,7 +1127,9 @@ impl App {
     /// Reads the rows the inbox groups: requests and notices, then agents.
     fn read_inbox(&mut self) {
         self.panels.bell = self.centre_rows();
-        self.panels.bell.extend(self.bell_items());
+        let agents = self.bell_items();
+        let agents = self.with_attention_keys(agents);
+        self.panels.bell.extend(agents);
         // Background work (processes and jobs an agent or a tab started) is working too.
         let background: Vec<Value> = self
             .panels
@@ -1145,36 +1145,6 @@ impl App {
         self.panels.bell.extend(background);
         let finished = self.finished_turn_rows();
         self.panels.bell.extend(finished);
-    }
-
-    /// Agents that finished a turn and are idle again, from Core's unread alerts: they have no
-    /// row of their own, so this is where "finished" is listed until it is seen.
-    fn finished_turn_rows(&self) -> Vec<Value> {
-        let alerts = self.call("alert.list", json!({"unread": true, "limit": 50}));
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_millis() as u64);
-        let mut seen = std::collections::HashSet::new();
-        alerts["alerts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|a| a["kind"] == "turn")
-            .filter_map(|a| {
-                let name = a["agent"].as_str()?;
-                let agent = self
-                    .agents
-                    .as_array()?
-                    .iter()
-                    .find(|x| x["agent"] == name && x["state"] == "idle")?;
-                seen.insert(name.to_owned()).then(|| {
-                    json!({"type": "alert", "alert_id": a["id"], "agent": name,
-                        "pane": agent["pane"], "workspace": agent["workspace"],
-                        "program": agent["kind"],
-                        "age_secs": a["at_ms"].as_u64().map(|at| now_ms.saturating_sub(at) / 1000)})
-                })
-            })
-            .collect()
     }
 
     /// The inbox's entries in the order they are drawn and walked with the keys.
@@ -1207,7 +1177,7 @@ impl App {
         let Some(row) = self.panels.bell.get(entry.source).cloned() else {
             return;
         };
-        if act == Act::Clear && self.motion_allowed() {
+        if matches!(act, Act::Clear | Act::Snooze) && self.motion_allowed() {
             // The row slides out while the list closes up (the design's 200 ms exit).
             let g = self.geometry().viewport;
             let layout = super::panels::inbox_layout(g[2], g[3], &entries, self.inbox_first);
@@ -1281,6 +1251,14 @@ impl App {
                 }
                 self.sync();
             }
+            Act::Snooze | Act::Clear if row["attention_key"].is_string() => {
+                let pane = row["pane"].as_str().unwrap_or("").to_owned();
+                let key = row["attention_key"].as_str().unwrap_or("").to_owned();
+                self.hide_attention(&pane, &key, act == Act::Snooze);
+                self.refresh_inbox_after_answer();
+                self.sync();
+            }
+            Act::Snooze => {}
             Act::Clear => {
                 if let Some(id) = row["notice_id"].as_u64() {
                     self.notices.clear(id);
@@ -1457,30 +1435,6 @@ impl App {
         };
         self.selected = index;
         self.inbox_act(index, act);
-    }
-
-    /// Agents on every workspace, grouped for the inbox: the ones waiting for a person, then the
-    /// ones working, then the ones that finished or failed.
-    pub(super) fn bell_items(&self) -> Vec<Value> {
-        let mut items: Vec<Value> = self
-            .call("agent.list", json!({}))
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|a| {
-                matches!(
-                    a["state"].as_str(),
-                    Some("blocked" | "working" | "done" | "failed")
-                )
-            })
-            .cloned()
-            .collect();
-        items.sort_by_key(|a| match a["state"].as_str() {
-            Some("blocked") => 0,
-            Some("working") => 1,
-            _ => 2,
-        });
-        items
     }
 }
 

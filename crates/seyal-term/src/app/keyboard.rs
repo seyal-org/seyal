@@ -107,13 +107,11 @@ impl App {
         })
     }
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
-    pub(super) fn copy_selection(&mut self) {
+    pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
         if let Some(session) = self.active_session() {
             let selection = self.call("session.selection", json!({"session":session}));
-            if let Some(text) = selection["text"].as_str()
-                && let Ok(mut clipboard) = arboard::Clipboard::new()
-            {
-                let _ = clipboard.set_text(text.to_owned());
+            if let Some(text) = selection["text"].as_str() {
+                let _ = clipboard.set_text(text);
             }
         }
     }
@@ -441,7 +439,12 @@ impl App {
         let actions = self.call("actions.list", json!({"presentation": true}));
         super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
         self.user_bindings = self.key_bindings.clone();
-        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
+        let conflicts = self.call("keys.conflicts", json!({}));
+        self.key_conflicts = conflicts["conflicts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.key_problems = conflicts["problems"]
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -614,7 +617,7 @@ impl App {
             && (shortcut_text.eq_ignore_ascii_case("c") || shortcut_text.eq_ignore_ascii_case("v"))
         {
             if shortcut_text.eq_ignore_ascii_case("c") {
-                self.copy_selection();
+                self.copy_selection(&mut crate::clipboard::RealClipboard);
             } else {
                 self.handle_paste();
             }

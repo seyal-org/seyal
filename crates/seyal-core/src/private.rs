@@ -80,7 +80,9 @@ pub fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// Like [`write`], and durable: the temp file is synced before the rename and the directory after
-/// it, so a crash leaves either the old or the new content, never a lost update.
+/// it, so a crash leaves either the old or the new content, never a lost update. A failed
+/// directory sync is an error for which [`written_not_durable`] is true: the new content is
+/// already in place.
 pub fn write_durable(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     write_injected(path, bytes, true, &Healthy)
 }
@@ -185,9 +187,36 @@ fn create_temp<'a>(
     ))
 }
 
+/// The error of a durable write whose rename landed but whose directory sync failed: the target
+/// already holds the new complete content, which may or may not survive a power loss. Callers
+/// tell it apart from every other failure (where the target is unchanged) with
+/// [`written_not_durable`]; its `kind()` is the sync's own.
+#[derive(Debug)]
+struct WrittenNotDurable(String);
+
+impl std::fmt::Display for WrittenNotDurable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "directory sync failed after the rename ({}): the new content is in place, not confirmed durable",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for WrittenNotDurable {}
+
+/// True when `e` is from a durable write that replaced the target but could not confirm it
+/// durable (the directory sync after the rename failed). Any other write error left the target
+/// with its previous content.
+pub fn written_not_durable(e: &std::io::Error) -> bool {
+    e.get_ref().is_some_and(|i| i.is::<WrittenNotDurable>())
+}
+
 /// The atomic write with the fault seam. On any error the target holds its previous complete
-/// content (or the new complete content when the error is from the final directory sync, after
-/// the rename), and the temp file is removed. `path` is replaced as a name: a symlink there is
+/// content, except an error from the final directory sync, after the rename: then it holds the
+/// new complete content and [`written_not_durable`] is true for the error. The temp file is
+/// removed. `path` is replaced as a name: a symlink there is
 /// replaced, never followed.
 pub fn write_injected(
     path: &Path,
@@ -250,19 +279,17 @@ fn write_full(
         tmp.armed = false;
         if durable {
             let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
-            match inject.at(Step::DirSync, path) {
+            let synced = match inject.at(Step::DirSync, path) {
                 Some(Fault::Fail(kind)) => {
-                    return Err(std::io::Error::new(
-                        kind,
-                        "injected fault at DirSync (the new content is in place, not yet durable)",
-                    ));
+                    Err(std::io::Error::new(kind, "injected fault at DirSync"))
                 }
-                Some(Fault::Crash) => {
-                    return Err(std::io::Error::other("injected crash at DirSync"));
+                Some(Fault::Crash) => Err(std::io::Error::other("injected crash at DirSync")),
+                None => {
+                    std::fs::File::open(dir.unwrap_or(Path::new("."))).and_then(|d| d.sync_all())
                 }
-                None => {}
-            }
-            std::fs::File::open(dir.unwrap_or(Path::new(".")))?.sync_all()?;
+            };
+            return synced
+                .map_err(|e| std::io::Error::new(e.kind(), WrittenNotDurable(e.to_string())));
         }
         Ok(())
     })();

@@ -56,10 +56,11 @@ fn wait_for(rt: &Arc<Runtime>, s: &str, text: &str) {
     .unwrap();
 }
 
-/// Fill the screen with coloured text so every cell carries attributes (the high-water case).
+/// Fill the screen with coloured text so every cell carries attributes (the high-water case). The
+/// marker is typed as `{tag}_''done` so only the output, not the echoed command line, matches it.
 fn fill_screen(rt: &Arc<Runtime>, s: &str, tag: &str) {
     let cmd = format!(
-        "i=0; while [ $i -lt 400 ]; do printf '\\033[3%d;4%dm%s\\033[1;4m%s\\033[0m\\n' $((i%7+1)) $(((i+3)%7+1)) 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'ZYXWVU'; i=$((i+1)); done; echo {tag}_done\n"
+        "i=0; while [ $i -lt 400 ]; do printf '\\033[3%d;4%dm%s\\033[1;4m%s\\033[0m\\n' $((i%7+1)) $(((i+3)%7+1)) 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789' 'ZYXWVU'; i=$((i+1)); done; echo {tag}_''done\n"
     );
     rt.call("session.send_text", json!({"session": s, "text": cmd}))
         .unwrap();
@@ -334,6 +335,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("background.detail", "reply: tail at most 64 KiB"),
     ("agent.read", "reply: at most 256 KiB (MAX_READ_BYTES)"),
     (
+        "thread.transcript",
+        "reply: at most 20 messages, 8 KiB each and 64 KiB in all",
+    ),
+    (
         "browser.snapshot",
         "reply: at most 10 000 short lines (MAX_SNAPSHOT_LINES), screen class",
     ),
@@ -475,6 +480,7 @@ const FITS_CONTROL: &[&str] = &[
     "artifact.get",
     "verify.get",
     "state.info",
+    "restore.summary",
     "keys.doctor",
     "keys.mode",
     "keys.conflicts",
@@ -652,7 +658,7 @@ const NOT_WAITING: &[(&str, &str)] = &[
     ),
     (
         "agent.start",
-        "ready_timeout_ms is at most 60 s, inside the 120 s base reply deadline",
+        "waits only with wait_ready: true (at most 60 s, inside the 120 s base reply deadline), and then takes a waiting slot by its parameters (`request_waits`)",
     ),
     (
         "agent.report",
@@ -713,7 +719,12 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         "agents_api.rs",
         &["agent.prompt", "agent.wait", "agent.cancel"],
     ),
+    // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
+    ("agents_api/readiness_tests.rs", &[]),
     ("childenv.rs", &[]),
+    // A wait queued behind an earlier core.restrict waits (in 50 ms slices, cancellable) for that
+    // routine request to finish before it takes its own connection.
+    ("mcp.rs", &["agent.wait"]),
     // The bounded config scan (5 s): a read waits for it, no action is a waiting method for it.
     ("gitsafe.rs", &[]),
     ("jobs.rs", &["job.wait"]),
@@ -756,6 +767,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
     ("session.rs", &[]),
+    // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
+    ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
     ("session/tests.rs", &[]),
 ];
@@ -1128,6 +1141,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("artifact.get", json!({"id": "none"})),
         ("verify.get", json!({})),
         ("state.info", json!({})),
+        ("restore.summary", json!({})),
         ("keys.doctor", json!({})),
         ("keys.mode", json!({"mode": "pane"})),
         ("keys.conflicts", json!({})),

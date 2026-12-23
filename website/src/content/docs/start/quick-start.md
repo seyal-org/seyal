@@ -52,7 +52,7 @@ seyal --ctl session.list
 seyal --ctl config path
 ```
 
-The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. On a manual install, use the full path from [Install Seyal](/start/install/#option-2-download-the-archive).
+The first lists your live terminal sessions. The second prints the config file location, even if the file does not exist yet. On a manual install, use the full path from [Install Seyal](/start/install/#download-and-install).
 
 ## 6. Optional: run a coding agent
 

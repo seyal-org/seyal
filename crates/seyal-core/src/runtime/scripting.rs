@@ -69,8 +69,11 @@ pub struct State {
     pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>,
     /// Name-based workspace swatches from the active TOML.
     pub(crate) workspace_colors: Mutex<BTreeMap<String, String>>,
-    /// (path, mtime ns, length, inode) of the config file last read by `config.reload_if_changed`.
+    /// (path, mtime ns, length, inode) of the config file last processed by a reload.
     pub(crate) config_stamp: Mutex<Option<(String, u128, u64, u64)>>,
+    /// A managed reload applied settings from this file but left its key layer for the person or
+    /// service watcher to apply.
+    pub(crate) config_keys_pending: Mutex<bool>,
     /// Problems found by the latest config reload (`config.issues`).
     pub(crate) config_issues: Mutex<Vec<Value>>,
     pub(crate) started: Instant,
@@ -101,6 +104,7 @@ impl State {
             ),
             workspace_colors: Mutex::default(),
             config_stamp: Mutex::default(),
+            config_keys_pending: Mutex::default(),
             config_issues: Mutex::default(),
             started: Instant::now(),
             shutdown: Mutex::default(),
@@ -240,6 +244,7 @@ impl Runtime {
         let n = text.len();
         self.record_input(session, text.clone().into_bytes(), false);
         self.get(session)?.paste(text);
+        crate::persistence::restore::on_first_input(self, session);
         Ok(
             json!({"sent": true, "mode": "paste", "bytes": n, "warned": !reasons.is_empty(), "bracketed": bracketed}),
         )
@@ -440,6 +445,8 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
     let weak: Weak<Runtime> = Arc::downgrade(rt);
     rt.life.spawn("seyal-bell", move |life| {
         let mut state: HashMap<String, Bell> = HashMap::new();
+        // Sessions whose pane close was already tried: a close that fails is not retried every tick.
+        let mut close_tried: std::collections::HashSet<String> = Default::default();
         loop {
             if !life.sleep(Duration::from_millis(150)) {
                 return;
@@ -469,6 +476,8 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
                     let _ = rt.clipboard_apply(&text, true, Some(id));
                 }
             }
+            close_tried.retain(|k| sessions.iter().any(|(s, _)| s == k));
+            rt.close_exited_panes(&sessions, &mut close_tried);
             for (id, s) in sessions {
                 if !s.take_bell() || mode == "none" {
                     continue;

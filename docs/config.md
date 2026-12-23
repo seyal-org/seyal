@@ -29,7 +29,7 @@ file action can read or write) and can still be set in the file. `[keys]`, `[act
 are file tables, not registry settings. Stored elsewhere and never in this file: layout, sessions, tokens, saved themes,
 redaction patterns (`privacy.config`), work records and history.
 
-**Consent settings.** On the development branch, the ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the last approved value when the file asks for another. Core raises a request and lists the change in `config.issues`. The `config.check` action previews it under `held`. Answer in the window or with `request.answer`. A decline is remembered until the file asks for a different value. Core asks again at most once per 10 minutes per key. See the [upgrade notes](upgrade.md) for values previously set only in the file. (**Not in release 2026.12.16**)
+**Consent settings.** On the development branch, the ten consent keys (`mcp.grant`, `update.auto_check`, `update.release_source`, `timeline.*`) keep the last approved value when the file asks for another. Core raises a request and lists the change in `config.issues`. The `config.check` action previews it under `held`, and the `config check` command line prints the setting, the file value, the value kept and the state, without counting it as a problem. Answer in the window or with `request.answer`. A decline is remembered until the file asks for a different value. Core asks again at most once per 10 minutes per key. See the [upgrade notes](upgrade.md) for values previously set only in the file. (**Not in release 2026.12.16**)
 
 On the development branch, removing a previously applied consent key from the file requests its default if that differs from the approved value. A shared `settings.reset` that includes `mcp.grant` directly approves its default and enables shared MCP access. (**Not in release 2026.12.16**) In release 2026.12.16, the same reset turns off shared access and can immediately stop tracked work under that grant. Use a single-key reset for an unrelated preference.
 
@@ -37,7 +37,7 @@ Filter `settings.list` by `query` or by the key's first part with `section` (`ui
 On the development branch, `offset` and `limit` page the list. A page shorter than `limit` is the last.
 Pass `presentation:true` to either action to get the window section, label, help, control kind, option labels, unit, group, `consent`, `readonly` and `file_only` from `settings_meta.rs`. The full list with presentation data fits one reply. (**Not in release 2026.12.16** applies to pagination and `presentation`.)
 
-**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `workspace.name_adjectives` and `workspace.name_nouns`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the four added keys and the Settings window.)
+**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns` and `palette.favorites`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the six added keys and the Settings window.)
 
 The development Settings window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. (**Not in release 2026.12.16** applies to the Settings window and `activity.min_age_secs`.) Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
 
@@ -90,7 +90,7 @@ visibility = "advanced"
 ```
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
+commands (agent-to-agent orchestration such as `agent.start_preset` and `agent.handover` is advanced; **Start Agent…** is a main command); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -100,8 +100,9 @@ to ask even when the current pane could fill them), `preset` (values filled in) 
 
 `actions.list` and `actions.search` return this as an additive `presentation` object (the row's `id` stays the
 automation name scripts use). `actions.search` also returns `shortcuts` from the live key table, `unavailable_code` with a reason
-(`needs_scope`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
-`visibility` to filter by an array of visibility levels. (**Not in release 2026.12.16**)
+(`not_granted`, `needs_scope`, `outside_targets`, `needs_context`, `nothing_to_reopen`, `only_one_tab`, `only_one_pane`) and accepts
+`visibility` to filter by an array of visibility levels. `available` is for the caller that asks: an action its grant refuses is
+`false` with `not_granted`, `needs_scope` or `outside_targets`. (**Not in release 2026.12.16**)
 
 **Theme**: one theme colours the whole app. `ui.light_palette` (`light`, shown as Porcelain, or `sand`) is the theme for light
 appearance and `ui.dark_palette` (`graphite` or `aurora`) the theme for dark appearance; the one for the appearance in force
@@ -242,6 +243,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
 | `ui.pane_header` | `"minimal"` | config file | Release presets are **Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. Development presets use one row and show the folder (`minimal`), program (`compact`) or both (`detailed`) after the title. (**Not in release 2026.12.16**) |
+| `ui.pane_header_lines` | `1` | config file | Rows in each pane header (1 to 3). `1` keeps the folder or program after the title. `2` moves them to a second row. `3` puts the folder on the second row and the program and status on the third, moving up a row when there is no folder to show. The terminal starts below the last row and the header buttons stay on the first. Config file only, for example `pane_header_lines = 2` under `[ui]`. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | config file | Enable pane and popover animations |
 | `term.reduced_motion` | `false` | config file | Disable animations. Seyal also honors system reduced motion and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -259,6 +261,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
+| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"` | app data | Variables (`NAME=value`, comma separated) every new pane starts with unless the pane sets its own; `SEYAL_` names and malformed entries are ignored. The default makes Claude Code show inline image previews and tells Codex, which goes by `TERM_PROGRAM`, to use its image support (`TERM_PROGRAM=ghostty`), which it enables only for terminals it knows by name; its notification method has its own setting. Empty adds nothing; applies to panes started afterwards |
 | `terminal.image_paste` | `"auto"` | app data | In release 2026.12.16, `auto` inserts the image file path when the clipboard contains both image and text. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting |
 | `shell.program` | `""` | app data | Shell to start (empty: login shell) |
 
@@ -268,6 +271,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | --- | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | config file | Hide the sidebar, show the rail (`collapsed`, about 80 pt), or show full rows (`expanded`). It lists agents and background processes when visible. The rail shows tab tiles when `ui.tabs = "sidebar"`. Cmd+\ switches between full and rail. Drag the edge below about 210 pt to switch to rail, or out to switch back. (**Not in release 2026.12.16** applies to the rail and Agents & processes.) |
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it. (**Not in release 2026.12.16**) |
+| `ui.remote_programs` | `"ssh,mosh,et,telnet,kubectl"` | config file | Program names (comma separated or a JSON array; matched by name, any path) that mark a pane as working on another machine or cluster when one runs in front of its shell. `panel.state` reports it in the row's `identity`: `connection` is `remote` with `connection_basis` `program_name` and `confidence` `medium`. A program outside the list stays `local` with `medium` confidence; a pane whose process was not read (`processes:false`) is `unknown`; a pane opened with `remote.session` is `remote` with `high` confidence. Add launchers of your own. (**Not in release 2026.12.16**) |
 | `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case. (**Not in release 2026.12.16**) |
 | `ui.sidebar_mode` | `"panes"` | config file | The full sidebar lists the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). The rail shows the active workspace’s tab tiles when `ui.tabs = "sidebar"`. **Sidebar depth** is available in Settings with that placement. (**Not in release 2026.12.16** applies to development sidebar modes and placement.) |
 | `ui.sidebar_width` | `41` | config file | **Not in release 2026.12.16:** the development default is 41 cells (about 256 pt); release default is 32. Sidebar width is measured in cells, one cell is 174/28 pt. Double-clicking the sidebar’s edge to reset its width is also development-only. |
@@ -294,6 +298,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `ui.pane_radius` | `14` | config file | Pane corner radius in logical points. (**Not in release 2026.12.16**) The release default is `0`. |
 | `ui.window_inset` | `5` | config file | Margin between the pane grid and the window's side edges in logical points, so rounded window corners do not clip a pane on macOS (0 turns it off; full screen has none). (**Not in release 2026.12.16**) |
 | `mux.last_tab_behavior` | `"keep_empty"` | app data | Behavior when the last tab closes |
+| `mux.close_on_exit` | `"always"` | app data | Closes a pane when its program exits: after any exit (`always`), only after exit code 0 (`clean`), or never (`never`). The last pane closes its tab, and the last tab closes the window. The pane's session ends with it, so there is no undo. A workspace whose last pane exits closes too, when another workspace remains. Only a default shell closes this way: agent panes and commands started with their own program (for example `seyal run`) stay open |
 | `mux.undo_close_secs` | `10` | app data | Seconds to retain closed pane sessions for undo when their tab still exists and its layout can be restored. `0` ends the session immediately |
 | `mux.zoom_focus` | `"unzoom"` | app data | Focusing another pane while one is zoomed: unzoom, move the zoom to it, or keep the zoom and only record the focus |
 | `mux.cwd_inherit` | `"source"` | app data | Where a new split or tab starts: the shell's default, or the directory the source pane reports |
@@ -330,7 +335,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
 | `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. (**Not in release 2026.12.16**) |
-| `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
+| `ui.attention_snooze_minutes` | `60` | config file | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly, with no new pop-up, when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
+| `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |
 
 ### Privacy & recording
 
@@ -353,6 +359,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `keys.sequence_timeout_ms` | `900` | app data | How long a started key sequence waits for its next chord before cancelling |
 | `keys.repeat_ms` | `600` | app data | How long a repeatable binding stays armed after it ran (0: never) |
 | `palette.keep_advanced` | `false` | app data | Keep advanced commands visible in the command palette between openings. (**Not in release 2026.12.16**) |
+| `palette.favorites` | `""` | app data | Commands the palette lists first under **Favorites** when nothing is typed: action ids (a variant as `id#Title`), comma separated, at most 20. An id that no longer exists is skipped. The palette's favorite key and `settings.set` change it; the file can set it too. (**Not in release 2026.12.16**) |
+| `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. (**Not in release 2026.12.16**) |
 
 ### Advanced
 
@@ -383,6 +391,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `mcp.tools_deny` | `""` | app data | MCP tool names (comma separated) to hide from agents |
 | `update.release_source` | `""` | app data | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. For a CLI override, pass `source` to `update.latest`. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
+| `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
 
 ### Limits
 
@@ -393,6 +402,7 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `activity.min_age_secs` | `2` | app data | Minimum runtime in seconds (0 to 60) before `activity.state` lists a foreground program. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | app data | Most agents and most background items activity.state reports |
 | `agent.report_ttl_secs` | `120` | app data | How long a reported agent state overrides observation |
+| `agent.settle_ms` | `1500` | app data | How long a recognised idle prompt must remain still before the agent reads as idle (**Not in release 2026.12.16**) |
 | `agent.wait_max_secs` | `900` | app data | The longest a reported approval or question keeps an agent blocked when no hook reports it answered. (**Not in release 2026.12.16**) |
 | `agents.detect_interval_ms` | `1000` | app data | How often the supervisor checks for auto-detectable agents; 0 disables detection |
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |

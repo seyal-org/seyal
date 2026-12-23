@@ -11,15 +11,15 @@ On the development branch, click the bell or press **Cmd+Shift+B** (**Ctrl+Shift
 
 - **Needs you** lists requests, agents waiting for input and problems. An approval has **Review** to open the full request and **Reject** to answer no at once. A question has **Answer**, and a blocked agent row has **Show**. (**Not in release 2026.12.16**)
 - **Working** lists agents marked as working and background processes associated with an agent. Use the sidebar’s **Agents & processes** or the right panel’s **Activity** for other terminal programs and running jobs. (**Not in release 2026.12.16**)
-- **Done** lists agents that finished a turn, finished or failed. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry. (**Not in release 2026.12.16**)
+- **Done** lists agents that finished a turn, finished or failed. Core raises a finished-turn alert on a Working-to-Idle transition when the idle state was reported or the preceding work lasted at least three seconds. The inbox lists an eligible unread turn alert only while its agent remains idle. Seeing or clearing the alert removes the entry. A finished or failed agent row also has **Snooze** and **Clear**. **Clear** hides that outcome until something new happens in the pane. **Snooze** hides it for `ui.attention_snooze_minutes` (default 60), and it returns quietly. A hidden outcome stops marking the pane's edge. An agent's header still shows it. To show it again, right-click the pane's header or its row in the sidebar and choose **Show Status Again**. Rows that need you have no Snooze or Clear. (**Not in release 2026.12.16**)
 
 A long list scrolls by whole entries. An empty inbox says “You're all caught up”. (**Not in release 2026.12.16**)
 
 Use Up and Down to move between entries, Left and Right to move between buttons, **Enter** to activate the focused button or a row without buttons, and **Esc** to close. **Cmd+J** visits both blocked agents and panes with pending requests. If nothing is waiting, Seyal shows brief feedback. An alert about an agent can offer **Jump** to that agent or **Later** to dismiss the pop-up. (**Not in release 2026.12.16**)
 
-![Seyal 2026.12.16 activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
+![Seyal activity view with one agent blocked, one working, and one finished](/images/release-2026-12-16/agent-activity.png)
 
-*Rendered offscreen by release 2026.12.16 from its test scene with synthetic agents. It shows the interface, not a live agent.*
+*Rendered offscreen by the development build (not release 2026.12.16) at commit 3c2cfb6a8 from its test scene with synthetic agents. It shows the interface, not a live agent.*
 
 ## Receive system notifications
 

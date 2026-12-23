@@ -256,7 +256,7 @@ pub(crate) struct IList {
 #[derive(Deserialize)]
 struct IHide {
     key: String,
-    /// Snooze for this many milliseconds; omit to dismiss.
+    /// Snooze for this many milliseconds; omit for `ui.attention_snooze_minutes`. Ignored by dismiss.
     snooze_ms: Option<u64>,
     /// The item lives on that host's inbox: forward the change there.
     host_id: Option<String>,
@@ -402,7 +402,10 @@ impl Runtime {
         Ok(v.passed && tree_state(w).is_ok_and(|(_, fp)| fp == v.fingerprint))
     }
 
-    fn inbox_extras(self: &Arc<Self>) -> Vec<Item> {
+    /// Items Core derives from present state. `quiet` adds keyed outcomes a person never needs to
+    /// see listed (a shell command that succeeded), so a client holding such a key can still clear
+    /// it.
+    fn inbox_extras(self: &Arc<Self>, quiet: bool) -> Vec<Item> {
         let mut v = vec![];
         let att = self.call("attention.list", json!({})).unwrap_or_default();
         for a in att.as_array().cloned().unwrap_or_default() {
@@ -430,6 +433,46 @@ impl Runtime {
                 }),
                 _ => {}
             }
+        }
+        // A pane's outcome (failed, exited, success) with stated evidence: keyed by its
+        // occurrence (see `panel.state`), so new evidence is a new item. An idle shell after a
+        // command that worked is listed only when `quiet`. Panes that need a person
+        // already arrive above as approvals or blocked agents.
+        let panes = self
+            .call("panel.state", json!({"processes": false}))
+            .unwrap_or_default();
+        for r in panes["rows"].as_array().into_iter().flatten() {
+            let a = &r["attention"];
+            let Some(key) = a["key"].as_str() else {
+                continue;
+            };
+            if !quiet && a["class"] == "success" && a["source"] == "shell_integration" {
+                continue;
+            }
+            let label = r["title"]
+                .as_str()
+                .filter(|t| !t.trim().is_empty())
+                .or(r["pane"].as_str())
+                .unwrap_or("pane");
+            let text = a["text"].as_str().unwrap_or("");
+            let title = match a["code"].as_i64() {
+                Some(code) if a["class"] != "success" => format!("{label}: {text} (exit {code})"),
+                _ => format!("{label}: {text}"),
+            };
+            v.push(Item {
+                key: key.to_string(),
+                group: if a["class"] == "failed" {
+                    "failed"
+                } else {
+                    "done"
+                },
+                kind: "pane",
+                id: r["pane"].as_str().unwrap_or("").to_string(),
+                title,
+                at_ms: 0,
+                dismissible: true,
+                host: "local".into(),
+            });
         }
         // Unread mail is information, not a request: its own kind, always dismissible, keyed by
         // the newest unread message so new mail is unread again. Bodies are never copied here.
@@ -537,11 +580,14 @@ impl Runtime {
             }
             "work.link" => {
                 let a: WorkLink = params(p)?;
-                let r = self.with_work(|s, now| s.work_link(&a.id, &a.kind, &a.target, now))?;
-                self.emit(
-                    "work.linked",
-                    json!({"work": r.id, "kind": a.kind, "ref": a.target}),
-                );
+                let (r, new) =
+                    self.with_work(|s, now| s.work_link(&a.id, &a.kind, &a.target, now))?;
+                if new {
+                    self.emit(
+                        "work.linked",
+                        json!({"work": r.id, "kind": a.kind, "ref": a.target}),
+                    );
+                }
                 Ok(json!(r))
             }
             "work.close" => {
@@ -727,7 +773,7 @@ impl Runtime {
                 let (att, task) = self.with_work(|s, now| {
                     let (att, _) = s.attachment_put(&a.name, &a.media_type, &data, now)?;
                     let t = match &a.task {
-                        Some(t) => Some(s.task_attach(t, &att.sha256, &actor, now)?),
+                        Some(t) => Some(s.task_attach(t, &att.sha256, &actor, now)?.0),
                         None => None,
                     };
                     Ok((att, t))
@@ -739,7 +785,7 @@ impl Runtime {
             }
             "attachment.link" => {
                 let a: ALink = params(p)?;
-                let t = self.with_work(|s, now| {
+                let (t, new) = self.with_work(|s, now| {
                     s.task_attach(
                         &a.task,
                         &a.sha256,
@@ -747,7 +793,9 @@ impl Runtime {
                         now,
                     )
                 })?;
-                self.task_event("task.attachment", &t, json!({"sha256": a.sha256}));
+                if new {
+                    self.task_event("task.attachment", &t, json!({"sha256": a.sha256}));
+                }
                 Ok(task_view(&t, now_ms()))
             }
             "attachment.list" => {
@@ -1014,8 +1062,11 @@ impl Runtime {
             "task.policy" => {
                 let a: PolicyP = params(p)?;
                 if a.require_review.is_some() || a.locked_stages.is_some() {
-                    self.with_work(|s, _| s.policy_set(a.require_review, a.locked_stages))?;
-                    self.emit("task.policy", json!({}));
+                    let changed =
+                        self.with_work(|s, _| s.policy_set(a.require_review, a.locked_stages))?;
+                    if changed {
+                        self.emit("task.policy", json!({}));
+                    }
                 }
                 Ok(json!(self.work.locked().policy))
             }
@@ -1041,9 +1092,11 @@ impl Runtime {
                     self.call("job.get", json!({"job": a.target}))
                         .map_err(|_| err("not_found", format!("no job {}", a.target)))?;
                 }
-                let t = self
+                let (t, new) = self
                     .with_work(|s, now| s.review_link(&a.task, &a.kind, &a.target, a.note, now))?;
-                self.task_event("task.review_link", &t, json!({"kind": a.kind}));
+                if new {
+                    self.task_event("task.review_link", &t, json!({"kind": a.kind}));
+                }
                 Ok(task_view(&t, now_ms()))
             }
             "review.summary" => {
@@ -1060,14 +1113,18 @@ impl Runtime {
                     .timeout_ms
                     .unwrap_or(DEFAULT_VERIFY_TIMEOUT_MS)
                     .clamp(1, MAX_VERIFY_TIMEOUT_MS);
-                self.with_work(|s, _| {
-                    s.verify = Some(VerifyConfig {
+                let changed = self.with_work(|s, _| {
+                    let new = Some(VerifyConfig {
                         argv: a.argv,
                         timeout_ms: timeout,
                     });
-                    Ok(())
+                    let changed = s.verify != new;
+                    s.verify = new;
+                    Ok(changed)
                 })?;
-                self.emit("verify.configured", json!({}));
+                if changed {
+                    self.emit("verify.configured", json!({}));
+                }
                 Ok(json!(self.work.locked().verify))
             }
             "verify.get" => Ok(json!(self.work.locked().verify)),
@@ -1082,7 +1139,7 @@ impl Runtime {
                         "group must be blocked, failed, working, done or unknown",
                     ));
                 }
-                let extras = self.inbox_extras();
+                let extras = self.inbox_extras(false);
                 let items = self.work.locked().inbox(
                     extras,
                     now_ms(),
@@ -1112,24 +1169,28 @@ impl Runtime {
             "inbox.dismiss" | "inbox.snooze" => {
                 let a: IHide = params(p)?;
                 let now = now_ms();
-                let until = if method == "inbox.snooze" {
-                    Some(
-                        now + a
-                            .snooze_ms
-                            .ok_or_else(|| err("invalid_params", "snooze_ms is required"))?,
-                    )
-                } else {
-                    None
-                };
+                // Without a length a snooze lasts `ui.attention_snooze_minutes`.
+                let until = (method == "inbox.snooze").then(|| {
+                    now + a.snooze_ms.unwrap_or_else(|| {
+                        let minutes = self
+                            .settings
+                            .locked()
+                            .int("ui.attention_snooze_minutes")
+                            .unwrap_or(1);
+                        minutes as u64 * 60_000
+                    })
+                });
                 if let Some(h) = &a.host_id {
+                    // The resolved length goes with it: the caller's setting applies, and a
+                    // remote that still requires snooze_ms accepts it.
                     return self.forward_inbox(
                         h,
                         a.forward_id.as_deref(),
                         method,
-                        &json!({"key": a.key, "snooze_ms": a.snooze_ms}),
+                        &json!({"key": a.key, "snooze_ms": until.map(|u| u - now)}),
                     );
                 }
-                let extras = self.inbox_extras();
+                let extras = self.inbox_extras(true);
                 self.with_work(|s, now| {
                     let items: Vec<Item> = s
                         .inbox(extras, now, None, true)

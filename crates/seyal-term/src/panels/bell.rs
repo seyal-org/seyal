@@ -19,7 +19,7 @@ const INBOX_W: f32 = 380.0;
 const ROW_H: f32 = 50.0;
 const ROW_BUTTONS_H: f32 = 34.0;
 const PAD: f32 = 6.0;
-const TILE: f32 = 30.0;
+const TILE: f32 = crate::app::icon_metrics::TILE_PROMINENT;
 /// The empty state's room: tile, title and two lines of detail.
 const EMPTY_H: f32 = 132.0;
 /// The inbox is never taller than the window less this, and never shorter than `MIN_HEIGHT`.
@@ -54,7 +54,9 @@ pub(in crate::app) enum Act {
     Reject,
     /// Goes to the pane (`agent.focus`, `pane.focus`).
     Show,
-    /// Drops a notice from the list.
+    /// Hides a pane's outcome for `ui.attention_snooze_minutes` (`inbox.snooze`).
+    Snooze,
+    /// Drops a notice from the list, or clears a pane's outcome (`inbox.dismiss`).
     Clear,
 }
 
@@ -65,6 +67,7 @@ impl Act {
             Act::Answer => "Answer",
             Act::Reject => "Reject",
             Act::Show => "Show",
+            Act::Snooze => "Snooze",
             Act::Clear => "Clear",
         }
     }
@@ -274,6 +277,9 @@ fn entry(
                 },
             };
             let blocked = state == "blocked";
+            // An outcome Core lets a person clear (its pane's attention key) can be snoozed or
+            // cleared from here; waiting for a person never can.
+            let clearable = !blocked && row["attention_key"].is_string();
             let evidence =
                 evidence_text(row["source"].as_str().unwrap_or("unknown")).to_lowercase();
             InboxEntry {
@@ -290,7 +296,13 @@ fn entry(
                 program: plain(row["kind"].as_str().unwrap_or(""), 48),
                 tile: Tile::Program,
                 evidence,
-                acts: if blocked { vec![Act::Show] } else { vec![] },
+                acts: if clearable {
+                    vec![Act::Show, Act::Snooze, Act::Clear]
+                } else if blocked {
+                    vec![Act::Show]
+                } else {
+                    vec![]
+                },
                 primary: Act::Show,
             }
         }

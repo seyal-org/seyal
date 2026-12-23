@@ -15,6 +15,11 @@ use crate::{
 /// Error codes an action may return (`ErrorBody::code`). A test keeps this list in step with the
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
+    "not_ready",
+    "report_changed",
+    "hook_profile_changed",
+    "screen_changed",
+    "turn_replaced",
     "duplicate_chunk",
     "incomplete",
     "missing_chunk",
@@ -36,6 +41,7 @@ pub const ERROR_CODES: &[&str] = &[
     "checkpoint_root_unproven",
     "nothing_to_verify",
     "untrusted_ownership",
+    "not_a_repository",
     "handoff_failed",
     "unavailable",
     "persist_failed",
@@ -240,6 +246,7 @@ fn method(a: &ActionSpec) -> Value {
         "params": a.params, "inputs": parse_inputs(a.params),
         "target": {"class": access::target_class(a.name), "params": targets},
         "mutating": a.scope != "read",
+        // The contract, by decision (docs/security.md, #27): results are not typed per action.
         "result": {"type": "json"},
     })
 }

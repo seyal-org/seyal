@@ -536,6 +536,64 @@ fn linked(name: &str, host: &str, remote_sock: &std::path::Path) -> (Arc<Runtime
 }
 
 #[test]
+fn a_forwarded_snooze_without_a_length_lasts_the_callers_setting_on_the_remote() {
+    let (remote, sock) = serve("snooze-remote");
+    let rid = s(&ok(
+        &remote,
+        "receipt.start",
+        json!({"actor":"a","target":"build"}),
+    )["id"]);
+    ok(
+        &remote,
+        "receipt.finish",
+        json!({"id": rid, "outcome":"failed","exit":1}),
+    );
+    let (local, h, fid) = linked("snooze-local", "ok.example", &sock);
+    // The caller's length, not the remote's default of 60 minutes.
+    ok(
+        &local,
+        "settings.set",
+        json!({"key":"ui.attention_snooze_minutes","value":3}),
+    );
+    let listed = ok(
+        &local,
+        "inbox.list",
+        json!({"hosts":[{"host_id": h, "forward_id": fid}]}),
+    );
+    let key = s(&listed["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["host"] == h.as_str() && i["kind"] == "receipt")
+        .unwrap()["key"]);
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64
+    };
+    let before = now();
+    ok(
+        &local,
+        "inbox.snooze",
+        json!({"key": key, "host_id": h, "forward_id": fid}),
+    );
+    let after = now();
+    let there = ok(&remote, "inbox.list", json!({"include_hidden": true}));
+    let until = there["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["key"] == key.as_str())
+        .and_then(|i| i["snoozed_until_ms"].as_u64())
+        .expect("snoozed on the remote");
+    assert!(
+        (before + 180_000..=after + 180_000 + 1_000).contains(&until),
+        "{before} {until} {after}"
+    );
+}
+
+#[test]
 fn inbox_merges_hosts_marks_partitions_unknown_and_forwards_dismissals() {
     let (remote, sock) = serve("inbox-remote");
     ok(&remote, "task.create", json!({"title":"remote chore"}));
@@ -678,8 +736,15 @@ fn unread_mail_is_its_own_kind_counted_but_never_copied() {
             .count(),
         1
     );
-    // Reading the mail clears the item.
-    ok(&r, "agent.mail_read", json!({"agent":"mailee"}));
+    // Acknowledging the mail clears the item.
+    let m = ok(&r, "agent.mail_read", json!({"agent":"mailee"}));
+    let ids: Vec<Value> = m["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].clone())
+        .collect();
+    ok(&r, "agent.mail_ack", json!({"agent":"mailee","ids":ids}));
     assert!(
         ok(&r, "inbox.list", json!({}))["items"]
             .as_array()

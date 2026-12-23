@@ -1,5 +1,6 @@
-//! Shell integration marks in the byte stream: OSC 133 (prompt, command and
-//! output boundaries, exit status) and OSC 7 (working directory).
+//! Marks in the byte stream: shell integration (OSC 133, prompt, command and output boundaries,
+//! exit status; OSC 7, working directory) and a program's request for attention (OSC 9 and
+//! OSC 777 `notify`).
 
 /// Longest OSC body kept; a longer one is not one of ours.
 const MAX_BODY: usize = 4096;
@@ -20,6 +21,9 @@ pub(crate) enum Event {
     Cwd { host: String, path: String },
     /// `OSC 7501;<json>`: a program's own status report (validated by the runtime, never trusted here).
     Status(String),
+    /// `OSC 9;<text>` or `OSC 777;notify;<title>;<body>`: the program wants the user's attention.
+    /// Only the request is kept, never its text (untrusted); it rings the bell like BEL does.
+    Notify,
 }
 
 /// The latest command lifecycle report, independent of the visible scrollback.
@@ -86,6 +90,18 @@ fn parse(body: &[u8]) -> Option<Event> {
             "D" => Some(Event::CommandEnd(parts.next().and_then(|c| c.parse().ok()))),
             _ => None,
         };
+    }
+    if let Some(message) = text.strip_prefix("9;") {
+        // `9;<number>[;...]` is one of ConEmu's commands (progress is 9;4, the working directory
+        // 9;9), not a message; a message may not start that way.
+        let digits = message.bytes().take_while(u8::is_ascii_digit).count();
+        let command = digits > 0
+            && digits <= 2
+            && matches!(message.as_bytes().get(digits), None | Some(b';'));
+        return (!message.is_empty() && !command).then_some(Event::Notify);
+    }
+    if text.strip_prefix("777;notify;").is_some() {
+        return Some(Event::Notify);
     }
     if let Some(body) = text.strip_prefix("7501;") {
         return (body.len() <= MAX_STATUS).then(|| Event::Status(body.to_owned()));
@@ -180,6 +196,33 @@ mod tests {
             events(&[b"\x1b]133;A\x18\x1b]133;C\x07"]),
             [Event::OutputStart]
         );
+    }
+
+    #[test]
+    fn notifications_are_requests_for_attention_and_progress_is_not() {
+        let got = events(&[
+            b"\x1b]9;Codex: done\x07\x1b]9;3 files changed\x1b\\",
+            b"\x1b]777;notify;Title;Body\x07\x1b]9;4;1;50\x07\x1b]9;9;\"/tmp\"\x07",
+            b"\x1b]9;\x07\x1b]777;precmd\x07\x1b]9;12\x07\x1b]9;123 items\x07",
+        ]);
+        // Messages, even one starting with a number; not ConEmu's commands (9;4, 9;9, 9;12) or
+        // empty ones. `9;123 items` has three digits, so it is a message.
+        assert_eq!(
+            got,
+            [Event::Notify, Event::Notify, Event::Notify, Event::Notify]
+        );
+    }
+
+    #[test]
+    fn a_notification_split_across_chunks_still_counts_once() {
+        let got = events(&[
+            b"\x1b]9;hel",
+            b"lo\x07",
+            b"\x1b]777;noti",
+            b"fy;a;b\x1b",
+            b"\\",
+        ]);
+        assert_eq!(got, [Event::Notify, Event::Notify]);
     }
 
     #[test]

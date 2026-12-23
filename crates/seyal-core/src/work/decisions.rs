@@ -112,6 +112,7 @@ impl Store {
         })
     }
 
+    /// The task, and whether this added the link.
     pub fn review_link(
         &mut self,
         id: &str,
@@ -119,7 +120,7 @@ impl Store {
         target: &str,
         note: Option<String>,
         now: u64,
-    ) -> R<crate::work::Task> {
+    ) -> R<(crate::work::Task, bool)> {
         if !matches!(kind, "artifact" | "test") {
             return fail("invalid_params", "kind is artifact or test");
         }
@@ -128,11 +129,11 @@ impl Store {
             return fail("not_found", format!("no artifact {target}"));
         }
         let t = self.task_mut(id)?;
-        if !t
+        let new = !t
             .review_links
             .iter()
-            .any(|l| l.kind == kind && l.target == target)
-        {
+            .any(|l| l.kind == kind && l.target == target);
+        if new {
             if t.review_links.len() >= MAX_REVIEW_LINKS {
                 return fail("quota", "too many review links on this task");
             }
@@ -144,7 +145,7 @@ impl Store {
             });
             t.touch(now, "reviewer", format!("review link {kind} {target}"));
         }
-        Ok(t.clone())
+        Ok((t.clone(), new))
     }
 
     // ---- drafts and board
@@ -258,11 +259,13 @@ impl Store {
 
     // ---- policy
 
+    /// Whether that changed the policy.
     pub fn policy_set(
         &mut self,
         require_review: Option<bool>,
         locked: Option<Vec<String>>,
-    ) -> R<()> {
+    ) -> R<bool> {
+        let before = self.policy.clone();
         if let Some(l) = &locked
             && (l.len() > LOCKABLE.len() || l.iter().any(|x| !LOCKABLE.contains(&x.as_str())))
         {
@@ -277,7 +280,7 @@ impl Store {
         if let Some(l) = locked {
             self.policy.locked_stages = l;
         }
-        Ok(())
+        Ok(self.policy != before)
     }
 
     /// Search hit helper for retention-aware listings.

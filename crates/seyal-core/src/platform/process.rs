@@ -1,4 +1,5 @@
-//! Process identity and working directories supplied by the OS.
+//! Process identity and working directories supplied by the OS, and allocator tuning for a
+//! service process.
 
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
@@ -107,6 +108,62 @@ pub(crate) fn foreground_executable(_pid: u32, _group: u32) -> Option<String> {
     None
 }
 
+/// The terminal-session id of `pid`, from the system (no process started). `None` for a
+/// process that is gone or cannot be asked.
+pub(crate) fn session_of(pid: i32) -> Option<i32> {
+    let pid = rustix::process::Pid::from_raw(pid)?;
+    Some(
+        rustix::process::getsid(Some(pid))
+            .ok()?
+            .as_raw_nonzero()
+            .get(),
+    )
+}
+
+/// Every process id this one can see, or `None` when the process table cannot be read here.
+/// From one bounded `ps` run (no foreign call).
+#[cfg(target_os = "macos")]
+pub(crate) fn pids() -> Option<Vec<i32>> {
+    const CAP: usize = 4 << 20;
+    let ps = if std::path::Path::new("/bin/ps").exists() {
+        "/bin/ps"
+    } else {
+        "ps"
+    };
+    let ran = crate::childenv::run_bounded(
+        &[ps, "-A", "-o", "pid="],
+        None,
+        // Run by the supervisor: a slow table read must not hold up its other work long.
+        std::time::Duration::from_secs(1),
+        CAP,
+    )?;
+    if ran.timed_out || ran.code != Some(0) || ran.out.len() >= CAP {
+        return None;
+    }
+    Some(
+        ran.out
+            .split_whitespace()
+            .filter_map(|pid| pid.parse().ok())
+            .collect(),
+    )
+}
+
+/// Every process id this one can see, or `None` when the process table cannot be read here.
+#[cfg(target_os = "linux")]
+pub(crate) fn pids() -> Option<Vec<i32>> {
+    Some(
+        std::fs::read_dir("/proc")
+            .ok()?
+            .filter_map(|entry| entry.ok()?.file_name().to_str()?.parse().ok())
+            .collect(),
+    )
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn pids() -> Option<Vec<i32>> {
+    None
+}
+
 /// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
 /// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
 pub(crate) fn cli_path() -> Option<String> {
@@ -123,4 +180,37 @@ pub(crate) fn cli_path() -> Option<String> {
         .map(|d| d.join("seyalctl"))
         .find(|p| p.is_file())
         .and_then(|p| p.to_str().map(String::from))
+}
+
+/// Malloc arenas a service process keeps on Linux with glibc (see [`limit_allocator_arenas`]).
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+pub const SERVICE_MALLOC_ARENAS: i32 = 4;
+
+/// Caps glibc's malloc arenas for a service process. Call it first in the service's `main`,
+/// before anything starts a thread: it does nothing unless the process has exactly one thread.
+///
+/// glibc gives each allocating thread its own arena, up to eight per core, and keeps memory freed
+/// in an arena for that arena. The service runs one thread per connection (up to 128), so the
+/// memory of replies already sent stays resident: 128 slow clients asking for `actions.list` grew
+/// the process by about 630 MiB on a 15-core Linux host, against about 80 to 130 MiB with a few
+/// arenas (macOS, which keeps no per-thread arenas, about 100 MiB; `docs/limits.md`). glibc fixes
+/// its arena limit for good once more than eight threads have allocated, so a later call would
+/// change nothing. An arena limit set by the user (`MALLOC_ARENA_MAX`, or `glibc.malloc.arena_max`
+/// in `GLIBC_TUNABLES`) wins. Elsewhere (macOS, musl) this does nothing.
+pub fn limit_allocator_arenas() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let one_thread = std::fs::read_to_string("/proc/self/status").is_ok_and(|s| {
+            s.lines()
+                .any(|l| l.split_whitespace().eq(["Threads:", "1"]))
+        });
+        let tuned = std::env::var_os("GLIBC_TUNABLES")
+            .is_some_and(|t| t.to_string_lossy().contains("glibc.malloc.arena_max"));
+        if one_thread && std::env::var_os("MALLOC_ARENA_MAX").is_none() && !tuned {
+            // SAFETY: `mallopt` is MT-unsafe, and this process has one thread (checked just above;
+            // only this thread could start another), so nothing allocates during the call. A
+            // refusal (0) leaves glibc's default, which is still correct.
+            unsafe { libc::mallopt(libc::M_ARENA_MAX, SERVICE_MALLOC_ARENAS) };
+        }
+    }
 }

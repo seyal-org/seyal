@@ -343,6 +343,10 @@ const LOW_SCOPE_REVIEWED: Reviewed = &[
         ],
     ),
     (
+        "input scope: marks named messages of a mailbox as seen, which agent.mail_read (read) used to do by itself",
+        &["agent.mail_ack"],
+    ),
+    (
         "task scope: starts and ends the caller's own bounded work (jobs, scripts, schedules, flows, tools) under its own approval and depth limits; never an Authority action",
         &[
             "job.start",

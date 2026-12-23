@@ -346,6 +346,10 @@ pub(crate) const NEEDS_ROW_ALPHA: u8 = 12;
 /// the white text on it only gains contrast whatever the finish blends it to.
 pub(crate) const ON_ACCENT_CAP: UiColor = [0, 0, 0, 40];
 
+/// The focus ring round the focused pane card: its width in points and the accent's alpha (75%).
+pub(crate) const FOCUS_RING_WIDTH: f32 = 1.5;
+pub(crate) const FOCUS_RING_ALPHA: u8 = 191;
+
 /// Corner radii in logical points.
 pub(crate) const RADIUS_POPOVER: f32 = 16.0;
 pub(crate) const RADIUS_DIALOG: f32 = 18.0;

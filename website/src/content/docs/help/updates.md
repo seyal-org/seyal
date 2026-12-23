@@ -5,29 +5,29 @@ description: Upgrade your installed app and prepare for runtime changes.
 
 ## Check for a newer release
 
-In release 2026.12.16, press **Cmd+Shift+P** and search for **update: check for updates**. The development palette calls it **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) The window checks the project’s GitHub latest-release address by default. `update.release_source` changes the destination for window checks, including automatic checks when `update.auto_check = true`.
+In release 2026.12.16, press **Cmd+Shift+P** and search for **update: check for updates**. The development palette calls it **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) The window checks the project’s GitHub latest-release address by default. `update.release_source` changes the destination for window checks, including automatic checks when `update.auto_check = true`. The development build accepts date tags and stable or beta SemVer tags, and points to the GitHub releases page for downloads. (**Not in release 2026.12.16** applies to SemVer support and the download link.)
 
-The CLI command `seyal --ctl update.latest` uses the built-in GitHub address by default. To use a different source, replace the placeholder URL below with an HTTPS endpoint that returns JSON with a `tag_name` containing a valid calendar version such as `v2026.12.16`.
+The CLI command `seyal --ctl update.latest` uses the built-in GitHub address by default. To use a different source, replace the placeholder URL below with an HTTPS endpoint that returns JSON with a `tag_name` containing a supported release tag such as `v2026.12.16` or `v0.1.0-beta.1`. (**Not in release 2026.12.16** applies to SemVer tags.)
 
 ```sh
 seyal --ctl update.latest '{"source":"https://example.com/releases/latest"}'
 ```
 
-The check reports whether a newer release exists. Install the update yourself using Homebrew or the archive below.
+The check reports whether a newer release exists. The v2026.12.16 download was withdrawn; no public release is currently available. When a release is published, install it yourself from its GitHub release page or the channel cask.
 
 ## Homebrew
 
-```sh
-brew upgrade --cask seyal-org/tap/seyal
-```
+Stable and beta casks are planned. (**Not in release 2026.12.16**.) When they are available, use `brew upgrade --cask seyal-org/tap/seyal` for stable or `brew upgrade --cask seyal-org/tap/seyal@beta` for beta.
 
-## Manual archive
+## Direct download
 
-Download the matching Apple Silicon archive from [Seyal releases](https://github.com/seyal-org/seyal/releases). Verify it before replacing the existing app.
+Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the existing app. No public ZIP is currently available.
 
 ## Before restarting the service
 
 Save your work and review [session restore behavior](/terminal/session-state/). Replacing the window app and restarting the service have different consequences for running shells.
+
+On the development branch, a new window checks the running service's `workspace.create` schema. If it requires an explicit name, the window asks that service to hand off to the current app before connecting. Live shells keep their process IDs and visible screens; scrollback, terminal modes and the host label of remote sessions are not carried. The window can take a moment longer to appear while this happens; measured launches took under one second. Handoff is refused while jobs or saved-host SSH panes are active. Services from some earlier releases also refuse handoff when they have no live terminals. When handoff does not happen, Seyal leaves the old service running and, when launched from Finder or the Dock, shows the reason in an alert instead of opening the window; it never stops the service automatically. Only stop a service manually if ending any shells it owns is acceptable. (**Not in release 2026.12.16**.)
 
 When upgrading from release 2026.12.16 to the development branch, reissue tokens from the older policy revision and recreate schedules and subscriptions tied to them. The service refuses tokens from an older policy revision and stops work stored under them. (**Not in release 2026.12.16** applies to this upgrade.)
 

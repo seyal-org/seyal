@@ -52,8 +52,8 @@ impl App {
         }
         underlay.shape(super::gpu::UiShape {
             rect: [x - 0.5, y - 0.5, w + 1.0, h + 1.0],
-            border: with_alpha(191),
-            border_width: Some(1.5),
+            border: with_alpha(super::tokens::FOCUS_RING_ALPHA),
+            border_width: Some(super::tokens::FOCUS_RING_WIDTH),
             radii: [radius + 0.5; 4],
             ..super::gpu::UiShape::default()
         });

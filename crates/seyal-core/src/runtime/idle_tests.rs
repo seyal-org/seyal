@@ -24,6 +24,14 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     panic!("{what}");
 }
 
+/// A launcher link the shipped manifest knows by name, pointing at `sleep`, the way installers
+/// lay out their launchers.
+fn known_program_link(dir: &std::path::Path) -> std::path::PathBuf {
+    let link = dir.join("claude");
+    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+    link
+}
+
 #[test]
 fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with_its_session() {
     let rt = Runtime::new();
@@ -31,8 +39,7 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
     // file is called `sleep`, the name it is run under is `claude`.
     let dir = crate::test_support::unique_dir("autodetect-link");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("claude");
-    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+    let link = known_program_link(&dir);
     let sid = rt
         .call(
             "session.create",
@@ -83,12 +90,75 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
 }
 
 #[test]
+fn a_session_that_already_holds_an_agent_gets_no_second_record_from_detection() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("autodetect-occupant");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = known_program_link(&dir);
+    let argv = json!([link.to_str().unwrap(), "30"]);
+    // One agent started on purpose, and one program that only detection will see.
+    let mine = rt
+        .call(
+            "agent.start",
+            json!({"name": "mine", "kind": "claude", "argv": argv}),
+        )
+        .expect("agent.start")["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let other = rt
+        .call(
+            "session.create",
+            json!({"argv": argv, "cols": 80, "rows": 24}),
+        )
+        .expect("session")["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Detection has run when it has found the second program.
+    wait_until("the unclaimed program is detected", || {
+        sweep(&rt);
+        rt.observed_agents.locked().contains_key(&other)
+    });
+    for _ in 0..3 {
+        sweep(&rt);
+    }
+    let records = |sid: &str| {
+        rt.agents
+            .locked()
+            .values()
+            .filter(|a| a.session == sid)
+            .map(|a| a.name.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        records(&mine),
+        ["mine"],
+        "the started agent is the only record"
+    );
+    assert!(
+        !rt.observed_agents.locked().contains_key(&mine),
+        "the started agent is not tracked as detected"
+    );
+    assert_eq!(
+        records(&other).len(),
+        1,
+        "the detected program has one record"
+    );
+    // Closing the started agent is not undone or doubled by the next sweep.
+    rt.call("agent.close", json!({"agent": "mine"})).ok();
+    sweep(&rt);
+    assert!(records(&mine).is_empty());
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
 fn an_agent_started_on_a_known_program_is_not_detected_a_second_time() {
     let rt = Runtime::new();
     let dir = crate::test_support::unique_dir("autodetect-dup");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = dir.join("claude");
-    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+    let link = known_program_link(&dir);
     rt.call(
         "agent.start",
         json!({"name": "helper", "kind": "custom", "argv": [link.to_str().unwrap(), "30"]}),

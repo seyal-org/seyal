@@ -249,7 +249,8 @@ impl Runtime {
             }
             (inval, per.stopped_since)
         });
-        let exited = crate::agents::ended(&v) || !occupant_alive;
+        // Discovery tracks the process independently of the agent's turn lifecycle.
+        let exited = v["process"]["exited"] == true || !occupant_alive;
         let lifecycle = if exited {
             "exited"
         } else if main_stopped {
@@ -278,7 +279,7 @@ impl Runtime {
             .manifest
             .kinds
             .iter()
-            .filter(|(_, k)| !k.command.is_empty())
+            .filter(|(_, k)| !k.command.is_empty() && !k.hide_presets)
             .collect();
         kinds.sort_by_key(|(k, _)| (*k).clone());
         json!(kinds.into_iter().map(|(k, km)| {
@@ -324,7 +325,7 @@ impl Runtime {
         let m = self.x_inner(|i| i.manifest.active.clone());
         let km = m
             .kind(kind)
-            .filter(|k| !k.command.is_empty())
+            .filter(|k| !k.command.is_empty() && !k.hide_presets)
             .ok_or_else(|| err("invalid_params", format!("no preset for kind {kind}")))?;
         let mut argv = km.command.clone();
         let mut applied = vec![];

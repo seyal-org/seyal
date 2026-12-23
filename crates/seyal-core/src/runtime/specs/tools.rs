@@ -37,7 +37,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.report",
         description: "Agent/hook reports its state (a claim; ignored when stale seq); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
         scope: "control",
-        params: "{agent, state, message?, seq?, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+        params: "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
     },
     ActionSpec {
         name: "agent.close",
@@ -70,8 +70,14 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task, result, token?}",
     },
     ActionSpec {
+        name: "worktree.repositories",
+        description: "Repositories to choose from for a worktree: those of the local panes and those where Seyal created a worktree, each listed once by its main root, with the focused pane's first; worktrees:true adds each one's linked worktrees; truncated is true when the list was capped or the read ran out of time. Refused to a caller limited to certain panes, sessions or hosts",
+        scope: "read",
+        params: "{worktrees?:bool}",
+    },
+    ActionSpec {
         name: "worktree.create",
-        description: "Create a git worktree (default <repo>/worktrees/<name> on new branch seyal/<name>); an explicit branch that exists is used as it is, an explicit path must be new or empty; records provenance (group, by, base); open:true also opens a tab in it (focus:true activates it)",
+        description: "Create a git worktree (default <repo>/worktrees/<name> on new branch seyal/<name>; for a bare repository the folder beside it, <parent>/<name>, which must not exist yet and can be your home folder if the bare repository sits there; remove only takes worktrees Seyal recorded in a bare repository); an explicit branch that exists is used as it is, an explicit path must be new or empty; records provenance (group, by, base); open:true also opens a tab in it (focus:true activates it)",
         scope: "control",
         params: "{repo, name, base?, branch?, path?, group?, by?, open?, workspace?, focus?}",
     },
@@ -107,9 +113,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "checkpoint.list",
-        description: "List checkpoints",
+        description: "List checkpoints (ids); with offset or limit, one page {items, total, offset, more, next}",
         scope: "read",
-        params: "{path}",
+        params: "{path, offset?, limit?}",
     },
     ActionSpec {
         name: "checkpoint.diff",
@@ -263,9 +269,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "plugin.list",
-        description: "Plugins and activation state",
+        description: "Plugins and activation state (at most 64 staged); with offset or limit, one page {items, total, offset, more, next}",
         scope: "read",
-        params: "{}",
+        params: "{offset?, limit?}",
     },
     ActionSpec {
         name: "plugin.remove",

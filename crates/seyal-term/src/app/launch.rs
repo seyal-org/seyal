@@ -2,6 +2,12 @@ use super::*;
 
 pub(crate) fn run() {
     let mut args = std::env::args().skip(1).collect::<Vec<_>>();
+    // A service caps the allocator's arenas first, while this is the only thread; a window does
+    // not change its allocator.
+    #[cfg(feature = "embedded")]
+    if args.iter().any(|a| a == "--service" || a == "--adopt") {
+        seyal_core::platform::limit_allocator_arenas();
+    }
     #[cfg(feature = "embedded")]
     seyal_core::redact::install_panic_hook();
     #[cfg(not(feature = "embedded"))]
@@ -10,7 +16,7 @@ pub(crate) fn run() {
     }));
     #[cfg(feature = "embedded")]
     diagnostics::record_panics(match args.first().map(String::as_str) {
-        Some("--service") => "service",
+        Some("--service" | "--adopt") => "service",
         Some("--ctl") => "ctl",
         Some("--mcp") => "mcp",
         Some("--snapshot" | "--bench") => "tool",
@@ -26,6 +32,25 @@ pub(crate) fn run() {
     #[cfg(feature = "embedded")]
     if args.first().is_some_and(|arg| arg == "--service") {
         if let Err(error) = service::run(session) {
+            eprintln!("service failed: {error:#}");
+            std::process::exit(2);
+        }
+        return;
+    }
+    #[cfg(feature = "embedded")]
+    if args.first().is_some_and(|arg| arg == "--adopt") {
+        let [_, handoff, public] = args.as_slice() else {
+            eprintln!("service failed: --adopt needs a handoff socket and public service socket");
+            std::process::exit(2);
+        };
+        if session.is_some() {
+            eprintln!("service failed: --adopt cannot be combined with --session");
+            std::process::exit(2);
+        }
+        if let Err(error) = service::adopt(
+            std::path::PathBuf::from(handoff.as_str()),
+            std::path::PathBuf::from(public.as_str()),
+        ) {
             eprintln!("service failed: {error:#}");
             std::process::exit(2);
         }
@@ -115,6 +140,10 @@ pub(crate) fn run() {
             Ok(app) => app,
             Err(error) => {
                 eprintln!("cannot reach the Seyal service: {error}");
+                // A launch from Finder or the Dock has no terminal to read stderr.
+                if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                    macos_menu::startup_failure_alert("Seyal could not start", &error);
+                }
                 std::process::exit(2);
             }
         }

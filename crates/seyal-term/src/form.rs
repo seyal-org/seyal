@@ -47,6 +47,12 @@ pub(super) enum Control {
     Pick(Vec<Choice>),
     /// A folder: a text field with a Choose… button.
     Folder,
+    /// A repository folder: the text field and Choose… of a folder, with the repositories Core
+    /// knows listed under it. Up and Down move through the list; typing or choosing a folder
+    /// names any other.
+    Repository(Vec<Choice>),
+    /// A read-only line of a result (its text is the value).
+    Value,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -70,6 +76,12 @@ pub(super) struct Field {
     pub must_be_on: bool,
     /// A picker with nothing chosen yet: the person must choose, nothing is pre-selected.
     pub unset: bool,
+    /// The first row of a long list that is drawn. Drawing moves it only as far as needed to
+    /// keep the chosen row in view (it is read and kept by the layout, hence the cell).
+    pub window: std::cell::Cell<usize>,
+    /// The person scrolled the list with the wheel: the window stays put, the chosen row may
+    /// be out of it, until the next key or click chooses a row.
+    pub browsing: bool,
 }
 
 impl Field {
@@ -88,12 +100,14 @@ impl Field {
             error: None,
             hint: None,
             must_be_on: false,
+            window: std::cell::Cell::new(0),
+            browsing: false,
         }
     }
 
     pub(super) fn options(&self) -> &[Choice] {
         match &self.control {
-            Control::Choice(o) | Control::Pick(o) => o,
+            Control::Choice(o) | Control::Pick(o) | Control::Repository(o) => o,
             _ => &[],
         }
     }
@@ -101,8 +115,17 @@ impl Field {
     fn accepts_text(&self) -> bool {
         matches!(
             self.control,
-            Control::Text | Control::Number { .. } | Control::Folder
+            Control::Text | Control::Number { .. } | Control::Folder | Control::Repository(_)
         )
+    }
+
+    /// The listed repository the text names, if it names one.
+    pub(super) fn repository_at(&self) -> Option<usize> {
+        let typed = self.text.trim();
+        match &self.control {
+            Control::Repository(list) => list.iter().position(|c| c.value == typed),
+            _ => None,
+        }
     }
 
     /// The selected option's value, when it can be picked.
@@ -154,6 +177,11 @@ pub(super) enum Kind {
     /// Starts an agent: `presets` is Core's `agent.presets` answer, kept so the permission
     /// choices follow the chosen agent.
     StartAgent { presets: Vec<Value> },
+    /// Removes a worktree: its `name` choices follow the chosen repository. Each entry is a
+    /// repository path and the worktrees Core reported for it.
+    RemoveWorktree { by_repo: Vec<(String, Vec<Choice>)> },
+    /// The result of creating a worktree; Run opens it in a tab and Cancel is "Done".
+    Created,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -179,6 +207,12 @@ pub(super) struct Form {
     pub on_choose: bool,
     /// The whole text of the focused field is selected: typing replaces it.
     pub selected: bool,
+    /// The action is running; the form stays up, with what was typed, until Core answers.
+    pub busy: bool,
+    /// The label of the button that leaves the form.
+    pub cancel: String,
+    /// Wheel distance (points) not yet worth a whole row.
+    pub wheel: f32,
 }
 
 /// The most a paste adds to one field.
@@ -223,6 +257,9 @@ impl Form {
             can_back: false,
             on_choose: false,
             selected: false,
+            busy: false,
+            cancel: "Cancel".into(),
+            wheel: 0.0,
         }
     }
 
@@ -237,7 +274,7 @@ impl Form {
     fn folder_at_focus(&self) -> bool {
         self.fields
             .get(self.focus)
-            .is_some_and(|f| matches!(f.control, Control::Folder))
+            .is_some_and(|f| matches!(f.control, Control::Folder | Control::Repository(_)))
     }
 
     /// Tab order: a folder field is two stops (its text, then Choose...), then the next field,
@@ -264,6 +301,13 @@ impl Form {
 
     /// Handles one key. Enter runs the form from anywhere except on Cancel; Escape cancels.
     pub(super) fn key(&mut self, key: FormKey) -> Outcome {
+        // While Core works the form is kept as it is; only leaving it is allowed.
+        if self.busy && key != FormKey::Escape {
+            return Outcome::Nothing;
+        }
+        if let Some(field) = self.fields.get_mut(self.focus) {
+            field.browsing = false;
+        }
         match key {
             FormKey::Escape => {
                 return if self.can_back {
@@ -331,6 +375,8 @@ impl Form {
             field.text.clear();
         }
         let key = if matches!(key, FormKey::Backspace) && replacing {
+            // The field was emptied: whatever follows it follows the empty value too.
+            self.field_changed(at);
             return Outcome::Changed;
         } else {
             key
@@ -358,6 +404,22 @@ impl Form {
             max: None,
             integer: false,
         });
+        if matches!(field.control, Control::Repository(_))
+            && matches!(key, FormKey::Up | FormKey::Down)
+        {
+            let at = field.repository_at();
+            let to = match key {
+                FormKey::Down => Some(at.map_or(0, |i| i + 1)),
+                _ => at.and_then(|i| i.checked_sub(1)),
+            };
+            return match to.and_then(|i| field.options().get(i).cloned()) {
+                Some(choice) => {
+                    field.text = choice.value;
+                    Outcome::Changed
+                }
+                None => Outcome::Nothing,
+            };
+        }
         let previous = |index: usize| (0..index).rev().find(|i| !disabled[*i]);
         let next = |index: usize| (index + 1..disabled.len()).find(|i| !disabled[*i]);
         // The first arrow on a picker nothing is chosen in chooses its first option.
@@ -421,7 +483,25 @@ impl Form {
     }
 
     /// Fields that depend on another one follow it.
-    fn field_changed(&mut self, at: usize) {
+    pub(super) fn field_changed(&mut self, at: usize) {
+        if let Kind::RemoveWorktree { by_repo } = &self.kind
+            && self.fields.get(at).is_some_and(|f| f.key == "repo")
+        {
+            let typed = self.fields[at].text.trim().to_owned();
+            let known = by_repo.iter().find(|(path, _)| *path == typed);
+            let wanted = known.map(|(_, choices)| Control::Pick(choices.clone()));
+            if let Some(name) = self.fields.iter_mut().find(|f| f.key == "name") {
+                // Its own repository's worktrees to choose from, else a name to type.
+                let wanted = wanted.unwrap_or(Control::Text);
+                if name.control != wanted {
+                    name.unset = matches!(wanted, Control::Pick(_));
+                    name.control = wanted;
+                    name.index = 0;
+                    name.text.clear();
+                    name.error = None;
+                }
+            }
+        }
         if let Kind::StartAgent { .. } = self.kind {
             match self.fields.get(at).map(|f| f.key.as_str()) {
                 Some("kind") => super::agent_form::agent_changed(self),
@@ -433,14 +513,21 @@ impl Form {
 
     /// Selects option `option` of the field at `at` (a click).
     pub(super) fn select(&mut self, at: usize, option: usize) -> bool {
+        if self.busy {
+            return false;
+        }
         let Some(field) = self.fields.get_mut(at) else {
             return false;
         };
         let ok = field.options().get(option).is_some_and(|c| !c.disabled);
         if ok {
+            if matches!(field.control, Control::Repository(_)) {
+                field.text = field.options()[option].value.clone();
+            }
             field.index = option;
             field.unset = false;
             field.error = None;
+            field.browsing = false;
             self.focus_field(at);
             self.field_changed(at);
         }
@@ -474,9 +561,12 @@ impl Form {
                 continue;
             }
             let blank = match &field.control {
-                Control::Text | Control::Folder | Control::Number { .. } => is_blank(&field.text),
+                Control::Text
+                | Control::Folder
+                | Control::Repository(_)
+                | Control::Number { .. } => is_blank(&field.text),
                 Control::Choice(_) | Control::Pick(_) => field.picked().is_none(),
-                Control::Toggle => false,
+                Control::Toggle | Control::Value => false,
             };
             if field.key == "to" && self.action == "agent.handover" && !blank && {
                 let from = self.preset.get("from").and_then(Value::as_str);
@@ -490,6 +580,9 @@ impl Form {
                 field.error = Some(match field.control {
                     Control::Choice(_) | Control::Pick(_) => {
                         format!("Choose {}.", field.label.to_lowercase())
+                    }
+                    Control::Repository(_) => {
+                        "Choose a repository, or type or choose its folder.".into()
                     }
                     _ => format!("{} is required.", field.label),
                 });
@@ -540,7 +633,9 @@ impl Form {
                     && (f.optional
                         || match f.control {
                             Control::Choice(_) | Control::Pick(_) => f.picked().is_some(),
-                            Control::Text | Control::Folder => !is_blank(&f.text),
+                            Control::Text | Control::Folder | Control::Repository(_) => {
+                                !is_blank(&f.text)
+                            }
                             _ => true,
                         })
             })
@@ -611,6 +706,11 @@ impl Form {
                     .map(|n| if *integer { json!(n as i64) } else { json!(n) }),
                 Control::Text | Control::Folder => (!is_blank(&field.text))
                     .then(|| super::parse_param_value(&field.text, field.hint.as_deref())),
+                // A path is always text, never read back as a number or JSON.
+                Control::Repository(_) => {
+                    (!is_blank(&field.text)).then(|| json!(field.text.trim()))
+                }
+                Control::Value => None,
             };
             if let Some(value) = value
                 && (!field.optional || !matches!(field.control, Control::Toggle) || field.on)
@@ -879,5 +979,93 @@ mod tests {
         form.key(FormKey::SelectAll);
         form.key(FormKey::Backspace);
         assert_eq!(form.fields[0].text, "");
+    }
+
+    fn repositories() -> Field {
+        let mut one = Choice::new("/work/one", "one");
+        one.detail = Some("/work/one".into());
+        let list = vec![one, Choice::new("/work/two", "two")];
+        Field::new("repo", "Repository", Control::Repository(list))
+    }
+
+    #[test]
+    fn a_repository_is_chosen_with_the_arrows_or_typed_and_stays_text() {
+        let mut form = Form::new("worktree.create", "T", "Run", vec![repositories()]);
+        assert_eq!(form.key(FormKey::Enter), Outcome::Changed);
+        assert!(
+            form.fields[0]
+                .error
+                .as_deref()
+                .unwrap()
+                .contains("Choose a repository")
+        );
+        form.key(FormKey::Down);
+        assert_eq!(form.fields[0].text, "/work/one");
+        form.key(FormKey::Down);
+        assert_eq!(form.fields[0].text, "/work/two");
+        assert_eq!(
+            form.key(FormKey::Down),
+            Outcome::Nothing,
+            "the end of the list"
+        );
+        form.key(FormKey::Up);
+        assert_eq!(form.fields[0].repository_at(), Some(0));
+        // Another folder is typed over it and is not in the list.
+        form.key(FormKey::SelectAll);
+        typed(&mut form, "/elsewhere");
+        assert_eq!(form.fields[0].repository_at(), None);
+        assert_eq!(form.values()["repo"], "/elsewhere");
+        // A path that reads as a number or JSON is still the text typed.
+        form.fields[0].text = "123".into();
+        assert_eq!(form.values()["repo"], json!("123"));
+    }
+
+    #[test]
+    fn a_repository_box_has_two_tab_stops_like_a_folder_and_a_busy_form_ignores_keys() {
+        let mut form = Form::new(
+            "x.y",
+            "T",
+            "Run",
+            vec![repositories(), text_field("name", false)],
+        );
+        let mut seen = vec![(form.focus, form.on_choose)];
+        for _ in 0..2 {
+            form.key(FormKey::Tab);
+            seen.push((form.focus, form.on_choose));
+        }
+        assert_eq!(seen, [(0, false), (0, true), (1, false)]);
+        form.busy = true;
+        assert_eq!(form.key(FormKey::Text("x".into())), Outcome::Nothing);
+        assert_eq!(form.key(FormKey::Enter), Outcome::Nothing);
+        assert!(!form.select(0, 1), "a click is ignored too");
+        assert_eq!(form.key(FormKey::Escape), Outcome::Cancel);
+    }
+
+    #[test]
+    fn remove_follows_the_repository_with_its_worktrees_and_keeps_a_choice_while_it_is_unchanged() {
+        let mut name = Field::new("name", "Name", Control::Text);
+        name.optional = false;
+        let mut form = Form::new("worktree.remove", "T", "Remove", vec![repositories(), name]);
+        form.kind = Kind::RemoveWorktree {
+            by_repo: vec![
+                (
+                    "/work/one".into(),
+                    vec![Choice::new("a", "a"), Choice::new("b", "b")],
+                ),
+                ("/work/two".into(), vec![]),
+            ],
+        };
+        form.key(FormKey::Down);
+        assert!(matches!(&form.fields[1].control, Control::Pick(o) if o.len() == 2));
+        assert!(form.fields[1].unset, "the person chooses");
+        form.fields[1].unset = false;
+        form.fields[1].index = 1;
+        form.field_changed(0);
+        assert_eq!(form.fields[1].index, 1, "same repository: the choice stays");
+        form.key(FormKey::Down);
+        assert!(matches!(&form.fields[1].control, Control::Pick(o) if o.is_empty()));
+        form.fields[0].text = "/elsewhere".into();
+        form.field_changed(0);
+        assert_eq!(form.fields[1].control, Control::Text);
     }
 }

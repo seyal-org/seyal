@@ -15,13 +15,21 @@ fn draw_jump(scene: &mut UiScene, [x, y, w, h]: Rect, hot: bool, colors: ChromeC
         },
         NONE,
     );
-    icon(scene, [x + 11.0 + 7.0, y + h * 0.5], Icon::Search, t3);
+    icon(
+        scene,
+        [
+            x + 11.0 + super::super::icon_metrics::SEARCH_GLYPH * 0.5,
+            y + h * 0.5,
+        ],
+        Icon::Search,
+        t3,
+    );
     let chord = super::kit::format_chord(JUMP_CHORD, super::kit::MAC);
     let chord_w = super::kit::text_width(&chord, 11.0) + 4.0;
     label(
         scene,
         [
-            x + 11.0 + 14.0 + 8.0,
+            x + 11.0 + super::super::icon_metrics::SEARCH_GLYPH + 8.0,
             y,
             (w - 10.0 - chord_w - 33.0 - 8.0).max(0.0),
             h,
@@ -101,7 +109,7 @@ const BAR_PAD_RIGHT: f32 = 14.0;
 const CAPSULE_PAD_LEFT: f32 = 8.0;
 const CAPSULE_PAD_RIGHT: f32 = 12.0;
 const CAPSULE_GAP: f32 = 8.0;
-const CAPSULE_TILE: f32 = 18.0;
+const CAPSULE_TILE: f32 = super::super::icon_metrics::TILE_COMPACT;
 /// Space between the tray and the "+" / "⋯" buttons beside it.
 const TRAY_BUTTONS_GAP: f32 = 6.0;
 
@@ -129,6 +137,9 @@ pub(in crate::app) struct StripInfo {
     /// `(start, width)` of every tab along the content.
     pub spans: Vec<(f32, f32)>,
     pub active: usize,
+    /// The tabs at their minimum widths do not fit, so the strip scrolls. Set from the widths
+    /// alone, never from the scroll offset.
+    pub scrolls: bool,
 }
 
 impl StripInfo {
@@ -172,8 +183,14 @@ impl Toolbar {
             return with;
         }
         let without = Self::build(app, width, false);
-        let shown = |bar: &Self| bar.window.map_or(0, |(_, count, _)| count);
-        if shown(&without) > shown(&with)
+        // The field gives way when, with it, the tabs would scroll (a tab clipped or out of
+        // view), the strip has no room at all, or the new-tab button is pushed out. Scrolling is
+        // decided from the bar width and the tabs' minimum widths, so the choice never depends
+        // on the strip's scroll offset or on titles changing while a pane prints output.
+        if with
+            .strip
+            .as_ref()
+            .map_or(without.strip.is_some(), |strip| strip.scrolls)
             || (without.control_rect(&Tool::NewTab).is_some()
                 && with.control_rect(&Tool::NewTab).is_none())
         {
@@ -313,6 +330,7 @@ impl Toolbar {
             offset,
             spans,
             active,
+            scrolls,
         });
         let x = view_x + view_w + TAB_GAP;
         // The tray hugs what it holds; with nothing laid out there is none.
@@ -516,7 +534,7 @@ impl Toolbar {
                 shape(scene, *rect, 11.0, NONE, colors.accent);
             }
             // The tile carries the program and, as its corner dot, the verified status.
-            let tile = 18.0;
+            let tile = CAPSULE_TILE;
             super::process_tile::draw(
                 scene,
                 [x + 8.0, y + (h - tile) * 0.5],

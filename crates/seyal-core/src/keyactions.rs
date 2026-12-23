@@ -218,8 +218,9 @@ impl Runtime {
                     .locked()
                     .set_tab_broadcast(a.tab.as_deref(), a.on)
                     .map_err(|e| match e {
-                        LayoutError::NotFound(m) => err("not_found", m),
+                        // Kept as before: `tab.broadcast` reports a refused toggle as a state error.
                         LayoutError::Invalid(m) => err("invalid_state", m),
+                        e => e.into_error(),
                     })?;
                 self.save_layout();
                 self.emit("tab.changed", json!({"action": m}));

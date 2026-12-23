@@ -67,6 +67,8 @@ mod health_banner;
 mod hints;
 #[path = "app/hover_card.rs"]
 mod hover_card;
+#[path = "icon_metrics.rs"]
+mod icon_metrics;
 #[path = "input.rs"]
 mod input;
 #[cfg(test)]
@@ -88,8 +90,14 @@ mod links;
 mod macos_menu;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
+#[cfg(test)]
+#[path = "app/cancel_audit_tests.rs"]
+mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[cfg(test)]
+#[path = "app/decision_keys_tests.rs"]
+mod decision_keys_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -140,6 +148,9 @@ mod pane_close_flow;
 #[cfg(test)]
 #[path = "app/pane_close_tests.rs"]
 mod pane_close_tests;
+#[cfg(test)]
+#[path = "app/pane_menu_tests.rs"]
+mod pane_menu_tests;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
 #[cfg(test)]
@@ -179,6 +190,15 @@ mod request_ui;
 mod request_ui_tests;
 #[path = "requests.rs"]
 mod requests;
+#[path = "app/restore_flow.rs"]
+mod restore_flow;
+#[path = "restore_notice.rs"]
+mod restore_notice;
+#[cfg(test)]
+#[path = "app/restore_notice_tests.rs"]
+mod restore_notice_tests;
+#[path = "restore_offer.rs"]
+mod restore_offer;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -202,6 +222,9 @@ mod tabstrip;
 mod text_safe;
 #[path = "tile_context.rs"]
 mod tile_context;
+#[cfg(test)]
+#[path = "app/titlebar_jump_tests.rs"]
+mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
 #[cfg(test)]
@@ -216,6 +239,8 @@ mod wake;
 mod windows;
 #[path = "workspaces.rs"]
 mod workspaces;
+#[path = "app/worktree_flow.rs"]
+mod worktree_flow;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
@@ -395,6 +420,8 @@ enum UserEvent {
     Health(Option<Value>),
     /// Desktop appearance from a probe that ran off the UI thread.
     OsAppearance(Option<bool>),
+    /// `session.list`, read with the health poll, for the restored strips.
+    Continuity(Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
     ServiceStopped,
     RuntimeEvents(Value),
@@ -604,6 +631,14 @@ struct App {
     /// What `core.health` says is wrong (frozen stores, failing saves), shown on the banner line.
     health: health_banner::Watch,
     health_pending: bool,
+    /// Strips for panes whose original process ended (#147), from `session.list` continuity.
+    restore_notices: restore_notice::Notices,
+    /// The programs offered for resuming and the card now shown; asked once per window.
+    restore_offer: Option<(restore_offer::Offer, usize)>,
+    restore_offered: bool,
+    /// The service ran again while this window was open: its shells ended (#147). Until a key or
+    /// click.
+    service_restarted: bool,
     /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until
@@ -656,6 +691,12 @@ struct App {
     /// Appearance and setting rows, built once per opening.
     palette_presets: Vec<Value>,
     palette_keep_advanced: bool,
+    /// `palette.favorites` as of the last search: keys listed first when nothing is typed.
+    palette_favorites: Vec<String>,
+    /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.
+    palette_favorite_key: String,
+    /// The row to select again when the next search arrives (after a favorite toggle).
+    palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.
     chooser_open: bool,
     panels: panels::PanelsState,
@@ -669,6 +710,9 @@ struct App {
     #[cfg(target_os = "macos")]
     keep_awake: Option<bool>,
     key_conflicts: Vec<Value>,
+    /// Key bindings the saved bindings file or the config file asked for and did not get
+    /// (`keys.conflicts` `problems`).
+    key_problems: Vec<Value>,
     user_bindings: Vec<Value>,
     pending_key_sequence: Option<(String, Instant)>,
     search_results: Vec<Value>,

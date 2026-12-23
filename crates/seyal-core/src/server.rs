@@ -585,41 +585,33 @@ fn handle_inner(
         let Frame::Request(req) = frame else { continue };
         let is_hello = req.method == "core.hello";
         let method_name = req.method.clone();
-        let stale = acc.token.as_deref().is_some_and(|t| !rt.token_active(t));
         // One request at a time per connection; this is the slot all connections share.
-        let slot = g.slot(limits::waits(&req.method));
-        let opted_out = acc.mcp_opt_in && !rt.mcp_grant_enabled();
+        let slot = g.slot(limits::waits(&req.method, &req.params));
+        let ended = ended_grant(rt, &acc);
         // An observing wait (`limits::CANCELLED_WITH_CALLER`) is cancelled when its caller leaves
-        // (closes the socket) or its token is revoked or expires: it ends within
+        // (closes the socket) or its grant ends (a token is revoked or expires, the MCP opt-in is
+        // turned off): it ends within
         // `lifecycle::WAIT_SLICE`, releasing the slot, the thread and the byte budget. Anything
         // that changes something (remote and host calls, scripts) runs on regardless.
         let waited = slot.is_some() && limits::ends_with_caller(&req.method);
         let probe = waited
-            .then(|| gone_probe(rt, conn, acc.token.clone()))
+            .then(|| gone_probe(rt, conn, acc.caller.token.clone()))
             .flatten();
-        let resp = if opted_out {
-            rt.stop_work_of(&[crate::profiles::OPT_IN_TOKEN.to_string()]);
-            failure(
-                req.id,
-                "auth_failed",
-                "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call".into(),
-            )
-        } else if stale {
-            if let Some(t) = acc.token.clone() {
-                rt.stop_work_of(&[t]);
-            }
-            failure(
-                req.id,
-                "auth_failed",
-                "token expired or revoked; this connection is closed to further requests".into(),
-            )
+        let resp = if let Some((grant, why)) = ended {
+            rt.stop_work_of(&[grant]);
+            failure(req.id, "auth_failed", why.into())
         } else if slot.is_none() {
             failure(
                 req.id,
                 "busy",
                 "the service is serving as many requests as it allows; retry".into(),
             )
-        } else if let Err(e) = rt.gate(&acc.caller, &req.method, &req.params) {
+        // A bound connection may always discard its own authority. This operation only
+        // intersects scopes and targets and cannot restore the shared opt-in grant. Stale
+        // tokens have already been rejected above.
+        } else if (req.method != "core.restrict" || acc.token.is_none())
+            && let Err(e) = rt.gate(&acc.caller, &req.method, &req.params)
+        {
             failure(req.id, &e.code, e.message)
         } else if req.method == "events.poll" {
             // Wire form: an object with gap detection (the in-process call returns the bare list).
@@ -640,10 +632,11 @@ fn handle_inner(
             // adapter holds it only while `mcp.grant` is on, else it holds nothing.
             let profile = req.params["profile"].as_str();
             let mut refused = None;
+            let opt_in = rt.mcp_opt_in();
             if let Some(name) = profile {
                 match crate::profiles::find(name) {
                     None => refused = Some(("invalid_params", format!("no profile {name}"))),
-                    Some(_) if name == "mcp" && acc.token.is_none() && !rt.mcp_grant_enabled() => {
+                    Some(_) if name == "mcp" && acc.token.is_none() && opt_in.is_none() => {
                         refused = Some((
                             "denied",
                             "the mcp profile is off (mcp.grant false): nothing is granted until a person turns it on (Settings > Agents, or seyalctl) or issues a token with profile mcp; the adapter re-checks on its next call, no restart needed".to_string(),
@@ -655,7 +648,7 @@ fn handle_inner(
                         // cut-off. The marker also travels into anything this caller stores.
                         if name == "mcp" && acc.token.is_none() {
                             acc.mcp_opt_in = true;
-                            acc.caller.token = Some(crate::profiles::OPT_IN_TOKEN.into());
+                            acc.caller.token = opt_in;
                         }
                     }
                 }
@@ -677,6 +670,8 @@ fn handle_inner(
                 let want = want.unwrap_or_default();
                 acc.caller.scopes.retain(|s| want.contains(s));
             }
+            // Only ever set: what a person alone may do is given up, not taken back.
+            acc.caller.remote_grant |= req.params["grant"] == true;
             let target = &req.params["target"];
             if let Some(l) = strings(&target["sessions"]) {
                 Caller::narrow(&mut acc.caller.sessions, l);
@@ -692,7 +687,7 @@ fn handle_inner(
                 None => Response {
                     id: req.id,
                     ok: true,
-                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}}),
+                    result: json!({"scopes": acc.caller.scopes, "actions": acc.caller.actions, "target": {"sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts}, "grant": acc.caller.is_grant()}),
                     error: None,
                 },
             }
@@ -795,18 +790,13 @@ fn handle_inner(
             }
             (_, r) => r,
         };
-        // A wait that a revocation ended answers as the revocation, not as a result.
-        let resp = match acc.token.as_deref() {
-            Some(t) if waited && !rt.token_active(t) => {
-                rt.stop_work_of(&[t.to_string()]);
-                failure(
-                    resp.id,
-                    "auth_failed",
-                    "token expired or revoked; this connection is closed to further requests"
-                        .into(),
-                )
+        // A wait during which the grant ended answers as that, never as a result.
+        let resp = match waited.then(|| ended_grant(rt, &acc)).flatten() {
+            Some((grant, why)) => {
+                rt.stop_work_of(&[grant]);
+                failure(resp.id, "auth_failed", why.into())
             }
-            _ => resp,
+            None => resp,
         };
         // Counts and the current reach only: never what was asked or answered.
         let (scopes, targets) = (
@@ -848,17 +838,42 @@ fn handle_inner(
     }
 }
 
-/// The "caller is gone" check of one waiting request: its connection has closed, or its token is
-/// no longer active. `None` when the stream cannot be duplicated (the wait then ends on its own).
+const OPT_IN_RENEWED: &str = "mcp.grant was turned off and on again since this connection got the mcp profile, so it no longer holds it; the adapter asks again on its next call";
+const OPT_IN_OFF: &str = "the mcp profile is off (mcp.grant is now false), so this connection no longer holds it; a person can turn it on in Settings > Agents or with seyalctl, and the adapter re-checks on its next call";
+
+/// Whether `e` says that the opt-in a connection held has ended, so that only a new connection can
+/// hold the next one. The code alone does not say it: a remote login that fails has the same.
+pub(crate) fn opt_in_ended(e: &crate::proto::ErrorBody) -> bool {
+    e.code == "auth_failed" && [OPT_IN_RENEWED, OPT_IN_OFF].contains(&e.message.as_str())
+}
+
+/// The grant this connection acts under (its token, or the opt-in that gave it the mcp profile),
+/// when it has ended, and what to tell the client. An opt-in turned off and on again is a new one,
+/// which this connection has not asked for.
+fn ended_grant(rt: &Runtime, acc: &Access) -> Option<(String, &'static str)> {
+    let grant = acc.caller.token.clone().filter(|t| !rt.grant_alive(t))?;
+    let why = if !acc.mcp_opt_in {
+        "token expired or revoked; this connection is closed to further requests"
+    } else if rt.mcp_grant_enabled() {
+        OPT_IN_RENEWED
+    } else {
+        OPT_IN_OFF
+    };
+    Some((grant, why))
+}
+
+/// The "caller is gone" check of one waiting request: its connection has closed, or the grant it
+/// acts under has ended. `None` when the stream cannot be duplicated (the wait then ends on its
+/// own).
 fn gone_probe(
     rt: &Arc<Runtime>,
     conn: &UnixStream,
-    token: Option<String>,
+    grant: Option<String>,
 ) -> Option<impl Fn() -> bool + 'static> {
     let conn = conn.try_clone().ok()?;
     let rt = Arc::clone(rt);
     Some(move || {
-        crate::peer::peer_gone(&conn) || token.as_deref().is_some_and(|t| !rt.token_active(t))
+        crate::peer::peer_gone(&conn) || grant.as_deref().is_some_and(|g| !rt.grant_alive(g))
     })
 }
 

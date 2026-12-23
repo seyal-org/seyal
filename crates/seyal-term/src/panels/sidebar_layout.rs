@@ -80,7 +80,7 @@ impl RowShape<'_> {
 /// Height of a nested pane row, and the gap above it.
 pub(in crate::app) const CHILD_ROW: f32 = 32.0;
 const CHILD_GAP: f32 = 2.0;
-/// A rail item: the 32 pt tile, its short label and the room around them (62 x 64 pt).
+/// A rail item: the 28 pt tile, its short label and the room around them (62 x 64 pt).
 pub(in crate::app) const RAIL_ITEM: f32 = 64.0;
 const RAIL_PAD: f32 = 9.0;
 const RAIL_GAP: f32 = 4.0;

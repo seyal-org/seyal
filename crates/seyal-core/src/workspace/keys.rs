@@ -8,37 +8,36 @@ use std::{collections::BTreeMap, path::Path, sync::Arc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-/// Actions that decide who may do what, or change settings a person owns. A key runs its action
-/// with the window's own authority, so these are never bound to one (they would otherwise let a
-/// caller that may only edit keys run them with values it chose).
-const SETTLES_ITSELF: &[&str] = &[
-    "settings.set",
-    "settings.reset",
-    "config.reload",
-    "config.reload_if_changed",
-    "config.init",
-    "request.answer",
-    "request.cancel",
-    "keys.bind",
-    "keys.unbind",
-    "keys.reset",
-    "privacy.delete",
-    "token.issue",
-    "core.stop",
-    "core.shutdown",
-    "state.rollback",
-];
+use crate::policy::{self, Effect, Policy};
+use crate::runtime::{ACTIONS, ActionSpec, CallResult, Runtime, err, params};
 
-/// Whether `action` may never be bound to a key, by a caller or by the config file: it holds
-/// `approve` or `admin`, or is one of [`SETTLES_ITSELF`].
+/// Families a person owns: anything in them that is not a plain read is refused, new actions
+/// included.
+const OWNED: &[&str] = &["settings.", "config.", "keys."];
+
+/// Whether `action` may never be bound to a key, by a caller, the config file or the saved
+/// bindings. A key runs its action with the window's own authority, so a binding would let
+/// whoever wrote it run the action with values they chose.
 pub(crate) fn key_refused(action: &str) -> bool {
-    SETTLES_ITSELF.contains(&action)
-        || ACTIONS
-            .iter()
-            .any(|x| x.name == action && matches!(x.scope, "approve" | "admin"))
+    ACTIONS
+        .iter()
+        .find(|x| x.name == action)
+        .is_none_or(|x| refused(x, policy::of(x)))
 }
 
-use crate::runtime::{ACTIONS, CallResult, Runtime, err, params};
+/// The rule behind [`key_refused`], read from the policy table so that a new action is covered
+/// without being named here. An action with no policy is refused.
+fn refused(spec: &ActionSpec, policy: Option<Policy>) -> bool {
+    policy.is_none_or(|p| {
+        p.effect == Effect::Authority
+            || matches!(p.scope, "approve" | "admin")
+            || (p.effect != Effect::Observe && OWNED.iter().any(|f| spec.name.starts_with(f)))
+            // Dismissing a request settles it, and the table rates it an ordinary change.
+            || spec.name == "request.cancel"
+            // These need `approve` only for some manifests, which the person who presses it has.
+            || matches!(spec.name, "agent.manifest_load" | "agent.manifest_rollback")
+    })
+}
 
 const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl+shift+t", "tab.create"),
@@ -233,7 +232,23 @@ fn binding(action: &str, params: &str) -> Binding {
     }
 }
 
+/// The user's own bindings, where presets put them, and the stored ones that could not be used.
+type Own = (
+    BTreeMap<(String, String), Option<Binding>>,
+    BTreeMap<(String, String), String>,
+    Vec<(String, String, String)>,
+);
+
 impl Registry {
+    /// What the `keys.*` actions change, to tell an edit from the same edit sent again.
+    pub(crate) fn own(&self) -> Own {
+        (
+            self.user.clone(),
+            self.presets.clone(),
+            self.dropped.clone(),
+        )
+    }
+
     pub fn load(dir: Option<&Path>) -> Registry {
         let file = dir.map(|d| d.join("keybindings.json"));
         let items: Vec<Override> = file
@@ -270,7 +285,15 @@ impl Registry {
             {
                 Some("the action no longer exists".to_string())
             } else {
-                None
+                o.binding
+                    .as_ref()
+                    .filter(|b| key_refused(&b.action))
+                    .map(|b| {
+                        format!(
+                            "{} cannot be bound to a key: it changes settings, approvals or access",
+                            b.action
+                        )
+                    })
             };
             match why {
                 None => {
@@ -476,19 +499,6 @@ impl Runtime {
             #[serde(default)]
             unavailable: bool,
         }
-        // A binding runs with the window's own authority when its key is pressed, so only a
-        // person (no token: the window, or the command line from a terminal) sets one up. A
-        // token, even one with `control`, could otherwise run actions its own limits forbid.
-        if matches!(
-            m,
-            "keys.bind" | "keys.unbind" | "keys.reset" | "keys.preset"
-        ) && crate::access::current().token.is_some()
-        {
-            return Err(err(
-                "denied",
-                "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
-            ));
-        }
         if m != "keys.list"
             && m != "keys.conflicts"
             && let Some(r) = self.keymap_call(m, &p)
@@ -515,7 +525,32 @@ impl Runtime {
                 .ok_or_else(|| err("invalid_params", "missing chord"))
         };
         let prefixes = self.key_prefixes();
+        // Entries of the config file's `[keys]` table that were not applied, read before the
+        // key registry is locked.
+        let file_problems: Vec<Value> = if m == "keys.conflicts" {
+            self.sx
+                .config_issues
+                .locked()
+                .iter()
+                // `keys.*` also names settings (`keys.prefix`, `keys.repeat_ms`): those are setting
+                // problems, not shortcuts, and `config.issues` reports them.
+                .filter(|i| {
+                    i["field"].as_str().is_some_and(|f| {
+                        f.starts_with("keys.") && !crate::settings::DEFS.iter().any(|d| d.key == f)
+                    })
+                })
+                .map(|i| {
+                    json!({"source": "config", "line": i["line"], "field": i["field"],
+                        "message": i["message"]})
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let favorite_key =
+            (m == "keys.conflicts").then(|| self.setting_str("palette.favorite_key"));
         let mut reg = self.st.keys.locked();
+        let before = reg.own();
         let out = match m {
             "keys.list" => {
                 let all = reg.effective(&prefixes);
@@ -539,7 +574,25 @@ impl Runtime {
                         out.push(json!({"chord": k, "context": c, "action": b.action, "shadows_global": g.action}));
                     }
                 }
-                return Ok(json!({"conflicts": out}));
+                // What the saved bindings file or the config file asked for and did not get,
+                // so a client can tell the person instead of the key silently doing nothing.
+                let mut problems = file_problems;
+                // The palette handles its favorite key before any binding in its context, so a
+                // binding on the same chord there would never run.
+                if let Some(chord) = favorite_key.as_deref() {
+                    for ((c, k), (b, _)) in &all {
+                        if c == "palette" && k == chord {
+                            problems.push(json!({"source": "setting", "field": "palette.favorite_key",
+                                "context": c, "chord": k, "message": format!(
+                                    "the palette's favorite key takes this chord, so {} never runs there",
+                                    b.action)}));
+                        }
+                    }
+                }
+                problems.extend(reg.dropped.iter().map(|(c, k, why)| {
+                    json!({"source": "keybindings", "context": c, "chord": k, "message": why})
+                }));
+                return Ok(json!({"conflicts": out, "problems": problems}));
             }
             "keys.bind" => {
                 let chord = need()?;
@@ -642,10 +695,13 @@ impl Runtime {
                 }
             }
         };
+        let changed = reg.own() != before;
         reg.freeze_if_poisoned(self.st.keys.is_poisoned());
         reg.save();
         drop(reg);
-        self.emit("keys.changed", json!({"action": m}));
+        if changed {
+            self.emit("keys.changed", json!({"action": m}));
+        }
         Ok(out)
     }
 
@@ -661,6 +717,32 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new action is judged by its policy alone: nothing here names these.
+    #[test]
+    fn a_new_action_is_refused_by_its_policy_not_by_name() {
+        let judge = |name: &'static str, scope: &'static str, effect: Option<Effect>| {
+            let spec = ActionSpec {
+                name,
+                description: "new",
+                scope,
+                params: "{}",
+            };
+            refused(
+                &spec,
+                effect.map(|effect| Policy {
+                    effect,
+                    ..Policy::dynamic(scope)
+                }),
+            )
+        };
+        assert!(judge("brand.trust", "control", Some(Effect::Authority)));
+        assert!(judge("brand.wipe", "admin", Some(Effect::Destroy)));
+        assert!(judge("settings.import", "control", Some(Effect::Mutate)));
+        assert!(judge("brand.unrated", "control", None));
+        assert!(!judge("settings.history", "read", Some(Effect::Observe)));
+        assert!(!judge("brand.tidy", "control", Some(Effect::Mutate)));
+    }
 
     #[test]
     fn sequences_are_bounded_and_each_step_is_safe() {

@@ -327,12 +327,14 @@ const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "T
 const META: &[Meta] = &[
     // general: Startup
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
+    m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
     m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "general", "Closing", "Ask before closing a workspace", "Ask before closing an idle workspace."),
     m("mux.last_tab_behavior", "general", "Closing", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
+    m("mux.close_on_exit", "general", "Closing", "When a pane's program exits", "Typing exit at a shell prompt closes the pane. Close after any exit, after a clean exit only, or never.").o(&[("always", "After any exit"), ("clean", "After a clean exit"), ("never", "Keep it open")]),
     m("mux.undo_close_secs", "general", "Closing", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
     m("quit.behavior", "general", "Closing", "When you close or quit Seyal", "What closing the window does while programs run. Stop everything still asks if an agent is busy.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
     // general: Menu bar
@@ -360,6 +362,7 @@ const META: &[Meta] = &[
     // interface: Pane header
     m("ui.show_pane_header", "interface", "Pane header", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Segmented),
+    m("ui.pane_header_lines", "interface", "Pane header", "Pane header rows", "How many rows each pane header uses, 1 to 3.").u("rows").hidden(),
     m("ui.show_pane_cwd", "interface", "Pane header", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows and pane headers."),
@@ -411,6 +414,7 @@ const META: &[Meta] = &[
     m("term.copy_on_release", "terminal", "Selection and paste", "Copy on select", "Copy the selection to the clipboard as soon as you release the pointer."),
     m("term.paste_warning", "terminal", "Selection and paste", "Warn before risky paste", "Ask before pasting several lines or control characters.").o(&[("unsafe", "When risky"), ("never", "Never")]),
     m("terminal.image_paste", "terminal", "Selection and paste", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select).hidden(),
+    m("terminal.pane_env", "terminal", "Shell integration", "Pane environment", "Variables every new pane starts with. The default makes agent tools show image previews.").hidden(),
     m("terminal.click_to_move_cursor", "terminal", "Selection and paste", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
     // terminal: Shell integration
     m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and results. Needed for command status."),
@@ -428,6 +432,7 @@ const META: &[Meta] = &[
     m("keys.repeat_ms", "shortcuts", "Sequences", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms").hidden(),
     // shortcuts: Command palette
     m("palette.keep_advanced", "shortcuts", "Command palette", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
+    m("palette.favorite_key", "shortcuts", "Command palette", "Favorite key", "Chord that adds the selected palette command to Favorites, or takes it out.").c(Control::Record).hidden(),
     // agents: one switch. It writes the grant; the registration follows it (see integrations).
     m("mcp.grant", "agents", "Integration", "Integrate with installed agents", "Lets installed agents open panes, run commands and read output. Off stops them at their next request.").x("Agent tools on this machine can then use Seyal's actions through its tool server: observe panes, type into them, run tasks and change layout. Approvals, settings, secrets and tokens stay out of their reach, and every approval-gated action still asks you. Turning it off disconnects them at their next call and stops what they started."),
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
@@ -441,6 +446,7 @@ const META: &[Meta] = &[
     m("integrations.auto_register_status", "agents", "Tool server", "Last tool registration", "What the latest automatic registration reported. A record, not a preference.").c(Control::ReadOnly).hidden(),
     m("agent.report_ttl_secs", "agents", "Agent state and hooks", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 2 minutes.").u("s").hidden(),
     m("agent.wait_max_secs", "agents", "Agent state and hooks", "Longest an approval keeps an agent waiting", "After this long with no answer, an agent stops showing as waiting. Typical: 15 minutes.").u("s").hidden(),
+    m("agent.settle_ms", "agents", "Agent state and hooks", "How long a recognised prompt takes to settle", "A recognised idle prompt counts as idle after the screen has stopped changing for this long. Unrecognised output stays unknown. Typical: 1500 ms.").u("ms").hidden(),
     m("agent.hook_post_tool", "agents", "Agent state and hooks", "Clear answered approvals sooner", "Clears answered approvals at once. Costs one extra process per tool call.").hidden(),
     m("agents.detect_interval_ms", "agents", "Agent state and hooks", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms").hidden(),
     m("activity.max_items", "agents", "Agent state and hooks", "Most background items listed", "The most agents and background programs listed at once. Typical: 100.").hidden(),
@@ -451,6 +457,7 @@ const META: &[Meta] = &[
     m("browser.headed", "browser", "Agent browser", "Show the browser window", "Open agent browsers as visible windows. Off runs them without a window."),
     m("browser.max_instances", "browser", "Agent browser", "Most browsers at once", "How many agent browsers may be open together. Typical: 4.").hidden(),
     // notifications: Toasts
+    m("ui.attention_snooze_minutes", "notifications", "Toasts", "Snooze length", "How long Snooze hides a pane's outcome, in minutes.").u("min").hidden(),
     m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Important: errors and agents that need you. All adds finished agents. Off: centre only.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("notify.position", "notifications", "Toasts", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Tiles),
     // notifications: Alert routing
@@ -482,11 +489,13 @@ const META: &[Meta] = &[
     m("ui.process_icons", "advanced", "Configuration file only", "Program icons", "Change the glyph and colour for a program: glyph, #RRGGBB colour and names, entries split by semicolons.").f(),
     m("workspace.name_adjectives", "advanced", "Configuration file only", "Workspace name adjectives", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
     m("workspace.name_nouns", "advanced", "Configuration file only", "Workspace name nouns", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
+    m("palette.favorites", "advanced", "Configuration file only", "Palette favorites", "Commands listed first in the command palette, as action ids separated by commas.").f(),
     m("ui.sidebar_row", "advanced", "Configuration file only", "Sidebar row text", "What each row of the sidebar.rows action says for other clients. Seyal's own sidebar does not use it.").f().hidden(),
     m("term.title_template", "advanced", "Configuration file only", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab}, {host}.").f(),
     m("mux.column_presets", "advanced", "Configuration file only", "Column widths to cycle through", "Widths, 0.2 to 1.0 of the tab, that cycle-columns steps through. Separate them with commas.").f(),
     m("term.font_fallback", "advanced", "Configuration file only", "Extra font", "One more font to try for characters the terminal font lacks.").f(),
     m("ui.project_markers", "advanced", "Configuration file only", "Project marker names", "Names, separated by commas, that mark a project's top folder. A tab you have not renamed is named after it.").f(),
+    m("ui.remote_programs", "advanced", "Configuration file only", "Programs that open another machine", "Programs that, when running in front of a pane's shell, show the pane as remote. Separate them with commas.").f(),
     m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
     m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
     m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas.").f(),
@@ -746,8 +755,9 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 18] = [
+    const CONFIG_ONLY: [&str; 20] = [
         "update.release_source",
+        "palette.favorites",
         "ui.process_icons",
         "workspace.name_adjectives",
         "workspace.name_nouns",
@@ -756,6 +766,7 @@ mod tests {
         "mux.column_presets",
         "term.font_fallback",
         "ui.project_markers",
+        "ui.remote_programs",
         "agents.wrappers",
         "activity.ignore",
         "mcp.tools_allow",

@@ -734,6 +734,7 @@ fn the_page_data_is_read_off_the_click_path_and_pages_say_loading_until_it_lands
         let raw = super::super::fetch_page_data(|method, _| match method {
             "actions.search" => Ok(json!({"results": []})),
             "integration.inventory" => Ok(json!({"harnesses": harnesses})),
+            "keys.conflicts" => Ok(json!({"conflicts": [], "problems": []})),
             _ => panic!("unexpected page data request {method}"),
         });
         let sheet = app.settings_sheet.as_mut().unwrap();
@@ -928,6 +929,10 @@ fn durations_read_in_the_largest_whole_unit() {
 
 #[test]
 fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
+    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        crate::test_support::skipped("no usable UI face on this machine");
+        return;
+    }
     let app = open();
     let sheet = sheet(&app);
     let data = model::PageData::default();
@@ -951,6 +956,10 @@ fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
 
 #[test]
 fn the_footer_note_wraps_instead_of_being_cut_in_a_narrow_window() {
+    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        crate::test_support::skipped("no usable UI face on this machine");
+        return;
+    }
     let mut app = open();
     app.viewport_size = (610, 600);
     app.setup_layout();
@@ -1165,4 +1174,41 @@ fn an_interface_font_set_outside_the_window_is_shown_with_a_way_back() {
     app.settings_activate(Target::Config(model::ConfigAction::UseSystemFont));
     assert_eq!(value(&app, "ui.font"), "system");
     assert!(!page_texts(&mut app).iter().any(|t| t == note));
+}
+
+/// A shortcut a file asked for and did not get is said on the Shortcuts page, above the list
+/// (#145); with none, the page has no such line.
+#[test]
+fn the_shortcuts_page_says_which_shortcuts_from_files_were_not_applied() {
+    let app = open();
+    let sheet = sheet(&app);
+    let notes = |problems: &[String]| -> Vec<String> {
+        let data = model::PageData {
+            key_problems: problems,
+            ..model::PageData::default()
+        };
+        sheet
+            .model
+            .section_items("shortcuts", &data)
+            .into_iter()
+            .filter_map(|i| match i {
+                model::Item::Note(t) => Some(t),
+                _ => None,
+            })
+            .collect()
+    };
+    assert!(notes(&[]).iter().all(|t| !t.contains("not applied")));
+    let one = vec!["config.toml line 4, keys.bogus: no such command".to_owned()];
+    assert!(
+        notes(&one).contains(
+            &"A shortcut from your files was not applied. config.toml line 4, keys.bogus: no such command"
+                .to_owned()
+        ),
+        "{:?}",
+        notes(&one)
+    );
+    let two = vec![one[0].clone(), "Saved shortcut ctrl+alt+j: gone".to_owned()];
+    assert!(notes(&two).iter().any(|t| {
+        t.starts_with("2 shortcuts from your files were not applied.") && t.ends_with("(+1 more)")
+    }));
 }

@@ -34,6 +34,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_family` | `"monospace"` | The font used inside every pane. Needs a monospaced font. |
 | `term.font_size` | `14` | Size of terminal text. |
 | `ui.pane_header` | `"minimal"` | The release palette calls `minimal`, `compact` and `detailed` **Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. The development branch uses one row in every mode, with **Pane Headers: Folder**, **Pane Headers: Program** and **Pane Headers: Folder and Program** presets. (**Not in release 2026.12.16**) |
+| `ui.pane_header_lines` | `1` | Rows in each pane header (1 to 3). `1` keeps the folder or program after the title. `2` moves them to a second row. `3` puts the folder on the second row and the program and status on the third, moving up a row when there is no folder to show. The terminal starts below the last row, and the header buttons stay on the first. Set it in the config file only, for example `pane_header_lines = 2` under `[ui]`. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | Animate panes and popovers. |
 | `term.reduced_motion` | `false` | Turn interface animations off. Seyal also honors the system’s reduced-motion preference and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -51,6 +52,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
+| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"` | (**Not in release 2026.12.16**) Variables (`NAME=value`, comma separated) every new pane starts with, unless the pane sets its own. The default makes Claude Code show image previews and tells Codex, which goes by `TERM_PROGRAM`, to use its image support (`TERM_PROGRAM=ghostty`), which it enables only for terminals it knows by name; its notification method has its own setting. Remove `TERM_PROGRAM=ghostty` to turn that off. Empty adds nothing. Applies to panes started afterwards. |
 | `terminal.image_paste` | `"auto"` | In release 2026.12.16, `auto` inserts the saved image’s file path when both image and text are on the clipboard. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting. |
 | `shell.program` | `""` | Program to start in new panes. Empty uses your login shell. |
 
@@ -60,6 +62,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | Show the sidebar in full, as a rail (`collapsed`, called Rail in Settings), or hide it. When visible, the development sidebar includes **Agents & processes**. The rail shows tab tiles when `ui.tabs = "sidebar"`. (**Not in release 2026.12.16**) |
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | Names that mark the top folder of a project, separated by commas. A tab you have not renamed is named after the project its terminal is in, so `cd docs` inside `my-app` keeps the tab called `my-app`. Without a marker the tab uses the folder name. **Not in release 2026.12.16.** |
+| `ui.remote_programs` | `"ssh,mosh,et,telnet,kubectl"` | Programs that, running in front of a pane's shell, mark the pane as working on another machine or cluster. Separate names with commas. The match is by name only, so Seyal reports a likely remote pane with medium confidence, not a certain one: a command such as `kubectl get pods` is listed by default but runs on this machine. Add launchers of your own. **Not in release 2026.12.16.** |
 | `ui.tabs` | `"sidebar"` | Where the active workspace's tabs are listed: in the sidebar or in the title bar (`titlebar`). In **Tab placement**, **Sidebar** and **Rail** set both `ui.tabs` and `ui.sidebar`. **Title bar** sets only `ui.tabs`. A visible sidebar then shows just **Agents & processes**. **Not in release 2026.12.16.** |
 | `ui.sidebar_mode` | `"panes"` | What the full sidebar lists: the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). **Sidebar depth** appears in Settings when `ui.tabs = "sidebar"`. In that placement the rail lists the active workspace’s tab tiles. (**Not in release 2026.12.16**) In the release the modes are workspaces only, workspaces and tabs, or workspaces, tabs and panes. |
 | `ui.sidebar_width` | `41` | Width of the expanded sidebar, in steps of about 6 points (41 is about 256 points). Resize by dragging the sidebar edge. Double-clicking the sidebar edge to reset its width is **Not in release 2026.12.16**. The 41-cell default is also **Not in release 2026.12.16**; the release default is 32. |
@@ -86,6 +89,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.pane_radius` | `14` | Roundness of pane corners. (**Not in release 2026.12.16**) The release default is `0`. |
 | `ui.window_inset` | `5` | Margin around the panes so rounded window corners do not clip them. 0 turns it off. (Not in release 2026.12.16) |
 | `mux.last_tab_behavior` | `"keep_empty"` | Keep an empty workspace, or end its session. |
+| `mux.close_on_exit` | `"always"` | Closes a pane when its program exits, for example when you type `exit` at the shell prompt: after any exit (`always`), only after exit code 0 (`clean`), or never (`never`). The last pane closes its tab, and the last tab closes the window. The session ends with the pane, so there is no undo. A workspace whose last pane exits closes too, when another workspace remains. Only a default shell closes this way: agent panes and commands started with their own program (for example `seyalctl run`) stay open. |
 | `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/) when its tab is still open and unchanged. `0` ends it immediately. |
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
@@ -122,7 +126,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. Requests remain in the inbox. (**Not in release 2026.12.16**) |
-| `term.bell` | `"visual"` | How a bell from a program is announced. |
+| `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
+| `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or (**Not in release 2026.12.16**) an OSC 9 or OSC 777 notification. |
 
 ### Privacy & recording
 
@@ -145,6 +150,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
 | `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |
+| `palette.favorites` | `""` | Commands listed first under **Favorites** when the palette opens with nothing typed. Press **Ctrl+D** on a palette row to add or remove it, or list action IDs here separated by commas (at most 20). An ID that no longer exists is skipped. (Not in release 2026.12.16) |
+| `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. A palette shortcut on the same key is reported under **Keyboard Shortcuts…** and on **Settings › Shortcuts**. (Not in release 2026.12.16) |
 
 ### Advanced
 
@@ -163,7 +170,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.theme_light` | `"light"` | The theme used when the appearance is light and the theme follows it. A built-in or saved theme name. |
 | `term.theme_dark` | `"dark"` | The theme used when the appearance is dark and the theme follows it. A built-in or saved theme name. |
 | `agents.wrappers` | `""` | Programs, such as a launcher script, that start an agent for you, so Seyal still recognises it. Added to the built-in list. Separate them with commas. |
-| `agent.hook_post_tool` | `false` | Adds a small step after every tool call an agent makes, so an approval you answered clears at once. Each tool call starts one extra process. After changing it, run seyal --ctl hook install claude --yes (or codex --yes) again. (Not in release 2026.12.16) |
+| `agent.hook_post_tool` | `false` | Install the hook profile’s opt-in events. The default event runs after each tool call so an answered approval clears promptly. Reinstall the kind’s hooks after changing this setting with `seyal --ctl hook install <kind> --yes`. (Not in release 2026.12.16) |
 | `activity.ignore` | `""` | Filter terminal programs by name. Separate names with commas. In release 2026.12.16, the activity list filters background programs. Development filters foreground and background programs in **Agents & processes** and **Activity**. In the inbox’s **Working** group, the filter applies to agent-associated background processes. The [quit and pane-close checks](/terminal/session-state/) filter background programs only. (**Not in release 2026.12.16** applies to those development views and checks.) |
 | `activity.show_args` | `false` | Show a background program's whole command line, with passwords masked, instead of only its name. |
 | `browser.executable` | `""` | The Chromium-based browser agents drive: a program name or a full path. Empty finds one for you. |
@@ -175,6 +182,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mcp.tools_deny` | `""` | Tools to hide from agents, separated by commas. |
 | `update.release_source` | `""` | HTTPS endpoint for manual and automatic window update checks. It must return JSON with a valid calendar version in `tag_name`. Empty uses the project’s GitHub releases. Pass a `source` argument to [override the CLI check](/help/updates/). Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
+| `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
 
 ### Limits
 
@@ -185,6 +193,7 @@ Set these limits in the config file. The development Settings window exposes som
 | `activity.min_age_secs` | `2` | Minimum runtime for a foreground program to appear under **Agents & processes**. Background programs skip this age check. (**Not in release 2026.12.16**) |
 | `activity.max_items` | `100` | The most agents and background programs listed at once. Typical: 100. |
 | `agent.report_ttl_secs` | `120` | How long what an agent reports about itself outranks what Seyal sees. Typical: 120 seconds. |
+| `agent.settle_ms` | `1500` | A recognised idle prompt counts as idle after the screen has stopped changing for this long. Unrecognised output stays unknown. (Not in release 2026.12.16) |
 | `agent.wait_max_secs` | `900` | If an agent asks for approval or asks a question and nothing reports an answer, Seyal stops showing it as waiting after this long. Typical: 15 minutes. (Not in release 2026.12.16) |
 | `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
 | `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |

@@ -77,16 +77,22 @@ pub fn stub_ssh() -> PathBuf {
         )
         .unwrap();
         std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let path = format!(
-            "{}:{}",
-            dir.display(),
-            std::env::var("PATH").unwrap_or_default()
-        );
-        // SAFETY: runs once, before any test thread of this binary reads PATH for ssh; the
-        // process environment is only read afterwards.
-        unsafe { std::env::set_var("PATH", path) };
+        first_on_path(&dir);
     });
     dir
+}
+
+/// Puts `dir` first on this process's PATH, so a stand-in program there is the one started. Call it
+/// once per binary, before any of its tests starts a program.
+pub fn first_on_path(dir: &Path) {
+    let path = format!(
+        "{}:{}",
+        dir.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    // SAFETY: runs once, before any test thread of this binary reads PATH for a program it
+    // starts; the process environment is only read afterwards.
+    unsafe { std::env::set_var("PATH", path) };
 }
 
 /// The file the stub `ssh` creates when it is started for `host` (see [`stub_ssh`]).
@@ -235,7 +241,10 @@ extern "C" fn cleanup() {
 /// name exists, so a run can neither reuse nor delete another run's directory. The name carries
 /// the pid, the start time and a counter.
 fn create_root() -> PathBuf {
-    let base = std::env::temp_dir();
+    // Transcript fixtures need a physical path even when the system temp path uses an alias.
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("the temp directory exists");
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -287,6 +296,10 @@ fn isolate(root: &Path, adopted: bool) {
     set("XDG_DATA_HOME", root.join("data"));
     set("XDG_STATE_HOME", root.join("state"));
     set("XDG_CONFIG_HOME", root.join("cfg"));
+    set(
+        "SEYAL_CONFIG",
+        root.join("cfg").join("seyal").join("config.toml"),
+    );
     // The user's own git config (identity, includes, helpers) neither helps nor hurts a test.
     set("GIT_CONFIG_GLOBAL", PathBuf::from("/dev/null"));
     set("GIT_CONFIG_NOSYSTEM", PathBuf::from("1"));

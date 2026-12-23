@@ -6,7 +6,11 @@
 //! three independent facts and are kept in separate fields.
 
 use crate::sync::LockExt;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{Duration, Instant},
+};
 
 use serde_json::{Value, json};
 
@@ -97,6 +101,7 @@ impl Runtime {
                 sp[k] = p[k].clone();
             }
         }
+        let launch_started = Instant::now();
         let launched = self.ext_call("agent.start", sp)?;
         let child_session = req_str(&launched, "session")?;
         let id = self.x_inner(|i| {
@@ -129,18 +134,53 @@ impl Runtime {
             );
             id
         });
-        // Submitting the prompt is a separate, explicit step inside this action.
-        let submitted = p["prompt"].as_str().map(|text| {
-            self.ext_prompt(
-                json!({"agent": name, "text": text, "force": true}),
-                Some(child_session),
-            )
-            .is_ok()
-        });
         self.emit(
             "agent.delegated",
             json!({"task": id, "parent": parent, "child": name}),
         );
+        let submitted = if let Some(text) = p["prompt"].as_str() {
+            let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS);
+            let session = self.get(child_session)?;
+            let grant = Self::grant_token();
+            loop {
+                let left = end.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break Some(false);
+                }
+                let ready = self.wait_ready(name, child_session, (left.as_millis() as u64).max(1));
+                if session
+                    .human_idle()
+                    .is_some_and(|idle| idle <= launch_started.elapsed())
+                {
+                    return Err(err(
+                        "human_active",
+                        "a person typed in the child session during startup",
+                    ));
+                }
+                if ready["ready"] != true {
+                    break Some(false);
+                }
+                let generation = session.generation();
+                match self.ext_prompt(
+                    json!({"agent": name, "text": text}),
+                    Some(child_session),
+                    true,
+                    grant.as_deref(),
+                ) {
+                    Err(e) if e.code == "human_active" => return Err(e),
+                    Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {
+                        session.wait_change(
+                            generation,
+                            end.saturating_duration_since(Instant::now())
+                                .min(Duration::from_millis(100)),
+                        );
+                    }
+                    result => break Some(result.is_ok()),
+                }
+            }
+        } else {
+            None
+        };
         Ok(
             json!({"task": id, "parent": parent, "child": name, "depth": depth,
             "prompt_submitted": submitted,
@@ -261,20 +301,31 @@ impl Runtime {
         kids.sort();
         let mut items = vec![];
         let mut states = vec![];
+        let mut known_settled = !kids.is_empty();
+        let mut pending = false;
         for k in &kids {
-            if let Ok((v, _)) = self.x_state(k) {
-                states.push(v["state"].as_str().unwrap_or("unknown").to_string());
-                items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
+            match self.x_state(k) {
+                Ok((v, _)) => {
+                    known_settled &= Self::lifecycle_settled(&v);
+                    states.push(v["state"].as_str().unwrap_or("unknown").to_string());
+                    items.push(json!({"agent": k, "state": v["state"], "source": v["source"]}));
+                }
+                Err(ref e) if super::transient_state_error(e) => {
+                    pending = true;
+                    states.push("unknown".into());
+                    items.push(json!({"agent": k, "state": "unknown", "source": "observed",
+                        "sample_pending": true}));
+                }
+                Err(_) => known_settled = false,
             }
         }
-        let all_settled = !states.is_empty()
-            && states
-                .iter()
-                .all(|s| matches!(s.as_str(), "idle" | "done" | "failed"));
+        let all_settled = known_settled && !pending;
         // One coalesced event per settle, not one per child.
         let emit = self.x_per(name, &sid, |per| {
             let fire = all_settled && !per.children_settled_emitted;
-            per.children_settled_emitted = all_settled;
+            if !known_settled || all_settled {
+                per.children_settled_emitted = all_settled;
+            }
             fire
         });
         if emit {

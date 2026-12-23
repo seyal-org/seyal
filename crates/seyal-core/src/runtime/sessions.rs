@@ -42,6 +42,12 @@ impl SavedHostPlacement {
     }
 }
 
+/// Layout ids a saved-host launch took before its program started (the tab only for a new tab).
+pub(crate) struct HeldIds {
+    pane: String,
+    tab: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) struct SavedHostPlacementResult {
     pub pane: String,
@@ -49,6 +55,32 @@ pub(crate) struct SavedHostPlacementResult {
 }
 
 impl Runtime {
+    pub(crate) fn occupied_session_count(&self) -> usize {
+        self.occupied_session_count_with_active(&self.sessions.locked())
+    }
+
+    fn occupied_session_count_with_active(
+        &self,
+        active: &std::collections::HashMap<String, Arc<Session>>,
+    ) -> usize {
+        // A closing session whose child has exited holds no process: it only waits for the
+        // supervisor sweep to drop it, so it must not refuse a new session in the meantime.
+        // Callers may hold the session table: the check never waits on a child lock, and a
+        // child being signalled right now still counts.
+        let closing: Vec<Arc<Session>> = self
+            .closing_sessions
+            .locked()
+            .values()
+            .flatten()
+            .cloned()
+            .collect();
+        active.len()
+            + closing
+                .iter()
+                .filter(|session| !session.exited_now())
+                .count()
+    }
+
     /// Why `action` cannot do anything right now because of what exists (not who asks): a
     /// machine-readable code and a sentence for a person. `None` when it can run. Only actions
     /// whose effect is empty by the current state are listed; every other action is left to its
@@ -184,7 +216,7 @@ impl Runtime {
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
-        if self.sessions.locked().len() >= MAX_SESSIONS {
+        if self.occupied_session_count() >= MAX_SESSIONS {
             return Err(err("busy", "too many sessions"));
         }
         self.grant_kind_admit("session")?;
@@ -287,6 +319,22 @@ impl Runtime {
         placement: SavedHostPlacement,
         metadata: crate::runtime::state::SessMeta,
     ) -> Result<SavedHostPlacementResult, ErrorBody> {
+        // The layout ids first: a launch refused for them never starts ssh.
+        let held = {
+            let mut model = self.model.locked();
+            match &placement {
+                SavedHostPlacement::Split { .. } => model
+                    .issue_pane_id()
+                    .map(|pane| HeldIds { pane, tab: None }),
+                SavedHostPlacement::NewTab { .. } => {
+                    model.issue_tab_ids().map(|(tab, pane)| HeldIds {
+                        pane,
+                        tab: Some(tab),
+                    })
+                }
+            }
+            .map_err(crate::layout::LayoutError::into_error)?
+        };
         self.spawn_session_transaction(
             id,
             argv,
@@ -297,7 +345,7 @@ impl Runtime {
             PaneRef::Uncredentialed,
             metadata,
             None,
-            Some(placement),
+            Some((placement, held)),
         )?
         .ok_or_else(|| err("internal", "saved-host placement was not committed"))
     }
@@ -317,7 +365,7 @@ impl Runtime {
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
-        placement: Option<SavedHostPlacement>,
+        placement: Option<(SavedHostPlacement, HeldIds)>,
     ) -> Result<Option<SavedHostPlacementResult>, ErrorBody> {
         #[cfg(test)]
         if self
@@ -452,7 +500,9 @@ impl Runtime {
                 format!("restored session {id} was closed before it could be resumed"),
             ));
         }
-        if m.len() >= MAX_SESSIONS && !m.contains_key(id) {
+        let occupied = self.occupied_session_count_with_active(&m);
+        let replacing_live = m.get(id).is_some_and(|session| !session.exited_now());
+        if occupied >= MAX_SESSIONS && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
@@ -474,7 +524,7 @@ impl Runtime {
                 return Err(error);
             }
         };
-        if Self::grant_token().as_deref() == Some(crate::profiles::OPT_IN_TOKEN) {
+        if let Some(opt_in) = Self::grant_token().filter(|t| crate::profiles::is_opt_in(t)) {
             // Shared consent may change without the token lock. Keep sessions serialized while
             // rechecking it, then reacquire tokens and verify opt-out did not withdraw ownership.
             drop(tokens);
@@ -491,14 +541,11 @@ impl Runtime {
                 return Err(error);
             }
             tokens = self.tokens();
-            let reserved = tokens
-                .owned
-                .get(crate::profiles::OPT_IN_TOKEN)
-                .is_some_and(|entries| {
-                    entries
-                        .iter()
-                        .any(|entry| entry.0 == "session" && entry.1 == id)
-                });
+            let reserved = tokens.owned.get(&opt_in).is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry.0 == "session" && entry.1 == id)
+            });
             if !reserved {
                 drop(tokens);
                 drop(m);
@@ -515,13 +562,13 @@ impl Runtime {
         }
         let mut model = placement.as_ref().map(|_| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
-            (Some(target), Some(model)) => {
+            (Some((target, held)), Some(model)) => {
                 let saved = crate::layout::SavedHost {
                     id: metadata.saved_host_id.clone().unwrap_or_default(),
                     label: metadata.saved_host_label.clone().unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 };
-                commit_saved_host_placement(model, id, target, saved).map(|result| {
+                commit_saved_host_placement(model, id, target, held, saved).map(|result| {
                     if let Some(before) = shape_before.as_ref() {
                         model.remember_active_tab();
                         model.settle_topology(before, balance.unwrap_or(true));
@@ -549,6 +596,17 @@ impl Runtime {
             }
         };
         let replaced = m.insert(id.to_string(), Arc::new(s));
+        if let Some(old) = &replaced {
+            // A replacement can publish a new process under the same session id. Keep the old
+            // process identity alongside it until its child exits, just like an explicit close;
+            // one that has exited already is handed on by the sweep to anything it left running
+            // (and no longer counts against the cap).
+            self.closing_sessions
+                .locked()
+                .entry(id.to_string())
+                .or_default()
+                .push(Arc::clone(old));
+        }
         let retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
         // The metadata table is unranked and never takes the session lock. Publish metadata in
@@ -565,6 +623,8 @@ impl Runtime {
         drop(tokens);
         drop(m);
         if let Some(old) = replaced {
+            #[cfg(test)]
+            self.checkpoint_session_end(id);
             old.terminate();
             drop(old);
         }
@@ -612,15 +672,71 @@ impl Runtime {
         (cwd.is_absolute() && cwd.is_dir()).then_some(cwd)
     }
 
+    /// Closes the pane of each session whose program has exited, as `mux.close_on_exit` says
+    /// (typing `exit` at a shell prompt). It runs the typed `pane.terminate` action, so the layout,
+    /// events are the same as for any other close. Only default interactive shells close: a
+    /// program started with an explicit command (`run_command`, `pane.new` with `argv`) stays
+    /// readable after it exits, and agent sessions are left alone too.
+    pub(crate) fn close_exited_panes(
+        self: &Arc<Self>,
+        sessions: &[(String, Arc<crate::session::Session>)],
+        tried: &mut std::collections::HashSet<String>,
+    ) {
+        let mode = self.setting_str("mux.close_on_exit");
+        if mode == "never" {
+            return;
+        }
+        for (id, s) in sessions {
+            if !s.is_login_shell() || !s.has_exited() || self.agent_of_session(id).is_some() {
+                continue;
+            }
+            let clean = matches!(s.exit_info(), Some((0, None)));
+            if mode != "always" && !clean {
+                continue;
+            }
+            if tried.contains(id) {
+                continue;
+            }
+            let Some(pane) = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|p| &p.session == id)
+                .map(|p| p.id.clone())
+            else {
+                continue;
+            };
+            tried.insert(id.clone());
+            let _ = self.call(
+                "pane.terminate",
+                json!({"pane": pane, "confirm": true, "close_empty_workspace": true}),
+            );
+        }
+    }
+
     pub(crate) fn end_session(&self, id: &str) {
         let (ended, retired_credentials) = {
             let mut sessions = self.sessions.locked();
             let ended = sessions.remove(id);
+            if let Some(session) = &ended {
+                // Publish the process identity before it leaves the table read by peer
+                // classification. The session lock makes this transfer atomic to that reader.
+                self.closing_sessions
+                    .locked()
+                    .entry(id.to_string())
+                    .or_default()
+                    .push(Arc::clone(session));
+            }
             let retired = self
                 .tokens()
                 .remove_pane_sessions_in_memory(&[id.to_string()]);
             (ended, retired)
         };
+        #[cfg(test)]
+        if ended.is_some() {
+            self.checkpoint_session_end(id);
+        }
         if let Some(session) = &ended {
             session.terminate();
         }
@@ -634,6 +750,188 @@ impl Runtime {
             self.emit("session.closed", json!({"session": id}));
         }
         self.prune_session_meta(id);
+    }
+
+    /// Releases closed-session identities only after the child is confirmed exited and what it
+    /// left behind has been read. The session is dropped outside the map lock because its
+    /// destructor joins the PTY engine thread.
+    ///
+    /// Any session's child (open, replaced or closed) that exits leaving other processes in its
+    /// terminal session (background jobs) hands them to `orphans`, which keeps them classified as
+    /// that session's pane until the last one exits. Until a session's leftovers are settled,
+    /// peer classification places its terminal session through the session itself, so the
+    /// hand-off has no gap.
+    pub(crate) fn sweep_closing_sessions(&self) {
+        let (active, closing) = {
+            let active = self.sessions.locked();
+            let closing = self.closing_sessions.locked();
+            let active: Vec<(String, Arc<Session>)> = active
+                .iter()
+                .map(|(id, s)| (id.clone(), Arc::clone(s)))
+                .collect();
+            let closing: Vec<(String, Arc<Session>)> = closing
+                .iter()
+                .flat_map(|(id, sessions)| {
+                    sessions.iter().map(move |s| (id.clone(), Arc::clone(s)))
+                })
+                .collect();
+            (active, closing)
+        };
+        // No table lock is held from here until the results are applied. An open session counts
+        // as exited once its exit is recorded (no system call per session each tick); until then
+        // its child holds the terminal session, whose id cannot be reused. Closing sessions, few
+        // and short-lived, are asked directly.
+        let exited_closing: Vec<(String, Arc<Session>)> = closing
+            .into_iter()
+            .filter(|(_, s)| s.exit_info().is_some())
+            .collect();
+        let unsettled: Vec<(String, Arc<Session>, Option<i32>)> = active
+            .into_iter()
+            .filter(|(_, s)| !s.leftovers_settled() && s.exit_recorded())
+            .chain(
+                exited_closing
+                    .iter()
+                    .filter(|(_, s)| !s.leftovers_settled())
+                    .cloned(),
+            )
+            .map(|(id, s)| {
+                let leader = s.leader_pid();
+                (id, s, leader)
+            })
+            .collect();
+
+        // Tracked members are rechecked with one system call each; the process table is read
+        // only for a child that has just exited or a session whose known members are all gone,
+        // at most once a second.
+        let (tracked, due) = {
+            let orphans = self.orphans.locked();
+            let tracked: Vec<(i32, Vec<i32>)> = orphans
+                .tracked
+                .iter()
+                .map(|(sid, o)| (*sid, o.members.clone()))
+                .collect();
+            let due = orphans
+                .read_at
+                .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(1));
+            (tracked, due)
+        };
+        let tracked: Vec<(i32, Vec<i32>)> = tracked
+            .into_iter()
+            .map(|(sid, members)| {
+                let members = members
+                    .into_iter()
+                    .filter(|&pid| crate::platform::process::session_of(pid) == Some(sid))
+                    .collect();
+                (sid, members)
+            })
+            .collect();
+        let wanted: std::collections::HashSet<i32> = unsettled
+            .iter()
+            .filter_map(|(_, _, leader)| *leader)
+            .chain(
+                tracked
+                    .iter()
+                    .filter(|(_, members)| members.is_empty())
+                    .map(|(sid, _)| *sid),
+            )
+            .collect();
+        let read = (due && !wanted.is_empty()).then(|| {
+            crate::platform::process::pids().map(|pids| {
+                let mut found: HashMap<i32, Vec<i32>> = HashMap::new();
+                for pid in pids {
+                    if let Some(sid) = crate::platform::process::session_of(pid)
+                        && wanted.contains(&sid)
+                    {
+                        found.entry(sid).or_default().push(pid);
+                    }
+                }
+                found
+            })
+        });
+
+        let retired = {
+            let mut closing = self.closing_sessions.locked();
+            let mut orphans = self.orphans.locked();
+            if read.is_some() {
+                orphans.read_at = Some(std::time::Instant::now());
+            }
+            for (sid, members) in tracked {
+                let members = if members.is_empty() {
+                    match &read {
+                        Some(Some(found)) => found.get(&sid).cloned().unwrap_or_default(),
+                        // Every process it knew of is gone, and the table cannot be read to
+                        // find ones they started since: stop tracking rather than keep a stale
+                        // session id indefinitely.
+                        Some(None) => Vec::new(),
+                        // Not due yet: keep it until the next read.
+                        None => continue,
+                    }
+                } else {
+                    members
+                };
+                if members.is_empty() {
+                    orphans.tracked.remove(&sid);
+                } else if let Some(o) = orphans.tracked.get_mut(&sid) {
+                    o.members = members;
+                }
+            }
+            // Settled under the orphan lock, which peer classification holds while it reads
+            // these flags, together with the tracked entries they hand over to.
+            for (id, session, leader) in unsettled {
+                let Some(leader) = leader else {
+                    session.settle_leftovers();
+                    continue;
+                };
+                match &read {
+                    Some(Some(found)) => {
+                        let members = found.get(&leader).cloned().unwrap_or_default();
+                        if members.is_empty() {
+                            session.settle_leftovers();
+                        } else if orphans.tracked.len() < MAX_SESSIONS
+                            || orphans.tracked.contains_key(&leader)
+                        {
+                            orphans.tracked.insert(
+                                leader,
+                                Orphaned {
+                                    session: id,
+                                    members,
+                                },
+                            );
+                            session.settle_leftovers();
+                        }
+                        // Full: stays unsettled, still placed through its session.
+                    }
+                    Some(None) => session.leftovers_read_failed(ORPHAN_READ_ATTEMPTS),
+                    None => {}
+                }
+            }
+            drop(orphans);
+
+            // A closing session goes only once its leftovers are settled: until then it is what
+            // places them.
+            let mut retired = Vec::new();
+            for (id, session) in exited_closing {
+                if !session.leftovers_settled() {
+                    continue;
+                }
+                let Some(sessions) = closing.get_mut(&id) else {
+                    continue;
+                };
+                let Some(at) = sessions.iter().position(|s| Arc::ptr_eq(s, &session)) else {
+                    continue;
+                };
+                retired.push(sessions.swap_remove(at));
+                if sessions.is_empty() {
+                    closing.remove(&id);
+                }
+            }
+            retired
+        };
+        if !retired.is_empty() {
+            let _ = std::thread::Builder::new()
+                .name("seyal-close-reap".into())
+                .spawn(move || drop(retired));
+        }
     }
 
     pub(super) fn cleanup_ended_session_env(&self, id: &str) {
@@ -653,6 +951,7 @@ impl Runtime {
             .any(|closed| closed.pane.session == id);
         if !live && !pane && !undo {
             self.st.meta.locked().remove(id);
+            self.st.restored_untouched.locked().remove(id);
         }
         drop(sessions);
     }
@@ -718,6 +1017,7 @@ fn commit_saved_host_placement(
     model: &mut crate::layout::Model,
     session: &str,
     placement: &SavedHostPlacement,
+    held: &HeldIds,
     saved_host: crate::layout::SavedHost,
 ) -> Result<SavedHostPlacementResult, ErrorBody> {
     let (pane, tab) = match placement {
@@ -735,6 +1035,8 @@ fn commit_saved_host_placement(
                 })
                 .map(|tab| tab.id.clone())
                 .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
+            // The pane id taken before ssh started (released with the session on failure).
+            model.hold_pane(session, &held.pane);
             let pane = model
                 .split(anchor, *dir, 0.5, session)
                 .map_err(super::layout_call::le)?;
@@ -744,8 +1046,13 @@ fn commit_saved_host_placement(
             let workspace = model
                 .workspace_of_pane(anchor)
                 .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
+            let tab = held
+                .tab
+                .clone()
+                .ok_or_else(|| err("internal", "new-tab placement without a tab id"))?;
+            model.hold_pane(session, &held.pane);
             let (tab, pane) = model
-                .create_tab_with_default(&workspace, None, "ssh", session)
+                .create_tab_held(&workspace, None, "ssh", session, tab)
                 .map_err(super::layout_call::le)?;
             (pane, tab)
         }
@@ -1025,5 +1332,90 @@ mod tests {
         );
         let _ = rt.shutdown(Duration::from_secs(1));
         let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn replacing_a_live_session_is_capped_and_keeps_the_old_process_closing_until_it_exits() {
+        let rt = Runtime::new();
+        let created = rt
+            .call(
+                "pane.new",
+                json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
+            .unwrap();
+        let session = created["session"].as_str().unwrap().to_string();
+        rt.st.meta.locked().get_mut(&session).unwrap().origin = Some("restored");
+        let filler = rt
+            .call(
+                "session.create",
+                json!({"argv":["/bin/sh","-c","exec sleep 300"]}),
+            )
+            .unwrap()["session"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let filler = rt.session(&filler).unwrap();
+        let old = rt.session(&session).unwrap();
+        let resume = json!({"session":session,"argv":["/bin/sh","-c","exec sleep 300"]});
+
+        // Reach the cap with live closing entries; spawning 256 real children would be slow.
+        let padding = MAX_SESSIONS - rt.occupied_session_count();
+        rt.closing_sessions
+            .locked()
+            .insert("cap-padding".into(), vec![Arc::clone(&filler); padding]);
+        assert_eq!(rt.occupied_session_count(), MAX_SESSIONS);
+        let refused = rt.call("session.resume", resume.clone()).unwrap_err();
+        assert_eq!(refused.code, "busy");
+        assert!(Arc::ptr_eq(&rt.session(&session).unwrap(), &old));
+        assert!(
+            old.exit_info().is_none(),
+            "a refused replacement ended the live child"
+        );
+        assert!(!rt.closing_sessions.locked().contains_key(&session));
+
+        rt.closing_sessions.locked().remove("cap-padding");
+        // The supervisor sweep may drop the entry as soon as the killed child exits, so observe
+        // the closing table just before the old process is signalled.
+        let published = Arc::new(std::sync::Mutex::new(None));
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new({
+            let published = Arc::clone(&published);
+            let old = Arc::clone(&old);
+            move |rt: &Runtime, id: &str| {
+                let held = rt
+                    .closing_sessions
+                    .locked()
+                    .get(id)
+                    .is_some_and(|closing| closing.iter().any(|s| Arc::ptr_eq(s, &old)));
+                *published
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                    Some((held, old.exit_info().is_none()));
+            }
+        }));
+        rt.call("session.resume", resume).unwrap();
+        *rt.session_end_checkpoint
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
+        assert!(!Arc::ptr_eq(&rt.session(&session).unwrap(), &old));
+        assert_eq!(
+            *published
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            Some((true, true)),
+            "the live replaced process must be closing before it is signalled"
+        );
+
+        let until = Instant::now() + Duration::from_secs(60);
+        while old.exit_info().is_none() {
+            assert!(Instant::now() < until, "replaced child did not exit");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // Before the sweep drops it, an exited closing entry no longer takes a slot.
+        assert_eq!(rt.occupied_session_count(), rt.sessions.locked().len());
+        rt.sweep_closing_sessions();
+        assert!(!rt.closing_sessions.locked().contains_key(&session));
+        let _ = rt.shutdown(Duration::from_secs(1));
     }
 }

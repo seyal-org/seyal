@@ -19,6 +19,8 @@ const HELP: &str = "usage: seyald [socket-path]
 Without a socket path the per-user socket is discovered (SEYAL_SOCKET, runtime dir, data dir).";
 
 fn main() -> anyhow::Result<()> {
+    // First, while this is the only thread (see the function).
+    seyal_core::platform::limit_allocator_arenas();
     seyal_core::redact::install_panic_hook();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let first = argv.first().map(String::as_str);

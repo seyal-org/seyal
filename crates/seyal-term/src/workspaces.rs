@@ -97,8 +97,8 @@ pub(super) fn rows(app: &App, colors: ChromeColors) -> Vec<(Target, Option<Entry
 
 use super::kit::{Weight, text_width, text_width_w};
 
-const BUTTON_HEIGHT: f32 = 40.0;
-const ORB: f32 = 22.0;
+const BUTTON_HEIGHT: f32 = super::icon_metrics::WORKSPACE_BUTTON_HEIGHT;
+const ORB: f32 = super::icon_metrics::ORB;
 const NAME_SIZE: f32 = 13.0;
 const HOST_SIZE: f32 = 11.0;
 const PIP: f32 = 16.0;
@@ -111,7 +111,7 @@ pub(super) fn button_rect(app: &App, colors: ChromeColors, x: f32, max_width: f3
     let others = other_waiting(&entries);
     let width = 8.0
         + ORB
-        + 9.0
+        + super::icon_metrics::TILE_LABEL_GAP
         + text_width_w(name, NAME_SIZE, Weight::Semibold).max(text_width(LOCAL_HOST, HOST_SIZE))
         + if others > 0 { PIP + 8.0 } else { 0.0 }
         + 20.0;
@@ -202,7 +202,7 @@ pub(super) fn draw_button(scene: &mut UiScene, app: &App, rect: UiRect, colors: 
     }
     let color = active.map_or(colors.workspace_color(0), |e| e.color);
     orb(scene, [x + 8.0 + ORB * 0.5, y + h * 0.5], ORB, color);
-    let text_x = x + 8.0 + ORB + 9.0;
+    let text_x = x + 8.0 + ORB + super::icon_metrics::TILE_LABEL_GAP;
     let others = other_waiting(&entries);
     let trailing = 20.0 + if others > 0 { PIP + 8.0 } else { 0.0 };
     let text_w = (w - (text_x - x) - trailing).max(0.0);
@@ -575,5 +575,35 @@ mod tests {
         let [x, y, w, h] = d.footer[0].0;
         assert_eq!(d.hit([x + w * 0.5, y + h * 0.5]), Some(Target::New));
         assert!(d.panel[1] > 0.0 && d.panel[3] > 0.0);
+    }
+
+    #[test]
+    fn the_title_bar_workspace_orb_matches_the_row_tile() {
+        assert_eq!(BUTTON_HEIGHT, 40.0);
+        let app = app();
+        let colors = app.chrome_colors();
+        let rect = button_rect(&app, colors, 88.0, 240.0);
+        assert_eq!(rect[3], 40.0);
+        let mut scene = crate::app::gpu::UiScene::default();
+        draw_button(&mut scene, &app, rect, colors);
+        let orbs: Vec<_> = scene
+            .shapes()
+            .into_iter()
+            .filter(|s| s.radial.is_some())
+            .collect();
+        assert_eq!(
+            orbs.len(),
+            1,
+            "the title-bar button draws one workspace orb"
+        );
+        let orb = orbs[0];
+        assert!(
+            (orb.rect[2] - crate::app::icon_metrics::TILE_ROW).abs() < 0.01
+                && (orb.rect[3] - crate::app::icon_metrics::TILE_ROW).abs() < 0.01,
+            "the drawn orb is the 18 pt row tile, not another 18 pt shape"
+        );
+        let mid = rect[1] + rect[3] * 0.5;
+        assert!((orb.rect[1] + orb.rect[3] * 0.5 - mid).abs() < 0.01);
+        assert!((orb.rect[0] - (rect[0] + 8.0)).abs() < 0.01);
     }
 }

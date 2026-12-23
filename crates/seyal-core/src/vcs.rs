@@ -17,6 +17,8 @@ pub(crate) fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> R<String> 
         c.env("GIT_INDEX_FILE", i);
     }
     // Checkpoints must not depend on the user's identity or hooks.
+    // Messages in one language, so a caller can tell what git said whatever the locale.
+    c.env("LC_ALL", "C");
     c.env("GIT_AUTHOR_NAME", "seyal")
         .env("GIT_AUTHOR_EMAIL", "seyal@localhost")
         .env("GIT_COMMITTER_NAME", "seyal")

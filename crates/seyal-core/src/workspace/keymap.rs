@@ -304,6 +304,7 @@ impl Runtime {
                 },
             ));
         }
+        let before = reg.own();
         if !a.dry_run {
             for key in old {
                 reg.user.remove(&key);
@@ -316,8 +317,9 @@ impl Runtime {
             reg.freeze_if_poisoned(self.st.keys.is_poisoned());
             reg.save();
         }
+        let changed = reg.own() != before;
         drop(reg);
-        if !a.dry_run {
+        if changed {
             self.emit(
                 "keys.changed",
                 json!({"action": "keys.preset", "preset": name}),
@@ -496,7 +498,84 @@ fn note_for(chord: &str) -> Vec<String> {
     out
 }
 
+/// The refusal for want of `scope`: a code, a sentence and the scope to ask for. An action that
+/// declares none is refused as such: no grant would help.
+fn needs_scope(scope: &str) -> (&'static str, String, Option<String>) {
+    if scope.is_empty() {
+        return ("not_granted", "declares no scope".into(), None);
+    }
+    (
+        "needs_scope",
+        format!("needs scope {scope}"),
+        Some(scope.to_owned()),
+    )
+}
+
 impl Runtime {
+    /// Why `caller`'s grant refuses `method`, for a listing: a code, a sentence and the missing
+    /// scope. `None` when the grant allows it for some target the caller has. The gate itself
+    /// answers, asked about the targets `context` names or else the caller's own, so a listing
+    /// cannot say more than a call would be allowed. Where a pane's own agent must name a child, a
+    /// workspace or a task and `context` does not, the question is which one, not the grant.
+    fn grant_refusal(
+        &self,
+        caller: &crate::access::Caller,
+        method: &str,
+        context: &serde_json::Map<String, Value>,
+    ) -> Option<(&'static str, String, Option<String>)> {
+        let named = |key: &str| context.get(key).filter(|v| !v.is_null());
+        let scope = self.action_scope(method)?;
+        let mut params = serde_json::Map::new();
+        if caller.allows_action(method) && crate::access::spawn_source(caller).is_some() {
+            let by_agent = crate::agents::spawn::decided_by_spawn(method);
+            let key = match method {
+                "tab.create" => Some("workspace"),
+                "pane.close" => Some("pane"),
+                "session.close" => Some("session"),
+                _ => crate::agents::spawn::target_param(method),
+            };
+            match key.and_then(|k| Some((k, named(k)?))) {
+                Some((k, v)) => {
+                    params.insert(k.to_owned(), v.clone());
+                }
+                None if by_agent
+                    && matches!(scope.as_str(), "read" | "input")
+                    && !caller.has(&scope) => {}
+                None if by_agent || key.is_some() => return None,
+                None => {}
+            }
+        }
+        for (key, kind) in crate::access::target_params(method) {
+            let own = match kind {
+                "session" => &caller.sessions,
+                "pane" => &caller.panes,
+                _ => &caller.hosts,
+            };
+            let own = || {
+                own.as_ref()
+                    .and_then(|l| l.first())
+                    .map(|v| v.as_str().into())
+            };
+            if let Some(v) = named(key).cloned().or_else(own) {
+                params.insert(key.to_owned(), v);
+            }
+        }
+        let e = self.gate(caller, method, &Value::Object(params)).err()?;
+        // Refused whatever it names: no target would help.
+        let by_kind = !caller.allows_action(method)
+            || self.policy_of(method).is_none()
+            || crate::access::person_only(caller, method);
+        Some(
+            if let Some(scope) = e.message.strip_prefix(&format!("{method} needs scope ")) {
+                needs_scope(scope)
+            } else if by_kind {
+                ("not_granted", e.message, None)
+            } else {
+                ("outside_targets", e.message, None)
+            },
+        )
+    }
+
     /// Palette search (ACT-002): ranked actions with shortcut and availability.
     pub(crate) fn actions_search(&self, p: Value) -> CallResult {
         #[derive(Deserialize)]
@@ -536,6 +615,16 @@ impl Runtime {
         let prefixes = self.key_prefixes();
         let keys = self.st.keys.locked().effective(&prefixes);
         let user = crate::presentation::user_overrides();
+        // Availability is for whoever asks: what their grant refuses is not offered as runnable.
+        let caller = crate::access::current();
+        // The `scopes` filter, the same for built-in and plugin rows.
+        let filtered = |scope: &str| {
+            let scopes = a.scopes.as_ref()?;
+            let held = scopes
+                .iter()
+                .any(|s| s == scope || (scope == "task" && s == "control"));
+            (!held).then(|| needs_scope(scope))
+        };
         let chords = |name: &str| -> Vec<(String, Value, String)> {
             let mut v: Vec<_> = keys
                 .iter()
@@ -574,7 +663,18 @@ impl Runtime {
             }
             row["presentation"] = shown.to_json_for(Some(&desc));
             row["shortcuts"] = json!([]);
-            row["available"] = json!(true);
+            let why = self
+                .grant_refusal(&caller, &name, &a.context)
+                .or_else(|| filtered(plugin["scope"].as_str().unwrap_or("")));
+            if a.available && why.is_some() {
+                continue;
+            }
+            row["available"] = json!(why.is_none());
+            if let Some((code, reason, detail)) = why {
+                row["unavailable_reason"] = json!(reason);
+                row["unavailable_code"] = json!(code);
+                row["unavailable_detail"] = json!(detail);
+            }
             rows.push((best, 900_000, row));
         }
         for spec in ACTIONS.iter() {
@@ -592,10 +692,16 @@ impl Runtime {
                 crate::schema::rank(&shown.title, &query),
                 plain(spec.name).map(|r| r + 1),
                 crate::schema::rank_words(spec.name, &query).map(|r| r + 1),
+                // Aliases the catalogue or the user chose rank as a near-title match; the words
+                // of the id only as a plain match.
                 shown
                     .keywords
                     .iter()
-                    .chain(&crate::schema::name_keywords(spec))
+                    .filter_map(|w| plain(w))
+                    .min()
+                    .map(|r| r + 1),
+                crate::schema::name_keywords(spec)
+                    .iter()
                     .filter_map(|w| plain(w))
                     .min()
                     .map(|r| r + 5),
@@ -605,17 +711,9 @@ impl Runtime {
             .flatten()
             .min();
             let Some(best) = best else { continue };
-            let mut why: Option<(&str, String, Option<String>)> = None;
-            if let Some(scopes) = &a.scopes
-                && !scopes.iter().any(|s| s == spec.scope)
-                && !(spec.scope == "task" && scopes.iter().any(|s| s == "control"))
-            {
-                why = Some((
-                    "needs_scope",
-                    format!("needs scope {}", spec.scope),
-                    Some(spec.scope.to_owned()),
-                ));
-            }
+            let mut why = self
+                .grant_refusal(&caller, spec.name, &a.context)
+                .or_else(|| filtered(spec.scope));
             if why.is_none() {
                 for arg in crate::schema::parse(spec.params) {
                     if arg.required
@@ -679,5 +777,26 @@ impl Runtime {
             .map(|r| r.2)
             .collect();
         Ok(json!({"results": shown, "matches": total}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::needs_scope;
+
+    #[test]
+    fn an_undeclared_scope_is_said_to_be_undeclared() {
+        let (code, reason, ask_for) = needs_scope("");
+        assert_eq!(
+            (code, reason.as_str()),
+            ("not_granted", "declares no scope")
+        );
+        assert_eq!(ask_for, None);
+        let (code, reason, ask_for) = needs_scope("control");
+        assert_eq!(
+            (code, reason.as_str()),
+            ("needs_scope", "needs scope control")
+        );
+        assert_eq!(ask_for.as_deref(), Some("control"));
     }
 }

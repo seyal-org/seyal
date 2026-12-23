@@ -498,8 +498,11 @@ fn protocol_codes() -> Vec<seyal_protocol::ErrorCode> {
 /// the protocol's `ErrorCode`, or a code that was itself produced by `err`). A new site must be
 /// listed here, which is the moment to check what feeds it.
 const NON_LITERAL_ERR_SITES: &[(&str, &str)] = &[
+    ("agents/integ.rs", "&e.code"),
+    ("agents/workflow.rs", "&e.code"),
     ("approvals.rs", "&e.code"),
     ("browser.rs", "code"),
+    ("hooks.rs", "code"),
     ("pane_env.rs", "&code"),
     ("plugins.rs", "c"),
     ("plugins/directory.rs", "c"),
@@ -857,6 +860,8 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
         hosts: Some(hosts.iter().map(|s| s.to_string()).collect()),
         actions: None,
         token: None,
+        approved_for: None,
+        remote_grant: false,
     };
     let caller = full(&["s1"], &["p1"], &["h1"]);
     let good = |kind: &str| match kind {
@@ -1148,7 +1153,8 @@ fn events_are_filtered_by_capability_and_gaps_force_a_resync() {
             .as_array()
             .unwrap()
             .iter()
-            .all(|e| e["data"].get("session").is_none() || true)
+            .all(|e| e["data"].get("session").is_none()),
+        "a host-restricted caller holds no session"
     );
     assert!(
         !events::visible_to(&only1, &json!({"settings": 1})),
@@ -1156,10 +1162,16 @@ fn events_are_filtered_by_capability_and_gaps_force_a_resync() {
     );
     assert!(events::visible_to(&Caller::full(), &json!({})));
     assert!(!events::visible_to(&only1, &json!({"session": s2})));
-    assert!(
-        !events::visible_to(&only1, &json!({"session": s1, "host_id": "x"}))
-            || only1.hosts.is_none()
-    );
+    assert!(!events::visible_to(
+        &only1,
+        &json!({"session": s1, "host_id": "x"})
+    ));
+    // A caller limited to sessions holds no pane, so an event that also names a pane is withheld,
+    // as a call naming that pane would be refused (#441).
+    assert!(!events::visible_to(
+        &only1,
+        &json!({"session": s1, "pane": "p"})
+    ));
 
     // Over a real socket the restricted connection is allowed to poll and is filtered.
     let sock = serve(r.clone(), "events-sock");
@@ -1211,6 +1223,65 @@ fn events_are_filtered_by_capability_and_gaps_force_a_resync() {
             .gap,
         "new boot seen by the cursor"
     );
+}
+
+/// #441: a caller limited to panes or hosts holds no session, so a session-only event (such as
+/// `session.resumed`, which carries the redacted argv) is withheld from it, like a call naming a
+/// session it does not hold.
+#[test]
+fn target_restricted_callers_do_not_see_events_for_targets_they_do_not_hold() {
+    let (r, _d) = rt_dir("events-dims");
+    let s = sh(&r, "sleep 30");
+    r.emit(
+        "session.resumed",
+        json!({"session": s, "argv": ["sleep", "30"], "requested": true}),
+    );
+    let all = events::poll(&r, &json!({"after": 0})).unwrap();
+    assert!(
+        all["events"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| e["kind"] == "session.resumed"),
+        "the unrestricted caller sees the event the restricted ones must not"
+    );
+    let mut pane_only = Caller::full();
+    pane_only.panes = Some(vec!["p-elsewhere".into()]);
+    let mut host_only = Caller::full();
+    host_only.hosts = Some(vec!["h-elsewhere".into()]);
+    for (who, caller) in [("pane", &pane_only), ("host", &host_only)] {
+        let res = events::poll_as(&r, &json!({"after": 0}), caller).unwrap();
+        assert_eq!(res["filtered"], true);
+        for e in res["events"].as_array().unwrap() {
+            assert!(
+                e["data"].get("session").is_none(),
+                "{who}-restricted caller received a session event: {e}"
+            );
+        }
+        assert!(!events::visible_to(caller, &json!({"session": s})));
+        assert!(!events::visible_to(
+            caller,
+            &json!({"session": s, "pane": "p-elsewhere"})
+        ));
+    }
+    // A caller that holds the session and its pane still sees the session's events.
+    let mut pane_token = Caller::full();
+    pane_token.panes = Some(vec!["p1".into()]);
+    pane_token.sessions = Some(vec![s.clone()]);
+    assert!(events::visible_to(&pane_token, &json!({"session": s})));
+    assert!(events::visible_to(
+        &pane_token,
+        &json!({"session": s, "pane": "p1"})
+    ));
+    assert!(!events::visible_to(
+        &pane_token,
+        &json!({"session": s, "pane": "p2"})
+    ));
+    // Host events remain visible to the host's caller, and other hosts' are not.
+    let mut h9 = Caller::full();
+    h9.hosts = Some(vec!["h9".into()]);
+    assert!(events::visible_to(&h9, &json!({"host_id": "h9"})));
+    assert!(!events::visible_to(&h9, &json!({"host": "h8"})));
 }
 
 #[test]

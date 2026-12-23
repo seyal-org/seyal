@@ -233,9 +233,60 @@ fn queries_get_the_documented_replies_and_unsupported_ones_get_none() {
     p.wait_len(60);
     let want = "\x1b[?62;22c\x1b[>1;1;0c\x1b[0n\x1b[5;7R\x1b[?2004;2$y\x1b[?0u\x1bP>|libghostty\x1b\\\x1b[?25;1$y\x1b[?1049;2$y";
     assert_eq!(show(&p.received()), show(want.as_bytes()));
-    // Window size and pixel reports are not answered: silence is the safe fallback.
+    // Size reports need the pixel size of a cell, which a session without a window does not have:
+    // silence is the safe fallback, and 19 t (screen size) is not answered at all. The exact
+    // replies once a cell size is known are in `engine::vt::tests`.
     let q = Probe::new("\\033[14t\\033[16t\\033[18t\\033[19t");
-    assert_eq!(show(&q.received()), "", "size reports are not implemented");
+    assert_eq!(show(&q.received()), "", "no cell size, no size report");
+}
+
+#[test]
+fn size_reports_through_the_pty_answer_from_the_grid_and_the_cell_size_set_by_resize() {
+    // The program waits for one key before asking, so the queries go out after the resizes below.
+    let ask_after_resizes = |resizes: &[Value]| {
+        let rt = Runtime::new();
+        let file = tmp("size-report");
+        let script = format!(
+            "stty raw -echo; echo ready; head -c1 >/dev/null; printf '\\033[14t\\033[16t\\033[18t'; exec cat > {}",
+            file.display()
+        );
+        let sid = sh(&rt, &script, 80, 24);
+        let w = ok(
+            &rt,
+            "session.wait",
+            json!({"session": sid, "contains": "ready", "timeout_ms": 60000}),
+        );
+        assert_eq!(w["matched"], true, "{w}");
+        for r in resizes {
+            let mut r = r.clone();
+            r["session"] = json!(sid);
+            ok(&rt, "session.resize", r);
+        }
+        ok(
+            &rt,
+            "session.send_text",
+            json!({"session": sid, "text": "x"}),
+        );
+        let read = || std::fs::read(&file).unwrap_or_default();
+        // The three replies end in 't'; wait for the third one.
+        until("three size reports", || {
+            read().iter().filter(|b| **b == b't').count() >= 3
+        });
+        show(&read())
+    };
+    // The cell size comes with the resize: 80x24 cells of 9x18 pixels.
+    assert_eq!(
+        ask_after_resizes(&[json!({"cols": 80, "rows": 24, "cell_w": 9, "cell_h": 18})]),
+        show(b"\x1b[4;432;720t\x1b[6;18;9t\x1b[8;24;80t")
+    );
+    // A later resize without a cell size keeps the last one, and the reply follows the new grid.
+    assert_eq!(
+        ask_after_resizes(&[
+            json!({"cols": 80, "rows": 24, "cell_w": 9, "cell_h": 18}),
+            json!({"cols": 100, "rows": 40}),
+        ]),
+        show(b"\x1b[4;720;900t\x1b[6;18;9t\x1b[8;40;100t")
+    );
 }
 
 #[test]

@@ -346,6 +346,7 @@ impl App {
         if restarts != self.seen_restarts {
             // A different service run: its terminals are new ones, whatever their ids.
             self.seen_restarts = restarts;
+            self.service_restarted = true;
             self.themed_sessions.clear();
             self.pane_sizes.clear();
             self.generation.clear();
@@ -479,7 +480,8 @@ impl App {
             let process = metadata.and_then(|row| row.process.as_deref());
             let tile = metadata.and_then(|row| row.tile.as_deref());
             let status = metadata.and_then(panels::PaneRow::agent_status);
-            let edge_status = status.filter(|_| self.appearance.show_status);
+            let outcome_shown = metadata.is_none_or(|row| row.attention.hidden.is_none()); // not cleared
+            let edge_status = status.filter(|_| self.appearance.show_status && outcome_shown);
             let card_body = chrome::rgb(if snap.screen.rows.is_empty() {
                 self.current_theme.background
             } else {
@@ -520,13 +522,18 @@ impl App {
                 zoomed: self.zoomed(&view.pane),
                 title: title.to_owned(),
                 tab: active_tab_title.clone(),
-                process_description: {
+                process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
                         row.process_description(
                             self.appearance.show_process,
                             self.appearance.show_status,
                         )
                     });
+                    let process = match (process, metadata.and_then(|row| row.inference_note())) {
+                        (Some(process), Some(note)) => Some(format!("{process}. {note}")),
+                        (None, note) => note,
+                        (process, None) => process,
+                    };
                     match self.pane_location(metadata) {
                         Some(place) => {
                             let at = if place.historical {
@@ -546,10 +553,11 @@ impl App {
                         }
                         None => process,
                     }
-                },
+                }),
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
             let location = self.pane_location(metadata);
+            let header_status = metadata.and_then(panels::PaneRow::header_status);
             chrome::header(
                 &mut underlay,
                 self,
@@ -560,8 +568,10 @@ impl App {
                     cwd: cwd.as_deref(),
                     process,
                     tile,
-                    status,
+                    status: header_status.as_ref().map(|(status, _)| *status),
+                    status_words: header_status.as_ref().map(|(_, words)| words.as_str()),
                     location: location.as_ref(),
+                    likely_remote: metadata.is_some_and(|row| row.identity.likely_remote()),
                 },
                 header_colors,
             );
@@ -930,6 +940,7 @@ impl App {
             } else {
                 self.layout_notice
                     .as_deref()
+                    .or_else(|| self.restart_banner())
                     .or_else(|| self.health.text())
                     .or(self.update_notice.as_deref())
             }
@@ -937,6 +948,7 @@ impl App {
         if let Some(message) = banner {
             chrome::banner(&mut chrome, geometry.workspace, colors, message);
         }
+        self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
             &mut chrome,
@@ -968,28 +980,29 @@ impl App {
                 colors,
             );
         } else if self.appearance.show_cwd
-            && let Some((row, cwd)) = geometry
+            && let Some((row, text)) = geometry
                 .left_panel
                 .filter(|rect| contains(*rect, pointer))
                 .and_then(|rect| self.panels.pane_directory_at(rect, pointer))
+                .map(|(row, cwd)| (row, display_cwd(cwd)))
                 .or_else(|| {
                     let (view, pane, point) = self.pane_at(pointer)?;
                     if !contains(pane.header, point) {
                         return None;
                     }
+                    let metadata = self.panels.pane_metadata(&view.pane)?;
+                    let cwd = display_cwd(metadata.cwd.as_deref()?);
+                    // What is only inferred or unverified is said in words, not colour.
                     Some((
                         pane.header,
-                        self.panels.pane_metadata(&view.pane)?.cwd.as_deref()?,
+                        match metadata.inference_note() {
+                            Some(note) => format!("{cwd}  \u{b7}  {note}"),
+                            None => cwd,
+                        },
                     ))
                 })
         {
-            chrome::header_tooltip(
-                &mut chrome,
-                row,
-                &display_cwd(cwd),
-                geometry.viewport,
-                colors,
-            );
+            chrome::header_tooltip(&mut chrome, row, &text, geometry.viewport, colors);
         }
         if gs != self.generation || self.force_dirty || retry_images {
             self.images_pending = images_pending;

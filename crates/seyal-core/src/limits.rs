@@ -190,10 +190,13 @@ impl Gauges {
     }
 }
 
-/// True for a request that waits: classified by method (`WAITING_METHODS`), so neither a default
-/// wait hides in the control pool nor a `timeout_ms` on any other method opens the waiting pool.
-pub fn waits(method: &str) -> bool {
-    seyal_protocol::limits::is_waiting(method)
+/// True for a request that waits (`seyal_protocol::limits::request_waits`): classified by method
+/// (`WAITING_METHODS`) plus the few parameters that start or skip a wait (`agent.start
+/// wait_ready`, `agent.delegate prompt`, `agent.cancel wait_ms: 0`), so neither a default wait
+/// hides in the control pool nor a `timeout_ms` on any other method opens the waiting pool. The
+/// MCP adapter uses the same function.
+pub fn waits(method: &str, params: &serde_json::Value) -> bool {
+    seyal_protocol::limits::request_waits(method, params)
 }
 
 /// Waits that only observe (they change nothing when they end early) and so end when their caller
@@ -233,7 +236,7 @@ mod tests {
     #[test]
     fn only_waiting_methods_end_with_their_caller() {
         for m in CANCELLED_WITH_CALLER {
-            assert!(waits(m), "{m} is not a waiting method");
+            assert!(waits(m, &json!({})), "{m} is not a waiting method");
         }
         // Mutations and external work never end with the caller.
         for m in [
@@ -274,10 +277,10 @@ mod tests {
     #[test]
     fn waiting_requests_are_those_the_contract_names() {
         for m in ["events.poll", "screen.sync", "agent.prompt", "job.wait"] {
-            assert!(waits(m), "{m}");
+            assert!(waits(m, &json!({})), "{m}");
         }
         // Not by its parameters: a short timeout does not make a control call a waiter.
-        assert!(!waits("core.info"));
-        assert!(!waits("session.send_text"));
+        assert!(!waits("core.info", &json!({})));
+        assert!(!waits("session.send_text", &json!({})));
     }
 }

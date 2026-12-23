@@ -54,9 +54,9 @@ pub struct Writer {
     /// limit while rewrites kept failing: after `MAX_FILE / 4` of them another attempt is made, so
     /// a disk that recovers is used again.
     skipped: u64,
-    /// Test seam: every rewrite fails.
+    /// Test seam: faults injected into every rewrite (`None` writes normally).
     #[cfg(test)]
-    fail_rewrite: bool,
+    inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
 
 /// `text` with the built-in credential shapes and the configured literals removed.
@@ -117,7 +117,7 @@ impl Writer {
             retry_at: 0,
             skipped: 0,
             #[cfg(test)]
-            fail_rewrite: false,
+            inject: None,
         })
     }
 
@@ -139,7 +139,8 @@ impl Writer {
     /// Records the chunk just pushed onto `job`. Past the file cap the file is rewritten as the
     /// header plus the newest chunks still held in memory (see `compact`). If rewrites keep
     /// failing the file stops growing at twice the cap and the output is counted as dropped.
-    /// Returns whether the file took it (false: the log on disk is missing output).
+    /// Returns whether the file took it (false: the log on disk is missing output, or a rewrite
+    /// could not be confirmed durable).
     pub fn append(&mut self, job: &Job, c: &Chunk) -> bool {
         let b = self.emit(c);
         let over_hard = self.bytes + b.len() as u64 > 2 * MAX_FILE;
@@ -167,7 +168,7 @@ impl Writer {
     /// Everything in memory is kept when it fits in `KEEP_ALL_UNDER`; otherwise (output that
     /// escapes to several times its size) the oldest reads are left out down to `COMPACT_TO`, so
     /// a restart can reload less than the live job holds: the difference is in `dropped`.
-    /// Returns whether the file was replaced.
+    /// Returns whether the file was replaced and confirmed durable.
     fn compact(&mut self, job: &Job) -> bool {
         #[cfg(test)]
         {
@@ -192,12 +193,20 @@ impl Writer {
         for l in &lines[skip..] {
             out.extend_from_slice(l);
         }
+        let healthy = crate::private::Healthy;
         #[cfg(test)]
-        let injected = self.fail_rewrite;
+        let inject: &dyn crate::private::Inject = self.inject.as_deref().unwrap_or(&healthy);
         #[cfg(not(test))]
-        let injected = false;
-        let wrote = !injected && crate::private::write_durable(&self.path, &out).is_ok();
-        if wrote
+        let inject: &dyn crate::private::Inject = &healthy;
+        // A rewrite whose directory sync failed has still replaced the file: keep writing to the
+        // new one (the old descriptor now points at an unlinked file), and report it as not
+        // durable.
+        let (replaced, durable) =
+            match crate::private::write_injected(&self.path, &out, true, inject) {
+                Ok(()) => (true, true),
+                Err(e) => (crate::private::written_not_durable(&e), false),
+            };
+        if replaced
             && let Ok(f) = fs::OpenOptions::new()
                 .append(true)
                 .custom_flags(libc::O_NOFOLLOW)
@@ -207,9 +216,11 @@ impl Writer {
             self.bytes = out.len() as u64;
             self.retry_at = 0;
             self.first_seq = job.chunks.get(skip).map_or(0, |c| c.seq);
-            return true;
+            return durable;
         }
-        // The old file stays; try again only after it has grown by another stretch.
+        // Not replaced: the old file stays. Replaced but not reopened: later writes go to the
+        // unlinked old file and are lost (the caller marks the log failed). Either way, try again
+        // only after it has grown by another stretch.
         self.retry_at = self.bytes + MAX_FILE / 4;
         false
     }
@@ -659,6 +670,66 @@ mod write_failure_tests {
 #[cfg(test)]
 mod compaction_tests {
     use super::*;
+    use crate::private::{Fault, Inject, Step};
+
+    /// Every rewrite fails at `step`.
+    struct FailAt(Step);
+
+    impl Inject for FailAt {
+        fn at(&self, step: Step, _target: &Path) -> Option<Fault> {
+            (step == self.0).then_some(Fault::Fail(std::io::ErrorKind::Other))
+        }
+    }
+
+    fn fail_at(step: Step) -> Option<std::sync::Arc<dyn Inject + Send + Sync>> {
+        Some(std::sync::Arc::new(FailAt(step)))
+    }
+
+    /// #16: a rewrite whose rename landed but whose directory sync failed has replaced the file.
+    /// The writer must keep appending to the file now at the path, not to the unlinked old one,
+    /// or the rest of the output and the end record never reach the log a restart reads.
+    #[test]
+    fn a_rewrite_that_fails_only_at_the_directory_sync_keeps_writing_to_the_file_on_disk() {
+        let d = crate::test_support::root().join(format!("spool-p16d-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&d);
+        let mut job = Job {
+            retain_secs: 3600,
+            ..Job::default()
+        };
+        let mut w = Writer::create(&d, "j1", header("j1", &job), vec![]).unwrap();
+        w.inject = fail_at(Step::DirSync);
+        job.spool = Some(w);
+        while job.spool.as_ref().unwrap().compactions() == 0 {
+            job.push("stdout", "x".repeat(8 * 1024).as_bytes());
+        }
+        assert!(
+            job.spool_failed,
+            "a rewrite that is not confirmed durable is reported"
+        );
+        job.spool.as_mut().unwrap().inject = None;
+        job.push("stdout", b"LAST-CHUNK-AFTER-REWRITE");
+        let mut w = job.spool.take().unwrap();
+        assert_eq!(w.compactions(), 1);
+        job.finished_ms = Some(1);
+        w.finish(&job);
+        let text = fs::read_to_string(file(&d, "j1")).unwrap();
+        assert!(
+            text.contains("LAST-CHUNK-AFTER-REWRITE"),
+            "output written after the rewrite is missing from the log on disk"
+        );
+        assert!(
+            text.lines()
+                .last()
+                .is_some_and(|l| l.contains("\"end\":true")),
+            "the end record is missing from the log on disk"
+        );
+        let (_, back) = load(&d, 2).into_iter().next().unwrap();
+        assert_eq!(
+            back.kept, job.kept,
+            "a restart reloads what the live job holds"
+        );
+        let _ = crate::test_support::remove_own(&d);
+    }
 
     /// ARCH-F19-01: output that escapes to several times its size used to leave the compacted
     /// file over the cap, so every following read rewrote it (165 s for 20 MB). The number of
@@ -762,7 +833,7 @@ mod compaction_tests {
             ..Job::default()
         };
         let mut w = Writer::create(&d, "j1", header("j1", &job), vec![]).unwrap();
-        w.fail_rewrite = true;
+        w.inject = fail_at(crate::private::Step::Create);
         job.spool = Some(w);
         let read = "\u{1}\u{2}\u{3}\u{4}".repeat(2 * 1024);
         for _ in 0..(8 * 1024 * 1024 / read.len()) {
@@ -796,13 +867,13 @@ mod compaction_tests {
             ..Job::default()
         };
         let mut w = Writer::create(&d, "j1", header("j1", &job), vec![]).unwrap();
-        w.fail_rewrite = true;
+        w.inject = fail_at(crate::private::Step::Create);
         job.spool = Some(w);
         let read = "\u{1}\u{2}\u{3}\u{4}".repeat(2 * 1024);
         for _ in 0..(8 * 1024 * 1024 / read.len()) {
             job.push("stdout", read.as_bytes());
         }
-        job.spool.as_mut().unwrap().fail_rewrite = false;
+        job.spool.as_mut().unwrap().inject = None;
         for _ in 0..(4 * 1024 * 1024 / read.len()) {
             job.push("stdout", read.as_bytes());
         }

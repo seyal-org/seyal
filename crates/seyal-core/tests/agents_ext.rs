@@ -76,7 +76,7 @@ fn token(r: &Arc<Runtime>, name: &str) -> String {
             .map(str::to_string)
     })
 }
-const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; sleep 60";
+const TOK: &str = "echo TOK=$SEYAL_AGENT_TOKEN; echo '> '; sleep 60";
 
 #[test]
 fn every_action_is_registered_with_a_scope() {
@@ -113,6 +113,7 @@ fn every_action_is_registered_with_a_scope() {
         "agent.queue_list",
         "agent.mail_send",
         "agent.mail_read",
+        "agent.mail_ack",
         "agent.mail_policy",
         "agent.mail_grant",
         "fan.start",
@@ -447,7 +448,9 @@ fn report_channel_validates_token_sequence_and_lifecycle() {
         &r,
         "rp",
         "fake",
-        r#"printf '{"token":"%s","seq":1,"state":"working","message":"on it\\u0007"}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
+        r#"printf '{"token":"%s","seq":1,"state":"working","submission":{}}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
+printf '{"token":"%s","seq":1,"state":"working","wait":{"kind":"approval"}}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
+printf '{"token":"%s","seq":1,"state":"working","message":"on it\\u0007"}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
 printf '{"token":"nope","seq":2,"state":"done"}\n' >> "$SEYAL_AGENT_REPORT"
 printf '{"token":"%s","seq":1,"state":"idle"}\n' "$SEYAL_AGENT_TOKEN" >> "$SEYAL_AGENT_REPORT"
 printf 'not json\n' >> "$SEYAL_AGENT_REPORT"
@@ -470,16 +473,14 @@ sleep 60"#,
         v["reported_message"], "on it",
         "control characters stripped"
     );
-    // The script appends its five lines one after another and the channel applies them as they
-    // arrive: the first one being applied says nothing about the other four, so wait for the
-    // rejections too (a failure deadline, not a sleep).
-    let d = until("the four bad reports to be rejected", 10, || {
+    // Reports are applied as they arrive. Wait for the rejections as well as the accepted line.
+    let d = until("the six bad reports to be rejected", 10, || {
         let d = ok(&r, "agent.describe", json!({"agent": "rp"}));
-        (d["reports_rejected"] == 4).then_some(d)
+        (d["reports_rejected"] == 6).then_some(d)
     });
     assert_eq!(
-        d["reports_rejected"], 4,
-        "bad token, replayed seq, junk, unknown state"
+        d["reports_rejected"], 6,
+        "malformed stamp, invalid wait, bad token, replayed seq, junk, unknown state"
     );
     assert_eq!(d["state"]["source"], "reported");
 }
@@ -840,8 +841,9 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     let d = tmp("bins");
     for n in ["claude", "docker"] {
         // A named shell can wait on its PTY using a builtin, even on systems
-        // whose coreutils binary chooses its command from argv[0].
-        std::fs::copy("/bin/sh", d.join(n)).unwrap();
+        // whose coreutils binary chooses its command from argv[0]. A symlink, not a copy: macOS
+        // kills a copied system shell (SIGKILL), while the link keeps the name the process shows.
+        std::os::unix::fs::symlink("/bin/sh", d.join(n)).unwrap();
     }
     ok(
         &r,
@@ -878,7 +880,16 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     });
     assert_eq!(v["identity"]["retained"], true);
     assert_ne!(state(&r, "sp"), "done");
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "sp"}))["lifecycle_state"],
+        "unknown"
+    );
     assert!(v["stopped_since_ms"].is_u64());
+    // A reported completion does not change the suspended process's identity.
+    ok(&r, "agent.report", json!({"agent": "sp", "state": "done"}));
+    let stopped = ok(&r, "agent.discover", json!({"agent": "sp"}));
+    assert_eq!(stopped["process_lifecycle"], "stopped");
+    assert_eq!(stopped["identity"]["retained"], true);
     let pid = v["processes"][0]["pid"].as_i64().unwrap();
     Command::new("kill")
         .args(["-CONT", &pid.to_string()])
@@ -1191,7 +1202,13 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
     assert_eq!(m["messages"].as_array().unwrap().len(), 2);
     assert_eq!(m["messages"][0]["body"], "hi there");
     assert_eq!(m["messages"][0]["untrusted"], true);
-    ok(&r, "agent.mail_read", json!({"agent": "mb"}));
+    let ids: Vec<Value> = m["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|x| x["id"].clone())
+        .collect();
+    ok(&r, "agent.mail_ack", json!({"agent": "mb", "ids": ids}));
     assert_eq!(
         ok(
             &r,
@@ -1238,6 +1255,10 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         "echo '> '; while read l; do echo SAW:$l; done",
     );
     wait_text(&r, "wk", ">");
+    // The prompt reads `unknown` until it has stood still for the settle window; a wake needs idle.
+    until("the prompt settles to idle", 30, || {
+        (ok(&r, "agent.get", json!({"agent": "wk"}))["state"] == "idle").then_some(())
+    });
     ok(
         &r,
         "agent.mail_policy",
@@ -1271,4 +1292,111 @@ fn mail_is_verified_bounded_granted_and_wake_never_pastes_the_body() {
         ),
         "invalid_params"
     );
+}
+
+#[test]
+fn legacy_work_and_approval_reports_are_ordered_within_one_second() {
+    let r = rt();
+    let snippet = ok(&r, "integration.hook_snippet", json!({"kind":"claude"}));
+    let hooks = &snippet["content"]["hooks"];
+    let command = |name: &str| hooks[name][0]["hooks"][0]["command"].as_str().unwrap();
+    let script = format!(
+        "date() {{ printf '123\\n'; }}\n{}\nread proceed\n{}\nsleep 60",
+        command("UserPromptSubmit"),
+        command("PermissionRequest")
+    );
+    start(&r, "legacy-order", "fake", &script);
+    until("legacy work applied", 10, || {
+        let v = ok(&r, "agent.get", json!({"agent":"legacy-order"}));
+        (v["state"] == "working" && v["source"] == "reported").then_some(())
+    });
+    ok(
+        &r,
+        "agent.keys",
+        json!({"agent":"legacy-order","keys":["Enter"]}),
+    );
+    let v = until("legacy approval applied", 10, || {
+        let v = ok(&r, "agent.get", json!({"agent":"legacy-order"}));
+        (v["state"] == "blocked").then_some(v)
+    });
+    assert_eq!(v["wait"]["kind"], "approval");
+}
+
+#[test]
+fn delegation_refuses_to_submit_over_a_human_draft() {
+    let r = rt();
+    start(&r, "boss", "fake", "sleep 60");
+    let worker = {
+        let r = r.clone();
+        thread::spawn(move || {
+            r.call("agent.delegate", json!({
+            "parent":"boss", "name":"child", "kind":"generic", "prompt":"automated prompt",
+            "argv":["/bin/sh","-c","printf 'esc to interrupt'; sleep 2; printf '\\033[2J\\033[H> '; while read line; do echo GOT:$line; done"]
+        }))
+        })
+    };
+    let session = until("child session", 10, || {
+        r.call("agent.get", json!({"agent":"child"})).ok()?["session"]
+            .as_str()
+            .map(str::to_owned)
+    });
+    until("child startup", 10, || {
+        screen(&r, "child")
+            .contains("esc to interrupt")
+            .then_some(())
+    });
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":session, "text":"human draft"}),
+    );
+    assert_eq!(worker.join().unwrap().unwrap_err().code, "human_active");
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session":session, "text":"\n"}),
+    );
+    until("draft submitted intact", 10, || {
+        screen(&r, "child")
+            .contains("GOT:human draft")
+            .then_some(())
+    });
+    assert!(!screen(&r, "child").contains("automated prompt"));
+}
+
+#[test]
+fn an_agent_report_directory_that_is_not_private_is_refused_before_anything_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let base = common::unique_dir("report-dir");
+    let r = seyal_core::runtime::Runtime::with_state(Some(base.join("state.json")));
+    let dir = base.join("agent-reports");
+    let start = |name: &str| {
+        r.call(
+            "agent.start",
+            json!({"name": name, "kind": "generic",
+            "argv": ["/bin/sh", "-c", "sleep 60"]}),
+        )
+    };
+    let none_started = || {
+        let list = r.call("agent.list", json!({})).unwrap();
+        assert_eq!(list.as_array().map(Vec::len), Some(0), "{list}");
+    };
+    // Open to everyone.
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert_eq!(start("a").unwrap_err().code, "denied");
+    none_started();
+    // A link to a private directory.
+    std::fs::remove_dir(&dir).unwrap();
+    let real = base.join("elsewhere");
+    std::fs::create_dir(&real).unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(&real, &dir).unwrap();
+    assert_eq!(start("b").unwrap_err().code, "denied");
+    none_started();
+    // Its own private directory: the agent starts and reports there.
+    std::fs::remove_file(&dir).unwrap();
+    start("c").unwrap();
+    let env = r.call("agent.get", json!({"agent": "c"})).unwrap();
+    assert!(dir.is_dir(), "{env}");
 }

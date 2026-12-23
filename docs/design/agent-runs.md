@@ -140,7 +140,8 @@ Settings: `runs.enabled` (true), `runs.retain_days` (30), `runs.max_runs` (1000)
 
 ## Restore after restart (AGT-076)
 After a cold restart (or a machine reboot) the layout is restored (existing) and each run that was
-live is offered for resume per `agents.resume_on_restore` (`ask` default | `auto` | `off`): a `pty`
+live is offered for resume on the startup card (`core.restore_card`, on by default) and resumes only
+through an explicit `resume.run` (nothing resumes on its own). Once accepted, a `pty`
 run reopens in its restored pane with the profile's `resume` argv and its provider session id
 (STATE-005/008 rules: only restored panes, caller-visible argv, origin recorded); an `acp` run uses
 `session/resume`. The resumed process is a new run linked by `resumed_from`, so the history stays

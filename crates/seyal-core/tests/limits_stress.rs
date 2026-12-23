@@ -43,6 +43,21 @@ fn peak_rss_kib() -> i64 {
 
 #[test]
 fn many_slow_clients_cannot_make_the_service_buffer_more_than_its_byte_budget() {
+    // As a service binary does first in `main` (`seyald`, `seyal-term --service`): on Linux with
+    // glibc, cap the malloc arenas, or 128 connection threads keep freed replies resident. The
+    // service's own call needs a single thread, and the test harness keeps a second one.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        // SAFETY: a test-only best effort. Nothing of this test has started a thread yet; the
+        // only other thread is the harness's main thread, in bookkeeping on its own (main) arena
+        // or blocked waiting for this test, so it never reads the arena limit `mallopt` writes.
+        unsafe {
+            libc::mallopt(
+                libc::M_ARENA_MAX,
+                seyal_core::platform::SERVICE_MALLOC_ARENAS,
+            )
+        };
+    }
     const CLIENTS: usize = 128;
     let budget = 2 * 1024 * 1024;
     server::set_frame_timeout(Duration::from_secs(60));

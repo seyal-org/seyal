@@ -24,14 +24,7 @@ use std::time::Instant;
 
 /// Whether the current caller is admin-equivalent: every scope and no target or action limit.
 pub(crate) fn holds_every_scope() -> bool {
-    let c = crate::access::current();
-    crate::access::ALL_SCOPES
-        .iter()
-        .all(|s| c.scopes.iter().any(|x| x == s))
-        && c.sessions.is_none()
-        && c.panes.is_none()
-        && c.hosts.is_none()
-        && c.actions.is_none()
+    crate::access::current().unlimited()
 }
 
 impl Runtime {
@@ -552,12 +545,19 @@ impl Runtime {
             )),
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
-                if !self.tokens().revoke(id) {
-                    return Err(err("not_found", format!("no token {id}")));
-                }
+                let again = {
+                    let mut t = self.tokens();
+                    let again = t.is_revoked(id);
+                    if !t.revoke(id) {
+                        return Err(err("not_found", format!("no token {id}")));
+                    }
+                    again
+                };
                 let stopped = self.stop_work_of(&[id.to_string()]);
                 let persisted = self.tokens().durable();
-                self.emit("token.revoked", json!({"token_id": id, "stopped": stopped}));
+                if !again {
+                    self.emit("token.revoked", json!({"token_id": id, "stopped": stopped}));
+                }
                 // `persisted: false`: revoked now, but the disk still lists it as valid, so a
                 // restart before the next good save would bring it back. The save is retried every
                 // 5 s and at shutdown; until it succeeds, treat the token as possibly valid after
@@ -635,7 +635,7 @@ impl Runtime {
             )
         })?;
         self.refuse_layout_if_handed_off()?;
-        if self.sessions.locked().len() >= crate::runtime::MAX_SESSIONS {
+        if self.occupied_session_count() >= crate::runtime::MAX_SESSIONS {
             return Err(err("busy", "too many sessions"));
         }
         self.grant_kind_admit("session")?;
@@ -677,8 +677,13 @@ impl Runtime {
 
     /// Whether a token is still valid (not revoked, not expired).
     pub(crate) fn token_active(&self, id: &str) -> bool {
+        Self::token_stands(&self.tokens(), id)
+    }
+
+    /// `token_active` for a caller that keeps the token store locked while it acts on the answer.
+    pub(crate) fn token_stands(tokens: &token::Tokens, id: &str) -> bool {
         let at = token::now();
-        self.tokens()
+        tokens
             .items
             .iter()
             .any(|g| g.id == id && g.authenticatable(at))

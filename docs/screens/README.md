@@ -1,27 +1,32 @@
 # Terminal screenshots
 
-Generate the captures from the repository root:
+Every image the capture script makes is 3840×2160 (4K UHD), a 1280×720 window rendered at scale 3, except `panels/narrow.png` (a 640×500 window, 1920×1500). The captures in `ux-approval/` are earlier review evidence and are not regenerated. The resolution is chosen so text stays sharp on high-density displays and in website or marketing use. Regenerate them all, including the two website images in `website/public/images/release-2026-12-16/` (the docs check keeps site images in the folder of the release the site describes), from the repository root:
 
 ```sh
 cargo build --release -p seyal-term
-term=target/release/seyal-term
-"$term" --snapshot docs/screens/01-startup.png --size 1080x675 --script docs/screens/scenes.json
-"$term" --snapshot docs/screens/13-divider-before.png --size 1080x675 --script docs/screens/interactions.json
-"$term" --snapshot docs/screens/25-session-switcher.png --size 1080x675 --script docs/screens/session-switcher.json
-"$term" --snapshot docs/screens/26-activity-sidebar.png --size 1080x675 --script docs/screens/activity.json
-"$term" --snapshot docs/screens/29-workspaces.png --size 1080x675 --script docs/screens/workspaces.json
-"$term" --snapshot docs/screens/11-light-theme.png --size 1080x675 --script docs/screens/light-theme.json
-"$term" --snapshot docs/screens/12-hidpi-scale-2.png --size 1080x675 --scale 2 --script docs/screens/hidpi.json
-# Settings window pages (write the five snapshots into the current directory; they are not baselines)
-"$term" --snapshot settings-final.png --size 1180x760 --script docs/screens/settings.json
-# Mid-transition frames of a page change (animations on; times are approximate)
-"$term" --snapshot settings-final.png --size 1190x790 --script docs/screens/settings-transition.json
-for n in find font broadcast tabs links move; do
-  "$term" --snapshot docs/screens/keys/$n-out.png --size 1080x675 --script docs/screens/keys-$n.json
-done; rm docs/screens/keys/*-out.png
+docs/screens/capture.sh
 ```
 
-Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
+The script gives the scene runner a private `HOME` with a neutral `seyal$` prompt and `/bin/sh` as the login shell, and clears `SEYAL_CONFIG`, `SEYAL_SOCKET`, `XDG_CONFIG_HOME` and `SEYAL_SNAPSHOT_FONT`, so no account name, machine name, terminal config or font setting from the capturing machine appears. Fonts still come from those installed on the machine. `SEYAL_SHOT_SIZE` and `SEYAL_SHOT_SCALE` override the logical size and scale (the runner caps each side at 4096 pixels). `12-hidpi-scale-2.png` is a 1920×1080 window at a true 2× device scale. A single scene: `target/release/seyal-term --snapshot out.png --size 1280x720 --scale 3 --script docs/screens/scenes.json`.
+
+Scenes that are not committed baselines (run from the repository root, at the same size):
+
+```sh
+term=target/release/seyal-term
+"$term" --snapshot /tmp/ws.png --size 1280x720 --scale 3 --script docs/screens/workspaces.json   # writes docs/screens/29-workspaces.png
+# Settings window pages (write the five snapshots into the current directory)
+"$term" --snapshot /tmp/settings.png --size 1180x760 --scale 3 --script docs/screens/settings.json
+# Mid-transition frames of a page change (animations on; times are approximate)
+"$term" --snapshot /tmp/settings-t.png --size 1190x790 --scale 3 --script docs/screens/settings-transition.json
+```
+
+Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
+
+## Golden scenes (visual regression)
+
+`crates/seyal-term/tests/golden.rs` renders seventeen small scenes through the same renderer. At 1×: dark and light empty, busy two panes, ten panes and forty panes, compact 420×280 and large 960×600. At 2×: dark and light empty and dark busy two panes, ten and forty panes (a 640×400 window, 1280×800 pixels), compact (840×560 pixels; both compact scenes show a "+0" overflow tile in the rail, #530) and large, capped at 800×500 points (1600×1000 pixels). The 10 and 40 pane scenes hold that many panes in the model (asserted), but a 640×400 window draws only a few of them, so they are stress renders, not evidence of a readable 40-pane window. The test compares them with the baselines in `crates/seyal-term/tests/golden/` within a tolerance. The baselines were generated on this Mac's hardware adapter (Apple M5 Pro, Metal). On another adapter, a software adapter or with no GPU the scenes are skipped; each skip names the reason and the adapter, and is counted. With `SEYAL_REQUIRE_GOLDEN=1`, meant for the reference Mac, any skip fails instead. It is not set in `make check` or CI, because hosted runners may have no GPU.
+
+Two more checks need no baseline. They place their samples from the layout the window reports through the `{"layout": "<file>"}` script step (pane card rects in points, scale, and the colours in force under design system §2 names). On a hardware adapter, the token check confirms that the sidebar's window surface, the card body and the focus ring's hue match their §2 tokens, and that the card edge matches the palette's border colour (not a §2 token), in Porcelain and Graphite, at 1× and 2×. The focus check moves focus between two panes in both directions. Every side of the focused card must change brightness along at least 80% of its straight length, so focus never rests on colour alone; this part runs on any adapter, software ones included. On a hardware adapter it also checks the ring's contrast against `surface.window`: Graphite reaches the 3:1 non-text level; Porcelain is below 3:1 (#527), and a floor stops it getting weaker. `contrast_tests.rs` checks token contrast and that Porcelain and Graphite match the §2 table and their card edge colour. Known gap: the focus halo is clipped by a hard edge where it reaches past the pane grid (visible in the compact and multi-pane scenes; #529). How to regenerate and review baselines: `crates/seyal-term/tests/golden/README.md`. This is not GPU qualification.
 
 ## Capture the live window
 
@@ -43,14 +48,14 @@ cargo test --release -p seyal-term --test mcp_stdio live_window_presents_saved_l
 
 | Image | Contents |
 |---|---|
-| [01 startup](01-startup.png) | Single shell and unified title strip. |
+| [01 startup](01-startup.png) | Single shell, the sidebar with tabs and agents, and the title bar. |
 | [02 ls and colors](02-ls-colors.png) | Real shell output and ANSI colors. |
 | [03 split right](03-split-right.png), [04 split down](04-split-down.png) | Tiled pane layouts. |
-| [05 palette](05-palette-pane.png), [06 parameter prompt](06-parameter-prompt.png) | Filtered action palette and text prompt. |
+| [05 palette](05-palette-pane.png), [06 rename](06-parameter-prompt.png) | Filtered action palette, and the inline name editor that Rename Tab opens. |
 | [07 approval](07-approval-toast.png) | Approval request while terminal sessions remain visible. |
-| [09 tab agent](09-tabs-agent.png), [10 client pane](10-client-pane.png) | Agent state in the tab strip and a pane opened through the client socket. |
+| [09 tab agent](09-tabs-agent.png), [10 client pane](10-client-pane.png) | Agent state in the sidebar and a pane opened through the client socket. |
 | [11 light theme](11-light-theme.png), [12 HiDPI](12-hidpi-scale-2.png) | Light theme with a selected terminal line, and 2× scale. |
-| [25 session switcher](25-session-switcher.png), [26 activity sidebar](26-activity-sidebar.png) | Host-grouped session picker and activity states with claimed/observed labels. |
+| [25 session switcher](25-session-switcher.png), [26 activity sidebar](26-activity-sidebar.png) | Tab switcher (⌘⇧S) with a filter and New Tab, and the Activity panel with blocked, working and finished agents. |
 | Service reattach and restore | Live window attached to a service: a window killed with `kill -9` and reopened shows the same panes, scrollback and a running `sleep 300`; after the service itself was killed, the layout (titles, split sizes) returns with fresh shells. |
 
 ## Pointer and keyboard interactions
@@ -71,29 +76,28 @@ Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `En
 |---|---|---|
 | Find: match count, current match marked, case toggle | `keys-find.json` | [first](keys/find-1.png), [next](keys/find-2.png), [case on](keys/find-case.png), [closed](keys/find-closed.png) |
 | Font zoom (⌘= ⌘0 ⌘-) | `keys-font.json` | [normal](keys/font-0.png), [larger](keys/font-larger.png), [smaller](keys/font-smaller.png) |
-| Broadcast badge and typing to every pane | `keys-broadcast.json` | Replay the fixture |
-| Tab keys and drag-reorder with insertion bar | `keys-tabs.json` | [tab 1](keys/tab-1.png), [next](keys/tab-next.png), [drag](keys/tab-drag.png), [after](keys/tab-dragged.png) |
+| Broadcast badge and typing to every pane | `keys-broadcast.json` | [on](keys/broadcast-on.png), [off](keys/broadcast-off.png) |
+| Tab keys, and drag-reorder with insertion bar (tabs in the title bar, `ui.tabs = "titlebar"`) | `keys-tabs.json` | [tab 1](keys/tab-1.png), [next](keys/tab-next.png), [tab 3](keys/tab-3.png), [drag](keys/tab-drag.png), [after](keys/tab-dragged.png) |
 | ⌘-hover link underline | `keys-links.json` | [hover](keys/link-hover.png) |
-| ⌘-drag a pane: swap preview, new-tab preview, result | `keys-move.json` | [Completed move](keys/move-newtab-done.png) |
+| ⌘-drag a pane: edge preview, swap preview, new-tab preview, result | `keys-move.json` | [edge](keys/move-edge.png), [swap](keys/move-center.png), [new tab](keys/move-newtab.png), [completed move](keys/move-newtab-done.png) |
 
-The live window could not present frames here (the display is locked), so these are offscreen captures from the real renderer on Apple M5 Pro Metal. Full screen, file drops and the real key-event path are not captured; the key table and gesture rules are unit-tested.
+These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full screen, file drops and the real key-event path are not captured; the key table and gesture rules are unit-tested.
 
-## Panels (captures in `panels/`, regenerate with `panels/capture.sh`; behaviour in [../panels.md](../panels.md))
+## Panels (captures in `panels/`, made by `panels/capture.sh`; behaviour in [../panels.md](../panels.md))
 
 | Feature | Capture |
 |---|---|
-| Sidebar rows (folder, branch, agent chip) with changed files and a coloured diff | [changes-diff](panels/changes-diff.png) |
+| Agent tab with its folder and state, and the Changes panel with a coloured diff | [changes-diff](panels/changes-diff.png) |
 | File explorer, keyboard selection | [files](panels/files.png) |
 | Enter on a changed file: diff in a new pager pane | [diff-pager-pane](panels/diff-pager-pane.png) |
 | Bell dropdown: agents that need you, across workspaces | [bell](panels/bell.png) |
 | Palette with tabs and agents | [palette-tabs-agents](panels/palette-tabs-agents.png) |
 | Light theme; narrow window (no panels) | [light](panels/light.png), [narrow](panels/narrow.png) |
 
-Offscreen captures only: the display is locked here, so the live window could not present a frame to `ui.screenshot`.
+Offscreen captures of a synthetic Git repository at `~/demo`.
 
 ## Visual findings
 
-- The captures use rounded pane chrome, proportional system text and a single blue accent. Review passes adjusted label spacing, tab attention and hover states, panel contrast and the composition behind overlays. Every PNG is under 200 KB.
-- The session switcher groups tabs under the local host. Core does not expose remote host identity on tabs. “Add Remote Host” opens the registered host action.
+- The captures use rounded pane chrome, proportional system text and a single blue accent. Review passes adjusted label spacing, tab attention and hover states, panel contrast and the composition behind overlays. Each 4K PNG is under 500 KB.
 - Long labels and activity details ellipsize. Terminal lines still wrap at narrow pane widths.
 - Dark, light and 2× offscreen captures and the live light window were checked on Apple M5 Pro Metal. Physical moves between mixed-scale displays and other GPUs remain unverified.

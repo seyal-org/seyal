@@ -39,6 +39,13 @@ pub(crate) struct Place {
     pub focus: Option<bool>,
 }
 
+/// See [`Runtime::caller_agent`].
+pub(crate) struct CallerAgent {
+    pub name: String,
+    pub pane: String,
+    pub session: String,
+}
+
 pub(crate) struct Placed {
     pub session: String,
     pub pane: Option<String>,
@@ -255,9 +262,10 @@ impl Runtime {
         Ok(Placed { session, pane })
     }
 
-    /// The agent the current caller *is*: the one on its pane token's pane. A pane that runs an
-    /// agent nobody registered gets a record, as with `pane.report`.
-    pub(crate) fn caller_agent(&self) -> Option<(String, String)> {
+    /// The agent the current caller *is*: the one on its pane token's pane. Creates nothing: a pane
+    /// whose agent nobody registered has only the name its record would get, and the record is made
+    /// when a start or a handover in its name goes ahead.
+    pub(crate) fn caller_agent(&self) -> Option<CallerAgent> {
         let c = crate::access::ambient()?;
         let (Some(panes), Some(sessions)) = (&c.panes, &c.sessions) else {
             return None;
@@ -265,8 +273,11 @@ impl Runtime {
         let ([pane], [session]) = (panes.as_slice(), sessions.as_slice()) else {
             return None;
         };
-        let name = self.register_pane_agent(pane, session);
-        Some((name, pane.clone()))
+        Some(CallerAgent {
+            name: self.pane_agent_name(pane, session),
+            pane: pane.clone(),
+            session: session.clone(),
+        })
     }
 
     /// Fills in what `agent.start` leaves out: a unique name, the parent and anchor from whoever
@@ -276,12 +287,13 @@ impl Runtime {
         let by_agent = from_caller.is_some();
         let anchor_agent = from_caller
             .as_ref()
-            .map(|c| c.0.clone())
+            .map(|c| c.name.clone())
             .or_else(|| p["from"].as_str().map(String::from))
             .or_else(|| p["parent"].as_str().map(String::from));
-        let anchor_pane = match &anchor_agent {
-            Some(a) => self.agents.locked().get(a).and_then(|x| x.pane.clone()),
-            None => None,
+        let anchor_pane = match (&from_caller, &anchor_agent) {
+            (Some(c), _) => Some(c.pane.clone()),
+            (None, Some(a)) => self.agents.locked().get(a).and_then(|x| x.pane.clone()),
+            (None, None) => None,
         };
         if p["parent"].is_null()
             && let Some(a) = &anchor_agent

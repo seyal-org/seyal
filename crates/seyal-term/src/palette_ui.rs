@@ -292,7 +292,11 @@ fn draw_row(
             .map(|n| kit::format_chord(&format!("cmd+{n}"), kit::MAC));
     }
     let described = if available {
-        row["description"].as_str().unwrap_or("").to_owned()
+        let text = row["description"].as_str().unwrap_or("");
+        match row["conflict"].as_str() {
+            Some(note) => format!("{text} {note}"),
+            None => text.to_owned(),
+        }
     } else {
         format!(
             "Unavailable: {}.",
@@ -487,6 +491,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", "open")] {
             x += hint(scene, x, mid, cap, label, chrome);
         }
+        // The favorite key, from the live `palette.favorite_key`, while the row can be one.
+        if let Some(label) = favorite_hint(app) {
+            let cap = kit::format_chord(&app.palette_favorite_key, cfg!(target_os = "macos"));
+            x += hint(scene, x, mid, &cap, label, chrome);
+        }
     }
     // The caption sits at the right, under the list, and never reaches the key hints.
     let caption_x = x + 12.0;
@@ -503,6 +512,17 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         align_right: true,
         ..Default::default()
     });
+}
+
+/// "favorite" or "unfavorite" for the selected row, or None when it cannot be a favorite.
+fn favorite_hint(app: &App) -> Option<&'static str> {
+    let row = app.filtered.get(app.selected)?;
+    let key = crate::app::palette_rows::favorite_key(row)?;
+    Some(if app.palette_favorites.iter().any(|f| f == key) {
+        "unfavorite"
+    } else {
+        "favorite"
+    })
 }
 
 #[cfg(test)]

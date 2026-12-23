@@ -165,6 +165,37 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
 }
 
 #[test]
+fn live_handoff_replaces_a_service_with_no_live_sessions() {
+    let dir = tmp("le");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let snap = c.call("handoff.snapshot", json!({})).unwrap()["snapshot"].clone();
+    let old_pid = snap["daemon"]["pid"].as_i64().unwrap();
+    assert!(snap["sessions"].as_array().unwrap().is_empty());
+
+    let r = c.call("handoff.live", json!({})).unwrap();
+    assert!(r["handed_off"].as_array().unwrap().is_empty(), "{r}");
+    let successor = r["successor_pid"].as_i64().unwrap();
+    assert_ne!(successor, old_pid);
+    old.extra.push(successor);
+    drop(c);
+    let _ = old.wait();
+    assert!(!alive(old_pid), "predecessor exited");
+
+    wait_for("empty-session successor", 20, || {
+        Client::connect(&sock).is_ok_and(|mut c| c.call("core.info", json!({})).is_ok())
+    });
+    let mut c = Client::connect(&sock).unwrap();
+    let created = c.call("workspace.create", json!({})).unwrap();
+    assert!(created["workspace"].is_string(), "{created}");
+    let _ = c.call("core.stop", json!({}));
+    wait_for("empty-session successor stop", 10, || {
+        Client::connect(&sock).is_err()
+    });
+}
+
+#[test]
 fn live_handoff_failure_leaves_the_old_daemon_serving_and_jobs_block_it() {
     let dir = tmp("livefail");
     let sock = dir.join("core.sock");

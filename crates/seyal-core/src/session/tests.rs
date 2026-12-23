@@ -95,6 +95,250 @@ fn wait_for(s: &Session, needle: &str) -> bool {
     false
 }
 
+#[test]
+fn automatic_enqueue_rejects_unpublished_output_and_new_human_input() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo ready; read trigger; echo 'approve this action'; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let screen_generation = session.generation();
+    let (read, received) = mpsc::channel();
+    let (unblock, released) = mpsc::channel();
+    session.set_tap(Some(Box::new(move |_| {
+        let _ = read.send(());
+        let _ = released.recv();
+        false
+    })));
+    session.write_raw(b"trigger\n".to_vec());
+    received.recv_timeout(Duration::from_secs(10)).unwrap();
+    let pending = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
+    let direct = session.try_submit_prompt("direct".into(), screen_generation, true);
+    unblock.send(()).unwrap();
+    assert_eq!(pending.unwrap_err().code, "not_ready");
+    assert_eq!(direct.unwrap_err().code, "not_ready");
+    assert!(wait_for(&session, "approve this action"));
+
+    let screen_generation = session.generation();
+    session.type_text("draft".into());
+    let drafted = session.try_submit_raw(b"automatic\r".to_vec(), screen_generation);
+    assert_eq!(drafted.unwrap_err().code, "human_active");
+}
+
+#[test]
+fn pending_in_band_status_revokes_input_until_the_runtime_applies_it() {
+    let argv = ["/bin/sh".into(), "-c".into(), "echo '>'; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, ">"));
+    let before = session.generation();
+    session.inject_output(b"\x1b]7501;in-band-status\x07".to_vec());
+    let generation = session.wait_change(before, Duration::from_secs(10));
+    assert_ne!(generation, before);
+    assert_eq!(
+        session
+            .try_submit_prompt("direct".into(), generation, true)
+            .unwrap_err()
+            .code,
+        "not_ready"
+    );
+    let mut applied = false;
+    session.for_each_status(|body| {
+        assert_eq!(body, "in-band-status");
+        assert!(
+            !session.matches_screen(generation, false),
+            "draining the queue does not apply the report"
+        );
+        applied = true;
+    });
+    assert!(applied);
+    assert!(session.matches_screen(generation, false));
+}
+
+#[test]
+fn file_backlog_remains_visible_after_the_poll_that_discovered_it() {
+    let argv = ["/bin/sh".into(), "-c".into(), "echo ready; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let old = session.snapshot();
+    assert!(!old.reports_pending);
+    let reader = session.begin_file_report_poll().unwrap();
+    assert!(session.begin_file_report_poll().is_none());
+    reader.finish(true);
+    let pending = session.snapshot();
+    assert_eq!(pending.generation, old.generation);
+    assert!(pending.reports_pending);
+    assert!(!session.matches_screen(old.generation, false));
+    session.begin_file_report_poll().unwrap().finish(false);
+    assert!(session.matches_screen(old.generation, false));
+}
+
+#[test]
+fn output_read_before_work_intake_only_sets_the_deferred_baseline() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo ready; read first; echo 'old prompt'; read second; echo 'new prompt'; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let (read, received) = mpsc::channel();
+    let (unblock, released) = mpsc::channel();
+    session.set_tap(Some(Box::new(move |_| {
+        let _ = read.send(());
+        let _ = released.recv();
+        false
+    })));
+    session.write_raw(b"first\n".to_vec());
+    received.recv_timeout(Duration::from_secs(10)).unwrap();
+    let (_, at, baseline) = session.begin_work_screen();
+    let work = crate::agent::ReportedWork::after_pending_output(at);
+    unblock.send(()).unwrap();
+    assert!(baseline.is_none());
+
+    assert!(wait_for(&session, "old prompt"));
+    let old = session.snapshot();
+    assert!(old.output_at.is_some_and(|received_at| received_at <= at));
+    let (captured_at, fingerprint) = old.work_baseline(at).unwrap();
+    assert!(captured_at >= at);
+    let old_text = crate::runtime::screen_text(&old.screen);
+    assert_eq!(fingerprint, Some(screen_fingerprint(&old_text)));
+    assert!(work.awaits_live_output(&old_text, &old));
+
+    session.write_raw(b"second\n".to_vec());
+    assert!(wait_for(&session, "new prompt"));
+    let latest = session.snapshot();
+    assert!(!work.awaits_live_output(&crate::runtime::screen_text(&latest.screen), &latest));
+}
+
+#[test]
+fn queued_scroll_revokes_input_before_the_viewport_publishes() {
+    let block = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let at_wake = block.clone();
+    let (paused, engine_paused) = mpsc::channel();
+    let (resume, engine_resume) = mpsc::channel();
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "i=0; while [ $i -lt 20 ]; do echo history; i=$((i+1)); done; echo ready; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, move || {
+        if at_wake.swap(false, Ordering::AcqRel) {
+            let _ = paused.send(());
+            let _ = engine_resume.recv();
+        }
+    })
+    .unwrap();
+    assert!(wait_for(&session, "ready"));
+    block.store(true, Ordering::Release);
+    session.set_theme(None);
+    if engine_paused.recv_timeout(Duration::from_secs(10)).is_err() {
+        drop(resume);
+        panic!("engine did not pause after publishing");
+    }
+    let before = session.snapshot();
+    let was_current = session.matches_screen(before.generation, false);
+    session.scroll(Scroll::Top);
+    let pending = session.try_submit_raw(b"automatic\r".to_vec(), before.generation);
+    resume.send(()).unwrap();
+    assert!(
+        was_current,
+        "no earlier output can account for rejecting the enqueue"
+    );
+    assert_eq!(before.screen.scroll.offset, 0);
+    assert_eq!(pending.unwrap_err().code, "not_ready");
+}
+
+#[test]
+fn resize_revokes_input_before_the_pty_can_accept_new_dimensions() {
+    let argv = ["/bin/sh".into(), "-c".into(), "echo ready; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    let generation = session.generation();
+    thread::scope(|scope| {
+        let pty = session.pty.locked();
+        let resizing = scope.spawn(|| session.resize(60, 5));
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let reserved = loop {
+            if session.shared.0.locked().pending_screen_updates != 0 {
+                break true;
+            }
+            if Instant::now() >= deadline {
+                break false;
+            }
+            thread::yield_now();
+        };
+        let input = session.try_submit_raw(b"automatic\r".to_vec(), generation);
+        drop(pty);
+        resizing.join().unwrap().unwrap();
+        assert!(
+            reserved,
+            "resize must reserve the screen before acquiring the PTY"
+        );
+        assert_eq!(input.unwrap_err().code, "not_ready");
+    });
+}
+
+#[test]
+fn output_after_a_resize_is_newer_than_the_published_viewport_baseline() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; echo 'working'; read trigger; printf 'finished\n> '; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "working"));
+    session.resize(60, 5).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let (at, baseline) = loop {
+        let snap = session.snapshot();
+        if snap.screen.cols == 60
+            && let Some(baseline) = snap.viewport_baseline
+        {
+            break baseline;
+        }
+        assert!(Instant::now() < deadline, "resize did not publish");
+        session.wait_change(
+            snap.generation,
+            deadline.saturating_duration_since(Instant::now()),
+        );
+    };
+    assert!(
+        !session.jump_prompt(-1).unwrap(),
+        "the fixture has no prompt marks"
+    );
+    session.write_raw(b"trigger\n".to_vec());
+    assert!(wait_for(&session, "finished"));
+    let updated = session.snapshot();
+    assert_eq!(updated.viewport_baseline, Some((at, baseline)));
+    assert!(updated.output_at.is_some_and(|time| time > at));
+    assert_ne!(
+        screen_fingerprint(&crate::runtime::screen_text(&updated.screen)),
+        baseline
+    );
+}
+
+#[test]
+fn a_no_op_before_the_first_output_does_not_make_a_viewport_baseline() {
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty -echo; read trigger; echo first-prompt; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    let initial_generation = session.generation();
+    session.scroll(Scroll::Bottom);
+    assert_ne!(
+        session.wait_change(initial_generation, Duration::from_secs(10)),
+        initial_generation
+    );
+    assert!(session.snapshot().viewport_baseline.is_none());
+    session.write_raw(b"trigger\n".to_vec());
+    assert!(wait_for(&session, "first-prompt"));
+    assert!(session.snapshot().viewport_baseline.is_none());
+}
+
 #[cfg(unix)]
 #[test]
 fn explicit_child_working_directory_is_applied() {
@@ -538,5 +782,26 @@ mod pty_rate {
             total as f64 / 1048576.0 / t.elapsed().as_secs_f64(),
             total / reads.max(1)
         );
+    }
+}
+
+#[test]
+fn the_exit_check_under_a_table_lock_never_waits_for_the_child_lock() {
+    let argv = ["/bin/sh".to_string(), "-c".into(), "exec sleep 300".into()];
+    let s = Session::spawn(&argv, 80, 24, || {}).unwrap();
+    // `terminate` holds this lock while it signals the child.
+    let held = s.child.locked();
+    let started = Instant::now();
+    assert!(!s.exited_now(), "a child being signalled counts as live");
+    assert!(started.elapsed() < Duration::from_secs(1));
+    drop(held);
+    s.terminate();
+    let end = Instant::now() + Duration::from_secs(30);
+    while !s.exited_now() {
+        assert!(
+            Instant::now() < end,
+            "the terminated child never showed as exited"
+        );
+        thread::sleep(Duration::from_millis(10));
     }
 }

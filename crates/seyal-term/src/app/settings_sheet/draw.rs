@@ -8,7 +8,7 @@ use std::time::Instant;
 
 use super::Anim;
 use super::draw_extra::draw_popup;
-use super::measure::{tw, wrap};
+use super::measure::{tw, tw_in, wrap, wrap_in};
 use super::model::{ConfigAction, Ctl, Item, PageData, Preview, Row, Section};
 use super::rows::{
     COPY_W, MIN_ROW, PAD_X, RESET_W, RowLayout, consent_box, draw_toggle, grey_button, row_layout,
@@ -16,6 +16,7 @@ use super::rows::{
 use super::{SettingsSheet, Target};
 use crate::app::appearance::ChromeColors;
 use crate::app::gpu::{UiColor, UiRect, UiScene, UiShape, UiText};
+use crate::app::kit::Weight;
 use crate::app::tokens;
 
 pub(super) use super::rows::CTL_H;
@@ -738,6 +739,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
             &PageData {
                 integrations: &sheet.integrations,
                 bindings: &sheet.bindings,
+                key_problems: &sheet.key_problems,
                 filter: &sheet.binding_filter,
                 loading: sheet.page_loading,
                 theme_override: sheet.theme_override.as_deref(),
@@ -919,7 +921,10 @@ pub(super) fn build_with(
         if !selected && out.hovered(r) && base {
             out.shape(r, tokens::hover(c.dark), [0; 4], 8.0, 0.0);
         }
-        let icon = if narrow { 16.0 } else { 10.0 };
+        // Keep the previous 20 pt icon centre. The 18 pt icon then sits 1 pt in from the old
+        // left edge, and the label keeps the previous 9 pt gap.
+        let previous_left = if narrow { 10.0 } else { 7.0 };
+        let icon_left = previous_left + (20.0 - crate::app::icon_metrics::SETTINGS_NAV) * 0.5;
         let ink = if selected {
             c.text
         } else {
@@ -927,13 +932,19 @@ pub(super) fn build_with(
         };
         super::draw_extra::section_icon(
             &mut out,
-            [r[0] + icon * 0.5 + 2.0, r[1] + 5.0, 20.0, 20.0],
+            [
+                r[0] + icon_left,
+                r[1] + (NAV_ROW - crate::app::icon_metrics::SETTINGS_NAV) * 0.5,
+                crate::app::icon_metrics::SETTINGS_NAV,
+                crate::app::icon_metrics::SETTINGS_NAV,
+            ],
             &sec.id,
             ink,
         );
         if !narrow {
+            let label_x = icon_left + crate::app::icon_metrics::SETTINGS_NAV + 9.0;
             out.text(
-                [r[0] + 36.0, r[1], r[2] - 40.0, r[3]],
+                [r[0] + label_x, r[1], r[2] - label_x - 4.0, r[3]],
                 &sec.label,
                 if selected {
                     c.text
@@ -1326,7 +1337,7 @@ pub(super) fn build_with(
     };
     let names = [cx1 - 30.0, foot_y + 8.0, 30.0, 18.0];
     let label = "Setting names";
-    let label_w = tw(label, 11.0) + 6.0;
+    let label_w = tw_in(Weight::Regular, label, 11.0) + 6.0;
     let label_rect = [names[0] - 8.0 - label_w, foot_y, label_w, FOOTER_H - 2.0];
     out.text_aligned(label_rect, label, c.muted, 11.0, false, 2);
     draw_toggle(
@@ -1341,7 +1352,7 @@ pub(super) fn build_with(
     let note_w = (label_rect[0] - cx0 - 12.0).max(0.0);
     // The note wraps to the strip (two lines at most) and is never cut short.
     if note_w > 120.0 {
-        let lines = wrap(saves, 11.0, note_w, 2);
+        let lines = wrap_in(saves, 11.0, note_w, 2, Weight::Regular);
         let top = foot_y + (FOOTER_H - 2.0 - lines.len() as f32 * 13.0) * 0.5;
         for (i, line) in lines.iter().enumerate() {
             out.text(

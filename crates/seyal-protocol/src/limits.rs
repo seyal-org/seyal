@@ -12,6 +12,18 @@ pub const CONTROL_FRAME_BYTES: usize = 64 * 1024;
 /// Largest body of one user-input message (`text` of `session.send_text`, `session.type_text`,
 /// `session.paste`). Longer input goes through `bulk.*` chunks.
 pub const INPUT_MESSAGE_BYTES: usize = 16 * 1024;
+/// Largest inline `diagnostics.bundle` reply (#539). A hard limit, so the rest of a control
+/// frame is left for the client section `app.diagnostics` adds and for the reply envelope.
+pub const DIAGNOSTICS_INLINE_BYTES: usize = 48 * 1024;
+/// Agents, detections and resource sessions in the inline `diagnostics.bundle`.
+pub const DIAGNOSTICS_INLINE_LIST: usize = 32;
+/// Live connections, and the newest finished ones, in the inline `diagnostics.bundle`.
+pub const DIAGNOSTICS_INLINE_CONNECTIONS: usize = 16;
+/// One text value in the inline `diagnostics.bundle`, in characters (`…` is added after a cut).
+pub const DIAGNOSTICS_INLINE_TEXT_CHARS: usize = 160;
+/// The last items kept of a list inside one row of the inline `diagnostics.bundle` (a
+/// detection's newest evidence lines).
+pub const DIAGNOSTICS_INLINE_NESTED: usize = 8;
 /// Largest UTF-8 value of a text setting.
 pub const SETTING_TEXT_BYTES: usize = 1024;
 /// Largest metadata reply (layout, listings, the registry's own documentation, event batches).
@@ -83,6 +95,26 @@ pub const WAITING_METHODS: &[&str] = &[
 /// True when `method` is in [`WAITING_METHODS`].
 pub fn is_waiting(method: &str) -> bool {
     WAITING_METHODS.contains(&method)
+}
+
+/// Whether one request waits and so belongs in the waiting pool. A method in [`WAITING_METHODS`]
+/// waits unless its parameters say it answers at once; a few control methods wait only when their
+/// parameters ask for it. The service, its MCP adapter and clients all decide with this one
+/// function, so a request is never a wait on one side and a control request on the other.
+///
+/// - `agent.start` waits for a settled first screen only with `wait_ready: true` (up to 60 s).
+/// - `agent.delegate` with a `prompt` waits for the child to be ready and the prompt submitted.
+/// - `agent.cancel` with `wait_ms: 0` sends the cancel and answers at once without waiting to see
+///   the agent stop, so it stays a control request even when every wait slot is taken.
+pub fn request_waits(method: &str, params: &serde_json::Value) -> bool {
+    match method {
+        "agent.start" => params.get("wait_ready") == Some(&serde_json::Value::Bool(true)),
+        "agent.delegate" => params
+            .get("prompt")
+            .is_some_and(serde_json::Value::is_string),
+        "agent.cancel" => params.get("wait_ms").and_then(serde_json::Value::as_u64) != Some(0),
+        _ => is_waiting(method),
+    }
 }
 
 /// The most a reply to `method` with `params` may be waited for beyond the base reply deadline:
@@ -199,6 +231,7 @@ const SCREEN_METHODS: &[&str] = &[
     "history.get",
     "pane.snapshot_at",
     "thread.get",
+    "thread.transcript",
     "handoff.snapshot",
     "review.summary",
     "ship.preview",
@@ -335,6 +368,24 @@ mod tests {
         assert_eq!(parts.concat(), text);
         assert!(parts.len() >= 3);
         assert!(split_input("").is_empty());
+    }
+
+    #[test]
+    fn a_request_waits_by_its_method_and_the_wait_its_parameters_ask_for() {
+        use serde_json::json;
+        let none = json!({});
+        assert!(request_waits("agent.wait", &none));
+        assert!(request_waits("events.poll", &none));
+        assert!(!request_waits("agent.list", &none));
+        assert!(!request_waits("plugin.x.do", &none));
+        assert!(!request_waits("agent.start", &none));
+        assert!(!request_waits("agent.start", &json!({"wait_ready": false})));
+        assert!(request_waits("agent.start", &json!({"wait_ready": true})));
+        assert!(!request_waits("agent.delegate", &json!({"parent": "a"})));
+        assert!(request_waits("agent.delegate", &json!({"prompt": "go"})));
+        assert!(request_waits("agent.cancel", &none));
+        assert!(request_waits("agent.cancel", &json!({"wait_ms": 1})));
+        assert!(!request_waits("agent.cancel", &json!({"wait_ms": 0})));
     }
 
     #[test]

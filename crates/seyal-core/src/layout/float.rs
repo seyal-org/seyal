@@ -187,7 +187,7 @@ mod tests {
 
     fn three() -> (Model, String, [String; 3]) {
         let mut m = Model::default();
-        let w = m.create_workspace("main");
+        let w = m.create_workspace("main").unwrap();
         let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
         let b = m.split(&a, Dir::Right, 0.5, "s2").unwrap();
         let c = m.split(&b, Dir::Down, 0.5, "s3").unwrap();
@@ -217,7 +217,7 @@ mod tests {
     fn floating_a_pane_never_scrolls_the_last_column_offscreen() {
         for floated in [0, 1] {
             let mut m = Model::default();
-            let w = m.create_workspace("main");
+            let w = m.create_workspace("main").unwrap();
             let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
             let b = m.split(&a, Dir::Right, 0.5, "s2").unwrap();
             let panes = [a, b];
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn docking_reveals_the_focused_column() {
         let mut m = Model::default();
-        let w = m.create_workspace("main");
+        let w = m.create_workspace("main").unwrap();
         let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
         let b = m.split(&a, Dir::Right, 0.5, "s2").unwrap();
         m.set_columns(&t, 1.0).unwrap();
@@ -271,7 +271,7 @@ mod tests {
     #[test]
     fn one_pane_refuses_and_a_second_float_docks_the_first() {
         let mut m = Model::default();
-        let w = m.create_workspace("main");
+        let w = m.create_workspace("main").unwrap();
         let (_, only) = m.create_tab(&w, "one", "s1").unwrap();
         assert!(matches!(
             m.float_pane(&only, None),
@@ -355,7 +355,7 @@ mod tests {
     fn resizing_a_tile_moves_the_visible_border_not_the_hidden_one() {
         // Tree ((a, f), b) with f floating: the only border the tiles show is a | b.
         let mut m = Model::default();
-        let w = m.create_workspace("main");
+        let w = m.create_workspace("main").unwrap();
         let (t, a) = m.create_tab(&w, "one", "s1").unwrap();
         let f = m.split(&a, Dir::Down, 0.5, "s2").unwrap();
         let b = m.split(&a, Dir::Right, 0.5, "s3").unwrap();

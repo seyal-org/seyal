@@ -1,0 +1,204 @@
+//! Helpers for agent state sampling and stamped completion.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use super::ReportIdentity;
+use crate::{
+    agent::{Agent, Report, ReportedWork, Source, State, exit_failure, lifecycle, wait_for},
+    runtime::{CallResult, Runtime, screen_text},
+    sync::LockExt,
+};
+
+/// How long observed work must last for its end to count as a finished turn.
+const REAL_TURN: Duration = Duration::from_secs(3);
+
+/// Whether a change from `before` to `now_state` is the end of a real turn: work that went
+/// idle, after the agent reported it (a Stop hook) or after observed work lasting a few seconds.
+/// News only: the agent's state is not changed by it.
+pub(crate) fn turn_ended(
+    before: State,
+    now_state: State,
+    source: Source,
+    worked: Duration,
+) -> bool {
+    before == State::Working
+        && now_state == State::Idle
+        && (source == Source::Reported || worked >= REAL_TURN)
+}
+
+pub(super) fn report_identity(report: &Report) -> ReportIdentity {
+    (report.at, report.seq, report.set_aside)
+}
+
+pub(super) fn live_screen_fingerprint(screen: &crate::engine::api::Screen) -> Option<u64> {
+    (screen.scroll.offset == 0).then(|| crate::session::screen_fingerprint(&screen_text(screen)))
+}
+
+pub(super) fn session_exit_failure(
+    session: &crate::session::Session,
+    last: State,
+) -> Option<crate::agent::Wait> {
+    let (code, signal) = session.exit_info()?;
+    exit_failure(Some(code), signal.as_deref(), last)
+}
+
+pub(super) fn capture_report_screen(
+    session: Option<&crate::session::Session>,
+    state: State,
+) -> (u64, Option<ReportedWork>) {
+    let Some(session) = session else {
+        return (
+            0,
+            (state == State::Working).then(|| ReportedWork::new(Instant::now(), None)),
+        );
+    };
+    if state != State::Working {
+        return (session.generation(), None);
+    }
+    let (generation, at, screen) = session.begin_work_screen();
+    let work = match screen {
+        Some(screen) => ReportedWork::new(at, live_screen_fingerprint(&screen)),
+        None => ReportedWork::after_pending_output(at),
+    };
+    (generation, Some(work))
+}
+
+impl Runtime {
+    /// Reserve a stamped completion against the screen publication captured at
+    /// report intake. The caller holds the agent lock so a newer report cannot
+    /// replace the submission before this decision is recorded.
+    pub(crate) fn reserve_report_completion(
+        &self,
+        agent: &mut Agent,
+        session: &crate::session::Session,
+        snap: &crate::session::Snapshot,
+    ) -> Option<Value> {
+        let report = agent.submission_report.as_ref()?;
+        if agent.completion_emitted
+            || !matches!(report.state, State::Idle | State::Done | State::Failed)
+        {
+            return None;
+        }
+        let live = snap.screen.scroll.offset == 0;
+        let observed = if live {
+            self.observe_agent_screen(&agent.kind, &screen_text(&snap.screen))
+                .0
+        } else {
+            State::Unknown
+        };
+        let limits = self.report_limits();
+        let (mut state, mut source) = lifecycle(
+            Some(report),
+            agent.report.as_ref(),
+            (observed, live),
+            snap.exited,
+            true,
+            agent.awaiting_reported_idle,
+            limits,
+        );
+        let failed_exit = if snap.exited {
+            session_exit_failure(session, report.state)
+        } else {
+            None
+        };
+        if failed_exit.is_some() {
+            (state, source) = (State::Failed, Source::Observed);
+        }
+        if !matches!(state, State::Idle | State::Done | State::Failed) {
+            return None;
+        }
+        let wait = failed_exit
+            .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits))
+            .map(|wait| wait.to_json(0));
+        agent.completion_emitted = true;
+        Some(json!({
+            "agent": agent.name, "session": agent.session, "state": state, "wait": wait,
+            "turn_finished": true,
+            "submission": {"session": agent.session, "generation": agent.submission_generation},
+        }))
+    }
+
+    /// Record fresh work the prompt waiter sampled for the current barrier. Returns the
+    /// barrier now in force and whether the submission has shown activity.
+    pub(super) fn retain_seen_work(
+        &self,
+        name: &str,
+        submission: &crate::agent::Submission,
+        work: ReportedWork,
+        output_at: Instant,
+    ) -> (Option<ReportedWork>, bool) {
+        let mut agents = self.agents.locked();
+        let Some(agent) = agents
+            .get_mut(name)
+            .filter(|agent| agent.matches_submission(submission))
+        else {
+            // The next loop pass sees the new generation and ends the wait.
+            return (Some(work), false);
+        };
+        agent.note_fresh_work(work, output_at);
+        (agent.reported_work, agent.turn_record.activity())
+    }
+}
+
+impl Runtime {
+    pub(crate) fn agent_json(
+        &self,
+        name: &str,
+        with_text: bool,
+        expected: Option<&str>,
+    ) -> CallResult {
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        match self.retry_agent_sample(name, Some(&sid), |sid| {
+            self.agent_json_with_evidence(name, with_text, Some(sid))
+                .map(|(view, _)| view)
+        }) {
+            Err(ref e) if crate::agents::transient_state_error(e) => {
+                self.pending_agent_view(name, &sid, with_text)
+            }
+            result => result,
+        }
+    }
+
+    pub(super) fn agent_view_identity(&self, ag: &Agent) -> Value {
+        json!({"agent": ag.name, "kind": ag.kind, "session": ag.session, "pane": ag.pane,
+            "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
+            "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
+            "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)})
+    }
+
+    fn pending_agent_view(
+        &self,
+        name: &str,
+        sid: &str,
+        with_text: bool,
+    ) -> crate::runtime::CallResult {
+        let snap = self.get(sid)?.snapshot();
+        let agents = self.agents.locked();
+        let agent = agents
+            .get(name)
+            .ok_or_else(|| crate::runtime::err("not_found", "agent disappeared"))?;
+        self.check_agent_session(name, &agent.session, Some(sid))?;
+        let mut view = self.agent_view_identity(agent);
+        view["state"] = json!(State::Unknown);
+        view["source"] = json!(Source::Observed);
+        view["lifecycle_state"] = json!(State::Unknown);
+        view["lifecycle_source"] = json!(Source::Observed);
+        view["submission_settled"] = json!(false);
+        view["sample_pending"] = json!(true);
+        view["process"] = json!({"exited": snap.exited});
+        view["submission"] =
+            json!(
+                (agent.submission_generation != 0).then(|| crate::agent::Submission {
+                    session: sid.to_owned(),
+                    generation: agent.submission_generation,
+                })
+            );
+        if with_text {
+            view["text"] = json!(screen_text(&snap.screen));
+        }
+        Ok(view)
+    }
+}

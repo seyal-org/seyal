@@ -1,0 +1,282 @@
+//! `thread.transcript` end to end in one runtime: where the path comes from (only the agent's own
+//! hook, through `pane.report`), that no reply or listing ever shows it, and what a read returns.
+//! Lineage (who may read whom) is in `agent_lineage.rs`; the file checks are unit tests in
+//! `agents/transcript.rs`.
+mod common;
+
+use std::{path::PathBuf, sync::Arc};
+
+use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+
+fn new_agent(r: &Arc<Runtime>, name: &str, kind: &str, provider_session: &str) -> String {
+    let started = ok(
+        r,
+        "agent.start",
+        json!({"name": name, "kind": kind, "placement": "tab",
+            "argv": ["/bin/sh", "-c", "sleep 337"]}),
+    );
+    ok(
+        r,
+        "agent.report",
+        json!({"agent": name, "state": "working", "provider_session": provider_session}),
+    );
+    started["pane"].as_str().unwrap().to_owned()
+}
+
+/// A claude-like transcript with the given assistant messages under the test HOME's
+/// `~/.claude/projects`, and a line of other kinds around them.
+fn transcript(name: &str, messages: &[&str]) -> String {
+    let home = PathBuf::from(std::env::var_os("HOME").expect("tests/common sets HOME"));
+    let dir = home.join(".claude/projects/census");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(format!("{name}.jsonl"));
+    let mut body = String::new();
+    body.push_str(&json!({"message": {"role": "user", "content": "USERWORDS"}}).to_string());
+    body.push('\n');
+    for m in messages {
+        body.push_str(
+            &json!({"message": {"role": "assistant", "content": [
+            {"type": "tool_use", "input": {"command": "TOOLINPUT"}},
+            {"type": "text", "text": m}]}})
+            .to_string(),
+        );
+        body.push('\n');
+    }
+    std::fs::write(&path, body).unwrap();
+    path.to_str().unwrap().to_owned()
+}
+
+/// A claude `Stop` hook from `pane` carrying `path`; returns the pane's agent name.
+fn stop_hook(r: &Arc<Runtime>, pane: &str, path: &str) -> String {
+    ok(
+        r,
+        "pane.report",
+        json!({"pane": pane, "hook": {"kind": "claude", "event": "Stop",
+            "fields": {"transcript_path": path}}}),
+    )["agent"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_hook_names_the_transcript_and_a_read_returns_assistant_text_without_the_path() {
+    let r = Runtime::new();
+    let pane = new_agent(&r, "hook", "claude", "hook");
+    let path = transcript("hook", &["first", "second", "third"]);
+    let agent = stop_hook(&r, &pane, &path);
+
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
+    assert_eq!(got["available"], true, "{got}");
+    assert_eq!(got["entries"], json!([{"text": "third"}]), "{got}");
+    assert_eq!(got["source"], "transcript");
+    assert_eq!(got["truncated"], false);
+    let got = ok(
+        &r,
+        "thread.transcript",
+        json!({"agent": agent, "limit": 20}),
+    );
+    assert_eq!(
+        got["entries"],
+        json!([{"text": "first"}, {"text": "second"}, {"text": "third"}])
+    );
+    // A limit past the maximum is clamped, not refused; a non-number is refused.
+    ok(
+        &r,
+        "thread.transcript",
+        json!({"agent": agent, "limit": 500}),
+    );
+    assert_eq!(
+        r.call("thread.transcript", json!({"agent": agent, "limit": "x"}))
+            .unwrap_err()
+            .code,
+        "invalid_params"
+    );
+    // Only assistant text, and no path in any reply, listing or event.
+    for v in [
+        got,
+        ok(&r, "agent.get", json!({"agent": agent})),
+        ok(&r, "agent.list", json!({})),
+        ok(&r, "thread.get", json!({"agent": agent})),
+        ok(&r, "pane.report", json!({"pane": pane, "state": "idle"})),
+    ] {
+        let text = v.to_string();
+        for banned in [
+            "USERWORDS",
+            "TOOLINPUT",
+            ".jsonl",
+            "transcript_path",
+            "census",
+        ] {
+            assert!(!text.contains(banned), "{banned} in {text}");
+        }
+    }
+    // An unknown agent is an error, not an empty answer.
+    assert_eq!(
+        r.call("thread.transcript", json!({"agent": "nobody"}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+}
+
+#[test]
+fn only_the_agents_own_hook_can_name_a_transcript() {
+    let r = Runtime::new();
+    let pane = new_agent(&r, "only", "claude", "only");
+    let path = transcript("only", &["mine"]);
+    // A first report registers the pane's agent without any path.
+    let agent = ok(&r, "pane.report", json!({"pane": pane, "state": "working"}))["agent"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let none = |r: &Arc<Runtime>| {
+        let got = ok(r, "thread.transcript", json!({"agent": agent}));
+        assert_eq!(got["available"], false, "{got}");
+        assert!(got.get("entries").is_none());
+    };
+    none(&r);
+    // `agent.report` takes no path, whatever it is sent (an unknown field is ignored or refused).
+    let _ = r.call(
+        "agent.report",
+        json!({"agent": agent, "state": "idle", "transcript_path": path, "transcript": path}),
+    );
+    none(&r);
+    // Neither does a caller's own parameter on the read.
+    let refused = r
+        .call(
+            "thread.transcript",
+            json!({"agent": agent, "path": path, "transcript_path": path}),
+        )
+        .expect_err("a path parameter");
+    assert_eq!(refused.code, "invalid_params");
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
+    assert_eq!(got["available"], false, "{got}");
+    // A hook for a kind with no `transcript_field` (a launch-only kind) names nothing.
+    let _ = r.call(
+        "pane.report",
+        json!({"pane": pane, "hook": {"kind": "gemini", "event": "Stop",
+            "fields": {"transcript_path": path}}}),
+    );
+    none(&r);
+    // A path beside the state is no parameter of `pane.report` at all, for any kind.
+    for kind in ["gemini", "claude"] {
+        let refused = r
+            .call(
+                "pane.report",
+                json!({"pane": pane, "state": "idle", "transcript": {"kind": kind, "path": path}}),
+            )
+            .expect_err("a top-level transcript");
+        assert_eq!(refused.code, "invalid_params", "{kind}");
+    }
+    none(&r);
+    // Only the agent's own hook payload names it.
+    assert_eq!(stop_hook(&r, &pane, &path), agent);
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
+    assert_eq!(got["entries"], json!([{"text": "mine"}]), "{got}");
+}
+
+#[test]
+fn foreign_sessions_and_rejected_reports_cannot_replace_the_transcript() {
+    let r = Runtime::new();
+    let pane = new_agent(&r, "one", "claude", "one");
+    let other = new_agent(&r, "two", "claude", "two");
+    let own = transcript("one", &["from one"]);
+    let foreign = transcript("two", &["from two"]);
+    stop_hook(&r, &other, &foreign);
+
+    let report = |path: &str, seq: u64, event: &str| {
+        ok(
+            &r,
+            "pane.report",
+            json!({"pane": pane, "seq": seq,
+            "hook": {"kind": "claude", "event": event, "fields": {"transcript_path": path}}}),
+        )
+    };
+    let read = || ok(&r, "thread.transcript", json!({"agent": "one"}));
+    assert_eq!(report(&foreign, 1, "Stop")["applied"], true);
+    assert_eq!(read()["available"], false);
+    assert_eq!(report(&own, 2, "Stop")["applied"], true);
+
+    // A distinct, otherwise eligible path for the same provider session makes an
+    // accidental replacement observable even if session validation is correct.
+    let alternate = PathBuf::from(&own)
+        .parent()
+        .unwrap()
+        .join("alternate/one.jsonl");
+    std::fs::create_dir_all(alternate.parent().unwrap()).unwrap();
+    std::fs::copy(&foreign, &alternate).unwrap();
+    let alternate = alternate.to_str().unwrap();
+    assert_eq!(report(alternate, 1, "Stop")["applied"], false);
+    assert_eq!(report(alternate, 3, "NoSuchEvent")["applied"], false);
+    assert_eq!(read()["entries"], json!([{"text": "from one"}]));
+    assert_eq!(report(alternate, 3, "Stop")["applied"], true);
+    assert_eq!(read()["entries"], json!([{"text": "from two"}]));
+}
+
+#[test]
+fn an_own_session_filename_outside_the_manifest_roots_is_unavailable() {
+    let r = Runtime::new();
+    let pane = new_agent(&r, "outside", "claude", "outside");
+    let path = PathBuf::from(std::env::var_os("HOME").unwrap()).join("outside.jsonl");
+    std::fs::write(
+        &path,
+        json!({"message": {"role": "assistant", "content": "outside"}}).to_string(),
+    )
+    .unwrap();
+    let agent = stop_hook(&r, &pane, path.to_str().unwrap());
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
+    assert_eq!(got["available"], false);
+    assert!(got.get("entries").is_none());
+}
+
+#[test]
+fn closing_the_agent_forgets_the_path_and_a_manifest_kind_can_name_its_own_field() {
+    let r = Runtime::new();
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let dir = home.join("zeta-logs");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("t.jsonl");
+    std::fs::write(
+        &file,
+        json!({"who": "bot", "body": [{"type": "say", "words": "zeta says hi"},
+            {"type": "call", "words": "TOOLCALL"}]})
+        .to_string(),
+    )
+    .unwrap();
+    let m = json!({"version": 1, "kinds": {"zeta": {
+        "command": ["seyal-test-no-such-program-zeta"],
+        "hooks": {"settings": [".zeta", "hooks.json"],
+            "events": [{"event": "Done", "report": "hook"}],
+            "rules": [{"event": "Done", "out": {"state": "idle"}}],
+            "transcript_field": "log_file"},
+        "transcript": {"roots": ["~/zeta-logs"],
+            "select": {"path": ["who"], "equals": "bot"},
+            "text": {"path": ["body"], "item_types": ["say"], "field": "words"}}}}});
+    ok(&r, "agent.manifest_load", json!({"json": m.to_string()}));
+    let pane = new_agent(&r, "custom", "zeta", "t");
+    let agent = ok(
+        &r,
+        "pane.report",
+        json!({"pane": pane, "hook": {"kind": "zeta", "event": "Done",
+            "fields": {"log_file": file.to_str().unwrap()}}}),
+    )["agent"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let got = ok(&r, "thread.transcript", json!({"agent": agent}));
+    assert_eq!(got["entries"], json!([{"text": "zeta says hi"}]), "{got}");
+    ok(&r, "agent.close", json!({"agent": agent, "confirm": true}));
+    assert_eq!(
+        r.call("thread.transcript", json!({"agent": agent}))
+            .unwrap_err()
+            .code,
+        "not_found"
+    );
+}

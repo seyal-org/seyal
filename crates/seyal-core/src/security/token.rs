@@ -149,16 +149,18 @@ pub struct Tokens {
     pub store: crate::store_schema::StoreStatus,
     /// Jobs and agents started under each token id (not persisted: work does not survive a restart).
     pub owned: std::collections::HashMap<String, Vec<Owned>>,
+    /// Fault seam for the table's writes (tests only; `None` writes normally).
+    pub inject: Option<std::sync::Arc<dyn crate::private::Inject + Send + Sync>>,
 }
 
 /// On-disk schema of tokens.json (0 was the bare array).
 pub const STORE_SCHEMA: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct StoredTokens {
+pub(super) struct StoredTokens {
     #[serde(default)]
-    next: u64,
-    items: Vec<Grant>,
+    pub(super) next: u64,
+    pub(super) items: Vec<Grant>,
 }
 
 #[derive(Deserialize)]
@@ -195,42 +197,14 @@ impl Tokens {
             file,
             store,
             owned: Default::default(),
+            inject: None,
         }
-    }
-
-    /// Writes the table unless the store is frozen. A failed or refused write is recorded in
-    /// `store` and returned; the table in memory is unchanged by it.
-    fn commit(&mut self) -> Result<(), (String, String)> {
-        let Some(f) = &self.file else { return Ok(()) };
-        if self.store.frozen.is_some() {
-            self.store.note_dropped();
-            return Err((
-                "store_frozen".into(),
-                "the token store is frozen (rolled back, or from a newer build) and cannot be saved until restart".into(),
-            ));
-        }
-        let v = serde_json::to_value(StoredTokens {
-            next: self.next,
-            items: self.items.clone(),
-        })
-        .map_err(|e| ("internal".to_string(), e.to_string()))?;
-        let r = crate::store_schema::write(f, STORE_SCHEMA, &v);
-        self.store.note_write(&r);
-        r.map_err(|e| {
-            (
-                "persist_failed".into(),
-                format!(
-                    "the token store could not be saved ({:?}); nothing was changed on disk",
-                    e.kind()
-                ),
-            )
-        })
     }
 
     /// Saves after a change that only ever narrows access (revoke, use, removal): the change
     /// stays in effect in memory even if the disk refuses it. See [`Tokens::durable`].
     fn save(&mut self) {
-        let _ = self.commit();
+        let _ = self.commit().map_err(|_| self.fail_closed());
     }
 
     /// Persists the table after a lifecycle transaction has released its other locks.
@@ -484,10 +458,30 @@ impl Tokens {
         });
         // A grant that cannot be stored would vanish at restart: refuse it instead of issuing a
         // secret the caller believes is durable.
-        if let Err(e) = self.commit() {
+        if let Err(((code, msg), landed)) = self.write_current() {
             self.items = original_items;
-            self.next = original_next;
-            return Err(e);
+            if !landed {
+                self.next = original_next;
+                return Err((code, msg));
+            }
+            // The file already holds the refused grant: write the previous table back over it (or,
+            // if that fails too, set the broader file aside) so a restart cannot bring it back.
+            // `next` stays advanced, so this process never gives the refused id to another grant.
+            let aside = self.store.quarantined.clone();
+            self.save();
+            let disk = if self.durable() {
+                "the previous table was restored"
+            } else if self.store.quarantined != aside {
+                "the file holding it was set aside, so a restart starts with no grants"
+            } else {
+                "restoring the previous table is not confirmed and is retried"
+            };
+            return Err((
+                code,
+                format!(
+                    "the token store could not confirm the new grant durable; it was refused and {disk} (no secret was issued, so retrying is safe)"
+                ),
+            ));
         }
         Ok((id, secret))
     }
@@ -500,6 +494,11 @@ impl Tokens {
         self.retain_history(now());
         self.save();
         true
+    }
+
+    /// Whether `id` is known and has been revoked.
+    pub(crate) fn is_revoked(&self, id: &str) -> bool {
+        self.items.iter().any(|g| g.id == id && g.revoked)
     }
 
     /// Deletes every grant of exactly `subject`.

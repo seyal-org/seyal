@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    agents_api::StateEvidence,
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
 };
@@ -28,6 +29,7 @@ pub mod discover;
 pub mod dispatch;
 mod handover;
 pub mod integ;
+pub(crate) mod launch;
 pub(crate) mod lifecycle;
 pub mod manifest;
 mod meta;
@@ -35,6 +37,7 @@ mod ops;
 mod orch;
 mod ship;
 pub(crate) mod spawn;
+pub(crate) mod transcript;
 pub(crate) mod workflow;
 
 /// Automation will not type into a prompt a person touched this recently.
@@ -87,6 +90,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.queue_list",
     "agent.mail_send",
     "agent.mail_read",
+    "agent.mail_ack",
     "agent.mail_policy",
     "agent.mail_grant",
     "fan.start",
@@ -182,6 +186,8 @@ pub(crate) struct Meta {
 
 pub(crate) struct Queued {
     pub id: u64,
+    /// The grant it was queued under, checked again at delivery.
+    pub grant: Option<String>,
     pub text: String,
     pub queued_ms: u64,
     pub delivered_ms: Option<u64>,
@@ -201,8 +207,11 @@ pub(crate) struct Per {
     pub holder: Option<String>,
     pub token: String,
     pub report_path: Option<std::path::PathBuf>,
+    pub report_file_disabled: bool,
     pub report_offset: u64,
+    pub report_file_epoch: u64,
     pub report_seq: u64,
+    pub report_append_seq: u64,
     pub report_done: bool,
     pub control_path: Option<std::path::PathBuf>,
     pub control_seq: u64,
@@ -242,8 +251,11 @@ impl Per {
             holder: None,
             token: random_token(),
             report_path: None,
+            report_file_disabled: false,
             report_offset: 0,
+            report_file_epoch: 0,
             report_seq: 0,
+            report_append_seq: 0,
             report_done: false,
             control_path: None,
             control_seq: 0,
@@ -308,7 +320,6 @@ pub(crate) struct Attempt {
     pub branch: String,
     pub baseline: String,
     pub status: String,
-    pub saw_work: bool,
     pub error: Option<String>,
     /// Last observed verification run (`fan.verify`).
     pub verify: Option<Value>,
@@ -407,22 +418,29 @@ impl Runtime {
     /// The existing `agent.get` view (state, source, text); no ext hooks.
     /// Manifest detection can only *raise* a block (a safety signal); it never hides one.
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
-        self.x_view_in_session(name, None)
+        let mut view = self.agent_json(name, true, None)?;
+        self.add_reported_turn(name, &mut view);
+        Ok(view)
     }
 
     fn x_view_in_session(self: &Arc<Self>, name: &str, expected: Option<&str>) -> CallResult {
-        let mut v = self.agent_json(name, true, expected)?;
-        // A dead process's last screen says nothing about what it needs now.
-        if v["state"] != "blocked" && !ended(&v) {
-            let kind = v["kind"].as_str().unwrap_or("").to_string();
-            let text = v["text"].as_str().unwrap_or("").to_string();
-            let det = self.x_inner(|i| i.manifest.active.detect(&kind, &text));
-            if det.state == "blocked" {
-                v["state"] = json!("blocked");
-                v["source"] = json!("observed");
-                v["detection"] = json!({"rule": det.rule.map(|r| r.id), "inferred": true});
-            }
-        }
+        self.retry_agent_sample(name, expected, |sid| {
+            self.x_view_with_evidence(name, Some(sid))
+                .map(|(view, _)| view)
+        })
+    }
+
+    fn x_view_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, StateEvidence), ErrorBody> {
+        let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
+        self.add_reported_turn(name, &mut v);
+        Ok((v, evidence))
+    }
+
+    fn add_reported_turn(&self, name: &str, v: &mut Value) {
         let turn = self
             .ext
             .inner
@@ -434,7 +452,6 @@ impl Runtime {
         if let Some(t) = turn {
             v["turn"] = json!({"id": t, "source": "reported"});
         }
-        Ok(v)
     }
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
@@ -448,6 +465,18 @@ impl Runtime {
             *p = Per::new(session);
         }
         f(p)
+    }
+
+    /// Like [`Self::x_per`] for a caller that looked the session up earlier: does nothing when
+    /// `name` has another occupant by now, whose record `x_per` would replace.
+    pub(crate) fn x_per_of<T>(
+        &self,
+        name: &str,
+        session: &str,
+        f: impl FnOnce(&mut Per) -> T,
+    ) -> Option<T> {
+        let mut g = self.ext.inner.locked();
+        g.per.get_mut(name).filter(|p| p.session == session).map(f)
     }
 
     /// Per agent with unread mail: (agent, unread count, newest unread id, newest unread time).
@@ -470,6 +499,10 @@ impl Runtime {
     }
 
     /// View plus ext bookkeeping (identity, unread transitions). Returns (view, session).
+    fn lifecycle_settled(view: &Value) -> bool {
+        view["process"]["exited"] == true || view["submission_settled"] == true
+    }
+
     pub(crate) fn x_state(self: &Arc<Self>, name: &str) -> Result<(Value, String), ErrorBody> {
         self.x_state_in_session(name, None)
     }
@@ -479,19 +512,57 @@ impl Runtime {
         name: &str,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
-        let v = self.x_view_in_session(name, expected)?;
-        let sid = v["session"].as_str().unwrap_or("").to_string();
-        let st = v["state"].as_str().unwrap_or("unknown").to_string();
+        self.x_state_with_evidence(name, expected)
+            .map(|(view, session, _)| (view, session))
+    }
+
+    pub(crate) fn x_state_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        expected: Option<&str>,
+    ) -> Result<(Value, String, StateEvidence), ErrorBody> {
+        self.retry_agent_sample(name, expected, |sid| {
+            self.sample_state_with_evidence(name, sid)
+                .map(|(view, evidence)| (view, sid.to_owned(), evidence))
+        })
+    }
+
+    fn sample_state_with_evidence(
+        self: &Arc<Self>,
+        name: &str,
+        sid: &str,
+    ) -> Result<(Value, StateEvidence), ErrorBody> {
+        self.poll_report(name, Some(sid))?;
+        let (v, evidence) = self.x_view_with_evidence(name, Some(sid))?;
+        let session = self.get(sid)?;
+        let st = v["lifecycle_state"]
+            .as_str()
+            .unwrap_or("unknown")
+            .to_string();
         let agents = self.agents.locked();
         let agent = agents
             .get(name)
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
-        self.check_agent_session(name, &agent.session, Some(&sid))?;
-        // The record exists for this session (a different occupant's is replaced).
-        self.x_per(name, &sid, |_| ());
+        self.check_agent_session(name, &agent.session, Some(sid))?;
+        evidence.check_agent(agent)?;
+        if st == "idle" && !session.matches_screen(evidence.screen_generation, false) {
+            return Err(err(
+                "screen_changed",
+                "terminal changed during state sampling",
+            ));
+        }
+        let can_finish = v["lifecycle_source"] == "observed"
+            || agent.submission_report.as_ref().is_some_and(|report| {
+                report.state.to_string_lower() == st
+                    && report.is_fresh(Instant::now(), self.report_limits())
+            });
+        self.x_per(name, sid, |_| ());
+        let checkpoint = self.note_state(name, sid, &st, can_finish);
         drop(agents);
-        self.note_state(name, &sid, &st);
-        Ok((v, sid))
+        if let Some((dir, turn)) = checkpoint {
+            self.queue_checkpoint(name, &st, dir, turn);
+        }
+        Ok((v, evidence))
     }
 
     /// The state last recorded for this agent's session: set as soon as a report arrives (see
@@ -517,18 +588,30 @@ impl Runtime {
     /// Records a state the agent was seen in or reported, and what follows from a turn that
     /// ended (unread mark, turn count, the opt-in checkpoint). Only touches the record of this
     /// exact session: a replaced agent's record is never reset from here.
-    pub(crate) fn note_state(self: &Arc<Self>, name: &str, sid: &str, st: &str) {
-        let fired = self.x_inner(|i| {
+    fn note_state(
+        &self,
+        name: &str,
+        sid: &str,
+        st: &str,
+        can_finish: bool,
+    ) -> Option<(std::path::PathBuf, u64)> {
+        self.x_inner(|i| {
             let p = i.per.get_mut(name).filter(|p| p.session == sid)?;
+            // A screen not yet settled reads `unknown` for a moment between working and idle;
+            // that is not the end of the turn, and it must not hide the turn's end behind it.
+            if st == "unknown" && p.last_state.as_deref() == Some("working") {
+                return None;
+            }
             let prev = p.last_state.replace(st.to_string());
             let mut fired = None;
             if st == "working" {
                 p.saw_work = true;
                 p.settled_by = None;
                 p.unread = false;
-            } else if prev.as_deref() != Some(st)
+            } else if can_finish
+                && prev.as_deref() != Some(st)
                 && p.saw_work
-                && matches!(st, "idle" | "done" | "blocked" | "failed")
+                && matches!(st, "idle" | "done" | "failed")
                 && prev.as_deref() == Some("working")
             {
                 p.unread = true;
@@ -536,23 +619,21 @@ impl Runtime {
                 p.turns += 1;
                 fired = p.auto_cp.clone().map(|d| (d, p.turns));
             }
-            if st == "done" && prev.as_deref() != Some("done") {
+            if can_finish && st == "done" && prev.as_deref() != Some("done") {
                 p.unread |= p.saw_work;
             }
             fired
-        });
-        if let Some((dir, turn)) = fired {
-            self.queue_checkpoint(name, st, dir, turn);
-        }
+        })
     }
 
     /// A report arrived (agent.report, report file or in-band): apply its state transition now.
     pub(crate) fn note_reported(
-        self: &Arc<Self>,
+        &self,
         name: &str,
         sid: &str,
         state: crate::agent::State,
-    ) {
+        correlated: bool,
+    ) -> Option<(std::path::PathBuf, u64)> {
         if matches!(
             state,
             crate::agent::State::Working
@@ -561,13 +642,15 @@ impl Runtime {
                 | crate::agent::State::Done
                 | crate::agent::State::Failed
         ) {
-            self.note_state(name, sid, state.to_string_lower());
+            self.note_state(name, sid, state.to_string_lower(), correlated)
+        } else {
+            None
         }
     }
 
     /// A turn boundary was seen: snapshot the directory the agent asked to have kept. The Git
     /// work runs on its own short thread (at most a few at once), never on the caller's.
-    fn queue_checkpoint(
+    pub(crate) fn queue_checkpoint(
         self: &Arc<Self>,
         name: &str,
         st: &str,
@@ -636,7 +719,20 @@ impl Runtime {
         holder: Option<&str>,
         expected: Option<&str>,
     ) -> Result<(Value, String), ErrorBody> {
-        let (v, sid) = self.x_state_in_session(name, expected)?;
+        let sid = self.x_session(name)?;
+        self.check_agent_session(name, &sid, expected)?;
+        self.x_check_holder(name, &sid, holder)?;
+        let (v, sid) = self.x_state_in_session(name, Some(&sid))?;
+        self.x_check_holder(name, &sid, holder)?;
+        Ok((v, sid))
+    }
+
+    pub(crate) fn x_check_holder(
+        &self,
+        name: &str,
+        sid: &str,
+        holder: Option<&str>,
+    ) -> Result<(), ErrorBody> {
         let h = self.x_inner(|i| {
             i.per
                 .get(name)
@@ -651,7 +747,7 @@ impl Runtime {
                 format!("{name} is controlled by {h}; automation is refused until it is released"),
             ));
         }
-        Ok((v, sid))
+        Ok(())
     }
 
     /// Refuses to type over a person's draft unless forced.
@@ -722,7 +818,11 @@ impl Runtime {
                 self.poll_reports();
                 return self.agent_call(m, p);
             }
-            "agent.prompt" => return self.ext_prompt(p, None),
+            // It may wait for the screen to settle first: the caller's grant is checked again when
+            // the text is handed over.
+            "agent.prompt" => {
+                return self.ext_prompt(p, None, false, Self::grant_token().as_deref());
+            }
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
@@ -772,19 +872,20 @@ impl Runtime {
                 .filter_map(|x| x.as_str().map(String::from))
                 .collect()
         });
-        let launch: Option<Vec<String>> = match (&explicit, p["resume"].is_null()) {
-            (Some(v), _) if !v.is_empty() => Some(v.clone()),
-            (_, true) => crate::agent::command_for(p["kind"].as_str().unwrap_or(""))
-                .map(|c| c.iter().map(|s| s.to_string()).collect()),
-            _ => None,
+        // Resolved once, here, and handed on as the argv to run: what is checked is what starts.
+        // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
+        // reports it; a resume request that cannot be resolved fails here, before anything runs.
+        let kind_name = p["kind"].as_str().unwrap_or("").to_string();
+        let resume = p["resume"].as_str().map(String::from);
+        if !p["resume"].is_null() && resume.is_none() {
+            return Err(err("invalid_params", "resume must be a string"));
+        }
+        let launch = match self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()) {
+            Ok(r) => Some(r.argv),
+            Err(e) if resume.is_none() && e.code == "invalid_params" && explicit.is_none() => None,
+            Err(e) => return Err(e),
         };
         if let Some(argv) = &launch {
-            if argv.len() > 64 || argv.iter().any(|a| a.len() > 4096 || a.contains('\0')) {
-                return Err(err(
-                    "invalid_params",
-                    "argv: at most 64 arguments of 4096 bytes, no NUL",
-                ));
-            }
             if !executable_on_path(&argv[0]) {
                 return Err(err(
                     "not_installed",
@@ -794,11 +895,18 @@ impl Runtime {
                     ),
                 ));
             }
+            p["argv"] = json!(argv);
+            if let Some(o) = p.as_object_mut() {
+                o.remove("resume");
+            }
         }
         let ready_wait = p["wait_ready"].as_bool().unwrap_or(false);
-        let ready_ms = p["ready_timeout_ms"].as_u64().unwrap_or(10_000).min(60_000);
+        let ready_ms = p["ready_timeout_ms"]
+            .as_u64()
+            .unwrap_or(READY_TIMEOUT_MS)
+            .min(60_000);
         let token = random_token();
-        let dir = report_dir();
+        let dir = report_dir(self.st.dir.as_deref())?;
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
@@ -839,7 +947,7 @@ impl Runtime {
             r["prompt"] = json!("queued");
         }
         r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
-            "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?}", "source": "reported"});
+            "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?, submission?, reply?}", "source": "reported"});
         Ok(r)
     }
 
@@ -852,22 +960,29 @@ impl Runtime {
         let end = start + Duration::from_millis(timeout_ms);
         loop {
             let snap = s.snapshot();
-            let Ok(view) = self.x_view_in_session(name, Some(sid)) else {
-                return json!({"ready": false, "reason": "no_session"});
+            let sample = self
+                .poll_report(name, Some(sid))
+                .and_then(|()| self.x_view_in_session(name, Some(sid)));
+            let view = match sample {
+                Ok(view) => view,
+                Err(ref e) if transient_state_error(e) && Instant::now() < end => {
+                    s.wait_change(
+                        snap.generation,
+                        end.saturating_duration_since(Instant::now())
+                            .min(Duration::from_millis(100)),
+                    );
+                    continue;
+                }
+                Err(ref e) if transient_state_error(e) => {
+                    return json!({"ready": false, "reason": "timeout"});
+                }
+                Err(_) => return json!({"ready": false, "reason": "no_session"}),
             };
-            let quiet = s
-                .quiet_for()
-                .is_some_and(|q| q >= Duration::from_millis(400))
-                && snap.generation == s.generation();
             let (ready, reason) = if view["process"]["exited"] == true {
                 (false, "exited")
-            } else if quiet && view["state"] == "blocked" {
+            } else if view["lifecycle_state"] == "blocked" {
                 (false, "blocked")
-            } else if quiet
-                && ready(&view)
-                && crate::agent::observe(view["text"].as_str().unwrap_or_default())
-                    == crate::agent::State::Idle
-            {
+            } else if ready(&view) {
                 (true, "settled")
             } else if Instant::now() >= end {
                 (false, "timeout")
@@ -879,33 +994,41 @@ impl Runtime {
                 );
                 continue;
             };
-            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": "observed"});
+            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"]});
         }
     }
 
-    fn ext_prompt(self: &Arc<Self>, p: Value, expected: Option<&str>) -> CallResult {
+    /// `grant`: the grant the prompt was asked under (see `prompt_session`).
+    pub(crate) fn ext_prompt(
+        self: &Arc<Self>,
+        p: Value,
+        expected: Option<&str>,
+        require_ready: bool,
+        grant: Option<&str>,
+    ) -> CallResult {
         let name = p["agent"].as_str().unwrap_or("").to_string();
-        let holder = p["holder"].as_str().map(String::from);
         self.poll_reports();
-        let (v, sid) = self.x_guard_in_session(&name, holder.as_deref(), expected)?;
-        if v["state"] == "blocked" {
-            return Err(err(
-                "blocked",
-                "agent is waiting on an approval prompt; use agent.blocked then agent.answer, or attach and answer it natively",
-            ));
-        }
+        let sid = self.x_session(&name)?;
+        self.check_agent_session(&name, &sid, expected)?;
         let text = p["text"].as_str().unwrap_or("").to_string();
-        let turn_before = v["turn"].clone();
-        let mut r = self.prompt_session(p, Some(&sid))?;
-        if let Ok(v) = self.x_view_in_session(&name, Some(&sid)) {
-            if !v["turn"].is_null() && v["turn"] != turn_before {
-                r["turn"] = v["turn"].clone();
-            }
-            let agents = self.agents.locked();
-            if agents.get(&name).is_some_and(|agent| agent.session == sid) {
-                // What was sent through the terminal is on the thread, labelled as typed input.
-                crate::agents::integ::thread_push(self, &name, "typed", "prompt", &text);
-            }
+        let turn_before = self.x_inner(|inner| {
+            inner
+                .per
+                .get(&name)
+                .filter(|per| per.session == sid)
+                .and_then(|per| per.turn.clone())
+        });
+        let mut r = self.prompt_session(p, Some(&sid), require_ready, grant)?;
+        if let Ok(v) = self.x_view_in_session(&name, Some(&sid))
+            && let Some(turn) = v["turn"]["id"].as_str()
+            && Some(turn) != turn_before.as_deref()
+        {
+            r["turn"] = v["turn"].clone();
+        }
+        let mut agents = self.agents.locked();
+        if let Some(agent) = agents.get_mut(&name).filter(|agent| agent.session == sid) {
+            // What was sent through the terminal is on the thread, labelled as typed input.
+            crate::agents::integ::thread_push(self, agent, "typed", "prompt", &text);
         }
         Ok(r)
     }
@@ -924,9 +1047,6 @@ impl Runtime {
             }
         }
         g.mail.remove(name);
-        drop(g);
-        crate::agents::integ::thread_drop(self, name);
-        let mut g = self.ext.inner.locked();
         for t in g.tasks.values_mut() {
             if t.child_session == session && t.status == "running" {
                 t.status = "closed".into();
@@ -974,11 +1094,69 @@ fn executable_on_path(cmd: &str) -> bool {
     std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| ok(&d.join(cmd))))
 }
 
-fn report_dir() -> std::path::PathBuf {
+const READY_TIMEOUT_MS: u64 = 10_000;
+
+/// Below the state directory, where agent report and control files live.
+pub(crate) const REPORT_DIR: &str = "agent-reports";
+
+/// The private directory an agent's report and control files go in: `agent-reports` in the state
+/// directory, or `seyal-agent-<pid>` in the temporary directory for a runtime without one. It is
+/// created 0700. One that already exists is used only if it is a directory (not a link) this user
+/// owns with no group or other access; it is never tightened or followed, so one someone else
+/// prepared is refused and nothing is started.
+fn report_dir(
+    state: Option<&std::path::Path>,
+) -> Result<std::path::PathBuf, crate::proto::ErrorBody> {
     use std::os::unix::fs::DirBuilderExt;
-    let d = std::env::temp_dir().join(format!("seyal-agent-{}", std::process::id()));
-    let _ = std::fs::DirBuilder::new().mode(0o700).create(&d);
-    d
+    let d = match state {
+        Some(s) => s.join(REPORT_DIR),
+        None => std::env::temp_dir().join(format!("seyal-agent-{}", std::process::id())),
+    };
+    match std::fs::DirBuilder::new().mode(0o700).create(&d) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => {
+            return Err(err(
+                "denied",
+                format!(
+                    "cannot create the agent report directory {}: {e}; nothing was started",
+                    d.display()
+                ),
+            ));
+        }
+    }
+    if !crate::platform::private_dir_ok(&d) {
+        return Err(err(
+            "denied",
+            format!(
+                "the agent report directory {} is not a private directory of this user (owner-only, not a link); remove it and try again; nothing was started",
+                d.display()
+            ),
+        ));
+    }
+    Ok(d)
+}
+
+/// Removes the report and control files an earlier run left in the state directory. Called only
+/// by a runtime that holds the directory's one-writer claim, so none belongs to a live agent; only
+/// inside a private directory, and at most 4096 entries.
+pub(crate) fn sweep_report_dir(state: &std::path::Path) {
+    let d = state.join(REPORT_DIR);
+    if !crate::platform::private_dir_ok(&d) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&d) else {
+        return;
+    };
+    for e in entries.flatten().take(4096) {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if (name.ends_with(".rep") || name.ends_with(".ctl"))
+            && e.file_type().is_ok_and(|t| !t.is_dir())
+        {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
 }
 
 pub(crate) fn git_out(dir: &std::path::Path, args: &[&str]) -> Result<String, String> {
@@ -1041,17 +1219,17 @@ pub(crate) fn req_str<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
 /// The agent has finished: it reported `done`, or its process has exited (an exited agent may
 /// read `done` or `failed`; the process is what says it is gone).
 pub(crate) fn ended(view: &Value) -> bool {
-    view["state"] == "done" || view["process"]["exited"] == true
+    view["lifecycle_state"] == "done" || view["process"]["exited"] == true
 }
 
-/// The agent is at its prompt and can be given work: idle, or failed while its process still
-/// runs and its screen does not show work (a failed turn, for example an API error, leaves the
-/// prompt usable; the next prompt clears the failure).
+/// The shared lifecycle projection found affirmative readiness evidence.
 pub(crate) fn ready(view: &Value) -> bool {
-    view["state"] == "idle"
-        || (view["state"] == "failed"
-            && view["process"]["exited"] != true
-            // A failed report is a claim; a screen that shows work means the agent has resumed.
-            && crate::agent::observe(view["text"].as_str().unwrap_or(""))
-                != crate::agent::State::Working)
+    view["lifecycle_state"] == "idle"
+}
+
+pub(crate) fn transient_state_error(error: &ErrorBody) -> bool {
+    matches!(
+        error.code.as_str(),
+        "busy" | "report_changed" | "screen_changed" | "turn_replaced"
+    )
 }

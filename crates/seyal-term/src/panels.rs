@@ -268,6 +268,10 @@ impl std::fmt::Debug for Argv {
 const ARGV_WORDS: usize = 8;
 const ARGV_WORD_CHARS: usize = 64;
 
+#[path = "panels/identity.rs"]
+mod identity;
+pub(crate) use identity::{Attention, Connection, Identity};
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct PaneRow {
     pub pane: String,
@@ -298,15 +302,34 @@ pub(super) struct PaneRow {
     /// Saved profile identity retained as historical display metadata after a cold restore.
     /// This does not imply that the restored process is remote or connected.
     pub saved_host: Option<super::connections::SavedLocation>,
+    pub identity: Identity,
+    pub attention: Attention,
 }
 
 impl PaneRow {
     pub(super) fn agent_status(&self) -> Option<Status> {
         self.agent.as_ref()?;
         match self.status_source.as_deref() {
+            // The agent's process ended with code 0: over, not proof the work succeeded.
+            Some("session_exit") if self.attention.class == "exited" => Some(Status::Exited),
             Some("agent_report" | "runtime_approval" | "session_exit") => self.status,
-            _ => None,
+            // No stated status: only an ended process or a lapsed report is worth a word, and
+            // neither claims the work went well. A guess at working or asking is not shown.
+            _ => match self.attention.class.as_str() {
+                "exited" => Some(Status::Exited),
+                "stale" => Some(Status::Stale),
+                _ => None,
+            },
         }
+    }
+
+    /// What is inferred or unverified about this pane, in words (identity, then attention).
+    pub(super) fn inference_note(&self) -> Option<String> {
+        let notes: Vec<String> = [self.identity.note(), self.attention.note()]
+            .into_iter()
+            .flatten()
+            .collect();
+        (!notes.is_empty()).then(|| notes.join(". "))
     }
 
     /// The status word, with when the wait began when Core said (for a spoken name).
@@ -337,6 +360,15 @@ impl PaneRow {
                 _ => return self.status_words(status),
             };
             format!("{} ({source})", self.status_words(status))
+        });
+        // A pane with no agent: its header words, with how Core knows.
+        let status = status.or_else(|| {
+            let (_, words) = self.header_status().filter(|_| show_status)?;
+            let source = match self.status_source.as_deref() {
+                Some("shell_integration") => "shell integration",
+                _ => "session exit",
+            };
+            Some(format!("{words} ({source})"))
         });
         match (process, status) {
             (Some(process), Some(status)) => Some(format!("Process {process} · {status}")),
@@ -379,7 +411,30 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
             });
+            let id = &row["identity"];
+            let identity = Identity {
+                connection: match id["connection"].as_str() {
+                    Some("local") => Connection::Local,
+                    Some("remote") => Connection::Remote,
+                    _ => Connection::Unknown,
+                },
+                basis: opt(&id["connection_basis"], 32),
+                cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
+                stale: id["stale"] == true,
+            };
+            let a = &row["attention"];
+            let attention = Attention {
+                class: opt(&a["class"], 24).unwrap_or_default(),
+                inferred: a["inferred"] == true,
+                code: a["code"].as_i64(),
+                key: opt(&a["key"], 256),
+                hidden: a["hidden"]
+                    .is_object()
+                    .then(|| a["hidden"]["until_ms"].as_u64()),
+            };
             Some(PaneRow {
+                identity,
+                attention,
                 tab: opt(&row["tab"], 64).unwrap_or_default(),
                 workspace: opt(&row["workspace"], 64).unwrap_or_default(),
                 cwd: opt(&row["cwd"], 4096),
@@ -767,6 +822,12 @@ pub(super) enum SidebarMenuAction {
     RevealDirectory,
     RenameTab,
     RenamePane,
+    /// Clears the pane's failed, exited or finished status (`inbox.dismiss`).
+    ClearStatus,
+    /// Hides it for `ui.attention_snooze_minutes` (`inbox.snooze`).
+    SnoozeStatus,
+    /// Shows a cleared or snoozed status again (`inbox.restore`).
+    RestoreStatus,
     MoveTabsToTitleBar,
     MoveTabsToSidebar,
     NewTab,
@@ -808,6 +869,9 @@ impl SidebarMenuAction {
             Self::RevealDirectory => "Show in File Manager",
             Self::RenameTab => "Rename Tab…",
             Self::RenamePane => "Rename Pane…",
+            Self::ClearStatus => "Clear Status",
+            Self::SnoozeStatus => "Snooze Status",
+            Self::RestoreStatus => "Show Status Again",
             Self::MoveTabsToTitleBar => "Move Tabs to Title Bar",
             Self::MoveTabsToSidebar => "Move Tabs to Sidebar",
             Self::NewTab => "New Tab",
@@ -823,6 +887,7 @@ impl SidebarMenuAction {
             Self::Color(_) | Self::CustomColor => 1,
             Self::CloseWorkspace => 2,
             Self::RenameTab | Self::RenamePane | Self::NewTab => 0,
+            Self::ClearStatus | Self::SnoozeStatus | Self::RestoreStatus => 2,
             Self::MoveTabsToTitleBar
             | Self::MoveTabsToSidebar
             | Self::CollapseToRail
@@ -870,7 +935,7 @@ pub(super) struct MenuLayout {
 }
 
 const MENU_WIDTH: f32 = 236.0;
-const ORB: f32 = 22.0;
+const ORB: f32 = crate::app::icon_metrics::ORB_SWATCH_HIT;
 const ORB_PITCH: f32 = 31.0;
 
 pub(super) fn workspace_menu_layout(

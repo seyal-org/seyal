@@ -233,36 +233,6 @@ fn keys_follow_the_programs_cursor_key_mode() {
     wait_text(&r, "ck2", "^[[15~");
 }
 
-// ---------------------------------------------------------------- AGT-014
-
-#[test]
-fn in_band_osc_status_needs_the_token_and_sequence() {
-    let r = rt();
-    start(
-        &r,
-        "osc",
-        "shell",
-        "printf '\\033]7501;{\"token\":\"wrong\",\"seq\":1,\"state\":\"blocked\"}\\007'; \
-         echo FORGED; sleep 1; \
-         printf '\\033]7501;{\"token\":\"%s\",\"seq\":5,\"state\":\"working\",\"message\":\"x\"}\\007' \"$SEYAL_AGENT_TOKEN\"; \
-         echo SENT; sleep 1; \
-         printf '\\033]7501;{\"token\":\"%s\",\"seq\":4,\"state\":\"idle\"}\\007' \"$SEYAL_AGENT_TOKEN\"; echo OLD; sleep 60",
-    );
-    wait_text(&r, "osc", "FORGED");
-    assert_ne!(state(&r, "osc"), "blocked");
-    wait_text(&r, "osc", "SENT");
-    let v = until("osc report applied", 10, || {
-        let v = ok(&r, "agent.get", json!({"agent": "osc"}));
-        (v["source"] == "reported" && v["state"] == "working").then_some(v)
-    });
-    assert_eq!(v["state"], "working");
-    wait_text(&r, "osc", "OLD");
-    // the stale seq is dropped: still working
-    let d = ok(&r, "agent.describe", json!({"agent": "osc"}));
-    assert!(d["reports_rejected"].as_u64().unwrap() >= 2, "{d}");
-    assert_eq!(state(&r, "osc"), "working");
-}
-
 // ---------------------------------------------------------------- AGT-015 recorder
 
 /// Records the first screen of each installed harness into tests/fixtures/screens (no prompt is
@@ -343,6 +313,10 @@ fn recorded_harness_screens_are_classified_without_guessing() {
     // the idle composer of another harness is not mistaken for a block or for work
     show_file(&r, "cmp", "codex", &fixture("codex-first.txt"), false);
     wait_text(&r, "cmp", "Ask Codex");
+    // The recognised composer must remain visible through the settle window.
+    until("the codex composer settles to idle", 30, || {
+        (state(&r, "cmp") == "idle").then_some(())
+    });
     let st = ok(&r, "agent.explain", json!({"agent": "cmp"}));
     assert_eq!(state(&r, "cmp"), "idle", "{st}");
     // the same trust text under an unrelated kind has no kind rule: it is not claimed as that harness
@@ -821,14 +795,13 @@ fn thread_fills_itself_from_prompts_and_reports_with_source_labels() {
         "echo TOK=$SEYAL_AGENT_TOKEN; echo REP=$SEYAL_AGENT_REPORT; cat",
     );
     let t = token(&r, "th");
-    ok(
+    let prompt = ok(
         &r,
         "agent.prompt",
         json!({"agent": "th", "text": "fix the bug token=hunter2value"}),
     );
-    let rep = format!(
-        "{{\"token\":\"{t}\",\"seq\":1,\"state\":\"idle\",\"message\":\"done: fixed it\"}}"
-    );
+    let rep = json!({"token": t, "seq": 1, "state": "idle",
+        "submission": prompt["submission"], "reply": "done: fixed it"});
     let f = PathBuf::from(
         ok(
             &r,
@@ -1273,7 +1246,7 @@ fn start_validates_the_program_and_can_wait_for_a_settled_screen() {
         &r,
         "agent.start",
         json!({"name": "slow", "kind": "x", "wait_ready": true, "ready_timeout_ms": 10000,
-        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; sleep 60"]}),
+        "argv": ["sh", "-c", "sleep 0.5; echo BANNER; echo ' >'; sleep 60"]}),
     );
     assert_eq!(v["ready"]["ready"], true, "{v}");
     assert_eq!(v["ready"]["reason"], "settled");
@@ -1310,7 +1283,7 @@ fn prompt_wait_reports_observed_outcomes_and_wait_matches_immediately() {
         &r,
         "pw",
         "x",
-        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; done",
+        "echo ready; while read l; do clear; echo 'working (esc to interrupt)'; sleep 1.2; clear; echo done-with:$l; echo ' >'; done",
     );
     wait_text(&r, "pw", "ready");
     let v = ok(
@@ -1435,8 +1408,8 @@ fn worktree_list_reports_validity_ownership_and_provenance() {
                 "worktree.list",
                 json!({"repo": not_mine, "trust": ["/usr"]})
             ),
-            "git_failed",
-            "override reaches git"
+            "not_a_repository",
+            "override reaches git, which finds no repository there"
         );
         assert_eq!(
             code(
@@ -1702,7 +1675,7 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
         "tb",
         "x",
         &format!(
-            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n'; sleep 60",
+            "cd '{}' && echo 'esc to interrupt'; echo w > made.txt; while [ ! -e '{}' ]; do sleep 0.05; done; printf '\\033[2J\\033[Hfinished\\n> \n'; sleep 60",
             d.display(),
             go.display()
         ),
@@ -1928,4 +1901,35 @@ fn fan_attempts_record_their_own_validated_model_and_options() {
         !screen(&r, "fm-0").contains("m2"),
         "each attempt has only its own options"
     );
+}
+
+#[test]
+fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
+    let r = rt();
+    let d = repo("fan-stamp", &[("a.txt", "base\n")]);
+    let fan = ok(
+        &r,
+        "fan.start",
+        json!({"id":"stamps","repo":d,"prompt":"go","max_parallel":1,
+        "attempts":[{"kind":"fake","argv":["sh","-c","sleep 60"]},
+                    {"kind":"fake","argv":["sh","-c","sleep 60"]}]}),
+    );
+    assert_eq!(fan["attempts"][0]["status"], "started");
+    let agent = fan["attempts"][0]["agent"].clone();
+    let stamp = ok(&r, "agent.get", json!({"agent":agent}))["submission"].clone();
+    assert!(!stamp.is_null());
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":agent,"state":"working","submission":stamp}),
+    );
+    ok(&r, "agent.report", json!({"agent":agent,"state":"done"}));
+    let status = || ok(&r, "fan.compare", json!({"id":"stamps"}))["attempts"][1]["status"].clone();
+    assert_eq!(status(), "pending");
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":agent,"state":"idle","submission":stamp,"seq":1}),
+    );
+    assert_eq!(status(), "started");
 }

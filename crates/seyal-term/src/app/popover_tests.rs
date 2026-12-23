@@ -17,6 +17,18 @@ fn has(texts: &[String], wanted: &str) -> bool {
     texts.iter().any(|t| t == wanted)
 }
 
+/// A key hint as the palette draws it on this platform ("\u{2318}D" on macOS, "Super+D" elsewhere
+/// is whatever the one formatter produces), so the expectations hold on every platform.
+fn chord(labels: &[&str]) -> String {
+    let labels: Vec<String> = labels.iter().map(|l| (*l).to_owned()).collect();
+    crate::app::kit::join_labels(&labels, crate::app::kit::MAC)
+}
+
+/// The quick-slot hint on a tab row, as the one chord formatter draws it on this platform.
+fn slot_hint(n: u8) -> String {
+    crate::app::kit::format_chord(&format!("cmd+{n}"), crate::app::kit::MAC)
+}
+
 fn bare_app() -> App {
     App::with_runtime(None, Runtime::new())
 }
@@ -42,6 +54,27 @@ fn nothing_is_drawn_without_an_overlay_or_a_window() {
     assert!(drawn(&app, 900.0, 0.0).is_empty());
 }
 
+/// The footer names the favorite key from the live `palette.favorite_key` while the selected row
+/// can be a favorite, and says unfavorite on a row that already is one (#145).
+#[test]
+fn the_palette_footer_shows_the_favorite_key_from_the_setting() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Palette;
+    app.filtered = actions(&["pane.split", "tab.create"]);
+    app.palette_favorite_key = "ctrl+shift+f".into();
+    let cap = crate::app::kit::format_chord("ctrl+shift+f", crate::app::kit::MAC);
+    app.selected = 0;
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, &cap) && has(&texts, "favorite"), "{texts:?}");
+    app.palette_favorites = vec!["pane.split".into()];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(has(&texts, "unfavorite"), "{texts:?}");
+    // A row only the window runs cannot be a favorite: no hint.
+    app.filtered = vec![crate::app::palette_rows::settings_row()];
+    let texts = drawn(&app, 900.0, 600.0);
+    assert!(!texts.iter().any(|t| t.contains("favorite")), "{texts:?}");
+}
+
 #[test]
 fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
     let mut app = bare_app();
@@ -55,7 +88,7 @@ fn the_palette_lists_titles_descriptions_chips_and_the_footer() {
         "Panes",
         "Title pane.split",
         "does pane.split",
-        "\u{2318}D",
+        &chord(&["\u{2318}", "D"]),
         "Title tab.create",
         "Unavailable: There is only one tab.",
         "Every action is a typed Core action",
@@ -187,7 +220,7 @@ fn the_session_switcher_filters_tabs_by_name_and_draws_them() {
     for want in ["t0", "t1", "t2", "New Tab", "Filter tabs\u{2026}"] {
         assert!(has(&texts, want), "{want} missing from {texts:?}");
     }
-    assert!(has(&texts, "\u{2318}1") && has(&texts, "\u{2318}3"));
+    assert!(has(&texts, &slot_hint(1)) && has(&texts, &slot_hint(3)));
     assert!(
         !has(&texts, "Switch Session"),
         "no heading: a dropdown, not a dialog"
@@ -426,6 +459,57 @@ fn the_confirm_card_shows_its_question_and_buttons() {
     assert!(texts.iter().any(|t| t.contains("t0")));
 }
 
+/// The Keymap marks every row a conflict touches, not only the first, counts them in the footer
+/// and names the first binding a file asked for that was not applied (#145).
+#[test]
+fn the_keymap_marks_every_conflict_and_names_bindings_that_were_not_applied() {
+    let mut app = bare_app();
+    app.overlay = Overlay::Keymap;
+    app.key_bindings = vec![
+        json!({"context":"global","chord":"ctrl+shift+w","action":"pane.close","title":"Close Pane","detail":"","default":true}),
+        json!({"context":"copymode","chord":"ctrl+shift+w","action":"pane.zoom","title":"Zoom Pane","detail":"","default":false}),
+        json!({"context":"global","chord":"ctrl+shift+k","action":"tab.close","title":"Close Tab","detail":"","default":true}),
+        json!({"context":"search","chord":"ctrl+shift+k","action":"session.find","title":"Find","detail":"","default":false}),
+        json!({"context":"global","chord":"ctrl+shift+t","action":"tab.create","title":"New Tab","detail":"","default":true}),
+    ];
+    app.key_conflicts = vec![
+        json!({"chord":"ctrl+shift+w","context":"copymode","action":"pane.zoom","shadows_global":"pane.close"}),
+        json!({"chord":"ctrl+shift+k","context":"search","action":"session.find","shadows_global":"tab.close"}),
+    ];
+    app.key_problems = vec![
+        json!({"source":"keybindings","context":"global","chord":"ctrl+alt+j","message":"the action no longer exists"}),
+        json!({"source":"config","line":4,"field":"keys.bogus","message":"no such command"}),
+    ];
+    let texts = drawn(&app, 900.0, 800.0);
+    let marked = |what: &str| texts.iter().filter(|t| t.contains(what)).count();
+    assert_eq!(marked("conflict: does something else in"), 2, "{texts:?}");
+    assert_eq!(
+        marked("conflict: replaces the global key in"),
+        2,
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t == "custom \u{b7} conflict: replaces the global key in copymode"),
+        "{texts:?}"
+    );
+    assert!(
+        texts.iter().any(|t| t
+            == "2 conflicts (marked) \u{b7} Not applied: Saved shortcut ctrl+alt+j: the action no longer exists (+1 more)"),
+        "{texts:?}"
+    );
+    // Nothing to report: no footer note and no marks.
+    app.key_conflicts.clear();
+    app.key_problems.clear();
+    let texts = drawn(&app, 900.0, 800.0);
+    assert!(
+        !texts
+            .iter()
+            .any(|t| t.contains("conflict") || t.contains("Not applied"))
+    );
+}
+
 #[test]
 fn the_legacy_lists_show_their_rows_and_empty_states() {
     let mut app = bare_app();
@@ -435,12 +519,11 @@ fn the_legacy_lists_show_their_rows_and_empty_states() {
         json!({"chord":"cmd+t","action":"tab.create","title":"New Tab","detail":"","default":true}),
         json!({"chord":"cmd+x","action":"pane.close","title":"Close Pane","detail":"","default":false}),
     ];
-    app.key_conflicts = vec![json!({"action":"pane.close","shadows_global":"quit"})];
     let texts = drawn(&app, 900.0, 600.0);
     // Each binding is named as the palette names it, never by its action id.
     assert!(has(&texts, "New Tab") && !has(&texts, "tab.create"));
     assert!(has(&texts, "Close Pane") && has(&texts, "custom"));
-    assert!(has(&texts, "Conflict: pane.close shadows quit"));
+    assert!(!texts.iter().any(|t| t.contains("conflict")), "{texts:?}");
 
     app.overlay = Overlay::Search;
     // Nothing typed is not "no match": the overlay waits for panes to list.
@@ -571,11 +654,15 @@ fn palette_rows_are_forty_points_tall_and_lead_with_a_tile() {
     assert_eq!(layout.rows.len(), 3);
     assert!(layout.rows.iter().all(|(_, r)| (r[3] - 40.0).abs() < 0.01));
     let scene = palette_scene(&app);
-    // A 22 pt tile per row, left of the title.
+    // An 18 pt tile per row, left of the title. Keycaps are 18 pt tall but not square tiles.
     let tiles = scene
         .shapes()
         .iter()
-        .filter(|s| (s.rect[2] - 22.0).abs() < 0.01 && (s.rect[3] - 22.0).abs() < 0.01)
+        .filter(|s| {
+            s.fill_end.is_some()
+                && (s.rect[2] - 18.0).abs() < 0.01
+                && (s.rect[3] - 18.0).abs() < 0.01
+        })
         .count();
     assert_eq!(tiles, 3);
     // 54 pt header, 18 pt panel radius.
@@ -593,7 +680,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_94_percent_white_with_no_cap() {
     let all_texts = scene.texts();
     let on_lens = all_texts
         .iter()
-        .find(|t| t.text == "\u{21e7}\u{2318}D")
+        .find(|t| t.text == chord(&["\u{21e7}", "\u{2318}", "D"]))
         .expect("the hint");
     assert_eq!(on_lens.color, crate::app::tokens::ON_LENS_MUTED);
     assert_eq!(on_lens.color[3], 240);
@@ -607,7 +694,7 @@ fn a_hint_on_the_lens_row_is_plain_text_at_94_percent_white_with_no_cap() {
     );
     let plain = all_texts
         .iter()
-        .find(|t| t.text == "\u{2318}F")
+        .find(|t| t.text == chord(&["\u{2318}", "F"]))
         .expect("the other hint");
     assert_eq!(
         plain.color,
@@ -621,7 +708,9 @@ fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_s
     let colors = app.chrome_colors();
     let scene = palette_scene(&app);
     let all_texts = scene.texts();
-    for want in ["esc", "\u{2191}\u{2193}", "\u{21b5}"] {
+    // The selected row is a Core command, so the favorite key is a footer cap too (#145).
+    let fav = crate::app::kit::format_chord(&app.palette_favorite_key, crate::app::kit::MAC);
+    for want in ["esc", "\u{2191}\u{2193}", "\u{21b5}", fav.as_str()] {
         let text = all_texts.iter().find(|t| t.text == want).expect(want);
         assert_eq!(
             text.color,
@@ -635,7 +724,10 @@ fn the_footer_and_header_use_plain_keycaps_and_a_caption_replaces_the_advanced_s
         .iter()
         .filter(|s| s.fill == tray && (s.rect[3] - 18.0).abs() < 0.01)
         .count();
-    assert_eq!(caps, 3, "esc plus the two footer caps");
+    assert_eq!(
+        caps, 4,
+        "esc plus the three footer caps (move, open, favorite)"
+    );
     // The footer has a caption where the design has one, and no switch.
     let drawn: Vec<String> = all_texts.iter().map(|t| t.text.clone()).collect();
     assert!(has(&drawn, "Every action is a typed Core action"));
@@ -692,7 +784,7 @@ fn an_empty_query_lists_every_tab_first_with_tile_location_and_slot() {
         assert!(has(&texts, &tab.title), "{}", tab.title);
         assert!(has(&texts, &tab.located()), "{}", tab.located());
     }
-    assert!(has(&texts, "\u{2318}1") && has(&texts, "\u{2318}2"));
+    assert!(has(&texts, &slot_hint(1)) && has(&texts, &slot_hint(2)));
     // Choosing one switches to it.
     app.animations = false;
     app.run_palette_entry(1);

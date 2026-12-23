@@ -1,6 +1,6 @@
 [
   {"type":"text","session":"focused","text":"echo see https://example.test/docs and /tmp now\n"},
   {"wait_ms":400},
-  {"mouse":"move","x":210,"y":120,"mods":["cmd"],"mods_after":true},
+  {"mouse":"move","x":420,"y":130,"mods":["cmd"],"mods_after":true},
   {"snapshot":"docs/screens/keys/link-hover.png"}
 ]

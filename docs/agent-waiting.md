@@ -26,7 +26,9 @@
   32 bytes and a count up to 10000.
 - `agent.state` is emitted when the pair (state, wait kind) changes, so approval turning into a
   question is announced. `state` stays as it was for clients that ignore `wait`.
-- `agent.wait` is unchanged: `idle` with background work still counts as settled.
+- **Not in release 2026.12.16.** Each entry of `agent.wait`'s `agents` says where its state came from: `{agent, state, source}` with `source` `reported` (the agent or its hooks said so) or `observed` (read from the terminal, or the process exit). No reply text is in a wait entry; to read what an agent said, use `thread.get {role:"reply"}` (reply text Seyal accepted) or `thread.transcript` (a bounded read of the provider's own transcript file; [design](design/agent-transcript-read.md)).
+- **Not in release 2026.12.16.** Unrecognised output stays `unknown` even after the screen stops changing. Readiness requires a recognised idle prompt held for `agent.settle_ms` (default 1500, range 200 to 30000) or a correlated `idle` report. Launch readiness, automated prompt delivery and `agent.wait` use that lifecycle state.
+- **Not in release 2026.12.16.** `agent.prompt` stamps each submission with a session and increasing generation. A reporting integration captures the `submission` object from the send response or `agent.get` when it receives the prompt and echoes the same object with its reports. An earlier or unstamped report cannot settle the prompt or publish a reply. Observed work followed by a settled prompt can also finish a prompt wait.
 - Any report expires after the report TTL (120 s by default), so a crashed agent does not show
   "working" for ever. A pending approval or question lasts longer, up to the ceiling
   `agent.wait_max_secs` (default 900, range 60 to 86400), because a person may take minutes to
@@ -50,6 +52,16 @@
 - Alerts and outbound notices for a hook-reported approval wait about 6 s, look at the agent
   again, and are dropped if it has moved on (a quick answer that shows as work on the screen).
   The state and `agent.state` are immediate.
+
+**Not in release 2026.12.16.** An unstamped working report received after a correlated terminal report starts a new generation and revokes readiness until an idle report carries the new stamp. A done or failed report with the new stamp settles the worker for its parent and fan slot, also after that report expires, while new input still waits for the stamped idle report.
+
+**Not in release 2026.12.16.** A stamped `agent.report` with `idle`, `done`, or `failed` needs a positive `seq` greater than every sequence accepted through that action for the current submission. A foreign stamp is rejected as `stale submission` before updating state or metadata.
+
+**Not in release 2026.12.16.** Completion emits one `agent.state` event per submission with `turn_finished: true` and the `submission` stamp. A correlated terminal report can trigger it as soon as Seyal accepts the report, even when nobody reads the agent state or waits for the turn.
+
+**Not in release 2026.12.16.** Live fan workers hold their slots, and live children keep the group unsettled, until Seyal accepts a terminal report stamped for the current submission and a look at the live screen shows no work or question. That result still counts after the report TTL, until a new submission or reported work starts. Work or a question recognised after it counted withdraws it for the rest of the submission, even if the screen goes quiet again: a question at any time, and work once the report TTL has passed. Only a newer terminal report stamped for the same submission restores it. A working state that only holds input back while Seyal waits for a report or for new output does not withdraw it. A worker whose pane shows scrollback stays unsettled until the live screen returns. Process exit also settles a worker or child.
+
+**Not in release 2026.12.16.** Reinstall legacy hooks to order work and approval reports by their append positions in the report file. Both reports can be applied in order when the hooks run in the same second.
 
 ## Failed
 
@@ -85,11 +97,8 @@ a new agent. A failed report lasts past the report TTL, up to the same ceiling a
 approval (`agent.wait_max_secs`, default 900), then the screen decides again; a failure from a
 process exit lasts as long as the session. It does not turn into `working` by itself.
 
-A failed agent whose process is still running is **ready for work**: its prompt is usable (an API
-error ends a turn, not the agent). Handover delivery, queued replies, the mail wake and the
-readiness wait after `agent.start` treat it like `idle` while its screen does not show work, so a
-rate-limit error does not hold them for the ceiling; the next prompt, queued reply or mail wake
-clears the failure. An agent whose process has exited is ended: a
+**Not in release 2026.12.16.** A failed agent can receive automated work once it shows a recognised settled idle prompt or reports correlated idle. A failure report on its own provides status evidence.
+An agent whose process has exited is ended: a
 queued reply to it is refused with "agent has exited" and queued ones are dropped, a delegated
 task to it shows `child_finished_without_result`, and screen detection no longer turns its last
 screen into `blocked`.
@@ -116,7 +125,7 @@ fields refused. `confidence` defaults to `medium`.
 ## Hooks
 
 `hooks.install claude|codex` (see [config](config.md)) installs hooks that run
-`$SEYAL_CLI agent hook <kind> <event>`. The hook's JSON arrives on stdin (at most 64 KiB) and a
+`$SEYAL_CLI agent hook <kind> <event>`. The hook's JSON arrives on stdin (at most 1 MiB) and a
 table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes nothing.
 
 | agent | event | result |
@@ -131,6 +140,9 @@ table in `crates/seyal-core/src/hooks.rs` maps it. An event with no row changes 
 | claude, codex | `PermissionRequest` | blocked, approval (`detail` = `tool_name`) |
 | claude | `Stop` with unfinished `background_tasks` | idle, background (count, types) |
 | claude, codex | `Stop` otherwise | idle |
+
+**Not in release 2026.12.16.** A report for the current submission can carry `reply` with `idle`, `done` or `failed`. Seyal masks it, clips it to 8 KiB, records it in the thread and returns it when the report ends a prompt wait. Built-in hooks send unstamped status hints. After a managed prompt, any reply text on those hints is discarded. Before the first managed submission, the current pane occupant's hook can record an initial reply. If no reply arrives, use the wait outcome and read assistant text with `thread.transcript` when available. A report’s `message` is a status line on every channel. Seyal masks secrets, strips control characters and limits it to 1000 bytes. Use the stamped `reply` field for the turn’s answer.
+
 | claude, codex | `PostToolUse` (only with `agent.hook_post_tool`) | working |
 | claude, codex | `Interrupt` (the user ends a turn; no `Stop` follows) | idle |
 | claude, codex | `SessionEnd` (the agent quits to the shell) | idle |

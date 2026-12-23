@@ -39,7 +39,7 @@ subagents appear only for agents whose hooks are installed.
 ## News about an agent (inbox and toasts)
 The inbox and the toasts are fed by one path: Core's alerts (`alert.new`), not by the window comparing
 agent lists. An alert is raised for an agent that needs a person, fails, exits, or finishes a turn
-(working to idle after a reported Stop or at least three seconds of observed work; `turn_finished` on the
+(working to idle after a reported Stop or at least three seconds of observed work; for a submitted prompt, the first settled observed idle the lifecycle accepts for that submission after Seyal recognised work or a question for it; `turn_finished` on the
 `agent.state` event, and the agent's state does not change). A focused development window reports
 the tab it shows with `alert.focus`. Core suppresses alerts for that tab even when a different pane
 has keyboard focus. The window shows a toast when `notify.channel = in_app` and lists unread finished

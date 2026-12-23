@@ -1320,6 +1320,8 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
     let rt = Runtime::new();
     rt.call("privacy.config", json!({"redact": ["hunter2-lit"]}))
         .unwrap();
+    rt.call("settings.set", json!({"key":"term.font_size","value":18}))
+        .unwrap();
     rt.call(
         "agent.start",
         json!({"name":"diag","kind":"fake","argv":["sh","-c","echo password=topsecret hunter2-lit; sleep 30"]}),
@@ -1392,6 +1394,14 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
     // The bundle carries the connection history, why the agent was classified, and where
     // settings came from; secrets are gone.
     let b = admin.call("diagnostics.bundle", json!({})).unwrap();
+    // The bundle is one 64 KiB frame (about 3.3 KB here, in Dec 2026, under Core's 48 KiB
+    // DIAGNOSTICS_INLINE_BYTES cap): keep 15% of it free, so growth fails here first and not as a
+    // refused reply on someone's machine.
+    let size = b.to_string().len();
+    assert!(
+        size < 65_536 * 85 / 100,
+        "diagnostics.bundle is {size} bytes"
+    );
     assert!(b["connections"]["live"].as_array().unwrap().len() >= 2);
     let det = &b["detections"][0];
     assert_eq!(det["agent"], "diag");
@@ -1400,12 +1410,21 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
         "{det}"
     );
     assert!(det["manifest"]["sha256"].is_string());
+    let sources = b["config_sources"].as_array().unwrap();
     assert!(
-        b["config_sources"]
-            .as_array()
-            .unwrap()
+        sources
             .iter()
             .any(|c| c["origin"]["origin"].is_string() || c["origin"].is_object())
+    );
+    // Only sources that are not the default are listed: the changed key, with where it came from.
+    let font = sources
+        .iter()
+        .find(|c| c["key"] == "term.font_size")
+        .expect("the changed setting's source is listed");
+    assert_eq!(font["origin"]["from"], "settings", "{font}");
+    assert!(
+        !sources.iter().any(|c| c["key"] == "term.cursor_style"),
+        "a default setting's source is not listed"
     );
     let text = b.to_string();
     assert!(
