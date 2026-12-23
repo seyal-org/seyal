@@ -823,14 +823,14 @@ fn attribution_is_observed_and_gates_bind_to_the_exact_tree() {
     assert_eq!(a["exclusive_writer_verified"], false);
     // gates
     assert_eq!(
-        code(rt.call(
-            "gate.run",
-            json!({"dir": dir, "check": "test", "argv": ["/usr/bin/true"]})
-        )),
+        code(rt.call("gate.run", json!({"dir": dir, "check": "test"}))),
         "not_found"
     );
-    rt.call("gate.require", json!({"dir": dir, "checks": ["test"]}))
-        .unwrap();
+    rt.call(
+        "gate.require",
+        json!({"dir": dir, "checks": ["test"], "commands": {"test": ["/usr/bin/true"]}}),
+    )
+    .unwrap();
     assert_eq!(
         rt.call("gate.status", json!({"dir": dir})).unwrap()["checks"][0]["state"],
         "missing"
@@ -844,10 +844,7 @@ fn attribution_is_observed_and_gates_bind_to_the_exact_tree() {
         .unwrap();
     assert_eq!(c["status"]["checks"][0]["state"], "unverified");
     let run = rt
-        .call(
-            "gate.run",
-            json!({"dir": dir, "check": "test", "argv": ["/usr/bin/true"]}),
-        )
+        .call("gate.run", json!({"dir": dir, "check": "test"}))
         .unwrap();
     assert_eq!(run["status"]["ready"], true);
     assert_eq!(run["status"]["merge_authority"], false);
@@ -859,18 +856,22 @@ fn attribution_is_observed_and_gates_bind_to_the_exact_tree() {
         (Some(false), Some("stale"))
     );
     // failing run is failed; a run that mutates the tree is void
+    rt.call(
+        "gate.require",
+        json!({"dir": dir, "checks": ["test"], "commands": {"test": ["/usr/bin/false"]}}),
+    )
+    .unwrap();
     let f = rt
-        .call(
-            "gate.run",
-            json!({"dir": dir, "check": "test", "argv": ["/usr/bin/false"]}),
-        )
+        .call("gate.run", json!({"dir": dir, "check": "test"}))
         .unwrap();
     assert_eq!(f["status"]["checks"][0]["state"], "failed");
+    rt.call(
+        "gate.require",
+        json!({"dir": dir, "checks": ["test"], "commands": {"test": ["/bin/sh", "-c", "echo x >> b.txt"]}}),
+    )
+    .unwrap();
     let v = rt
-        .call(
-            "gate.run",
-            json!({"dir": dir, "check": "test", "argv": ["/bin/sh", "-c", "echo x >> b.txt"]}),
-        )
+        .call("gate.run", json!({"dir": dir, "check": "test"}))
         .unwrap();
     assert!(v["void"].is_string());
     assert_ne!(v["status"]["checks"][0]["state"], "satisfied");
@@ -1353,18 +1354,18 @@ fn publish_steps_are_separate_bound_and_observed() {
         )),
         "not_found"
     );
-    rt.call("gate.require", json!({"dir": dir, "checks": ["test"]}))
-        .unwrap();
+    rt.call(
+        "gate.require",
+        json!({"dir": dir, "checks": ["test"], "commands": {"test": ["/usr/bin/true"]}}),
+    )
+    .unwrap();
     let pc = rt.call("publish.confirm", json!({"dir": dir, "step": "push", "revision": rev, "remote": "origin", "branch": "feat"})).unwrap()["confirmation"].as_str().unwrap().to_string();
     assert_eq!(
         code(rt.call("publish.push", json!({"confirmation": pc}))),
         "gate_not_satisfied"
     );
-    rt.call(
-        "gate.run",
-        json!({"dir": dir, "check": "test", "argv": ["/usr/bin/true"]}),
-    )
-    .unwrap();
+    rt.call("gate.run", json!({"dir": dir, "check": "test"}))
+        .unwrap();
     let pc = rt.call("publish.confirm", json!({"dir": dir, "step": "push", "revision": rev, "remote": "origin", "branch": "feat"})).unwrap()["confirmation"].as_str().unwrap().to_string();
     let pushed = rt
         .call("publish.push", json!({"confirmation": pc}))
