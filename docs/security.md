@@ -85,7 +85,7 @@ One registry, one gate. Every action is declared once (`ActionSpec`: scope, para
 
 ## What the default `mcp` profile grants, and its limits
 
-- **Held by default.** `mcp.grant` is on for a fresh install: an adapter without a token holds the `mcp` profile (scopes read, input, task, control). Turning it off removes it at the next call. The profile preview (`profiles.list`, `token.issue` dry run) names the actions, `runs_programs` (every Execute-effect action it resolves to, such as `job.start`, `pane.new` with `argv` and `isolation.run`) and `dynamic_actions`.
+- **Held by default.** `mcp.grant` is on for a fresh install: an adapter without a token holds the `mcp` profile (scopes read, input, task, control). Turning it off removes it at the next call. The profile preview (`token.issue` without `confirm`) names the actions, `runs_programs` (every Execute-effect action it resolves to, such as `job.start`, `pane.new` with `argv` and `isolation.run`) and `dynamic_actions`.
 - **`@dynamic`.** The profile also admits every action an application or an approved plugin registers at run time, up to its scopes. A plugin action needs at least `task` whatever its manifest declares, and its output is labelled `source: plugin-reported`.
 - **`task` runs programs.** At `task` scope `job.start` and `script.exec` run any argv, cwd and env of the person's account; `task` is not a sandbox. Whether it should be `control` is an owner decision.
 - **Tool lists are display only.** `mcp.profile` (curated or full), `mcp.tools_allow` and `mcp.tools_deny` change which tools the MCP server lists; a call by name is governed by the grant alone.
