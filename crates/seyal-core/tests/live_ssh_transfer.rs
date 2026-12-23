@@ -94,6 +94,16 @@ fn upload_and_download_verify_names_with_spaces_and_unicode_and_honour_limit_and
     );
     assert_eq!(dn["verified"], true);
     assert_eq!(sum(&back), sum(&src));
+    // A folder keeps the name the file has on the host.
+    let into = files.join("saved here");
+    std::fs::create_dir_all(&into).unwrap();
+    let named = ok(
+        &r,
+        "host.copy_from",
+        json!({"host_id": h, "remote_path": format!("~/in box/{name}"), "folder": into, "local_confirmed": true}),
+    );
+    assert_eq!(named["verified"], true);
+    assert_eq!(sum(&into.join(name)), sum(&src));
 
     // The size limit refuses before anything is sent.
     ok(

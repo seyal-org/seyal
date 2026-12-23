@@ -157,9 +157,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.copy_from",
-        "Resumable verified download (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/. Same size limit, progress and cancel as host.copy_to. local_confirmed:true (the person's own app only; a token, approved call or limited caller is denied) treats the folder of local_path as authorized for this one call",
+        "Resumable verified download (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/. Give local_path, or folder to keep the name the file has on the host. Same size limit, progress and cancel as host.copy_to. local_confirmed:true (the person's own app only; a token, approved call or limited caller is denied) treats the folder of local_path as authorized for this one call",
         "control",
-        "{host_id, remote_path, local_path, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
+        "{host_id, remote_path, local_path?, folder?, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
     ),
     spec(
         "host.copy_cancel",
