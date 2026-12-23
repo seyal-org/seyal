@@ -15,6 +15,16 @@ pub struct State {
     pub(crate) host: Arc<PluginHost>,
 }
 
+/// The scope a plugin action needs: what its manifest declares, never below `task`. An action runs
+/// the plugin's own program with the person's privileges, which is more than reading or typing
+/// (UIX-05).
+pub(crate) fn effective_scope(declared: &str) -> String {
+    match declared {
+        "read" | "input" => "task".into(),
+        other => other.into(),
+    }
+}
+
 impl State {
     pub fn new(dir: Option<PathBuf>) -> State {
         State {
@@ -34,7 +44,7 @@ impl State {
             .actions
             .iter()
             .find(|x| x.name == a)
-            .map(|x| x.scope.clone())
+            .map(|x| effective_scope(&x.scope))
     }
 
     /// Clears poison on this module's locks; names the ones that had it.
@@ -42,5 +52,16 @@ impl State {
         let mut out = vec![];
         crate::unpoison!(out, "plugins" => self.table);
         out
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    #[test]
+    fn a_plugin_action_needs_at_least_task() {
+        // UIX-05: a read or input manifest scope still runs a program, so it needs task.
+        assert_eq!(super::effective_scope("read"), "task");
+        assert_eq!(super::effective_scope("input"), "task");
+        assert_eq!(super::effective_scope("control"), "control");
     }
 }

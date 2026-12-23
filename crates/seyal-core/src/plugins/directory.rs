@@ -811,7 +811,7 @@ impl Runtime {
                     let name = format!("plugin.{}.{}", s.manifest.name, a.name);
                     json!({"name": name, "id": name, "title": crate::schema::title(&name),
                         "category": "plugin", "keywords": [s.manifest.name, a.name], "description": a.description,
-                        "scope": a.scope, "permissions": [a.scope], "origin": format!("plugin:{}", s.manifest.name),
+                        "scope": super::state::effective_scope(&a.scope), "permissions": [a.scope], "origin": format!("plugin:{}", s.manifest.name),
                         "params": "{...} passed to the plugin as JSON on stdin", "args": [], "plugin": s.manifest.name})
                 })
             })
@@ -1122,7 +1122,8 @@ impl Runtime {
             json!({"plugin": name, "action": action, "status": r.status}),
         );
         let parsed: Option<Value> = serde_json::from_str(r.stdout.trim()).ok();
-        let out = json!({"status": r.status, "timed_out": r.timed_out, "result": parsed, "stdout": clip(&r.stdout), "stderr": clip(&r.stderr)});
+        // Everything below is what the plugin's program printed: reported by it, not checked here.
+        let out = json!({"source": "plugin-reported", "status": r.status, "timed_out": r.timed_out, "result": parsed, "stdout": clip(&r.stdout), "stderr": clip(&r.stderr)});
         if r.timed_out {
             return Err(err(
                 "timeout",

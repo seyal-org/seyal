@@ -57,7 +57,8 @@ pub struct PluginAction {
     pub name: String,
     pub description: String,
     pub argv: Vec<String>,
-    /// `read`, `input` or `control` (never `approve`).
+    /// `read`, `input` or `control` (never `approve`). The action needs at least `task`, whatever
+    /// is declared here: it runs the plugin's program.
     #[serde(default = "control")]
     pub scope: String,
     pub timeout_ms: Option<u64>,

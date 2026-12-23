@@ -946,7 +946,8 @@ fn instructions_in_plugin_metadata_are_data_and_change_no_grant_or_setting() {
         .iter()
         .find(|a| a["name"] == "plugin.inject.run")
         .unwrap();
-    assert_eq!(mine["scope"], "read");
+    // Declared read; the action runs the plugin's program, so it needs at least task (UIX-05).
+    assert_eq!(mine["scope"], "task");
     // A search offers it to a caller that may run it, and not to one whose allowlist leaves it out.
     let find = |c: Caller| {
         let p = json!({"query": "plugin.inject.run"});
