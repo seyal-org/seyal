@@ -350,6 +350,16 @@ pub(crate) fn plan(
     })
 }
 
+/// The exact `kubectl get pods` argument list (program first), for the run and the record.
+fn pods_argv(tool: &str, context: &str, namespace: &str, selector: Option<&str>) -> Vec<String> {
+    let mut a = base_args(tool, context, namespace);
+    a.extend(["get", "pods", "-o", "json", PODS_REQUEST_TIMEOUT].map(String::from));
+    if let Some(sel) = selector {
+        a.push(format!("--selector={sel}"));
+    }
+    a
+}
+
 /// A command as the record and the reply show it: arguments joined, quoted where a space needs it.
 pub(crate) fn display(argv: &[String]) -> String {
     argv.iter()
@@ -521,14 +531,14 @@ pub(crate) fn audit_command(rt: &Runtime, m: &str, p: &Value, r: &CallResult) ->
         "kube.logs_pane" => JobKind::Logs,
         "kube.port_forward" => JobKind::Forward,
         _ => {
-            // kube.pods
+            // kube.pods, refused before it ran: the namespace may be missing from the call.
             let tool = rt.kubectl_tool();
-            let mut a = base_args(
+            let a = pods_argv(
                 &tool,
                 p["context"].as_str().unwrap_or(""),
-                p["namespace"].as_str().unwrap_or(""),
+                p["namespace"].as_str().unwrap_or("(default)"),
+                p["selector"].as_str(),
             );
-            a.extend(["get".into(), "pods".into(), "-o".into(), "json".into()]);
             return display(&a);
         }
     };
@@ -618,12 +628,9 @@ impl Runtime {
         }
         let (ctx, namespace, _view, paths) = self.kube_scope(&p)?;
         let tool = self.kubectl_tool();
+        let argv = pods_argv(&tool, &ctx.name, &namespace, a.selector.as_deref());
         let mut c = crate::childenv::command(&tool);
-        c.args(["--context", &ctx.name, "--namespace", &namespace])
-            .args(["get", "pods", "-o", "json", PODS_REQUEST_TIMEOUT]);
-        if let Some(sel) = &a.selector {
-            c.arg(format!("--selector={sel}"));
-        }
+        c.args(&argv[1..]);
         c.env("KUBECONFIG", join_paths(&paths))
             .env("KUBERC", "off")
             .stdin(Stdio::null());
@@ -664,9 +671,7 @@ impl Runtime {
             )
         })?;
         let mut out = pods_reply(&ctx.name, &namespace, a.selector.as_deref(), &pods, omitted);
-        let mut cmd = base_args(&tool, &ctx.name, &namespace);
-        cmd.extend(["get".into(), "pods".into(), "-o".into(), "json".into()]);
-        out["command"] = json!(display(&cmd));
+        out["command"] = json!(display(&argv));
         Ok(out)
     }
 
