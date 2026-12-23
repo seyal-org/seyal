@@ -214,7 +214,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "remote.open_session",
         Session,
-        "ssh -tt [-p <port>] [-i <identity>] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
+        "ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
         "",
     ),
     row(
@@ -245,28 +245,36 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "host.import_ssh_config",
         NoCommand,
         "ssh -G [-F <file>] -- <alias>",
-        "one local evaluation of your ssh config per listed alias; no connection (ssh runs your own `Match exec` commands and name lookups)",
+        "one local evaluation of your ssh config per listed alias, plus one `ssh -G -F /dev/null -- seyal-import-defaults` for ssh's built-in defaults; no connection (ssh runs your own `Match exec` commands and name lookups)",
     ),
     row(
         "host.export_ssh_config",
         NoCommand,
         "ssh -G [-F <file>] -- <alias>",
-        "only for hosts imported from an ssh config; a local evaluation, no connection",
+        "only for hosts imported from an ssh config, plus one `ssh -G -F /dev/null -- seyal-import-defaults`; a local evaluation, no connection",
     ),
 ];
 
 /// What the placeholders in `REMOTE_COMMANDS` stand for. Every value is ssh arguments or a shell
-/// command except `<dest>`, `<host>` and `<part>`, which are described in words.
+/// command except `<dest>`, `<alias>`, `<file>`, `<host>` and `<part>`, which are described in words.
 pub const PLACEHOLDERS: &[(&str, &str)] = &[
     (
         "<base>",
-        "-o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity> -o IdentitiesOnly=yes] [-J <jump>] -a|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]",
+        "[-F <file>] -o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity> -o IdentitiesOnly=yes] [-J <jump>] -a|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]",
     ),
     (
         "<user-base>",
         "`<base>` without `-o ControlPath`: your ssh config's own ControlPath applies",
     ),
-    ("<dest>", "`[user@]host` of the saved profile"),
+    (
+        "<dest>",
+        "`[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config",
+    ),
+    ("<alias>", "a `Host` name from your ssh config"),
+    (
+        "<file>",
+        "the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead)",
+    ),
     ("<host>", "the destination given to the action"),
     ("<part>", "the partial upload, `<remote_path>.seyal-part`"),
     (
@@ -365,7 +373,10 @@ pub fn markdown() -> Vec<String> {
     out.push("| Placeholder | Stands for |".to_string());
     out.push("|---|---|".to_string());
     for (k, v) in PLACEHOLDERS {
-        let words = matches!(*k, "<dest>" | "<host>" | "<part>" | "<user-base>");
+        let words = matches!(
+            *k,
+            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>"
+        );
         out.push(format!("| `{k}` | {} |", cell(v, !words)));
     }
     out
