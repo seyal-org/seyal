@@ -13,7 +13,12 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use seyal_core::{client::Client, runtime::Runtime, server};
+use seyal_core::{
+    access::{self, Caller},
+    client::Client,
+    runtime::Runtime,
+    server,
+};
 
 const STANDIN: &str = "printf 'ID=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
 const BUSY: &str = "echo 'esc to interrupt'; while :; do sleep 1; done";
@@ -114,8 +119,9 @@ fn report(rt: &Arc<Runtime>, sock: &Path, agent: &str, task: &str, text: &str) {
         .unwrap();
     assert!(
         out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
+        "{}{}",
+        String::from_utf8_lossy(&out.stderr),
+        String::from_utf8_lossy(&out.stdout)
     );
 }
 fn new_child(name: &str) -> Value {
@@ -1062,6 +1068,58 @@ fn a_pane_token_cannot_use_a_task_to_run_a_verify_command() {
         list.as_array().unwrap().iter().all(|a| a["agent"] != "vv"),
         "nothing was started: {list}"
     );
+}
+
+#[test]
+fn a_verify_command_does_not_run_once_the_grant_that_created_the_task_is_revoked() {
+    // The creator's job.start right is checked at creation; the command runs later, so it must
+    // also check the grant still stands (a revoked token cannot leave a command waiting).
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let dir = git_repo("orch-revoked");
+    let marker = dir.join("verify-ran");
+    let id = ok(
+        &rt,
+        "token.issue",
+        json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 600,
+               "scopes": ["read", "input", "task", "control"]}),
+    )["token_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let mut caller = Caller::full();
+    caller.token = Some(id.clone());
+    // Both agents are the person's own: revoking the token must not be what stops them.
+    let mut n = tab_child("vrev");
+    n["cwd"] = json!(dir);
+    ok(&rt, "agent.start", n);
+    ok(&rt, "agent.start", tab_child("boss"));
+    ok(
+        &rt,
+        "agent.mail_grant",
+        json!({"agent": "vrev", "from": "boss"}),
+    );
+    let task = access::with_caller(Some(caller), || {
+        rt.call(
+            "agent.task",
+            json!({"from": "boss", "to": "vrev", "task": "do it",
+                   "verify": {"command": format!("touch {}", marker.display())}}),
+        )
+    })
+    .unwrap_or_else(|e| panic!("agent.task: {} {}", e.code, e.message))["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    until("delivered", || {
+        screen(&rt, "vrev").contains("got: Task").then_some(())
+    });
+    ok(&rt, "token.revoke", json!({"token_id": id}));
+    report(&rt, &sock, "vrev", &task, "fine");
+    let r = await_rt(&rt, &task, 15000);
+    assert_eq!(r["verify"]["ran"], false, "{r}");
+    assert_eq!(r["verify"]["revoked"], true, "{r}");
+    assert_eq!(r["verified"], false, "{r}");
+    assert!(!marker.exists(), "the command must not run");
 }
 
 fn requests(rt: &Arc<Runtime>) -> usize {

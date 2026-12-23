@@ -44,6 +44,8 @@ pub(crate) struct TaskExt {
     pub close: String,
     pub deadline_ms: Option<u64>,
     pub verify: Option<(String, u64)>,
+    /// The grant that created the task with `verify`: the command runs only while it stands.
+    pub verify_grant: Option<String>,
     pub verified: Option<Value>,
     pub text: String,
     pub delivery_secs: u64,
@@ -503,6 +505,7 @@ impl Runtime {
                     e.close = close.into();
                     e.deadline_ms = deadline_ms;
                     e.verify = verify.clone();
+                    e.verify_grant = verify.as_ref().and(Self::grant_token());
                     e.delivery_secs = secs;
                     e.cwd = cwd.clone();
                     e.wake = p["wake"] != false;
@@ -890,16 +893,24 @@ impl Runtime {
     /// non-terminal until the verification has run, so an await never sees `done` early; a cancel
     /// that arrives meanwhile wins.
     fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
-        let Some((verify, cwd)) = self.x_inner(|i| {
+        let Some((verify, cwd, grant)) = self.x_inner(|i| {
             i.tasks.get_mut(id).map(|t| {
                 let e = t.ext.get_or_insert_with(Default::default);
                 e.source = source.into();
-                (e.verify.clone(), e.cwd.clone())
+                (e.verify.clone(), e.cwd.clone(), e.verify_grant.clone())
             })
         }) else {
             return;
         };
-        let verified = verify.map(|(cmd, secs)| self.run_verify(id, &cmd, secs, cwd.as_deref()));
+        let verified = verify.map(|(cmd, secs)| {
+            // The command was allowed by the creator's grant, so it runs only while that grant
+            // stands; a revoked token cannot leave a command waiting to run later.
+            if grant.as_deref().is_some_and(|g| !self.grant_alive(g)) {
+                return json!({"passed": null, "ran": false, "cancelled": true, "revoked": true,
+                    "reason": "revoked: the grant that created this task no longer stands, so the verify command did not run"});
+            }
+            self.run_verify(id, &cmd, secs, cwd.as_deref())
+        });
         self.x_inner(|i| {
             if let Some(t) = i.tasks.get_mut(id) {
                 if is_terminal(&t.status) || t.status == "cancel_requested" {
