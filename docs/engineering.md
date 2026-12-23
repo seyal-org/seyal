@@ -80,8 +80,6 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --relea
 
 ## Faster test loop (optional)
 
-`debug = "line-tables-only"` is set for the dev and test profiles in the root `Cargo.toml`: backtraces keep file and line, binaries are a little smaller. Measured on two `seyal-core` test binaries (`authz`, `packs`): 68,511,464 to 66,089,560 bytes and 67,020,024 to 64,682,264 bytes (about 3.5 percent), far less than the 30 to 50 percent estimated in `docs/design/crate-architecture.md`; most of the size is optimised dependency code.
-
 `scripts/test-nextest.sh` runs the suite through `cargo-nextest` (one process per test, config in `.config/nextest.toml`). It points the cargo target runner at `scripts/test-runner.sh`, so every test process gets its own private HOME, state directory and socket. Install the tool once with `cargo install cargo-nextest --locked` (a development tool, not a dependency). Example: `scripts/test-nextest.sh -p seyal-core --test packs`. It is optional until measured: it has not been run on this repository yet, runs no doctests, and the per-test runner cost (`lsof` cleanup) is unmeasured. `scripts/test.sh` stays the reference and what CI uses.
 
 ## Supply chain

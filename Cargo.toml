@@ -9,14 +9,6 @@ members = ["crates/seyal-protocol", "crates/seyal-client", "crates/seyal-browser
 [patch.crates-io]
 cosmic-text = { path = "third_party/cosmic-text" }
 
-# Line tables are enough for backtraces and panics; full debug info made each test binary about
-# twice as large and slowed every link (docs/engineering.md, "Faster test loop").
-[profile.dev]
-debug = "line-tables-only"
-
-[profile.test]
-debug = "line-tables-only"
-
 # Mirrors the per-product profile (cargo only reads profiles at the workspace root).
 [profile.dev.package."*"]
 opt-level = 2
