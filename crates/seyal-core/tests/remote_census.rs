@@ -47,8 +47,20 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "connections.rs",
         "remote.open_session",
+        2,
+        "Open Pane pressed on a row, or the primary chord on it for a new tab",
+    ),
+    (
+        "palette_rows.rs",
+        "remote.open_session",
         1,
-        "Open Pane pressed on a row",
+        "an Open SSH row of a saved host chosen in the palette",
+    ),
+    (
+        "app/snapshot_cli.rs",
+        "remote.open_session",
+        1,
+        "the scene runner (--snapshot --script, for captures and tests) names it to place the new pane; it runs only a step a script wrote",
     ),
     (
         "connections.rs",

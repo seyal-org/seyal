@@ -16,7 +16,11 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
-echo "$*" >> "$D/log"
+# One write per run, so runs of tests in parallel never land inside each other's line: the shell
+# writes a long line in pieces, cat appends it whole. printf, not echo, leaves backslashes alone.
+printf '%s\n' "$*" > "$D/line.$$"
+cat "$D/line.$$" >> "$D/log"
+rm -f "$D/line.$$"
 PATH="$D:$PATH"
 ctl=""; op=""; master=0; fwd=""; interactive=0
 while [ $# -gt 0 ]; do
