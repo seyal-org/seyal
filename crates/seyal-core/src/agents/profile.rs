@@ -5,7 +5,7 @@
 //! Keys the engine reads today: `[detect]`, `[launch]`, `[mcp]`, `[capabilities].queue`,
 //! `[integration.hooks]` / `[integration.legacy]` (the hook tables the installers use now) and
 //! `[transcript]`. Keys stored for later slices and not acted on yet: `aliases`, `[drivers.acp]`,
-//! `[instructions]`, the ADR-0006 keys of `[integration]` and the other `[capabilities]`.
+//! the ADR-0006 keys of `[integration]` and the other `[capabilities]`.
 
 use std::collections::HashMap;
 
@@ -14,7 +14,8 @@ use serde_json::Value;
 use toml::de::{DeTable, DeValue};
 
 use super::manifest::{
-    GENERIC, HookProfile, KindManifest, LegacyHooks, Manifest, Perm, Rule, TranscriptProfile,
+    GENERIC, HookProfile, InputProfile, Instructions, KindManifest, LegacyHooks, Manifest, Perm,
+    Rule, TranscriptProfile,
 };
 
 /// The profile engine version this build implements (`engine` in a profile).
@@ -102,6 +103,7 @@ const RULE: &[(&str, N)] = &[
     ("confidence", Leaf),
     ("approve_keys", Leaf),
     ("deny_keys", Leaf),
+    ("auto", Leaf),
 ];
 const PERM: &[(&str, N)] = &[("name", Leaf), ("args", Leaf), ("weakens", Leaf)];
 const EVENT: &[(&str, N)] = &[("event", Leaf), ("report", Leaf)];
@@ -198,7 +200,14 @@ const TOP: &[(&str, N)] = &[
             ),
         ]),
     ),
-    ("instructions", T(&[("mechanism", Leaf), ("path", Leaf)])),
+    (
+        "instructions",
+        T(&[("mechanism", Leaf), ("path", Leaf), ("verified", Leaf)]),
+    ),
+    (
+        "input",
+        T(&[("marks", Leaf), ("borders", Leaf), ("placeholders", Leaf)]),
+    ),
     ("mcp", T(&[("register", Leaf), ("list", Leaf)])),
     (
         "capabilities",
@@ -336,6 +345,8 @@ struct RuleDoc {
     approve_keys: Vec<String>,
     #[serde(default)]
     deny_keys: Vec<String>,
+    #[serde(default)]
+    auto: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -410,6 +421,7 @@ struct Doc {
     drivers: Drivers,
     integration: Option<Integration>,
     instructions: Option<Value>,
+    input: Option<InputProfile>,
     mcp: Option<Mcp>,
     capabilities: Option<Value>,
     transcript: Option<TranscriptProfile>,
@@ -521,8 +533,31 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         mcp,
         capabilities,
         transcript,
+        input,
         ..
     } = doc;
+    let instructions = doc
+        .instructions
+        .as_ref()
+        .map(|v| {
+            let mode = v.get("mechanism").and_then(Value::as_str).unwrap_or("");
+            let path = v
+                .get("path")
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .map(|p| p.as_str().map(String::from))
+                        .collect::<Option<Vec<_>>>()
+                })
+                .unwrap_or(None)
+                .ok_or_else(|| invalid("instructions.path", "must be a list of names"))?;
+            Ok::<_, ProfileError>(Instructions {
+                mode: mode.into(),
+                path,
+                verified: v.get("verified").and_then(Value::as_bool).unwrap_or(false),
+            })
+        })
+        .transpose()?;
     let queue = capabilities
         .as_ref()
         .and_then(|c| c.get("queue"))
@@ -604,6 +639,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             tail: r.tail.unwrap_or(25),
             approve_keys: r.approve_keys,
             deny_keys: r.deny_keys,
+            auto: r.auto,
         })
         .collect();
     let (mut hooks, mut legacy, mut declared) = (None, None, None);
@@ -663,6 +699,8 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         hooks,
         legacy_hooks: legacy,
         transcript,
+        instructions,
+        input,
         profile: Some(ProfileMeta {
             id: id.clone(),
             version: doc.version,
@@ -739,6 +777,16 @@ pub(crate) fn stock_generic_rules() -> &'static [Rule] {
             _ => panic!("the first bundled profile is the shared one"),
         });
     &STOCK
+}
+
+/// The shared input profile of the bundled `generic` profile.
+pub(crate) fn stock_generic_input() -> InputProfile {
+    static STOCK: std::sync::LazyLock<InputProfile> =
+        std::sync::LazyLock::new(|| match parse(BUNDLED[0]) {
+            Ok(p) if p.id == GENERIC => p.kind.input.unwrap_or_default(),
+            _ => panic!("the first bundled profile is the shared one"),
+        });
+    STOCK.clone()
 }
 
 /// The `.toml` files directly in `dir` (not symlinks, at most [`MAX_FILE`] bytes), by name, each

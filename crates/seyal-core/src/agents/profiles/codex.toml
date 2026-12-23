@@ -112,3 +112,7 @@ equals = "assistant"
 path = ["payload", "content"]
 item_types = ["output_text"]
 field = "text"
+
+[instructions]
+mechanism = "managed_block"
+path = [".codex", "AGENTS.md"]

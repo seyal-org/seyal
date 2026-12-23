@@ -288,6 +288,15 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("agent.start_preset", "control frame"),
     ("agent.delegate", "control frame"),
     ("agent.handover", "control frame"),
+    ("agent.task", "control frame; task text 8 KiB"),
+    (
+        "agent.await",
+        "at most 16 tasks, each result bounded to 16 KiB",
+    ),
+    (
+        "agent.guide",
+        "fixed guide text under 8 KiB plus a path and one command",
+    ),
     ("request.create", "control frame"),
     ("task.draft_save", "control frame"),
     ("task.create", "control frame"),
@@ -437,6 +446,7 @@ fn every_action_that_moves_content_has_a_reviewed_bound() {
 /// fit the 64 KiB control class by their shape. Every other read action is in `CONTENT_ACTIONS`
 /// (reviewed bound) or is a listing/metadata/screen-class reply by `reply_class`.
 const FITS_CONTROL: &[&str] = &[
+    "agent.approvals",
     "browser.screenshot",
     "core.restrict",
     "core.info",
@@ -721,6 +731,9 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 /// `wait`), with the actions it can hold a caller in. A new file with such a site fails the test
 /// until someone lists it and says which actions block; each listed action must then be a waiting
 /// method or a reviewed exclusion. Internal sites (a child reaped, a lifecycle join) list none.
+// `agent.task_cancel` waits up to 5 s with a `thread::sleep` poll in agents/task.rs (plus 1.5 s for
+// each `agent.cancel` it sends, which itself waits to see the agent stop), which no needle below
+// matches; it is in WAITING_METHODS (the waiting pool) for that reason, so it is not listed here.
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.
@@ -731,6 +744,11 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
     ("childenv.rs", &[]),
+    // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
+    // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
+    // it (agent.start, agent.task with `new`, pane.new); it is an accepted exception to the
+    // waiting pool, bounded and rare, because the lookup happens once and is then cached.
+    ("agent_path.rs", &[]),
     // A wait queued behind an earlier core.restrict waits (in 50 ms slices, cancellable) for that
     // routine request to finish before it takes its own connection.
     ("mcp.rs", &["agent.wait"]),
@@ -1124,6 +1142,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("agent.handovers", json!({})),
         ("agent.describe", json!({"agent": a0})),
         ("agent.blocked", json!({"agent": a0})),
+        ("agent.approvals", json!({"limit": 16})),
         ("agent.explain", json!({"agent": a0})),
         ("agent.discover", json!({"agent": a0})),
         ("agent.auto_detect", json!({})),

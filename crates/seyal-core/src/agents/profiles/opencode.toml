@@ -9,6 +9,17 @@ order = 4
 
 [detect]
 
+# Rules from a recorded screen (tests/fixtures/screens).
+[[detect.rules]]
+id = "working-esc-interrupt"
+state = "working"
+contains = ["esc interrupt"]
+
+[[detect.rules]]
+id = "composer-idle"
+state = "idle"
+contains = ["ctrl+p commands", "╹▀▀▀"]
+
 [launch]
 command = ["opencode"]
 hide_presets = true

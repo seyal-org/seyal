@@ -19,6 +19,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "actions.search",
             "activity.state",
             "adapter.get",
+            "agent.approvals",
             "agent.auto_detect",
             "agent.blocked",
             "agent.children",
@@ -27,7 +28,9 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "agent.describe",
             "agent.discover",
             "agent.explain",
+            "agent.await",
             "agent.get",
+            "agent.guide",
             "agent.handovers",
             "agent.inbox",
             "agent.list",
@@ -229,6 +232,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "adapter.negotiate",
             "agent.attach",
             "agent.cancel",
+            "agent.task_cancel",
             "agent.delegation_result",
             "agent.focus",
             "agent.label",
@@ -450,6 +454,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
         &[
             "workspace.activate_slot",
             "agent.handover",
+            "agent.task",
             "diff.view",
             "fan.verify",
             "handoff.live",
@@ -554,6 +559,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
         &[
             "notify.config",
             "agent.answer",
+            "agent.grant",
             "agent.mail_grant",
             "agent.mail_policy",
             "agents.mode",
@@ -605,9 +611,11 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
     (
         Sensitivity::Content,
         &[
+            "agent.approvals",
             "agent.blocked",
             "agent.children",
             "agent.delegation",
+            "agent.await",
             "agent.delegation_result",
             "agent.describe",
             "agent.explain",

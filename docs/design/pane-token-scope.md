@@ -46,3 +46,17 @@ exact one-use approvals, scope narrowing, and unrelated targets.
 **Not in release 2026.12.16.** A pane token may call `thread.get` (scope `read`) on its own agent and descendants, as it may call `agent.get` and `agent.read` there. The live pane spawn tree determines descendants. The spawn gate denies reads of ancestors, siblings and unrelated agents. Delegation tasks and handovers grant no additional read authority. The handler decides the rule again for the agent record whose thread it returns. A thread and the reported context belong to that record: they move with a rename and end when the record closes. A name moved or reused between the gate and the read cannot expose another agent's data; such a read fails with `agent_replaced` and can be retried.
 
 **Not in release 2026.12.16.** `thread.transcript` uses the same lineage rule. See [reading an agent's transcript](agent-transcript-read.md).
+
+## Orchestrating from a pane
+
+A pane token is an orchestrator for the panes and agents it started, found by spawn lineage, and for nothing else.
+
+- `agent.list`, `session.list` and `layout.get` work with `read`, and answer for the pane itself and its descendants only (`layout.get` returns that view, not the full model). A saved host is not reachable this way.
+- `agent.close`, `pane.terminate` and `pane.close` end a descendant pane. The caller's own pane and every other pane are refused.
+- `pane.split` and `agent.start` may anchor on the caller's own pane or a pane it started.
+- `agent.result` is the receiver's report of a handed-over task. To read what a started agent answered, use `agent.read`, `thread.get` or `agent.prompt` with `wait`.
+- A pane token never answers a child's approval prompt, grants others the right to, or changes `agents.approval_rules` (all need `approve`); see the approval routing section of [agent-orchestration](agent-orchestration.md).
+- A denial names the identity that was checked (the pane's agent and session).
+
+Core tests: `tests/orch_pane_token.rs`.
+- `pane.new` and `session.create` from a pane token must say what to run (a non-empty `argv`; for `pane.new` a non-empty `text` also counts; `dir`, `tab` and `title` only place or name the pane). An empty request is refused instead of opening a login shell. `pane.split` is exempt: it names its pane and direction. The person, the app and the CLI keep the old default. `pane.new` now reports `placed`, `runs` and `focused`.

@@ -349,6 +349,10 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        "skill" if args.clone().any(|a| a == "--short") => {
+            print!("{}", crate::orch_skill::guide());
+            return Ok(());
+        }
         "skill" => {
             // Version-matched agent guide, generated from the action registry (never hand-written drift).
             println!(

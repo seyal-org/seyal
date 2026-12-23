@@ -376,6 +376,24 @@ pub const DEFS: &[Def] = &[
         description: "Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval",
     },
     Def {
+        key: "agents.max_parallel_turns",
+        kind: Kind::Int(1, 32),
+        default: || json!(4),
+        description: "Most tasks one orchestrating root may have delivered and running at once; more needs a person's approval",
+    },
+    Def {
+        key: "agents.command_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports",
+    },
+    Def {
+        key: "agents.approval_rules",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it",
+    },
+    Def {
         key: "agents.wrappers",
         kind: Kind::Text,
         default: || json!(""),
@@ -787,6 +805,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Bool,
         default: || json!(false),
         description: "Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it)",
+    },
+    Def {
+        key: "agent.draft_wait_secs",
+        kind: Kind::Int(1, 3_600),
+        default: || json!(120),
+        description: "How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person",
     },
     Def {
         key: "agent.human_grace_secs",

@@ -64,6 +64,30 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task?}",
     },
     ActionSpec {
+        name: "agent.guide",
+        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; the answer's apply field names the call that does it, after a confirm",
+        scope: "read",
+        params: "{kind?}",
+    },
+    ActionSpec {
+        name: "agent.task",
+        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). It runs in the agent's own visible pane; a new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs in the child's directory when it finishes; close never|when_clean; deadline_secs. Returns {task}; read it with agent.await",
+        scope: "control",
+        params: "{to?, new?, thread?, task, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
+    },
+    ActionSpec {
+        name: "agent.await",
+        description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. A blocked task returns at once. Refuses an await that would close a wait cycle",
+        scope: "read",
+        params: "{tasks:[task], mode?, timeout_ms?, from?}",
+    },
+    ActionSpec {
+        name: "agent.task_cancel",
+        description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer says requested or confirmed: confirmed only when the screen no longer shows work",
+        scope: "control",
+        params: "{task, tree?}",
+    },
+    ActionSpec {
         name: "agent.result",
         description: "The receiver of a handover or delegation reports its result to the sender (its own pane identity proves who it is)",
         scope: "input",

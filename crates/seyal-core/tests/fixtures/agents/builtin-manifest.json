@@ -188,6 +188,15 @@
    "identify": [
     "claude"
    ],
+   "instructions": {
+    "mode": "skill_dir",
+    "path": [
+     ".claude",
+     "skills",
+     "seyal-orchestrator"
+    ],
+    "verified": false
+   },
    "legacy_hooks": {
     "events": [
      [
@@ -277,6 +286,18 @@
      ],
      "id": "trust-folder",
      "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "❯",
+      "────────"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
      "tail": 25
     }
    ],
@@ -388,6 +409,14 @@
    "identify": [
     "codex"
    ],
+   "instructions": {
+    "mode": "managed_block",
+    "path": [
+     ".codex",
+     "AGENTS.md"
+    ],
+    "verified": false
+   },
    "legacy_hooks": {
     "events": [
      [
@@ -552,6 +581,21 @@
    "efforts": [],
    "hide_presets": false,
    "identify": [],
+   "input": {
+    "borders": [
+     "│",
+     "┃",
+     "|"
+    ],
+    "marks": [
+     ">",
+     "❯",
+     "›"
+    ],
+    "placeholders": [
+     "try \""
+    ]
+   },
    "mcp_add": [],
    "mcp_list": [],
    "model_args": [],
@@ -632,12 +676,42 @@
      ],
      "confidence": "high",
      "contains": [
-      "approve"
+      "approve?"
      ],
      "deny_keys": [
       "Escape"
      ],
      "id": "approve",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "approve this exact command"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "approve-exact-command",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "allow command?"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "allow-command",
      "state": "blocked",
      "tail": 25
     },
@@ -1142,7 +1216,31 @@
    "process_names": [],
    "queue": false,
    "resume": [],
-   "rules": []
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc interrupt"
+     ],
+     "deny_keys": [],
+     "id": "working-esc-interrupt",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "ctrl+p commands",
+      "╹▀▀▀"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
+     "tail": 25
+    }
+   ]
   },
   "pi": {
    "command": [

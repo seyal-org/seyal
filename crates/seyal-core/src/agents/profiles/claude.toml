@@ -17,6 +17,13 @@ state = "blocked"
 contains = ["quick safety check", "enter to confirm"]
 deny_keys = ["Escape"]
 
+# The input box: a mark line between two rules, with a footer that changes with its mode. Work and
+# blocks outrank this rule (recorded screen, tests/fixtures/screens).
+[[detect.rules]]
+id = "composer-idle"
+state = "idle"
+contains = ["❯", "────────"]
+
 [launch]
 command = ["claude"]
 resume = ["claude", "--resume", "{session}"]
@@ -165,3 +172,7 @@ equals = "assistant"
 path = ["message", "content"]
 item_types = ["text"]
 field = "text"
+
+[instructions]
+mechanism = "skill_dir"
+path = [".claude", "skills", "seyal-orchestrator"]

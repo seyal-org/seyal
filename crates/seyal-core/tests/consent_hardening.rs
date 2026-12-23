@@ -283,9 +283,10 @@ fn a_no_keeps_the_value_and_the_same_file_does_not_ask_again() {
 #[test]
 fn every_consent_key_is_held() {
     let (r, _d, f) = adopted("every");
-    let text = "version = 1\n[mcp]\ngrant = true\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n";
+    let text = "version = 1\n[mcp]\ngrant = true\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n[agents]\napproval_rules = '[{\"decision\":\"deny\"}]'\n";
     let keys = [
         "mcp.grant",
+        "agents.approval_rules",
         "update.auto_check",
         "update.release_source",
         "timeline.states",
@@ -301,12 +302,12 @@ fn every_consent_key_is_held() {
     for (k, v) in keys.iter().zip(&before) {
         assert_eq!(&value(&r, k), v, "{k} changed without approval");
     }
-    assert_eq!(pending(&r).len(), 10);
+    assert_eq!(pending(&r).len(), 11);
     // Reloading the file as an agent changes nothing either, and does not ask twice.
     access::with_caller(Some(agent()), || {
         ok(&r, "config.reload", json!({"path": f}));
     });
-    assert_eq!(pending(&r).len(), 10);
+    assert_eq!(pending(&r).len(), 11);
 }
 
 #[test]

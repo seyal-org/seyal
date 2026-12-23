@@ -231,7 +231,7 @@ impl Runtime {
         let wake_text = format!(
             "[seyal] new agent mail #{id}: read it with agent.mail_read, then agent.mail_ack its id"
         );
-        let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), || {
+        let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), false, || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
                 if per.wake != "idle"
@@ -250,8 +250,9 @@ impl Runtime {
                 Ok(())
             })
         });
-        if sent.is_err() {
-            return json!({"mode": mode, "woken": false, "reason": "not_idle"});
+        if let Err(e) = &sent {
+            let reason = if e.code == "person_draft" { "person_draft" } else { "not_idle" };
+            return json!({"mode": mode, "woken": false, "reason": reason});
         }
         json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})
     }
@@ -502,7 +503,7 @@ impl Runtime {
         let Some((next, typed)) = next.flatten() else {
             return;
         };
-        let sent = self.submit_agent_input(n, sid, evidence, Some(&typed), || {
+        let sent = self.submit_agent_input(n, sid, evidence, Some(&typed), false, || {
             self.x_per(n, sid, |p| {
                 let q = p
                     .queue
