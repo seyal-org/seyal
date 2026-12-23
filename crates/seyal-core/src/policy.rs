@@ -301,6 +301,49 @@ const CHECKED_IN_HANDLER: &[(&str, &str)] = &[("history.restore", "from")];
 /// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
 const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
 
+/// Authority-effect actions that need less than admin or approve, with the reason each is as it is
+/// (reviewed once; a new entry needs the same). No profile resolves to an Authority action, so none
+/// of these reaches a granted adapter.
+const AUTHORITY_BELOW_APPROVE: &[(&str, &str)] = &[
+    ("core.restrict", "only narrows the caller's own connection"),
+    (
+        "core.auth",
+        "presents a token; only narrows, and a pane cap holds",
+    ),
+    (
+        "approval.request",
+        "asks a person; nothing runs until the person approves",
+    ),
+    (
+        "plugin.stage",
+        "stages files; activation is a person's approved request",
+    ),
+    ("plugin.install", "installs under an approved request"),
+    (
+        "plugin.link",
+        "pins a folder; activation is a person's approved request",
+    ),
+    ("plugin.unlink", "removes a link, giving up authority"),
+    (
+        "plugin.activate",
+        "needs the person's approved request showing every entry",
+    ),
+    ("plugin.disable", "removes authority"),
+    ("market.install", "installs under an approved request"),
+    (
+        "agent.mail_policy",
+        "sets mail wake mode between agents of one person",
+    ),
+    (
+        "agent.mail_grant",
+        "lets one agent mail another; bounded by the same person's agents",
+    ),
+    (
+        "secret.job",
+        "takes stored secrets by name only, bound to an approval digest",
+    ),
+];
+
 /// Targeted actions with a tab, direction or others parameter that reach only the pane they name.
 const REACHES_ONLY_TARGET: &[&str] = &[];
 
@@ -408,6 +451,15 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
         }
         if !limited && p.cancellation == Cancellation::Deadline {
             out.push(format!("{n}: declares a deadline but takes no time limit"));
+        }
+        if p.effect == Effect::Authority
+            && !matches!(s.scope, "admin" | "approve")
+            && !AUTHORITY_BELOW_APPROVE.iter().any(|(a, _)| *a == n)
+        {
+            out.push(format!(
+                "{n}: changes who may do what but needs only scope {}; require admin or approve, or review it into AUTHORITY_BELOW_APPROVE",
+                s.scope
+            ));
         }
         if open && p.effect == Effect::Execute {
             out.push(format!("{n}: an open action cannot execute"));

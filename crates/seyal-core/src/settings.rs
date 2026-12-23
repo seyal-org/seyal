@@ -497,6 +497,19 @@ fn bare_row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
     row(d, s, client, false)
 }
 
+/// A setting's value as a read shows it: a string that matches a secret rule (the key names a
+/// secret, or the text looks like a credential) is masked. No setting is meant to hold one; this
+/// keeps a pasted credential from being read back through `settings.get` or `config.print`.
+pub(crate) fn shown_value(key: &str, v: Value) -> Value {
+    match v {
+        Value::String(s) if !s.is_empty() && crate::redact::is_secret_key(key) => {
+            Value::String("[redacted]".into())
+        }
+        Value::String(s) => Value::String(crate::redact::scrub(&s, &[])),
+        other => other,
+    }
+}
+
 fn self_get(st: &Settings, key: &str) -> Value {
     st.get(key).unwrap_or(Value::Null)
 }
@@ -642,6 +655,7 @@ impl Runtime {
                     v["presentation"] = crate::settings_meta::presentation(d);
                 }
                 v["key"] = json!(a.key);
+                v["value"] = shown_value(&a.key, v["value"].take());
                 Ok(v)
             }
             "settings.set" => {

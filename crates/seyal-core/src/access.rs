@@ -202,7 +202,7 @@ fn widening(method: &str) -> &'static [&'static str] {
 /// every other pane, moving focus to a neighbour, moving a pane into another tab, changing the tab
 /// shown. A target-restricted caller may not call them whatever it names (HNA-01, HND-04). A new
 /// action with such an effect is added here; `policy::problems` flags the likely ones.
-pub(crate) const BEYOND_TARGET: &[&str] = &[
+pub const BEYOND_TARGET: &[&str] = &[
     "pane.close_others",
     "pane.cycle",
     "pane.focus_directional",

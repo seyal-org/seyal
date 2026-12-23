@@ -152,18 +152,7 @@ pub(crate) use crate::platform::now_ms;
 
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
 pub(crate) fn sanitize(s: &str, max: usize, multiline: bool) -> String {
-    let mut out = String::new();
-    // A remote URL in git's output or a reply never carries the user and token it was set up with.
-    for c in crate::redact::strip_url_userinfo(s).chars() {
-        let keep = !c.is_control() || (multiline && (c == '\n' || c == '\t'));
-        if keep {
-            if out.len() + c.len_utf8() > max {
-                break;
-            }
-            out.push(c);
-        }
-    }
-    out
+    crate::redact::sanitize_text(s, max, multiline)
 }
 
 pub(crate) fn sha_hex(parts: &[&str]) -> String {

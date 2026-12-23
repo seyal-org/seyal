@@ -622,7 +622,7 @@ impl Runtime {
 /// through: any other `word: ` prefix of remote text (`sh: seyalctl: not found`) is part of the
 /// message of a generic `remote_failed`, never a made-up code.
 fn remote_error(text: &str) -> ErrorBody {
-    let text = &crate::agents::sanitize(text, 2000, true);
+    let text = &crate::redact::sanitize_text(text, 2000, true);
     match text.split_once(": ") {
         Some((code, msg)) if crate::api_schema::ERROR_CODES.contains(&code) => err(code, msg),
         _ => err("remote_failed", text),

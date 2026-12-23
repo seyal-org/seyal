@@ -96,6 +96,22 @@ pub fn strip_url_userinfo(text: &str) -> String {
     out
 }
 
+/// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
+pub fn sanitize_text(s: &str, max: usize, multiline: bool) -> String {
+    let mut out = String::new();
+    // A remote URL in git's output or a reply never carries the user and token it was set up with.
+    for c in crate::redact::strip_url_userinfo(s).chars() {
+        let keep = !c.is_control() || (multiline && (c == '\n' || c == '\t'));
+        if keep {
+            if out.len() + c.len_utf8() > max {
+                break;
+            }
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Masks the value after `key=` / `key:` on each line, and any `syt_` token.
 pub fn redact(text: &str) -> String {
     let text = &strip_url_userinfo(text);

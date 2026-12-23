@@ -744,7 +744,7 @@ pub const DEFS: &[Def] = &[
         key: "mcp.profile",
         kind: Kind::Choice(&["curated", "full"]),
         default: || json!("curated"),
-        description: "Tools the MCP server offers agents: a short curated set, or every action",
+        description: "Tools the MCP server lists for agents: a short curated set, or every action. It shapes the list only; what a call may do is decided by the grant (see mcp.grant)",
     },
     Def {
         key: "mcp.grant",
@@ -756,13 +756,13 @@ pub const DEFS: &[Def] = &[
         key: "mcp.tools_allow",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Extra action names (comma separated) to expose as MCP tools in the curated profile",
+        description: "Extra action names (comma separated) to list as MCP tools in the curated profile. List only: it does not widen what the grant allows",
     },
     Def {
         key: "mcp.tools_deny",
         kind: Kind::Text,
         default: || json!(""),
-        description: "MCP tool names (comma separated) to hide from agents",
+        description: "MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list",
     },
     Def {
         key: "term.reduced_motion",

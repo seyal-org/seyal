@@ -327,7 +327,7 @@ pub(crate) fn git(dir: &str, args: &[&str]) -> Result<String, ErrorBody> {
     } else {
         Err(err(
             "git_failed",
-            crate::agents::sanitize(String::from_utf8_lossy(&o.stderr).trim(), 2000, true),
+            crate::redact::sanitize_text(String::from_utf8_lossy(&o.stderr).trim(), 2000, true),
         ))
     }
 }

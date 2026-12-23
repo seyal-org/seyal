@@ -1219,3 +1219,61 @@ fn a_request_cancel_needs_the_requester_or_approve_and_text_is_one_plain_line() 
     assert_eq!(e.code, "denied", "{}", e.message);
     rt.call("request.cancel", json!({"id": id})).unwrap();
 }
+
+#[test]
+fn a_secret_looking_setting_value_is_masked_when_read_back() {
+    // HNC-09: settings.get and config.print are readable by every profile.
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "mcp.tools_allow", "value": "ghp_abcdefghijklmnopqrstuvwxyz0123"}),
+    )
+    .unwrap();
+    let got = rt
+        .call("settings.get", json!({"key": "mcp.tools_allow"}))
+        .unwrap();
+    assert!(!got.to_string().contains("ghp_abcdef"), "{got}");
+    let printed = rt.call("config.print", json!({})).unwrap().to_string();
+    assert!(!printed.contains("ghp_abcdef"), "{printed}");
+}
+
+#[test]
+fn the_profile_preview_names_the_programs_it_can_run_and_the_dynamic_actions() {
+    // EXT-01, ARC-04, UIX-04: the preview says what the default mcp profile really grants.
+    let v = seyal_core::profiles::find("mcp").unwrap().view(false);
+    let runs = v["runs_programs"].to_string();
+    assert!(runs.contains("job.start"), "{runs}");
+    assert!(v["dynamic_actions"].as_str().unwrap().contains("@dynamic"));
+    assert!(v["opt_in"].as_str().unwrap().contains("mcp.grant"));
+    assert!(v["tool_list"].as_str().unwrap().contains("not what"));
+}
+
+#[test]
+fn authority_actions_need_admin_or_approve_and_no_listed_action_is_unknown() {
+    // AUZ-03, ARC-09: an Authority effect below admin/approve is a registry problem, and every
+    // registered action is dispatched (none answers unknown_method for empty params).
+    let rt = Runtime::new();
+    let mut specs: Vec<ActionSpec> = ACTIONS.to_vec();
+    specs.retain(|s| s.name != "token.revoke");
+    specs.push(spec("token.revoke", "read", "{token_id}"));
+    let p = policy::problems(&specs);
+    assert!(
+        p.iter()
+            .any(|m| m.contains("token.revoke: changes who may do what")),
+        "{p:?}"
+    );
+    let mut unserved = vec![];
+    for a in ACTIONS.iter() {
+        if matches!(a.name, "core.stop" | "session.close") {
+            continue; // do not stop the runtime or depend on a session
+        }
+        if let Err(e) = rt.call(a.name, json!({}))
+            && e.code == "unknown_method"
+        {
+            unserved.push(a.name);
+        }
+    }
+    // These are answered by the connection itself (server.rs), not by `Runtime::call`.
+    unserved.retain(|n| !matches!(*n, "core.restrict" | "core.auth"));
+    assert!(unserved.is_empty(), "listed but not served: {unserved:?}");
+}

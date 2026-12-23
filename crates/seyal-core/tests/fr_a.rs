@@ -880,6 +880,11 @@ fn every_targeted_action_requires_its_targets_and_every_other_mutating_action_is
                 p.insert((*k).into(), json!(good(kind)));
             }
             let p = Value::Object(p);
+            if access::BEYOND_TARGET.contains(&a.name) {
+                // Reaches beyond its target: refused to a target-restricted caller (HNA-01).
+                assert!(caller.authorize(a.name, a.scope, &p).is_err(), "{}", a.name);
+                continue;
+            }
             assert!(
                 caller.authorize(a.name, a.scope, &p).is_ok(),
                 "{} refuses its own targets",

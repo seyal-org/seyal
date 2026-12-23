@@ -151,7 +151,14 @@ impl Profile {
             "name": self.name, "description": self.description, "scopes": self.scopes,
             "action_count": actions.len(), "targets": self.targets,
             "max_ttl_secs": self.max_ttl_secs,
-            "opt_in": "none of this is held until a person issues a grant from the profile (token.issue, confirm:true)",
+            "opt_in": if self.name == "mcp" {
+                "held by an adapter without a token while mcp.grant is on (it is on by default for a fresh install), and by any grant made from the profile (token.issue, confirm:true)"
+            } else {
+                "none of this is held until a person issues a grant from the profile (token.issue, confirm:true)"
+            },
+            "runs_programs": actions.iter().filter(|a| crate::policy::of_name(a).is_some_and(|p| p.effect == Effect::Execute)).collect::<Vec<_>>(),
+            "dynamic_actions": self.dynamic.then_some("also every action an application or an approved plugin registers at run time, up to this profile's scopes (@dynamic); a plugin action needs at least task"),
+            "tool_list": "the mcp.profile, mcp.tools_allow and mcp.tools_deny settings change which tools the MCP server lists, not what this profile may call",
             "isolation": access::isolation_status()["managed_callers"],
             "isolation_note": "same OS user: scopes and actions limit a well-behaved client, not a hostile process of this user",
         });
