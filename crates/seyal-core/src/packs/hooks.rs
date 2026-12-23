@@ -36,6 +36,15 @@ use crate::{
 pub(crate) trait PackHooks: Send + Sync {
     /// The pack id in [`super::PACKS`].
     fn id(&self) -> &'static str;
+    /// Typed access to the pack's own state, for its tests and nothing else (core never downcasts).
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+    /// Once, at the end of `Runtime::new`, for every registered pack (on or off). A pack notes what
+    /// it needs from the runtime and, when it is on, starts the standing work it already has in its
+    /// own store (jobs to restore, a persisted schedule). Nothing else starts here: an idle pack
+    /// allocates and runs nothing.
+    fn boot(&self, _rt: &Arc<Runtime>) {}
     /// Whether this pack serves `action` (one of its owned actions).
     fn handles(&self, _action: &str) -> bool {
         false
@@ -76,6 +85,23 @@ pub(crate) trait PackHooks: Send + Sync {
     fn privacy_delete(&self, _kind: &str) -> Option<Vec<String>> {
         None
     }
+    /// Service shutdown: stop what it runs, waiting up to `grace` for processes, and say how many
+    /// objects that stopped (a job is stopped here, not twice).
+    fn stop_work(&self, _grace: Duration) -> usize {
+        0
+    }
+    /// The data of an export `kind` it owns (`privacy.export`), or `None` when it owns none.
+    fn privacy_export(&self, _kind: &str) -> Option<Value> {
+        None
+    }
+    /// Names of its locks a panic poisoned; with `repair` the poison is cleared as well.
+    fn locks(&self, _repair: bool) -> Vec<&'static str> {
+        Vec::new()
+    }
+    /// Stores that could not write what they hold (shown in `core.health.write_failures`).
+    fn write_failures(&self) -> Vec<Value> {
+        Vec::new()
+    }
     /// Stop everything it runs (service shutdown, or the pack being turned off with `confirm`).
     fn shutdown(&self) {}
     /// The scope of a dynamic action only this pack knows (for example a plugin action).
@@ -97,7 +123,10 @@ pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>);
 
 /// Every pack that has been moved onto hooks. Add one line per migrated pack.
 pub(crate) fn builtin() -> PackRegistry {
-    PackRegistry(vec![Arc::new(super::browser::BrowserPack::default())])
+    PackRegistry(vec![
+        Arc::new(super::browser::BrowserPack::default()),
+        Arc::new(super::automation::AutomationPack::default()),
+    ])
 }
 
 impl PackRegistry {
@@ -110,6 +139,45 @@ impl PackRegistry {
         self.0
             .iter()
             .filter(|h| rt.pack_state(h.id()) == PackState::On)
+    }
+
+    /// Starts each pack's standing work. Every pack is told, on or off: it checks for itself.
+    pub(crate) fn boot(&self, rt: &Arc<Runtime>) {
+        for h in &self.0 {
+            crate::runtime::state::contain(rt, h.id(), || h.boot(rt));
+        }
+    }
+
+    /// Typed state of pack `id` (tests only).
+    #[cfg(test)]
+    pub(crate) fn state<T: 'static>(&self, id: &str) -> Option<&T> {
+        self.get(id)?.as_any()?.downcast_ref()
+    }
+
+    /// Service shutdown: how many objects the packs stopped. Reaches every pack, on or off.
+    pub(crate) fn stop_work(&self, rt: &Runtime, grace: Duration) -> usize {
+        self.0
+            .iter()
+            .map(|h| crate::runtime::state::contain(rt, h.id(), || h.stop_work(grace)).unwrap_or(0))
+            .sum()
+    }
+
+    /// What every pack runs now. Not filtered by state: an off pack has stopped its objects, and
+    /// callers on a hot path must not take the settings lock.
+    pub(crate) fn live_objects(&self) -> Vec<Value> {
+        self.0.iter().flat_map(|h| h.live_objects()).collect()
+    }
+
+    pub(crate) fn privacy_export(&self, kind: &str) -> Option<Value> {
+        self.0.iter().find_map(|h| h.privacy_export(kind))
+    }
+
+    pub(crate) fn locks(&self, repair: bool) -> Vec<&'static str> {
+        self.0.iter().flat_map(|h| h.locks(repair)).collect()
+    }
+
+    pub(crate) fn write_failures(&self) -> Vec<Value> {
+        self.0.iter().flat_map(|h| h.write_failures()).collect()
     }
 
     pub(crate) fn handler(&self, action: &str) -> Option<&Arc<dyn PackHooks>> {

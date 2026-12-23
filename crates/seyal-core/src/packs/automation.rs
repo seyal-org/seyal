@@ -1,0 +1,223 @@
+//! The Automation pack: jobs, schedules, scripts, tapes, captures, background work, flows,
+//! isolation, tools and job secrets. With the pack on, its actions behave as they did before packs
+//! existed.
+//!
+//! Owns the job table (allocated on the first job action, or at boot when job logs from an earlier
+//! run are on disk). The scheduler has no thread: while the pack is on, its tick (the supervisor's
+//! 100 ms) sweeps finished jobs and, every 500 ms, runs the scheduler driver, which does work only
+//! when a schedule or a subscription exists. Schedules, flows and tools keep their data in the
+//! shared `more` store for now.
+
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU32, Ordering},
+    },
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+
+use super::{Owner, PackState, hooks::PackHooks, owner_of};
+use crate::{
+    jobs::{Jobs, command_line},
+    runtime::{CallResult, Runtime, err},
+    sync::LockExt,
+};
+
+/// The scheduler driver runs on every this-many supervisor ticks (100 ms each).
+const DRIVER_EVERY: u32 = 5;
+
+#[derive(Default)]
+pub(crate) struct AutomationPack {
+    jobs: OnceLock<Mutex<Jobs>>,
+    /// Where job logs are spooled (noted at boot), so a privacy delete reaches logs left on disk
+    /// even while the pack never started or is off.
+    spool: OnceLock<PathBuf>,
+    ticks: AtomicU32,
+}
+
+impl AutomationPack {
+    /// The job table, restoring spooled logs from an earlier run on first use.
+    fn jobs(&self, rt: &Runtime) -> &Mutex<Jobs> {
+        self.jobs.get_or_init(|| {
+            let jobs = Mutex::new(Jobs::default());
+            if let Some(d) = &rt.st.dir {
+                Runtime::restore_jobs(&jobs, d.join("jobs"));
+            }
+            jobs
+        })
+    }
+}
+
+impl PackHooks for AutomationPack {
+    fn id(&self) -> &'static str {
+        "automation"
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn boot(&self, rt: &Arc<Runtime>) {
+        let Some(d) = &rt.st.dir else { return };
+        let dir = d.join("jobs");
+        // Standing work: job logs an earlier run left are restored (and expire) while the pack is
+        // on, as before. With none, nothing is allocated until the first job action.
+        let left = std::fs::read_dir(&dir).is_ok_and(|mut r| r.next().is_some());
+        let _ = self.spool.set(dir);
+        if left && rt.pack_state("automation") == PackState::On {
+            self.jobs(rt);
+        }
+    }
+
+    fn handles(&self, action: &str) -> bool {
+        owner_of(action) == Some(Owner::Pack("automation"))
+    }
+
+    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+        if crate::runtime::families::handles(action) {
+            // schedule.*, script.*, job.match, background.*, flow.*, tool.*, isolation.*, secret.job
+            rt.more_call(action, params)
+        } else if action.starts_with("tape.") || action.starts_with("capture.") {
+            rt.script_call(action, params)
+        } else if action.starts_with("job.") {
+            rt.job_call(self.jobs(rt), action, params)
+        } else {
+            Err(err("unknown_method", format!("no action {action}")))
+        }
+    }
+
+    fn tick_interval(&self) -> Option<Duration> {
+        Some(Duration::from_millis(100))
+    }
+
+    fn tick(&self, rt: &Arc<Runtime>) {
+        if let Some(jobs) = self.jobs.get() {
+            Runtime::sweep_jobs(jobs);
+        }
+        if self
+            .ticks
+            .fetch_add(1, Ordering::Relaxed)
+            .is_multiple_of(DRIVER_EVERY)
+        {
+            crate::events::sched::drive(rt);
+        }
+    }
+
+    fn health(&self) -> Option<Value> {
+        let bad = !self.write_failures().is_empty() || !self.locks(false).is_empty();
+        Some(json!({"status": if bad { "degraded" } else { "ok" }}))
+    }
+
+    fn locks(&self, repair: bool) -> Vec<&'static str> {
+        match self.jobs.get() {
+            Some(j) if j.is_poisoned() => {
+                if repair {
+                    j.clear_poison();
+                }
+                vec!["jobs"]
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn write_failures(&self) -> Vec<Value> {
+        let Some(j) = self.jobs.get() else {
+            return Vec::new();
+        };
+        let failed = j
+            .locked()
+            .map
+            .values()
+            // A job busy with a slow rewrite is skipped, not waited for.
+            .filter(|j| j.0.try_lock().is_ok_and(|g| g.spool_failed))
+            .count();
+        if failed > 0 {
+            vec![json!({"store": "job_log", "error": "WriteFailed", "jobs": failed})]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn privacy_export(&self, kind: &str) -> Option<Value> {
+        if kind != "jobs" {
+            return None;
+        }
+        let jobs: Vec<Value> = self.jobs.get().map_or_else(Vec::new, |j| {
+            j.locked()
+                .map
+                .iter()
+                .map(|(k, j)| {
+                    let g = j.0.locked();
+                    json!({"job": k, "command": command_line(&g.argv), "exit": g.exit, "signal": g.signal})
+                })
+                .collect()
+        });
+        Some(json!(jobs))
+    }
+
+    fn privacy_delete(&self, kind: &str) -> Option<Vec<String>> {
+        if kind != "jobs" {
+            return None;
+        }
+        let Some(jobs) = self.jobs.get() else {
+            // Never started: only logs on disk can be left.
+            return Some(
+                self.spool
+                    .get()
+                    .map(|d| crate::job_spool::purge(d, &Default::default()))
+                    .unwrap_or_default(),
+            );
+        };
+        let mut problems = Vec::new();
+        let mut j = jobs.locked();
+        j.map.retain(|_, v| v.0.locked().finished.is_none());
+        // The on-disk logs go with the jobs (F09): deleting is not just forgetting. Every spool
+        // file but a running job's, including files set aside as corrupt (they may hold output
+        // from before masking).
+        if let Some(d) = j.spool_dir.clone() {
+            let running: std::collections::HashSet<String> = j.map.keys().cloned().collect();
+            problems.extend(crate::job_spool::purge(&d, &running));
+        }
+        Some(problems)
+    }
+
+    fn live_objects(&self) -> Vec<Value> {
+        // Not started: nothing to report, and nothing allocated by asking.
+        let Some(j) = self.jobs.get() else {
+            return Vec::new();
+        };
+        j.locked()
+            .map
+            .iter()
+            .filter_map(|(k, j)| {
+                let g = j.0.locked();
+                g.finished
+                    .is_none()
+                    .then(|| json!({"kind": "job", "id": k, "pid": g.pid}))
+            })
+            .collect()
+    }
+
+    fn stop_work(&self, grace: Duration) -> usize {
+        self.jobs.get().map_or(0, |j| Runtime::stop_jobs(j, grace))
+    }
+
+    fn shutdown(&self) {
+        // The pack turned off (or the service ending): stop running jobs with the same grace.
+        self.stop_work(STOP_GRACE);
+    }
+}
+
+/// How long a job gets to end after TERM when a person turns the pack off.
+const STOP_GRACE: Duration = Duration::from_millis(300);
+
+#[cfg(test)]
+impl AutomationPack {
+    /// The job table, for a test that poisons its lock.
+    pub(crate) fn jobs_for_test(&self) -> Option<&Mutex<Jobs>> {
+        self.jobs.get()
+    }
+}

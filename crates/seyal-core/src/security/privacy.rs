@@ -170,16 +170,11 @@ impl Runtime {
             }
             "privacy.export" => {
                 let settings = self.settings.locked().values.clone();
-                let jobs: Vec<Value> = self
-                    .jobs
-                    .locked()
-                    .map
-                    .iter()
-                    .map(|(k, j)| {
-                        let g = j.0.locked();
-                        json!({"job": k, "command": crate::jobs::command_line(&g.argv), "exit": g.exit, "signal": g.signal})
-                    })
-                    .collect();
+                // The jobs section belongs to the pack that runs jobs.
+                let jobs = self
+                    .packs
+                    .privacy_export("jobs")
+                    .unwrap_or_else(|| json!([]));
                 let tokens = self.call("token.list", json!({})).unwrap_or(Value::Null);
                 let out = json!({"schema": 1, "telemetry": false,
                     "settings": settings, "layout": *self.model.locked(),
@@ -232,18 +227,6 @@ impl Runtime {
                             self.st.persist.locked().frozen = Some("deleted".into());
                             if let Some(f) = &self.state_file {
                                 let _ = std::fs::remove_file(f);
-                            }
-                        }
-                        "jobs" => {
-                            let mut j = self.jobs.locked();
-                            j.map.retain(|_, v| v.0.locked().finished.is_none());
-                            // The on-disk logs go with the jobs (F09): deleting is not just
-                            // forgetting. Every spool file but a running job's, including files set
-                            // aside as corrupt (they may hold output from before masking).
-                            if let Some(d) = j.spool_dir.clone() {
-                                let running: std::collections::HashSet<String> =
-                                    j.map.keys().cloned().collect();
-                                problems.extend(crate::job_spool::purge(&d, &running));
                             }
                         }
                         "history" => {

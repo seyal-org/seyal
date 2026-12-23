@@ -137,7 +137,6 @@ pub struct Runtime {
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
     pub(crate) px: crate::plugins::state::State,
-    pub(crate) jobs: Mutex<crate::jobs::Jobs>,
     pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
     pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
     /// Off-lock writers of the two whole-file stores (`store_writer`; order: before the
@@ -498,7 +497,6 @@ impl Runtime {
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
             px: crate::plugins::state::State::new(data_dir.clone()),
-            jobs: Mutex::new(Default::default()),
             work_w: crate::store_writer::Writer::new(work.dirty.clone()),
             settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
             work: crate::lockrank::Hooked::new(work, |s| {
@@ -556,8 +554,9 @@ impl Runtime {
                 rt.save_layout();
             }
         }
+        // Packs start their standing work (Automation: job logs from an earlier run to restore).
+        rt.packs.boot(&rt);
         if let Some(d) = &rt.st.dir {
-            rt.restore_jobs(d.join("jobs"));
             // Only the directory's one writer may remove files an earlier run left.
             if claimed {
                 crate::agents::sweep_report_dir(d);
@@ -576,7 +575,6 @@ impl Runtime {
         }
         let _ = crate::system_theme::system_is_dark(); // probes once, outside any lock
         crate::runtime::scripting::start_watchers(&rt);
-        crate::events::sched::start(&rt);
         let weak = Arc::downgrade(&rt);
         rt.life.spawn("seyal-supervisor", move |life| {
             let mut tick = 0u32;
@@ -596,10 +594,21 @@ impl Runtime {
                 }
                 runtime.expire_closed();
                 runtime.sweep_closing_sessions();
-                runtime.sweep_jobs();
                 runtime.sweep_requests();
                 runtime.sweep_auto_detect();
                 runtime.packs.tick(&runtime, tick);
+                // Every 5 s, core's own sweep of the work a grant started, then the one place
+                // Teamwork's automatic dispatch is driven from. Both once ran inside the
+                // scheduler's thread (Automation); they are core and Teamwork's now.
+                if tick.is_multiple_of(50)
+                    && let Ok(admission) = runtime.life.admit()
+                {
+                    let _scope = admission.enter();
+                    runtime.sweep_grant_work();
+                    // TEAMWORK HOOK POINT: becomes the Teamwork pack's `tick` when that pack is
+                    // converted.
+                    crate::agents::dispatch::auto_tick(&runtime);
+                }
                 if tick.is_multiple_of(50) {
                     runtime.retry_failed_saves();
                 }
@@ -913,9 +922,10 @@ impl Runtime {
         // un-poisoned here: a lock a panic poisoned may guard a half-made change, and the poison
         // flag is what keeps that store frozen (every write path checks it, see `POISONED`), so
         // what the failed operation half-did is never written. Only a restart clears it.
+        // Packs repair their own locks (Automation: the job table).
+        out.extend(self.packs.locks(true));
         crate::unpoison!(out,
             "sessions" => self.sessions, "requests" => self.requests,
-            "jobs" => self.jobs,
             "agents" => self.agents, "next" => self.next,
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,

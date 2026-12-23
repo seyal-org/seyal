@@ -36,7 +36,7 @@ impl Runtime {
             // Durable state is written while the sessions still know their directories.
             self.flush_durable();
             self.more.power.stop();
-            report.jobs_stopped = self.stop_jobs(JOB_GRACE.min(bound / 8));
+            report.jobs_stopped = self.packs.stop_work(self, JOB_GRACE.min(bound / 8));
             self.packs.shutdown(self);
             report.sessions_closed = self.close_sessions();
             // A refused admission bumps the counter for an instant, so the count is read only

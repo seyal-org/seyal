@@ -623,7 +623,6 @@ impl Runtime {
             m if m.starts_with("plugin.") => self.plugin_call(m, p),
             m if m.starts_with("settings.") || m == "font.resolve" => self.settings_call(m, p),
             m if crate::work_api::handles(m) => self.work_call(m, p),
-            m if m.starts_with("job.") => self.job_call(m, p),
             m if crate::agents::handles(m) => self.ext_call(m, p),
             m if m.starts_with("agent.") => self.agent_call(m, p),
             other => Err(err("unknown_method", format!("no action {other}"))),
