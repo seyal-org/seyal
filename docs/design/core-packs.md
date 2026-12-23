@@ -1,8 +1,24 @@
 # Core and packs — proposed architecture
 
-**Status:** proposal for owner and independent design review. Nothing here is implemented. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md).
+**Status:** design for owner and independent design review; **partly built on `core/packs`** (unreleased integration branch), nothing of it on `main`. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
 
-**Baseline:** `main` at `1603c5005`, read on 2026-12-23. Findings below are from reading code and docs. Nothing was built, run or measured for this note.
+**Baseline:** `main` at `1603c5005`; built state read on `core/packs` at `8d4285b0c`, 2026-12-23. Findings are from reading code and docs. Nothing was run or measured for this note. Sections 1 to 13 describe the design as written against `main`.
+
+**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).**
+
+| Part | State |
+|---|---|
+| Pack framework: one `PACKS` table (review, remote, plugins, teamwork, automation, browser), owner table, gate, `packs.<id>` settings, `packs.list` | On `core/packs` |
+| Review, Remote, Plugins, Automation and Browser packs: actions owned by the pack, `disabled` refusal when off | On `core/packs` (Review merged last, `8d4285b0c`) |
+| Teamwork pack: registered and owns the delegation and mail actions; task stack, approval routing | Task stack on `core/packs-orch` (orchestration stack merged with the packs work), not yet integrated |
+| Per-owner `more` store split, with the exact pre-split file kept as `more.json.pre-split` and restored by `state.rollback` (reversible) | On `core/packs` |
+| TOML agent profile engine (embedded profiles, user override directory) and `agents/identify.rs` | On `core/packs` |
+| Network inventory, generated `docs/network-and-data.md`, `scripts/check-network-inventory.py` | On `core/packs` |
+| Frozen compat baseline, window and client `core.hello` negotiation | `core/packs-compat`, not yet integrated |
+| Administrator device policy and the `locked` refusal ([device-policy.md](device-policy.md)) | `core/packs-policy`, not yet integrated |
+| Customer pages (packs, network and data, profiles, compatibility, choices and limits) | `core/packs-custdocs`, not yet integrated |
+| Usage ledger, further plugin gaps, reliability | In progress on their own branches; not claimed |
+| Pack list in `hello` | Designed only (not found in `server.rs` on `core/packs`) |
 
 ## 1. Problem and decision
 
@@ -157,7 +173,7 @@ Two hazards exist today and matter more with packs:
 What this does and does not give:
 
 - An older build does not corrupt or fork the data. It also cannot change these settings until the person upgrades again or rolls back. That is the existing newer-store behaviour, and it must be stated in the upgrade notes.
-- Rolling back to the single file needs new code: today's rollback restores only the previous-schema backup of one file. Changes made after the split are lost by a rollback, as with any store rollback.
+- Rolling back to the single file needs new code (built on `core/packs`: `state.rollback` restores the kept `more.json.pre-split`; before it, rollback restored only the previous-schema backup of one file). Changes made after the split are lost by a rollback, as with any store rollback.
 - The upgrade manifest's state-schema value rises with the split, and the notes name the oldest build a person can go back to.
 
 Step 2 changes on-disk layout for existing users. Step 3 is irreversible. **Both need owner approval.** The compatibility baseline (roadmap A3) must record the store versions first.
@@ -262,10 +278,10 @@ The repository already designs a larger agent platform than the pack split touch
 
 | Part | Owner | Built on `main` or designed only |
 |---|---|---|
-| Profiles as data (one TOML per kind, built-ins embedded, user directory), integration mechanisms, capability contract, evidence reducer, single hook entry point, conformance fixtures | **Core** | Designed only. Built today: the older manifest, hooks and report code (`crates/seyal-core/src/hooks.rs`, `crates/seyal-core/src/agents/`) and 9 built-in kinds. The profile engine is the first delivery slice (roadmap, "Agent platform delivery") |
+| Profiles as data (one TOML per kind, built-ins embedded, user directory), integration mechanisms, capability contract, evidence reducer, single hook entry point, conformance fixtures | **Core** | **Profile loader and embedded TOML built-ins built on `core/packs`** (unreleased); the rest designed only. On `main`: the older manifest, hooks and report code (`crates/seyal-core/src/hooks.rs`, `crates/seyal-core/src/agents/`) and 9 built-in kinds. The profile engine is the first delivery slice (roadmap, "Agent platform delivery") |
 | Structured (ACP) driver | **Core** | Designed only (`agent-acp.md`, ADR-0008) |
 | MCP registration, basic agent control and status (start, list, report, detect) | **Core** | Built (`agent.*` per section 2; `hooks.install`, `integration.*`) |
-| Runs ledger (`run.*`), tasks, await, approval routing and inbox, grants, handover, mail, fan-out, teams and recipes | **Teamwork** | Built on `main`: delegation, handover, mail, fan-out, older tasks and waits. Built on the unmerged stack `feat/agent-orchestration` (stand-in tested only): `agent.task`, `agent.await`, `agent.task_cancel` and the rest of the first group in the roadmap A2b; approval routing only on `feat/orch-approval`. Designed only, built nowhere: `run.*`, `agent.reply`, `agent.grant`, the `verify` gate, ACP takeover, teams, usage ledger. Landing the stack must not collide with the owner table (any unowned action fails startup, intended); see the roadmap item "Land the orchestration stack" |
+| Runs ledger (`run.*`), tasks, await, approval routing and inbox, grants, handover, mail, fan-out, teams and recipes | **Teamwork** | On `core/packs-orch`, not yet in `core/packs`: the orchestration stack below. Built on `main`: delegation, handover, mail, fan-out, older tasks and waits. Built on the unmerged stack `feat/agent-orchestration` (stand-in tested only): `agent.task`, `agent.await`, `agent.task_cancel` and the rest of the first group in the roadmap A2b; approval routing only on `feat/orch-approval`. Designed only, built nowhere: `run.*`, `agent.reply`, `agent.grant`, the `verify` gate, ACP takeover, teams, usage ledger. Landing the stack must not collide with the owner table (any unowned action fails startup, intended); see the roadmap item "Land the orchestration stack" |
 
 **Rule.** No pack can be switched off to lose agent detection, status or hook reporting. Those stay in Core, so a person who turns Teamwork off still sees every agent's state. Teamwork **requires Review** for evidence and pinned refs (`refs/seyal/runs/<id>/{base,head,end}`).
 
