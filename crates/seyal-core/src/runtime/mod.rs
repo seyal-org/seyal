@@ -137,7 +137,6 @@ pub struct Runtime {
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
-    pub(crate) px: crate::plugins::state::State,
     pub(crate) jobs: Mutex<crate::jobs::Jobs>,
     pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
     pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
@@ -498,7 +497,6 @@ impl Runtime {
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
-            px: crate::plugins::state::State::new(data_dir.clone()),
             jobs: Mutex::new(Default::default()),
             work_w: crate::store_writer::Writer::new(work.dirty.clone()),
             settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
@@ -517,7 +515,7 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: Default::default(),
             rx: crate::remote::hosts::State::new(data_dir.clone()),
-            sx: crate::runtime::scripting::State::new(data_dir),
+            sx: crate::runtime::scripting::State::new(data_dir.clone()),
             more: Arc::new(crate::runtime::families::State::new(state_dir)),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
@@ -543,7 +541,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            packs: crate::packs::hooks::builtin(),
+            packs: crate::packs::hooks::builtin(data_dir),
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
@@ -660,9 +658,6 @@ impl Runtime {
     /// Reaches plugin hooks, notification providers and alert policy with an event.
     fn dispatch_event(&self, ev: &Event) {
         crate::lockrank::assert_none_held("event dispatch");
-        crate::runtime::state::contain(self, "plugin dispatch", || {
-            crate::plugins::dispatch(self, ev)
-        });
         self.packs.on_event(self, ev);
         crate::runtime::state::contain(self, "notify dispatch", || {
             crate::events::notify::on_event(self, ev)
@@ -930,7 +925,7 @@ impl Runtime {
         );
         out.extend(self.rx.repair());
         out.extend(self.sx.repair());
-        out.extend(self.px.repair());
+        out.extend(self.px_pack().repair());
         out
     }
 

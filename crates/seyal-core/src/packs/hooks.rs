@@ -33,7 +33,7 @@ use crate::{
 /// What a pack gives core. Every method defaults to doing nothing. `freeze`, `rollback`, `repair`
 /// and `get` have no core call site yet: each arrives with the first pack that needs it.
 #[allow(dead_code)]
-pub(crate) trait PackHooks: Send + Sync {
+pub(crate) trait PackHooks: std::any::Any + Send + Sync {
     /// The pack id in [`super::PACKS`].
     fn id(&self) -> &'static str;
     /// Whether this pack serves `action` (one of its owned actions).
@@ -96,13 +96,24 @@ pub(crate) trait PackHooks: Send + Sync {
 pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>);
 
 /// Every pack that has been moved onto hooks. Add one line per migrated pack.
-pub(crate) fn builtin() -> PackRegistry {
-    PackRegistry(vec![Arc::new(super::browser::BrowserPack::default())])
+pub(crate) fn builtin(data_dir: Option<std::path::PathBuf>) -> PackRegistry {
+    PackRegistry(vec![
+        Arc::new(super::browser::BrowserPack::default()),
+        Arc::new(super::plugins::PluginsPack::new(data_dir)),
+    ])
 }
 
 impl PackRegistry {
     pub(crate) fn get(&self, id: &str) -> Option<&Arc<dyn PackHooks>> {
         self.0.iter().find(|h| h.id() == id)
+    }
+
+    /// The registered pack of concrete type `T`, for the one place core needs its typed state.
+    pub(crate) fn typed<T: 'static>(&self) -> Option<&T> {
+        self.0.iter().find_map(|h| {
+            let any: &dyn std::any::Any = h.as_ref();
+            any.downcast_ref::<T>()
+        })
     }
 
     /// The packs that are on, as hooks.
@@ -187,6 +198,9 @@ impl PackRegistry {
         caller: &Caller,
         action: &str,
     ) -> Option<String> {
-        self.on(rt).find_map(|h| h.action_scope(caller, action))
+        // Every pack answers, on or off: a scope is metadata, and the call itself refuses with
+        // `disabled` for a pack that is off (a plugin action must not read as unknown).
+        let _ = rt;
+        self.0.iter().find_map(|h| h.action_scope(caller, action))
     }
 }

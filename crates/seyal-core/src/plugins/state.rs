@@ -4,6 +4,8 @@
 
 use std::{path::PathBuf, sync::Arc, sync::Mutex};
 
+use crate::sync::LockExt;
+
 use super::{Plugins, directory::PluginHost};
 
 pub struct State {
@@ -19,6 +21,20 @@ impl State {
             table: Mutex::new(Plugins::default()),
             host: Arc::new(PluginHost::new(dir)),
         }
+    }
+
+    /// Scope of a plugin action, if `method` names an active plugin's action.
+    pub(crate) fn action_scope(&self, method: &str) -> Option<String> {
+        let (n, a) = super::directory::split(method)?;
+        let pl = self.table.locked();
+        pl.items
+            .iter()
+            .find(|s| s.active && s.manifest.name == n)?
+            .manifest
+            .actions
+            .iter()
+            .find(|x| x.name == a)
+            .map(|x| x.scope.clone())
     }
 
     /// Clears poison on this module's locks; names the ones that had it.

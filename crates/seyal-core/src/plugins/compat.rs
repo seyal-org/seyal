@@ -605,7 +605,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 str_arg(&p, "pane")?,
             );
             let argv = {
-                let pl = rt.px.table.locked();
+                let pl = rt.px().table.locked();
                 let s = pl
                     .items
                     .iter()

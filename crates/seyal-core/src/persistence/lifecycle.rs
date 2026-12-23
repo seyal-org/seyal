@@ -385,7 +385,7 @@ impl Runtime {
                     ("more", self.more.poisoned()),
                     ("hosts", self.rx.hosts.is_poisoned()),
                     ("keys", self.st.keys.is_poisoned()),
-                    ("plugins", self.px.table.is_poisoned()),
+                    ("plugins", self.px_pack().poisoned()),
                     ("requests", self.requests.is_poisoned()),
                     ("agents", self.agents.is_poisoned()),
                 ]

@@ -4,8 +4,8 @@
 
 pub mod compat;
 pub(crate) mod directory;
-pub(crate) mod state;
 pub mod market;
+pub(crate) mod state;
 
 use crate::sync::LockExt;
 use std::{sync::Arc, time::Duration};
@@ -351,7 +351,7 @@ pub(crate) fn approval_detail(m: &Manifest) -> Result<String, String> {
 /// Runs matching hooks for `ev` on background threads.
 pub fn dispatch(rt: &Runtime, ev: &Event) {
     let hooks: Vec<(String, Hook)> = {
-        let p = rt.px.table.locked();
+        let p = rt.px().table.locked();
         p.items
             .iter()
             .filter(|s| s.active)
@@ -375,7 +375,7 @@ pub fn dispatch(rt: &Runtime, ev: &Event) {
         {
             continue;
         }
-        let host = rt.px.host.clone();
+        let host = rt.px().host.clone();
         // Counted in before the gate is charged and before the thread starts, so shutdown cannot
         // miss a hook and a refused hook costs the plugin nothing; once shutdown has begun no hook
         // starts.
@@ -419,7 +419,7 @@ impl Runtime {
                 // Refused before the approval request exists: a full store changes nothing.
                 let full = |pl: &Plugins| pl.items.len() >= MAX_STAGED && !pl.items.iter().any(|s| s.manifest.name == a.manifest.name);
                 let refused = || err("busy", format!("{MAX_STAGED} plugins are staged; remove one first"));
-                if full(&self.px.table.locked()) {
+                if full(&self.px().table.locked()) {
                     return Err(refused());
                 }
                 let detail = approval_detail(&a.manifest).map_err(|e| err("invalid_params", e))?;
@@ -429,7 +429,7 @@ impl Runtime {
                     .as_str()
                     .ok_or_else(|| err("internal", "request.create returned no id"))?
                     .to_string();
-                let mut pl = self.px.table.locked();
+                let mut pl = self.px().table.locked();
                 // Another stage may have filled the store while the request was made: checked
                 // again under the lock, and the request withdrawn, so the cap is never passed.
                 if full(&pl) {
@@ -452,15 +452,15 @@ impl Runtime {
                     }
                     Ok((s.manifest.clone(), s.request.clone()))
                 };
-                let (manifest, request) = approved_request(&self.px.table.locked())?;
+                let (manifest, request) = approved_request(&self.px().table.locked())?;
                 // Bytes first: a plugin whose files changed since review neither migrates nor runs.
-                self.px.host.verify(&a.name).map_err(|(c, m)| err(c, m))?;
+                self.px().host.verify(&a.name).map_err(|(c, m)| err(c, m))?;
                 // Migrating stored state runs plugin code, so it happens only after approval and
                 // outside the plugin lock; a failure leaves the plugin inactive.
-                let migrated = self.px.host.migrate_state(&manifest).map_err(|e| err("migration_failed", e))?;
+                let migrated = self.px().host.migrate_state(&manifest).map_err(|e| err("migration_failed", e))?;
                 // Re-check under the lock against the same approved request, so a concurrent
                 // re-stage cannot slip unapproved hooks in.
-                let mut pl = self.px.table.locked();
+                let mut pl = self.px().table.locked();
                 let (_, again) = approved_request(&pl)?;
                 if again != request {
                     return Err(err("conflict", "the plugin was re-staged during activation"));
@@ -473,15 +473,15 @@ impl Runtime {
                 drop(pl);
                 // Asked again while it runs: nothing to record or announce.
                 if started {
-                    self.px.host.note_activated(&a.name);
+                    self.px().host.note_activated(&a.name);
                     self.emit("plugin.activated", json!({"name": a.name}));
                 }
                 Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
             }
-            "plugin.list" => crate::paging::listing(self.px.table.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
+            "plugin.list" => crate::paging::listing(self.px().table.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
             "plugin.remove" => {
                 let a: Name = params(p)?;
-                let mut pl = self.px.table.locked();
+                let mut pl = self.px().table.locked();
                 let n = pl.items.len();
                 pl.items.retain(|s| s.manifest.name != a.name);
                 if pl.items.len() == n {
