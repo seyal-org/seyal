@@ -24,8 +24,8 @@ mod front;
 mod jobs;
 mod pane;
 
-pub use jobs::{JobKind, PaneJob};
 pub(crate) use jobs::audit_command;
+pub(crate) use jobs::{JobKind, PaneJob};
 
 use std::{
     ffi::OsString,

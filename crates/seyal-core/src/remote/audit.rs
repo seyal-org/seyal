@@ -398,7 +398,11 @@ impl Runtime {
             if let Some(c) = p["context"].as_str() {
                 rec["context"] = json!(cut(&self.scrub_text(c), MAX_FIELD));
             }
-            let ns = r.as_ref().ok().and_then(|v| v["namespace"].as_str()).or(p["namespace"].as_str());
+            let ns = r
+                .as_ref()
+                .ok()
+                .and_then(|v| v["namespace"].as_str())
+                .or(p["namespace"].as_str());
             if let Some(n) = ns {
                 rec["namespace"] = json!(cut(&self.scrub_text(n), MAX_FIELD));
             }

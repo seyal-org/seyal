@@ -222,7 +222,10 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let sessions = rt.sessions.locked();
         let meta = rt.st.meta.locked();
         sessions.iter().any(|(id, session)| {
-            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.kube.is_some() || m.kube_job.is_some())
+            !session.snapshot().exited
+                && meta
+                    .get(id)
+                    .is_some_and(|m| m.kube.is_some() || m.kube_job.is_some())
         })
     };
     if has_kube_pane {
