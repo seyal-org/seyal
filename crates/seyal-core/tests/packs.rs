@@ -302,6 +302,15 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
         } else if want["name"] == "agent.answer" {
             // Approval routing added the optional `digest`.
             expected.replace("fingerprint, choice", "fingerprint, digest?, choice")
+        } else if want["name"] == "agent.report" {
+            // Added the optional `agent_token` (the agent's own token vouches for its state).
+            expected.replace(
+                "provider_session?, wait?",
+                "provider_session?, agent_token?, wait?",
+            )
+        } else if want["name"] == "forward.close" {
+            // Targeted by the forward's host: the optional `host_id` was added.
+            "{forward_id, host_id?}".to_owned()
         } else {
             expected.to_owned()
         };

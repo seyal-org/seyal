@@ -291,13 +291,13 @@ version = 1
 # browser = "on"
 
 [mcp]
-# Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
+# Tools the MCP server lists for agents: a short curated set, or every action. It shapes the list only; what a call may do is decided by the grant (see mcp.grant) (one of curated, full)
 # profile = "curated"
 # Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default for a fresh install; an existing install keeps its earlier choice. Off, an adapter without a token holds nothing (true or false)
 # grant = true
-# Extra action names (comma separated) to expose as MCP tools in the curated profile (text)
+# Extra action names (comma separated) to list as MCP tools in the curated profile. List only: it does not widen what the grant allows (text)
 # tools_allow = ""
-# MCP tool names (comma separated) to hide from agents (text)
+# MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list (text)
 # tools_deny = ""
 
 [agent]
