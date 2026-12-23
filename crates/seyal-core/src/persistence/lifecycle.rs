@@ -71,7 +71,8 @@ pub(crate) fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
 
 impl Runtime {
     /// Saved panes whose shell could not be started, by [`Runtime::cold_restore`] or by
-    /// `pane.restore`, and that still have none. A pane given a shell since (`pane.restore`), or closed, is no longer one.
+    /// `pane.restore`, and that still have none. A pane given a shell since, or closed, is no
+    /// longer one.
     fn panes_without_shell(&self) -> HashSet<String> {
         let failed = self.st.restore_failed.locked().clone();
         if failed.is_empty() {

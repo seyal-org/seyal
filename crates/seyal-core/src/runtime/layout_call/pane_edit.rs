@@ -354,8 +354,15 @@ impl Runtime {
                 let session = match session {
                     Ok(session) => session,
                     Err(error) => {
-                        // Reported by `restore.summary` while the pane has no process at all.
-                        self.st.restore_failed.locked().extend(old_session);
+                        // Reported by `restore.summary` while the pane has no process at all. Only
+                        // a plain shell for a pane without one: a refused program, or a pane whose
+                        // process is still there, lost nothing.
+                        if a.argv.is_empty()
+                            && let Some(old) = old_session
+                            && !self.sessions.locked().contains_key(&old)
+                        {
+                            self.st.restore_failed.locked().insert(old);
+                        }
                         return Err(error);
                     }
                 };

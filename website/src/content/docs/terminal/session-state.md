@@ -52,7 +52,7 @@ Restored panes say so. Each pane whose original process ended shows a strip at i
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice". (**Not in release 2026.12.16**)
 
-If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
+If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click, unless a line about [something lost](#when-something-could-not-be-restored) is showing. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
 
 When a program that ended can be resumed, each window asks once while it is open, on one card per program (typing in the pane ends the offer in every window): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
 
