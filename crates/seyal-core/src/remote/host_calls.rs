@@ -581,6 +581,7 @@ impl Runtime {
             let limits = limits_there(&caller, method, grant).to_string();
             format!("seyalctl {LIMITS} {} {request}", quote(&limits))
         } else {
+            // census: host.api
             format!("seyalctl {request}")
         };
         let to = dur(p, 30_000);

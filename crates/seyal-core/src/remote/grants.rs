@@ -449,6 +449,7 @@ impl Runtime {
         let out = match current {
             Some(mut p) => {
                 p.forward_agent = false; // this needs nobody's keys
+                // census: token.revoke
                 self.host_run(&p, &cmd, None, TELL_TIMEOUT).ok()?
             }
             // The host was removed, or leads to another machine now: a connection of its own that
@@ -457,6 +458,7 @@ impl Runtime {
                 let mut p = r.host.clone();
                 p.forward_agent = false;
                 p.managed_control = false;
+                // census: token.revoke
                 let ssh = self.transport(&p, TELL_TIMEOUT.as_secs()).ok()?;
                 let o = ssh.run(&cmd, None, TELL_TIMEOUT).ok()?;
                 if o.status == Some(255)

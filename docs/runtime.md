@@ -111,6 +111,7 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
 | `host.exec` | runs this command | `<command>` | exactly the command given |
 | `host.api` | runs this command | `seyalctl [--limits '<limits>'] '<method>' '<params>'` | without forward_id; --limits only for a limited caller |
 | `host.api` | runs this command | `core.restrict '<limits>', then <method> '<params>'` | with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first |
+| `token.revoke` | runs this command | `[env SEYAL_SOCKET='<socket>'] seyalctl token.revoke '<params>'` | when a token that holds a grant on this host is revoked or ends; tells that host to stop the work the token started |
 | `host.ports` | runs this command | `if command -v ss >/dev/null 2>&1; then echo @ss; ss -H -tlnp 2>/dev/null; elif command -v lsof >/dev/null 2>&1; then echo @lsof; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null; else echo @none; fi` |  |
 | `host.copy_to` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` | size of the target (unless overwrite) and of the partial `<part>` |
 | `host.copy_to` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify the finished partial |

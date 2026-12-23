@@ -158,6 +158,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first",
     ),
     row(
+        "token.revoke",
+        Command,
+        "[env SEYAL_SOCKET='<socket>'] seyalctl token.revoke '<params>'",
+        "when a token that holds a grant on this host is revoked or ends; tells that host to stop the work the token started",
+    ),
+    row(
         "host.ports",
         Command,
         crate::remote::ports::DISCOVER_CMD,

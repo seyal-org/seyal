@@ -135,6 +135,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "handling the answer to a submitted form",
     ),
     (
+        "app/palette_pick.rs",
+        "remote.open_session",
+        1,
+        "palette row list: the row opens the Connections popover and calls nothing",
+    ),
+    (
         "app/palette_input.rs",
         "remote.open_session",
         1,
@@ -198,10 +204,10 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        39,
+        41,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 21, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 23, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 3, "grant profile data"),
     (
@@ -210,11 +216,16 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "protected-target gate lists (refuse or ask; nothing is sent)",
     ),
     (
+        "src/remote/grants.rs",
+        1,
+        "delegate: telling a host that a grant ended",
+    ),
+    (
         "src/remote/modes.rs",
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 16, "action specs"),
+    ("src/remote/specs.rs", 17, "action specs"),
     (
         "src/remote/sshkeys.rs",
         1,
@@ -222,7 +233,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    ("src/untargeted.rs", 4, "untargeted action list"),
+    ("src/untargeted.rs", 5, "untargeted action list"),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
     (
         "src/work_review.rs",
