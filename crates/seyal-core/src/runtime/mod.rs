@@ -272,6 +272,26 @@ pub(crate) fn err(code: &str, message: impl Into<String>) -> ErrorBody {
     }
 }
 
+/// Refuses a terminal size whose grid is larger than the protocol allows a client to hold
+/// (`screen_sync::MAX_CELLS`). The runtime's own entry points call it: `session.create` and
+/// everything that spawns through the runtime (panes, splits, tabs, restore), `session.resize`,
+/// and the live-handoff adoption of a predecessor's session. It does not cover the public
+/// `Session::spawn*` and `Session::resize` that a program embedding the crate may call directly
+/// (benches, examples): those take the size as given.
+pub(crate) fn check_grid(cols: u16, rows: u16) -> Result<(), ErrorBody> {
+    let cells = usize::from(cols) * usize::from(rows);
+    if cells > seyal_protocol::screen_sync::MAX_CELLS {
+        return Err(err(
+            "invalid_params",
+            format!(
+                "terminal size {cols}x{rows} exceeds the {} cell limit",
+                seyal_protocol::screen_sync::MAX_CELLS
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// The string parameter `k` of an action's params, or an `invalid_params` error naming it.
 pub(crate) fn need<'a>(p: &'a Value, k: &str) -> Result<&'a str, ErrorBody> {
     p[k].as_str()
@@ -917,7 +937,7 @@ impl Runtime {
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
             "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
-            "faults" => self.st.faults, "redact" => self.st.redact,
+            "faults" => self.st.faults, "redact" => self.st.redact, "redact_store" => self.st.redact_store,
             "host_seen" => self.st.host_seen, "clipboard" => self.st.clipboard,
             "more_live" => self.more.live, "more_plive" => self.more.plive,
             "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,

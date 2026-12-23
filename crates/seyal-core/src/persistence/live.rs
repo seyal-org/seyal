@@ -511,6 +511,9 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
                 format!("session {id:?} is not a live terminal"),
             ));
         }
+        // An out-of-bound size is a bad record, handled like the other bad records above: the
+        // handoff fails with an error to the predecessor, which keeps its sessions.
+        crate::runtime::check_grid(cols, rows).map_err(|e| fail(&mut conn, e.message))?;
         rt.adopt_session(
             id,
             fd,

@@ -162,6 +162,8 @@ impl Runtime {
         }
         let keys = self.st.keys.locked().take_drop_report();
         told.extend(keys.map(|w| ("keys", w)));
+        let privacy = self.st.redact_store.locked().take_drop_report();
+        told.extend(privacy.map(|w| ("privacy", w)));
         for (store, why) in told {
             self.emit(
                 "store.frozen_change_dropped",
@@ -401,6 +403,7 @@ impl Runtime {
                 let work_frozen = self.work.locked().store.frozen.clone();
                 let more_frozen = self.more.store.locked().frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
+                let privacy_frozen = self.st.redact_store.locked().frozen.clone();
                 let frozen: Vec<Value> = [
                     (
                         "layout",
@@ -415,6 +418,10 @@ impl Runtime {
                         or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
                     ),
                     ("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen)),
+                    (
+                        "privacy",
+                        or_poisoned(self.st.redact_store.is_poisoned(), privacy_frozen),
+                    ),
                 ]
                 .into_iter()
                 .filter_map(|(store, why)| {
@@ -444,6 +451,8 @@ impl Runtime {
                 failing.extend(hosts_err.map(|e| json!({"store": "hosts", "error": e})));
                 let keys_err = self.st.keys.locked().write_error.clone();
                 failing.extend(keys_err.map(|e| json!({"store": "keys", "error": e})));
+                let privacy_err = self.st.redact_store.locked().write_error.clone();
+                failing.extend(privacy_err.map(|e| json!({"store": "privacy", "error": e})));
                 for (name, e) in self.st.side_writes.locked().iter() {
                     failing.push(json!({"store": name, "error": e}));
                 }
@@ -464,6 +473,13 @@ impl Runtime {
                 // state directory and the stores' subdirectories. Nothing bounds how many pile up;
                 // see docs/recovery.md.
                 let aside = self.quarantined_files();
+                let privacy_note = self
+                    .st
+                    .redact_unloaded
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then_some(
+                        "privacy.json could not be used: your own redaction patterns are inactive (built-in masking of credential shapes still runs)",
+                    );
                 let degraded = !faults.is_empty()
                     || !poisoned.is_empty()
                     || !frozen.is_empty()
@@ -477,6 +493,7 @@ impl Runtime {
                             json!("locks were repaired after a panic; what the failed operation half-did is not undone, so restart when convenient: core.stop {restart:true}")
                         } else { Value::Null },
                     "state_lock": self.state_lock_status(),
+                    "privacy_note": privacy_note,
                     "uptime_secs": self.sx.started.elapsed().as_secs(),
                     "limits": crate::limits::global().snapshot(),
                     "bulk_transfers": crate::bulk::open_count(self),
@@ -490,6 +507,15 @@ impl Runtime {
                 let tokens_store = self.tokens().store.clone();
                 let work_store = self.work.locked().store.clone();
                 let more_store = self.more.store.locked().clone();
+                let keys_store = {
+                    let k = self.st.keys.locked();
+                    crate::store_schema::StoreStatus {
+                        frozen: k.frozen.clone(),
+                        write_error: k.write_error.clone(),
+                        ..k.loaded.clone()
+                    }
+                };
+                let privacy_store = self.st.redact_store.locked().clone();
                 Ok(
                     json!({"schema": crate::persistence::persist::SCHEMA, "found": s.found,
                     "migrated_from": s.migrated_from, "backup": s.backup,
@@ -498,7 +524,9 @@ impl Runtime {
                     "stores": {"settings": settings_store,
                         "tokens": tokens_store,
                         "work": work_store,
-                        "more": more_store}}),
+                        "more": more_store,
+                        "keys": keys_store,
+                        "privacy": privacy_store}}),
                 )
             }
             "state.rollback" if p["store"].as_str().is_some_and(|s| s != "layout") => {
@@ -539,11 +567,25 @@ impl Runtime {
                             .inspect_err(|_| g.store.frozen = prev)
                     }
                     "more" => self.more.rollback(),
+                    // An older build reads the envelope as an empty list and its next save would
+                    // replace the file: put the bare list back and stop saving until restart.
+                    "keys" => {
+                        let mut g = self.st.keys.locked();
+                        let prev = g.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("keybindings.json"))
+                            .inspect_err(|_| g.frozen = prev)
+                    }
+                    "privacy" => {
+                        let mut g = self.st.redact_store.locked();
+                        let prev = g.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("privacy.json"))
+                            .inspect_err(|_| g.frozen = prev)
+                    }
                     other => {
                         return Err(err(
                             "invalid_params",
                             format!(
-                                "unknown store {other}; layout, settings, tokens, work or more"
+                                "unknown store {other}; layout, settings, tokens, work, more, keys or privacy"
                             ),
                         ));
                     }

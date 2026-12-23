@@ -65,7 +65,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "state.rollback",
-        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work or more",
+        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work, more, keys or privacy",
         "admin",
         "{store?}",
     ),
@@ -300,6 +300,11 @@ pub struct State {
     pub standalone: AtomicBool,
     pub keys: Mutex<keys::Registry>,
     pub redact: Mutex<Vec<String>>,
+    /// How `privacy.json` loaded and saved (frozen, set aside, last write error).
+    pub redact_store: Mutex<crate::store_schema::StoreStatus>,
+    /// The user's patterns failed to load and have not been replaced since (`privacy.config`
+    /// clears it): `core.health.privacy_note` says so.
+    pub redact_unloaded: AtomicBool,
     pub host_seen: Mutex<HashMap<String, u64>>,
     pub clipboard: Mutex<Option<String>>,
     /// The theme a client is previewing (not saved).
@@ -324,6 +329,8 @@ impl State {
     }
 
     pub fn new(dir: Option<PathBuf>, revision: u64, status: persist::Status) -> State {
+        let (redact_loaded, redact_status) = privacy::load(dir.as_deref());
+        crate::redact::set_panic_configuration(redact_loaded.clone());
         State {
             revision: AtomicU64::new(revision),
             gate: crate::lockrank::Ranked::new(crate::lockrank::rank::GATE, "st.gate", ()),
@@ -339,11 +346,9 @@ impl State {
             restart: AtomicBool::new(false),
             standalone: AtomicBool::new(false),
             keys: Mutex::new(keys::Registry::load(dir.as_deref())),
-            redact: Mutex::new({
-                let loaded = privacy::load(dir.as_deref());
-                crate::redact::set_panic_configuration(loaded.clone());
-                loaded.unwrap_or_default()
-            }),
+            redact: Mutex::new(redact_loaded.clone().unwrap_or_default()),
+            redact_store: Mutex::new(redact_status),
+            redact_unloaded: AtomicBool::new(redact_loaded.is_none()),
             host_seen: Mutex::new(HashMap::new()),
             clipboard: Mutex::new(None),
             preview: Mutex::new(None),

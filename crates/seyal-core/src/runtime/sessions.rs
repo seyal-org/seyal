@@ -367,6 +367,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
         placement: Option<(SavedHostPlacement, HeldIds)>,
     ) -> Result<Option<SavedHostPlacementResult>, ErrorBody> {
+        check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
         if self
             .test_rejected_cleanup_saturated
