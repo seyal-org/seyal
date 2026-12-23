@@ -22,7 +22,7 @@ snapshot, so a change to it bumps `POLICY_REVISION`. First mapping:
 | Family | Actions |
 |---|---|
 | `exec` | `host.exec`, `host.api`, `remote.exec`, `remote.read_file`, `remote.write_file` |
-| `open_pane` | `remote.open_session`, `remote.session`, `kube.open_pane`, `kube.pane_context` |
+| `open_pane` | `remote.open_session`, `remote.session`, `kube.open_pane` |
 | `forward` | `forward.open`, `forward.socket`, `host.ports` |
 | `copy` | `host.copy_to`, `host.copy_from`, `remote.fetch_open` |
 | `kube.read`, `kube.exec` | none yet; the Kubernetes actions of #454 register here |
@@ -51,8 +51,7 @@ change issues a new grant.
 `tokens.json` goes from store schema 2 to 3. The new fields are `serde(default)`, so the migration
 is the identity. The envelope already makes a build that does not know schema 3 run with an empty,
 frozen, read-only token table and never overwrite the file (`store_schema.rs`), so an older build
-refuses safely and deletes nothing. `store_schema::rollback` restores the pre-migration backup for
-a deliberate downgrade, which loses only grants issued after the upgrade. A test covers: an old
+refuses safely and deletes nothing. The token store's rollback stays fenced, so a downgrade means no grants work on the older build until the person upgrades again. A test covers: an old
 file loads with every family, a file with families round-trips, and a schema-2 reader leaves a
 schema-3 file untouched.
 
@@ -61,14 +60,14 @@ authenticating once, as with every bump (upgrade note).
 
 ## Revoke
 
-Revoking a grant already closes the forwards it opened (`opened_by`, #450) through
-`stop_work_of`. This adds a recorded kind `target_pane` for panes the grant opened on a host or
-context (`remote.open_session`, `remote.session`, `kube.open_pane`) and `kube.port_forward`
-panes (#454 registers these under kind `forward_pane`, always closed with the forwards).
-`target_pane` panes are closed only when the setting `connections.revoke_close_panes` is on; the
-default keeps them, because the person may be working in one. Everything runs from the existing
-revoke and sweep paths, so there is no new timer or thread. Revoke ends the forwards before it
-returns, which is what the one-second census test measures.
+Revoking a grant already closes the forwards it opened (`opened_by`, #450) and the sessions it
+started, through `stop_work_of`. This changes one thing: a session that is a pane on a saved host,
+an ssh destination or a Kubernetes context (its session metadata has `saved_host_id`, `host` or
+`kube`) is kept unless the setting `connections.revoke_close_panes` is on, because the person may
+be working in one. The reply lists what was kept as `panes_kept`. Forwards are always closed; the
+port-forward panes of #454 will be forwards owned by the grant and close the same way. Everything
+runs from the existing revoke and sweep paths, so there is no new timer or thread. Revoke ends the
+forwards before it returns, which is what the one-second census test measures.
 
 ## Term
 
