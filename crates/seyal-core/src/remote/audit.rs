@@ -364,6 +364,19 @@ impl Runtime {
     /// Writes the one record of a finished call of a recorded action. A failure to write is kept
     /// and reported by `activity.remote_list`; it never changes the call's own answer.
     pub(crate) fn audit_remote(&self, m: &str, p: &Value, host: Option<String>, r: &CallResult) {
+        self.audit_remote_command(m, p, host, r, None);
+    }
+
+    /// As `audit_remote`, with the exact command given by a caller that already knows it (the
+    /// Kubernetes actions build theirs themselves).
+    pub(crate) fn audit_remote_command(
+        &self,
+        m: &str,
+        p: &Value,
+        host: Option<String>,
+        r: &CallResult,
+        command: Option<String>,
+    ) {
         if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) {
             // A refused install_key opened no pane and touched no host: nothing to record.
             return;
@@ -372,10 +385,12 @@ impl Runtime {
             return;
         };
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
-        let text = match (m, r) {
+        let text = match (command, m, r) {
+            (Some(command), _, _) => command,
             // The command was built (and shown) by the action itself, with the key's fingerprint.
-            ("host.install_key", Ok(v)) => v["command"].as_str().unwrap_or_default().to_string(),
-            _ if m.starts_with("kube.") => crate::kube::audit_command(self, m, p, r),
+            (None, "host.install_key", Ok(v)) => {
+                v["command"].as_str().unwrap_or_default().to_string()
+            }
             _ => command_of(m, p, prof.as_ref()),
         };
         let command = cut(&self.scrub_text(&text), MAX_COMMAND);
