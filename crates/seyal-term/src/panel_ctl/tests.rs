@@ -741,6 +741,9 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     app.panels.activity.agents.push(AgentNode {
         name: "fixer".into(),
         title: "Fixer".into(),
+        named: true,
+        kind: None,
+        depth: 0,
         message: None,
         dot: crate::app::agent_ui::Dot::Working,
         parent: None,
@@ -748,6 +751,7 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
         subagents: vec![],
         unseen: false,
     });
+    app.panels.activity.tree = vec![0];
     let rect = app.geometry().left_panel.unwrap();
     let layout = app.panels.sidebar_view(rect);
     let (row, _) = layout.agents.rows[0];

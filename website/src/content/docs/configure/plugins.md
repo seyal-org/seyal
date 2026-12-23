@@ -1,6 +1,6 @@
 ---
 title: Plugins
-description: Inspect, stage, and activate local Seyal plugins.
+description: Inspect, stage, and activate local Seyal plugins on your machine.
 ---
 
 ## Inspect what is installed

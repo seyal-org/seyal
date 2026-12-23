@@ -1,0 +1,202 @@
+/* Global tokens. Values come from docs/design/design-system.md (Graphite = dark default,
+   Porcelain = light). Layout variables and type stacks are carried over from the v7 mockup.
+   System fonts only. */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-window: #17181b;
+  --surface-card: #1d1e22;
+  --surface-raised: #2b2c31;
+  --surface-tray: rgb(255 255 255 / 5%);
+  --surface-hover: rgb(255 255 255 / 4.5%);
+  --line: rgb(255 255 255 / 7%);
+  --text-primary: #ececf0;
+  --text-secondary: #a8a9b1;
+  --text-tertiary: #5f6068;
+  --accent: #4b82ff;
+  --accent-fill: #0651fb;
+  --accent-text: #7396ff;
+  --danger-text: #ff857a;
+  --status-working: #82a6ff;
+  --status-needs: #ffb246;
+  --status-done: #5fd07a;
+  --status-failed: #ff857a;
+  --status-idle: #a8b1c4;
+  --ink: #0b0f1a;
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --surface-window: #f1f1f4;
+  --surface-card: #ffffff;
+  --surface-raised: #ffffff;
+  --surface-tray: rgb(0 0 0 / 4.5%);
+  --surface-hover: rgb(0 0 0 / 4%);
+  --line: rgb(0 0 0 / 7%);
+  --text-primary: #1c1c1f;
+  --text-secondary: #5e5e66;
+  --text-tertiary: #a6a6ae;
+  --accent: #2f6bff;
+  --accent-fill: #0a50fb;
+  --accent-text: #0a50fb;
+  --danger-text: #b3261e;
+  --status-working: #3662e3;
+  --status-needs: #e08a1e;
+  --status-done: #2fa14a;
+  --status-failed: #d9453b;
+  --status-idle: #97a2b6;
+  --ink: #ffffff;
+}
+
+:root {
+  /* Side padding, and past 1440 px the page stops growing: the extra width goes to the gutters. */
+  --pad: max(clamp(24px, 5vw, 80px), calc((100vw - 1440px) / 2));
+  --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
+  --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--surface-window);
+  color: var(--text-primary);
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 80px;
+  scrollbar-gutter: stable;
+}
+
+html[data-palette-open] {
+  overflow: hidden;
+}
+
+body {
+  margin: 0;
+  font: 400 1.0625rem/1.55 var(--sans);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+a {
+  color: var(--accent-text);
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.skip {
+  position: fixed;
+  left: 12px;
+  top: -60px;
+  z-index: 20;
+  background: var(--text-primary);
+  color: var(--surface-window);
+  padding: 8px 14px;
+  border-radius: 8px;
+}
+
+.skip:focus {
+  top: 12px;
+}
+
+main:focus {
+  outline: none;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+kbd {
+  font: 500 0.85em var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+}
+
+h1 {
+  margin: 0;
+  font-weight: 620;
+  letter-spacing: -0.038em;
+  font-size: clamp(2.2rem, 4.4vw, 4rem);
+  line-height: 1.02;
+}
+
+p {
+  text-wrap: pretty;
+  margin: 0;
+}
+
+.wip {
+  padding: clamp(64px, 14vh, 160px) var(--pad);
+  max-width: 44rem;
+  display: grid;
+  gap: 18px;
+}
+
+.lede {
+  font-size: clamp(1.05rem, 1.5vw, 1.25rem);
+  color: var(--text-secondary);
+}
+
+/* Motion off (the toggle, or the OS setting when the visitor has not chosen): no transitions or animation. */
+html[data-motion='off'] *,
+html[data-motion='off'] *::before,
+html[data-motion='off'] *::after {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --line: rgb(128 128 128 / 70%);
+  }
+}
+
+.notice {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  z-index: 90;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  max-width: calc(100% - 28px);
+  padding: 10px 14px;
+  background: var(--surface-raised);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  font-size: 0.9rem;
+}
+
+.notice button {
+  font: inherit;
+  min-height: 44px;
+  padding: 0 14px;
+  color: var(--text-primary);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+/* Reflow at 320 px with text at 200 % (WCAG 1.4.10): long words, paths and inline code break inside their box instead of
+   widening the page. `anywhere` also lowers min-content sizes, which stops grid and flex items from overflowing. */
+main :is(p, li, h1, h2, h3, h4, td, th, dd, dt, figcaption, small, code, a) {
+  overflow-wrap: anywhere;
+}
+main pre,
+main pre code {
+  overflow-wrap: normal;
+}

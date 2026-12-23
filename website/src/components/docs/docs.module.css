@@ -1,0 +1,380 @@
+.docs {
+  display: grid;
+  grid-template-columns: 240px minmax(0, 1fr) 210px;
+  gap: clamp(24px, 3.5vw, 56px);
+  align-items: start;
+  max-width: 1360px;
+  margin: 0 auto;
+  padding: 32px var(--pad) 96px;
+}
+
+.side,
+.toc {
+  position: sticky;
+  top: 88px;
+  max-height: calc(100vh - 104px);
+  overflow: auto;
+  padding: 4px 0 24px;
+  scrollbar-width: thin;
+}
+
+.toc {
+  padding-inline-start: 16px;
+  border-inline-start: 1px solid var(--line);
+}
+
+.toggle,
+.toggleLabel {
+  display: none;
+}
+
+.group {
+  margin-top: 6px;
+}
+
+.group > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  font: 600 0.8125rem/1.2 var(--sans);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.group > summary::-webkit-details-marker {
+  display: none;
+}
+
+.group > summary::after {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-inline-end: 1.5px solid var(--text-secondary);
+  border-block-end: 1.5px solid var(--text-secondary);
+  transform: rotate(-45deg);
+  transition: transform 120ms;
+}
+
+.group[open] > summary::after {
+  transform: rotate(45deg);
+}
+
+.group > summary:hover {
+  background: var(--surface-hover);
+}
+
+.group > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.group > ul {
+  margin: 2px 0 10px 10px;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--line);
+}
+
+.gl {
+  margin: 0 0 8px;
+  font: 600 0.75rem/1rem var(--sans);
+  letter-spacing: 0;
+  color: var(--text-secondary);
+}
+
+.side ul,
+.toc ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.side a,
+.toc a {
+  display: flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 4px 10px;
+  border-radius: 9px;
+  color: var(--text-primary);
+  text-decoration: none;
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+
+.side a:hover,
+.toc a:hover {
+  background: var(--surface-hover);
+}
+
+.side a[aria-current='page'] {
+  background: var(--surface-tray);
+  font-weight: 600;
+}
+
+.toc a {
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+}
+
+.toc a[aria-current='location'] {
+  color: var(--text-primary);
+  background: var(--surface-tray);
+}
+
+.toc .d3 a {
+  padding-inline-start: 22px;
+}
+
+.article {
+  min-width: 0;
+}
+
+/* Breadcrumb on the left, the copy and view actions on the right, one quiet row. */
+.top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  margin-bottom: 22px;
+}
+
+.article h1 {
+  font-size: clamp(2.1rem, 4vw, 3rem);
+  line-height: 1.08;
+  letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
+}
+
+.article :global(.lede) {
+  margin: 16px 0 28px;
+  max-width: 60ch;
+  font-size: 1.1rem;
+  line-height: 1.55;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0 10px;
+  font: 500 0.78rem var(--sans);
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.btn:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+@media (pointer: coarse) {
+  .btn {
+    min-height: 44px;
+  }
+}
+
+.status {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 18px;
+  margin-top: 36px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+}
+
+.foot a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+}
+
+.pager {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 24px;
+}
+
+.pager a {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 56px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.pager a:hover {
+  background: var(--surface-hover);
+}
+
+.pager small {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+
+.pager .next {
+  grid-column: 2;
+  text-align: end;
+}
+
+@media (max-width: 959px) {
+  .docs {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    padding-top: 16px;
+  }
+
+  .side {
+    position: relative;
+    top: auto; /* the sticky offset would otherwise push the toggle 80 px down over the article */
+    max-height: none;
+    padding: 0;
+    border-block: 1px solid var(--line);
+  }
+
+  .toggle {
+    position: absolute;
+    opacity: 0;
+    width: 1px;
+    height: 1px;
+  }
+
+  .toggleLabel {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    padding: 0 10px;
+    font-weight: 600;
+    font-size: 0.95rem;
+    cursor: pointer;
+  }
+
+  .toggleLabel::after {
+    content: '';
+    margin-inline-start: auto;
+    width: 8px;
+    height: 8px;
+    border-inline-end: 2px solid currentcolor;
+    border-block-end: 2px solid currentcolor;
+    transform: rotate(45deg);
+  }
+
+  .toggle:checked + .toggleLabel::after {
+    transform: rotate(-135deg);
+  }
+
+  .toggle:focus-visible + .toggleLabel {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+    border-radius: 9px;
+  }
+
+  .side nav {
+    display: none;
+  }
+
+  .toggle:checked ~ nav {
+    display: block;
+    border-top: 1px solid var(--line);
+    margin-top: 6px;
+  }
+
+  .toc {
+    display: none;
+  }
+
+  .top {
+    margin-bottom: 14px;
+  }
+}
+
+@media print {
+  .side,
+  .toc,
+  .actions,
+  .pager {
+    display: none;
+  }
+
+  .docs {
+    display: block;
+  }
+}
+
+/* ---- code blocks: the Copy button sits at the top right of the block, on hover, focus and always on touch ---- */
+.codeWrap {
+  position: relative;
+}
+
+.codeCopy {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  min-height: 28px;
+  padding: 0 10px;
+  font: 500 0.75rem var(--sans);
+  color: var(--text-secondary);
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.codeWrap:hover .codeCopy,
+.codeWrap:focus-within .codeCopy,
+.codeCopy:focus-visible {
+  opacity: 1;
+}
+
+.codeCopy:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.codeCopy:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (pointer: coarse) {
+  .codeCopy {
+    opacity: 1;
+    min-height: 44px;
+  }
+}
+
+@media print {
+  .codeCopy {
+    display: none;
+  }
+}

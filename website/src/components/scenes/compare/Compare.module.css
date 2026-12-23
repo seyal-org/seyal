@@ -1,0 +1,388 @@
+/* Before/after. The panes keep terminal colours in both page themes (a terminal keeps its own palette). */
+.cmp {
+  position: relative;
+  margin-top: 56px;
+  max-width: 1240px;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid #2f3139;
+  background: #16171b;
+  container-type: inline-size;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  --f: 0.5;
+  /* divider x, matching where the native range puts the pointer (a 44px thumb stays inside the box) */
+  --x: calc(22px + (100% - 44px) * var(--f));
+}
+
+.after,
+.before {
+  position: absolute;
+  inset: 0;
+}
+
+.shot {
+  position: absolute;
+  inset: 0;
+}
+
+.img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+}
+
+.before {
+  clip-path: inset(0 calc(100% - var(--x)) 0 0);
+  /* Own layer: the divider moves without repainting the capture. */
+  will-change: clip-path;
+  background: #101114;
+  color: #c9cad2;
+}
+
+.plain {
+  position: absolute;
+  inset: 0;
+  padding: clamp(12px, 3cqw, 28px);
+  font: 400 clamp(12px, 1.4cqw, 17px) / 1.5 var(--mono);
+}
+
+.plain pre {
+  margin: 0;
+  font: inherit;
+  white-space: pre-wrap;
+  padding-top: 40px;
+}
+
+.pt,
+.dim {
+  color: #8b8d98;
+}
+
+.warn {
+  color: #e8796c;
+}
+
+.cur {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.1em;
+  background: #c9cad2;
+  vertical-align: -0.2em;
+}
+
+.tagB,
+.tagA {
+  position: absolute;
+  top: 12px;
+  z-index: 3;
+  font: 600 0.8rem / 1 var(--sans);
+  padding: 8px 11px;
+  border-radius: 999px;
+  border: 1px solid #454852;
+  background: rgb(15 16 19 / 85%);
+  color: #ececf0;
+}
+
+.tagB {
+  left: 12px;
+}
+
+.tagA {
+  right: 12px;
+  color: #0b0f1a;
+  background: #82a6ff;
+  border-color: transparent;
+}
+
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 44px;
+  /* Transform, not left: the container's width is the unit, so the divider matches the clip edge exactly. */
+  transform: translate3d(calc((100cqw - 44px) * var(--f)), 0, 0);
+  will-change: transform;
+  z-index: 4;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.handle::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: #82a6ff;
+}
+
+.handle i {
+  position: relative;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: #82a6ff;
+  box-shadow:
+    0 0 0 4px rgb(130 166 255 / 28%),
+    0 6px 18px rgb(0 0 0 / 50%);
+}
+
+.handle i::before,
+.handle i::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  border: solid #0b0f1a;
+  border-width: 0 0 2px 2px;
+  margin-top: -3.5px;
+}
+
+.handle i::before {
+  left: 10px;
+  transform: rotate(45deg);
+}
+
+.handle i::after {
+  right: 10px;
+  transform: rotate(-135deg);
+}
+
+/* The native range sits over the whole picture, invisible; its focus ring is drawn on the box. */
+.range {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  opacity: 0;
+  background: transparent;
+  cursor: ew-resize;
+  touch-action: pan-y;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.range::-webkit-slider-runnable-track {
+  height: 100%;
+  background: transparent;
+}
+
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+}
+
+.range::-moz-range-track {
+  background: transparent;
+}
+
+.range::-moz-range-thumb {
+  width: 44px;
+  height: 44px;
+  background: transparent;
+  border: 0;
+}
+
+.range:focus-visible {
+  opacity: 1;
+  background: transparent;
+  outline: 3px solid #fff;
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 6px #0b0f1a;
+}
+
+.range:focus-visible::-webkit-slider-thumb {
+  opacity: 0;
+}
+
+/* The knob and the radios do nothing until React has attached the handlers (data-ready). */
+:global(html:not([data-ready])) .handle i,
+:global(html:not([data-ready])) .seg {
+  visibility: hidden;
+}
+
+.seg {
+  display: inline-flex;
+  margin: 18px 0 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--surface-tray);
+  border: 1px solid var(--line);
+}
+
+.seg label {
+  position: relative;
+  display: block;
+}
+
+.seg input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.seg span {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 22px;
+  font: 600 0.92rem / 1 var(--sans);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.seg label:hover span {
+  color: var(--text-primary);
+}
+
+.seg input:checked + span {
+  color: #fff;
+  background: var(--accent-fill);
+}
+
+.seg input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Motion off (toggle or OS setting) or no JavaScript: the two panes side by side, no divider, no radios. */
+:global(html[data-motion='off']) .cmp {
+  aspect-ratio: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px;
+  overflow: visible;
+  border: 0;
+  background: none;
+  container-type: normal;
+}
+
+:global(html[data-motion='off']) .after,
+:global(html[data-motion='off']) .before {
+  position: relative;
+  inset: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid #2f3139;
+}
+
+:global(html[data-motion='off']) .after {
+  order: 2;
+}
+
+:global(html[data-motion='off']) .before {
+  order: 1;
+  clip-path: none;
+  container-type: inline-size;
+}
+
+:global(html[data-motion='off']) .handle,
+:global(html[data-motion='off']) .range,
+:global(html[data-motion='off']) .seg {
+  display: none;
+}
+
+@media (scripting: none) {
+  .cmp {
+    aspect-ratio: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 12px;
+    overflow: visible;
+    border: 0;
+    background: none;
+    container-type: normal;
+  }
+
+  .after,
+  .before {
+    position: relative;
+    inset: auto;
+    aspect-ratio: 16 / 9;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid #2f3139;
+  }
+
+  .after {
+    order: 2;
+  }
+
+  .before {
+    order: 1;
+    clip-path: none;
+    container-type: inline-size;
+  }
+
+  .handle,
+  .range,
+  .seg {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  :global(html[data-motion='off']) .cmp {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (scripting: none) and (max-width: 700px) {
+  .cmp {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 560px) {
+  .extra {
+    display: none;
+  }
+
+  .tagB,
+  .tagA {
+    top: 8px;
+    padding: 7px 10px;
+    font-size: 0.75rem;
+  }
+
+  .tagB {
+    left: 8px;
+  }
+
+  .tagA {
+    right: 8px;
+  }
+}
+
+/* Forced colours: the borders carry the shape. */
+@media (forced-colors: active) {
+  .cmp,
+  .tagB,
+  .tagA {
+    border-color: CanvasText;
+  }
+  .handle::before {
+    background: Highlight;
+  }
+}

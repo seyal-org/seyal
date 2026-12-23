@@ -385,3 +385,39 @@ fn a_reported_subdirectory_of_the_process_directory_is_not_accepted() {
     assert_eq!(row["folder"], home.file_name().unwrap().to_str().unwrap());
     let _ = common::remove_own(home);
 }
+
+#[test]
+fn panel_rows_say_where_a_pane_title_came_from() {
+    let rt = Runtime::new();
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let tab = rt
+        .call(
+            "tab.create",
+            json!({"workspace":ws,"argv":["/bin/sh","-c","sleep 351"]}),
+        )
+        .unwrap();
+    let pane = tab["pane"].as_str().unwrap().to_owned();
+    let source = |rt: &std::sync::Arc<Runtime>| {
+        let state = rt.call("panel.state", json!({})).unwrap();
+        state["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["pane"] == pane)
+            .map(|r| r["title_source"].clone())
+            .unwrap()
+    };
+    assert!(
+        source(&rt).is_string(),
+        "every row carries its title source"
+    );
+    rt.call(
+        "pane.title",
+        json!({"pane": pane, "title": "orch-approval"}),
+    )
+    .unwrap();
+    assert_eq!(source(&rt), "manual");
+}

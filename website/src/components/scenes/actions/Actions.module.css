@@ -1,0 +1,265 @@
+/* The action section: a full-bleed dark stage in both page themes (like the hero terminal), so every colour on it,
+   canvas or text, has one contrast. The cell field fills the stage; the words sit over its quiet left side. */
+.section {
+  --text-primary: #ececf0;
+  --text-secondary: #b4b5bd;
+  --text-tertiary: #8d8f99;
+  --accent: #4b82ff;
+  --accent-text: #82a6ff;
+  --surface-tray: rgb(255 255 255 / 8%);
+  --line: rgb(255 255 255 / 14%);
+  --p-bg: #0f1013;
+  --p-card: #16171b;
+  --p-t1: #ececf0;
+  --p-t2: #a8a9b1;
+  --p-blue: #82a6ff;
+  --p-line: #6e7280;
+  color-scheme: dark;
+  position: relative;
+  background: var(--p-bg);
+  color: var(--text-primary);
+}
+
+.pinwrap {
+  position: relative;
+}
+
+.pin {
+  position: relative;
+  padding: 0 var(--pad);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 22px;
+  align-content: start;
+}
+
+/* The field: on phones a block above the words, on wide screens the whole stage. */
+.field {
+  position: relative;
+  height: clamp(300px, 52svh, 460px);
+  margin: 0 calc(var(--pad) * -1);
+  overflow: hidden;
+  background: var(--p-bg);
+  /* Touch scrolls the page; only a fine pointer lights cells. */
+  touch-action: pan-y;
+}
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.field[data-view='canvas'] .canvas {
+  opacity: 1;
+}
+
+.copy {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 18px;
+  max-width: 32rem;
+  padding-bottom: clamp(40px, 8vh, 80px);
+}
+
+.copy h2 {
+  margin: 0;
+  font-weight: 620;
+  letter-spacing: -0.038em;
+  font-size: clamp(2.1rem, 4vw, 3.6rem);
+  line-height: 1.03;
+  text-wrap: balance;
+}
+
+.copy p {
+  color: var(--text-secondary);
+  max-width: 40ch;
+}
+
+.copy .aside {
+  font-size: 0.95rem;
+}
+
+.copy code {
+  font: 0.88em var(--mono);
+  color: var(--text-primary);
+  background: var(--surface-tray);
+  border-radius: 6px;
+  padding: 1px 6px;
+  overflow-wrap: anywhere;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+  text-underline-offset: 4px;
+}
+
+/* The still diagram, in the field's right side on wide screens. */
+.diagram {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  padding: clamp(14px, 3vw, 28px);
+  font: 400 clamp(12px, 1.5vw, 14px) / 1.45 var(--mono);
+  color: var(--p-t2);
+}
+
+.callers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  width: min(100%, 520px);
+}
+
+.callers li {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  text-align: center;
+}
+
+.caller {
+  display: block;
+  width: 100%;
+  padding: 8px 6px;
+  border: 1px solid var(--p-line);
+  border-radius: 4px;
+  background: var(--p-card);
+  color: var(--p-t1);
+}
+
+.callerText {
+  color: var(--p-t2);
+  font: 400 11px / 1.35 var(--sans);
+}
+
+.registry,
+.term {
+  width: min(100%, 520px);
+}
+
+.registry {
+  position: relative;
+  margin-top: 26px;
+  justify-self: center;
+  width: min(60%, 260px);
+  padding: 9px 6px;
+  text-align: center;
+  border: 1px solid var(--p-blue);
+  border-radius: 4px;
+  background: var(--p-card);
+  color: var(--p-t1);
+}
+
+/* The wires: one line down from the callers, one from the registry to the result. */
+.registry::before,
+.registry::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  width: 1px;
+  height: 26px;
+  background: var(--p-line);
+}
+
+.registry::before {
+  bottom: 100%;
+}
+
+.registry::after {
+  top: 100%;
+}
+
+.term {
+  margin-top: 26px;
+  padding: 12px 14px;
+  border: 1px solid var(--p-line);
+  border-radius: 4px;
+  background: var(--p-card);
+}
+
+.term p,
+.term ul {
+  margin: 0;
+}
+
+.term ul {
+  list-style: none;
+  padding: 0;
+}
+
+.cmd {
+  color: var(--p-t1);
+}
+
+@media (forced-colors: active) {
+  .canvas {
+    display: none;
+  }
+}
+
+@media (min-width: 900px) {
+  .pin {
+    min-height: 80svh;
+    align-content: center;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .field {
+    position: absolute;
+    inset: 0;
+    height: auto;
+    margin: 0;
+  }
+
+  .diagram {
+    left: 45%;
+    padding: 0 var(--pad) 0 0;
+  }
+
+  .copy {
+    max-width: min(31rem, 40vw);
+    padding-block: 80px;
+  }
+}
+
+/* Wide screen, motion on, with scripting: a sticky stage whose scroll length drives the scene. The height is in the
+   first paint (html[data-motion] is set before it), so nothing moves when the script arrives. */
+@media (scripting: enabled) and (min-width: 900px) {
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) {
+    height: 260svh;
+  }
+
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .pin {
+    position: sticky;
+    top: 64px;
+    height: calc(100svh - 64px);
+    min-height: 0;
+    padding-block: 0;
+  }
+
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .copy {
+    padding-block: 0;
+    align-self: center;
+  }
+}
+
+/* Narrow screens: the heading and words come first, then the diagram they describe (the source order is panel, copy). */
+@media (max-width: 899px) {
+  .copy {
+    order: -1;
+  }
+}

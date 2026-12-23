@@ -113,6 +113,37 @@ fn blocked_agents_come_first_with_a_place_to_go() {
     assert!(s["active"]["tab"].is_string());
 }
 
+/// An agent's reported wait reaches the activity read: the sidebar tells Needs you from Needs
+/// input from Background by it, and without it every blocked agent reads the same.
+#[test]
+fn an_agents_reported_wait_is_in_the_activity_read() {
+    let rt = Runtime::new();
+    for name in ["ask", "bg"] {
+        agent(&rt, name);
+    }
+    rt.call(
+        "agent.report",
+        json!({"agent":"ask","state":"blocked","wait":{"kind":"approval"}}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"bg","state":"idle","wait":{"kind":"background",
+            "background":{"count":2,"types":["shell"]}}}),
+    )
+    .unwrap();
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    let wait = |n: &str| {
+        let a = s["agents"].as_array().unwrap();
+        a.iter().find(|a| a["agent"] == n).unwrap()["wait"].clone()
+    };
+    assert_eq!(wait("ask")["kind"], "approval", "{s}");
+    assert_eq!(wait("bg")["kind"], "background", "{s}");
+    assert_eq!(wait("bg")["background"]["count"], 2, "{s}");
+}
+
 fn agent(rt: &std::sync::Arc<Runtime>, name: &str) -> serde_json::Value {
     rt.call(
         "agent.start",
@@ -316,4 +347,177 @@ fn the_program_in_front_of_a_pane_is_listed_as_running() {
     assert_eq!(found["pane"], pane);
     assert_eq!(found["program"], "sleep");
     assert_eq!(found["workspace"], ws);
+}
+
+#[test]
+fn every_agent_in_every_workspace_is_listed_and_its_pane_is_never_a_foreground_process() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.min_age_secs","value":0}),
+    )
+    .unwrap();
+    let w2 = rt.call("workspace.create", json!({"name":"two"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    // One top-level agent per kind, one in another workspace, and one started by another agent
+    // (it has a parent): all are agents.
+    for (name, kind) in [
+        ("a-one", "worker"),
+        ("a-two", "other"),
+        ("a-three", "third"),
+    ] {
+        rt.call(
+            "agent.start",
+            json!({"kind":kind,"name":name,"placement":"tab","argv":["sleep","331"]}),
+        )
+        .unwrap();
+    }
+    rt.call(
+        "agent.start",
+        json!({"kind":"worker","name":"a-far","workspace":w2,"placement":"tab","argv":["sleep","332"]}),
+    )
+    .unwrap();
+    let child = rt
+        .call(
+            "agent.start",
+            json!({"kind":"worker","name":"a-child","parent":"a-one","placement":"tab",
+                "argv":["sleep","333"]}),
+        )
+        .unwrap();
+    assert_eq!(child["parent"], "a-one", "{child}");
+    std::thread::sleep(Duration::from_millis(500));
+    let s = rt.call("activity.state", json!({})).unwrap();
+    let names: Vec<&str> = s["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|a| a["agent"].as_str())
+        .collect();
+    for want in ["a-one", "a-two", "a-three", "a-far", "a-child"] {
+        assert!(names.contains(&want), "{want} missing from {names:?}");
+    }
+    let pane_of = |name: &str| {
+        s["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["agent"] == name)
+            .map(|a| a["pane"].clone())
+            .unwrap()
+    };
+    for b in s["background"].as_array().unwrap() {
+        if b["foreground"] == true {
+            for name in ["a-one", "a-two", "a-three", "a-far", "a-child"] {
+                assert_ne!(b["pane"], pane_of(name), "{name}'s pane is a process: {b}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_cap_keeps_an_agents_processes_ahead_of_a_tabs_own() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.min_age_secs","value":0}),
+    )
+    .unwrap();
+    // A plain tab first (its program sorts first by session), then an agent with a background job.
+    let ws = rt.call("workspace.create", json!({"name":"w"})).unwrap()["workspace"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    rt.call(
+        "tab.create",
+        json!({"workspace":ws,"argv":["/bin/sh","-c","set -m; sleep 341 & wait"]}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.start",
+        json!({"kind":"worker","name":"own","placement":"tab",
+            "argv":["/bin/sh","-c","set -m; sleep 342 & wait"]}),
+    )
+    .unwrap();
+    rt.call(
+        "settings.set",
+        json!({"key":"activity.max_items","value":1}),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(8);
+    loop {
+        std::thread::sleep(Duration::from_millis(100));
+        let s = rt.call("activity.state", json!({})).unwrap();
+        // The tab's shell and sleep, and the agent's sleep: all seen before the cap is judged.
+        if s["counts"]["background"].as_u64().unwrap_or(0) >= 3 {
+            assert_eq!(s["background"].as_array().unwrap().len(), 1, "{s}");
+            assert_eq!(s["background"][0]["agent"], "own", "{s}");
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "both processes never listed: {s}"
+        );
+    }
+}
+
+/// Over the real socket. A program inside an agent's pane holds a pane credential (read and
+/// input only, whatever it presents), so Core refuses its `job.start`: no job is attributed to the
+/// pane's agent, and none is listed. A client outside every pane may start one, and it names no
+/// agent. (Core has no identity for a job's starter that a real path could set: a confined
+/// caller may not call `job.start`, and a grant that may carries no pane. So a job names no agent.)
+#[test]
+fn over_the_socket_a_pane_program_cannot_start_a_job_and_an_outside_client_names_no_agent() {
+    let rt = Runtime::new();
+    let sock = common::unique_socket("act");
+    let (r, s) = (rt.clone(), sock.clone());
+    std::thread::spawn(move || seyal_core::server::serve_with(r, &s, &[]).unwrap());
+    common::wait_ready(&sock);
+    let ctl = env!("CARGO_BIN_EXE_seyalctl");
+    let dir = std::env::temp_dir().join(format!("syact-{}", std::process::id()));
+    let _ = common::remove_own(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let rc = dir.join("rc");
+    let script = format!(
+        "export SEYAL_SOCKET={sock}; {ctl} job.start '{{\"argv\":[\"sleep\",\"374\"]}}' >{out}/inside.out 2>&1; echo $? >{rc}; sleep 60",
+        sock = sock.display(),
+        out = dir.display(),
+        rc = rc.display(),
+    );
+    rt.call(
+        "agent.start",
+        json!({"kind":"worker","name":"hosted","placement":"tab","argv":["/bin/sh","-c",script]}),
+    )
+    .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while std::fs::read_to_string(&rc).unwrap_or_default().is_empty() {
+        assert!(Instant::now() < deadline, "the pane never ran its call");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let said = std::fs::read_to_string(dir.join("inside.out")).unwrap_or_default();
+    assert_ne!(std::fs::read_to_string(&rc).unwrap().trim(), "0", "{said}");
+    assert!(said.contains("scope task"), "{said}");
+    let outside = std::process::Command::new(ctl)
+        .env("SEYAL_SOCKET", &sock)
+        .env_remove("SEYAL_PANE_TOKEN")
+        .args(["job.start", r#"{"argv":["sleep","375"]}"#])
+        .output()
+        .unwrap();
+    assert!(outside.status.success(), "{outside:?}");
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    let jobs: Vec<_> = s["background"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|b| b["kind"] == "job")
+        .collect();
+    assert_eq!(jobs.len(), 1, "{s}");
+    assert!(
+        jobs[0]["agent"].is_null() && jobs[0]["pane"].is_null(),
+        "{s}"
+    );
+    let _ = common::remove_own(&dir);
 }

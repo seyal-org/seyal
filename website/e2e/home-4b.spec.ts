@@ -1,0 +1,219 @@
+import AxeBuilder from '@axe-core/playwright';
+import { expect, test, type Page } from '@playwright/test';
+import { gotoReady as gotoReadyBase, storePrefs, watchViolations } from './helpers';
+
+/** Navigate, wait for React, then for the hero's WebGL intro to finish so it does not compete for the CPU. */
+async function gotoReady(page: Page, url: string) {
+  const res = await gotoReadyBase(page, url);
+  await page.locator('[data-hero-state="idle"]').waitFor({ state: 'attached', timeout: 30_000 });
+  return res;
+}
+
+const panel = (page: Page, id: 'how') => page.locator(`#${id} [data-testid$="-panel"]`);
+const pinEl = (page: Page, id: 'how') => page.locator(`#${id} [data-stage] > :first-child`);
+/** Scrolls so that the section's sticky range is `p` (0 to 1) through, or its top is at the viewport top for p = 0. */
+const through = (page: Page, id: string, p: number) =>
+  page.evaluate(
+    ([sid, frac]) => {
+      const s = document.getElementById(sid)!.querySelector('[data-stage]') as HTMLElement;
+      const pin = s.firstElementChild as HTMLElement;
+      const pinTop = parseFloat(getComputedStyle(pin).top);
+      const top = s.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top: top - pinTop + (s.offsetHeight - pin.offsetHeight) * (frac as number), behavior: 'instant' });
+    },
+    [id, p] as const,
+  );
+const sectionHeight = (page: Page, id: string) =>
+  page.evaluate((sid) => (document.getElementById(sid)!.querySelector('[data-stage]') as HTMLElement).offsetHeight, id);
+
+test.describe('closing sections without JavaScript', () => {
+  test.use({ javaScriptEnabled: false });
+  test('all the words, the diagrams and the links are in the HTML, and nothing is pinned', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/');
+    for (const name of [
+      'Close the window. Work keeps going.',
+      'Seyal is in preview.',
+    ]) {
+      await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
+    }
+    await expect(page.locator('#how')).toContainText('Restart the Mac');
+    await expect(page.getByRole('link', { name: 'Watch releases on GitHub' })).toBeVisible();
+    // No scroll length is reserved for animations that cannot run.
+    expect(await sectionHeight(page, 'how')).toBeLessThan(900);
+    for (const id of ['how', 'follow']) {
+      await page.goto(`/#${id}`);
+      await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 0.1 });
+    }
+  });
+});
+
+test.describe('anchors', () => {
+  test('every section id is reachable and lands below the title bar', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    await page.getByRole('link', { name: 'See the difference' }).click();
+    await expect(page).toHaveURL(/#compare$/);
+    for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']) {
+      await page.evaluate((h) => (location.hash = h), id);
+      await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 0.1 });
+      const top = await page.locator(`#${id} h2`).evaluate((h) => h.getBoundingClientRect().top);
+      expect(top).toBeGreaterThanOrEqual(60);
+    }
+  });
+});
+
+test.describe('exploded view', () => {
+  test('wide screen: pinned scroll length, the scene covers the diagram and follows the scroll', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    expect(await sectionHeight(page, 'how')).toBeGreaterThan(900 * 2);
+    await through(page, 'how', 0);
+    await expect(panel(page, 'how')).toHaveAttribute('data-view', 'scene', { timeout: 20_000 });
+    const planes = page.locator('#how [data-testid="exploded-panel"] > div > div > div > div:nth-child(2) > div');
+    await expect(planes).toHaveCount(5);
+    const first = () => planes.first().evaluate((e) => (e as HTMLElement).style.transform);
+    await expect.poll(first).toBe('translate3d(0px, 0px, 0px)');
+    await expect(pinEl(page, 'how')).toHaveAttribute('data-step', '0');
+    await through(page, 'how', 0.5);
+    await expect(pinEl(page, 'how')).toHaveAttribute('data-step', '1', { timeout: 10_000 });
+    await expect.poll(first, { timeout: 10_000 }).not.toBe('translate3d(0px, 0px, 0px)');
+    await through(page, 'how', 1);
+    await expect(pinEl(page, 'how')).toHaveAttribute('data-step', '2', { timeout: 10_000 });
+    // The scene does not move the page: the sticky stage stays where it was.
+    const [top, want] = await pinEl(page, 'how').evaluate((e) => [e.getBoundingClientRect().top, parseFloat(getComputedStyle(e).top)] as const);
+    expect(Math.abs(top - want)).toBeLessThan(2);
+    // The text stays real text and fully present while the scene plays.
+  });
+
+  test('motion off: a static labelled diagram, no reserved scroll length, no scene', async ({ page }) => {
+    await storePrefs(page, { motion: 'off' });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    await page.locator('#how').scrollIntoViewIfNeeded();
+    expect(await sectionHeight(page, 'how')).toBeLessThan(900);
+    await page.waitForTimeout(800);
+    await expect(panel(page, 'how')).toHaveAttribute('data-view', 'static');
+    await expect(page.locator('#how [data-testid="exploded-panel"]')).toContainText('The background service');
+    await expect(page.locator('#how [data-testid="exploded-panel"]')).toContainText('Your programs');
+    await expect(page.locator('#how [data-testid="exploded-panel"]')).toContainText('Close the window: the top layer goes');
+    expect(await page.locator('#how [data-testid="exploded-panel"] > div').count()).toBe(1);
+  });
+
+  test('reduced motion (OS): static, and the toggle brings the scene back without a reload', async ({ browser }) => {
+    const ctx = await browser.newContext({ reducedMotion: 'reduce', viewport: { width: 1440, height: 900 } });
+    const page = await ctx.newPage();
+    await gotoReady(page, '/');
+    expect(await sectionHeight(page, 'how')).toBeLessThan(900);
+    await expect(panel(page, 'how')).toHaveAttribute('data-view', 'static');
+    await page.getByRole('button', { name: 'Motion' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
+    await through(page, 'how', 0.2);
+    await expect(panel(page, 'how')).toHaveAttribute('data-view', 'scene', { timeout: 20_000 });
+    await ctx.close();
+  });
+
+  test('phone: not pinned, the words are all there, and the scene plays as the panel crosses the screen', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoReady(page, '/');
+    expect(await sectionHeight(page, 'how')).toBeLessThan(1400);
+    await page.locator('#how').scrollIntoViewIfNeeded();
+    await expect(panel(page, 'how')).toHaveAttribute('data-view', 'scene', { timeout: 20_000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    const link = page.getByRole('link', { name: 'Close, quit and restart' });
+    expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  });
+});
+
+test.describe('motion toggle', () => {
+  test('off and on twice: the scene draws again and the page does not jump', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    const toggle = page.getByRole('button', { name: 'Motion' });
+    // A real pointer click. locator.click() first calls scrollIntoViewIfNeeded, which scrolls the page by about half a
+    // viewport because the button sits in the sticky title bar, and that would move the page the test is measuring.
+    const motion = {
+      click: async () => {
+        const b = (await toggle.boundingBox())!;
+        await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2);
+      },
+    };
+    const stageTop = (id: 'how') => pinEl(page, id).evaluate((e) => e.getBoundingClientRect().top);
+    for (let round = 0; round < 2; round++) {
+      for (const id of ['how'] as const) {
+        await through(page, id, 0.5);
+        await expect(panel(page, id)).toHaveAttribute('data-view', 'scene', { timeout: 30_000 });
+        const before = await stageTop(id);
+        await motion.click();
+        await expect(page.locator('html')).toHaveAttribute('data-motion', 'off');
+        expect(Math.abs((await stageTop(id)) - before), `${id} round ${round}, motion off`).toBeLessThan(2);
+        await expect(panel(page, id)).toHaveAttribute('data-view', 'static');
+        await motion.click();
+        await expect(page.locator('html')).toHaveAttribute('data-motion', 'on');
+        expect(Math.abs((await stageTop(id)) - before), `${id} round ${round}, motion on`).toBeLessThan(2);
+        await expect(panel(page, id)).toHaveAttribute('data-view', 'scene', { timeout: 30_000 });
+      }
+    }
+  });
+});
+
+test.describe('closing section', () => {
+  test('states the status and the two calls to action, no install command', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await gotoReady(page, '/');
+    const f = page.locator('#follow');
+    await f.scrollIntoViewIfNeeded();
+    await expect(f).toContainText('There is no public release yet');
+    for (const name of ['Watch releases on GitHub', 'Read the docs']) {
+      const b = (await f.getByRole('link', { name }).boundingBox())!;
+      expect(b.height).toBeGreaterThanOrEqual(44);
+    }
+    expect(await f.innerText()).not.toMatch(/brew|\.zip|\.dmg|curl/i);
+  });
+});
+
+test.describe('closing sections: CSP, layout shift, axe', () => {
+  test('no CSP violations or console errors through the new sections, and no layout shift', async ({ page }) => {
+    await page.addInitScript(() => {
+      const w = window as unknown as { __cls: number };
+      w.__cls = 0;
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as { value: number; hadRecentInput: boolean }[]) {
+          if (!e.hadRecentInput) w.__cls += e.value;
+        }
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    const watch = await watchViolations(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await gotoReady(page, '/');
+    for (const p of [0, 0.3, 0.6, 1]) await through(page, 'how', p);
+    await page.locator('#follow').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    await expect.poll(() => watch.violations()).toEqual([]);
+    expect(watch.errors).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __cls: number }).__cls)).toBeLessThan(0.02);
+  });
+
+  for (const theme of ['dark', 'light'] as const) {
+    for (const width of [390, 1440] as const) {
+      test(`axe: ${theme} at ${width}px, with the scene live`, async ({ page }) => {
+        await storePrefs(page, { theme });
+        await page.setViewportSize({ width, height: 900 });
+        await gotoReady(page, '/');
+        for (const id of ['how'] as const) {
+          if (width > 899) await through(page, id, 0.5);
+          else await page.locator(`#${id}`).scrollIntoViewIfNeeded();
+          await expect(panel(page, id)).toHaveAttribute('data-view', 'scene', { timeout: 30_000 });
+          await page.waitForTimeout(600);
+          const results = await new AxeBuilder({ page })
+            .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
+            .analyze();
+          expect(
+            results.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`),
+            id,
+          ).toEqual([]);
+        }
+      });
+    }
+  }
+});

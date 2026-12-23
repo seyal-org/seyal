@@ -48,19 +48,116 @@ jobs:
       - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
 
   docs:
+    # The customer docs and website gate (make docs-check): release claims, licences, audit, typecheck, lint, unit tests,
+    # production builds at the root and under /seyal, JS size, truth lint, SEO and link checks. Required check.
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with: { persist-credentials: false }
+        with: { persist-credentials: false, fetch-depth: 0 }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: make docs-check
+      # The blog is off by default (BLOG_ENABLED); its code and post keep their tests here.
+      - run: make site-blog-check
+
+  site-e2e:
+    # Browser checks for the website: CSP, keyboard, palette, axe, analytics variants.
+    # Playwright runs with retries 0 and failOnFlakyTests (playwright.config.ts): a test that passes only on a retry fails.
+    # Home screenshots are not re-encoded here: `node scripts/make-images.mjs --check` is verified on macOS only (ASSETS.md).
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      SITE_URL: http://127.0.0.1:8768
+      CI: "true"
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      # The suite also serves the two analytics variants (console, plausible); the default build comes last and stays in out/.
+      - run: npm run e2e:variants
+      # The analytics-on build carries the trigger in the shared bundle: it must stay within the same allowance.
+      - run: OUT_DIR=out-plausible npm run size
+      - run: npm run build
+      - run: npm run e2e
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site-e2e-report
+          path: |
+            website/playwright-report
+            website/test-results
+          retention-days: 7
+
+  site-quality:
+    # Heavy website checks: Lighthouse gates on the production build, WebKit and Firefox smoke, and the visual-regression
+    # run in the pinned Playwright container. The baselines are linux/amd64 (website/README.md, "Visual regression"), which is
+    # what this runner is. Lighthouse and the visual baselines are lab measurements on a shared runner: read the artifacts
+    # before trusting a red run.
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+      SITE_URL: http://127.0.0.1:8768
+      CI: "true"
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
+      - run: npx playwright install --with-deps chromium webkit firefox
+      - run: npm run build
+      - run: npm run lhci -- --json lighthouse-report.json
+      - run: npm run e2e:browsers
+      - run: npm run e2e:visual:docker
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: site-quality-report
+          path: |
+            website/lighthouse-report.json
+            website/playwright-report-browsers
+            website/playwright-report-visual
+            website/test-results-browsers
+            website/test-results-visual
+          retention-days: 7
+          if-no-files-found: ignore
 
   security:
     uses: ./.github/workflows/ci-security.yml

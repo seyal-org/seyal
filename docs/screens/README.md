@@ -2,6 +2,8 @@
 
 Every image the capture script makes is 3840×2160 (4K UHD), a 1280×720 window rendered at scale 3, except `panels/narrow.png` (a 640×500 window, 1920×1500). The captures in `ux-approval/` are earlier review evidence and are not regenerated. The resolution is chosen so text stays sharp on high-density displays and in website or marketing use. Regenerate them all, including the two website images in `website/public/images/release-2026-12-16/` (the docs check keeps site images in the folder of the release the site describes), from the repository root:
 
+Sidebar "Agents & processes" before/after evidence: [sidebar-agents/](sidebar-agents/README.md).
+
 ```sh
 cargo build --release -p seyal-term
 docs/screens/capture.sh
@@ -63,6 +65,8 @@ cargo test --release -p seyal-term --test mcp_stdio live_window_presents_saved_l
 | [09 tab agent](09-tabs-agent.png), [10 client pane](10-client-pane.png) | Agent state in the sidebar and a pane opened through the client socket. |
 | [11 light theme](11-light-theme.png), [12 HiDPI](12-hidpi-scale-2.png) | Light theme with a selected terminal line, and 2× scale. |
 | [25 session switcher](25-session-switcher.png), [26 activity sidebar](26-activity-sidebar.png) | Tab switcher (⌘⇧S) with a filter and New Tab, and the Activity panel with blocked, working and finished agents. |
+| [40 handover idle](40-handover-idle.png), [41 handover working](41-handover-working.png), [42 handover done](42-handover-done.png) | Two agents side by side (implement, review): both idle, the receiver working, the sender finished. States set with `agent.report`; synthetic repository. |
+| [43 approval ask](43-approval-ask.png), [44 approval allowed](44-approval-allowed.png) | An approval for `worktree.create` with its parameters, and the window after it is allowed. Synthetic repository. |
 | Service reattach and restore | Live window attached to a service: a window killed with `kill -9` and reopened shows the same panes, scrollback and a running `sleep 300`; after the service itself was killed, the layout (titles, split sizes) returns with fresh shells. |
 
 ## Pointer and keyboard interactions

@@ -44,7 +44,7 @@ const HEX: [Stroke; 6] = [
 
 /// The glyph names the manifest can use.
 #[cfg(test)]
-pub(crate) const GLYPHS: [&str; 25] = [
+pub(crate) const GLYPHS: [&str; 33] = [
     "shell",
     "git",
     "build",
@@ -70,6 +70,14 @@ pub(crate) const GLYPHS: [&str; 25] = [
     "cloud",
     "container",
     "run",
+    "arch",
+    "chevrons",
+    "steps",
+    "brackets",
+    "pillars",
+    "zigzag",
+    "diamond",
+    "legs",
 ];
 
 fn strokes(name: &str) -> Vec<Stroke> {
@@ -120,6 +128,78 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(6.7, 9.3, 2.5, 8.0),
             Line(2.5, 8.0, 6.7, 6.7),
             Line(6.7, 6.7, 8.0, 2.5),
+        ],
+        // The marks the shipped icon list gives the built-in agent kinds: plain geometric shapes
+        // named for what they are, each a different silhouette so the tile never relies on its
+        // colour alone. Drawn for Seyal, not any vendor's artwork; which kind uses which is data
+        // in `process_icons.txt`.
+        // An arch over a baseline.
+        "arch" => {
+            let mut v = arc(8.0, 9.0, 5.0, 180.0, 360.0, 8);
+            v.extend([
+                Line(3.0, 9.0, 3.0, 13.0),
+                Line(13.0, 9.0, 13.0, 13.0),
+                Line(3.0, 13.0, 13.0, 13.0),
+                Ring(8.0, 9.5, 0.9),
+            ]);
+            v
+        }
+        // Two nested angle brackets, pointing on.
+        "chevrons" => vec![
+            Line(3.0, 4.0, 7.0, 8.0),
+            Line(7.0, 8.0, 3.0, 12.0),
+            Line(8.5, 4.0, 12.5, 8.0),
+            Line(12.5, 8.0, 8.5, 12.0),
+        ],
+        // A rising staircase.
+        "steps" => vec![
+            Line(3.0, 13.0, 6.0, 13.0),
+            Line(6.0, 13.0, 6.0, 9.5),
+            Line(6.0, 9.5, 9.0, 9.5),
+            Line(9.0, 9.5, 9.0, 6.0),
+            Line(9.0, 6.0, 12.0, 6.0),
+            Line(12.0, 6.0, 12.0, 3.0),
+        ],
+        // Square brackets round a dot.
+        "brackets" => vec![
+            Line(6.0, 3.0, 3.5, 3.0),
+            Line(3.5, 3.0, 3.5, 13.0),
+            Line(3.5, 13.0, 6.0, 13.0),
+            Line(10.0, 3.0, 12.5, 3.0),
+            Line(12.5, 3.0, 12.5, 13.0),
+            Line(12.5, 13.0, 10.0, 13.0),
+            Ring(8.0, 8.0, 0.9),
+        ],
+        // Twin pillars with serifs.
+        "pillars" => vec![
+            Line(3.5, 3.0, 7.5, 3.0),
+            Line(5.5, 3.0, 5.5, 13.0),
+            Line(3.5, 13.0, 7.5, 13.0),
+            Line(8.5, 3.0, 12.5, 3.0),
+            Line(10.5, 3.0, 10.5, 13.0),
+            Line(8.5, 13.0, 12.5, 13.0),
+        ],
+        // A zigzag wave.
+        "zigzag" => vec![
+            Line(2.5, 10.5, 5.0, 5.0),
+            Line(5.0, 5.0, 8.0, 11.0),
+            Line(8.0, 11.0, 10.5, 4.5),
+            Line(10.5, 4.5, 13.5, 9.5),
+        ],
+        // A diamond with a dot at its centre.
+        "diamond" => vec![
+            Line(8.0, 2.5, 13.5, 8.0),
+            Line(13.5, 8.0, 8.0, 13.5),
+            Line(8.0, 13.5, 2.5, 8.0),
+            Line(2.5, 8.0, 8.0, 2.5),
+            Ring(8.0, 8.0, 1.1),
+        ],
+        // A bar on two legs.
+        "legs" => vec![
+            Line(3.0, 4.5, 13.0, 4.5),
+            Line(6.0, 4.5, 5.5, 13.0),
+            Line(10.5, 4.5, 10.5, 12.0),
+            Line(10.5, 12.0, 12.0, 13.0),
         ],
         "test" => vec![
             Line(6.0, 2.5, 10.0, 2.5),

@@ -1,0 +1,143 @@
+.bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 64px;
+  padding: 0 var(--pad);
+  background: var(--surface-window);
+  border-bottom: 1px solid var(--line);
+}
+
+.brand {
+  font: 600 1.05rem/1 var(--mono);
+  letter-spacing: 0.02em;
+  color: var(--text-primary);
+  text-decoration: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+
+.links {
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 2vw, 24px);
+  margin-right: auto;
+  margin-left: clamp(12px, 3vw, 40px);
+}
+
+.links a {
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 0.95rem;
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 6px;
+  white-space: nowrap;
+}
+
+.links a:hover,
+.links a[aria-current='page'] {
+  color: var(--text-primary);
+}
+
+.links a[aria-current='page'] {
+  text-decoration: underline;
+  text-underline-offset: 6px;
+}
+
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pill,
+.toggle,
+.linkButton {
+  font: inherit;
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  background: var(--surface-card);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  min-height: 44px;
+  padding: 0 14px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+.pill:hover,
+.toggle:hover,
+.linkButton:hover {
+  color: var(--text-primary);
+}
+
+.toggle[aria-pressed='true'] {
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+.linkButton {
+  background: var(--accent-fill);
+  color: #fff;
+  border-color: transparent;
+  padding: 0 18px;
+}
+
+.pill kbd {
+  font: 500 0.75rem var(--mono);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 1px 6px;
+  color: var(--text-primary);
+}
+
+.icon {
+  flex: none;
+}
+
+/* Narrow screens: brand and tools on the first row, links on the second. Tools shrink to icons. */
+@media (max-width: 640px) {
+  .bar {
+    position: static;
+    flex-wrap: wrap;
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
+
+  .links {
+    order: 3;
+    flex-basis: 100%;
+    flex-wrap: wrap; /* 200 % text at 320 px: the links take a second line instead of widening the page */
+    margin: 0;
+    gap: 4px;
+    border-top: 1px solid var(--line);
+  }
+
+  .lbl,
+  .pill kbd {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .pill,
+  .toggle {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+  }
+}
