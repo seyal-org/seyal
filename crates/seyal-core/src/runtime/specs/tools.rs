@@ -305,8 +305,8 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "job.start",
-        description: "Run a background job (no terminal) with explicit argv, cwd and env; bounded timestamped log kept retain_secs after it ends",
-        scope: "task",
+        description: "Run a background job (no terminal) with explicit argv, cwd and env; bounded timestamped log kept retain_secs after it ends. Runs any program of the person's account, so it needs control",
+        scope: "control",
         params: "{argv, cwd?, env?:{NAME:value}, retain_secs?}",
     },
     ActionSpec {

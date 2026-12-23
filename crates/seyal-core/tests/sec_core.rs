@@ -424,7 +424,8 @@ fn scopes_follow_the_privilege_of_what_an_action_does() {
     }
     // Capability by capability: input, launch, close, approval, forward, plugin, secrets, files.
     assert_eq!(scope("session.send_text"), "input");
-    assert_eq!(scope("job.start"), "task");
+    assert_eq!(scope("job.start"), "control"); // EXT-01: any argv is control
+    assert_eq!(scope("script.exec"), "control");
     assert_eq!(scope("session.close"), "control");
     assert_eq!(scope("request.answer"), "approve");
     assert_eq!(scope("forward.open"), "control");

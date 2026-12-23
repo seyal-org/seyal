@@ -30,8 +30,8 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "script.exec",
-        description: "Run argv as a bounded job on host:\"local\" and return a typed result",
-        scope: "task",
+        description: "Run argv as a bounded job on host:\"local\" and return a typed result. Runs any program of the person's account, so it needs control",
+        scope: "control",
         params: "{argv, host, cwd?, timeout_ms?}",
     },
     ActionSpec {

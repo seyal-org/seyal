@@ -247,7 +247,7 @@
     "job.match": "scope=read effect=observe sens=normal idem=safe cancel=deadline class=untargeted targets=[] approvable=true schedulable=true",
     "job.output": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "job.purge": "scope=task effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
-    "job.start": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true",
+    "job.start": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true",
     "job.wait": "scope=read effect=observe sens=content idem=safe cancel=deadline class=untargeted targets=[] approvable=true schedulable=true",
     "keys.bind": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "keys.conflicts": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -405,7 +405,7 @@
     "script.args": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=false",
     "script.cancel": "scope=task effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=false",
     "script.every": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=false",
-    "script.exec": "scope=task effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=false",
+    "script.exec": "scope=control effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=false",
     "script.invoke": "scope=task effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=false",
     "script.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=false",
     "script.subscribe": "scope=task effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=false",
@@ -565,5 +565,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 15
+  "policy_revision": 16
 }

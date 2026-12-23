@@ -350,11 +350,9 @@ const LOW_SCOPE_REVIEWED: Reviewed = &[
     (
         "task scope: starts and ends the caller's own bounded work (jobs, scripts, schedules, flows, tools) under its own approval and depth limits; never an Authority action",
         &[
-            "job.start",
             "job.cancel",
             "job.purge",
             "script.invoke",
-            "script.exec",
             "script.after",
             "script.every",
             "script.cancel",

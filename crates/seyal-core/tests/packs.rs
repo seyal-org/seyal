@@ -290,7 +290,14 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|a| a["name"] == want["name"])
             .unwrap_or_else(|| panic!("{} was removed or renamed", want["name"]));
-        assert_eq!(got["scope"], want["scope"], "{}", want["name"]);
+        // EXT-01: an arbitrary argv moved from task to control; the baseline keeps the old value.
+        let scope =
+            if seyal_core::profiles::ARBITRARY_PROGRAM.contains(&want["name"].as_str().unwrap()) {
+                json!("control")
+            } else {
+                want["scope"].clone()
+            };
+        assert_eq!(got["scope"], scope, "{}", want["name"]);
         let params = got["params"].as_str().unwrap_or_default().to_owned();
         let expected = want["params"].as_str().unwrap();
         // settings.set gained the optional `confirm` for turning a pack off with live objects.
