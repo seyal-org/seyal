@@ -42,6 +42,7 @@ impl Runtime {
             | "session.paste_image"
             | "session.send_key"
             | "session.mouse"
+            | "session.wheel"
             | "session.click_cursor"
             | "session.run"
             | "buffer.paste"

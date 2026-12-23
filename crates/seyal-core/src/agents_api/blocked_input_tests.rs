@@ -43,6 +43,8 @@ fn input_calls(sid: &str) -> Vec<(&'static str, Value)> {
             "session.mouse",
             json!({"session":sid,"event":{"kind":"press","x":1,"y":1,"button":"left"}}),
         ),
+        // With alternate scroll on the alternate screen a wheel turn becomes arrow keys.
+        ("session.wheel", json!({"session":sid,"lines":-1})),
         ("session.run", json!({"session":sid,"command":"true"})),
         (
             "tape.run",

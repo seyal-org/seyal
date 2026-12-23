@@ -40,7 +40,7 @@ seyal --ctl agent.wait '{"agents":["review"],"until":["blocked","done","idle"],"
 seyal --ctl agent.read '{"agent":"review","lines":30}'
 ```
 
-If a person is typing, let them finish. A blocked agent needs its prompt inspected. Leave any approval decision with the person authorized to make it. If you receive `already_matched: true`, the state already matched when the wait began. Read the output to determine whether the new work has started or finished. For multiple agents, choose `mode: "any"` to return when one matches or `mode: "all"` to wait for all of them.
+If a person is typing, let them finish. A blocked agent needs its prompt inspected. Leave any approval decision with the person authorized to make it. While an agent waits for approval, Seyal refuses typed input into its pane from a token-holding caller with `blocked` (not in release 2026.12.16); answer with `agent.answer` if you hold the `approve` scope, or leave it to the person in the window. If you receive `already_matched: true`, the state already matched when the wait began. Read the output to determine whether the new work has started or finished. For multiple agents, choose `mode: "any"` to return when one matches or `mode: "all"` to wait for all of them.
 
 ## Take over and return control
 
