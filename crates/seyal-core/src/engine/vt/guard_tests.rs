@@ -197,3 +197,149 @@ fn an_oversized_graphics_header_is_dropped_whole() {
     }
     assert_eq!(out, b"a\x1b\\b");
 }
+
+/// One chunk of a direct raw load: `first` carries the keys that describe it.
+fn load_chunk(keys: &str, base64_bytes: usize) -> Vec<u8> {
+    let mut v = format!("\x1b_G{keys};").into_bytes();
+    v.extend(std::iter::repeat_n(b'A', base64_bytes));
+    v.extend_from_slice(b"\x1b\\");
+    v
+}
+
+/// Drops the `ESC \` a refused command leaves behind: a string terminator the engine ignores.
+fn without_st(bytes: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at..].starts_with(b"\x1b\\") {
+            at += 2;
+        } else {
+            out.push(bytes[at]);
+            at += 1;
+        }
+    }
+    out
+}
+
+fn count(haystack: &[u8], needle: &[u8]) -> usize {
+    haystack
+        .windows(needle.len())
+        .filter(|w| *w == needle)
+        .count()
+}
+
+#[test]
+fn a_chunked_load_is_refused_beyond_the_image_storage() {
+    // VTX-02: the engine would hold up to 400 MB of a load outside the 64 MiB limit.
+    let chunk = 1_000_000;
+    let mut guard = Guard::default();
+    let mut forwarded = 0u64;
+    let mut out = Vec::new();
+    for n in 0..120 {
+        let keys = if n == 0 {
+            "a=t,f=24,s=1,v=1,i=9,m=1"
+        } else {
+            "m=1"
+        };
+        out.clear();
+        out.extend_from_slice(guard.filter(&load_chunk(keys, chunk), GRID));
+        forwarded += out.len() as u64;
+    }
+    out.clear();
+    out.extend_from_slice(guard.filter(&load_chunk("m=0", chunk), GRID));
+    forwarded += out.len() as u64;
+    // 64 MiB decoded is about 89.5 MB of base64; one chunk may overshoot it.
+    assert!(
+        forwarded < IMAGE_STORAGE / 3 * 4 + 2 * chunk as u64,
+        "{forwarded}"
+    );
+    assert!(
+        forwarded > IMAGE_STORAGE / 3 * 4 - 2 * chunk as u64,
+        "{forwarded}"
+    );
+}
+
+#[test]
+fn a_refused_load_is_cancelled_in_the_engine_once_and_the_next_load_is_untouched() {
+    let chunk = 1_000_000;
+    let mut guard = Guard::default();
+    let mut all = Vec::new();
+    for n in 0..100 {
+        let keys = if n == 0 {
+            "a=t,f=24,s=1,v=1,i=9,m=1"
+        } else {
+            "m=1"
+        };
+        all.extend_from_slice(guard.filter(&load_chunk(keys, chunk), GRID));
+    }
+    all.extend_from_slice(guard.filter(&load_chunk("m=0", chunk), GRID));
+    assert_eq!(count(&all, CANCEL), 1, "cancelled once");
+    let at = all.windows(CANCEL.len()).position(|w| w == CANCEL).unwrap();
+    let after = without_st(&all[at + CANCEL.len()..]);
+    assert_eq!(
+        after, b"",
+        "nothing of the refused chunks follows the cancel"
+    );
+    // A fresh load goes through as written.
+    let next = load_chunk("a=T,f=24,s=1,v=1,i=5", 4);
+    assert_eq!(guard.filter(&next, GRID), next.as_slice());
+}
+
+#[test]
+fn a_load_that_claims_more_pixels_than_the_storage_holds_is_dropped_whole() {
+    for keys in [
+        "a=t,f=24,s=100000,v=100000,i=1,m=1",
+        "a=T,f=32,s=4294967295,v=4294967295,i=1,m=1",
+        "a=t,f=32,s=8192,v=2049,i=1,o=z,m=1",
+    ] {
+        let mut guard = Guard::default();
+        let chunks = [
+            load_chunk(keys, 1000),
+            load_chunk("m=1", 1000),
+            load_chunk("m=0", 4),
+        ];
+        let out: Vec<u8> = chunks
+            .iter()
+            .flat_map(|c| guard.filter(c, GRID).to_vec())
+            .collect();
+        assert_eq!(without_st(&out), b"", "{keys}");
+        // The load is over: the next command is untouched.
+        let next = load_chunk("a=t,f=24,s=1,v=1,i=2", 4);
+        assert_eq!(guard.filter(&next, GRID), next.as_slice(), "{keys}");
+    }
+}
+
+#[test]
+fn loads_inside_the_storage_and_other_formats_pass_unchanged() {
+    let mut guard = Guard::default();
+    for keys in [
+        "a=t,f=32,s=4096,v=4096,i=1",
+        "a=T,f=100,i=1,m=1",
+        "a=t,f=24,s=4294967295,v=4294967295,t=f,i=1",
+        "a=p,i=1",
+        "a=q,i=31,s=100000,v=100000,f=24",
+    ] {
+        let cmd = load_chunk(keys, 8);
+        assert_eq!(guard.filter(&cmd, GRID), cmd.as_slice(), "{keys}");
+        let end = load_chunk("m=0", 4);
+        guard.filter(&end, GRID);
+    }
+}
+
+#[test]
+fn a_transfer_split_into_any_reads_gives_the_same_bytes() {
+    let mut input = Vec::new();
+    input.extend(load_chunk("a=t,f=24,s=1,v=1,i=9,m=1", 40_000));
+    for _ in 0..30 {
+        input.extend(load_chunk("m=1", 40_000));
+    }
+    input.extend(load_chunk("m=0", 8));
+    let mut small = Guard::default();
+    // Same stream with a limit this input crosses is covered above; here nothing is refused.
+    let whole = small.filter(&input, GRID).to_vec();
+    assert_eq!(whole, input);
+    for read in [1, 3, 4097] {
+        let reads: Vec<&[u8]> = input.chunks(read).collect();
+        assert_eq!(through(&reads), whole, "reads of {read}");
+    }
+}

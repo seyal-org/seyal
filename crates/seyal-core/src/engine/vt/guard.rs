@@ -5,6 +5,7 @@
 /// U+FE0E (VARIATION SELECTOR-15, the text-presentation selector) in UTF-8.
 const VS15: [u8; 3] = [0xEF, 0xB8, 0x8E];
 
+use super::IMAGE_STORAGE;
 use crate::engine::api::MAX_CLIPBOARD_BYTES;
 
 const ESC: u8 = 0x1b;
@@ -71,8 +72,32 @@ enum State {
     /// The control data of a graphics command, held back until it is complete.
     ApcHeader(Vec<u8>),
     /// The rest of an APC; `drop`: the engine is not given it.
-    ApcPayload { drop: bool },
+    ApcPayload(Payload),
 }
+
+/// The payload of a graphics command on its way through.
+struct Payload {
+    /// The engine is not given it.
+    drop: bool,
+    /// Its size counts towards a chunked transfer.
+    track: bool,
+    /// Base64 bytes seen.
+    bytes: u64,
+}
+
+/// A chunked image load the engine has started (`m=1`).
+struct Transfer {
+    /// Decoded bytes of the chunks the engine has been given.
+    bytes: u64,
+    /// The rest of the load is refused.
+    dropping: bool,
+    /// The engine holds part of it.
+    forwarded: bool,
+}
+
+/// Ends a load the engine holds part of: an empty final chunk, with replies off. It cannot
+/// complete (the size is wrong), so the engine throws what it held away.
+const CANCEL: &[u8] = b"\x1b_Ga=t,q=2,m=0;\x1b\\";
 
 struct Osc {
     number: u32,
@@ -92,6 +117,7 @@ struct Osc {
 #[derive(Default)]
 struct Seq {
     state: State,
+    transfer: Option<Transfer>,
 }
 
 fn is_end(b: u8) -> bool {
@@ -109,14 +135,27 @@ fn is_apc_end(b: u8) -> bool {
 /// value within the limit is kept as written. Other keys are copied untouched. What the engine
 /// derives from the image's own size, when only one of `r` and `c` is given, is not bounded
 /// here.
-fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) {
+fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) -> Keys {
     let (cols, rows) = (u64::from(geometry.cols), u64::from(geometry.rows));
     let (cw, ch) = (u64::from(geometry.cell.0), u64::from(geometry.cell.1));
     let source = |cell: u64, cells: u64| if cell > 0 { cells * cell } else { 1 << 24 };
     let offset = |cell: u64| if cell > 0 { cell } else { 1 << 16 };
+    let mut keys = Keys::default();
     for (n, pair) in header.split(|&b| b == b',').enumerate() {
         if n > 0 {
             out.push(b',');
+        }
+        if let [key, b'=', value @ ..] = pair {
+            let value = number(value);
+            match key {
+                b'a' => keys.action = value.map_or(0, |a| a as u8),
+                b'm' => keys.more = value.is_some_and(|m| m > 0),
+                b'f' => keys.format = value,
+                b's' => keys.width = value.unwrap_or(0),
+                b'v' => keys.height = value.unwrap_or(0),
+                b't' => keys.medium = value.map_or(0, |t| t as u8),
+                _ => {}
+            }
         }
         let limit = match pair {
             [b'c', b'=', ..] => cols,
@@ -134,6 +173,56 @@ fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) {
             }
             _ => out.extend_from_slice(pair),
         }
+    }
+    if keys.medium != b'd' {
+        keys.more = false;
+    }
+    keys
+}
+
+/// What a graphics command says about its load.
+struct Keys {
+    /// `a`: the action, `t` (transmit) when absent.
+    action: u8,
+    /// `m`: more chunks follow (direct medium only).
+    more: bool,
+    /// `f`: the pixel format, 32 when absent.
+    format: Option<u64>,
+    /// `s` and `v`: the pixel size the data claims.
+    width: u64,
+    height: u64,
+    /// `t`: the medium, direct (`d`) when absent.
+    medium: u8,
+}
+
+impl Default for Keys {
+    fn default() -> Self {
+        Self {
+            action: b't',
+            more: false,
+            format: None,
+            width: 0,
+            height: 0,
+            medium: b'd',
+        }
+    }
+}
+
+impl Keys {
+    /// The raw pixels it claims would not fit the image storage: the engine would hold up to
+    /// 400 MB for such a load, outside that limit.
+    fn too_big(&self) -> bool {
+        let bytes_per_pixel = match self.format.unwrap_or(32) {
+            24 => 3,
+            32 => 4,
+            _ => return false,
+        };
+        self.medium == b'd'
+            && self
+                .width
+                .saturating_mul(self.height)
+                .saturating_mul(bytes_per_pixel)
+                > IMAGE_STORAGE
     }
 }
 
@@ -218,7 +307,11 @@ impl Seq {
                         .unwrap_or(rest.len());
                     if header.len() + n > HEADER_MAX {
                         // Not a command anyone sends: nothing of it reaches the engine.
-                        self.state = State::ApcPayload { drop: true };
+                        self.state = State::ApcPayload(Payload {
+                            drop: true,
+                            track: false,
+                            bytes: 0,
+                        });
                         continue;
                     }
                     header.extend_from_slice(&rest[..n]);
@@ -226,26 +319,30 @@ impl Seq {
                     if let Some(&end) = input.get(i) {
                         i += 1;
                         let header = std::mem::take(header);
-                        let drop = Self::start_command(&header, end == b';', geometry, out);
+                        let payload = self.start_command(&header, end == b';', geometry, out);
                         self.state = if end == b';' {
-                            State::ApcPayload { drop }
+                            State::ApcPayload(payload)
                         } else {
                             Self::after_apc_end(end, out)
                         };
                     }
                 }
-                State::ApcPayload { drop } => {
+                State::ApcPayload(payload) => {
                     let rest = &input[i..];
                     let n = rest
                         .iter()
                         .position(|&b| is_apc_end(b))
                         .unwrap_or(rest.len());
-                    if !*drop {
+                    if !payload.drop {
                         out.extend_from_slice(&rest[..n]);
                     }
+                    payload.bytes += n as u64;
                     i += n;
                     if let Some(&end) = input.get(i) {
                         i += 1;
+                        if let (true, Some(transfer)) = (payload.track, self.transfer.as_mut()) {
+                            transfer.bytes += payload.bytes / 4 * 3;
+                        }
                         self.state = Self::after_apc_end(end, out);
                     }
                 }
@@ -308,14 +405,50 @@ impl Seq {
     }
 
     /// Writes the start of a graphics command to `out` with its placement geometry limited to
-    /// the grid, and says whether the rest of the command is to be dropped.
-    fn start_command(header: &[u8], follows: bool, geometry: Geometry, out: &mut Vec<u8>) -> bool {
-        out.extend_from_slice(&[ESC, b'_', b'G']);
-        clamp_placement(header, geometry, out);
-        if follows {
-            out.push(b';');
+    /// the grid, unless the command belongs to a load that is refused (VTX-02).
+    fn start_command(
+        &mut self,
+        header: &[u8],
+        follows: bool,
+        geometry: Geometry,
+        out: &mut Vec<u8>,
+    ) -> Payload {
+        let mut shown = Vec::with_capacity(header.len());
+        let keys = clamp_placement(header, geometry, &mut shown);
+        let mut payload = Payload {
+            drop: false,
+            track: false,
+            bytes: 0,
+        };
+        if matches!(keys.action, b't' | b'T') {
+            // While a load is open every transmit command continues it, as in the engine.
+            let mut transfer = self.transfer.take().unwrap_or(Transfer {
+                bytes: 0,
+                dropping: keys.too_big(),
+                forwarded: false,
+            });
+            transfer.dropping |= transfer.bytes >= IMAGE_STORAGE;
+            if transfer.dropping && transfer.forwarded {
+                out.extend_from_slice(CANCEL);
+                transfer.forwarded = false;
+            }
+            payload.drop = transfer.dropping;
+            if keys.more && !payload.drop {
+                transfer.forwarded = true;
+                payload.track = true;
+            }
+            if keys.more {
+                self.transfer = Some(transfer);
+            }
         }
-        false
+        if !payload.drop {
+            out.extend_from_slice(&[ESC, b'_', b'G']);
+            out.extend_from_slice(&shown);
+            if follows {
+                out.push(b';');
+            }
+        }
+        payload
     }
 
     /// The state after a byte that ends a control string. `forward`: the engine is still in the

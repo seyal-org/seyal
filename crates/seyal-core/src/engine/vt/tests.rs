@@ -948,3 +948,21 @@ fn a_placement_with_an_absurd_size_returns_quickly_and_leaves_the_pane_working()
     let s = e.screen().unwrap();
     assert!((0..24).any(|y| text(&s, y).contains("after")));
 }
+
+#[test]
+fn a_chunked_load_beyond_the_image_storage_is_refused_and_the_next_image_loads() {
+    // VTX-02.
+    let mut e = VtEngine::new(80, 24).unwrap();
+    let chunk = |keys: &str| format!("\x1b_G{keys};{}\x1b\\", "A".repeat(1_000_000)).into_bytes();
+    e.feed(&chunk("a=t,f=24,s=1,v=1,i=9,m=1"));
+    for _ in 0..119 {
+        e.feed(&chunk("m=1"));
+    }
+    e.feed(&chunk("m=0"));
+    assert!(e.image(9).is_none());
+    // The engine's half-finished load was cancelled: a small image is not appended to it.
+    e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=5;/wAA\x1b\\");
+    let image = e.image(5).expect("the next image loads");
+    assert_eq!((image.width, image.height), (1, 1));
+    assert_eq!(image.rgba, [255, 0, 0, 255]);
+}
