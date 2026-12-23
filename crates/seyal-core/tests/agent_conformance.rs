@@ -133,7 +133,7 @@ fn inventory_lists_manifest_defined_agents_and_bob_without_claiming_qualificatio
         .iter()
         .find(|h| h["kind"] == "bob")
         .expect("bob listed");
-    assert_eq!(bob["installed"].is_boolean(), true, "{bob}");
+    assert!(bob["installed"].is_boolean(), "{bob}");
     assert!(
         after.iter().all(|h| h["qualified"] == false),
         "no kind is qualified by an inventory"
