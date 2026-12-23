@@ -158,8 +158,16 @@ impl Runtime {
                     }
                     if let Some(d) = &self.st.dir {
                         let body = serde_json::to_vec(&list).unwrap_or_default();
-                        crate::private::write(&d.join("privacy.json"), &body)
-                            .map_err(|e| err("internal", e.to_string()))?;
+                        let r = crate::private::write_durable(&d.join("privacy.json"), &body);
+                        self.st.note_side_write("privacy", &r);
+                        // A write that landed but is not confirmed durable is in place: apply it
+                        // (`core.health.write_failures` still shows it). Any other failure
+                        // changes nothing and is reported.
+                        if let Err(e) = r
+                            && !crate::private::written_not_durable(&e)
+                        {
+                            return Err(err("internal", e.to_string()));
+                        }
                     }
                     crate::redact::set_panic_literals(list.clone());
                     *self.st.redact.lock().unwrap_or_else(|e| e.into_inner()) = list;

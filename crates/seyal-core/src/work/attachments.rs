@@ -39,7 +39,7 @@ impl Store {
                     code: "io_failed",
                     msg: e.to_string(),
                 };
-                crate::private::write(&p, data).map_err(io)?;
+                crate::private::write_durable(&p, data).map_err(io)?;
                 // The same content is live again: a pending removal must not delete it.
                 self.doomed.retain(|(_, d)| d != &h);
             }

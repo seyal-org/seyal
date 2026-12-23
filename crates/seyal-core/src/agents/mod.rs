@@ -165,19 +165,16 @@ pub(crate) fn sha_hex(parts: &[&str]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) fn random_token() -> String {
-    use std::io::Read;
-    let mut b = [0u8; 16];
-    let ok = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .is_ok();
-    if !ok {
-        // Never used for anything but a same-user report token; still mix in time and address.
-        let seed = format!("{}{:p}{}", now_ms(), &b, std::process::id());
-        let h = sha_hex(&[&seed]);
-        return h[..32].to_string();
-    }
-    b.iter().map(|x| format!("{x:02x}")).collect()
+/// A new report token. An error means the system has no randomness: nothing is started or
+/// issued with a guessable one.
+pub(crate) fn random_token() -> std::io::Result<String> {
+    crate::private::random_hex(16)
+}
+
+/// Whether a presented agent token is the stored one. A record with no token (its randomness
+/// failed) matches nothing, not even an empty presentation.
+pub(crate) fn token_matches(stored: &str, presented: &str) -> bool {
+    !stored.is_empty() && crate::private::ct_eq(stored.as_bytes(), presented.as_bytes())
 }
 
 // ---------------------------------------------------------------- state
@@ -252,7 +249,8 @@ impl Per {
             meta: BTreeMap::new(),
             meta_seq: 0,
             holder: None,
-            token: random_token(),
+            // No randomness: no token, which `token_matches` never accepts.
+            token: random_token().unwrap_or_default(),
             report_path: None,
             report_file_disabled: false,
             report_offset: 0,
@@ -921,7 +919,12 @@ impl Runtime {
             .as_u64()
             .unwrap_or(READY_TIMEOUT_MS)
             .min(60_000);
-        let token = random_token();
+        let token = random_token().map_err(|e| {
+            err(
+                "internal",
+                format!("no randomness for the agent token: {e}"),
+            )
+        })?;
         let dir = report_dir(self.st.dir.as_deref())?;
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();

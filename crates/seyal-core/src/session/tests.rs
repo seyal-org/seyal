@@ -805,3 +805,45 @@ fn the_exit_check_under_a_table_lock_never_waits_for_the_child_lock() {
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// Frames published by a flooding session in `span`, counted without counting as a reader.
+fn frames_in(session: &Session, span: Duration, mut read: impl FnMut()) -> u64 {
+    let first = internal(|| session.generation());
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        read();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    internal(|| session.generation()) - first
+}
+
+#[test]
+fn an_unread_flooding_session_rebuilds_its_screen_slowly_and_a_read_one_at_full_cadence() {
+    let session = Session::spawn(
+        &[
+            "/bin/sh".into(),
+            "-c".into(),
+            "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; sleep 0.002; done"
+                .into(),
+        ],
+        80,
+        24,
+        || {},
+    )
+    .unwrap();
+    // Nobody reads it: after the watch window it falls to the slow cadence.
+    std::thread::sleep(Duration::from_millis(2500));
+    let unwatched = frames_in(&session, Duration::from_secs(1), || {});
+    let watched = frames_in(&session, Duration::from_secs(1), || {
+        let _ = session.snapshot();
+    });
+    println!("frames in 1 s: unwatched {unwatched}, watched {watched}");
+    assert!(
+        unwatched <= 12,
+        "unwatched rebuilt {unwatched} times in 1 s"
+    );
+    assert!(
+        watched >= unwatched * 3 && watched >= 30,
+        "watched {watched} vs unwatched {unwatched}"
+    );
+}

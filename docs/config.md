@@ -403,6 +403,9 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | `update.release_source` | `""` | app data | HTTPS address for manual and automatic window update checks. Empty uses the project’s GitHub releases. For a CLI override, pass `source` to `update.latest`. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 | `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
+| `core.max_sessions` | `256` | app data | Most terminal sessions held at once (1 to 1024); a new one past it is refused with `busy`. Applies to the next session started |
+| `core.max_connections` | `128` | app data | Most client connections held at once, one thread each (1 to 1024); one past it is refused with `busy`. Applies to the next connection |
+| `core.max_waiting` | `96` | app data | Most requests served at once that wait for an event, a screen change or a timeout (1 to 512); one past it is refused with `busy`. Applies to new connections |
 
 ### Limits
 

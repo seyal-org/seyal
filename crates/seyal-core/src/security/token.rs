@@ -619,10 +619,18 @@ impl Tokens {
         self.check(secret, None).cloned()
     }
 
+    /// The grant holding this secret hash, every grant compared in constant time.
+    fn find_hash(&self, h: &str) -> Option<&Grant> {
+        let eq = |g: &&Grant| crate::private::ct_eq(g.hash.as_bytes(), h.as_bytes());
+        self.items
+            .iter()
+            .fold(None, |f, g| if eq(&g) { Some(g) } else { f })
+    }
+
     fn check(&self, secret: &str, subject: Option<&str>) -> Result<&Grant, (String, String)> {
         let h = hash(secret);
         let denied = |m: &str| Err(("auth_failed".to_string(), m.to_string()));
-        match self.items.iter().find(|g| g.hash == h) {
+        match self.find_hash(&h) {
             None => denied("unknown token"),
             Some(g) if g.revoked => denied("token revoked"),
             Some(g) if !g.active(now()) => denied("token expired"),
@@ -652,10 +660,10 @@ impl Tokens {
         secret: &str,
         subject: Option<&str>,
     ) -> Result<Grant, (String, String)> {
-        let h = hash(secret);
         let g = self.check(secret, subject)?.clone();
+        // The matched grant's own stored hash: nothing a caller supplied is compared here.
         if g.single_use
-            && let Some(m) = self.items.iter_mut().find(|x| x.hash == h)
+            && let Some(m) = self.items.iter_mut().find(|x| x.hash == g.hash)
         {
             m.used = true;
             // A use that cannot be recorded could be replayed after a restart: refuse this

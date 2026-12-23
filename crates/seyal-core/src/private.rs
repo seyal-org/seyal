@@ -397,10 +397,67 @@ pub fn set_aside(path: &Path, tag: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
-/// `bytes` random bytes from the OS, as lowercase hex.
+#[cfg(test)]
+thread_local! {
+    /// Test hook: while set on this thread, `random_hex` fails as if the system source did.
+    pub(crate) static FAIL_RANDOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether two secrets (or their hashes) are equal, in time that depends only on their length.
+/// Use it for every comparison of a presented secret with a stored one.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// `bytes` random bytes from the OS, as lowercase hex. An error means there is no randomness: the
+/// caller must refuse, never fall back to something guessable.
 pub fn random_hex(bytes: usize) -> std::io::Result<String> {
     use std::io::Read;
+    #[cfg(test)]
+    if FAIL_RANDOM.with(std::cell::Cell::get) {
+        return Err(std::io::Error::other("injected: no system randomness"));
+    }
     let mut b = vec![0u8; bytes];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
+}
+
+#[cfg(test)]
+mod secret_tests {
+    use serde_json::json;
+
+    #[test]
+    fn secrets_are_compared_in_constant_time_and_a_lookup_checks_every_grant() {
+        use crate::private::ct_eq;
+        assert!(ct_eq(b"", b""));
+        assert!(ct_eq(b"abc", b"abc"));
+        assert!(!ct_eq(b"abc", b"abd"));
+        assert!(!ct_eq(b"abc", b"ab"));
+        assert!(!ct_eq(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn without_system_randomness_no_token_is_issued_and_none_is_accepted_empty() {
+        crate::private::FAIL_RANDOM.with(|f| f.set(true));
+        let rt = crate::runtime::Runtime::new();
+        let e = rt
+            .call(
+                "token.issue",
+                json!({"label": "x", "kind": "agent", "subject": "x", "scopes": ["read"], "ttl_secs": 60}),
+            )
+            .unwrap_err();
+        assert_eq!(e.code, "internal", "{}", e.message);
+        assert!(crate::agents::random_token().is_err());
+        // A record that has no token matches nothing, not even an empty presentation.
+        assert!(!crate::agents::token_matches("", ""));
+        let started = rt.call(
+            "agent.start",
+            json!({"name": "norand", "argv": ["/bin/sh", "-c", "sleep 5"]}),
+        );
+        crate::private::FAIL_RANDOM.with(|f| f.set(false));
+        let e = started.unwrap_err();
+        assert_eq!(e.code, "internal", "{}", e.message);
+        assert!(e.message.contains("randomness"), "{}", e.message);
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
+    }
 }

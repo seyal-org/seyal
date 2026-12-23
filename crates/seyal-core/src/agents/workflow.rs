@@ -81,7 +81,7 @@ impl Runtime {
             Some(f) => {
                 let sid = self.x_session(f)?;
                 let token = p["token"].as_str().unwrap_or("");
-                if !self.x_per(f, &sid, |per| per.token == token) {
+                if !self.x_per(f, &sid, |per| super::token_matches(&per.token, token)) {
                     return Err(err("bad_token", "sender token does not match"));
                 }
                 (f.to_string(), true)
