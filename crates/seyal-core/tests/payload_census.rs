@@ -287,6 +287,22 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "kube.open_pane",
         "a context name of at most 253 bytes and a namespace of at most 63: control frame",
     ),
+    (
+        "kube.pods",
+        "names only: at most 300 pods with names of at most 253 bytes and 8 container names of at most 63, in a metadata frame",
+    ),
+    (
+        "kube.exec_pane",
+        "a context, namespace, pod and container name, and at most 16 command arguments of at most 1 KiB: control frame",
+    ),
+    (
+        "kube.logs_pane",
+        "a context, namespace and pod name, or a selector of at most 512 bytes: control frame",
+    ),
+    (
+        "kube.port_forward",
+        "a context, namespace and target name and at most 8 ports: control frame",
+    ),
     ("pane.broadcast_text", "control frame"),
     ("agent.prompt", "32 KiB (MAX_PROMPT_BYTES)"),
     ("agent.queue_reply", "control frame"),

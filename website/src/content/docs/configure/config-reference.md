@@ -199,10 +199,11 @@ These settings are not shown in the Settings window. See [Kubernetes contexts](/
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs to list your contexts. A name found on PATH, or a full path. Seyal only runs `kubectl config view`, which reads local files and never contacts a cluster. **Not in release 2026.12.16.** |
+| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs. A name found on PATH, or a full path. To list your contexts it runs `kubectl config view`, which reads local files and never contacts a cluster. It contacts a cluster only when you, or an agent you granted, ask for pods or open a pod pane. **Not in release 2026.12.16.** |
 | `kube.kubeconfig` | `""` | Kubeconfig files to read, separated by `:` as in `KUBECONFIG`. `~/` means your home folder. Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config`. **Not in release 2026.12.16.** |
 | `kube.tools` | `"kubectl,k9s,helm,oc"` | Programs whose context Seyal reads from their environment when one is running in a pane. Separate names with commas. Add the cluster tools you use. **Not in release 2026.12.16.** |
 | `kube.context_env` | `""` | Environment variables that name the context in your setup, separated by commas. Seyal checks them before the kubeconfig's current context. Empty: none. **Not in release 2026.12.16.** |
+| `kube.exec_shell` | `"sh"` | The command a pod shell pane runs when none is given, split on spaces. `sh` exists in almost every image; use `bash` where you prefer it. **Not in release 2026.12.16.** |
 ### SSH keys
 
 These settings are not shown in the Settings window. See [SSH keys](/terminal/connecting-machines/#ssh-keys). **Not in release 2026.12.16.**

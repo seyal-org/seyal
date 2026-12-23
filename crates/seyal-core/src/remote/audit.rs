@@ -65,6 +65,10 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "remote.read_file"
             | "remote.write_file"
             | "remote.session"
+            | "kube.pods"
+            | "kube.exec_pane"
+            | "kube.logs_pane"
+            | "kube.port_forward"
     )
 }
 
@@ -371,6 +375,7 @@ impl Runtime {
         let text = match (m, r) {
             // The command was built (and shown) by the action itself, with the key's fingerprint.
             ("host.install_key", Ok(v)) => v["command"].as_str().unwrap_or_default().to_string(),
+            _ if m.starts_with("kube.") => crate::kube::audit_command(self, m, p, r),
             _ => command_of(m, p, prof.as_ref()),
         };
         let command = cut(&self.scrub_text(&text), MAX_COMMAND);
@@ -387,6 +392,16 @@ impl Runtime {
         }
         if let Some(x) = &prof {
             rec["host_label"] = json!(cut(&x.label, MAX_FIELD));
+        }
+        if m.starts_with("kube.") {
+            // The cluster a pod action named (the context), and the namespace it used.
+            if let Some(c) = p["context"].as_str() {
+                rec["context"] = json!(cut(&self.scrub_text(c), MAX_FIELD));
+            }
+            let ns = r.as_ref().ok().and_then(|v| v["namespace"].as_str()).or(p["namespace"].as_str());
+            if let Some(n) = ns {
+                rec["namespace"] = json!(cut(&self.scrub_text(n), MAX_FIELD));
+            }
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
             rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));

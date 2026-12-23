@@ -888,7 +888,7 @@ pub const DEFS: &[Def] = &[
         key: "kube.kubectl_path",
         kind: Kind::Text,
         default: || json!("kubectl"),
-        description: "The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path",
+        description: "The kubectl program Seyal runs: `kubectl config view` to list Kubernetes contexts (it reads only local files and never calls a cluster), and, only when you or a granted agent ask, `get pods` and the pod panes (exec, logs, port-forward): a name looked up on PATH or an absolute path",
     },
     Def {
         key: "kube.kubeconfig",
@@ -901,6 +901,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Text,
         default: || json!("kubectl,k9s,helm,oc"),
         description: "Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use",
+    },
+    Def {
+        key: "kube.exec_shell",
+        kind: Kind::Text,
+        default: || json!("sh"),
+        description: "The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer",
     },
     Def {
         key: "kube.context_env",
