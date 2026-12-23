@@ -388,6 +388,12 @@ pub const DEFS: &[Def] = &[
         description: "Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports",
     },
     Def {
+        key: "agents.approval_rules",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it",
+    },
+    Def {
         key: "agents.wrappers",
         kind: Kind::Text,
         default: || json!(""),

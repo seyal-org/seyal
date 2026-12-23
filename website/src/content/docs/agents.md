@@ -79,6 +79,12 @@ A pane started by an app with a state directory has `seyalctl` on its `PATH` and
 
 To place that guide where an agent reads instructions, run `seyalctl skill.install '{"kind":"claude"}'`. It shows the path, a diff and a digest first; repeat with `"confirm":true` and that digest to write it (a changed file, a symbolic link or an unreadable file is refused; the file's permissions are kept). `"mcp":true` also registers the tool server from the kind's manifest entry. Placements built into Seyal are the profile's declaration, not verified against the real agent (`verified` is false until a manifest says otherwise). A kind's manifest entry says where (`instructions`: a skill folder, or a marked block in a file); a kind without one is not written to. Registration of the MCP server stops with a clear message when the registered program no longer exists.
 
+### Approval prompts of the agents it started
+
+When an agent that another pane or agent started shows an approval prompt, Seyal opens one request for it (see `request.list`) and types nothing until it is decided, by the first of: a rule in your `agents.approval_rules` setting, a grant you gave to the agent above it (`agent.grant`: named prompt rules, an expiry of at most an hour, optionally a number of uses), or you. The orchestrating agent sees that its child is blocked (`agent.get` shows `blocked_request`) and can tell you, but it cannot answer, grant, cancel the request or change the rules; those need the `approve` scope, which a pane token never has.
+
+Seyal types only the keys the agent kind's manifest names for approve or deny, only while that exact prompt (every line shown) is still on screen, and once. Rules and grants apply only to a prompt rule whose author marked it `auto`, anchored to the last line of the screen and the only blocked rule that matches; they name the rule's digest (`agent.blocked` shows both), so a redefined rule stops matching. Built-in rules are not marked `auto`, so by default every prompt asks you. Sign-in and setup screens have no keys and stay with you. `agent.approvals` lists the rules, live grants, pending prompts and the latest decisions with who or what decided, when, and the prompt that was shown; the newest 256 decisions are kept, also across a restart (a private file in the state folder). An agent you started yourself, below nothing, is not routed: answer it in its pane as before.
+
 ## Giving tasks to agents
 
 An agent, a person or an MCP client can send work to an agent of any kind and follow it:

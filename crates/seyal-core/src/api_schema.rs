@@ -151,6 +151,7 @@ pub const ERROR_CODES: &[&str] = &[
     "shutting_down",
     "stale",
     "stale_prompt",
+    "already_decided",
     "taken_over",
     "tool_error",
     "unsupported_flag",

@@ -110,6 +110,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
 | `agents.max_parallel_turns` | `4` | Most tasks one orchestrating agent may have running at once. More needs your approval. |
+| `agents.approval_rules` | `""` | Rules that answer an approval prompt of an agent started below another one, without asking you. A JSON list such as `[{"rule":"my-rule","digest":"…","decision":"approve"}]`. It applies only to a prompt rule whose author marked it `auto` and anchored to the last screen line; `agent.blocked` shows the rule id and its digest. Everything else asks you. Only you can change it; a change in the config file is held until you approve it. |
 | `agents.command_path` | `""` | Folders searched first for the program of an agent you start. Seyal also uses this app's folders and the ones your login shell reports. Separate them with commas. |
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |

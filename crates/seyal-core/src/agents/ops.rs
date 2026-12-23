@@ -138,7 +138,25 @@ impl Runtime {
         })
     }
 
-    fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
+    pub(super) fn send_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<bool, crate::proto::ErrorBody> {
+        let gen_before = self.queue_chords(sid, chords)?;
+        // Queued is not executed: report whether the program visibly reacted.
+        let after = self
+            .get(sid)?
+            .wait_change(gen_before, Duration::from_millis(400));
+        Ok(after > gen_before)
+    }
+
+    /// Queues the keys and returns at once, with the session's generation before them.
+    pub(super) fn queue_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<u64, crate::proto::ErrorBody> {
         let s = self.get(sid)?;
         let gen_before = s.generation();
         for k in chords {
@@ -158,9 +176,7 @@ impl Runtime {
                 _ => s.key_automated(k.clone()),
             }
         }
-        // Queued is not executed: report whether the program visibly reacted.
-        let after = s.wait_change(gen_before, Duration::from_millis(400));
-        Ok(after > gen_before)
+        Ok(gen_before)
     }
 
     fn x_keys(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -191,7 +207,7 @@ impl Runtime {
         )
     }
 
-    fn blocked_info(
+    pub(super) fn blocked_info(
         self: &Arc<Self>,
         name: &str,
     ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
@@ -216,12 +232,15 @@ impl Runtime {
         Ok(
             json!({"agent": name, "blocked": blocked, "prompt_detected": detected,
             "fingerprint": if detected { json!(det.fingerprint) } else { Value::Null },
-            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence})),
+            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence,
+                "digest": r.digest(), "auto": r.auto})),
             "evidence": det.evidence,
             "can_approve": det.rule.as_ref().is_some_and(|r| !r.approve_keys.is_empty()),
             "can_deny": det.rule.as_ref().is_some_and(|r| !r.deny_keys.is_empty()),
             "source": "observed", "inferred": true, "native_screen": native,
-            "how_to_answer": "agent.answer {agent, fingerprint, choice:approve|deny}; never answered automatically"}),
+            "prompt_digest": det.rule.as_ref().map(|r| self.prompt_digest_of(r, v["text"].as_str().unwrap_or("")))
+                .map_or(Value::Null, |d| json!(d)),
+            "how_to_answer": "agent.answer {agent, fingerprint, digest?, choice:approve|deny}; never answered automatically"}),
         )
     }
 
@@ -233,7 +252,7 @@ impl Runtime {
             return Err(err("invalid_params", "choice must be approve or deny"));
         }
         let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let (_, _, det) = self.blocked_info(name)?;
+        let (bv, _, det) = self.blocked_info(name)?;
         if v["state"] != "blocked" || det.state != "blocked" {
             return Err(err("not_blocked", "no approval prompt is showing"));
         }
@@ -257,8 +276,25 @@ impl Runtime {
             ));
         }
         let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
+        // Claims a routed prompt (one answer only) and binds the answer to the full shown text.
+        let (digest, lines, request) = self.route_claim_manual(
+            &sid,
+            bv["text"].as_str().unwrap_or(""),
+            &rule,
+            p["digest"].as_str(),
+        )?;
         let changed = self.send_chords(&sid, &chords)?;
-        let by = p["by"].as_str().unwrap_or("client");
+        let by = &super::approval::who(p["by"].as_str());
+        self.route_note_answer(
+            name,
+            &sid,
+            &digest,
+            &rule.id,
+            &lines,
+            request.as_deref(),
+            choice,
+            Some(by),
+        );
         self.emit(
             "agent.answered",
             json!({"agent": name, "choice": choice, "rule": rule.id, "by": by}),

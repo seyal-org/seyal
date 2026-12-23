@@ -299,6 +299,9 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
         } else if want["name"] == "skill.install" {
             // The orchestration stack made `dir` optional and added kind, mcp and digest.
             "{dir?, kind?, mcp?, digest?, confirm?}".to_owned()
+        } else if want["name"] == "agent.answer" {
+            // Approval routing added the optional `digest`.
+            expected.replace("fingerprint, choice", "fingerprint, digest?, choice")
         } else {
             expected.to_owned()
         };

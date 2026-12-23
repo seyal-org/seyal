@@ -153,6 +153,8 @@ version = 1
 # max_parallel_turns = 4
 # Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports (text)
 # command_path = ""
+# JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it (text)
+# approval_rules = ""
 # Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection (text)
 # wrappers = ""
 # Automatically create agent records when processes matching the manifest appear in a pane (true or false)
