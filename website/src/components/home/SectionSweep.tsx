@@ -66,7 +66,12 @@ export function SectionSweep() {
       let hgt = 0;
       for (let i = 1; i < secs.length; i++) {
         const rc = secs[i]!.getBoundingClientRect();
-        const q = (H - rc.top) / (H * 0.75);
+        // The wipe ends a quarter of the way down, or where the section's top rests at the end of the page if that is
+        // lower, so the last section always finishes. Too little travel to wipe at all means no wipe.
+        const rest = rc.top + (document.documentElement.scrollHeight - H - scrollY);
+        const span = H - Math.max(H * 0.25, rest);
+        if (span < H * 0.25) continue;
+        const q = (H - rc.top) / span;
         if (q > 0 && q < 1) {
           p = q;
           seed = i;
@@ -85,6 +90,8 @@ export function SectionSweep() {
         return;
       }
       shown = true;
+      const bg = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) ?? [0, 0, 0];
+      const light = (bg[0]! + bg[1]! + bg[2]!) / 3 > 128;
       const cols = Math.ceil(W / CW);
       const rows = Math.ceil(H / CH);
       const slope = 1.4;
@@ -118,9 +125,9 @@ export function SectionSweep() {
           const lead = 1 - d;
           if (noise(c, r, 1) > lead * 1.15) continue;
           const a = Math.max(0, Math.min(1, lead));
-          ctx.fillStyle = `rgba(88, 124, 224, ${0.5 * a})`;
+          ctx.fillStyle = light ? `rgba(37, 99, 235, ${0.16 * a})` : `rgba(88, 124, 224, ${0.5 * a})`;
           ctx.fillRect(x, y, CW, CH);
-          ctx.fillStyle = `rgba(236, 240, 255, ${0.35 + 0.65 * a})`;
+          ctx.fillStyle = light ? `rgba(23, 37, 100, ${0.45 + 0.55 * a})` : `rgba(236, 240, 255, ${0.35 + 0.65 * a})`;
           const g = GLYPHS[Math.floor(noise(c, r, k) * GLYPHS.length)] ?? '0';
           ctx.fillText(g, x + CW / 2, y + CH / 2 + 1);
         }
