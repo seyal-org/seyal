@@ -219,6 +219,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "browser.pick",
             "kube.contexts",
             "kube.pane_context",
+            "kube.pods",
         ],
     ),
     (
@@ -517,7 +518,10 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "worktree.create",
             "browser.open",
             "browser.eval",
+            "kube.exec_pane",
+            "kube.logs_pane",
             "kube.open_pane",
+            "kube.port_forward",
         ],
     ),
     (

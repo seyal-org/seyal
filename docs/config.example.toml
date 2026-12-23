@@ -363,7 +363,7 @@ version = 1
 # ssh_add_path = "ssh-add"
 
 [kube]
-# The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path (text)
+# The kubectl program Seyal runs: `kubectl config view` to list Kubernetes contexts (it reads only local files and never calls a cluster), and, only when you or a granted agent ask, `get pods` and the pod panes (exec, logs, port-forward): a name looked up on PATH or an absolute path (text)
 # kubectl_path = "kubectl"
 # Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config (text)
 # kubeconfig = ""
@@ -371,6 +371,8 @@ version = 1
 # tools = "kubectl,k9s,helm,oc"
 # Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none (text)
 # context_env = ""
+# The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer (text)
+# exec_shell = "sh"
 
 [jobs]
 # How long a finished job and its log are kept (a job may override) (whole number 0 to 604800)

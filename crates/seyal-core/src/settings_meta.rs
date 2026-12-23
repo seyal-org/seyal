@@ -491,6 +491,7 @@ const META: &[Meta] = &[
     m("kube.kubectl_path", "advanced", "Kubernetes", "kubectl program", "The kubectl Seyal runs to list Kubernetes contexts. It reads local files only and never calls a cluster.").hidden(),
     m("kube.kubeconfig", "advanced", "Kubernetes", "Kubeconfig files", "Kubeconfig files to read, separated by colons. Empty uses KUBECONFIG, else ~/.kube/config.").hidden(),
     m("kube.tools", "advanced", "Kubernetes", "Kubernetes tools", "Programs whose context Seyal reads when one runs in a pane. Separate them with commas.").hidden(),
+    m("kube.exec_shell", "advanced", "Kubernetes", "Pod shell command", "The command a pod shell pane runs when none is given, split on spaces. The default is sh.").hidden(),
     m("kube.context_env", "advanced", "Kubernetes", "Context variables", "Environment variables that name the context in your setup, separated by commas.").hidden(),
     m("remote.ssh_key_dir", "advanced", "Remote and jobs", "SSH key folder", "The folder Seyal lists SSH keys from. Seyal never opens a private key.").hidden(),
     m("remote.ssh_keygen_path", "advanced", "Remote and jobs", "ssh-keygen program", "The ssh-keygen Seyal runs to describe keys and to create one in a pane.").hidden(),

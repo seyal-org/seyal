@@ -65,6 +65,10 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "remote.read_file"
             | "remote.write_file"
             | "remote.session"
+            | "kube.pods"
+            | "kube.exec_pane"
+            | "kube.logs_pane"
+            | "kube.port_forward"
     )
 }
 
@@ -361,10 +365,12 @@ impl Runtime {
             return;
         };
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
-        let command = cut(
-            &self.scrub_text(&command_of(m, p, prof.as_ref())),
-            MAX_COMMAND,
-        );
+        let command = if m.starts_with("kube.") {
+            crate::kube::audit_command(self, m, p, r)
+        } else {
+            command_of(m, p, prof.as_ref())
+        };
+        let command = cut(&self.scrub_text(&command), MAX_COMMAND);
         let mut rec = json!({
             "time_ms": now_ms(),
             "action": m,
@@ -378,6 +384,16 @@ impl Runtime {
         }
         if let Some(x) = &prof {
             rec["host_label"] = json!(cut(&x.label, MAX_FIELD));
+        }
+        if m.starts_with("kube.") {
+            // The cluster a pod action named (the context), and the namespace it used.
+            if let Some(c) = p["context"].as_str() {
+                rec["context"] = json!(cut(&self.scrub_text(c), MAX_FIELD));
+            }
+            let ns = r.as_ref().ok().and_then(|v| v["namespace"].as_str()).or(p["namespace"].as_str());
+            if let Some(n) = ns {
+                rec["namespace"] = json!(cut(&self.scrub_text(n), MAX_FIELD));
+            }
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
             rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));

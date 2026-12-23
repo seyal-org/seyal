@@ -253,6 +253,11 @@ impl Runtime {
                         v
                     })
                     .collect();
+                // CONN-009: a forward pane of `kube.port_forward` is listed beside the ssh ones,
+                // from its pane's launch record, when no host is asked for.
+                if want.is_none() {
+                    out.extend(self.kube_forward_views());
+                }
                 // CONN-005: what ended or failed lately, newest first, only when asked.
                 if p["include_ended"].as_bool().unwrap_or(false) {
                     out.extend(
@@ -267,6 +272,9 @@ impl Runtime {
             }
             "forward.close" => {
                 let id = need(&p, "forward_id")?;
+                if id.starts_with("kube:") {
+                    return self.kube_forward_close(id);
+                }
                 let x = {
                     let mut f = self.rx.fwd.locked();
                     let i = f

@@ -336,6 +336,11 @@ pub const UNTARGETED: &[&str] = &[
     "font.resolve",
     "kube.contexts",
     "kube.open_pane",
+    // Cluster actions name a context, not a host or pane: a target-limited grant is denied them.
+    "kube.pods",
+    "kube.exec_pane",
+    "kube.logs_pane",
+    "kube.port_forward",
     "settings.reset",
     "settings.set",
     "ship.commit",

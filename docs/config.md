@@ -418,10 +418,11 @@ Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime]
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs to list contexts (`kubectl config view`, which reads only local files, runs no auth plugin and never calls a cluster): a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs: `kubectl config view` to list contexts (it reads only local files, runs no auth plugin and never calls a cluster), and, only when a person or a granted agent asks, `get pods` and the pod panes of `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward`: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
 | `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
 | `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
 | `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+| `kube.exec_shell` | `"sh"` | app data | The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer (**Not in release 2026.12.16**) |
 ### SSH keys
 
 Used by `sshkey.list`, `sshkey.generate` and `sshkey.add_to_agent` (see [runtime](runtime.md#ssh-keys)). They are not shown in the Settings window. (**Not in release 2026.12.16**)

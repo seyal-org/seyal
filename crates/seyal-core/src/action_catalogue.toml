@@ -1059,3 +1059,32 @@ description = "Open a pane running ssh-add for a key; you type its passphrase th
 group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "key", "agent", "ssh-add", "keychain"]
+
+# Pod actions (#454, CONN-009). The Connections popover's Kubernetes section opens them on a pod.
+["kube.pods"]
+title = "List Pods…"
+description = "List the pods of a namespace on a context. Asks the cluster once, when you run it."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "pods", "cluster", "namespace"]
+
+["kube.exec_pane"]
+title = "Shell in Pod…"
+description = "Open a pane running kubectl exec in a pod."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "exec", "pod", "shell"]
+
+["kube.logs_pane"]
+title = "Pod Logs…"
+description = "Open a pane showing a pod's logs, following them if you ask."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "logs", "pod", "follow"]
+
+["kube.port_forward"]
+title = "Forward Pod Port…"
+description = "Open a pane that forwards a pod's port to this machine. It ends when the pane closes."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "port forward", "pod", "tunnel"]
