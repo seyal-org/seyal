@@ -218,6 +218,9 @@ impl App {
             ) {
                 self.settings();
             }
+            if e["kind"] == "host.transfer" {
+                self.transfer_event(e);
+            }
             if e["kind"] == "config.reloaded" {
                 self.config_note();
             }

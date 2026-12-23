@@ -1044,6 +1044,7 @@ impl App {
         for host in &self.conn.hosts {
             out.push(palette_rows::open_ssh_row(host, &self.focused));
         }
+        out.extend(self.transfer_rows());
         out.push(palette_rows::settings_row());
         out.push(palette_rows::shortcuts_row());
         out.push(palette_rows::local_row(

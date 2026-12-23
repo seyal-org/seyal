@@ -11,6 +11,10 @@ impl App {
             self.start_update_check();
             return;
         }
+        if matches!(name.as_str(), "host.copy_to" | "host.copy_from") {
+            self.run_one_transfer(&name, params);
+            return;
+        }
         self.note_worktree_remove(&name, &params);
         let Some(proxy) = self.proxy.clone() else {
             self.call_in_place(&name, params);

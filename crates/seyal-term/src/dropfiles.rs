@@ -96,6 +96,12 @@ impl App {
             return;
         };
         self.drops.last = Some((session.clone(), Instant::now()));
+        // A pane on a saved host asks before anything is sent; every other pane gets the path.
+        if self.drop_upload(&session, path) {
+            self.force_dirty = true;
+            self.sync();
+            return;
+        }
         if let Some(path) = path.to_str() {
             self.terminal_input(
                 "session.insert_path",
