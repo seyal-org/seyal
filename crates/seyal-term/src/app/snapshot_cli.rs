@@ -811,7 +811,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 continue;
             }
             app.action(action, params.clone());
-            if matches!(action, "agent.start" | "agent.report") {
+            if matches!(action, "agent.start" | "agent.report" | "agent.mark_unread") {
                 app.refresh_agent_status();
             }
             if matches!(

@@ -456,12 +456,15 @@ impl App {
                     _ => program,
                 }
             });
-            // An agent running a program the icon list does not know still gets the agent glyph.
-            let tile = match tile {
-                Some(token) if row.agent.is_some() => {
-                    Some(super::process_tile::agent_token(&token))
-                }
-                other => other,
+            // An agent's pane takes its kind's tile, whatever program the pane runs; with no kind
+            // reported, a program the icon list does not know still gets the agent glyph.
+            let tile = match (&row.agent, tile) {
+                (Some(chip), _) if chip.kind.as_deref().is_some_and(|k| !k.is_empty()) => chip
+                    .kind
+                    .as_deref()
+                    .map(|kind| super::panels::agents::kind_tile(&manifest, kind)),
+                (Some(_), Some(token)) => Some(super::process_tile::agent_token(&token)),
+                (_, other) => other,
             };
             if row.tile != tile {
                 row.tile = tile;

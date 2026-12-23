@@ -60,23 +60,31 @@ pub(super) fn tile(
     );
 }
 
-/// The tab row's subtitle: the tilde path, then the program.
+/// The tab row's subtitle: the program, the branch, then the last folder of the path (the tab's
+/// workspace is not named: the tab list is one workspace's).
 pub(super) fn tab_subtitle(
     tab: &navigator::TabRow,
     appearance: &super::super::appearance::Appearance,
 ) -> Option<String> {
-    let cwd = tab.directory.as_deref().filter(|_| appearance.show_cwd);
+    let folder = tab
+        .directory
+        .as_deref()
+        .filter(|_| appearance.show_cwd)
+        .map(super::folder_name);
     let process = tab
         .process
         .as_deref()
         .map(|process| crate::app::process_tile::shown_program(process, tab.tile.as_deref()))
         .filter(|process| appearance.show_process && !process.is_empty());
-    match (cwd, process) {
-        (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
-        (Some(text), None) => Some(text.to_owned()),
-        (None, Some(text)) => Some(text),
-        (None, None) => None,
-    }
+    let parts: Vec<String> = [
+        process,
+        tab.branch.clone().filter(|b| !b.is_empty()),
+        folder,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!parts.is_empty()).then(|| parts.join(super::SEPARATOR))
 }
 
 /// Where a tab row draws its tile, and where its text starts. The hold-key hints and the tests
@@ -103,6 +111,7 @@ pub(super) fn draw_tab_row_with(
     scene: &mut UiScene,
     r: Rect,
     tab: &navigator::TabRow,
+    word: Option<(Status, String)>,
     keyed: bool,
     pointer: Point,
     colors: ChromeColors,
@@ -126,33 +135,31 @@ pub(super) fn draw_tab_row_with(
     };
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
-    // The state is a chip, or (where the chip has no room) the tile's dot: never both.
-    let status = tab.status.filter(|_| appearance.show_status);
-    let room = right - text_x - 64.0;
-    let chip = status.filter(|status| {
-        let word = status.label().chars().count() as f32;
-        (word * 10.5 * 0.56 + 26.0).min(132.0) <= room
-    });
+    // The state is always a tag with its word: it takes its width first and the title gives way.
+    // The word is the agent row's own (the most urgent agent of the tab), never a second reading.
+    let status = word
+        .or_else(|| tab.status.map(|status| (status, status.tag())))
+        .filter(|_| appearance.show_status);
     tile(
         scene,
         [tile_x, mid - tile_size * 0.5],
         tile_size,
         tab.tile.as_deref().or(tab.process.as_deref()),
-        status.filter(|_| chip.is_none()),
+        None,
         surface,
         colors,
         appearance,
     );
-    if let Some(status) = chip {
-        let used = crate::app::chrome::status_pill(
+    if let Some((status, word)) = status {
+        let width = super::agents::tag_width(&word);
+        crate::app::chrome::status_pill_words(
             scene,
-            [right - room.max(0.0), y, room.max(0.0), h],
+            [right - width, y, width, h],
             status,
+            &word,
             colors,
         );
-        if used > 0.0 {
-            right -= used + 6.0;
-        }
+        right -= width + 6.0;
     }
     // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
     // while the title keeps room.
@@ -545,7 +552,15 @@ pub(in crate::app) fn draw_sidebar_with(
             }
             NavigatorRow::Tab(tab) => {
                 draw_tab_row_with(
-                    scene, row_rect, tab, keyed, pointer, colors, appearance, own_lens,
+                    scene,
+                    row_rect,
+                    tab,
+                    state.tab_word(tab),
+                    keyed,
+                    pointer,
+                    colors,
+                    appearance,
+                    own_lens,
                 );
             }
             NavigatorRow::Pane(pane) => {
