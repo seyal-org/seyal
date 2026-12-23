@@ -595,3 +595,64 @@ fn a_live_agent_pane_missing_from_the_activity_list_reads_unknown() {
         {"agent":"x","kind":"claude","state":"failed","pane":"p1","tab":"t1"}],"background":[]}}));
     assert_eq!(state.tab_word(&tab(true)).unwrap().1, "Failed");
 }
+
+#[test]
+fn a_thousand_agents_with_one_title_are_told_apart_in_one_pass() {
+    let mut state = agents_across_tabs();
+    let base = state.rows[0].clone();
+    let agents: Vec<Value> = (0..1000)
+        .map(|i| {
+            json!({"agent": format!("claude-{i}"), "kind": "claude", "state": "idle",
+                "pane": format!("p{i}"), "tab": "t1", "workspace": "w1"})
+        })
+        .collect();
+    state.activity = parse_activity(&json!({"activity":{"agents": agents,"background":[]}}));
+    state.replace_pane_rows(
+        (0..1000)
+            .map(|i| PaneRow {
+                pane: format!("p{i}"),
+                title: "Claude Code".into(),
+                titled: true,
+                folder: format!("dir{i}"),
+                ..base.clone()
+            })
+            .collect(),
+    );
+    state.navigator = vec![NavigatorRow::Tab(navigator::TabRow {
+        id: "t1".into(),
+        title: "orch".into(),
+        ..plain_tab(1, None)
+    })];
+    let labels = state.agent_labels();
+    assert_eq!(labels.len(), 1000);
+    assert_eq!(labels[7], "Claude Code \u{b7} orch \u{b7} dir7");
+    let unique: std::collections::HashSet<_> = labels.iter().collect();
+    assert_eq!(unique.len(), 1000, "equal titles are still told apart");
+    // The one set of labels serves every row description.
+    let item = crate::app::panels::agents::Item::Agent(7);
+    assert_eq!(
+        state.item_description_with(item, &labels),
+        state.item_description(item)
+    );
+}
+
+#[test]
+fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
+    let mut state = agents_across_tabs();
+    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[]}}));
+    let tab = |status| navigator::TabRow {
+        id: "t1".into(),
+        status,
+        ..plain_tab(1, None)
+    };
+    assert_eq!(
+        state.tab_spoken_word(&tab(Some(Status::Background(Some(3))))),
+        Some("Waiting on background (3)".to_owned())
+    );
+    assert_eq!(
+        state.tab_spoken_word(&tab(Some(Status::Failed))),
+        Some("Failed".to_owned())
+    );
+    // The short tag is for the visible pill only.
+    assert_eq!(Status::Background(Some(3)).tag(), "Background");
+}
