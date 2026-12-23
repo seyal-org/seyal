@@ -19,6 +19,12 @@ use crate::{
     runtime::{CallResult, Runtime, err, params},
 };
 
+/// The one plugin kind this core runs: programs the person's own account runs (tier 2).
+pub const KIND_COMMAND: &str = "command";
+
+/// The manifest JSON Schema, published with the crate; a test keeps it in step with `Manifest`.
+pub const MANIFEST_SCHEMA: &str = include_str!("../schemas/plugin-manifest.schema.json");
+
 const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -61,6 +67,15 @@ fn one() -> u32 {
 pub struct Manifest {
     pub name: String,
     pub version: String,
+    /// Declared plugin kind (reserved, see `docs/design/plugin-kinds.md`). Absent means
+    /// `command`, today's shape; any other value is refused as `incompatible` until that kind
+    /// exists, never half-read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// Manifest schema version (reserved). Absent means 1; a newer one is refused as
+    /// `incompatible`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schema_version: Option<u32>,
     /// Operating systems the plugin supports (`macos`, `linux`, `windows`, `any`); empty = any.
     #[serde(default)]
     pub platforms: Vec<String>,
@@ -139,6 +154,24 @@ pub fn required_permissions(m: &Manifest) -> Vec<String> {
 
 /// Compatibility and permission checks; the error code is `incompatible` or `invalid_params`.
 fn check_compat(m: &Manifest) -> Result<(), (&'static str, String)> {
+    if let Some(k) = m.kind.as_deref()
+        && k != KIND_COMMAND
+    {
+        return Err((
+            "incompatible",
+            format!("plugin kind {k:?} is not supported by this core; only {KIND_COMMAND:?}"),
+        ));
+    }
+    match m.schema_version {
+        None | Some(1) => {}
+        Some(0) => return Err(("invalid_params", "schema_version must be at least 1".into())),
+        Some(v) => {
+            return Err((
+                "incompatible",
+                format!("manifest schema_version {v} is newer than this core understands (1)"),
+            ));
+        }
+    }
     let os = std::env::consts::OS;
     for p in &m.platforms {
         if !matches!(p.as_str(), "macos" | "linux" | "windows" | "any") {
@@ -520,5 +553,102 @@ mod tests {
         let mut bad = ok;
         bad.name = "../x".into();
         assert!(validate(&bad).is_err());
+    }
+
+    fn schema() -> Value {
+        serde_json::from_str(MANIFEST_SCHEMA).expect("the published schema is JSON")
+    }
+
+    fn keys(v: &Value) -> std::collections::BTreeSet<String> {
+        v.as_object().unwrap().keys().cloned().collect()
+    }
+
+    /// Every field the parser knows, filled in.
+    fn full() -> Manifest {
+        serde_json::from_value(json!({
+            "name": "all", "version": "1", "kind": "command", "schema_version": 1,
+            "platforms": ["any"], "min_core": "0.1.0", "permissions": ["read"],
+            "hooks": [{"event": "a", "argv": ["/bin/true"]}],
+            "actions": [{"name": "x", "description": "d", "argv": ["/bin/true"], "scope": "read", "timeout_ms": 5}],
+            "panes": [{"name": "p", "description": "d", "argv": ["/bin/true"]}],
+            "state_version": 1, "migrate": ["/bin/true"]
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn the_published_schema_matches_the_parser() {
+        let (schema, m) = (schema(), serde_json::to_value(full()).unwrap());
+        // Aliases are accepted on input and never produced.
+        let mut props = keys(&schema["properties"]);
+        for alias in ["events", "entrypoints"] {
+            assert!(props.remove(alias), "alias {alias} is documented");
+        }
+        assert_eq!(props, keys(&m), "schema properties differ from Manifest");
+        for (def, at) in [("hook", "hooks"), ("action", "actions"), ("pane", "panes")] {
+            assert_eq!(
+                keys(&schema["$defs"][def]["properties"]),
+                keys(&m[at][0]),
+                "schema {def} differs from the parser"
+            );
+        }
+        // Required means: the parser refuses the manifest without it, and accepts without the rest.
+        let required: Vec<&str> = schema["required"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        let minimal = json!({"name": "m", "version": "1"});
+        assert!(serde_json::from_value::<Manifest>(minimal.clone()).is_ok());
+        for k in &required {
+            let mut v = minimal.clone();
+            v.as_object_mut().unwrap().remove(*k);
+            assert!(serde_json::from_value::<Manifest>(v).is_err(), "{k} is required");
+        }
+        assert_eq!(required.len(), 2);
+        assert_eq!(schema["additionalProperties"], true);
+    }
+
+    #[test]
+    fn the_shipped_examples_validate_and_unknown_fields_are_tolerated() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("schemas/examples");
+        let props = keys(&schema()["properties"]);
+        let mut n = 0;
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
+            let m: Manifest = serde_json::from_value(v.clone()).unwrap();
+            validate(&m).unwrap_or_else(|(c, e2)| panic!("{}: {c} {e2}", e.path().display()));
+            // Every known property of the example is declared by the schema.
+            let known = keys(&serde_json::to_value(&m).unwrap());
+            assert!(known.is_subset(&props), "{:?}", e.path());
+            n += 1;
+        }
+        assert!(n >= 1);
+        // A field this core does not know is ignored, not an error.
+        let m: Manifest = serde_json::from_value(json!({"name": "x", "version": "1",
+            "hooks": [{"event": "a", "argv": ["/bin/true"], "later": 1}], "from_the_future": [1]}))
+        .unwrap();
+        assert!(validate(&m).is_ok());
+    }
+
+    #[test]
+    fn kind_and_schema_version_are_reserved() {
+        let base = || json!({"name": "x", "version": "1", "hooks": [{"event": "a", "argv": ["/bin/true"]}]});
+        let with = |k: &str, v: Value| {
+            let mut b = base();
+            b[k] = v;
+            validate(&serde_json::from_value(b).unwrap())
+        };
+        assert!(validate(&serde_json::from_value(base()).unwrap()).is_ok());
+        assert!(with("kind", json!("command")).is_ok());
+        assert!(with("schema_version", json!(1)).is_ok());
+        for kind in ["data", "status", "whatever"] {
+            assert_eq!(with("kind", json!(kind)).unwrap_err().0, "incompatible");
+        }
+        assert_eq!(with("schema_version", json!(2)).unwrap_err().0, "incompatible");
+        assert_eq!(with("schema_version", json!(0)).unwrap_err().0, "invalid_params");
+        // A wrong type for a known field invalidates the manifest.
+        assert!(serde_json::from_value::<Manifest>(json!({"name": "x", "version": "1", "kind": 3})).is_err());
     }
 }

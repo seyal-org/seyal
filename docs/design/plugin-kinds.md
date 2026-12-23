@@ -43,7 +43,8 @@ Status, sidebar and progress items declared from typed state and drawn by the ap
 | Declared permissions must cover what the manifest uses; unknown permission or platform refused | built | `plugins.rs` (`check_compat`) |
 | Sandbox | **none**. Plugins run with the person's privileges; the approval card is review, not containment | stated in `plugins/directory.rs` |
 | Boot behaviour: staged and active plugins live in memory, so a restart starts with none active and nothing runs | built | `plugins/state.rs`; `packs/plugins.rs` |
-| Manifest unknown fields | tolerated today (no `deny_unknown_fields`), but not a documented rule | `plugins.rs` (`Manifest`) |
+| Manifest unknown fields | tolerated and ignored; a wrong type for a known field invalidates the manifest. Rule documented and tested | `plugins.rs` (`Manifest`) |
+| Published manifest JSON Schema, with reserved `kind` (only `command`) and `schema_version` (only 1; anything else refused `incompatible`) | built | `crates/seyal-core/schemas/plugin-manifest.schema.json`; tests `the_published_schema_matches_the_parser`, `kind_and_schema_version_are_reserved` |
 | Events today: `plugin.activated`, `plugin.disabled`, `plugin.unlinked`, `plugin.cleaned`, `plugin.revision_changed`, `plugin.action` | built, incomplete | `plugins/directory.rs`, `plugins.rs` |
 
 ## 3. Gaps to close (all planned), each with an acceptance test
@@ -53,7 +54,7 @@ Status, sidebar and progress items declared from typed state and drawn by the ap
 | G1 | **Startup hooks**: a command that runs once when an active plugin starts | An approved plugin's startup hook runs once per activation; a refused or unapproved plugin never runs it; a hook that fails does not block start and is logged; a restart with nothing active runs none. |
 | G2 | **Link handlers** (tier 1): pattern to action mapping for links in pane output | A handler is data only; opening a matching link calls the named typed action under the caller's own scope; a handler naming an action the caller cannot call is refused, not widened. |
 | G3 | **Context payload**: every plugin process gets the same environment names for workspace, tab, pane, agent and selection | The variable names are fixed in this document and in the schema; a hook, action and pane program each receive them; a value the caller may not read is omitted, never filled in; the names are asserted by a test. |
-| G4 | **Manifest JSON schema** published from the same types that parse it | The schema file is generated, a test fails when it drifts from `Manifest`, and every shipped example validates. |
+| G4 (built) | **Manifest JSON schema** checked against the types that parse it | The schema file is generated, a test fails when it drifts from `Manifest`, and every shipped example validates. |
 | G5 | **Complete lifecycle events**: staged, approved, activated, disabled, removed, unlinked, revision changed, cleaned, and the workspace, tab and pane close events plugins need | One test per event proves it fires exactly once with the documented fields, including when a workspace or tab closes with several panes. |
 | G6 | **Plugin pane focus ownership**: while a plugin pane is open, focus and input return to the pane that opened it, never trapped in the plugin | Open a plugin pane over a pane with input pending; close it; focus and the pending input are intact. Typing into the plugin pane never reaches the opener. |
 | G7 | **Install-time build step** shown on the card | The build argv is on the approval card; it runs only after approval, in the plugin's state directory, bounded by a timeout; a failed build leaves the previous copy active. |
@@ -72,9 +73,9 @@ All sources lead to the same approval card and the same byte pinning. Nothing ru
 
 These extend the [frozen-formats.md](frozen-formats.md) row "Plugin manifest" and the "Team pack manifest" row. All are planned except where marked built.
 
-- **Declared kind**: a `kind` field with one of the tier values. A plugin without it is read as a command plugin (today's shape) so existing manifests keep working.
-- **Schema version**: `schema_version` is required for new kinds; a manifest newer than the core understands is refused with `incompatible`, never half-read. `min_core` and `platforms` are built and keep their meaning.
-- **Unknown fields**: preserved and ignored, with a warning; never an error. A wrong type for a known field invalidates the manifest.
+- **Declared kind** (field reserved, built): a `kind` field with one of the tier values; only `command` is accepted today, `data` and `status` are reserved names refused as `incompatible`. A plugin without it is read as a command plugin (today's shape) so existing manifests keep working.
+- **Schema version** (field reserved, built): `schema_version` is optional (absent = 1) and required for new kinds; a manifest newer than the core understands is refused with `incompatible`, never half-read. `min_core` and `platforms` are built and keep their meaning.
+- **Unknown fields** (built: ignored; the warning is planned): ignored, never an error. A wrong type for a known field invalidates the manifest.
 - **Names**: a new kind or field is additive; no kind is renamed or reused. Plugin names keep the existing validation (`validate_name`).
 - **Context variable names** (G3) are frozen once published.
 

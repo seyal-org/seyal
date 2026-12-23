@@ -1,0 +1,12 @@
+{
+  "name": "example-command",
+  "version": "1.0.0",
+  "kind": "command",
+  "schema_version": 1,
+  "platforms": ["macos", "linux"],
+  "permissions": ["read", "events", "panes"],
+  "hooks": [{"event": "agent.*", "argv": ["/usr/bin/true"]}],
+  "actions": [{"name": "hello", "description": "Say hello", "argv": ["/usr/bin/true"], "scope": "read"}],
+  "panes": [{"name": "tui", "description": "A terminal program", "argv": ["/usr/bin/true"]}],
+  "future_field": {"ignored": true}
+}

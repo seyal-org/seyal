@@ -14,3 +14,7 @@ Plugins can run local code under your user account. Review the source, permissio
 ## Resolve a changed revision
 
 Seyal records a plugin's revision and content digest. If the plugin has changed, it can report `revision_changed` or `integrity_failed`. Review the changes before linking it again. Use the [CLI action catalog](/reference/cli/) to find the operation and arguments for your installed version.
+
+## The plugin manifest
+
+A plugin is a folder with a `plugin.json`. Its fields are published as a JSON Schema (`plugin-manifest.schema.json`, shipped with Seyal Core). Fields Seyal does not know are ignored, so a newer manifest still loads; a known field with the wrong type is refused. Two fields are reserved: `kind` (only `command` today, which is also what a manifest without it means) and `schema_version` (only `1`). A manifest that names another kind or a newer version is refused with `incompatible` and nothing is half-read. **Not in release 2026.12.16.**
