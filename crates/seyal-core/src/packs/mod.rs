@@ -33,6 +33,7 @@ pub mod owners;
 pub(crate) mod plugins;
 pub(crate) mod remote;
 pub(crate) mod review;
+pub(crate) mod teamwork;
 
 pub use gate::refusal_detail;
 pub use owners::{Owner, owner_of};

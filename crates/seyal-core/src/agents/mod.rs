@@ -41,7 +41,7 @@ pub mod profile;
 mod profile_store;
 mod ship;
 pub(crate) mod spawn;
-mod task;
+pub(crate) mod task;
 mod task_store;
 mod task_table;
 pub(crate) mod transcript;

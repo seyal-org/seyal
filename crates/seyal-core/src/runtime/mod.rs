@@ -654,17 +654,13 @@ impl Runtime {
         runtime.supervisor_pass("sweep requests", || runtime.sweep_requests());
         runtime.supervisor_pass("sweep auto-detect", || runtime.sweep_auto_detect());
         runtime.supervisor_pass("pack tick", || runtime.packs.tick(runtime, tick));
-        // Every 5 s, core's own sweep of the work a grant started, then the one place
-        // Teamwork's automatic dispatch is driven from. Both once ran inside the
-        // scheduler's thread (Automation); they are core and Teamwork's now.
+        // Every 5 s, core's own sweep of the work a grant started. Teamwork's automatic dispatch
+        // is the Teamwork pack's tick.
         if tick.is_multiple_of(50) {
-            runtime.supervisor_pass("grant work and dispatch", || {
+            runtime.supervisor_pass("grant work", || {
                 if let Ok(admission) = runtime.life.admit() {
                     let _scope = admission.enter();
                     runtime.sweep_grant_work();
-                    // TEAMWORK HOOK POINT: becomes the Teamwork pack's `tick` when that pack is
-                    // converted.
-                    crate::agents::dispatch::auto_tick(runtime);
                 }
             });
             runtime.supervisor_pass("retry failed saves", || runtime.retry_failed_saves());
@@ -893,9 +889,7 @@ impl Runtime {
                 }
                 self.save_layout();
                 self.flush_stores();
-                // Tasks that changed between the release and now were not written.
-                self.persist_all_tasks();
-                self.persist_all_approvals();
+                // Tasks and approvals changed meanwhile are written by the Teamwork pack's thaw.
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);
