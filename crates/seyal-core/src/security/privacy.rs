@@ -24,26 +24,36 @@ fn pattern_ok(p: &str) -> bool {
 }
 const MAX_CLIPBOARD: usize = 1024 * 1024;
 
+/// Schema of `privacy.json` (`store_schema`); schema 0 is the bare list written before it.
+const STORE_SCHEMA: u32 = 1;
+
 /// A missing configuration has no literals. A present configuration that cannot be
-/// loaded leaves the process unable to qualify panic payloads for output.
-pub(crate) fn load(dir: Option<&std::path::Path>) -> Option<Vec<String>> {
+/// loaded (damaged and set aside, unreadable, or from a newer build) leaves the process unable to
+/// qualify panic payloads for output; the store's status says which, and a frozen one is never
+/// written over.
+pub(crate) fn load(
+    dir: Option<&std::path::Path>,
+) -> (Option<Vec<String>>, crate::store_schema::StoreStatus) {
     let Some(dir) = dir else {
-        return Some(Vec::new());
+        return (Some(Vec::new()), Default::default());
     };
-    let path = dir.join("privacy.json");
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
-        Err(_) => return None,
+    let (list, st) = crate::store_schema::open_as::<Vec<String>>(
+        &dir.join("privacy.json"),
+        STORE_SCHEMA,
+        &|_, p| Some(p),
+    );
+    let missing = st.found.is_none() && st.frozen.is_none() && st.quarantined.is_none();
+    let list = match list {
+        Some(l) => Some(
+            l.into_iter()
+                .filter(|p| !p.is_empty() && p.len() <= 128)
+                .take(MAX_PATTERNS)
+                .collect(),
+        ),
+        None if missing => Some(Vec::new()),
+        None => None,
     };
-    Some(
-        serde_json::from_slice::<Vec<String>>(&bytes)
-            .ok()?
-            .into_iter()
-            .filter(|p| !p.is_empty() && p.len() <= 128)
-            .take(MAX_PATTERNS)
-            .collect(),
-    )
+    (list, st)
 }
 
 /// Checks a link for opening: only http, https and file, no control characters, bounded length.
@@ -157,10 +167,27 @@ impl Runtime {
                         ));
                     }
                     if let Some(d) = &self.st.dir {
-                        let body = serde_json::to_vec(&list).unwrap_or_default();
-                        crate::private::write(&d.join("privacy.json"), &body)
-                            .map_err(|e| err("internal", e.to_string()))?;
+                        let mut status = self.st.redact_store.locked();
+                        // A file this build must not replace (newer, or unreadable): refuse
+                        // rather than apply patterns that would not survive a restart.
+                        if status.frozen.is_some() {
+                            status.note_dropped();
+                            return Err(err(
+                                "store_frozen",
+                                "privacy.json cannot be saved (see core.health frozen_stores); the patterns are unchanged",
+                            ));
+                        }
+                        let r = crate::store_schema::write_value(
+                            &d.join("privacy.json"),
+                            STORE_SCHEMA,
+                            &list,
+                        );
+                        status.note_write(&r);
+                        r.map_err(|e| err("internal", e.to_string()))?;
                     }
+                    self.st
+                        .redact_unloaded
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
                     crate::redact::set_panic_literals(list.clone());
                     *self.st.redact.lock().unwrap_or_else(|e| e.into_inner()) = list;
                 }

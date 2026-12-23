@@ -935,7 +935,7 @@ impl Runtime {
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
             "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
-            "faults" => self.st.faults, "redact" => self.st.redact,
+            "faults" => self.st.faults, "redact" => self.st.redact, "redact_store" => self.st.redact_store,
             "host_seen" => self.st.host_seen, "clipboard" => self.st.clipboard,
             "more_live" => self.more.live, "more_plive" => self.more.plive,
             "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
