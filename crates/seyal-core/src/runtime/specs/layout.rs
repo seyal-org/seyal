@@ -233,9 +233,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "pane.multifocus",
-        description: "Add or remove a pane from explicit broadcast membership",
+        description: "Add or remove a pane from explicit broadcast membership. Adding a pane so that typing reaches a protected pane (CONN-004) asks first: repeat with confirm:true",
         scope: "control",
-        params: "{pane, selected}",
+        params: "{pane, selected, confirm?:bool}",
     },
     ActionSpec {
         name: "pane.broadcast_text",

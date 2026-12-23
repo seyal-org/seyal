@@ -100,6 +100,8 @@ mod connections_list;
 #[cfg(test)]
 #[path = "app/decision_keys_tests.rs"]
 mod decision_keys_tests;
+#[path = "environment_tag.rs"]
+mod environment_tag;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;

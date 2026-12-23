@@ -194,6 +194,7 @@ pub const UNTARGETED: &[&str] = &[
     "host.export_ssh_config",
     "host.import_ssh_config",
     "host.list",
+    "connections.environments",
     "inbox.dismiss",
     "inbox.list",
     "inbox.restore",

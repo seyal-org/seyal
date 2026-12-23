@@ -313,6 +313,15 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
     );
     let before = (std::fs::read(&f.a).unwrap(), std::fs::read(&f.b).unwrap());
     ok(&r, "pane.new", json!({"argv": []}));
+    // CONN-004: a context listed under an environment label gives its pane that label.
+    let config = d.join("state").join("config.toml");
+    std::fs::write(
+        &config,
+        "version = 1\n[environments.prod]\ncontexts = [\"prod\"]\n",
+    )
+    .unwrap();
+    ok(&r, "config.reload", json!({"path": config}));
+    let _ = std::fs::remove_file(&config);
 
     let dev = ok(&r, "kube.open_pane", json!({"context": "dev"}));
     let prod = ok(
@@ -322,6 +331,16 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
     );
     assert_eq!(dev["namespace"], "team-a");
     assert_eq!(prod["namespace"], "payments");
+    assert_eq!(dev["environment"], Value::Null);
+    assert_eq!(prod["environment"], "prod");
+    let rows = ok(&r, "panel.state", json!({"processes": false}));
+    let prod_row = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == prod["pane"])
+        .unwrap();
+    assert_eq!(prod_row["environment"]["protected"], true, "{prod_row}");
     let front = PathBuf::from(prod["kubeconfig_front"].as_str().unwrap());
     assert_eq!(
         std::fs::metadata(&front).unwrap().permissions().mode() & 0o777,

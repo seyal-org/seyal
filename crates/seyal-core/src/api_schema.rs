@@ -16,6 +16,7 @@ use crate::{
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
     "not_ready",
+    "protected_target",
     "report_changed",
     "hook_profile_changed",
     "screen_changed",

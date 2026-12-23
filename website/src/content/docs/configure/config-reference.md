@@ -184,6 +184,14 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 | `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
 
+### Connections
+
+Environment labels and protected targets. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). **Not in release 2026.12.16.**
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `connections.protection` | `true` | **Settings > General > Connections > Protect production targets.** On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent needs a grant that includes protected targets. Typing is never intercepted. Off turns every protection off; the labels still show. **Not in release 2026.12.16.** |
+
 ### Kubernetes
 
 These settings are not shown in the Settings window. See [Kubernetes contexts](/terminal/connecting-machines/#kubernetes-contexts). **Not in release 2026.12.16.**

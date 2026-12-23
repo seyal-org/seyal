@@ -148,6 +148,7 @@
     "config.reload_if_changed": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "config.validate": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "connection.list": "scope=admin effect=observe sens=secret idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false",
+    "connections.environments": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "context.get": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "context.pack": "scope=task effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "context.report": "scope=task effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -557,5 +558,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 13
+  "policy_revision": 15
 }

@@ -649,6 +649,14 @@ description = "Change a saved host."
 group = "Connections"
 visibility = "advanced"
 
+# Environment labels and protected targets (CONN-004).
+["connections.environments"]
+title = "Environment Labels"
+description = "See the environment labels, which are protected, and the host groups and contexts they cover."
+group = "Connections"
+visibility = "automation"
+keywords = ["prod", "production", "staging", "protected", "label", "environment"]
+
 ["host.remove"]
 title = "Remove Host…"
 description = "Forget a saved host."

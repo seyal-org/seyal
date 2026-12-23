@@ -86,6 +86,9 @@ pub struct Grant {
     /// pane credential; ambiguous legacy pane-shaped records require reissue at authentication.
     #[serde(default)]
     pub(crate) origin: Option<Origin>,
+    /// CONN-004: may reach protected targets; set only by `token.issue {protected:true}`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protected: bool,
 }
 
 /// What a grant is limited to beyond scopes and targets.
@@ -94,6 +97,7 @@ pub struct Extras {
     pub profile: Option<String>,
     pub actions: Option<Vec<String>>,
     pub single_use: bool,
+    pub protected: bool,
 }
 
 impl Grant {
@@ -101,7 +105,7 @@ impl Grant {
         json!({"token_id": self.id, "label": self.label, "kind": self.kind, "subject": self.subject,
             "scopes": self.scopes, "sessions": self.sessions, "panes": self.panes, "hosts": self.hosts, "expires": self.expires,
             "profile": self.profile, "actions": self.actions, "single_use": self.single_use, "used": self.used,
-            "policy_revision": self.policy_revision,
+            "policy_revision": self.policy_revision, "protected": self.protected,
             "isolation": crate::access::isolation_status()["managed_callers"],
             "revoked": self.revoked, "active": self.authenticatable(now()),
             "usable": self.authenticatable(now()),
@@ -455,6 +459,7 @@ impl Tokens {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin,
+            protected: extras.protected,
         });
         // A grant that cannot be stored would vanish at restart: refuse it instead of issuing a
         // secret the caller believes is durable.
@@ -700,6 +705,7 @@ fn legacy_pane_shape(g: &Grant) -> bool {
         && g.actions.is_none()
         && !g.single_use
         && !g.used
+        && !g.protected
 }
 
 fn numbered_id(value: &str, prefix: char) -> bool {
@@ -910,6 +916,7 @@ mod tests {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            protected: false,
         };
         assert!(!legacy_pane_shape(&arbitrary_session));
 
@@ -949,6 +956,7 @@ mod tests {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            protected: false,
         };
         tokens.items.push(legacy.clone());
         for i in 2..=MAX_TOKENS {
@@ -1142,6 +1150,7 @@ mod tests {
                 used: false,
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
+                protected: false,
             });
         }
         std::fs::write(

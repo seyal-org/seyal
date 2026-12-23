@@ -335,6 +335,7 @@ impl App {
             Command::ReopenClosed => self.action("pane.reopen", json!({})),
             Command::PopOutPane => self.action("pane.float_toggle", json!({"pane":self.focused})),
             Command::ToggleBroadcast => match self.rt.call("tab.broadcast", json!({})) {
+                Ok(v) if self.ask_protected_broadcast("tab.broadcast", &v) => {}
                 Ok(v) => {
                     let on = v["broadcast"] == true;
                     self.refresh_layout();

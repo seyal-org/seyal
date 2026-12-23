@@ -90,6 +90,14 @@ impl Runtime {
             v["ssh_alias"] = json!(alias);
             v["source"] = json!(p.source);
         }
+        // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
+        v["environment"] = json!(p.environment);
+        v["environment_label"] = super::environments::for_host(
+            &self.labels(),
+            p.environment.as_deref(),
+            p.group.as_deref(),
+        )
+        .map_or(Value::Null, |name| self.label_view(&name));
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {
                 v[k] = x.clone();

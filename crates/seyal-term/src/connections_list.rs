@@ -191,7 +191,8 @@ fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
             .panels
             .rows
             .iter()
-            .filter(|row| row.host.is_none())
+            // A pane whose location Core does not know is not one of this machine's (#431).
+            .filter(|row| row.host.is_none() && !row.endpoint_unknown)
             .map(|row| row.pane.clone())
             .collect();
     };

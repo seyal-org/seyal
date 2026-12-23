@@ -1372,3 +1372,6 @@ mod saved_host_panes;
 mod host_organize;
 #[path = "remote_ext/activity.rs"]
 mod activity;
+
+#[path = "remote_ext/environments.rs"]
+mod environments;
