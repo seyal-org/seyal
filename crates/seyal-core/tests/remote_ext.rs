@@ -1380,9 +1380,9 @@ mod host_organize;
 
 #[path = "remote_ext/activity.rs"]
 mod activity;
+#[path = "remote_ext/agent_scopes.rs"]
+mod agent_scopes;
 #[path = "remote_ext/environments.rs"]
 mod environments;
 #[path = "remote_ext/forward_rules.rs"]
 mod forward_rules;
-#[path = "remote_ext/agent_scopes.rs"]
-mod agent_scopes;
