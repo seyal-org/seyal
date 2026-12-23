@@ -30,8 +30,9 @@ pub(crate) const DEFAULT_PANE_ENV: &str =
     "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty";
 
 /// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
-/// that is not a plain identifier and any `SEYAL_` name (those carry Seyal's own context and
-/// credentials) are skipped, so a setting cannot forge them.
+/// that is not a plain identifier and any name on the safety floor (`childenv::is_refused_env_name`:
+/// `SEYAL_` names, loader and shell or runtime start-up variables, `PATH`) are skipped, so a
+/// setting cannot forge Seyal's context or change what a pane's programs load.
 fn parse_pane_env(text: &str) -> Vec<(String, String)> {
     text.split([',', '\n'])
         .filter_map(|entry| {
@@ -43,7 +44,7 @@ fn parse_pane_env(text: &str) -> Vec<(String, String)> {
                 .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
             (plain
                 && !name.is_empty()
-                && !name.to_ascii_uppercase().starts_with("SEYAL_")
+                && !crate::childenv::is_refused_env_name(name)
                 && !value.contains('\0'))
             .then(|| (name.to_string(), value.to_string()))
         })
