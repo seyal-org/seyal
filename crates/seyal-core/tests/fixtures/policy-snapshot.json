@@ -339,6 +339,7 @@
     "plugin.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "plugin.stage": "scope=control effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "plugin.unlink": "scope=control effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
+    "policy.status": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "port.discover": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "power.keep_awake": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true",
     "power.report": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -551,5 +552,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 13
+  "policy_revision": 14
 }

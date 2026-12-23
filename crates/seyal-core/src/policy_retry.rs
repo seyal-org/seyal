@@ -146,6 +146,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "port.discover",
             "power.report",
             "packs.list",
+            "policy.status",
             "power.status",
             "privacy.export",
             "publish.status",

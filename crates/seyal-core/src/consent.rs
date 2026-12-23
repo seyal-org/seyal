@@ -203,6 +203,7 @@ impl Runtime {
         // What the file asks: its value, or the default for a key it used to set and no longer does.
         let wanted: Vec<(&'static str, Value, usize, bool)> = CONSENT_KEYS
             .iter()
+            .filter(|k| self.device_policy.lock(k).is_none())
             .filter_map(|k| match file.get(*k) {
                 Some((v, line)) => Some((*k, v.clone(), *line, false)),
                 None if self.sx.config_keys.locked().contains_key(*k) => {

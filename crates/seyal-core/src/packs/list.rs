@@ -25,7 +25,7 @@ impl Runtime {
                     (true, 0) => "idle",
                     (true, _) => "running",
                 };
-                json!({
+                let mut row = json!({
                     "id": p.id,
                     "title": p.title,
                     "description": p.description,
@@ -39,7 +39,12 @@ impl Runtime {
                         .unwrap_or_else(|| json!("not_reported")),
                     // An administrator lock (a later feature) sits above the person's setting.
                     "locked": false,
-                })
+                });
+                if let Some(l) = self.device_policy.lock(&setting_key(p.id)) {
+                    row["locked"] = json!(true);
+                    row["locked_by"] = json!(l.by);
+                }
+                row
             })
             .collect();
         Ok(json!({"packs": rows}))

@@ -182,6 +182,8 @@ pub struct Runtime {
     pub(crate) screens: crate::screen_sync::ScreenSync,
     /// Packs moved onto hooks (`packs::hooks`).
     pub(crate) packs: crate::packs::hooks::PackRegistry,
+    /// The administrator device policy, read once at construction (`device_policy`).
+    pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -361,7 +363,21 @@ impl Runtime {
     /// `--local` use [`Runtime::try_with_state`], which is what keeps two processes off one
     /// directory.
     pub fn with_state(state_file: Option<std::path::PathBuf>) -> Arc<Runtime> {
-        Self::build_with_state(state_file, None)
+        Self::build_with_state(
+            state_file,
+            None,
+            crate::device_policy::PolicySources::system(),
+        )
+    }
+
+    /// Like [`Runtime::with_state`] with the device policy read from `policy` instead of the
+    /// system location. For an embedder that owns the process and for tests: nothing a user
+    /// controls reaches this.
+    pub fn with_state_and_policy(
+        state_file: Option<std::path::PathBuf>,
+        policy: crate::device_policy::PolicySources,
+    ) -> Arc<Runtime> {
+        Self::build_with_state(state_file, None, policy)
     }
 
     /// A runtime on `state_file`'s directory. One writer per directory: if another live Seyal
@@ -374,12 +390,17 @@ impl Runtime {
             Some(dir) => Some(crate::statelock::acquire(dir)?),
             None => None,
         };
-        Ok(Self::build_with_state(state_file, claim))
+        Ok(Self::build_with_state(
+            state_file,
+            claim,
+            crate::device_policy::PolicySources::system(),
+        ))
     }
 
     fn build_with_state(
         state_file: Option<std::path::PathBuf>,
         claim: Option<crate::statelock::Claim>,
+        policy: crate::device_policy::PolicySources,
     ) -> Arc<Runtime> {
         let work_dir = state_file
             .as_ref()
@@ -465,7 +486,10 @@ impl Runtime {
             // limited to s5 must not reach a later, different s5.
             .max(hwm);
         let work = crate::work::Store::load(work_dir);
-        let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
+        let device_policy = Arc::new(crate::device_policy::DevicePolicy::load(&policy));
+        let mut settings =
+            crate::settings::Settings::load_for_install(settings_file, existing_install);
+        settings.install_locks(device_policy.values());
         let claimed = claim.is_some();
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
@@ -546,6 +570,7 @@ impl Runtime {
             session_wake: Mutex::new(None),
             screens: Default::default(),
             packs: crate::packs::hooks::builtin(data_dir.clone()),
+            device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
