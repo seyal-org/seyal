@@ -155,7 +155,12 @@ test.describe('console adapter', () => {
     await gotoReady(page, '/');
     await page.keyboard.press('Shift');
     await expect.poll(() => lines.length).toBe(1);
-    await page.locator('summary').filter({ hasText: /Seyal in \d+ languages/ }).click();
+    // The page no longer has the names list that carried this event, so the hover logic is exercised on stand-in elements.
+    await page.evaluate(() => {
+      const ul = document.createElement('ul');
+      ul.innerHTML = ['ja', 'ta', 'ar', 'hi', 'ko'].map((c) => `<li data-evt="language_hover" data-evt-script="${c}" style="padding:12px">${c}</li>`).join('');
+      document.body.prepend(ul);
+    });
     const items = page.locator('li[data-evt="language_hover"]');
     await items.nth(3).hover();
     await items.nth(4).hover();

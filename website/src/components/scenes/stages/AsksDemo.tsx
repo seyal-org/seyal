@@ -19,7 +19,12 @@ export function AsksDemo({ ask, allowed }: { ask: ReactNode; allowed: ReactNode 
   const [answer, setAnswer] = useState<Answer>('waiting');
   const say = useRef<HTMLParagraphElement>(null);
   const root = useRef<HTMLDivElement>(null);
+  const first = useRef(true);
   useEffect(() => {
+    if (first.current) {
+      first.current = false; // the opening line is already there: nothing to animate until an answer is given
+      return;
+    }
     if (say.current) return scramble(say.current, SAY[answer], 300);
   }, [answer]);
   const done = answer !== 'waiting';

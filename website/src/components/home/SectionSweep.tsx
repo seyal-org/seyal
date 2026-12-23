@@ -140,16 +140,21 @@ export function SectionSweep() {
     const measure = () => {
       secs = Array.from(document.querySelectorAll<HTMLElement>('main section[id]'));
       size();
+    };
+    // Nothing is drawn until the page scrolls or resizes: a page that opens at the top has no wipe to show (idle = zero frames).
+    const onResize = () => {
+      measure();
       schedule();
     };
     measure();
+    if (scrollY > 0) schedule();
     addEventListener('scroll', schedule, { passive: true });
-    addEventListener('resize', measure);
+    addEventListener('resize', onResize);
     return () => {
       cancelAnimationFrame(raf);
       unclip();
       removeEventListener('scroll', schedule);
-      removeEventListener('resize', measure);
+      removeEventListener('resize', onResize);
       canvas.remove();
     };
   }, []);

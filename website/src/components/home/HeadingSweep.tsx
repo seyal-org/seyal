@@ -82,19 +82,29 @@ export function HeadingSweep() {
   useEffect(() => {
     if (readMotion() === 'off' || typeof IntersectionObserver === 'undefined') return;
     if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // Headings already on screen when the page opens stay still: the sweep marks arriving at a section by scrolling.
+    let scrolled = scrollY > 0;
+    const arm = () => {
+      scrolled = true;
+      removeEventListener('scroll', arm);
+    };
+    if (!scrolled) addEventListener('scroll', arm, { passive: true });
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) {
           if (!e.isIntersecting) continue;
           io.unobserve(e.target);
-          if (readMotion() !== 'off') play(e.target as HTMLElement);
+          if (scrolled && readMotion() !== 'off') play(e.target as HTMLElement);
         }
       },
       { threshold: 0.7 },
     );
     const heads = document.querySelectorAll<HTMLElement>('main section[id] h2');
     heads.forEach((h) => io.observe(h));
-    return () => io.disconnect();
+    return () => {
+      io.disconnect();
+      removeEventListener('scroll', arm);
+    };
   }, []);
   return null;
 }

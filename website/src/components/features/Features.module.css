@@ -12,12 +12,6 @@
   --shadow2: 0 2px 8px rgb(0 0 0 / 40%);
   --shadow3: 0 14px 40px rgb(0 0 0 / 55%);
   --gap: 10px;
-  max-width: 1200px;
-  margin: 0 auto;
-  padding: 24px var(--pad) 80px;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0;
 }
 
 :global(:root[data-theme='light']) .page {
@@ -33,39 +27,40 @@
   --shadow3: 0 14px 40px rgb(20 20 40 / 18%);
 }
 
-.card {
-  background: var(--surface-card);
-  border-radius: 14px;
-  box-shadow: var(--shadow1), 0 0 0 1px var(--line);
-}
 
 .pagehead {
-  padding: 36px 32px;
-  margin-bottom: var(--gap);
+  max-width: calc(1200px + 2 * var(--pad));
+  margin: 0 auto;
+  padding: clamp(56px, 9vh, 104px) var(--pad) 8px;
 }
 
 .pagehead h1 {
-  font-size: clamp(2rem, 4vw, 3rem);
-  line-height: 1.08;
+  font-size: clamp(2.4rem, 5.4vw, 4.4rem);
+  line-height: 1.04;
+  letter-spacing: -0.04em;
+  font-weight: 620;
 }
 
 .pagehead h1 span {
   display: block;
   color: var(--text-secondary);
+  font-size: 0.5em;
+  letter-spacing: -0.03em;
+  margin-top: 10px;
 }
 
 .pagehead p {
-  margin: 14px 0 0;
-  max-width: 680px;
+  margin: 18px 0 0;
+  max-width: 46ch;
   color: var(--text-secondary);
 }
 
 .legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px 18px;
+  gap: 10px 22px;
   align-items: center;
-  margin-top: 18px;
+  margin-top: 22px;
   font-size: 0.85rem;
   color: var(--text-secondary);
 }
@@ -82,19 +77,18 @@
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  padding: 16px 20px;
-  margin-bottom: 36px;
+  margin-top: 28px;
 }
 
 .toc a {
   display: inline-flex;
   align-items: center;
-  min-height: 32px;
-  padding: 3px 11px;
-  border-radius: 10px;
+  min-height: 36px;
+  padding: 4px 14px;
+  border-radius: 999px;
   background: var(--surface-tray);
   text-decoration: none;
-  font: 500 0.85rem var(--sans);
+  font: 500 0.88rem var(--sans);
   color: var(--text-primary);
 }
 
@@ -103,73 +97,143 @@
   box-shadow: 0 0 0 1px var(--line2);
 }
 
-.feat {
-  scroll-margin-top: 78px;
-}
-
-.feat + .feat {
-  margin-top: 36px;
-}
-
-.split {
+/* ---- a group: heading and one line, a visual, then the feature rows ---- */
+.group {
+  max-width: 1200px;
+  margin: 0 auto;
   display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: var(--gap);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 4vw, 64px);
   align-items: start;
 }
 
-.copy {
-  grid-column: 1 / 6;
-  padding: 28px 28px 30px;
+.gcopy {
+  grid-column: 1;
+  align-self: center;
   display: grid;
-  gap: 14px;
+  gap: 16px;
   align-content: start;
 }
 
-.copy h2 {
-  margin: 0;
-  font-size: clamp(1.5rem, 2.4vw, 2rem);
-  line-height: 1.12;
-  letter-spacing: -0.025em;
-  font-weight: 620;
+.gcopy p {
+  color: var(--text-secondary);
+  max-width: 40ch;
 }
 
-.copy h2 span {
+.gvisual {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.rows {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  margin-top: clamp(8px, 2vw, 24px);
+  border-top: 1px solid var(--line);
+}
+
+.visual {
+  margin: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: var(--shadow2), 0 0 0 1px var(--line2);
+}
+
+.visual img {
   display: block;
+  width: 100%;
+  height: auto;
+}
+
+.frow {
+  min-width: 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.frow > summary {
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 44px;
+  padding: 16px 4px;
+  cursor: pointer;
+}
+
+.frow > summary::-webkit-details-marker {
+  display: none;
+}
+
+.frow > summary::after {
+  content: '+';
+  grid-column: -2;
+  grid-row: 1;
+  width: 24px;
+  text-align: center;
+  font: 400 1.3rem/1 var(--mono);
   color: var(--text-secondary);
 }
 
-.copy p {
+.frow[open] > summary::after {
+  content: '\2212';
+}
+
+.frow > summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.frow h3 {
+  margin: 0;
+  min-width: 0;
+  font-size: 1.05rem;
+  line-height: 1.3;
+  font-weight: 600;
+}
+
+.frow h3 span {
+  display: block;
+  margin-top: 2px;
+  font-weight: 400;
+  font-size: 0.92rem;
+  color: var(--text-secondary);
+}
+
+.more {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  padding: 2px 4px 22px;
+  min-width: 0;
+}
+
+.more p {
   margin: 0;
 }
 
-.copy .note {
+.more .note {
   font-size: 0.9rem;
   line-height: 1.5;
   color: var(--text-secondary);
 }
 
+.rowBtn {
+  display: flex;
+}
+
 .demoCol {
-  grid-column: 6 / 13;
   min-width: 0;
   display: grid;
   gap: var(--gap);
 }
 
-.wide {
-  grid-column: 1 / 13;
-}
-
-.featHead {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
 .textlink {
   font-size: 0.9rem;
-  /* A stand-alone link, not part of a sentence: WCAG 2.5.8 needs at least 24 px (44 px on coarse pointers, plan 6a). */
   display: inline-flex;
   align-items: center;
   min-height: 24px;
@@ -214,13 +278,9 @@
 
 .shots {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--gap);
   margin-top: var(--gap);
-}
-
-.shots1 {
-  grid-template-columns: minmax(0, 1fr);
 }
 
 .fig {
@@ -264,9 +324,6 @@
   font-size: 0.8rem;
 }
 
-.panel {
-  padding: 16px 20px;
-}
 
 /* ---- sample previews ---- */
 .demoWrap {
@@ -526,7 +583,7 @@
   height: 20px;
   padding: 0 8px;
   border-radius: 9px;
-  font: 600 0.66rem/20px var(--sans);
+  font: 600 0.7rem/20px var(--sans);
   color: var(--text-secondary);
   background: var(--surface-tray);
   white-space: nowrap;
@@ -630,11 +687,6 @@
   color: var(--text-secondary);
 }
 
-.row {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
 
 .btn {
   display: inline-flex;
@@ -648,10 +700,27 @@
   font-weight: 560;
 }
 
+@media (width <= 600px) {
+  .frow > summary {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .frow > summary > :nth-child(2) {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: start;
+  }
+}
+
 @media (width <= 900px) {
-  .copy,
-  .demoCol {
-    grid-column: 1 / -1;
+  .group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .gcopy,
+  .gvisual {
+    grid-column: 1;
+    grid-row: auto;
   }
 
   .what,
@@ -677,14 +746,6 @@
 
   .sub {
     display: none;
-  }
-
-  .pagehead {
-    padding: 26px 20px;
-  }
-
-  .copy {
-    padding: 22px 20px;
   }
 
   .kv thead {

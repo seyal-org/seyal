@@ -19,7 +19,12 @@ export function HandoverDemo({ frames }: { frames: readonly [ReactNode, ReactNod
   const timers = useRef<number[]>([]);
   const drag = useRef({ on: false, moved: false, sx: 0, sy: 0 });
 
+  const first = useRef(true);
   useEffect(() => {
+    if (first.current) {
+      first.current = false; // the opening text is already there: nothing to animate until the phase changes
+      return;
+    }
     if (flap.current) return scramble(flap.current, TEXT[phase] ?? '', 300);
   }, [phase]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);

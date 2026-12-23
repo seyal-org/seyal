@@ -60,12 +60,8 @@ test.describe('hero without JavaScript', () => {
   test('shows the heading, copy, names and the CSS word', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');
-    await expect(page.getByText('Seyal is a native terminal for everyday command-line work.')).toBeVisible();
-    await expect(page.getByText('Preview. macOS Apple Silicon. No public release yet: this page describes the development build.')).toBeVisible();
-    await expect(page.getByText('Seyal is Tamil for action')).toBeVisible();
-    await page.getByText('Seyal in 64 languages').click();
-    await expect(page.locator('details li')).toHaveCount(64);
-    await expect(page.locator('li [lang="ta"]')).toHaveText('செயல்');
+    await expect(page.getByText('A native terminal for macOS. Your shells and builds share one window and keep running when you close it.')).toBeVisible();
+    await expect(page.getByText('Preview for macOS on Apple Silicon. No public release yet.')).toBeVisible();
     const word = await page.locator('[data-word]').evaluate((e) => getComputedStyle(e, '::after').content);
     expect(word).toBe('"Seyal"');
     await expect(page.locator('[data-layer]')).toHaveAttribute('data-layer', 'static');
@@ -127,7 +123,7 @@ test.describe('hero canvas', () => {
       found = await tip.count().then((n) => n > 0);
     }
     expect(found).toBe(true);
-    await expect(tip).toContainText('name transliteration');
+    await expect(tip).toContainText(/\S/); // the lens reads one script, with its name
     expect((await frames.read()).draws).toBeGreaterThan(0);
     await page.mouse.move(box.x + 5, 5); // leaves the terminal
     await expect(tip).toHaveCount(0);
@@ -394,7 +390,7 @@ test.describe('drawn silhouette matches the intended letters', () => {
           g.fillStyle = '#000';
           g.strokeStyle = '#000';
           g.lineJoin = 'round';
-          g.font = `900 200px ${sans}`;
+          g.font = `800 200px ${sans}`;
           (g as unknown as { letterSpacing: string }).letterSpacing = `${face.letterSpacing}px`;
           g.lineWidth = face.stroke;
           // find ink bounds of the word at the reference size

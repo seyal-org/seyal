@@ -204,3 +204,17 @@ describe('paths', () => {
     expect(relative(DOCS, join(DOCS, 'a.md'))).toBe('a.md');
   });
 });
+
+describe('feature groups', () => {
+  it('put every feature in exactly one group, in registry order within the group', async () => {
+    const { FEATURE_GROUPS } = await import('../site/feature-groups.ts');
+    const all = FEATURE_GROUPS.flatMap((g) => g.features);
+    expect([...all].sort()).toEqual(FEATURES.map((f) => f.id).sort());
+    expect(new Set(all).size).toBe(all.length);
+    expect(new Set(FEATURE_GROUPS.map((g) => g.id)).size).toBe(FEATURE_GROUPS.length);
+    for (const g of FEATURE_GROUPS) {
+      const order = g.features.map((id) => FEATURES.findIndex((f) => f.id === id));
+      expect(order, g.id).toEqual([...order].sort((a, b) => a - b));
+    }
+  });
+});

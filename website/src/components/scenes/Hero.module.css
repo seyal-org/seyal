@@ -54,6 +54,7 @@
   align-items: center;
   justify-content: center;
   font: 500 0.8rem/1 var(--mono);
+  color: #b4b9c6; /* the window is always dark: its title does not follow the page theme */
   pointer-events: none;
 }
 
