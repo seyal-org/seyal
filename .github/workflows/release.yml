@@ -27,10 +27,15 @@ jobs:
     permissions:
       contents: write
       issues: read
+      checks: read
     env:
       RELEASE_TAG: ${{inputs.tag}}
       RELEASE_CHANNEL: ${{inputs.channel}}
       GH_REPO: ${{github.repository}}
+      # Check runs that must be green on the released commit; edit this list only.
+      REQUIRED_CHECKS: |-
+        hygiene
+        test (macos-15)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -63,6 +68,29 @@ jobs:
               sys.exit("Unknown release channel")
           PY
           echo "version=$RELEASE_TAG" | sed 's/^version=v/version=/' >> "$GITHUB_OUTPUT"
+
+      - name: Require passing CI for this commit
+        env:
+          GH_TOKEN: ${{github.token}}
+          RELEASE_COMMIT: ${{github.sha}}
+          # Only results posted by GitHub Actions count.
+          CHECKS_APP_ID: '15368'
+        run: |
+          # Applies to every run, including a re-run of an existing release: a commit
+          # that was released before already has green results, so the gate passes.
+          failed=0
+          while IFS= read -r check; do
+            [ -n "$check" ] || continue
+            conclusion=$(gh api -X GET "repos/$GH_REPO/commits/$RELEASE_COMMIT/check-runs" \
+              -f check_name="$check" -f app_id="$CHECKS_APP_ID" -f filter=latest -f per_page=100 \
+              --jq '[.check_runs[].conclusion] | if length == 0 then "missing" else (map(. // "pending") | if all(. == "success") then "success" else join(",") end) end')
+            echo "$check: $conclusion"
+            if [ "$conclusion" != "success" ]; then
+              echo "::error::Required check '$check' is not successful for $RELEASE_COMMIT ($conclusion)."
+              failed=1
+            fi
+          done <<< "$REQUIRED_CHECKS"
+          exit "$failed"
 
       - name: Build the Apple Silicon app
         env:
@@ -161,6 +189,8 @@ jobs:
         env:
           GH_TOKEN: ${{github.token}}
           RELEASE_COMMIT: ${{github.sha}}
+          # Only results posted by GitHub Actions count.
+          CHECKS_APP_ID: '15368'
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
           set +e
