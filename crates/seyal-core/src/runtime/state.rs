@@ -59,7 +59,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "restore.summary",
-        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents. Per-pane continuity is on session.list. Read only and changes nothing",
+        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents, failed_panes (no shell could be started), and layout.outcome (ok, recovered_previous, started_empty or left_untouched). Per-pane continuity is on session.list. Read only and changes nothing",
         "read",
         "{}",
     ),
@@ -266,6 +266,9 @@ pub struct State {
     /// had when they were restored. The person's first input removes the entry and drops exactly
     /// those records (#147); records reported later are kept. Only shrinks after a restore.
     pub restored_untouched: Mutex<HashMap<String, Vec<String>>>,
+    /// Sessions of saved panes whose shell could not be started at the restore (#147). Set once by
+    /// the restore; readers keep only those still without a session.
+    pub restore_failed: Mutex<std::collections::HashSet<String>>,
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pub restart: AtomicBool,
@@ -308,6 +311,7 @@ impl State {
             meta: Mutex::new(HashMap::new()),
             faults: Mutex::new(VecDeque::new()),
             restored_untouched: Mutex::new(Default::default()),
+            restore_failed: Mutex::new(Default::default()),
             side_writes: Mutex::new(Default::default()),
             restart: AtomicBool::new(false),
             standalone: AtomicBool::new(false),

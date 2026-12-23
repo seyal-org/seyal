@@ -1,5 +1,6 @@
 //! Tells the user when the runtime is degraded: a store is frozen (changes are kept in memory and
-//! lost at restart), a save keeps failing, or a lock was poisoned. Pure decision logic plus a small
+//! lost at restart), a save keeps failing, a lock was poisoned, or the last start could not bring
+//! everything back (#147: what was lost and what to do next). Pure decision logic plus a small
 //! poll timer; the window asks `core.health` every few seconds and shows the text on the banner
 //! line when nothing more urgent is shown there.
 
@@ -33,14 +34,41 @@ fn join(v: &[String]) -> String {
     }
 }
 
-/// The line to show for a `core.health` reply, or None when everything is fine. The most
-/// consequential condition wins: frozen stores (changes that a restart loses), then failing
-/// writes, then any other degraded state.
+/// Reads `core.health` and, only while it is degraded, `restore.summary` (under `restore`): what
+/// became of the saved layout. An older service answers neither the call nor the fields; the
+/// message then stays the general one.
+pub(super) fn read(call: impl Fn(&str) -> Option<Value>) -> Option<Value> {
+    let mut health = call("core.health")?;
+    if health["status"] == "degraded" {
+        health["restore"] = call("restore.summary").unwrap_or_default();
+    }
+    Some(health)
+}
+
+fn is_empty(list: &Value) -> bool {
+    list.as_array().is_none_or(Vec::is_empty)
+}
+
+/// The line to show for a [`read`] reply, or None when everything is fine. It has room for about
+/// 65 characters; the troubleshooting page has the detail. The most consequential condition wins:
+/// a saved layout that is not in use and not being written, then frozen stores (changes that a
+/// restart loses), then failing writes, then what the last start lost, then the rest.
 pub(super) fn message(health: &Value) -> Option<String> {
     if health["status"] != "degraded" {
         return None;
     }
     let frozen = names(&health["frozen_stores"], "store");
+    let layout = &health["restore"]["layout"];
+    if layout["outcome"] == "left_untouched" && frozen == ["layout"] {
+        return Some(
+            if layout["reason"] == "newer_format" {
+                "Layout is from a newer Seyal · update to use it · not saving now"
+            } else {
+                "Can't open saved layout · see Troubleshooting · not saving now"
+            }
+            .to_owned(),
+        );
+    }
     if !frozen.is_empty() {
         return Some(format!(
             "Not saving: {} (changes are lost at restart) · see core.health",
@@ -53,6 +81,30 @@ pub(super) fn message(health: &Value) -> Option<String> {
             "Cannot save {} (disk error) · changes are kept until it works",
             join(&failing)
         ));
+    }
+    match layout["outcome"].as_str() {
+        Some("recovered_previous") => {
+            return Some("Saved layout was damaged · older copy restored · check your tabs".into());
+        }
+        Some("started_empty") => {
+            return Some("Saved layout damaged, no good copy · open new tabs · file kept".into());
+        }
+        _ => {}
+    }
+    match health["restore_failed_panes"].as_u64() {
+        None | Some(0) => {}
+        Some(1) => return Some("1 pane could not start a shell · close it, open a new one".into()),
+        Some(n) => {
+            return Some(format!(
+                "{n} panes could not start a shell · close them, open new ones"
+            ));
+        }
+    }
+    if !is_empty(&health["quarantined"])
+        && is_empty(&health["faults"])
+        && is_empty(&health["poisoned_locks"])
+    {
+        return Some("A damaged state file was set aside · see Troubleshooting".into());
     }
     Some("Seyal is degraded · see core.health".to_owned())
 }
@@ -117,6 +169,77 @@ mod tests {
         assert!(message(&h).unwrap().starts_with("Cannot save layout"));
         let h = json!({"status": "degraded", "frozen_stores": [], "write_failures": [], "faults": [{}]});
         assert_eq!(message(&h).unwrap(), "Seyal is degraded · see core.health");
+    }
+
+    /// A degraded reply after a start whose saved layout ended as `outcome`.
+    fn after_start(outcome: &str, reason: Value) -> Value {
+        json!({"status": "degraded", "frozen_stores": [], "write_failures": [],
+            "quarantined": ["layout.json.corrupt-1-0"],
+            "restore": {"layout": {"outcome": outcome, "reason": reason}}})
+    }
+
+    #[test]
+    fn each_layout_outcome_says_what_happened_and_what_to_do() {
+        let m = message(&after_start("recovered_previous", Value::Null)).unwrap();
+        assert!(
+            m.contains("older copy restored") && m.contains("check your tabs"),
+            "{m}"
+        );
+        let m = message(&after_start("started_empty", Value::Null)).unwrap();
+        assert!(
+            m.contains("no good copy") && m.contains("open new tabs"),
+            "{m}"
+        );
+        assert!(!m.contains("restored"), "{m}");
+        for (reason, next) in [
+            ("newer_format", "update to use it"),
+            ("unreadable", "see Troubleshooting"),
+        ] {
+            let mut h = after_start("left_untouched", json!(reason));
+            h["frozen_stores"] = json!([{"store": "layout", "reason": reason}]);
+            let m = message(&h).unwrap();
+            assert!(m.contains(next) && m.contains("not saving"), "{m}");
+            // Another store that is not saving either is not hidden behind the layout.
+            h["frozen_stores"] = json!([{"store": "layout"}, {"store": "work"}]);
+            assert!(message(&h).unwrap().starts_with("Not saving: layout, work"));
+        }
+    }
+
+    #[test]
+    fn a_failing_save_wins_over_what_the_last_start_lost() {
+        let mut h = after_start("started_empty", Value::Null);
+        h["write_failures"] = json!([{"store": "layout", "error": "StorageFull"}]);
+        assert!(message(&h).unwrap().starts_with("Cannot save layout"));
+    }
+
+    #[test]
+    fn panes_without_a_shell_and_other_set_aside_files_are_named_as_such() {
+        let mut h = after_start("ok", Value::Null);
+        assert!(message(&h).unwrap().contains("set aside"));
+        h["faults"] = json!([{}]);
+        assert_eq!(message(&h).unwrap(), "Seyal is degraded · see core.health");
+        h["restore_failed_panes"] = json!(1);
+        assert!(message(&h).unwrap().starts_with("1 pane could not"));
+        h["restore_failed_panes"] = json!(3);
+        assert!(message(&h).unwrap().starts_with("3 panes could not"));
+    }
+
+    #[test]
+    fn the_summary_is_read_only_while_degraded_and_an_older_service_gets_the_general_line() {
+        let asked = std::cell::RefCell::new(vec![]);
+        let reply = |status: &'static str| {
+            let asked = &asked;
+            move |m: &str| {
+                asked.borrow_mut().push(m.to_owned());
+                (m == "core.health").then(|| json!({"status": status}))
+            }
+        };
+        assert_eq!(message(&read(reply("ok")).unwrap()), None);
+        assert_eq!(asked.take(), ["core.health"]);
+        let h = read(reply("degraded")).unwrap();
+        assert_eq!(asked.take(), ["core.health", "restore.summary"]);
+        assert_eq!(message(&h).unwrap(), "Seyal is degraded · see core.health");
+        assert!(read(|_| None).is_none());
     }
 
     #[test]

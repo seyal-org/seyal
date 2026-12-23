@@ -2,6 +2,7 @@
 
 use crate::sync::LockExt;
 use std::{
+    collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -35,7 +36,57 @@ pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'
     }
 }
 
+/// What became of the saved layout at this start (#147), from what the loader recorded:
+/// - `ok`: it loaded, or there was none.
+/// - `recovered_previous`: it was damaged; the last good snapshot was used, so the newest changes
+///   may be missing.
+/// - `started_empty`: it was damaged and there was no usable snapshot.
+/// - `left_untouched`: it could not be used and stays as it is on disk (`reason`: `newer_format` or
+///   `unreadable`), so this service saves no layout.
+///
+/// `set_aside` names the damaged file kept beside the state files (a name, never a path).
+fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
+    let reason = s
+        .frozen
+        .as_deref()
+        .map(frozen_reason_code)
+        .filter(|r| matches!(*r, "newer_format" | "unreadable"));
+    let outcome = if s.recovered_from.is_some() {
+        "recovered_previous"
+    } else if s.quarantined.is_some() {
+        "started_empty"
+    } else if reason.is_some() {
+        "left_untouched"
+    } else {
+        "ok"
+    };
+    let set_aside = s
+        .quarantined
+        .as_deref()
+        .and_then(std::path::Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned());
+    json!({"outcome": outcome, "reason": reason, "set_aside": set_aside})
+}
+
 impl Runtime {
+    /// Saved panes whose shell could not be started by [`Runtime::cold_restore`] and that still
+    /// have none. A pane given a shell since (`pane.restore`), or closed, is no longer one.
+    fn panes_without_shell(&self) -> HashSet<String> {
+        let failed = self.st.restore_failed.locked().clone();
+        if failed.is_empty() {
+            return failed;
+        }
+        let sessions = self.sessions.locked();
+        self.model
+            .locked()
+            .panes
+            .iter()
+            .map(|p| &p.session)
+            .filter(|s| failed.contains(*s) && !sessions.contains_key(*s))
+            .cloned()
+            .collect()
+    }
+
     /// Restored sessions whose program that ended with the restart can still be resumed, for
     /// [`continuity_of`]: one of the records the pane came back with is still there, unexpired,
     /// and the person has not typed in it yet. A record reported after the restore belongs to a
@@ -70,6 +121,8 @@ impl Runtime {
     /// `restore.summary`: counts for the one-time "what came back" card. Read only.
     pub(crate) fn restore_summary(&self) -> Value {
         let with_record = self.sessions_with_resume_record();
+        let without_shell = self.panes_without_shell();
+        let layout = layout_outcome(&self.st.persist.locked());
         let setting = self
             .settings
             .locked()
@@ -81,6 +134,10 @@ impl Runtime {
         let tabs: usize = model.workspaces.iter().map(|w| w.tabs.len()).sum();
         let mut counts = std::collections::BTreeMap::<&str, u64>::new();
         for p in &model.panes {
+            // No process at all: never counted as live or as a fresh shell.
+            if without_shell.contains(&p.session) {
+                continue;
+            }
             let origin = meta.get(&p.session).and_then(|m| m.origin);
             let c = continuity_of(origin, with_record.contains(&p.session));
             *counts.entry(c).or_default() += 1;
@@ -91,6 +148,8 @@ impl Runtime {
             "live": n("live"), "fresh_shells": n("restored_layout"),
             "restarted_shells": n("restarted_shell"),
             "resumable_agents": n("agent_unavailable"),
+            "failed_panes": without_shell.len(),
+            "layout": layout,
             "restore_setting": setting,
             "nothing_rerun": true,
             "note": "restored panes hold new shells; nothing from the old processes was run again",
@@ -254,6 +313,10 @@ impl Runtime {
                 Err(e) => failed.push(json!({"session": session, "error": e.message})),
             }
         }
+        *self.st.restore_failed.locked() = failed
+            .iter()
+            .filter_map(|f| f["session"].as_str().map(String::from))
+            .collect();
         self.save_layout();
         json!({"restored": done, "failed": failed, "note": RESTORED_NOTE})
     }
@@ -464,7 +527,9 @@ impl Runtime {
                 // state directory and the stores' subdirectories. Nothing bounds how many pile up;
                 // see docs/recovery.md.
                 let aside = self.quarantined_files();
-                let degraded = !faults.is_empty()
+                let failed_panes = self.panes_without_shell().len();
+                let degraded = failed_panes > 0
+                    || !faults.is_empty()
                     || !poisoned.is_empty()
                     || !frozen.is_empty()
                     || !failing.is_empty()
@@ -472,6 +537,7 @@ impl Runtime {
                 Ok(
                     json!({"status": if degraded {"degraded"} else {"ok"}, "faults": faults,
                     "poisoned_locks": poisoned, "frozen_stores": frozen, "write_failures": failing, "quarantined": aside.iter().take(64).collect::<Vec<_>>(), "quarantined_total": aside.len(),
+                    "restore_failed_panes": failed_panes,
                     "action": if !poisoned.is_empty() { json!("restart the daemon: core.stop {restart:true}") }
                         else if faults.iter().any(|f| f["repaired_locks"].as_array().is_some_and(|a| !a.is_empty())) {
                             json!("locks were repaired after a panic; what the failed operation half-did is not undone, so restart when convenient: core.stop {restart:true}")

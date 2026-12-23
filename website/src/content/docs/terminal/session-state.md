@@ -58,7 +58,19 @@ When a program that ended can be resumed, each window asks once while it is open
 
 A pane where a new process now runs after the original ended (a fresh shell, or a program you chose to resume) shows "Restarted here · a new process, not the original one". (**Not in release 2026.12.16**)
 
-Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them. Both are read only. (**Not in release 2026.12.16**)
+Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them, counts panes with no shell in `failed_panes`, and says in `layout.outcome` what became of the saved layout. Both are read only. (**Not in release 2026.12.16**)
+
+## When something could not be restored
+
+A line at the bottom of the window says what was lost and what to do next. It stays until the problem is fixed. When Seyal kept a damaged file, it stays until you move that file out of the [state directory](/help/troubleshooting/). (**Not in release 2026.12.16**)
+
+| Line in the window | What happened | What to do |
+| --- | --- | --- |
+| "Saved layout was damaged · older copy restored · check your tabs" | Seyal used the last good copy of the layout. The newest layout changes may be missing. (**Not in release 2026.12.16**) | Check your tabs and panes, and add what is missing. |
+| "Saved layout damaged, no good copy · open new tabs · file kept" | Seyal started with an empty layout. (**Not in release 2026.12.16**) | Open the tabs you need. The damaged file is kept if you want to examine it. |
+| "Layout is from a newer Seyal · update to use it · not saving now" | An older Seyal does not change a newer layout file. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | Update Seyal, then restart the service. |
+| "Can't open saved layout · see Troubleshooting · not saving now" | The layout file exists but could not be read, so Seyal left it alone. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | See [troubleshooting](/help/troubleshooting/). |
+| "1 pane could not start a shell · close it, open a new one" | The pane came back but its shell did not start, for example because the system had no free terminals. Nothing runs in it. (**Not in release 2026.12.16**) | Close the pane and open a new one. If that fails too, close programs you do not need, then try again. |
 
 ## Recover after a crash
 

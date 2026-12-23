@@ -524,6 +524,21 @@ fn a_corrupt_layout_fixture_restores_what_it_can_and_says_so() {
         assert!(info["quarantined"].is_string(), "{info}");
         assert!(info["stores"]["more"]["quarantined"].is_string(), "{info}");
         assert_eq!(rt.call("resume.list", json!({})).unwrap(), json!([]));
+        // What a client shows: which of the two happened, and the kept file by name only.
+        let layout = rt.call("restore.summary", json!({})).unwrap()["layout"].clone();
+        let want = if with_prev {
+            "recovered_previous"
+        } else {
+            "started_empty"
+        };
+        assert_eq!(layout["outcome"], want, "{layout}");
+        let aside = layout["set_aside"].as_str().unwrap();
+        assert!(aside.starts_with("layout.json.corrupt-"), "{layout}");
+        assert!(d.join(aside).is_file(), "{layout}");
+        assert_eq!(
+            rt.call("core.health", json!({})).unwrap()["status"],
+            "degraded"
+        );
         let got = continuity(&rt);
         assert!(
             got.iter()
@@ -973,4 +988,45 @@ fn a_record_reported_after_the_restore_or_the_first_input_does_not_make_the_pane
     assert_eq!(of_in(&got, &with_record), "agent_unavailable", "{got:?}");
     assert_eq!(of_in(&got, &without), "agent_unavailable", "{got:?}");
     rt.shutdown(Duration::from_secs(5));
+}
+
+/// A layout file this build must not replace stays byte for byte, and the summary says why it is
+/// not in use. A healthy start says `ok`.
+#[test]
+fn a_layout_that_cannot_be_used_is_left_untouched_and_the_summary_says_why() {
+    let d = common::unique_dir("continuity-untouched");
+    let layout = d.join("layout.json");
+    {
+        let rt = rt_in(&d);
+        two_tabs(&rt, &["/bin/sh"]);
+        let sum = rt.call("restore.summary", json!({})).unwrap();
+        assert_eq!(sum["layout"]["outcome"], "ok", "{sum}");
+        assert_eq!(sum["failed_panes"], 0, "{sum}");
+        rt.shutdown(Duration::from_secs(5));
+    }
+    let mut v: Value = serde_json::from_slice(&std::fs::read(&layout).unwrap()).unwrap();
+    v["schema"] = json!(9999);
+    let newer = serde_json::to_vec(&v).unwrap();
+    std::fs::write(&layout, &newer).unwrap();
+    {
+        let rt = rt_in(&d);
+        rt.cold_restore();
+        let sum = rt.call("restore.summary", json!({})).unwrap();
+        assert_eq!(sum["layout"]["outcome"], "left_untouched", "{sum}");
+        assert_eq!(sum["layout"]["reason"], "newer_format", "{sum}");
+        assert!(sum["layout"]["set_aside"].is_null(), "{sum}");
+        rt.shutdown(Duration::from_secs(5));
+    }
+    assert_eq!(std::fs::read(&layout).unwrap(), newer);
+
+    // Present but not a readable file (works for root too, unlike a permission bit).
+    std::fs::remove_file(&layout).unwrap();
+    std::fs::create_dir(&layout).unwrap();
+    let rt = rt_in(&d);
+    rt.cold_restore();
+    let sum = rt.call("restore.summary", json!({})).unwrap();
+    assert_eq!(sum["layout"]["outcome"], "left_untouched", "{sum}");
+    assert_eq!(sum["layout"]["reason"], "unreadable", "{sum}");
+    rt.shutdown(Duration::from_secs(5));
+    assert!(layout.is_dir());
 }
