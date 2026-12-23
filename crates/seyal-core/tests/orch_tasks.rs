@@ -50,7 +50,8 @@ fn standin() -> Value {
     json!(["/bin/sh", "-c", STANDIN])
 }
 fn screen(r: &Arc<Runtime>, agent: &str) -> String {
-    r.call("agent.get", json!({"agent": agent}))
+    // `agent.get` masks tokens in the screen text; a test that needs the raw text asks to read it.
+    r.call("agent.read", json!({"agent": agent, "redact": false}))
         .ok()
         .and_then(|v| v["text"].as_str().map(String::from))
         .unwrap_or_default()

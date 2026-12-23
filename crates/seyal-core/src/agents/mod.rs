@@ -851,7 +851,10 @@ impl Runtime {
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
                 self.poll_reports();
-                return self.x_view(p["agent"].as_str().unwrap_or(""));
+                let name = p["agent"].as_str().unwrap_or("");
+                let mut v = self.x_view(name)?;
+                self.guard_screen_text(name, &mut v);
+                return Ok(v);
             }
             "agent.list" => {
                 self.poll_reports();

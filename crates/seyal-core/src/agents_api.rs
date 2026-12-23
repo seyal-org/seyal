@@ -811,6 +811,23 @@ impl Runtime {
         Ok((v, evidence))
     }
 
+    /// The screen text of an `agent.get` view as a caller may see it (HNB-03): withheld for an
+    /// agent marked private (as `agent.read` refuses it), masked like every other read otherwise.
+    /// Internal sampling never goes through here, so state detection still sees the raw screen.
+    pub(crate) fn guard_screen_text(&self, name: &str, v: &mut Value) {
+        let Some(text) = v["text"].as_str().map(str::to_owned) else {
+            return;
+        };
+        let sid = self.agents.locked().get(name).map(|a| a.session.clone());
+        let private = sid.is_some_and(|sid| self.x_per(name, &sid, |per| per.private));
+        if private {
+            v.as_object_mut().map(|o| o.remove("text"));
+            v["text_withheld"] = json!("private");
+        } else {
+            v["text"] = json!(self.redact_text(&text));
+        }
+    }
+
     pub(crate) fn apply_agent_report(
         self: &Arc<Self>,
         p: Value,
@@ -1107,7 +1124,9 @@ impl Runtime {
             }
             "agent.get" => {
                 let a: One = params(p)?;
-                self.agent_json(&a.agent, true, None)
+                let mut v = self.agent_json(&a.agent, true, None)?;
+                self.guard_screen_text(&a.agent, &mut v);
+                Ok(v)
             }
             "agent.report" => self.apply_agent_report(p, None),
             "agent.prompt" => self.prompt_session(p, None, false, Self::grant_token().as_deref()),

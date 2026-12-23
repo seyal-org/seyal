@@ -123,3 +123,46 @@ fn a_screen_prompt_is_an_approval_unless_its_rule_declares_input() {
     start(&rt, "pw", "printf 'password: '; sleep 120");
     assert_eq!(wait_kind(&rt, "pw"), "input");
 }
+
+#[test]
+fn screen_text_in_get_recap_and_pack_is_masked_and_withheld_when_private() {
+    let rt = Runtime::new();
+    start(
+        &rt,
+        "scr",
+        "printf 'password=hunter2hunter2\\nvisible line\\n'; sleep 120",
+    );
+    let text_of = |rt: &Arc<Runtime>| -> String {
+        let mut last = String::new();
+        until("the screen text", || {
+            last = rt.call("agent.get", json!({"agent": "scr"})).unwrap()["text"]
+                .as_str()
+                .unwrap_or("")
+                .to_string();
+            last.contains("visible line")
+        });
+        last
+    };
+    let shown = text_of(&rt);
+    assert!(!shown.contains("hunter2hunter2"), "{shown}");
+    let recap = rt.call("thread.recap", json!({"agent": "scr"})).unwrap();
+    assert!(!recap["text"].as_str().unwrap().contains("hunter2hunter2"));
+    rt.call("agent.label", json!({"agent": "scr", "private": true}))
+        .unwrap();
+    let got = rt.call("agent.get", json!({"agent": "scr"})).unwrap();
+    assert!(got.get("text").is_none(), "{got}");
+    assert_eq!(got["text_withheld"], "private");
+    assert_eq!(
+        rt.call("thread.recap", json!({"agent": "scr"}))
+            .unwrap_err()
+            .code,
+        "private"
+    );
+    let pack = rt
+        .call(
+            "context.pack",
+            json!({"to": "scr", "from": "scr", "notes": "n", "include_recap": true}),
+        )
+        .unwrap_err();
+    assert_eq!(pack.code, "private");
+}

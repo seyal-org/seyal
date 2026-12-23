@@ -46,7 +46,7 @@ fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
 }
 fn token_of(r: &Arc<Runtime>, agent: &str) -> String {
     until("token printed", || {
-        let t = ok(r, "agent.get", json!({"agent": agent}))["text"]
+        let t = ok(r, "agent.read", json!({"agent": agent, "redact": false}))["text"]
             .as_str()
             .unwrap_or_default()
             .to_string();

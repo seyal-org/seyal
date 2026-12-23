@@ -790,6 +790,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "thread.recap" => {
             let a = str_arg(&p, "agent")?;
             let v = rt.call("agent.get", json!({"agent": a}))?;
+            if v["text_withheld"] == "private" {
+                return Err(err("private", "this agent's output is marked private"));
+            }
             Ok(
                 json!({"agent": a, "kind": "recap", "source": "observed", "text": clip(v["text"].as_str().unwrap_or(""), 8192),
                 "note": "what the screen shows now; it is not a transcript and may omit earlier turns"}),

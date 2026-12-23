@@ -35,7 +35,8 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     panic!("timed out waiting for {what}");
 }
 fn screen(r: &Arc<Runtime>, agent: &str) -> String {
-    r.call("agent.get", json!({"agent": agent}))
+    // `agent.get` masks tokens in the screen text; a test that needs the raw text asks to read it.
+    r.call("agent.read", json!({"agent": agent, "redact": false}))
         .map(|v| s(&v["text"]))
         .unwrap_or_default()
 }
