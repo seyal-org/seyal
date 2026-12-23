@@ -222,6 +222,14 @@ impl Runtime {
                             let mut s = self.settings.locked();
                             s.values.clear();
                             s.save();
+                            if let Some(f) = s.file.clone()
+                                && let Err(e) = crate::private::remove_copies(&f)
+                            {
+                                problems.push(format!(
+                                    "settings: a backup copy could not be removed ({:?})",
+                                    e.kind()
+                                ));
+                            }
                             if let Some(why) = &s.store.frozen {
                                 problems.push(format!(
                                     "settings: store frozen ({}); the file is unchanged until restart",
@@ -235,6 +243,13 @@ impl Runtime {
                             self.st.persist.locked().frozen = Some("deleted".into());
                             if let Some(f) = &self.state_file {
                                 let _ = std::fs::remove_file(f);
+                                // Its backups, set-aside copies and last-good snapshot too.
+                                if let Err(e) = crate::private::remove_copies(f) {
+                                    problems.push(format!(
+                                        "layout: a backup copy could not be removed ({:?})",
+                                        e.kind()
+                                    ));
+                                }
                             }
                         }
                         "history" => {
@@ -248,6 +263,15 @@ impl Runtime {
                         }
                         "keybindings" => {
                             self.keys_call("keys.reset", json!({}))?;
+                            if let Some(d) = &self.st.dir
+                                && let Err(e) =
+                                    crate::private::remove_copies(&d.join("keybindings.json"))
+                            {
+                                problems.push(format!(
+                                    "keybindings: a backup copy could not be removed ({:?})",
+                                    e.kind()
+                                ));
+                            }
                             if let Some(why) = &self.st.keys.locked().frozen {
                                 problems.push(format!(
                                     "keybindings: store frozen ({}); the file is unchanged until restart",

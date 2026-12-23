@@ -90,6 +90,12 @@ pub struct Data {
     pub gates: std::collections::BTreeMap<String, Gate>,
 }
 
+/// [`canon`] for a directory the caller names: it must be a repository the caller may use.
+pub(crate) fn canon_auth(rt: &Arc<Runtime>, dir: &str) -> Result<String, crate::proto::ErrorBody> {
+    let c = canon(dir)?;
+    rt.authorize_repo(Path::new(&c)).map(|p| p.display().to_string())
+}
+
 fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
     std::fs::canonicalize(dir)
         .ok()
@@ -100,7 +106,7 @@ fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
 
 /// Gate verdict for a directory: None when no gate is set.
 pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::proto::ErrorBody> {
-    let dir = canon(dir)?;
+    let dir = canon_auth(rt, dir)?;
     let Some(g) = rt.more.review.d.locked().attrib.gates.get(&dir).cloned() else {
         return Ok(None);
     };
@@ -169,6 +175,28 @@ pub(crate) fn agent_places(rt: &Arc<Runtime>) -> Vec<(String, Option<String>, u6
         .collect()
 }
 
+/// The (status, path) of each entry of `git status --porcelain=v1 -z`. A rename or copy is
+/// `XY new\0old\0`: the old name is a record of its own with no status, and is skipped. Nothing
+/// slices by byte offset, so a multibyte name cannot panic (HNC-07).
+fn status_records(raw: &str) -> Vec<(String, &str)> {
+    let mut out = vec![];
+    let mut recs = raw.split('\0');
+    while let Some(rec) = recs.next() {
+        let (Some(xy), Some(path), Some(b' ')) = (
+            rec.get(..2),
+            rec.get(3..).filter(|p| !p.is_empty()),
+            rec.as_bytes().get(2).copied(),
+        ) else {
+            continue;
+        };
+        if xy.contains(['R', 'C']) {
+            recs.next();
+        }
+        out.push((xy.to_string(), path));
+    }
+    out
+}
+
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
     handles(m).then(|| dispatch(rt, m, p))
 }
@@ -176,7 +204,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "attribution.changes" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let raw = git(
                 &dir,
                 &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
@@ -188,12 +216,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
             });
             let mut files = vec![];
-            for ent in raw
-                .split('\0')
-                .filter(|e| e.len() > 3)
+            for (xy, path) in status_records(&raw)
+                .into_iter()
                 .take(p["limit"].as_u64().unwrap_or(200).min(1000) as usize)
             {
-                let path = &ent[3..];
                 let mtime = std::fs::metadata(Path::new(&dir).join(path))
                     .and_then(|m| m.modified())
                     .ok()
@@ -214,7 +240,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                     _ => Value::Null,
                 };
-                files.push(json!({"path": path, "status": clip(&ent[..2], 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
+                files.push(json!({"path": path, "status": clip(&xy, 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
             }
             let human = places.iter().any(|(_, c, _, h)| {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
@@ -226,7 +252,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "attribution.lease" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let agent = str_arg(&p, "agent")?.to_string();
             if p["release"] == true {
                 let had = rt.more.live.locked().leases.remove(&dir).is_some();
@@ -244,7 +270,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(json!({"dir": dir, "agent": agent}))
         }
         "gate.require" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let checks: Vec<String> = serde_json::from_value(p["checks"].clone())
                 .map_err(|_| err("invalid_params", "checks:[string]"))?;
             if checks.is_empty()
@@ -262,7 +288,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(status(rt, &dir)?.unwrap_or(Value::Null))
         }
         "gate.run" | "gate.record" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let check = str_arg(&p, "check")?.to_string();
             if !rt.more.review.d.locked().attrib.gates.contains_key(&dir) {
                 return Err(err(
@@ -318,5 +344,23 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             json!({"gate": null, "ready": null, "note": "no gate is set for this directory"}),
         )),
         other => Err(err("unknown_method", other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::status_records;
+
+    #[test]
+    fn status_records_handle_renames_and_multibyte_names() {
+        let raw = "R  new name.rs\0old.rs\0?? héllo/ü.txt\0 M a.rs\0\0é\0";
+        assert_eq!(
+            status_records(raw),
+            vec![
+                ("R ".to_string(), "new name.rs"),
+                ("??".to_string(), "héllo/ü.txt"),
+                (" M".to_string(), "a.rs"),
+            ]
+        );
     }
 }

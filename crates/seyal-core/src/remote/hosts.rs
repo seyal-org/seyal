@@ -51,6 +51,9 @@ pub struct State {
     pub(crate) dir: Option<PathBuf>,
     /// Short private directory for control and forwarded sockets (unix socket paths are short).
     pub(crate) ctl: PathBuf,
+    /// The directory in use once made (`ctl`, or the fallback when `ctl`'s parent is not ours).
+    pub(crate) ctl_live: std::sync::OnceLock<PathBuf>,
+    ctl_init: Mutex<()>,
     pub(crate) hosts: Mutex<Hosts>,
     pub(crate) fwd: Mutex<Forwards>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
@@ -62,6 +65,9 @@ pub struct State {
     pub(crate) hosts_drop: [std::sync::atomic::AtomicBool; 2],
     /// The last save of `hosts.json` failed (error kind only); `core.health` shows it.
     pub(crate) hosts_write_error: Mutex<Option<String>>,
+    /// How many times `hosts.json` was written (or tried): lets a caller see that a request
+    /// changed the hosts, and report whether that change reached the disk (FLT-01).
+    pub(crate) hosts_saves: std::sync::atomic::AtomicU64,
 }
 
 /// What is known about one state-changing remote request, keyed by (caller, host, key).
@@ -144,13 +150,15 @@ impl State {
             .max()
             .unwrap_or(0);
         let uid = current_uid();
-        let ctl = PathBuf::from(format!(
-            "/tmp/sc{uid}/{}-{}",
+        let ctl = ctl_base(uid).join(format!(
+            "{}-{}",
             std::process::id(),
             token::random_hex(3).unwrap_or_else(|_| "x".into())
         ));
         let st = State {
             ctl,
+            ctl_live: Default::default(),
+            ctl_init: Mutex::new(()),
             hosts: Mutex::new(Hosts {
                 conns: Default::default(),
                 profiles,
@@ -161,6 +169,7 @@ impl State {
             hosts_frozen,
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),
+            hosts_saves: Default::default(),
             dir,
         };
         if assigned {
@@ -175,6 +184,8 @@ impl State {
             self.hosts_drop[0].store(true, std::sync::atomic::Ordering::SeqCst);
             return;
         }
+        self.hosts_saves
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
             // Durable (synced before the rename), like the other stores. The version marker goes
             // first: a build that cannot read it still finds `hosts.json` as it always was.
@@ -182,6 +193,20 @@ impl State {
             let r = crate::private::write_durable(&d.join("hosts.json"), &b);
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
+        }
+    }
+
+    /// The error kind of the last failed save, while memory holds hosts the disk does not.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        crate::sync::LockExt::locked(&self.hosts_write_error).clone()
+    }
+
+    /// Writes again what a failed save left only in memory (the 5 s retry). A frozen or
+    /// poisoned store never writes.
+    pub(crate) fn retry_save(&self) {
+        if self.unsaved().is_some() {
+            let h = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+            self.save_hosts(&h);
         }
     }
 
@@ -203,26 +228,45 @@ impl State {
         }
     }
 
-    /// Creates the private control directory (0700, ours) on first use.
+    /// Creates the private control directory (0700, ours) on first use. The shared parent
+    /// (`/tmp/sc<uid>`, or the per-user runtime directory) is made non-recursively and checked
+    /// with `symlink_metadata` (a directory of ours, mode 0700, not a link). A parent that fails
+    /// the check is not used: a fresh randomly named private directory takes its place, so
+    /// another user cannot block or pre-create the path. Errors name the directory.
     pub(crate) fn ctl_dir(&self) -> R<&Path> {
-        use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-        if !self.ctl.exists() {
-            let parent = self.ctl.parent().ok_or("bad control dir")?;
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(parent)
-                .map_err(|e| e.to_string())?;
-            std::fs::DirBuilder::new()
-                .mode(0o700)
-                .create(&self.ctl)
-                .map_err(|e| e.to_string())?;
+        if let Some(d) = self.ctl_live.get() {
+            return Ok(d);
         }
-        let m = std::fs::metadata(&self.ctl).map_err(|e| e.to_string())?;
-        if m.uid() != current_uid() || m.permissions().mode() & 0o077 != 0 {
-            return Err("control directory is not private to this user".into());
+        let _init = crate::sync::LockExt::locked(&self.ctl_init);
+        if let Some(d) = self.ctl_live.get() {
+            return Ok(d);
         }
-        Ok(&self.ctl)
+        let made = self
+            .make_ctl()
+            .map_err(|e| e.to_string())
+            .or_else(|first| {
+                // Fallback: our own unpredictable directory (mkdir fails if the name exists).
+                let alt = PathBuf::from(format!(
+                    "/tmp/sc{}-{}",
+                    current_uid(),
+                    token::random_hex(6).map_err(|e| e.to_string())?
+                ));
+                make_private_dir(&alt)
+                    .map(|_| alt)
+                    .map_err(|e| format!("{first}; fallback {e}"))
+            })?;
+        reap_stale_masters(made.parent().unwrap_or(&made), &made);
+        Ok(self.ctl_live.get_or_init(|| made))
+    }
+
+    fn make_ctl(&self) -> std::io::Result<PathBuf> {
+        let parent = self
+            .ctl
+            .parent()
+            .ok_or_else(|| std::io::Error::other("bad control dir"))?;
+        make_private_dir(parent)?;
+        make_private_dir(&self.ctl)?;
+        Ok(self.ctl.clone())
     }
 
     pub(crate) fn ctl_path(&self, p: &Profile) -> R<Option<PathBuf>> {
@@ -230,6 +274,81 @@ impl State {
             return Ok(None);
         }
         Ok(Some(self.ctl_dir()?.join(format!("{}.sock", p.id))))
+    }
+}
+
+/// The shared parent of the control directories: the per-user runtime directory when there is
+/// one and it is short enough for a unix socket path, else `/tmp/sc<uid>`.
+fn ctl_base(uid: u32) -> PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|d| PathBuf::from(d).join("seyal-ssh"))
+        .filter(|d| d.is_absolute() && d.as_os_str().len() <= 48)
+        .unwrap_or_else(|| PathBuf::from(format!("/tmp/sc{uid}")))
+}
+
+/// Makes `dir` (one level, mode 0700) if it is missing, then requires that it is a real
+/// directory, ours and private (`symlink_metadata`: a link is refused, not followed).
+fn make_private_dir(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(io_note(dir, e)),
+    }
+    let m = std::fs::symlink_metadata(dir).map_err(|e| io_note(dir, e))?;
+    if !m.file_type().is_dir() || m.uid() != current_uid() || m.permissions().mode() & 0o077 != 0 {
+        return Err(std::io::Error::other(format!(
+            "control directory {} is not a private directory owned by this user (mode 0700, not a link)",
+            dir.display()
+        )));
+    }
+    Ok(())
+}
+
+fn io_note(dir: &Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::other(format!("control directory {}: {e}", dir.display()))
+}
+
+/// Ends masters a dead daemon left behind (they run detached, `ControlPersist`): every sibling
+/// `<pid>-<id>` directory of `base` whose pid is gone and that holds control sockets gets
+/// `ssh -O exit` on each socket, then is removed. The request needs no destination and no
+/// process id, so a reused pid cannot make it end the wrong process. Only private directories
+/// of ours are touched.
+fn reap_stale_masters(base: &Path, own: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(rd) = std::fs::read_dir(base) else {
+        return;
+    };
+    for e in rd.flatten() {
+        let path = e.path();
+        if path == own {
+            continue;
+        }
+        let Some(pid) = e
+            .file_name()
+            .to_str()
+            .and_then(|n| n.split('-').next()?.parse::<i32>().ok())
+        else {
+            continue;
+        };
+        let Ok(m) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !m.file_type().is_dir() || m.uid() != current_uid() || crate::platform::sys::exists(pid)
+        {
+            continue;
+        }
+        for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
+            let sock = f.path();
+            if sock.extension().is_some_and(|x| x == "sock") {
+                let mut c = crate::childenv::command(ssh::program());
+                c.args(["-o", "BatchMode=yes", "-o"])
+                    .arg(format!("ControlPath={}", sock.display()))
+                    .args(["-O", "exit", "--", "seyal-stale-master"]);
+                let _ = crate::remote::run(c, None, Duration::from_secs(5));
+            }
+        }
+        let _ = std::fs::remove_dir_all(&path);
     }
 }
 
@@ -247,7 +366,7 @@ impl Drop for State {
                 let _ = exit_master(p, &c);
             }
         }
-        let _ = std::fs::remove_dir_all(&self.ctl);
+        let _ = std::fs::remove_dir_all(self.ctl_live.get().unwrap_or(&self.ctl));
     }
 }
 
@@ -283,4 +402,67 @@ pub(crate) fn fail_err(f: Fail, detail: &str) -> ErrorBody {
             crate::redact::sanitize_text(detail.lines().next().unwrap_or(""), 300, false)
         ),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    fn root(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("syh-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// SEC-01 / LNX-04: a parent that is another mode or a link is not used, and nothing
+    /// is created through it; the fallback is a fresh private directory.
+    #[test]
+    fn an_unsafe_shared_parent_is_replaced_by_a_private_directory_and_named_in_errors() {
+        let r = root("parent");
+        let loose = r.join("loose");
+        std::fs::create_dir(&loose).unwrap();
+        std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let e = make_private_dir(&loose).unwrap_err().to_string();
+        assert!(e.contains(&loose.display().to_string()), "{e}");
+        let target = r.join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let link = r.join("link");
+        symlink(&target, &link).unwrap();
+        assert!(
+            make_private_dir(&link).is_err(),
+            "a symlink is never followed"
+        );
+
+        let mut st = State::new(None);
+        st.ctl = loose.join("1-x");
+        let d = st.ctl_dir().unwrap().to_path_buf();
+        assert_ne!(d, st.ctl);
+        assert!(!st.ctl.exists(), "nothing was made under the unsafe parent");
+        let m = std::fs::symlink_metadata(&d).unwrap();
+        assert!(m.is_dir() && m.permissions().mode() & 0o077 == 0, "{d:?}");
+        drop(st);
+        assert!(!d.exists(), "the fallback is removed with the state");
+        let _ = std::fs::remove_dir_all(&r);
+    }
+
+    /// EXT-04: masters a dead daemon left behind are asked to exit and their directory goes;
+    /// a live process's directory is left alone.
+    #[test]
+    fn directories_of_dead_daemons_are_swept_and_live_ones_kept() {
+        let base = root("sweep");
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dead = base.join("999999999-abc");
+        let live = base.join(format!("{}-abc", std::process::id()));
+        for d in [&dead, &live] {
+            std::fs::create_dir(d).unwrap();
+            std::fs::write(d.join("h1.sock"), b"").unwrap();
+        }
+        reap_stale_masters(&base, &base.join("own"));
+        assert!(!dead.exists());
+        assert!(live.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

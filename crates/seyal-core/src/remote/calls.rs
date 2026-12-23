@@ -195,7 +195,11 @@ impl Runtime {
             "host.check" => self.host_check(&p),
             "host.api" => self.host_api(&p),
             "host.ports" => {
-                let prof = self.host(need(&p, "host_id")?)?;
+                // A probe never asks to forward the user's agent, whatever the profile says.
+                let prof = Profile {
+                    forward_agent: false,
+                    ..self.host(need(&p, "host_id")?)?
+                };
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let o = self.host_run(&prof, ports::DISCOVER_CMD, None, dur(&p, 15_000))?;
                 Self::ports_result(&o)

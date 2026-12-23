@@ -137,6 +137,26 @@ impl Runtime {
     }
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        let (rev0, hosts0) = (self.layout_revision(), self.hosts_saved());
+        let mut r = self.call_dispatched(method, p);
+        // A layout or saved-host change the disk refused stays in memory (and is retried), and
+        // is not reported as saved (FLT-01).
+        if let Ok(Value::Object(o)) = &mut r {
+            let layout = (self.layout_revision() != rev0)
+                .then(|| self.st.persist.locked().write_error.clone())
+                .flatten();
+            let hosts = (self.hosts_saved() != hosts0)
+                .then(|| self.rx_if_started().and_then(|s| s.unsaved()))
+                .flatten();
+            if let Some(why) = layout.or(hosts) {
+                o.insert("persisted".into(), false.into());
+                o.insert("persist_error".into(), why.into());
+            }
+        }
+        r
+    }
+
+    fn call_dispatched(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         // A pack that is off refuses before anything is read (also for an approved or scheduled
         // call, which is executed through here).
         self.pack_gate(method)?;
@@ -167,6 +187,12 @@ impl Runtime {
             self.more.note_result(method, v);
         }
         r
+    }
+
+    fn hosts_saved(&self) -> u64 {
+        self.rx_if_started().map_or(0, |s| {
+            s.hosts_saves.load(std::sync::atomic::Ordering::SeqCst)
+        })
     }
 
     /// The action table proper; `call` first lets `runtime::scripting` guard or extend a few actions.

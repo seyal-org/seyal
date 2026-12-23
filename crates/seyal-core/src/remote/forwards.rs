@@ -43,6 +43,16 @@ impl Runtime {
                 "forward.open with expose:true needs the approve scope",
             ));
         }
+        // A reverse forward hands the remote host a path to whatever this machine can reach: a
+        // target other than this machine's loopback is the caller's to approve (EXT-05).
+        let target_host = p["target_host"].as_str().unwrap_or("127.0.0.1");
+        if reverse && !forward::is_loopback(target_host) && !crate::access::current().has("approve")
+        {
+            return Err(err(
+                "denied",
+                "a reverse forward to a target other than this machine's loopback needs the approve scope",
+            ));
+        }
         let req = forward::Req {
             reverse,
             listen_port: port(p, "listen_port")?,
@@ -148,7 +158,7 @@ impl Runtime {
         Ok(
             json!({"forward_id": id, "kind": kind, "listen": listen, "target": target, "exposed": expose,
             "listening_observed": observed,
-            "note": if expose { "bound to all interfaces; anyone who can reach this machine can use it. Not verified secure." } else { "loopback only" }}),
+            "note": if expose { "bound to all interfaces; anyone who can reach this machine can use it. Not verified secure." } else if reverse { "the listener is on the remote host's loopback; connections to it reach the target from this machine" } else { "the listener is on this machine's loopback only; the target is reached from the remote host" }}),
         )
     }
 

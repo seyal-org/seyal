@@ -910,6 +910,12 @@ impl Runtime {
         self.tokens().retry_save();
         self.packs.retry_saves(self);
         self.more.retry_saves();
+        // The layout and the key bindings: a refused write (full disk) left memory ahead of the
+        // disk, and nothing else would write them until the next change (FLT-01).
+        if self.st.persist.locked().write_error.is_some() {
+            self.save_layout();
+        }
+        self.st.keys.locked().retry_save();
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
         self.flush_stores();

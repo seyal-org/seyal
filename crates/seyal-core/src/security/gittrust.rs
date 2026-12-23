@@ -55,13 +55,13 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn repo(rt: &Arc<Runtime>, p: &Value) -> Result<(String, gitsafe::Findings), ErrorBody> {
     let given = str_arg(p, "path")?;
     let c = std::fs::canonicalize(given).map_err(|_| err("not_found", "path does not exist"))?;
+    let c = rt.authorize_repo(&c)?;
     if !c.join(".git").exists() {
         return Err(err(
             "invalid_params",
             "path must be the top directory of a repository (or linked worktree)",
         ));
     }
-    let _ = rt;
     let path = c.display().to_string();
     Ok((path.clone(), gitsafe::inspect(Path::new(&path))))
 }

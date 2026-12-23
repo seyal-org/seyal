@@ -91,7 +91,8 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
     match method {
         "worktree.repositories" => crate::worktree_repos::call(rt, &p),
         "worktree.create" => {
-            let a: Repo = params(p)?;
+            let mut a: Repo = params(p)?;
+            a.repo = rt.authorize_repo(&a.repo)?;
             let name = need(&a.name, "name")?;
             if a.open && a.workspace.is_none() {
                 return Err(err("invalid_params", "open needs a workspace"));
@@ -125,24 +126,29 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             Ok(out)
         }
         "worktree.list" => {
-            let a: Repo = params(p)?;
+            let mut a: Repo = params(p)?;
+            a.repo = rt.authorize_repo(&a.repo)?;
             vcs::worktree::list(&a.repo, &a.trust).map_err(ge)
         }
         "worktree.remove" => {
-            let a: Repo = params(p)?;
+            let mut a: Repo = params(p)?;
+            a.repo = rt.authorize_repo(&a.repo)?;
             vcs::worktree::remove(&a.repo, need(&a.name, "name")?, a.force).map_err(ge)
         }
         "changes.get" => {
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             // Observed from the file system and git, never from what an agent claims.
             vcs::worktree::changes(&a.path, a.baseline.as_deref(), a.begin.as_deref()).map_err(ge)
         }
         "changes.begin" => {
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             vcs::worktree::begin(&a.path, a.label.as_deref().unwrap_or("review")).map_err(ge)
         }
         "checkpoint.create" => {
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             let label = need(&a.label, "label")?;
             // At a turn boundary only: an agent mid-turn is still writing.
             let mut note = String::new();
@@ -164,16 +170,19 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
         "checkpoint.list" => {
             // Git holds the checkpoints, so their number has no cap here: the listing pages.
             let page: crate::paging::Page = params(p.clone())?;
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             let ids = vcs::checkpoint_list(&a.path).map_err(ge)?;
             crate::paging::listing(ids.into_iter().map(Value::String).collect(), page)
         }
         "checkpoint.diff" => {
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             vcs::worktree::checkpoint_diff(&a.path, need(&a.a, "a")?, a.b.as_deref()).map_err(ge)
         }
         "checkpoint.restore" => {
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             let id = need(&a.id, "id")?;
             let writers = active_writers(rt, &a.path);
             if a.preview {
@@ -201,7 +210,8 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             )
         }
         "checkpoint.auto" => {
-            let a: At = params(p)?;
+            let mut a: At = params(p)?;
+            a.path = rt.authorize_repo(&a.path)?;
             let agent = need(&a.agent, "agent")?;
             rt.set_auto_checkpoint(agent, a.enabled.unwrap_or(true).then(|| a.path.clone()))?;
             Ok(

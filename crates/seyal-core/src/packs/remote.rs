@@ -131,6 +131,12 @@ impl PackHooks for RemotePack {
         }))
     }
 
+    fn retry_saves(&self) {
+        if let Some(s) = self.started() {
+            s.retry_save();
+        }
+    }
+
     fn repair(&self) -> Vec<&'static str> {
         self.started().map_or_else(Vec::new, State::repair)
     }

@@ -298,10 +298,25 @@ fn write_full(
 }
 
 /// Reads at most `max` bytes of `path`; a larger file is an `InvalidData` error (it is never
-/// read whole), so a hostile or runaway state file cannot exhaust memory.
+/// read whole), so a hostile or runaway state file cannot exhaust memory. A symlink in the last
+/// place is refused (`O_NOFOLLOW`, like the writes): a store file is never a link.
 pub fn read_bounded(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    read_bounded_with(path, max, libc::O_NOFOLLOW)
+}
+
+/// [`read_bounded`] for a file that belongs to the user or another tool (their own config, which
+/// a dotfile manager may link into place): a symlink is followed.
+pub fn read_bounded_following(path: &Path, max: u64) -> std::io::Result<Vec<u8>> {
+    read_bounded_with(path, max, 0)
+}
+
+fn read_bounded_with(path: &Path, max: u64, flags: i32) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    let f = std::fs::File::open(path)?;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(flags)
+        .open(path)?;
     let mut buf = Vec::new();
     f.take(max.saturating_add(1)).read_to_end(&mut buf)?;
     if buf.len() as u64 > max {
@@ -372,6 +387,62 @@ fn sweep(dir: &Path, prefix: Option<&std::ffi::OsStr>) -> usize {
 fn pid_alive(pid: i32) -> bool {
     // Signal 0 only checks that the process exists (EPERM: it exists, owned by another user).
     crate::platform::sys::exists_any_owner(pid)
+}
+
+/// Reads at most `cap` bytes of a regular file inside a repository (or other tree a stranger
+/// controls): the last name is never followed (`O_NOFOLLOW`), the open does not block on a FIFO
+/// (`O_NONBLOCK`), and anything that is not a regular file (a device such as `/dev/zero`, a FIFO,
+/// a directory) is refused, so a planted entry cannot hang the daemon or fill its memory.
+/// `None` when it cannot be read that way.
+pub fn read_regular(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !f.metadata().ok()?.file_type().is_file() {
+        return None;
+    }
+    let mut buf = Vec::new();
+    f.take(cap).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
+/// Removes the copies Seyal keeps beside a store file: schema backups (`<file>.v<N>.bak`), files
+/// set aside as corrupt (`<file>.corrupt-*`) and the last-good snapshot (`<file>.prev`), for a
+/// deletion that must not leave the old content behind. Returns the first failure, after trying
+/// them all.
+pub fn remove_copies(path: &Path) -> std::io::Result<usize> {
+    let (Some(dir), Some(name)) = (
+        path.parent(),
+        path.file_name().and_then(|n| n.to_str()).map(str::to_owned),
+    ) else {
+        return Ok(0);
+    };
+    let (mut n, mut first) = (0, None);
+    for e in std::fs::read_dir(dir)?.flatten() {
+        let f = e.file_name();
+        let Some(rest) = f
+            .to_str()
+            .and_then(|f| f.strip_prefix(&name))
+            .and_then(|r| r.strip_prefix('.'))
+        else {
+            continue;
+        };
+        let backup = rest
+            .strip_prefix('v')
+            .and_then(|r| r.strip_suffix(".bak"))
+            .is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+        if backup || rest.starts_with("corrupt-") || rest == "prev" {
+            match std::fs::remove_file(e.path()) {
+                Ok(()) => n += 1,
+                Err(err) => first = first.or(Some(err)),
+            }
+        }
+    }
+    first.map_or(Ok(n), Err)
 }
 
 /// Sets `path` aside under a unique `<path>.<tag>-<secs>-<n>` name, never replacing an existing

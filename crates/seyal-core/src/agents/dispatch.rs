@@ -536,14 +536,6 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     json!({"launched": {"task": tid, "agent": name}})
 }
 
-fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
-    std::fs::canonicalize(dir)
-        .ok()
-        .filter(|p| p.is_dir())
-        .map(|p| p.display().to_string())
-        .ok_or_else(|| err("not_found", format!("{dir} is not a directory")))
-}
-
 fn remote_head(dir: &str, remote: &str, branch: &str) -> Option<String> {
     let mut ls = crate::gitsafe::argv(dir, crate::gitsafe::Profile::Read);
     let target = format!("refs/heads/{branch}");
@@ -562,7 +554,7 @@ fn remote_head(dir: &str, remote: &str, branch: &str) -> Option<String> {
 }
 
 fn publish_status(rt: &Arc<Runtime>, p: &Value) -> CallResult {
-    let dir = canon(str_arg(p, "dir")?)?;
+    let dir = super::attrib::canon_auth(rt, str_arg(p, "dir")?)?;
     let (head, _) = tree_state(&dir)?;
     let branch = git(&dir, &["rev-parse", "--abbrev-ref", "HEAD"])?
         .trim()
@@ -609,7 +601,7 @@ fn publish_status(rt: &Arc<Runtime>, p: &Value) -> CallResult {
 }
 
 fn publish_confirm(rt: &Arc<Runtime>, p: &Value) -> CallResult {
-    let dir = canon(str_arg(p, "dir")?)?;
+    let dir = super::attrib::canon_auth(rt, str_arg(p, "dir")?)?;
     let step = str_arg(p, "step")?;
     let (head, fp) = tree_state(&dir)?;
     let mut c = Confirm {

@@ -837,3 +837,80 @@ fn a_refused_write_of_keys_privacy_or_an_attachment_is_not_acknowledged() {
             .contains(hash)
     );
 }
+
+/// FLT-01: a layout, saved-host or key-binding change the disk refused says `persisted:false`
+/// and is written again by the retry, without another change.
+#[test]
+fn layout_hosts_and_keys_changes_the_disk_refused_are_reported_and_retried() {
+    let d = dir("flt01-retry");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.call("workspace.create", json!({"name": "first"}))
+        .unwrap();
+    rt.rx(); // load the remote state before its file is blocked
+    let (lf, hf, kf) = (
+        d.join("layout.json"),
+        d.join("ext").join("hosts.json"),
+        d.join("keybindings.json"),
+    );
+    for f in [&lf, &hf, &kf] {
+        let _ = std::fs::remove_file(f);
+        std::fs::create_dir_all(f).unwrap();
+    }
+    let w = rt
+        .call("workspace.create", json!({"name": "second"}))
+        .unwrap();
+    assert_eq!(w["persisted"], false, "layout: {w}");
+    let h = rt
+        .call("host.add", json!({"label": "a", "host": "a.example"}))
+        .unwrap();
+    assert_eq!(h["persisted"], false, "hosts: {h}");
+    let k = rt
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+alt+7", "action": "pane.zoom"}),
+        )
+        .unwrap();
+    assert_eq!(k["persisted"], false, "keys: {k}");
+    for f in [&lf, &hf, &kf] {
+        std::fs::remove_dir(f).unwrap();
+    }
+    rt.retry_failed_saves();
+    assert!(
+        std::fs::read_to_string(&lf).unwrap().contains("second"),
+        "layout not rewritten"
+    );
+    assert!(std::fs::read_to_string(&hf).unwrap().contains("a.example"));
+    assert!(std::fs::read_to_string(&kf).unwrap().contains("ctrl+alt+7"));
+    assert_eq!(health(&rt)["write_failures"], json!([]));
+}
+
+/// FXR-04: `privacy.delete` also removes the backups, set-aside files and the last-good snapshot
+/// kept beside a store, and leaves unrelated files alone.
+#[test]
+fn privacy_delete_removes_backups_and_set_aside_copies() {
+    let d = dir("fxr04-delete");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    let copies = [
+        "settings.json.v0.bak",
+        "settings.json.corrupt-1-0",
+        "keybindings.json.v0.bak",
+        "layout.json.v1.bak",
+        "layout.json.prev",
+        "layout.json.corrupt-2-0",
+    ];
+    for c in copies {
+        std::fs::write(d.join(c), "old secret").unwrap();
+    }
+    std::fs::write(d.join("layout.json.vx.bak"), "not ours").unwrap();
+    let r = rt
+        .call(
+            "privacy.delete",
+            json!({"what": ["settings", "layout", "keybindings"], "confirm": "delete"}),
+        )
+        .unwrap();
+    assert_eq!(r["complete"], true, "{r}");
+    for c in copies {
+        assert!(!d.join(c).exists(), "{c} was left behind");
+    }
+    assert!(d.join("layout.json.vx.bak").exists());
+}
