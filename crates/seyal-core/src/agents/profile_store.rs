@@ -15,7 +15,7 @@ use super::{manifest::Store, now_ms, profile};
 use crate::store_schema::{self, StoreStatus};
 
 /// Schema of `agent-profiles.json`.
-pub const STORE_SCHEMA: u32 = 1;
+pub(super) const STORE_SCHEMA: u32 = 1;
 const FILE: &str = "agent-profiles.json";
 const MAX_ENTRIES: usize = 64;
 

@@ -8,7 +8,7 @@ use crate::sync::LockExt;
 
 use super::{Plugins, directory::PluginHost};
 
-pub struct State {
+pub(crate) struct State {
     /// Staged and active plugins (the `plugin.*` actions).
     pub(crate) table: Mutex<Plugins>,
     /// Hook gates, logs, links and the on-disk plugin root (`ext/plugins/` under the data dir).
@@ -26,7 +26,7 @@ pub(crate) fn effective_scope(declared: &str) -> String {
 }
 
 impl State {
-    pub fn new(dir: Option<PathBuf>) -> State {
+    pub(crate) fn new(dir: Option<PathBuf>) -> State {
         State {
             table: Mutex::new(Plugins::default()),
             host: Arc::new(PluginHost::new(dir)),

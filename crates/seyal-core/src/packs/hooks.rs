@@ -50,7 +50,7 @@ pub(crate) struct StoreStatus {
 impl StoreStatus {
     /// Removes and returns what is reported for store `name`. `core.health` lists the work store
     /// before the core `more` store and every other pack store after it, as it always has.
-    pub fn take(&mut self, name: &str) -> StoreStatus {
+    pub(crate) fn take(&mut self, name: &str) -> StoreStatus {
         fn split<T>(v: &mut Vec<(&'static str, T)>, name: &str) -> Vec<(&'static str, T)> {
             let (out, keep) = std::mem::take(v).into_iter().partition(|(n, _)| *n == name);
             *v = keep;

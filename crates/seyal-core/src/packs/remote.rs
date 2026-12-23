@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn nothing_is_loaded_until_the_first_remote_action() {
         let d = std::env::temp_dir().join(format!("sypr-unit-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = crate::test_support::remove_own(&d);
         std::fs::create_dir_all(&d).unwrap();
         let rt = Runtime::with_state(Some(d.join("layout.json")));
         assert!(rt.rx_if_started().is_none());
@@ -315,7 +315,7 @@ mod tests {
         assert!(rt.rx_if_started().is_none(), "packs.list must not load it");
         rt.call("host.list", serde_json::json!({})).unwrap();
         assert!(rt.rx_if_started().is_some());
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = crate::test_support::remove_own(&d);
     }
 
     #[test]

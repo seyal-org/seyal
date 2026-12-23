@@ -127,9 +127,11 @@ fn untracked_contents_count_and_planted_entries_are_not_read_through() {
 
     // A FIFO is not a regular file: refused without blocking.
     let fifo = d.join("pipe");
-    let c = std::ffi::CString::new(fifo.to_str().unwrap()).unwrap();
-    // SAFETY: `c` is a valid NUL-terminated path for the duration of the call.
-    assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo failed");
     assert!(crate::private::read_regular(&fifo, 10).is_none());
     assert!(fp(&d, "pipe\0").is_err(), "fails closed");
     // A link is refused by the reader, and hashed by its target text in a fingerprint.

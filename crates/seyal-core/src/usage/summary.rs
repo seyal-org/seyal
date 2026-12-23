@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::ledger::{Label, Rec};
 
 /// UTC day `YYYY-MM-DD` of a millisecond timestamp.
-pub fn day_of(ts_ms: u64) -> String {
+pub(super) fn day_of(ts_ms: u64) -> String {
     // Days since 1970-01-01 to a civil date (proleptic Gregorian).
     let z = (ts_ms / 86_400_000) as i64 + 719_468;
     let era = z.div_euclid(146_097);
@@ -26,7 +26,7 @@ pub fn day_of(ts_ms: u64) -> String {
 }
 
 /// What a summary can group by.
-pub const GROUPS: [&str; 5] = ["day", "agent", "model", "run", "team"];
+pub(super) const GROUPS: [&str; 5] = ["day", "agent", "model", "run", "team"];
 
 fn key_of(by: &str, r: &Rec) -> String {
     let t = |v: &Option<String>| v.clone().unwrap_or_else(|| "unspecified".into());
@@ -124,7 +124,13 @@ impl Agg {
 }
 
 /// Totals per group, newest day first (other groups by name), bounded by `limit` and `offset`.
-pub fn summarize(records: &[Rec], by: &str, limit: usize, offset: usize, dropped: u64) -> Value {
+pub(super) fn summarize(
+    records: &[Rec],
+    by: &str,
+    limit: usize,
+    offset: usize,
+    dropped: u64,
+) -> Value {
     let mut groups: BTreeMap<String, Agg> = BTreeMap::new();
     let mut all = Agg::default();
     for r in records {
@@ -161,7 +167,7 @@ fn clean(s: &str) -> Value {
 }
 
 /// One record for export: paths and secrets removed, unknown fields left out.
-pub fn export_rec(r: &Rec) -> Value {
+pub(super) fn export_rec(r: &Rec) -> Value {
     let opt = |v: &Option<String>| v.as_deref().map(clean);
     json!({
         "ts_ms": r.ts_ms, "agent": clean(&r.agent), "session": opt(&r.session),
@@ -176,7 +182,7 @@ pub fn export_rec(r: &Rec) -> Value {
 
 /// Tokens counted against a limit over the records `pick` selects, and how many selected records
 /// carry no usable figure (so the limit cannot see them).
-pub fn used(records: &[Rec], pick: impl Fn(&Rec) -> bool) -> (u64, u64) {
+pub(super) fn used(records: &[Rec], pick: impl Fn(&Rec) -> bool) -> (u64, u64) {
     let (mut sum, mut blind) = (0u64, 0u64);
     for r in records.iter().filter(|r| pick(r)) {
         match r.budget_tokens() {
@@ -188,7 +194,7 @@ pub fn used(records: &[Rec], pick: impl Fn(&Rec) -> bool) -> (u64, u64) {
 }
 
 /// A level's selector: `day` (the UTC day of `now`), `run` or `team` with its id.
-pub fn selects(level: &str, id: &str, now_ms: u64) -> impl Fn(&Rec) -> bool {
+pub(super) fn selects(level: &str, id: &str, now_ms: u64) -> impl Fn(&Rec) -> bool {
     let (level, id) = (level.to_string(), id.to_string());
     let today = day_of(now_ms);
     move |r: &Rec| match level.as_str() {
@@ -200,7 +206,7 @@ pub fn selects(level: &str, id: &str, now_ms: u64) -> impl Fn(&Rec) -> bool {
 
 /// One configured budget.
 #[derive(Clone, Debug)]
-pub struct Budget {
+pub(super) struct Budget {
     pub level: &'static str,
     /// Tokens; 0 is no budget.
     pub tokens: u64,
@@ -218,7 +224,7 @@ fn rank(enforce: &str) -> u8 {
 /// Checks `budgets` for the day and, when given, a run and a team. The decision is the strictest
 /// enforcement among the limits that are reached: `ok`, `warn`, `ask` or `stop`. A stop only
 /// means the next start is refused; it stops nothing that already runs.
-pub fn check(
+pub(super) fn check(
     records: &[Rec],
     budgets: &[Budget],
     run: Option<&str>,

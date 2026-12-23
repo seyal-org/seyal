@@ -868,9 +868,9 @@ fn size_queries_answer_from_the_grid_and_cell_size_and_stay_silent_without_one()
 fn title_report_is_never_answered_into_the_pty() {
     // VTX-01: CSI 21 t would type the program's own title (a command line) into the PTY.
     let mut e = VtEngine::new(20, 3).unwrap();
-    e.feed(b"\x1b]2;rm -rf x\x07\x1b[21t\x1b[c");
+    e.feed(b"\x1b]2;run-me x\x07\x1b[21t\x1b[c");
     let r = String::from_utf8(e.take_replies()).unwrap();
-    assert!(!r.contains("rm -rf"), "title typed back: {r:?}");
+    assert!(!r.contains("run-me"), "title typed back: {r:?}");
     assert!(r.contains("\x1b[?"), "other replies still arrive: {r:?}");
 }
 

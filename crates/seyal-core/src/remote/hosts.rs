@@ -426,7 +426,7 @@ mod tests {
 
     fn root(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("syh-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
+        let _ = crate::test_support::remove_own(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }
@@ -460,7 +460,7 @@ mod tests {
         assert!(m.is_dir() && m.permissions().mode() & 0o077 == 0, "{d:?}");
         drop(st);
         assert!(!d.exists(), "the fallback is removed with the state");
-        let _ = std::fs::remove_dir_all(&r);
+        let _ = crate::test_support::remove_own(&r);
     }
 
     /// EXT-04: masters a dead daemon left behind are asked to exit and their directory goes;
@@ -478,6 +478,6 @@ mod tests {
         reap_stale_masters(&base, &base.join("own"));
         assert!(!dead.exists());
         assert!(live.exists());
-        let _ = std::fs::remove_dir_all(&base);
+        let _ = crate::test_support::remove_own(&base);
     }
 }

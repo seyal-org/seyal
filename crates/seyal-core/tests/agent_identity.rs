@@ -321,7 +321,7 @@ fn a_read_caller_never_runs_an_installed_program_and_gets_the_kept_answer() {
     use std::os::unix::fs::PermissionsExt;
     let rt = Runtime::new();
     let dir = std::env::temp_dir().join(format!("ident-probe-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = common::remove_own(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let marker = dir.join("ran");
     let prog = dir.join("probe-agent");
@@ -360,5 +360,5 @@ fn a_read_caller_never_runs_an_installed_program_and_gets_the_kept_answer() {
     let kept = kind_of(&as_reader("agent.presets", json!({"verify": true})).unwrap());
     assert!(!marker.exists(), "the reader ran it again");
     assert_eq!(kept["verified_against"], true, "{kept}");
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = common::remove_own(&dir);
 }

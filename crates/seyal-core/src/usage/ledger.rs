@@ -19,25 +19,25 @@ use crate::store_schema::{self, StoreStatus};
 pub(super) const STORE_SCHEMA: u32 = 1;
 pub(super) const FILE: &str = "usage.json";
 /// Most records kept; the oldest go first and `dropped` counts them.
-pub const MAX_RECORDS: usize = 5000;
+pub(super) const MAX_RECORDS: usize = 5000;
 /// Most event ids remembered for replay detection.
 const MAX_SEEN: usize = 5000;
 /// Most cumulative baselines remembered.
 const MAX_CURSORS: usize = 1000;
 /// Longest text field.
-pub const MAX_FIELD: usize = 128;
+pub(super) const MAX_FIELD: usize = 128;
 
 /// How a figure is known. Labels are added, never renamed (frozen-formats.md). A label this build
 /// does not know reads as `Unknown`, so it is never summed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Label {
+pub(super) enum Label {
     Reported,
     Estimated,
     Unknown,
 }
 
 impl Label {
-    pub fn as_str(self) -> &'static str {
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Label::Reported => "reported",
             Label::Estimated => "estimated",
@@ -45,7 +45,7 @@ impl Label {
         }
     }
 
-    pub fn parse(s: &str) -> Label {
+    pub(super) fn parse(s: &str) -> Label {
         match s {
             "reported" => Label::Reported,
             "estimated" => Label::Estimated,
@@ -57,7 +57,7 @@ impl Label {
 /// One usage record. Every figure is optional: absent means not given, never zero.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Default)]
 #[serde(default)]
-pub struct Rec {
+pub(super) struct Rec {
     pub ts_ms: u64,
     /// The agent kind (profile id).
     pub agent: String,
@@ -80,13 +80,13 @@ pub struct Rec {
 }
 
 impl Rec {
-    pub fn label(&self) -> Label {
+    pub(super) fn label(&self) -> Label {
         Label::parse(&self.source_label)
     }
 
     /// Input plus output tokens when this record's figures count (reported or estimated and at
     /// least one of the two given); `None` otherwise.
-    pub fn budget_tokens(&self) -> Option<u64> {
+    pub(super) fn budget_tokens(&self) -> Option<u64> {
         if self.label() == Label::Unknown
             || (self.input_tokens.is_none() && self.output_tokens.is_none())
         {
@@ -146,7 +146,7 @@ pub(super) struct Ledger {
 }
 
 impl Ledger {
-    pub fn load(dir: Option<PathBuf>) -> Ledger {
+    pub(super) fn load(dir: Option<PathBuf>) -> Ledger {
         let file = dir.map(|d| d.join(FILE));
         let (data, status) = match &file {
             Some(f) => store_schema::open_as::<Data>(f, STORE_SCHEMA, &|_, p| Some(p)),
@@ -159,17 +159,17 @@ impl Ledger {
         }
     }
 
-    pub fn records(&self) -> &[Rec] {
+    pub(super) fn records(&self) -> &[Rec] {
         &self.data.records
     }
 
-    pub fn dropped(&self) -> u64 {
+    pub(super) fn dropped(&self) -> u64 {
         self.data.dropped
     }
 
     /// Adds a record. The result's second part is the write error kind when the file could not
     /// be written (memory keeps the record; the next record writes again).
-    pub fn add(&mut self, new: New) -> (Added, Option<String>) {
+    pub(super) fn add(&mut self, new: New) -> (Added, Option<String>) {
         let New {
             mut rec,
             event_id,
