@@ -651,6 +651,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .clone()
             };
             let ctx = pane_context(rt, pane);
+            let held = crate::plugins::focus::mark(rt, pane);
             let placement = p["placement"]
                 .as_str()
                 .or(p["dir"].as_str())
@@ -700,6 +701,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     ));
                 }
             };
+            // A plugin pane never takes the focus of a person who may be typing elsewhere.
+            if let Some(h) = &held {
+                let new_pane = r["pane"].as_str().unwrap_or_default();
+                crate::plugins::focus::restore(rt, h, new_pane, r["tab"].as_str());
+            }
             Ok(
                 json!({"opened": r, "plugin": plugin, "entry": entry, "placement": placement, "cleanup": "the process runs in the pane's PTY and ends when the pane closes"}),
             )

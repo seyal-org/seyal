@@ -5,6 +5,7 @@
 pub mod compat;
 pub mod context;
 pub(crate) mod directory;
+pub(crate) mod focus;
 pub mod links;
 pub mod market;
 pub(crate) mod state;
@@ -302,7 +303,7 @@ fn validate_shape(m: &Manifest) -> Result<(), String> {
             );
         }
     }
-    links::validate(&m.link_handlers)?;
+    links::validate(&m.link_handlers).map_err(String::from)?;
     for h in &m.startup {
         if h.argv.is_empty() || !std::path::Path::new(&h.argv[0]).is_absolute() {
             return Err("each startup hook needs an absolute argv[0]".into());
@@ -476,7 +477,7 @@ pub fn dispatch(rt: &Runtime, ev: &Event) {
             let _scope = admission.enter();
             // A panic or failure here ends only this hook run.
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                host.run_hook(&name, "hook", &event, &h.argv, &body, HOOK_TIMEOUT, &env)
+                host.run_hook(&name, ("hook", &event), &h.argv, &body, HOOK_TIMEOUT, &env)
             }))
             .unwrap_or(false);
             host.finish_hook(&name, ok);
@@ -511,11 +512,18 @@ fn run_startup(rt: &Runtime, name: &str) {
             if host.admit_hook(&name, "plugin.startup").is_err() {
                 continue;
             }
-            let t = h
-                .timeout_ms
-                .map_or(HOOK_TIMEOUT, |ms| Duration::from_millis(ms.min(MAX_STARTUP_TIMEOUT)));
+            let t = h.timeout_ms.map_or(HOOK_TIMEOUT, |ms| {
+                Duration::from_millis(ms.min(MAX_STARTUP_TIMEOUT))
+            });
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                host.run_hook(&name, "startup", "plugin.startup", &h.argv, body.as_bytes(), t, &[])
+                host.run_hook(
+                    &name,
+                    ("startup", "plugin.startup"),
+                    &h.argv,
+                    body.as_bytes(),
+                    t,
+                    &[],
+                )
             }))
             .unwrap_or(false);
             host.finish_hook(&name, ok);
@@ -689,7 +697,13 @@ mod tests {
             assert!(props.remove(alias), "alias {alias} is documented");
         }
         assert_eq!(props, keys(&m), "schema properties differ from Manifest");
-        for (def, at) in [("hook", "hooks"), ("startup", "startup"), ("link_handler", "link_handlers"), ("action", "actions"), ("pane", "panes")] {
+        for (def, at) in [
+            ("hook", "hooks"),
+            ("startup", "startup"),
+            ("link_handler", "link_handlers"),
+            ("action", "actions"),
+            ("pane", "panes"),
+        ] {
             assert_eq!(
                 keys(&schema["$defs"][def]["properties"]),
                 keys(&m[at][0]),
@@ -708,7 +722,10 @@ mod tests {
         for k in &required {
             let mut v = minimal.clone();
             v.as_object_mut().unwrap().remove(*k);
-            assert!(serde_json::from_value::<Manifest>(v).is_err(), "{k} is required");
+            assert!(
+                serde_json::from_value::<Manifest>(v).is_err(),
+                "{k} is required"
+            );
         }
         assert_eq!(required.len(), 2);
         assert_eq!(schema["additionalProperties"], true);
@@ -720,7 +737,8 @@ mod tests {
         let props = keys(&schema()["properties"]);
         let mut n = 0;
         for e in std::fs::read_dir(dir).unwrap().flatten() {
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
+            let v: Value =
+                serde_json::from_str(&std::fs::read_to_string(e.path()).unwrap()).unwrap();
             let m: Manifest = serde_json::from_value(v.clone()).unwrap();
             validate(&m).unwrap_or_else(|(c, e2)| panic!("{}: {c} {e2}", e.path().display()));
             // Every known property of the example is declared by the schema.
@@ -750,10 +768,19 @@ mod tests {
         for kind in ["data", "status", "whatever"] {
             assert_eq!(with("kind", json!(kind)).unwrap_err().0, "incompatible");
         }
-        assert_eq!(with("schema_version", json!(2)).unwrap_err().0, "incompatible");
-        assert_eq!(with("schema_version", json!(0)).unwrap_err().0, "invalid_params");
+        assert_eq!(
+            with("schema_version", json!(2)).unwrap_err().0,
+            "incompatible"
+        );
+        assert_eq!(
+            with("schema_version", json!(0)).unwrap_err().0,
+            "invalid_params"
+        );
         // A wrong type for a known field invalidates the manifest.
-        assert!(serde_json::from_value::<Manifest>(json!({"name": "x", "version": "1", "kind": 3})).is_err());
+        assert!(
+            serde_json::from_value::<Manifest>(json!({"name": "x", "version": "1", "kind": 3}))
+                .is_err()
+        );
     }
 
     #[test]
@@ -764,7 +791,10 @@ mod tests {
         assert!(validate(&m).is_ok());
         assert_eq!(required_permissions(&m), vec!["events".to_string()]);
         let card = approval_detail(&m).unwrap();
-        assert!(card.contains("startup (runs on each activation) -> [\"/bin/echo\", \"go\"]"), "{card}");
+        assert!(
+            card.contains("startup (runs on each activation) -> [\"/bin/echo\", \"go\"]"),
+            "{card}"
+        );
         let mut rel = m.clone();
         rel.startup[0].argv[0] = "echo".into();
         assert!(validate(&rel).is_err(), "a relative program is refused");

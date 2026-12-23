@@ -34,3 +34,7 @@ Every plugin command (an event hook, an action, a pane program) gets `SEYAL_PLUG
 ### Plugin events
 
 Seyal announces a plugin's life on the event stream (and to other plugins' hooks): `plugin.installed`, `plugin.activated`, `plugin.deactivated`, `plugin.removed`, `plugin.updated` and `plugin.approval_needed` (a request is waiting for you), each once per occurrence. **Not in release 2026.12.16.**
+
+### Plugin panes and focus
+
+Opening a plugin's pane (`plugin.pane`) never moves your focus or switches your tab: if you are typing in a pane, you keep typing there. The plugin pane is open beside it; focus it yourself when you want it. Keys typed into the plugin pane go only to the plugin, never to the pane that opened it. **Not in release 2026.12.16.**

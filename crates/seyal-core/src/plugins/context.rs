@@ -93,7 +93,11 @@ mod tests {
         assert_eq!(get("SEYAL_CONTEXT_WORKSPACE").as_deref(), Some("w1"));
         assert_eq!(get("SEYAL_CONTEXT_TAB").as_deref(), Some("t-2"));
         assert_eq!(get("SEYAL_CONTEXT_PANE"), None, "too long is omitted");
-        assert_eq!(get("SEYAL_CONTEXT_AGENT"), None, "a token-like id is omitted");
+        assert_eq!(
+            get("SEYAL_CONTEXT_AGENT"),
+            None,
+            "a token-like id is omitted"
+        );
         let sel = get("SEYAL_CONTEXT_SELECTION").unwrap();
         assert!(sel.len() <= MAX_SELECTION && !sel.contains("hunter2") && !sel.contains('\0'));
         assert!(env.iter().all(|(k, _)| k.starts_with("SEYAL_CONTEXT_")));

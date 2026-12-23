@@ -51,9 +51,9 @@ pub(crate) fn glob(pattern: &str, text: &str) -> bool {
     at.ends_with(last) && at.len() >= last.len()
 }
 
-pub(crate) fn validate(hs: &[LinkHandler]) -> Result<(), String> {
+pub(crate) fn validate(hs: &[LinkHandler]) -> Result<(), &'static str> {
     if hs.len() > MAX_HANDLERS {
-        return Err(format!("at most {MAX_HANDLERS} link handlers"));
+        return Err("at most 16 link handlers");
     }
     let plain = |s: &str, max: usize| {
         s.chars().count() <= max
@@ -70,7 +70,7 @@ pub(crate) fn validate(hs: &[LinkHandler]) -> Result<(), String> {
         });
         if !scheme_ok || h.pattern.len() > MAX_PATTERN || !plain(&h.pattern, MAX_PATTERN) {
             return Err(
-                "each link handler pattern needs a literal lowercase scheme (like https:) and at most 256 plain characters".into(),
+                "each link handler pattern needs a literal lowercase scheme (like https:) and at most 256 plain characters",
             );
         }
         let name_ok = !h.action.is_empty()
@@ -79,16 +79,16 @@ pub(crate) fn validate(hs: &[LinkHandler]) -> Result<(), String> {
                 .chars()
                 .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.');
         if !name_ok {
-            return Err("each link handler needs an action name like pane.split".into());
+            return Err("each link handler needs an action name like pane.split");
         }
         if let Some(p) = &h.params {
             let ok = p.len() <= MAX_PARAMS
                 && p.values()
                     .all(|v| v.as_str().is_some_and(|s| plain(s, MAX_PARAM_TEXT)));
             if !ok {
-                return Err(format!(
-                    "link handler params: at most {MAX_PARAMS} plain string values of {MAX_PARAM_TEXT} characters"
-                ));
+                return Err(
+                    "link handler params: at most 16 plain string values of 512 characters",
+                );
             }
         }
     }
@@ -156,8 +156,10 @@ impl Runtime {
             }
             if entry.0 { &mut matches } else { &mut refused }.push(entry.1);
         }
-        Ok(json!({"url": url, "matches": matches, "refused": refused, "truncated": truncated,
-            "note": "nothing was run; call the action yourself, under your own scope"}))
+        Ok(
+            json!({"url": url, "matches": matches, "refused": refused, "truncated": truncated,
+            "note": "nothing was run; call the action yourself, under your own scope"}),
+        )
     }
 }
 
@@ -170,8 +172,14 @@ mod tests {
         assert!(glob("https://a.example/*", "https://a.example/x/y"));
         assert!(glob("https://a.example/*", "https://a.example/"));
         assert!(!glob("https://a.example/*", "https://b.example/x"));
-        assert!(glob("https://*.example/*/issues", "https://a.example/r/issues"));
-        assert!(!glob("https://*.example/*/issues", "https://a.example/r/issuesX"));
+        assert!(glob(
+            "https://*.example/*/issues",
+            "https://a.example/r/issues"
+        ));
+        assert!(!glob(
+            "https://*.example/*/issues",
+            "https://a.example/r/issuesX"
+        ));
         assert!(glob("file:*", "file:/tmp/x"));
         assert!(glob("exact:one", "exact:one") && !glob("exact:one", "exact:one2"));
         assert!(!glob("ab*ba", "aba"), "the parts may not overlap");
@@ -186,7 +194,12 @@ mod tests {
             params: None,
         };
         assert!(validate(&[h("https://x/*", "pane.split")]).is_ok());
-        for bad in [h("*", "pane.split"), h("https://x/*", "Pane Split"), h("HTTPS://x", "a.b"), h("https://x/\n", "a.b")] {
+        for bad in [
+            h("*", "pane.split"),
+            h("https://x/*", "Pane Split"),
+            h("HTTPS://x", "a.b"),
+            h("https://x/\n", "a.b"),
+        ] {
             assert!(validate(&[bad]).is_err());
         }
         assert!(validate(&vec![h("https://x/*", "a.b"); MAX_HANDLERS + 1]).is_err());
