@@ -111,14 +111,15 @@ fn dns_label(s: &str) -> bool {
 fn dns_subdomain(s: &str) -> bool {
     !s.is_empty()
         && s.len() <= MAX_NAME
-        && s.split('.')
-            .all(|l| !l.is_empty() && l.len() <= 63 && {
+        && s.split('.').all(|l| {
+            !l.is_empty() && l.len() <= 63 && {
                 let b = l.as_bytes();
                 b.iter()
                     .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
                     && b[0] != b'-'
                     && b[b.len() - 1] != b'-'
-            })
+            }
+        })
 }
 
 /// A label selector: the characters kubectl's selector grammar uses, nothing that would make it
@@ -128,7 +129,11 @@ fn selector_ok(s: &str) -> bool {
         && s.len() <= MAX_SELECTOR
         && !s.starts_with('-')
         && s.bytes().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'/' | b'=' | b'!' | b',' | b'(' | b')' | b' ')
+            c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    b'-' | b'_' | b'.' | b'/' | b'=' | b'!' | b',' | b'(' | b')' | b' '
+                )
         })
 }
 
@@ -253,14 +258,13 @@ pub(crate) fn plan(
             argv.push("--".into());
             let command: Vec<String> = match p["command"].as_array() {
                 Some(list) => {
-                    let out: Option<Vec<String>> = list
-                        .iter()
-                        .map(|v| v.as_str().map(str::to_owned))
-                        .collect();
+                    let out: Option<Vec<String>> =
+                        list.iter().map(|v| v.as_str().map(str::to_owned)).collect();
                     out.filter(|c| {
                         !c.is_empty()
                             && c.len() <= MAX_COMMAND_ARGS
-                            && c.iter().all(|a| !a.is_empty() && a.len() <= MAX_ARG && !a.contains('\0'))
+                            && c.iter()
+                                .all(|a| !a.is_empty() && a.len() <= MAX_ARG && !a.contains('\0'))
                     })
                     .ok_or_else(|| {
                         err(
@@ -350,7 +354,9 @@ pub(crate) fn plan(
 pub(crate) fn display(argv: &[String]) -> String {
     argv.iter()
         .map(|a| {
-            if a.is_empty() || a.bytes().any(|c| !(c.is_ascii_alphanumeric() || b"-_./=:@+,".contains(&c)))
+            if a.is_empty()
+                || a.bytes()
+                    .any(|c| !(c.is_ascii_alphanumeric() || b"-_./=:@+,".contains(&c)))
             {
                 format!("'{}'", a.replace('\'', "'\\''"))
             } else {
@@ -561,7 +567,10 @@ impl Runtime {
 
     /// The caller's context and namespace, checked against the kubeconfig (local files only).
     /// The namespace is the caller's, else the context's own, else `default`.
-    fn kube_scope(&self, p: &Value) -> Result<(Context, String, View, Vec<std::path::PathBuf>), ErrorBody> {
+    fn kube_scope(
+        &self,
+        p: &Value,
+    ) -> Result<(Context, String, View, Vec<std::path::PathBuf>), ErrorBody> {
         let context = text_param(p, "context")
             .filter(|c| c.len() <= MAX_NAME && !c.contains('\0'))
             .ok_or_else(|| err("invalid_params", "context must name a context"))?;
@@ -905,8 +914,14 @@ mod tests {
                 containers: pod.containers.clone(),
             })
             .collect();
-        let reply = pods_reply(&long, &long, Some(&"s".repeat(MAX_SELECTOR)), &pods, usize::MAX)
-            .to_string();
+        let reply = pods_reply(
+            &long,
+            &long,
+            Some(&"s".repeat(MAX_SELECTOR)),
+            &pods,
+            usize::MAX,
+        )
+        .to_string();
         assert_eq!(
             seyal_protocol::limits::reply_class("kube.pods"),
             seyal_protocol::limits::FrameClass::Metadata
