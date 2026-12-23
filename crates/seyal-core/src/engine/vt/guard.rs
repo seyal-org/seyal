@@ -124,6 +124,20 @@ fn is_end(b: u8) -> bool {
     matches!(b, BEL | ESC | CAN | SUB)
 }
 
+/// Whether `input` holds an ESC that may start a string the guard reads (OSC or APC), or ends in
+/// an ESC whose next byte is not yet known. Anything else, colour changes and cursor movement
+/// included, passes through without being copied.
+fn starts_watched_string(input: &[u8]) -> bool {
+    let mut rest = input;
+    while let Some(at) = rest.iter().position(|&b| b == ESC) {
+        match rest.get(at + 1) {
+            None | Some(b']' | b'_') => return true,
+            Some(_) => rest = &rest[at + 1..],
+        }
+    }
+    false
+}
+
 fn is_apc_end(b: u8) -> bool {
     matches!(b, ESC | CAN | SUB)
 }
@@ -249,7 +263,7 @@ fn cap_for(number: u32) -> usize {
 
 impl Seq {
     fn run<'a>(&mut self, input: &'a [u8], geometry: Geometry, out: &'a mut Vec<u8>) -> &'a [u8] {
-        if matches!(self.state, State::Ground) && !input.contains(&ESC) {
+        if matches!(self.state, State::Ground) && !starts_watched_string(input) {
             return input;
         }
         out.clear();

@@ -63,6 +63,12 @@ fn unaffected_input_is_not_copied() {
         guard.filter(input, GRID).as_ptr(),
         input.as_ptr()
     ));
+    // Escape sequences that are not strings are not copied either.
+    let input = b"\x1b[31mred\x1b[0m \x1b(B\x1b\x1b7 \x1bP1$r\x1b\\ text";
+    assert!(std::ptr::eq(
+        guard.filter(input, GRID).as_ptr(),
+        input.as_ptr()
+    ));
 }
 
 fn osc_bytes(number: &str, body: usize) -> Vec<u8> {
