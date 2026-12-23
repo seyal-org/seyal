@@ -713,7 +713,7 @@ impl App {
     }
 
     /// Reads every row again after a change, keeping the window's own state.
-    fn settings_reload(&mut self) {
+    pub(super) fn settings_reload(&mut self) {
         // What a change can move is the values, never the labels and choices, so one read
         // without the presentation (the larger part of a row) is enough.
         let rows = self.settings_rows(false);

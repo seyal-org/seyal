@@ -1474,6 +1474,8 @@ fn config_file_only_settings_are_listed_in_advanced_found_by_search_and_copyable
     );
 }
 
+#[path = "tests/appearance_tests.rs"]
+mod appearance_tests;
 #[path = "tests/homes_tests.rs"]
 mod homes_tests;
 #[path = "tests/layout_tests.rs"]

@@ -443,6 +443,8 @@ enum UserEvent {
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
     Health(Option<Value>),
+    /// Desktop appearance from a probe that ran off the UI thread.
+    OsAppearance(Option<bool>),
     /// `session.list`, read with the health poll, for the restored strips.
     Continuity(Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
@@ -589,7 +591,14 @@ struct App {
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
     appearance: Appearance,
+    /// Operating-system appearance. A Light or Dark pin does not change this.
     os_dark: bool,
+    /// A desktop appearance probe is running off the UI thread.
+    os_probe_pending: bool,
+    /// When the last desktop appearance probe finished.
+    last_os_probe: Option<Instant>,
+    /// The native window theme last applied: `None` follows the system.
+    native_theme_applied: Option<Option<winit::window::Theme>>,
     current_theme: Theme,
     /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
     shell_palette: bool,

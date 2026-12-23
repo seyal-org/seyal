@@ -116,7 +116,7 @@ engine's defaults. `auto`, `dark` and `light` are what older Settings windows wr
 they are read as `app`, so a file an older window wrote follows the theme (so do `term.theme_mode = "auto"` with the default
 names `light` and `dark`). `theme.apply` with one of those older names still pins what it asked for. While an override is
 in force, Settings › Themes says so and offers **Use theme colours**; `theme.resolve` reports `override: true`. An interface
-font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
+font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports the operating system appearance and reacts to changes, including while a Light or Dark pin is in force. Core applies a Light or Dark `ui.appearance` pin to the app theme. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -124,8 +124,10 @@ and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
-**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
-each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
+**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`. On the development branch, Settings > Themes offers
+**System**, **Light** and **Dark**. System follows the operating system. Light or Dark pins that side, including the native
+window appearance, until you choose System again. (**Not in release 2026.12.16** applies to the Settings control.) Settings shows
+one theme for each appearance and marks the one in use. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 On the development branch, the workspace colour appears on the orb in the title bar, in its dropdown and on workspace rows in the sidebar. (**Not in release 2026.12.16**)
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
@@ -226,7 +228,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force |
+| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force. Settings > Themes offers System, Light and Dark. A Light or Dark pin also sets the native window appearance. (**Not in release 2026.12.16** applies to the Settings control.) |
 | `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif. (**Not in release 2026.12.16**) |
 | `ui.light_palette` | `"light"` | config file | The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.dark_palette` | `"graphite"` | config file | The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |

@@ -810,6 +810,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "settings.set" | "theme.apply" | "theme.preview" | "theme.revert"
             ) {
                 app.settings();
+                app.settings_reload();
             }
             if let Some((message, _)) = &app.result {
                 return Err(format!("script action {action} failed: {message}"));

@@ -21,14 +21,14 @@ Press **Cmd+Shift+P** on macOS or **Ctrl+Shift+P** on Linux and type the command
 
 | To change | Search the palette for |
 | --- | --- |
-| App appearance | **Appearance: System**, **Appearance: Light**, or **Appearance: Dark** |
+| App appearance | **Settings > Themes > Appearance** (**Not in release 2026.12.16**), or **Appearance: System**, **Appearance: Light**, or **Appearance: Dark** |
 | Theme | **Palette: Light**, **Palette: Sand**, **Palette: Graphite**, or **Palette: Aurora** |
 | Terminal colors in release 2026.12.16 | **Terminal Theme: Follow System and Config**, **Terminal Theme: Light**, **Terminal Theme: Dark**, or **Terminal Theme: Shell Defaults** |
 | Terminal colors back to the app theme | **Terminal Colours: Match the App Theme** (**Not in release 2026.12.16**) |
 
 Light and Sand are the themes for light appearance. Graphite and Aurora are the themes for dark appearance. In release 2026.12.16, terminal colors default to your terminal config or system appearance.
 
-**Not in release 2026.12.16.** The default terminal palette follows the app theme, and the Themes page calls the light theme **Porcelain**. Set `term.theme` to use a different terminal palette. **Settings > Themes** offers **Use theme colours** while an override is active. See the [settings reference](/configure/config-reference/).
+**Not in release 2026.12.16.** The default terminal palette follows the app theme, and the Themes page calls the light theme **Porcelain**. **Settings > Themes > Appearance** chooses **System**, **Light** or **Dark**. System follows the operating system. Light or Dark pins that side, including the native window appearance. Terminal colour overrides still follow later operating-system changes. Set `term.theme` to use a different terminal palette. **Settings > Themes** offers **Use theme colours** while an override is active. See the [settings reference](/configure/config-reference/).
 
 ## Keep your Mac awake
 
