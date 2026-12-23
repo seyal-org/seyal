@@ -358,6 +358,19 @@ impl Runtime {
     /// Writes the one record of a finished call of a recorded action. A failure to write is kept
     /// and reported by `activity.remote_list`; it never changes the call's own answer.
     pub(crate) fn audit_remote(&self, m: &str, p: &Value, host: Option<String>, r: &CallResult) {
+        self.audit_remote_command(m, p, host, r, None);
+    }
+
+    /// As `audit_remote`, with the exact command given by a caller that already knows it (the
+    /// Kubernetes actions build theirs themselves).
+    pub(crate) fn audit_remote_command(
+        &self,
+        m: &str,
+        p: &Value,
+        host: Option<String>,
+        r: &CallResult,
+        command: Option<String>,
+    ) {
         if !recorded(m) {
             return;
         }
@@ -365,11 +378,7 @@ impl Runtime {
             return;
         };
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
-        let command = if m.starts_with("kube.") {
-            crate::kube::audit_command(self, m, p, r)
-        } else {
-            command_of(m, p, prof.as_ref())
-        };
+        let command = command.unwrap_or_else(|| command_of(m, p, prof.as_ref()));
         let command = cut(&self.scrub_text(&command), MAX_COMMAND);
         let mut rec = json!({
             "time_ms": now_ms(),

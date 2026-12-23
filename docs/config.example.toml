@@ -369,10 +369,10 @@ version = 1
 # kubeconfig = ""
 # Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use (text)
 # tools = "kubectl,k9s,helm,oc"
-# Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none (text)
-# context_env = ""
 # The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer (text)
 # exec_shell = "sh"
+# Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none (text)
+# context_env = ""
 
 [jobs]
 # How long a finished job and its log are kept (a job may override) (whole number 0 to 604800)

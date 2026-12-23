@@ -228,6 +228,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         ],
     ),
     (
+        "kube.pods: one `kubectl get pods` for a context the caller names, only when called, bounded and names only; it touches no saved host (it is untargeted, so a target-limited grant is denied it) and a protected context needs a protected grant",
+        &["kube.pods"],
+    ),
+    (
         "control scope, not read: reads a file on a host over ssh (no authorized roots exist on a remote), nothing is written there",
         &["remote.read_file"],
     ),

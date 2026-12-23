@@ -361,7 +361,8 @@ impl Runtime {
                     "kube.logs_pane" => self.kube_job_pane(JobKind::Logs, p.clone()),
                     _ => self.kube_job_pane(JobKind::Forward, p.clone()),
                 };
-                self.audit_remote(m, &p, None, &r);
+                let command = audit_command(self, m, &p, &r);
+                self.audit_remote_command(m, &p, None, &r, Some(command));
                 r
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
