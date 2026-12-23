@@ -580,14 +580,15 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 20px;
-  padding: 0 8px;
-  border-radius: 9px;
-  font: 600 0.7rem/20px var(--sans);
+  min-height: 20px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font: 600 0.7rem/16px var(--sans);
   color: var(--text-secondary);
   background: var(--surface-tray);
-  white-space: nowrap;
-  flex: none;
+  /* A chip may wrap on a narrow screen with large text instead of pushing the page sideways. */
+  overflow-wrap: anywhere;
 }
 
 .chip i {

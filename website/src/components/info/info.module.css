@@ -197,7 +197,32 @@ html[data-theme='light'] .pri {
 .kv th {
   color: var(--text-secondary);
   font-weight: 600;
-  white-space: nowrap;
+  /* Wraps when the text is large and the screen is narrow (a wider fallback font overflowed 320 px at 200 %). */
+  overflow-wrap: break-word;
+}
+
+.kv td {
+  overflow-wrap: break-word;
+}
+
+/* Narrow screens, or large text on any screen: the label sits above its value instead of beside it. */
+@media (width <= 560px) {
+  .kv,
+  .kv tbody,
+  .kv tr,
+  .kv th,
+  .kv td {
+    display: block;
+  }
+
+  .kv th {
+    padding: 10px 0 2px;
+    border-bottom: 0;
+  }
+
+  .kv td {
+    padding: 0 0 10px;
+  }
 }
 
 /* Chip: a dot and words, never colour alone. */
