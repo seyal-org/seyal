@@ -7,6 +7,8 @@ description: Upgrade your installed app and prepare for runtime changes.
 
 In release 2026.12.16, press **Cmd+Shift+P** and search for **update: check for updates**. The development palette calls it **Check for Updates**. (**Not in release 2026.12.16** applies to the new label.) The window checks the project’s GitHub latest-release address by default. `update.release_source` changes the destination for window checks, including automatic checks when `update.auto_check = true`. The development build accepts date tags and stable or beta SemVer tags, and points to the GitHub releases page for downloads. (**Not in release 2026.12.16** applies to SemVer support and the download link.)
 
+Seyal makes no background network calls except this check. It runs only when you ask for it, or once a day at startup if you turn on `update.auto_check` (off by default). It is one HTTPS GET of the latest-release document, with the User-Agent `seyal-update-check` and no other identifier; nothing else is sent.
+
 The CLI command `seyal --ctl update.latest` uses the built-in GitHub address by default. To use a different source, replace the placeholder URL below with an HTTPS endpoint that returns JSON with a `tag_name` containing a supported release tag such as `v2026.12.16` or `v0.1.0-beta.1`. (**Not in release 2026.12.16** applies to SemVer tags.)
 
 ```sh

@@ -1,0 +1,45 @@
+import Link from 'next/link';
+import { CellField } from './cellfield/CellField';
+import styles from './Hero.module.css';
+
+/**
+ * Home hero. Everything a visitor, crawler or agent needs is plain server-rendered HTML: the h1, the
+ * sentence under it, the buttons and the honest status line.
+ * The terminal word is CSS text (`.staticWord`) until the WebGL layer has drawn its first frame.
+ * The copy avoids unmeasured adjectives (see PRODUCTION-PLAN section 2: "fast" needs a measurement link).
+ */
+export function Hero() {
+  return (
+      <section className={styles.hero} aria-labelledby="hero-title">
+        <div className={styles.term}>
+          <div className={styles.tbar} aria-hidden="true">
+            <i className={styles.red} />
+            <i className={styles.yellow} />
+            <i className={styles.green} />
+            <span className={styles.ttl} translate="no">
+              seyal
+            </span>
+          </div>
+          <div className={styles.tbody} data-layer="static" aria-hidden="true">
+            <div className={styles.staticWord} data-prompt="$ seyal" data-word="Seyal" />
+            <CellField />
+          </div>
+        </div>
+        <div className={styles.copy}>
+          <h1 id="hero-title">The terminal that keeps your work running.</h1>
+          <p className={styles.lede}>
+            A native terminal for macOS. Your shells and builds share one window and keep running when you close it.
+          </p>
+          <p className={styles.actions}>
+            <a className={styles.btn} href="#compare">
+              See the difference
+            </a>
+            <Link prefetch={false} className={styles.docs} href="/docs/">
+              Read the docs
+            </Link>
+          </p>
+          <p className={styles.fine}>Preview for macOS on Apple Silicon. No public release yet.</p>
+        </div>
+      </section>
+  );
+}

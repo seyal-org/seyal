@@ -1,0 +1,391 @@
+/* The exploded view. The panel is a dark object in both page themes (like the hero window), so what is drawn on it
+   has one contrast in either theme. Every transform of the scene is written through CSSOM by the lazy chunk. */
+.how {
+  padding-block: clamp(32px, 6vh, 72px);
+  /* The tilted layers may reach past the column; clip them at the page edge, not at the section padding. */
+  overflow-x: clip;
+}
+
+.pinwrap {
+  position: relative;
+}
+
+.pin {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: clamp(28px, 5vw, 72px);
+  align-items: center;
+}
+
+/* Wide screen, motion on, with scripting: a sticky stage whose scroll length drives the assembly. The height is in
+   the first paint (html[data-motion] is set before it), so nothing moves when the script arrives. */
+@media (scripting: enabled) and (min-width: 900px) {
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) {
+    height: 230svh;
+  }
+
+  :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .pin {
+    position: sticky;
+    top: clamp(72px, 10svh, 110px);
+    height: min(calc(100svh - 110px), 600px);
+  }
+}
+
+.copy {
+  display: grid;
+  gap: 18px;
+  max-width: 32rem;
+}
+
+.lede {
+  color: var(--text-secondary);
+  max-width: 40ch;
+}
+
+.steps {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 14px;
+}
+
+.steps li {
+  padding-left: 14px;
+  border-left: 2px solid var(--line);
+}
+
+.steps h3 {
+  margin: 0 0 4px;
+  font-size: 1.15rem;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+}
+
+.steps p {
+  color: var(--text-secondary);
+  font-size: 0.97rem;
+  max-width: 38ch;
+}
+
+/* While the scene plays, the step it is on is marked. */
+.pin[data-step='0'] .steps li:nth-child(1),
+.pin[data-step='1'] .steps li:nth-child(2),
+.pin[data-step='2'] .steps li:nth-child(3) {
+  border-left-color: var(--accent);
+}
+
+.fig {
+  margin: 0;
+  min-width: 0;
+}
+
+.fig figcaption {
+  margin-top: 12px;
+  font-size: 0.9rem;
+  color: var(--text-secondary);
+  max-width: 62ch;
+}
+
+.panel {
+  /* Unboxed, as in the approved prototype: the layers float on the page, so they take the page's tokens. */
+  --p-card: var(--surface-card);
+  --p-t1: var(--text-primary);
+  --p-t2: var(--text-secondary);
+  --p-blue: var(--accent);
+  --p-green: var(--status-done);
+  --p-line: color-mix(in srgb, var(--text-primary) 38%, transparent);
+  --p-shadow: rgb(0 0 0 / 45%);
+  position: relative;
+  height: clamp(420px, 72svh, 660px);
+  touch-action: pan-y;
+}
+
+:global(:root[data-theme='light']) .panel {
+  --p-shadow: rgb(30 30 40 / 25%);
+  --p-green: #1f7a37;
+}
+
+/* The still diagram: three layers, stacked with a small offset. */
+.diagram {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: center;
+  gap: 12px;
+  padding: clamp(16px, 3vw, 32px);
+  font-size: 0.95rem;
+}
+
+.card {
+  display: grid;
+  gap: 4px;
+  width: min(100%, 440px);
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--p-card);
+  border: 1px solid var(--p-line);
+  color: var(--p-t2);
+}
+
+.card b {
+  color: var(--p-t1);
+  font-weight: 620;
+}
+
+.cWindow {
+  margin-left: 0;
+  border-style: dashed;
+}
+
+.cService {
+  --indent: clamp(12px, 5%, 40px);
+  max-width: calc(100% - var(--indent));
+  margin-left: var(--indent);
+  border-color: var(--p-blue);
+}
+
+.cProgs {
+  --indent: clamp(24px, 10%, 80px);
+  max-width: calc(100% - var(--indent));
+  margin-left: var(--indent);
+  border-color: var(--p-green);
+}
+
+.card ul {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.card li {
+  padding: 2px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--p-line);
+  color: var(--p-t1);
+  font: 0.85rem var(--mono);
+}
+
+.closed {
+  margin: 4px 0 0;
+  color: var(--p-t2);
+  font-size: 0.88rem;
+}
+
+/* Motion off, or a scene that did not start: nothing is layered over the diagram, so the panel is as tall as the diagram
+   (the fixed height only exists to hold the 3D scene; with motion on it stays, so nothing moves when the scene arrives). */
+:global(html[data-motion='off']) .panel,
+.pinwrap[data-pin='off'] .panel[data-view='static'] {
+  height: auto;
+}
+
+/* Keyed to the motion setting alone (not to data-view, which changes a moment after it): the height must change in the
+   same frame as the pinned scroll length, while the page position is kept, or the page jumps by the difference. */
+:global(html[data-motion='off']) .panel .diagram,
+.pinwrap[data-pin='off'] .panel[data-view='static'] .diagram {
+  position: relative;
+  inset: auto;
+  padding: 0;
+}
+
+/* The 3D scene, built by the chunk, covers the diagram once its images are ready. */
+.scene {
+  position: absolute;
+  inset: 0;
+  perspective: 1700px;
+  perspective-origin: 50% 40%;
+  opacity: 0;
+}
+
+.panel[data-view='scene'] .scene {
+  opacity: 1;
+}
+
+/* The words of the diagram stay in the page for assistive technology; the scene replaces them visually. */
+.panel[data-view='scene'] .diagram {
+  opacity: 0;
+}
+
+.cam {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.deck {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(96%, 760px);
+  aspect-ratio: 2200 / 1237;
+  transform-style: preserve-3d;
+}
+
+.wgrp,
+.sgrp {
+  position: absolute;
+  inset: 0;
+  transform-style: preserve-3d;
+}
+
+.plane {
+  position: absolute;
+  overflow: hidden;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 1px var(--p-line),
+    0 18px 40px -16px var(--p-shadow);
+  background: var(--p-card);
+}
+
+.plane img {
+  position: absolute;
+  max-width: none;
+}
+
+.slab {
+  position: absolute;
+  inset: 29% 0 auto 0;
+  height: 42%;
+  border-radius: 16px;
+  background: var(--p-card);
+  box-shadow:
+    0 0 0 1px var(--p-line),
+    0 26px 50px -20px var(--p-shadow);
+  container-type: inline-size;
+  padding: 3cqw 4cqw;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2cqw;
+  opacity: 0;
+}
+
+.slab h4 {
+  margin: 0;
+  font-size: 3.6cqw;
+  line-height: 1.15;
+  font-weight: 640;
+  letter-spacing: -0.015em;
+  color: var(--p-t1);
+}
+
+.crumb {
+  font: 450 2.4cqw var(--mono);
+  color: var(--p-t2);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.2cqw;
+  margin-top: auto;
+}
+
+.chips span {
+  font: 520 2.5cqw var(--sans);
+  padding: 0.9cqw 2cqw;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--p-line);
+  color: var(--p-t1);
+}
+
+.slabService {
+  box-shadow:
+    0 0 0 1.5px var(--p-blue),
+    0 26px 50px -20px var(--p-shadow);
+}
+
+.slabPrograms .chips span {
+  box-shadow: 0 0 0 1.5px var(--p-green);
+}
+
+.ghost {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  border: 2px dashed var(--p-line);
+  display: grid;
+  place-items: center;
+  opacity: 0;
+}
+
+.ghost span {
+  background: var(--surface-window);
+  padding: 0.6em 1.2em;
+  border-radius: 999px;
+  box-shadow: 0 0 0 1px var(--p-line);
+  font-size: 15px;
+  color: var(--p-t1);
+}
+
+.facts {
+  margin-top: 8px;
+  max-width: 34rem;
+  display: grid;
+  gap: 12px;
+}
+
+.facts h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 620;
+  letter-spacing: -0.015em;
+}
+
+.facts ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: grid;
+  gap: 8px;
+  color: var(--text-secondary);
+}
+
+.facts strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--accent-text);
+  text-underline-offset: 4px;
+}
+
+@media (forced-colors: active) {
+  .scene {
+    display: none;
+  }
+
+  .panel[data-view='scene'] .diagram {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 899px) {
+  .pin {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
+  }
+
+  .panel {
+    height: clamp(320px, 52svh, 480px);
+  }
+
+  .deck {
+    width: min(112%, 480px);
+  }
+
+  .diagram {
+    gap: 8px;
+    font-size: 0.85rem;
+  }
+
+  .card {
+    padding: 10px 12px;
+  }
+}
