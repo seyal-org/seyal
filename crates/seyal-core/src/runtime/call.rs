@@ -598,12 +598,6 @@ impl Runtime {
             "pane.new" => self.pane_new(p),
             "pane.report" => self.pane_report(p),
             m if layout_call::handles(m) => self.layout_call(m, p),
-            m if m.starts_with("worktree.")
-                || m.starts_with("changes.")
-                || m.starts_with("checkpoint.") =>
-            {
-                crate::vcs_api::call(self, m, p)
-            }
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),
             m if crate::timeline::handles(m) => self.timeline_call(m, p),

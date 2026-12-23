@@ -268,7 +268,7 @@ fn poisoned_work_and_layout_are_never_written() {
     let work_before = std::fs::read(d.join("work/work.json")).unwrap();
     let layout_before = std::fs::read(&layout).unwrap();
     poison_with(|| {
-        let _g = rt.work.locked();
+        let _g = rt.work().locked();
         panic!("interrupted mutation");
     });
     poison_with(|| {
@@ -392,9 +392,9 @@ fn the_retry_does_not_write_a_work_store_poisoned_after_its_save_failed() {
     std::fs::remove_file(&wf).unwrap();
     std::fs::create_dir(&wf).unwrap();
     rt.call("task.create", json!({"title": "b"})).unwrap(); // the save fails: memory is ahead
-    assert!(rt.work.locked().store.write_error.is_some());
+    assert!(rt.work().locked().store.write_error.is_some());
     poison_with(|| {
-        let mut g = rt.work.locked();
+        let mut g = rt.work().locked();
         g.id("halfprefix");
         panic!("interrupted mutation");
     });
@@ -414,7 +414,7 @@ fn privacy_delete_does_not_write_a_poisoned_work_store() {
     let wf = d.join("work").join("work.json");
     let before = std::fs::read(&wf).unwrap();
     poison_with(|| {
-        let mut g = rt.work.locked();
+        let mut g = rt.work().locked();
         g.id("halfprefix");
         panic!("interrupted mutation");
     });
@@ -436,7 +436,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.work.locked();
+        let _g = rt.work().locked();
         panic!("x");
     });
     poison_with(|| {
@@ -456,7 +456,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     rt.repair_poisoned_locks();
-    assert!(rt.settings.is_poisoned() && rt.work.is_poisoned() && rt.model.is_poisoned());
+    assert!(rt.settings.is_poisoned() && rt.work().is_poisoned() && rt.model.is_poisoned());
     assert!(rt.more.d.is_poisoned() && rt.rx.hosts.is_poisoned() && rt.st.keys.is_poisoned());
 }
 
@@ -620,7 +620,7 @@ fn privacy_delete_reports_frozen_stores_as_failed() {
     .unwrap();
     let wf = d.join("work").join("work.json");
     poison_with(|| {
-        let _g = rt.work.locked();
+        let _g = rt.work().locked();
         panic!("x");
     });
     poison_with(|| {

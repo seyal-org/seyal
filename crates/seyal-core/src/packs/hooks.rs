@@ -18,14 +18,17 @@
 //! to the pack. They must not assume the Unix socket transport and receive a caller by reference
 //! so identity can grow without changing a signature.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use serde_json::Value;
 
 use super::PackState;
 use crate::{
     access::Caller,
-    proto::ErrorBody,
     proto::Event,
     runtime::{CallResult, Runtime, err},
 };
@@ -68,9 +71,12 @@ pub(crate) trait PackHooks: Send + Sync {
     }
     /// Stop writing its stores (state lock, handoff).
     fn freeze(&self, _reason: &str) {}
-    /// Roll one of its stores back.
-    fn rollback(&self, _store: &str) -> Result<(), ErrorBody> {
-        Ok(())
+    /// Lift a freeze that was set with this `reason` (a handoff that did not happen).
+    fn thaw(&self, _reason: &str) {}
+    /// Put store `store` of this pack back from its backup in state directory `dir`; `None` when
+    /// the store is not this pack's. Returns the file it restored from.
+    fn rollback(&self, _store: &str, _dir: &Path) -> Option<Result<PathBuf, String>> {
+        None
     }
     /// Delete the stored data of `kind` if it is this pack's; `None` when it is not.
     fn privacy_delete(&self, _kind: &str) -> Option<Vec<String>> {
@@ -93,14 +99,27 @@ pub(crate) trait PackHooks: Send + Sync {
 }
 
 /// The registered packs. Built once with the runtime.
-pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>);
+pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>, Arc<super::review::ReviewPack>);
 
-/// Every pack that has been moved onto hooks. Add one line per migrated pack.
-pub(crate) fn builtin() -> PackRegistry {
-    PackRegistry(vec![Arc::new(super::browser::BrowserPack::default())])
+/// Every pack that has been moved onto hooks. Add one line per migrated pack. `state_dir` is the
+/// runtime's state directory (`None` when it keeps nothing on disk).
+pub(crate) fn builtin(state_dir: Option<&Path>) -> PackRegistry {
+    let review = Arc::new(super::review::ReviewPack::new(state_dir));
+    PackRegistry(
+        vec![
+            Arc::new(super::browser::BrowserPack::default()),
+            review.clone(),
+        ],
+        review,
+    )
 }
 
 impl PackRegistry {
+    /// The Review pack, concretely: it owns the work store that `Runtime::work` hands out.
+    pub(crate) fn review(&self) -> &super::review::ReviewPack {
+        &self.1
+    }
+
     pub(crate) fn get(&self, id: &str) -> Option<&Arc<dyn PackHooks>> {
         self.0.iter().find(|h| h.id() == id)
     }
@@ -150,16 +169,50 @@ impl PackRegistry {
         }
     }
 
+    /// Pending writes reach disk whether the pack is on or off: a store can outlive the switch
+    /// (another pack may still use it) and a write never waits for it.
     pub(crate) fn flush(&self, rt: &Runtime) {
-        for h in self.on(rt) {
+        for h in &self.0 {
             crate::runtime::state::contain(rt, h.id(), || h.flush());
         }
     }
 
     pub(crate) fn retry_saves(&self, rt: &Runtime) {
-        for h in self.on(rt) {
+        for h in &self.0 {
             crate::runtime::state::contain(rt, h.id(), || h.retry_saves());
         }
+    }
+
+    /// A state-directory handoff reaches every pack's stores, on or off.
+    pub(crate) fn freeze(&self, rt: &Runtime, reason: &str) {
+        for h in &self.0 {
+            crate::runtime::state::contain(rt, h.id(), || h.freeze(reason));
+        }
+    }
+
+    pub(crate) fn thaw(&self, rt: &Runtime, reason: &str) {
+        for h in &self.0 {
+            crate::runtime::state::contain(rt, h.id(), || h.thaw(reason));
+        }
+    }
+
+    /// Store health of every pack that reports it, for `core.health`.
+    pub(crate) fn store_health(&self, rt: &Runtime) -> Vec<Value> {
+        self.0
+            .iter()
+            .filter_map(|h| crate::runtime::state::contain(rt, h.id(), || h.health()).flatten())
+            .collect()
+    }
+
+    pub(crate) fn rollback(
+        &self,
+        rt: &Runtime,
+        store: &str,
+        dir: &Path,
+    ) -> Option<Result<PathBuf, String>> {
+        self.0.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.rollback(store, dir)).flatten()
+        })
     }
 
     /// Service shutdown reaches every pack, on or off: an off pack holds nothing, and the call is
