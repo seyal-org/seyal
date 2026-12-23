@@ -111,6 +111,7 @@ pub(super) fn draw_tab_row_with(
     scene: &mut UiScene,
     r: Rect,
     tab: &navigator::TabRow,
+    word: Option<(Status, String)>,
     keyed: bool,
     pointer: Point,
     colors: ChromeColors,
@@ -135,11 +136,9 @@ pub(super) fn draw_tab_row_with(
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
     // The state is always a tag with its word: it takes its width first and the title gives way.
-    let status = tab
-        .status
-        .map(|status| (status, status.tag()))
-        // An agent whose state nobody has stated still has a word, as its agent row does.
-        .or_else(|| tab.has_agent.then(|| (Status::Idle, "Unknown".to_owned())))
+    // The word is the agent row's own (the most urgent agent of the tab), never a second reading.
+    let status = word
+        .or_else(|| tab.status.map(|status| (status, status.tag())))
         .filter(|_| appearance.show_status);
     tile(
         scene,
@@ -531,7 +530,15 @@ pub(in crate::app) fn draw_sidebar_with(
             }
             NavigatorRow::Tab(tab) => {
                 draw_tab_row_with(
-                    scene, row_rect, tab, keyed, pointer, colors, appearance, own_lens,
+                    scene,
+                    row_rect,
+                    tab,
+                    state.tab_word(tab),
+                    keyed,
+                    pointer,
+                    colors,
+                    appearance,
+                    own_lens,
                 );
             }
             NavigatorRow::Pane(pane) => {

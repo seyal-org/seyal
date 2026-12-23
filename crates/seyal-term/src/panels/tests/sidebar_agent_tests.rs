@@ -1,6 +1,7 @@
 //! The agents section of the sidebar: agent rows, lineage, processes, icons and state words.
 use super::sidebar_tests::{drawn_sidebar, plain_tab, words_of};
 use super::*;
+use crate::app::panels::agents::chip_word;
 
 /// Four agents of several kinds in two tabs: one top-level, one started from a pane (it has a
 /// `parent`), one observed with a generated name, one exited. Pane titles differ from the tabs'.
@@ -508,4 +509,67 @@ fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered
             }
         }
     }
+}
+
+/// A tab's word is its agent row's word, from the same data, in every state Core can report.
+#[test]
+fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
+    let cases: [(&str, bool, Value, &str); 7] = [
+        ("idle", false, Value::Null, "Idle"),
+        ("unknown", false, Value::Null, "Unknown"),
+        ("idle", true, Value::Null, "Done"),
+        ("working", false, Value::Null, "Working"),
+        ("idle", false, json!({"kind":"background"}), "Background"),
+        ("blocked", false, json!({"kind":"approval"}), "Needs you"),
+        ("blocked", false, json!({"kind":"input"}), "Needs input"),
+    ];
+    for (agent_state, unseen, wait, word) in cases {
+        let mut state = agents_across_tabs();
+        state.activity = parse_activity(&json!({"activity":{"agents":[
+            {"agent":"solo","kind":"claude","state":agent_state,"unseen":unseen,"wait":wait,
+             "pane":"p1","tab":"t1","workspace":"w1","session":"s1"}],"background":[]}}));
+        let tab = navigator::TabRow {
+            id: "t1".into(),
+            ..plain_tab(1, None)
+        };
+        let row = state.activity.agents.first().map(chip_word).unwrap();
+        let (_, tab_word) = state.tab_word(&tab).expect("an agent's tab has a word");
+        assert_eq!(row.0, word, "the agent row for {agent_state}");
+        assert_eq!(tab_word, row.0, "the tab for {agent_state}");
+        let mut scene = UiScene::default();
+        draw::draw_tab_row_with(
+            &mut scene,
+            [0.0, 0.0, 210.0, 46.0],
+            &tab,
+            state.tab_word(&tab),
+            false,
+            [-1.0, -1.0],
+            crate::app::appearance::Appearance::default().colors(false, false),
+            &crate::app::appearance::Appearance::default(),
+            true,
+        );
+        assert!(
+            words_of(&scene).iter().any(|text| text == word),
+            "the tab row draws {word}"
+        );
+    }
+    // A tab holding several agents reads the most urgent one's word, and a plain tab has none.
+    let mut state = agents_across_tabs();
+    state.activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"calm","kind":"claude","state":"idle","pane":"p1","tab":"t1"},
+        {"agent":"stuck","kind":"claude","state":"blocked","wait":{"kind":"approval"},
+         "pane":"p2","tab":"t1"}],"background":[]}}));
+    let tab = navigator::TabRow {
+        id: "t1".into(),
+        ..plain_tab(2, None)
+    };
+    assert_eq!(state.tab_word(&tab).unwrap().1, "Needs you");
+    assert!(
+        state
+            .tab_word(&navigator::TabRow {
+                id: "t9".into(),
+                ..plain_tab(1, None)
+            })
+            .is_none()
+    );
 }

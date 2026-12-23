@@ -521,6 +521,28 @@ impl PanelsState {
         .join(super::SEPARATOR)
     }
 
+    /// The word a tab row shows: its most urgent agent's own chip word, so a tab and the agent
+    /// row it holds can never read differently. `None` for a tab with no agent.
+    pub(in crate::app) fn tab_word(
+        &self,
+        tab: &super::navigator::TabRow,
+    ) -> Option<(Status, String)> {
+        self.activity
+            .agents
+            .iter()
+            .filter(|agent| {
+                agent
+                    .place
+                    .as_ref()
+                    .is_some_and(|place| place.tab == tab.id)
+            })
+            .min_by_key(|agent| urgency(agent))
+            .map(|agent| {
+                let (word, status) = chip_word(agent);
+                (status, word)
+            })
+    }
+
     /// What the agent says its state is: the chip's word and status.
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
         Some(match agent.dot {
@@ -624,7 +646,7 @@ fn chip(
 
 /// The state tag of an agent row: always a word, for every state. Done work reads "Done", as in
 /// the inbox; an agent at rest says "Idle" and one whose state is not known says "Unknown".
-fn chip_word(agent: &AgentNode) -> (String, Status) {
+pub(in crate::app) fn chip_word(agent: &AgentNode) -> (String, Status) {
     match PanelsState::agent_status(agent) {
         Some(status) => (status.tag(), status),
         None => ("Unknown".to_owned(), Status::Idle),
