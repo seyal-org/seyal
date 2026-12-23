@@ -265,6 +265,7 @@ impl Chip {
             label: plain(&label, 96),
             link: None,
             historical: false,
+            forwards: 0,
             context: true,
         }
     }
