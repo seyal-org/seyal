@@ -1,3 +1,4 @@
+use super::appearance::NativeAppearance;
 use super::*;
 
 impl App {
@@ -92,19 +93,11 @@ impl App {
         self.font_ligatures = font_ligatures;
         self.line_height = line_height;
 
-        // Core decides the colours (the chosen theme, or what the terminal config or system
-        // appearance says for `auto`); this window only reports which appearance it is in.
-        let appearance = self
-            .window
-            .as_ref()
-            .and_then(|w| w.theme())
-            .map(|t| match t {
-                winit::window::Theme::Dark => "dark",
-                winit::window::Theme::Light => "light",
-            });
-        if let Some(appearance) = appearance {
-            self.os_dark = appearance == "dark";
-        }
+        // Core decides the colours. This window reports the operating system appearance.
+        // Core applies a Light or Dark pin to the app theme; terminal colour overrides keep
+        // following the operating system. The native window follows the pin.
+        self.sync_native_appearance();
+        let appearance = if self.os_dark { "dark" } else { "light" };
         // The cursor shape and blink reach every terminal with the theme (a program's own
         // DECSCUSR still wins while it is active).
         let cursor_style = match cursor_style.as_str() {
@@ -149,6 +142,108 @@ impl App {
     }
     pub(super) fn chrome_colors(&self) -> ChromeColors {
         self.appearance.colors(self.os_dark, self.os_high_contrast)
+    }
+
+    /// Light or Dark pins the native window. System clears the pin so the window follows the
+    /// operating system again, and remembers that appearance for the next pin.
+    fn sync_native_appearance(&mut self) {
+        let Some(window) = self.window.clone() else {
+            return;
+        };
+        let follows = self.appearance.follows_system();
+        // While System and the window is not pinned, its theme is the operating system.
+        // A Light or Dark pin makes the window theme the pin, and on macOS it also stops
+        // ThemeChanged, so the desktop is asked off the UI thread. Linux never reports a
+        // live operating-system theme, so System asks the desktop there too.
+        if os_theme_comes_from_window(follows, self.native_theme_applied, window.theme()) {
+            if let Some(theme) = window.theme() {
+                self.os_dark = theme == winit::window::Theme::Dark;
+            }
+        } else {
+            self.poll_os_appearance();
+        }
+        let want = native_window_theme(self.appearance.native_appearance(), self.os_dark);
+        // X11 treats `set_theme(None)` as Dark, so a first System launch leaves native
+        // chrome alone there. After a pin, System applies the current OS side.
+        let skip_untouched_system = follows
+            && self.native_theme_applied.is_none()
+            && !Appearance::system_resets_native_theme();
+        if skip_untouched_system {
+            return;
+        }
+        if self.native_theme_applied != Some(want) {
+            window.set_theme(want);
+            self.native_theme_applied = Some(want);
+        }
+        if want.is_none()
+            && let Some(theme) = window.theme()
+        {
+            self.os_dark = theme == winit::window::Theme::Dark;
+        }
+    }
+
+    /// Asks the desktop for its appearance when the window cannot report a live value.
+    /// The probe runs off the UI thread and is bounded, so a hung child cannot stall input.
+    pub(super) fn poll_os_appearance(&mut self) {
+        if self.window.is_none() || self.os_probe_pending {
+            return;
+        }
+        let follows = self.appearance.follows_system();
+        let window_theme = self.window.as_ref().and_then(|window| window.theme());
+        if os_theme_comes_from_window(follows, self.native_theme_applied, window_theme) {
+            return;
+        }
+        if self
+            .last_os_probe
+            .is_some_and(|at| at.elapsed() < OS_APPEARANCE_POLL)
+        {
+            return;
+        }
+        let Some(proxy) = self.proxy.clone() else {
+            return;
+        };
+        self.os_probe_pending = true;
+        std::thread::spawn(move || {
+            let dark = probe_os_dark();
+            let _ = proxy.send_event(UserEvent::OsAppearance(dark));
+        });
+    }
+
+    /// When the next desktop appearance poll should wake an idle window.
+    pub(super) fn os_appearance_poll_due(&self) -> Option<Instant> {
+        if self.window.is_none() || self.os_probe_pending {
+            return None;
+        }
+        let follows = self.appearance.follows_system();
+        let window_theme = self.window.as_ref().and_then(|window| window.theme());
+        if os_theme_comes_from_window(follows, self.native_theme_applied, window_theme) {
+            return None;
+        }
+        Some(
+            self.last_os_probe
+                .map(|at| at + OS_APPEARANCE_POLL)
+                .unwrap_or_else(Instant::now),
+        )
+    }
+
+    /// Applies a desktop appearance probe. A changed value reloads settings so terminal
+    /// colour overrides keep following the operating system while appearance is pinned.
+    pub(super) fn apply_os_appearance(&mut self, dark: Option<bool>) {
+        self.os_probe_pending = false;
+        self.last_os_probe = Some(Instant::now());
+        let Some(dark) = dark else {
+            return;
+        };
+        if self.os_dark == dark {
+            return;
+        }
+        self.os_dark = dark;
+        self.settings();
+        if self.settings_sheet.is_some() {
+            self.settings_reload();
+        }
+        self.force_dirty = true;
+        self.sync();
     }
 
     /// Shows the first config problem (a "config issue" note); the rest are in `config check`.
@@ -209,6 +304,128 @@ impl App {
     }
 }
 
+/// How often Term asks the desktop while the window cannot report a live OS theme.
+const OS_APPEARANCE_POLL: Duration = Duration::from_secs(2);
+/// A hung desktop probe must not stall the worker that refreshes appearance.
+const OS_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+/// Desktop appearance answers are a short token; extra output is discarded.
+const OS_PROBE_CAP: usize = 4096;
+
+/// True when the window theme is a live report of the operating system.
+fn os_theme_comes_from_window(
+    follows_system: bool,
+    native_theme_applied: Option<Option<winit::window::Theme>>,
+    window_theme: Option<winit::window::Theme>,
+) -> bool {
+    follows_system
+        && Appearance::system_resets_native_theme()
+        && !matches!(native_theme_applied, Some(Some(_)))
+        && window_theme.is_some()
+}
+
+/// Desktop appearance when the window cannot report it. `None` means the probe
+/// could not tell, so the last known value stays.
+fn probe_os_dark() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        // Light mode has no such key, and the command then fails.
+        run_bounded_command("defaults", &["read", "-g", "AppleInterfaceStyle"]).map(|output| {
+            output.status.success() && String::from_utf8_lossy(&output.stdout).trim() == "Dark"
+        })
+    }
+    #[cfg(target_os = "linux")]
+    {
+        run_bounded_command(
+            "gsettings",
+            &["get", "org.gnome.desktop.interface", "color-scheme"],
+        )
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).contains("dark"))
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        None
+    }
+}
+
+/// Runs a short desktop query and gives up after [`OS_PROBE_TIMEOUT`].
+fn run_bounded_command(program: &str, args: &[&str]) -> Option<std::process::Output> {
+    run_bounded_command_for(program, args, OS_PROBE_TIMEOUT)
+}
+
+fn run_bounded_command_for(
+    program: &str,
+    args: &[&str],
+    timeout: Duration,
+) -> Option<std::process::Output> {
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take();
+    let reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(out) = stdout {
+            let _ = std::io::Read::read_to_end(
+                &mut std::io::Read::take(out, (OS_PROBE_CAP as u64) + 1),
+                &mut buf,
+            );
+        }
+        buf
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout = reader.join().unwrap_or_default();
+                stdout.truncate(OS_PROBE_CAP);
+                return Some(std::process::Output {
+                    status,
+                    stdout,
+                    stderr: Vec::new(),
+                });
+            }
+            Ok(None) if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = reader.join();
+                return None;
+            }
+        }
+    }
+}
+
+/// Map Appearance onto winit's window theme. macOS `None` restores the system
+/// appearance. Other platforms never receive `None`: X11 writes Dark for that value.
+fn native_window_theme(
+    appearance: NativeAppearance,
+    os_dark: bool,
+) -> Option<winit::window::Theme> {
+    match appearance {
+        NativeAppearance::Light => Some(winit::window::Theme::Light),
+        NativeAppearance::Dark => Some(winit::window::Theme::Dark),
+        NativeAppearance::System if Appearance::system_resets_native_theme() => {
+            let _ = os_dark;
+            None
+        }
+        NativeAppearance::System => Some(if os_dark {
+            winit::window::Theme::Dark
+        } else {
+            winit::window::Theme::Light
+        }),
+    }
+}
+
 pub(super) fn os_reduce_motion() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -235,6 +452,7 @@ pub(super) fn os_reduce_motion() -> bool {
         false
     }
 }
+
 pub(super) fn os_increase_contrast() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -249,5 +467,102 @@ pub(super) fn os_increase_contrast() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+#[cfg(test)]
+mod native_theme_tests {
+    use super::*;
+    use winit::window::Theme;
+
+    #[test]
+    fn native_window_theme_pins_light_and_dark_and_system_follows_the_platform() {
+        assert_eq!(
+            native_window_theme(NativeAppearance::Light, true),
+            Some(Theme::Light)
+        );
+        assert_eq!(
+            native_window_theme(NativeAppearance::Dark, false),
+            Some(Theme::Dark)
+        );
+        if Appearance::system_resets_native_theme() {
+            assert_eq!(native_window_theme(NativeAppearance::System, true), None);
+            assert_eq!(native_window_theme(NativeAppearance::System, false), None);
+        } else {
+            assert_eq!(
+                native_window_theme(NativeAppearance::System, true),
+                Some(Theme::Dark)
+            );
+            assert_eq!(
+                native_window_theme(NativeAppearance::System, false),
+                Some(Theme::Light)
+            );
+        }
+    }
+
+    #[test]
+    fn os_appearance_probe_reads_the_desktop_when_the_window_cannot() {
+        if cfg!(target_os = "macos") {
+            assert!(probe_os_dark().is_some());
+        } else if !cfg!(target_os = "linux") {
+            assert_eq!(probe_os_dark(), None);
+        }
+    }
+
+    #[test]
+    fn a_light_or_dark_pin_asks_the_desktop_because_the_window_theme_is_the_pin() {
+        assert!(!os_theme_comes_from_window(
+            false,
+            Some(Some(Theme::Light)),
+            Some(Theme::Light)
+        ));
+        assert!(!os_theme_comes_from_window(
+            false,
+            Some(Some(Theme::Dark)),
+            Some(Theme::Dark)
+        ));
+        if Appearance::system_resets_native_theme() {
+            assert!(os_theme_comes_from_window(true, None, Some(Theme::Dark)));
+            assert!(os_theme_comes_from_window(
+                true,
+                Some(None),
+                Some(Theme::Light)
+            ));
+            assert!(!os_theme_comes_from_window(
+                true,
+                Some(Some(Theme::Light)),
+                Some(Theme::Light)
+            ));
+        } else {
+            assert!(!os_theme_comes_from_window(true, None, None));
+            assert!(!os_theme_comes_from_window(
+                true,
+                Some(Some(Theme::Dark)),
+                Some(Theme::Dark)
+            ));
+        }
+    }
+
+    #[test]
+    fn desktop_probe_gives_up_when_the_command_does_not_finish() {
+        assert!(
+            run_bounded_command_for("/bin/sleep", &["5"], Duration::from_millis(50)).is_none(),
+            "a hung probe must return so appearance can keep the last known value"
+        );
+    }
+
+    #[test]
+    fn desktop_probe_caps_stdout() {
+        let output = run_bounded_command_for(
+            "/usr/bin/head",
+            &["-c", "10000", "/dev/zero"],
+            OS_PROBE_TIMEOUT,
+        )
+        .expect("head can write a bounded probe payload");
+        assert!(
+            output.stdout.len() <= OS_PROBE_CAP,
+            "probe stdout is capped at {OS_PROBE_CAP} bytes, got {}",
+            output.stdout.len()
+        );
     }
 }
