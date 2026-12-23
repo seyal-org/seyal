@@ -197,6 +197,22 @@ fn nothing_runs_until_a_pod_action_is_called_and_each_call_runs_exactly_its_comm
         "--context prod --namespace other get pods -o json --request-timeout=15s --selector=app=web"
     );
 
+    let listed = activity(&e);
+    let rec = listed
+        .iter()
+        .find(|r| {
+            r["command"]
+                .as_str()
+                .is_some_and(|c| c.contains("--selector=app=web"))
+        })
+        .expect("the record of the selector call shows the selector");
+    assert!(
+        rec["command"]
+            .as_str()
+            .unwrap()
+            .contains("--request-timeout=15s"),
+        "{rec}"
+    );
     let exec = ok(
         &e.rt,
         "kube.exec_pane",
@@ -531,5 +547,96 @@ fn a_disposable_local_cluster_lists_its_pods() {
         pods["pods"].as_array().is_some_and(|p| !p.is_empty()),
         "kube-system of a live cluster has pods: {pods}"
     );
+    let _ = common::remove_own(&dir);
+}
+
+/// The live cluster the pane tests need, or a reported skip.
+fn live_context(test: &str) -> Option<String> {
+    let c = std::env::var("SEYAL_TEST_KUBE_CONTEXT")
+        .ok()
+        .filter(|c| !c.is_empty());
+    if c.is_none() {
+        common::skipped(&format!(
+            "SEYAL_TEST_KUBE_CONTEXT names no disposable cluster: {test} verified nothing"
+        ));
+    }
+    c
+}
+
+fn live_runtime(name: &str) -> (Arc<Runtime>, PathBuf) {
+    let dir = common::unique_dir(name);
+    std::fs::create_dir_all(dir.join("state")).unwrap();
+    let rt = Runtime::with_state(Some(dir.join("state").join("layout.json")));
+    if let Ok(kc) = std::env::var("SEYAL_TEST_KUBECONFIG") {
+        set(&rt, "kube.kubeconfig", &kc);
+    }
+    (rt, dir)
+}
+
+fn pane_text(rt: &Arc<Runtime>, session: &str) -> String {
+    ok(rt, "session.read", json!({"session": session}))["text"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned()
+}
+
+/// Against a real cluster: the shell, logs and forward panes run the real kubectl with the
+/// argument lists Seyal builds. `SEYAL_TEST_KUBE_POD` names a running pod of `kube-system` that
+/// listens on `SEYAL_TEST_KUBE_PORT`; without them (or a cluster) the test is reported skipped.
+#[test]
+fn a_disposable_local_cluster_runs_the_shell_logs_and_forward_panes() {
+    let Some(context) =
+        live_context("a_disposable_local_cluster_runs_the_shell_logs_and_forward_panes")
+    else {
+        return;
+    };
+    let (Ok(pod), Ok(port)) = (
+        std::env::var("SEYAL_TEST_KUBE_POD"),
+        std::env::var("SEYAL_TEST_KUBE_PORT"),
+    ) else {
+        common::skipped(
+            "SEYAL_TEST_KUBE_POD and SEYAL_TEST_KUBE_PORT name no pod: the live pane test verified nothing",
+        );
+        return;
+    };
+    let (rt, dir) = live_runtime("kubepods-live-panes");
+    let ns = "kube-system";
+    let shell = ok(
+        &rt,
+        "kube.exec_pane",
+        json!({"context": context, "namespace": ns, "pod": pod,
+        "command": ["sh", "-c", "echo seyal-live-$((6*7)); sleep 30"]}),
+    );
+    let logs = ok(
+        &rt,
+        "kube.logs_pane",
+        json!({"context": context, "namespace": ns, "pod": pod, "tail": 5}),
+    );
+    let local: u16 = 38_000 + (std::process::id() % 1000) as u16;
+    let fwd = ok(
+        &rt,
+        "kube.port_forward",
+        json!({"context": context, "namespace": ns,
+        "target": format!("pod/{pod}"), "ports": [format!("{local}:{port}")]}),
+    );
+    wait_for("the shell's answer", || {
+        pane_text(&rt, shell["session"].as_str().unwrap()).contains("seyal-live-42")
+    });
+    wait_for("log output", || {
+        !pane_text(&rt, logs["session"].as_str().unwrap())
+            .trim()
+            .is_empty()
+    });
+    wait_for("the forward's local port", || {
+        std::net::TcpStream::connect(("127.0.0.1", local)).is_ok()
+    });
+    ok(
+        &rt,
+        "forward.close",
+        json!({"forward_id": fwd["forward_id"]}),
+    );
+    wait_for("the forward to stop listening", || {
+        std::net::TcpStream::connect(("127.0.0.1", local)).is_err()
+    });
     let _ = common::remove_own(&dir);
 }
