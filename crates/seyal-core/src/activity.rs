@@ -650,7 +650,7 @@ impl Runtime {
                 json!({"agent": name, "kind": x["kind"], "state": x["state"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": x["parent"],
-                    "message": x["reported_message"], "unseen": unseen,
+                    "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,
                     "state_secs": x["state_secs"], "subagents": sub})
             })
             .collect();

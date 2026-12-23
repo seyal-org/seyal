@@ -135,7 +135,12 @@ pub(super) fn draw_tab_row_with(
     let text_x = tab_row_text_x(r);
     let mut right = x + w - 10.0;
     // The state is always a tag with its word: it takes its width first and the title gives way.
-    let status = tab.status.filter(|_| appearance.show_status);
+    let status = tab
+        .status
+        .map(|status| (status, status.tag()))
+        // An agent whose state nobody has stated still has a word, as its agent row does.
+        .or_else(|| tab.has_agent.then(|| (Status::Idle, "Unknown".to_owned())))
+        .filter(|_| appearance.show_status);
     tile(
         scene,
         [tile_x, mid - tile_size * 0.5],
@@ -146,8 +151,7 @@ pub(super) fn draw_tab_row_with(
         colors,
         appearance,
     );
-    if let Some(status) = status {
-        let word = status.tag();
+    if let Some((status, word)) = status {
         let width = super::agents::tag_width(&word);
         crate::app::chrome::status_tag(scene, [right - width, y, width, h], status, &word, colors);
         right -= width + 6.0;

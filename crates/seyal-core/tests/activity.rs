@@ -114,6 +114,37 @@ fn blocked_agents_come_first_with_a_place_to_go() {
     assert!(s["active"]["tab"].is_string());
 }
 
+/// An agent's reported wait reaches the activity read: the sidebar tells Needs you from Needs
+/// input from Background by it, and without it every blocked agent reads the same.
+#[test]
+fn an_agents_reported_wait_is_in_the_activity_read() {
+    let rt = Runtime::new();
+    for name in ["ask", "bg"] {
+        agent(&rt, name);
+    }
+    rt.call(
+        "agent.report",
+        json!({"agent":"ask","state":"blocked","wait":{"kind":"approval"}}),
+    )
+    .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"bg","state":"idle","wait":{"kind":"background",
+            "background":{"count":2,"types":["shell"]}}}),
+    )
+    .unwrap();
+    let s = rt
+        .call("activity.state", json!({"processes":false}))
+        .unwrap();
+    let wait = |n: &str| {
+        let a = s["agents"].as_array().unwrap();
+        a.iter().find(|a| a["agent"] == n).unwrap()["wait"].clone()
+    };
+    assert_eq!(wait("ask")["kind"], "approval", "{s}");
+    assert_eq!(wait("bg")["kind"], "background", "{s}");
+    assert_eq!(wait("bg")["background"]["count"], 2, "{s}");
+}
+
 fn agent(rt: &std::sync::Arc<Runtime>, name: &str) -> serde_json::Value {
     rt.call(
         "agent.start",

@@ -274,6 +274,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         process: process.map(str::to_owned),
         tile: None,
         branch: None,
+        has_agent: false,
     };
     let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
@@ -326,6 +327,7 @@ fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
         process: Some("/usr/bin/cargo".into()),
         tile: None,
         branch: Some("main".into()),
+        has_agent: false,
     };
     assert_eq!(
         draw::tab_subtitle(&tab, &appearance).as_deref(),
@@ -384,6 +386,7 @@ fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabRow {
         process: Some("cargo".into()),
         tile: None,
         branch: None,
+        has_agent: false,
     }
 }
 
@@ -432,6 +435,29 @@ fn a_tab_row_always_shows_its_state_word_and_never_a_tile_dot() {
         on_tile(&narrow),
         on_tile(&narrow_plain),
         "and never a dot on the tile"
+    );
+}
+
+#[test]
+fn an_agents_tab_with_no_verified_status_still_shows_a_word() {
+    let words = |tab: &navigator::TabRow| {
+        let scene = drawn_tab(tab, 210.0);
+        let found = |w: &str| scene.texts().iter().filter(|t| t.text == w).count();
+        (found("Unknown"), found("Idle"))
+    };
+    let agent = navigator::TabRow {
+        has_agent: true,
+        ..plain_tab(1, None)
+    };
+    assert_eq!(
+        words(&agent),
+        (1, 0),
+        "an agent with no stated status reads Unknown"
+    );
+    assert_eq!(
+        words(&plain_tab(1, None)),
+        (0, 0),
+        "a plain shell tab has no tag"
     );
 }
 
@@ -904,6 +930,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         process: Some("uv".into()),
         tile: tile.map(str::to_owned),
         branch: None,
+        has_agent: false,
     };
     let draw_with = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
