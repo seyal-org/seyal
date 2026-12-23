@@ -494,10 +494,12 @@ mod tests {
 
     #[test]
     fn a_host_that_offers_only_its_own_keys_is_exported_with_identities_only() {
-        let mut p = crate::remote::profile::Profile::default();
-        p.id = "h1".into();
-        p.label = "box".into();
-        p.host = "box.example".into();
+        let mut p = crate::remote::profile::Profile {
+            id: "h1".into(),
+            label: "box".into(),
+            host: "box.example".into(),
+            ..Default::default()
+        };
         let export = |p: &crate::remote::profile::Profile| {
             render_export(&[ExportHost {
                 profile: p.clone(),
