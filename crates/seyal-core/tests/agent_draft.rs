@@ -527,7 +527,7 @@ fn the_approval_gate_and_the_draft_guard_refuse_for_their_own_reasons() {
         ok(&rt, "agent.get", json!({"agent": "drafty"}))["person_draft"],
         true
     );
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = common::remove_own(&dir);
 }
 
 #[test]

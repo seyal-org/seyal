@@ -45,14 +45,14 @@ impl InputProfile {
         }
     }
 
-    pub(super) fn validate(&self) -> Result<(), String> {
+    pub(super) fn validate(&self) -> Result<(), &'static str> {
         for list in [&self.marks, &self.borders, &self.placeholders] {
             if list.len() > MAX_ITEMS
                 || list
                     .iter()
                     .any(|s| s.len() > 64 || s.chars().any(char::is_control))
             {
-                return Err("bad input profile".into());
+                return Err("bad input profile");
             }
         }
         // A blank or one-character placeholder would turn every draft into a hint.
@@ -66,7 +66,7 @@ impl InputProfile {
                 .chain(&self.borders)
                 .any(|s| s.trim().is_empty())
         {
-            return Err("bad input profile".into());
+            return Err("bad input profile");
         }
         Ok(())
     }
