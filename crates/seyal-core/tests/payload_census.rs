@@ -744,6 +744,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         "agents_api.rs",
         &["agent.prompt", "agent.wait", "agent.cancel"],
     ),
+    // The prompt path split out of agents_api.rs: waits for the answer to settle (`pool::wait`).
+    ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
     // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
@@ -795,7 +797,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
     ("session.rs", &[]),
-    // The engine thread's loop: waits on its own channel, never for an action.
+    // The engine thread's loop, split out of session.rs: waits on its own queue with a timeout; no
+    // action runs on it.
     ("session/engine_loop.rs", &[]),
     // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
     ("session/rejected.rs", &[]),

@@ -48,6 +48,17 @@ impl PackHooks for BrowserPack {
             .collect()
     }
 
+    fn tick_interval(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs(2))
+    }
+
+    /// Closes browsers that died or whose pane closed (BRW-02, BRW-07).
+    fn tick(&self, rt: &Arc<Runtime>) {
+        if let Some(b) = self.state.get() {
+            rt.browser_reap(b);
+        }
+    }
+
     fn shutdown(&self) {
         if let Some(b) = self.state.get() {
             for (_, x) in std::mem::take(&mut *b.open.locked()) {

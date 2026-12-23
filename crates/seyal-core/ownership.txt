@@ -70,6 +70,7 @@ runtime/sessions.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent.rs agents
+agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
@@ -167,6 +168,7 @@ layers platform work execution security agents events terminal remote plugins pe
 # domain pair appears below) fails until it is justified in the PR.
 debt activity.rs session
 debt agent.rs session
+debt agent/tests.rs session
 debt agents/lifecycle.rs pane_spawn
 debt agents/task.rs pane_spawn
 debt agents/task_limits.rs pane_spawn

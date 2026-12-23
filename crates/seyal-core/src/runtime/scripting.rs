@@ -176,6 +176,16 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// `term.scrollback_bytes`: the history each new pane keeps, in bytes.
+    pub(crate) fn setting_scrollback(&self) -> usize {
+        self.settings
+            .locked()
+            .get("term.scrollback_bytes")
+            .and_then(|v| v.as_u64())
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(crate::engine::vt::MAX_SCROLLBACK)
+    }
+
     pub(crate) fn record_input(&self, session: &str, bytes: Vec<u8>, typed: bool) {
         let mut r = self.sx.recorders.locked();
         let Some(rec) = r.get_mut(session) else {

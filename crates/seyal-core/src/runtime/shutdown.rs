@@ -71,7 +71,20 @@ impl Runtime {
             *self.orphans.locked() = crate::runtime::Orphans::default();
             (active, closing)
         };
-        for s in active.iter().map(|(_, s)| s).chain(&closing) {
+        // SIGHUP everyone, wait once for the lot, then SIGKILL the survivors: the wait is shared,
+        // so many panes cost one grace period, not one each (CNC-03).
+        let all: Vec<&Arc<Session>> = active.iter().map(|(_, s)| s).chain(&closing).collect();
+        for s in &all {
+            s.hangup();
+        }
+        let grace = std::time::Instant::now() + HANGUP_GRACE;
+        while std::time::Instant::now() < grace && !all.iter().all(|s| s.child_gone()) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for s in &all {
+            if !s.child_gone() {
+                s.kill_now();
+            }
             s.terminate();
         }
         let ids = active.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
@@ -88,6 +101,9 @@ impl Runtime {
         n
     }
 }
+
+/// How long shutdown waits, once for all panes together, after SIGHUP before it kills what is left.
+const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
 
 #[cfg(test)]
 mod tests {
@@ -405,6 +421,27 @@ mod tests {
         assert!(done.load(Ordering::SeqCst), "the short helper was joined");
         assert_eq!(report.abandoned_threads, 1, "{report:?}");
         drop(block_tx);
+    }
+
+    #[test]
+    fn many_panes_that_ignore_hangup_cost_one_grace_period() {
+        // CNC-03: the old loop paid the per-session kill wait (up to 200 ms) one after another.
+        let rt = Runtime::new();
+        for _ in 0..24 {
+            rt.call(
+                "pane.new",
+                json!({"argv":["/bin/sh", "-c", "trap '' HUP; sleep 30"]}),
+            )
+            .unwrap();
+        }
+        let started = std::time::Instant::now();
+        let report = rt.shutdown(Duration::from_secs(5));
+        assert_eq!(report.sessions_closed, 24);
+        assert!(
+            started.elapsed() < Duration::from_millis(3500),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]

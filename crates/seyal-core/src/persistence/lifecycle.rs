@@ -360,7 +360,7 @@ impl Runtime {
                 )
             }
             "core.health" => {
-                let faults: Vec<Value> = self
+                let mut faults: Vec<Value> = self
                     .st
                     .faults
                     .lock()
@@ -368,6 +368,12 @@ impl Runtime {
                     .iter()
                     .map(|f| json!({"at": f.at, "where": f.place, "message": f.message, "repaired_locks": f.repaired}))
                     .collect();
+                // A session whose engine thread panicked ended on its own: say so (SYS-05).
+                for (id, s) in self.sessions.locked().iter() {
+                    if let Some(message) = s.engine_fault() {
+                        faults.push(json!({"at": crate::security::token::now(), "where": format!("session {id} engine"), "message": self.redact_text(&message), "repaired_locks": []}));
+                    }
+                }
                 let mut packs = self.packs.store_status(self);
                 let work = packs.take("work");
                 let mut poisoned: Vec<&str> = [
@@ -476,6 +482,10 @@ impl Runtime {
                         }
                     }
                 }
+                let descriptors = {
+                    let (limit, open) = crate::platform::sys::open_files();
+                    json!({"limit": limit, "open": open, "headroom": open.map(|n| limit.saturating_sub(n as u64))})
+                };
                 let degraded = !faults.is_empty()
                     || !poisoned.is_empty()
                     || !frozen.is_empty()
@@ -492,6 +502,7 @@ impl Runtime {
                     "uptime_secs": self.sx.started.elapsed().as_secs(),
                     "limits": crate::limits::global().snapshot(),
                     "bulk_transfers": crate::bulk::open_count(self),
+                    "descriptors": descriptors,
                     "sessions": self.sessions.locked().len()}),
                 )
             }
@@ -823,6 +834,16 @@ mod tests {
             .filter(|e| e.kind == "store.frozen_change_dropped")
             .map(|e| e.data["store"].as_str().unwrap_or("").to_string())
             .collect()
+    }
+
+    /// CNC-01: health shows how many descriptors are left.
+    #[test]
+    fn health_shows_descriptor_headroom() {
+        let rt = Runtime::new();
+        let h = rt.call("core.health", json!({})).unwrap();
+        let d = &h["descriptors"];
+        assert!(d["limit"].as_u64().unwrap() > 0, "{h}");
+        assert!(d["headroom"].as_u64().unwrap() > 0, "{h}");
     }
 
     /// ARCH-F19-04: a frozen store makes the daemon degraded, and the first change it drops is

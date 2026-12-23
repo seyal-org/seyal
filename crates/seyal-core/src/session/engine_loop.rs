@@ -8,7 +8,7 @@ pub(super) fn run(
     writer: &mut Box<dyn Write + Send>,
     shared: &(Mutex<Shared>, Condvar),
     wake: &dyn Fn(),
-    (stop, interest): (&std::sync::atomic::AtomicBool, &Interest),
+    (stop, interest, pty): (&std::sync::atomic::AtomicBool, &Interest, &Mutex<Pty>),
     (cols, rows): (u16, u16),
 ) {
     let mut done = false;
@@ -93,18 +93,17 @@ pub(super) fn run(
                     }
                 }
                 Msg::PasteAndSubmit(t) => {
-                    // Paste and submit (Enter) as one atomic PTY operation
-                    if let Ok(b) = engine.encode_paste(&t) {
-                        let _ = writer.write_all(&b);
-                    }
-                    // Then send Enter as part of the same write sequence
+                    // Paste and Enter leave as one chunk, so a full queue never keeps one without
+                    // the other.
+                    let mut chunk = engine.encode_paste(&t).unwrap_or_default();
                     if let Ok(b) = engine.encode_key(&KeyPress {
                         key: crate::engine::api::Key::Enter,
                         mods: Default::default(),
                         text: Some("\r".into()),
                     }) {
-                        let _ = writer.write_all(&b);
+                        chunk.extend_from_slice(&b);
                     }
+                    let _ = writer.write_all(&chunk);
                     engine.scroll(Scroll::Bottom);
                     dirty = true;
                 }
@@ -133,6 +132,8 @@ pub(super) fn run(
                         let _ = engine.set_cell_size(w, h);
                     }
                     let _ = engine.resize(c, r);
+                    // The kernel size follows the grid, on this thread, in queue order.
+                    let _ = pty.locked().resize_with_cell_size(c, r, cell);
                     dirty = true;
                 }
                 Msg::CellSize(w, h) => {

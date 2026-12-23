@@ -291,7 +291,7 @@ impl Runtime {
         }
         let c = modes.get_mut(&key).ok_or_else(no_mode)?;
         // Clamp to the current screen (it may have resized or scrolled since).
-        c.row = c.row.min(g.len().saturating_sub(1));
+        c.clamp_to(&g);
         match m {
             "copymode.move" => {
                 let motion = need(p, "motion")?;

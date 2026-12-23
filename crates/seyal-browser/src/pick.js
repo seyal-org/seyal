@@ -22,6 +22,7 @@
     return parts.join(' > ');
   };
   const move = (e) => {
+    if (!e.isTrusted) return;
     const r = e.target.getBoundingClientRect();
     Object.assign(box.style, { left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' });
   };
@@ -36,6 +37,8 @@
     window.__seyalPickCleanup = null;
   };
   const click = (e) => {
+    // A click the page made up is not the person's pick (BRW-03).
+    if (!e.isTrusted) return;
     block(e);
     const el = e.target;
     window.__seyalPicked = el;
@@ -47,7 +50,7 @@
     }));
   };
   const key = (e) => {
-    if (e.key === 'Escape') { block(e); done(); __seyalPick(JSON.stringify({ cancelled: true })); }
+    if (e.isTrusted && e.key === 'Escape') { block(e); done(); __seyalPick(JSON.stringify({ cancelled: true })); }
   };
   addEventListener('mousemove', move, true);
   addEventListener('mousedown', block, true);
