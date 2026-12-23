@@ -436,6 +436,8 @@ pub fn render_export(hosts: &[ExportHost]) -> (String, Vec<(String, &'static str
             ("Port", p.port.map(|x| x.to_string())),
         ];
         fields.extend(identities.into_iter().map(|i| ("IdentityFile", Some(i))));
+        // A saved host that offers only its own keys (#455) is exported the same way.
+        fields.push(("IdentitiesOnly", p.identities_only.then(|| "yes".to_owned())));
         fields.extend([
             ("ProxyJump", p.proxy_jump.clone()),
             (
@@ -486,6 +488,24 @@ pub fn render_export(hosts: &[ExportHost]) -> (String, Vec<(String, &'static str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_host_that_offers_only_its_own_keys_is_exported_with_identities_only() {
+        let mut p = crate::remote::profile::Profile::default();
+        p.id = "h1".into();
+        p.label = "box".into();
+        p.host = "box.example".into();
+        let export = |p: &crate::remote::profile::Profile| {
+            render_export(&[ExportHost {
+                profile: p.clone(),
+                identities: Vec::new(),
+            }])
+            .0
+        };
+        assert!(!export(&p).contains("IdentitiesOnly"));
+        p.identities_only = true;
+        assert!(export(&p).contains("    IdentitiesOnly yes\n"));
+    }
 
     #[test]
     fn lines_split_like_ssh() {

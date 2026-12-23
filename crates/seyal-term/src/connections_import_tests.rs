@@ -151,7 +151,8 @@ fn the_import_row_opens_the_view_and_core_answers_it() {
     app.viewport_size = (1180, 740);
     app.toggle_connections();
     let rows = app.connection_row_count();
-    app.selected = rows - 1;
+    // The Import row is followed by the SSH Keys row.
+    app.selected = rows - 2;
     assert_eq!(
         app.selected_connection_target(),
         Some(Target::ImportSshConfig)

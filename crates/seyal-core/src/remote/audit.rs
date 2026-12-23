@@ -107,21 +107,35 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
             text(p, "local_path")
         ),
         "forward.open" => {
-            let flag = if p["direction"] == "reverse" {
-                "-R"
-            } else {
-                "-L"
+            // A saved rule is opened by `rule_id`: describe the forward the rule makes.
+            let rule = prof
+                .zip(p["rule_id"].as_str())
+                .and_then(|(x, id)| x.forward_rules.iter().find(|r| r.id == id));
+            let (kind, listen, target_host, target_port, expose) = match rule {
+                Some(r) => (
+                    r.kind.word(),
+                    json!(r.listen_port),
+                    r.target_host.clone().unwrap_or_else(|| "127.0.0.1".into()),
+                    json!(r.target_port),
+                    r.expose,
+                ),
+                None => (
+                    p["direction"].as_str().unwrap_or("local"),
+                    p["listen_port"].clone(),
+                    p["target_host"].as_str().unwrap_or("127.0.0.1").to_owned(),
+                    p["target_port"].clone(),
+                    p["expose"] == true,
+                ),
             };
-            let host = p["target_host"].as_str().unwrap_or("127.0.0.1");
-            let exposed = if p["expose"] == true {
-                " (exposed)"
+            let flag = super::forward::flag(kind);
+            let exposed = if expose { " (exposed)" } else { "" };
+            if kind == "dynamic" {
+                // SOCKS: no target, the connection leaves from the host.
+                let bind = if expose { "0.0.0.0" } else { "127.0.0.1" };
+                format!("{flag} {bind}:{listen}{exposed}")
             } else {
-                ""
-            };
-            format!(
-                "{flag} {}:{host}:{}{exposed}",
-                p["listen_port"], p["target_port"]
-            )
+                format!("{flag} {listen}:{target_host}:{target_port}{exposed}")
+            }
         }
         "forward.socket" => format!("-L <private socket>:{}", text(p, "remote_socket")),
         "forward.close" => format!("cancel {}", text(p, "forward_id")),
@@ -538,6 +552,30 @@ mod tests {
                 None
             ),
             "-L 4300:127.0.0.1:3000"
+        );
+        assert_eq!(
+            command_of(
+                "forward.open",
+                &json!({"direction": "dynamic", "listen_port": 1080}),
+                None
+            ),
+            "-D 127.0.0.1:1080"
+        );
+        // A saved rule is opened by its id; the record describes the forward the rule makes.
+        let mut prof = crate::remote::profile::Profile::default();
+        prof.forward_rules.push(crate::remote::forward_rules::ForwardRule {
+            id: "r1".into(),
+            kind: crate::remote::forward::Kind::Local,
+            listen_port: 8080,
+            target_host: Some("db".into()),
+            target_port: Some(5432),
+            label: None,
+            auto_start: false,
+            expose: false,
+        });
+        assert_eq!(
+            command_of("forward.open", &json!({"rule_id": "r1"}), Some(&prof)),
+            "-L 8080:db:5432"
         );
         assert_eq!(
             command_of("remote.read_file", &json!({"path": "/etc/hosts"}), None),
