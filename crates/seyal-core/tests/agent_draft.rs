@@ -722,6 +722,11 @@ fn input_while_a_dialog_shows_still_will_not_send_a_draft() {
     });
     person_types(&r, "dlg2", "half");
     past_grace();
+    // The dialog still stands beside the draft: the agent is blocked, so this is the
+    // dialog branch of the guard and not the plain draft one.
+    until("blocked", || {
+        (ok(&r, "agent.get", json!({"agent": "dlg2"}))["state"] == "blocked").then_some(())
+    });
     let sid = session(&r, "dlg2");
     let grant = Caller {
         token: Some("t".into()),
@@ -738,7 +743,9 @@ fn input_while_a_dialog_shows_still_will_not_send_a_draft() {
 }
 
 /// A person's key is never refused or held by the guard: a thousand keys on an idle agent pane,
-/// with the per-key time recorded (run with --nocapture).
+/// with the per-key time recorded (run with --nocapture). Measured in release: about 4 us per
+/// key without the post-write dialog check and 21 us with it; 1000 us catches a guard that
+/// reads the screen or takes a lock that waits, and leaves room for a loaded machine.
 #[test]
 fn a_persons_keys_are_not_held_by_the_guard() {
     let r = Runtime::new();
@@ -754,12 +761,12 @@ fn a_persons_keys_are_not_held_by_the_guard() {
     }
     let per = t.elapsed().as_secs_f64() * 1e6 / 1000.0;
     eprintln!("PER_KEY_US session.type_text on an agent pane: {per:.1}");
-    assert!(per < 5000.0, "{per} us per key");
+    assert!(per < 1000.0, "{per} us per key");
     let t = Instant::now();
     for _ in 0..1000 {
         ok(&r, "session.send_key", json!({"session": sid, "key": "b"}));
     }
     let per = t.elapsed().as_secs_f64() * 1e6 / 1000.0;
     eprintln!("PER_KEY_US session.send_key on an agent pane: {per:.1}");
-    assert!(per < 5000.0, "{per} us per key");
+    assert!(per < 1000.0, "{per} us per key");
 }
