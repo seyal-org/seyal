@@ -421,7 +421,7 @@ impl App {
         row.as_object_mut().map(|o| o.remove("run"));
         row["name"] = json!("host.copy_from");
         row["key"] = json!(format!("host.copy_from:{}", saved.id));
-        row["keywords"] = json!("download copy file scp get");
+        row["keywords"] = json!(format!("Download from {label} download copy file scp get"));
         row["args"] = json!([
             {"name": "host_id", "type": "string", "required": true},
             {"name": "remote_path", "type": "string", "required": true},

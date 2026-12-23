@@ -62,7 +62,7 @@ cp /bin/sleep "$work/bin/k9s"
 if command -v codesign >/dev/null 2>&1; then codesign -f -s - "$work/bin/k9s" 2>/dev/null || true; fi
 unset KUBECONFIG
 cd "$root"
-for scene in empty many search groups keys agents; do
+for scene in empty many search groups keys agents transfer; do
   echo "== $scene"
   "$term" --snapshot "$work/last.png" --size 1280x720 --scale 3 \
     --script "docs/screens/connections/$scene.json"
