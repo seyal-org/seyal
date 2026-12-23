@@ -10,6 +10,10 @@
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
 }
 
+.flip.wide {
+  grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
+}
+
 .flip .copy {
   order: 2;
 }
@@ -302,25 +306,36 @@
   outline-offset: 2px;
 }
 
+.pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.outcome {
+  display: grid;
+  gap: 10px;
+}
+
 .door {
   display: grid;
   align-content: start;
-  min-height: 250px;
+  /* The code panel takes the picture's box, so switching ways never moves what is below. */
+  min-width: 0;
 }
 
 .code {
   margin: 0;
-  padding: 22px;
+  aspect-ratio: 8 / 5;
+  overflow: auto;
+  padding: 18px;
   border-radius: 12px;
   border: 1px solid var(--line);
   background: var(--surface-card);
   font: 0.9rem / 1.7 var(--mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-}
-
-.door .shot {
-  max-width: 560px;
 }
 
 .same {
@@ -330,7 +345,11 @@
 
 @media (max-width: 860px) {
   .stage,
-  .flip {
+  .flip,
+  .flip.wide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pair {
     grid-template-columns: minmax(0, 1fr);
   }
   .flip .copy {

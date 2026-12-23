@@ -9,7 +9,6 @@ import { NeedsYou } from '@/components/scenes/needs-you/NeedsYou';
 import { Asks, Doors, Handover } from '@/components/scenes/Stages';
 import { Exploded } from '@/components/scenes/exploded/Exploded';
 import { Follow } from '@/components/scenes/follow/Follow';
-import { RealApp } from '@/components/scenes/real-app/RealApp';
 
 export type HomeSection = {
   readonly id: string;
@@ -21,7 +20,6 @@ export type HomeSection = {
 export const HOME_SECTIONS: readonly HomeSection[] = [
   { id: 'compare', Component: Compare },
   { id: 'needs-you', Component: NeedsYou },
-  { id: 'real-app', Component: RealApp },
   { id: 'handover', Component: Handover },
   { id: 'asks', Component: Asks },
   { id: 'how', Component: Exploded },

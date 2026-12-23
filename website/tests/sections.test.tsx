@@ -23,10 +23,10 @@ const flapWords = (row: Element) =>
 
 describe('Home sections (server-rendered content)', () => {
   it('lists the sections in order with the anchors the hero links to', () => {
-    expect(HOME_SECTIONS.map((s) => s.id)).toEqual(['compare', 'needs-you', 'real-app', 'handover', 'asks', 'how', 'doors', 'follow']);
+    expect(HOME_SECTIONS.map((s) => s.id)).toEqual(['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']);
     const { container } = renderHome();
     const ids = [...container.querySelectorAll('main section[id], section[id]')].map((s) => s.id);
-    expect(ids).toEqual(['compare', 'needs-you', 'real-app', 'handover', 'asks', 'how', 'doors', 'follow']);
+    expect(ids).toEqual(['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']);
   });
 
   it('keeps one h1 and one h2 per section, each labelling its landmark', () => {
@@ -36,14 +36,13 @@ describe('Home sections (server-rendered content)', () => {
     expect(h2).toEqual([
       'Same work. Different terminal.',
       'Know which one needs you.',
-      'A pane that needs you gets an amber outline.',
       'Agents hand off. You stay informed.',
       'It asks. You decide, once.',
       'Close the window. Your work keeps going.',
       'Every button is an action.',
       'Seyal is in preview.',
     ]);
-    for (const id of ['compare', 'needs-you', 'real-app', 'handover', 'asks', 'how', 'doors', 'follow']) {
+    for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']) {
       const s = container.querySelector(`#${id}`)!;
       expect(screen.getByRole('region', { name: s.querySelector('h2')!.textContent! })).toBe(s);
     }
@@ -88,21 +87,6 @@ describe('Home sections (server-rendered content)', () => {
     expect(pane.textContent).not.toMatch(/seyal/i);
   });
 
-  it('real app: one sized lazy image with alt text and no caption', () => {
-    renderHome();
-    const section = document.getElementById('real-app')!;
-    const imgs = section.querySelectorAll('img');
-    expect(imgs).toHaveLength(1);
-    expect(section.querySelector('figcaption')).toBeNull();
-    for (const img of imgs) {
-      expect(img).toHaveAttribute('width', '1920');
-      expect(img).toHaveAttribute('height', '1080');
-      expect(img).toHaveAttribute('loading', 'lazy');
-      expect(img.getAttribute('alt')!.length).toBeGreaterThan(40);
-      expect(img.getAttribute('srcset')!.split(', ')).toHaveLength(3);
-    }
-    expect(section.querySelectorAll('picture source[type="image/avif"]').length).toBe(imgs.length);
-  });
 });
 
 describe('closing view, actions and follow sections', () => {

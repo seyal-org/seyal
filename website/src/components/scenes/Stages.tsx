@@ -6,7 +6,8 @@ import section from '../home/Section.module.css';
 import styles from './stages/Stage.module.css';
 
 const SIZES = '(min-width: 1100px) 700px, 100vw';
-const pic = (id: Parameters<typeof AppPicture>[0]['id'], alt: string) => <AppPicture id={id} alt={alt} sizes={SIZES} />;
+const HALF = '(min-width: 1100px) 400px, 100vw';
+const pic = (id: Parameters<typeof AppPicture>[0]['id'], alt: string, sizes = SIZES) => <AppPicture id={id} alt={alt} sizes={sizes} />;
 
 /** "Agents hand off. You stay informed." Drag a task to the receiving agent. Captures of two stand-in agents. */
 export function Handover() {
@@ -52,14 +53,14 @@ export function Asks() {
 export function Doors() {
   return (
     <section id="doors" className={section.section} aria-labelledby="doors-title">
-      <div className={`${styles.stage} ${styles.flip}`}>
+      <div className={`${styles.stage} ${styles.flip} ${styles.wide}`}>
         <div className={styles.copy}>
           <h2 id="doors-title">Every button is an action.</h2>
           <p>The palette, command line, socket and MCP call the same registry.</p>
         </div>
         <DoorsDemo
-          palette={pic('palette-pane', 'The Seyal command palette filtered to split, with Split Pane highlighted.')}
-          result={pic('split-right', 'The Seyal window after the split: one tab, two panes side by side.')}
+          palette={pic('palette-pane', 'The Seyal command palette filtered to split, with Split Pane highlighted.', HALF)}
+          result={pic('split-right', 'The Seyal window after the split: one tab, two panes side by side.', HALF)}
         />
       </div>
     </section>

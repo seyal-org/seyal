@@ -44,13 +44,6 @@ test.describe('home sections without JavaScript', () => {
     await expect(row(page, 'refactor')).toContainText('status observed');
     expect(await agentWord(page)).toBe('Needs input');
     await expect(row(page, 'refactor')).toHaveAttribute('data-state', 'needs');
-    const captions = await page.locator('#real-app figcaption').allTextContents();
-    expect(captions).toHaveLength(2);
-    for (const c of captions) {
-      expect(c).toMatch(
-        /Synthetic sample from a development build, rendered offscreen by the scene runner\. Added to the repository in [0-9a-f]{9}\./,
-      );
-    }
     await page.getByRole('link', { name: 'See the difference' }).click();
     await expect(page).toHaveURL(/#compare$/);
   });
@@ -228,7 +221,7 @@ test.describe('real app images', () => {
       }).observe({ type: 'layout-shift', buffered: true });
     });
     await gotoReady(page, '/');
-    for (const id of ['compare', 'needs-you', 'real-app']) {
+    for (const id of ['compare', 'needs-you']) {
       await bring(page, id);
       await page.waitForTimeout(500);
     }
@@ -237,7 +230,7 @@ test.describe('real app images', () => {
       .toBe(true);
     const cls = await page.evaluate(() => (window as unknown as { __cls: number }).__cls);
     expect(cls).toBeLessThan(0.02);
-    const dims = await page.locator('#compare img, #real-app img').evaluateAll((imgs) =>
+    const dims = await page.locator('#compare img').evaluateAll((imgs) =>
       (imgs as HTMLImageElement[]).map((i) => ({
         w: i.width,
         h: i.height,
@@ -255,33 +248,13 @@ test.describe('real app images', () => {
       expect(Math.abs(d.h / d.w - 9 / 16)).toBeLessThan(0.01);
     }
   });
-
-  test('the parallax moves the figures with a transform only (no layout change), and not with motion off', async ({
-    page,
-  }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await gotoReady(page, '/');
-    await page.locator('[data-hero-state="idle"]').waitFor({ state: 'attached', timeout: 20_000 });
-    const fig = page.locator('#real-app figure').nth(1);
-    const slot = page.locator('#real-app figure').nth(1).locator('xpath=..');
-    await bring(page, 'real-app');
-    await page.evaluate(() => window.scrollBy({ top: -150, behavior: 'instant' }));
-    await expect.poll(() => fig.evaluate((e) => e.style.getPropertyValue('--py')), { timeout: 15_000 }).not.toBe('');
-    const slotBefore = await slot.boundingBox();
-    await page.evaluate(() => window.scrollBy({ top: -120, behavior: 'instant' }));
-    await page.waitForTimeout(400);
-    const slotAfter = await slot.boundingBox();
-    expect(slotAfter!.y - slotBefore!.y).toBeGreaterThan(100); // the slot (layout) scrolled normally
-    await page.getByRole('button', { name: 'Motion' }).click();
-    expect(await fig.evaluate((e) => getComputedStyle(e).transform)).toBe('none');
-  });
 });
 
 test.describe('home sections: CSP, idle frames, axe', () => {
   test('no CSP violations or console errors through all sections and interactions', async ({ page }) => {
     const watch = await watchViolations(page);
     await gotoReady(page, '/');
-    for (const id of ['compare', 'needs-you', 'real-app']) await bring(page, id);
+    for (const id of ['compare', 'needs-you']) await bring(page, id);
     await bring(page, 'compare');
     await page.getByRole('slider').focus();
     await page.keyboard.press('ArrowLeft');

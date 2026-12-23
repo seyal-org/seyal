@@ -59,19 +59,23 @@ export function DoorsDemo({ palette, result }: { palette: ReactNode; result: Rea
           </button>
         ))}
       </div>
-      <div className={styles.door} aria-live="polite">
-        {door?.code ? (
-          <pre className={styles.code}>
-            <code ref={code}>{door.code}</code>
-          </pre>
-        ) : (
-          <figure className={styles.shot}>{palette}</figure>
-        )}
+      <div className={styles.pair}>
+        <div className={styles.door} aria-live="polite">
+          {door?.code ? (
+            <pre className={styles.code}>
+              <code ref={code}>{door.code}</code>
+            </pre>
+          ) : (
+            <figure className={styles.shot}>{palette}</figure>
+          )}
+        </div>
+        <div className={styles.outcome}>
+          <p className={styles.same} aria-hidden="true">
+            Same action. Same result.
+          </p>
+          <figure className={styles.shot}>{result}</figure>
+        </div>
       </div>
-      <p className={styles.same} aria-hidden="true">
-        Same action. Same result.
-      </p>
-      <figure className={styles.shot}>{result}</figure>
     </div>
   );
 }
