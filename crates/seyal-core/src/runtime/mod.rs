@@ -138,11 +138,9 @@ pub struct Runtime {
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
-    pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
     pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
-    /// Off-lock writers of the two whole-file stores (`store_writer`; order: before the
-    /// store's own lock).
-    pub(crate) work_w: crate::store_writer::Writer,
+    /// Off-lock writer of the settings file (`store_writer`; order: before the store's own lock).
+    /// The work store's writer is owned by the Review pack (`packs::review`).
     pub(crate) settings_w: crate::store_writer::Writer,
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
@@ -402,10 +400,6 @@ impl Runtime {
         claim: Option<crate::statelock::Claim>,
         policy: crate::device_policy::PolicySources,
     ) -> Arc<Runtime> {
-        let work_dir = state_file
-            .as_ref()
-            .and_then(|f| f.parent())
-            .map(|d| d.join("work"));
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
         // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
@@ -485,7 +479,6 @@ impl Runtime {
             // A session id is never issued twice, across restarts too: a token or stored creator
             // limited to s5 must not reach a later, different s5.
             .max(hwm);
-        let work = crate::work::Store::load(work_dir);
         let device_policy = Arc::new(crate::device_policy::DevicePolicy::load(&policy));
         let mut settings =
             crate::settings::Settings::load_for_install(settings_file, existing_install);
@@ -527,11 +520,7 @@ impl Runtime {
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
-            work_w: crate::store_writer::Writer::new(work.dirty.clone()),
             settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
-            work: crate::lockrank::Hooked::new(work, |s| {
-                s.store.frozen.get_or_insert_with(|| POISONED.into());
-            }),
             settings: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::SETTINGS,
                 "settings",
@@ -544,7 +533,7 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
-            more: Arc::new(crate::runtime::families::State::new(state_dir)),
+            more: Arc::new(crate::runtime::families::State::new(state_dir.clone())),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
                 reserved: hwm,
@@ -569,7 +558,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            packs: crate::packs::hooks::builtin(data_dir.clone()),
+            packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone()),
             device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
@@ -772,15 +761,17 @@ impl Runtime {
         // From here the successor owns the files: a change this runtime still accepts is kept in
         // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
         // lifts it if the handoff does not happen.
-        let w = self.work_w.hold();
-        let s = self.settings_w.hold();
-        for frozen in [
-            &mut self.work.locked().store.frozen,
-            &mut self.settings.locked().store.frozen,
-        ] {
-            frozen.get_or_insert_with(|| HANDED_OFF.into());
+        // Each pack's stores freeze themselves (a store not opened yet is frozen when it opens).
+        self.packs.freeze(self, HANDED_OFF);
+        {
+            let s = self.settings_w.hold();
+            self.settings
+                .locked()
+                .store
+                .frozen
+                .get_or_insert_with(|| HANDED_OFF.into());
+            drop(s);
         }
-        drop((w, s));
         {
             // The layout file and its id marks are the successor's too (a layout change is still
             // acknowledged, in memory only, until this process exits).
@@ -814,19 +805,15 @@ impl Runtime {
                 *self.state_lock.locked() = Some(c);
                 // Ours again: lift the freeze and write what memory holds (a change that was
                 // refused or dropped while handed off may have reached memory first).
+                self.packs.thaw(self, HANDED_OFF);
                 {
-                    let w = self.work_w.hold();
                     let s = self.settings_w.hold();
-                    for (frozen, dirty) in [
-                        (&mut self.work.locked().store.frozen, &self.work_w),
-                        (&mut self.settings.locked().store.frozen, &self.settings_w),
-                    ] {
-                        if frozen.as_deref() == Some(HANDED_OFF) {
-                            *frozen = None;
-                            dirty.mark();
-                        }
+                    let mut st = self.settings.locked();
+                    if st.store.frozen.as_deref() == Some(HANDED_OFF) {
+                        st.store.frozen = None;
+                        self.settings_w.mark();
                     }
-                    drop((w, s));
+                    drop((st, s));
                 }
                 {
                     let _writes = self.save_written.locked();
@@ -864,7 +851,7 @@ impl Runtime {
     /// Writes the settings and work files if they are behind memory (a failed earlier write), with
     /// no data lock held across the I/O (`store_writer`).
     pub(crate) fn flush_stores(&self) {
-        self.flush_work(self.work_w.upto_now());
+        self.packs.flush(self);
         self.flush_settings(self.settings_w.upto_now());
     }
 
@@ -906,19 +893,6 @@ impl Runtime {
             || self.settings_w.upto_now(),
             || self.settings.locked().store.frozen.is_some(),
         )
-    }
-
-    /// Returns when the work file covers change `upto` (see `store_writer`); then removes the
-    /// blobs of records that write removed (never before: a blob is deleted only once the
-    /// record that named it is gone from disk).
-    pub(crate) fn flush_work(&self, upto: u64) {
-        self.work_w.flush(
-            upto,
-            || self.work.locked().snapshot(),
-            |r| self.work.locked().commit_write(r),
-        );
-        let covered = self.work_w.covered();
-        self.work.locked().reap_blobs(covered);
     }
 
     pub(crate) fn flush_settings(&self, upto: u64) {

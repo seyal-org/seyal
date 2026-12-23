@@ -105,7 +105,7 @@ fn a_slow_work_write_holds_no_data_lock_and_the_reply_waits_for_it() {
     let d = dir("f19-w-slow-work");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     let slow = Arc::new(Slow::default());
-    rt.work_w.set_inject(Some(slow.clone()));
+    rt.work_w().set_inject(Some(slow.clone()));
     let first = {
         let rt = rt.clone();
         std::thread::spawn(move || rt.call("task.create", json!({"title": "a"})).map(|_| ()))
@@ -114,7 +114,7 @@ fn a_slow_work_write_holds_no_data_lock_and_the_reply_waits_for_it() {
     // The file write is in progress: the store's lock is free for readers and writers, and the
     // change is in memory before it is on disk.
     let r = rt.clone();
-    assert_eq!(finishes(move || r.work.locked().tasks.len()), 1);
+    assert_eq!(finishes(move || r.work().locked().tasks.len()), 1);
     let second = {
         let rt = rt.clone();
         std::thread::spawn(move || rt.call("task.create", json!({"title": "b"})).map(|_| ()))
@@ -191,7 +191,7 @@ fn concurrent_callers_share_a_write() {
     let d = dir("f19-w-group");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     let inj = Arc::new(CountSyncs::default());
-    rt.work_w.set_inject(Some(inj.clone()));
+    rt.work_w().set_inject(Some(inj.clone()));
     let mut threads = vec![];
     let first = {
         let rt = rt.clone();
@@ -207,7 +207,7 @@ fn concurrent_callers_share_a_write() {
     }
     // All eight are in memory (and so waiting on the write lock) before the first write ends.
     let t = Instant::now();
-    while rt.work.locked().tasks.len() < 9 {
+    while rt.work().locked().tasks.len() < 9 {
         assert!(t.elapsed() < DEADLINE, "the callers never arrived");
         std::thread::yield_now();
     }
@@ -286,7 +286,7 @@ fn a_fault_at_every_step_keeps_the_file_whole_and_is_reported_and_retried() {
                 let rt = Runtime::with_state(Some(d.join("layout.json")));
                 fn w<'a>(rt: &'a Arc<Runtime>, store: &str) -> &'a Writer {
                     if store == "work" {
-                        &rt.work_w
+                        rt.work_w()
                     } else {
                         &rt.settings_w
                     }
@@ -339,7 +339,7 @@ fn a_fault_at_every_step_keeps_the_file_whole_and_is_reported_and_retried() {
                 // A restart after the failure loads a whole store (the crash case: what is on disk).
                 let again = Runtime::with_state(Some(d.join("layout.json")));
                 let seen = if store == "work" {
-                    again.work.locked().tasks.len() as u64
+                    again.work().locked().tasks.len() as u64
                 } else {
                     again.settings.locked().values["ui.sidebar_width"]
                         .as_u64()
@@ -372,18 +372,18 @@ fn a_freeze_beats_a_pending_write() {
     let file = d.join("work").join("work.json");
     let before = std::fs::read(&file).unwrap();
     // The disk refuses the next write, so change b is pending ...
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Rename,
         Fault::Fail(std::io::ErrorKind::PermissionDenied),
     ))));
     rt.call("task.create", json!({"title": "b"})).unwrap();
-    assert!(rt.work_w.pending());
+    assert!(rt.work_w().pending());
     // ... and a freeze lands before the retry (what `store.rollback` does: the write lock first).
     {
-        let _writes = rt.work_w.hold();
-        rt.work.locked().store.frozen = Some("rolled back".into());
+        let _writes = rt.work_w().hold();
+        rt.work().locked().store.frozen = Some("rolled back".into());
     }
-    rt.work_w.set_inject(None);
+    rt.work_w().set_inject(None);
     rt.flush_stores();
     assert_eq!(
         std::fs::read(&file).unwrap(),
@@ -391,11 +391,11 @@ fn a_freeze_beats_a_pending_write() {
         "a frozen store was written"
     );
     assert!(
-        rt.work.locked().store.change_dropped,
+        rt.work().locked().store.change_dropped,
         "the change dropped by the freeze was not signalled"
     );
     assert!(
-        !rt.work_w.pending(),
+        !rt.work_w().pending(),
         "a dropped change is not retried forever"
     );
 }
@@ -406,13 +406,13 @@ fn shutdown_writes_what_a_failed_save_left_behind() {
     let d = dir("f19-w-shutdown");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     rt.call("task.create", json!({"title": "a"})).unwrap();
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Create,
         Fault::Fail(std::io::ErrorKind::StorageFull),
     ))));
     rt.call("task.create", json!({"title": "b"})).unwrap();
     assert_eq!(tasks_on_disk(&d), 1);
-    rt.work_w.set_inject(None);
+    rt.work_w().set_inject(None);
     rt.shutdown(Duration::from_secs(5));
     assert_eq!(tasks_on_disk(&d), 2);
 }
@@ -459,7 +459,7 @@ fn a_gc_blob_is_deleted_only_after_its_record_removal_is_durable() {
         .join(a["sha256"].as_str().unwrap());
     assert!(blob.exists());
     // The disk refuses the write that removes the record: the blob must stay.
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Rename,
         Fault::Fail(std::io::ErrorKind::PermissionDenied),
     ))));
@@ -475,7 +475,7 @@ fn a_gc_blob_is_deleted_only_after_its_record_removal_is_durable() {
         Some(1)
     );
     // The retry writes the removal, and only then is the blob deleted.
-    rt.work_w.set_inject(None);
+    rt.work_w().set_inject(None);
     rt.flush_stores();
     assert!(!blob.exists());
     assert_eq!(
@@ -545,13 +545,13 @@ fn a_blob_put_again_after_gc_is_never_deleted_by_the_pending_gc() {
     };
     let h = put(&rt);
     let blob = d.join("work").join("blobs").join(&h);
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Rename,
         Fault::Fail(std::io::ErrorKind::PermissionDenied),
     ))));
     rt.call("attachment.gc", json!({})).unwrap();
     assert_eq!(put(&rt), h);
-    rt.work_w.set_inject(None);
+    rt.work_w().set_inject(None);
     rt.call("task.create", json!({"title": "heal"})).unwrap();
     assert!(blob.exists(), "the live attachment's blob was deleted");
     assert!(rt.call("attachment.get", json!({"sha256": h})).is_ok());
@@ -609,7 +609,7 @@ fn privacy_delete_reports_a_write_the_disk_refused() {
         .join("work")
         .join("blobs")
         .join(a["sha256"].as_str().unwrap());
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Rename,
         Fault::Fail(std::io::ErrorKind::PermissionDenied),
     ))));
@@ -629,7 +629,7 @@ fn privacy_delete_reports_a_write_the_disk_refused() {
         "the blob went before its record's removal was durable"
     );
     // The retry succeeds and the data is gone.
-    rt.work_w.set_inject(None);
+    rt.work_w().set_inject(None);
     rt.flush_stores();
     assert!(!blob.exists());
 }
@@ -662,7 +662,7 @@ fn after_a_handoff_changes_are_refused_not_acknowledged() {
             (acked, refused)
         })
     };
-    while rt.work.locked().tasks.len() < 50 {
+    while rt.work().locked().tasks.len() < 50 {
         std::thread::yield_now();
     }
     rt.release_state_lock();
@@ -710,7 +710,7 @@ fn a_work_rollback_waits_for_a_write_in_progress() {
     let restored = br#"{"tasks":[],"records":[]}"#.to_vec();
     std::fs::write(crate::store_schema::backup_path(&file, 0), &restored).unwrap();
     let slow = Arc::new(Slow::default());
-    rt.work_w.set_inject(Some(slow.clone()));
+    rt.work_w().set_inject(Some(slow.clone()));
     let writer = {
         let rt = rt.clone();
         std::thread::spawn(move || rt.call("task.create", json!({"title": "b"})).map(|_| ()))
@@ -762,14 +762,14 @@ fn a_freeze_landing_while_a_change_waits_is_never_acknowledged() {
             };
             let pending_in_memory = |rt: &Arc<Runtime>| {
                 if store == "work" {
-                    rt.work.locked().tasks.len() >= 2
+                    rt.work().locked().tasks.len() >= 2
                 } else {
                     rt.settings.locked().values["ui.sidebar_width"] == json!(22)
                 }
             };
             change(&rt, 1).unwrap();
             let writer = if store == "work" {
-                &rt.work_w
+                rt.work_w()
             } else {
                 &rt.settings_w
             };
@@ -797,7 +797,7 @@ fn a_freeze_landing_while_a_change_waits_is_never_acknowledged() {
                     let rt = rt.clone();
                     let _ = std::thread::spawn(move || {
                         if store == "work" {
-                            let _g = rt.work.locked();
+                            let _g = rt.work().locked();
                             panic!("poison the work lock");
                         } else {
                             let _g = rt.settings.locked();
@@ -813,7 +813,7 @@ fn a_freeze_landing_while_a_change_waits_is_never_acknowledged() {
                         "rolled back"
                     };
                     if store == "work" {
-                        rt.work.locked().store.frozen = Some(why.into());
+                        rt.work().locked().store.frozen = Some(why.into());
                     } else {
                         rt.settings.locked().store.frozen = Some(why.into());
                     }
@@ -844,13 +844,13 @@ fn a_handoff_writes_a_failed_save_first() {
     let d = dir("f19-w-handoff-flush");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     rt.call("task.create", json!({"title": "a"})).unwrap();
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Rename,
         Fault::Fail(std::io::ErrorKind::PermissionDenied),
     ))));
     rt.call("task.create", json!({"title": "b"})).unwrap();
     assert_eq!(tasks_on_disk(&d), 1);
-    rt.work_w.set_inject(None);
+    rt.work_w().set_inject(None);
     rt.release_state_lock();
     assert_eq!(tasks_on_disk(&d), 2);
 }
@@ -889,13 +889,13 @@ fn a_blob_named_by_the_file_just_written_is_never_reaped() {
         .unwrap()
         .to_string();
     let blob = d.join("work").join("blobs").join(&h);
-    rt.work_w.set_inject(Some(Arc::new(At(
+    rt.work_w().set_inject(Some(Arc::new(At(
         Step::Rename,
         Fault::Fail(std::io::ErrorKind::PermissionDenied),
     ))));
     rt.call("attachment.gc", json!({})).unwrap();
     let slow = Arc::new(Slow::default());
-    rt.work_w.set_inject(Some(slow.clone()));
+    rt.work_w().set_inject(Some(slow.clone()));
     let put = {
         let (rt, data) = (rt.clone(), data.clone());
         std::thread::spawn(move || rt.call("attachment.put", data))
@@ -903,7 +903,7 @@ fn a_blob_named_by_the_file_just_written_is_never_reaped() {
     slow.wait_entered();
     {
         // A second gc, applied to memory while the put's write stalls (not yet written).
-        let mut s = rt.work.locked();
+        let mut s = rt.work().locked();
         s.attachment_gc();
         s.save();
     }
