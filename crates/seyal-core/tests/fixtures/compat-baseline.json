@@ -1,0 +1,8421 @@
+{
+  "baseline": 1,
+  "error_details": {
+    "disabled": {
+      "carried": "one JSON object at the end of the message",
+      "fields": [
+        "pack",
+        "reason",
+        "can_enable_by"
+      ]
+    }
+  },
+  "errors": [
+    "active_writer",
+    "agent_replaced",
+    "already_done",
+    "ambiguous",
+    "approval_required",
+    "auth_failed",
+    "bad_nonce",
+    "bad_token",
+    "base_mismatch",
+    "blocked",
+    "browser_closed",
+    "browser_failed",
+    "browser_unavailable",
+    "busy",
+    "checkpoint_root_mismatch",
+    "checkpoint_root_unproven",
+    "commit_failed",
+    "confirm_required",
+    "confirmation_mismatch",
+    "confirmation_required",
+    "conflict",
+    "conflicts",
+    "connect_failed",
+    "connection_dropped",
+    "copy_failed",
+    "denied",
+    "depth",
+    "dirty_base",
+    "disabled",
+    "duplicate_chunk",
+    "excluded_overwrite",
+    "expired",
+    "fetch_failed",
+    "forward_failed",
+    "gate_not_satisfied",
+    "gh_unavailable",
+    "git_failed",
+    "handoff_failed",
+    "hash_mismatch",
+    "hook_profile_changed",
+    "host_key",
+    "human_active",
+    "image_too_large",
+    "in_progress",
+    "incompatible",
+    "incompatible_protocol",
+    "incomplete",
+    "integrity_failed",
+    "internal",
+    "invalid_index",
+    "invalid_manifest",
+    "invalid_params",
+    "invalid_state",
+    "invalid_view",
+    "io",
+    "io_failed",
+    "limit",
+    "limit_depth",
+    "limit_fanout",
+    "mailbox_full",
+    "merge_failed",
+    "migration_failed",
+    "missing_chunk",
+    "missing_feature",
+    "mutated",
+    "navigation_failed",
+    "network",
+    "no_grant",
+    "no_image",
+    "no_keys",
+    "no_remote",
+    "no_responder",
+    "no_rule",
+    "not_a_repository",
+    "not_active",
+    "not_approved",
+    "not_at_turn_boundary",
+    "not_blocked",
+    "not_clickable",
+    "not_configured",
+    "not_connected",
+    "not_fast_forward",
+    "not_fillable",
+    "not_found",
+    "not_installed",
+    "not_pushed",
+    "not_ready",
+    "not_resumable",
+    "nothing_to_commit",
+    "nothing_to_send",
+    "nothing_to_verify",
+    "outcome_uncertain",
+    "panic",
+    "persist_failed",
+    "plugin_failed",
+    "policy",
+    "port_in_use",
+    "pr_failed",
+    "private",
+    "protected",
+    "push_failed",
+    "quota",
+    "ref_unresolved",
+    "refused",
+    "remote_failed",
+    "replay",
+    "report_changed",
+    "reserved_key",
+    "resize_denied",
+    "resize_failed",
+    "review_required",
+    "revision_changed",
+    "screen_changed",
+    "script_error",
+    "secret_unavailable",
+    "shutting_down",
+    "spawn_failed",
+    "stale",
+    "stale_plan",
+    "stale_prompt",
+    "stale_ref",
+    "store_frozen",
+    "taken_over",
+    "timeout",
+    "too_large",
+    "tool_error",
+    "transport_error",
+    "turn_replaced",
+    "unavailable",
+    "unknown_method",
+    "unsupported",
+    "unsupported_flag",
+    "unsupported_option",
+    "unsupported_version",
+    "untrusted_ownership",
+    "untrusted_repository",
+    "verification",
+    "version",
+    "weakens_approvals"
+  ],
+  "events": [
+    "agent.answered",
+    "agent.attached",
+    "agent.children_settled",
+    "agent.closed",
+    "agent.delegated",
+    "agent.detected",
+    "agent.handover",
+    "agent.handover_delivered",
+    "agent.handover_undelivered",
+    "agent.mail",
+    "agent.manifest",
+    "agent.released",
+    "agent.removed",
+    "agent.renamed",
+    "agent.reply_delivered",
+    "agent.seen",
+    "agent.started",
+    "agent.state",
+    "alert.cleared",
+    "alert.new",
+    "approval.used",
+    "artifact.registered",
+    "bench.tick",
+    "browser.closed",
+    "browser.opened",
+    "capture.started",
+    "capture.stopped",
+    "checkpoint.auto",
+    "checkpoint.auto_failed",
+    "clipboard.consent_needed",
+    "clipboard.denied",
+    "clipboard.written",
+    "config.reloaded",
+    "dispatch.launched",
+    "fan.selected",
+    "forward.closed",
+    "forward.opened",
+    "git.trust",
+    "history.restored",
+    "host.added",
+    "host.state",
+    "job.cancel_report",
+    "job.finished",
+    "job.started",
+    "keys.changed",
+    "layout.changed",
+    "pack.changed",
+    "plugin.action",
+    "plugin.activated",
+    "plugin.cleaned",
+    "plugin.disabled",
+    "plugin.revision_changed",
+    "plugin.unlinked",
+    "power.keep_awake",
+    "receipt.finished",
+    "receipt.resolved",
+    "receipt.started",
+    "remote.session_opened",
+    "request.created",
+    "request.withdrawn",
+    "resume.dropped",
+    "script.handler_error",
+    "script.subscription_ended",
+    "session.bell",
+    "session.closed",
+    "session.created",
+    "session.renamed",
+    "session.resize_owner",
+    "session.restored",
+    "session.resumed",
+    "settings.changed",
+    "ship.committed",
+    "ship.merged",
+    "ship.pushed",
+    "store.frozen_change_dropped",
+    "tab.changed",
+    "tape.recording_started",
+    "tape.recording_stopped",
+    "task.policy",
+    "theme.preview",
+    "theme.reverted",
+    "theme.saved",
+    "token.issued",
+    "token.revoked",
+    "verify.configured",
+    "work.archived",
+    "work.closed",
+    "work.created",
+    "work.decided",
+    "work.linked",
+    "workspace.changed"
+  ],
+  "frame": {
+    "control_frame_bytes": 65536,
+    "error": [
+      "code",
+      "message"
+    ],
+    "event": [
+      "seq",
+      "kind",
+      "data"
+    ],
+    "length_prefix": "u32 big-endian, then that many bytes of JSON",
+    "max_frame_bytes": 4194304,
+    "request": [
+      "id",
+      "method",
+      "params"
+    ],
+    "response": [
+      "id",
+      "ok",
+      "result",
+      "error"
+    ]
+  },
+  "hello": {
+    "reply": [
+      "features",
+      "isolation",
+      "min_protocol",
+      "name",
+      "negotiated",
+      "protocol",
+      "trust_boundary",
+      "trust_note",
+      "version"
+    ],
+    "request": [
+      "protocol",
+      "min_protocol",
+      "require"
+    ]
+  },
+  "markers": [
+    "# seyal-hook",
+    "SEYAL_CLI",
+    "SEYAL_PANE"
+  ],
+  "methods": {
+    "actions.describe": [
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "actions.list": [
+      {
+        "name": "presentation",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "actions.search": [
+      {
+        "name": "query",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scopes",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}"
+      },
+      {
+        "name": "available",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "visibility",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "brief",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "activity.seen": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "activity.state": [
+      {
+        "name": "processes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "adapter.get": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "adapter.negotiate": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "capabilities",
+        "required": true,
+        "type": "[string]"
+      }
+    ],
+    "agent.answer": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "fingerprint",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "choice",
+        "required": true,
+        "type": "approve|deny"
+      },
+      {
+        "name": "by",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.attach": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "takeover",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.auto_detect": [],
+    "agent.blocked": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.cancel": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "hard",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "wait_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "task",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.children": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.close": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "detach",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.close_impact": [
+      {
+        "name": "agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "workspace",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.delegate": [
+      {
+        "name": "parent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "workspace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "role",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "lifetime",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.delegation": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.delegation_result": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "token",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "result",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.describe": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.discover": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.explain": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.focus": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.get": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.handover": [
+      {
+        "name": "from",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "to",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "new",
+        "required": false,
+        "type": "{kind?, argv?, name?, placement?, cwd?, worktree?}"
+      },
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "{notes?, files?:[path], git?:path|true, recap?}"
+      },
+      {
+        "name": "delivery_timeout_secs",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.handovers": [
+      {
+        "name": "task",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.inbox": [],
+    "agent.interrupt": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "hard",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.keys": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "keys",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "holder",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.label": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "alias",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "labels",
+        "required": false,
+        "type": "{k:string|null}"
+      },
+      {
+        "name": "private",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.list": [
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.mail_ack": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ids",
+        "required": true,
+        "type": "[int]"
+      }
+    ],
+    "agent.mail_grant": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "from",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "revoke",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.mail_policy": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "wake",
+        "required": true,
+        "type": "off|hook|idle"
+      }
+    ],
+    "agent.mail_read": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "unread_only",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "mark_seen",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.mail_send": [
+      {
+        "name": "to",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "body",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "subject",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "thread",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "message|notice"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "token",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.manifest": [
+      {
+        "name": "registration",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "agent.manifest_load": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "|json|url"
+      },
+      {
+        "name": "sha256",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.manifest_rollback": [],
+    "agent.mark_unread": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "by",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.meta": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "set",
+        "required": true,
+        "type": "{k:string|number|bool|null}"
+      },
+      {
+        "name": "ttl_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "seq",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.presets": [
+      {
+        "name": "verify",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.prompt": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "wait",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.queue_list": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.queue_reply": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.read": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "lines",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scope",
+        "required": false,
+        "type": "visible|history"
+      },
+      {
+        "name": "back",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "unwrap",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "format",
+        "required": false,
+        "type": "plain|ansi"
+      },
+      {
+        "name": "redact",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.release": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.rename": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "to",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.report": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "state",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "message",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "seq",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "reply",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "submission",
+        "required": false,
+        "type": "{session, generation}"
+      },
+      {
+        "name": "provider_session",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "wait",
+        "required": false,
+        "type": "{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}"
+      }
+    ],
+    "agent.result": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "result",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "token",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.rollup": [
+      {
+        "name": "filter",
+        "required": false,
+        "type": "{kind?, parent?, state?, label?:{k:v}}"
+      },
+      {
+        "name": "view",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.settle": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "by",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.snooze": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "for_ms",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.start": [
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": false,
+        "type": "tab|split|auto"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "anchor",
+        "required": false,
+        "type": "pane"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "agent"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "workspace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "worktree",
+        "required": false,
+        "type": "name|{repo?,name?}"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "focus",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "parent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "role",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "lifetime",
+        "required": false,
+        "type": "ephemeral|persistent"
+      },
+      {
+        "name": "resume",
+        "required": false,
+        "type": "provider-session-id"
+      },
+      {
+        "name": "wait_ready",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "ready_timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.start_preset": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "model",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "effort",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "permission",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm_weaken",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "workspace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "parent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "role",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "lifetime",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": false,
+        "type": "tab|split|auto"
+      },
+      {
+        "name": "anchor",
+        "required": false,
+        "type": "pane"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "focus",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "agent"
+      }
+    ],
+    "agent.view_delete": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.view_list": [],
+    "agent.view_save": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "filter",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.wait": [
+      {
+        "name": "agents",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "until",
+        "required": false,
+        "type": "[state]"
+      },
+      {
+        "name": "mode",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agents.mode": [
+      {
+        "name": "enabled",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "alert.ack": [
+      {
+        "name": "id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "alert.config": [],
+    "alert.focus": [
+      {
+        "name": "client",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "alert.list": [
+      {
+        "name": "unread",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "alert.mute": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "muted",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "alert.tabs": [],
+    "api.schema": [
+      {
+        "name": "action",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "approval.request": [
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "requested_by",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "ttl_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "approval.run": [
+      {
+        "name": "approval",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "nonce",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "approval.status": [
+      {
+        "name": "approval",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "artifact.get": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "artifact.list": [
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "artifact.prune": [],
+    "artifact.register": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "media_type",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retain_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "artifact.remove": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "artifact.retain": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "retain_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "artifact.verify": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "attachment.gc": [],
+    "attachment.get": [
+      {
+        "name": "sha256",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "download",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "length",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "attachment.link": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "sha256",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "attachment.list": [
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "attachment.put": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "media_type",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "data",
+        "required": false,
+        "type": "(base64, small)"
+      },
+      {
+        "name": "bulk",
+        "required": false,
+        "type": "(a finished bulk.transfer of kind attachment, up to 8 MiB)"
+      },
+      {
+        "name": "task",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "attention.jump": [],
+    "attention.list": [],
+    "attribution.changes": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "attribution.lease": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "release",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "background.detail": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "job|agent"
+      },
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tail_bytes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "background.summary": [
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "class",
+        "required": false,
+        "type": "running|waiting|failed|finished"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "job|agent"
+      },
+      {
+        "name": "min_elapsed_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "finished_within_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "block.run": [
+      {
+        "name": "action",
+        "required": true,
+        "type": "'plugin.<name>.<action>'"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "bridge.install": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "bridge.manifest": [],
+    "bridge.uninstall": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "browser.click": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "ref",
+        "required": true,
+        "type": "string"
+      }
+    ],
+    "browser.close": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      }
+    ],
+    "browser.eval": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "expression",
+        "required": true,
+        "type": "string"
+      }
+    ],
+    "browser.events": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "after",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "wait_ms",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "kinds",
+        "required": false,
+        "type": "[string]"
+      }
+    ],
+    "browser.fill": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "ref",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "submit",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "browser.list": [],
+    "browser.navigate": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "url",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "history",
+        "required": false,
+        "type": "back|forward"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "browser.open": [
+      {
+        "name": "url",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "headed",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "browser.pick": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "browser.press": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "key",
+        "required": true,
+        "type": "string"
+      }
+    ],
+    "browser.screenshot": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "full_page",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "browser.snapshot": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "interactive",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "max_lines",
+        "required": false,
+        "type": "int"
+      }
+    ],
+    "browser.wait": [
+      {
+        "name": "browser",
+        "required": true,
+        "type": "string"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "ref",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "url",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "gone",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "buffer.delete": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "owner",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "buffer.get": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "buffer.list": [],
+    "buffer.paste": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "buffer.set": [
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "owner",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "bulk.transfer": [
+      {
+        "name": "op",
+        "required": true,
+        "type": "begin|chunk|end|cancel"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "paste|attachment"
+      },
+      {
+        "name": "total",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "bulk",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "seq",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "data",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "capability.get": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "capability.list": [
+      {
+        "name": "scope",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "effect",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "query",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "capture.list": [],
+    "capture.prune": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "keep",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_age_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "capture.start": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "max_bytes",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "overwrite",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "redact",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retention",
+        "required": false,
+        "type": "{keep?, max_age_ms?}"
+      }
+    ],
+    "capture.stop": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "delete",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "changes.begin": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "label",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "changes.get": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "baseline",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "begin",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "checkpoint.auto": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "enabled",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "checkpoint.create": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "label",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "checkpoint.diff": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "a",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "b",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "checkpoint.list": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "checkpoint.restore": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "preview",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "allow_active",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "allow_excluded",
+        "required": false,
+        "type": "[path]"
+      }
+    ],
+    "clipboard.consent": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "allow",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "clipboard.policy": [
+      {
+        "name": "set",
+        "required": false,
+        "type": "{default?:{read,write}, hosts?:{<host>:{read,write}}}"
+      }
+    ],
+    "clipboard.request": [
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "'read'|'write'"
+      },
+      {
+        "name": "origin",
+        "required": true,
+        "type": "'osc'|'explicit'"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "clipboard.write": [
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "origin",
+        "required": false,
+        "type": "'local'|'remote'"
+      }
+    ],
+    "compat.call": [
+      {
+        "name": "shim",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      }
+    ],
+    "compat.input": [
+      {
+        "name": "shim",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      }
+    ],
+    "compat.read": [
+      {
+        "name": "shim",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      }
+    ],
+    "compat.verbs": [
+      {
+        "name": "shim",
+        "required": true,
+        "type": "'compat-pane'|'compat-mux'"
+      }
+    ],
+    "compose.attach": [
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "target",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "title",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "compose.call": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "compose.detach": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "compose.list": [],
+    "config.check": [
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "config.defaults": [],
+    "config.init": [
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "config.issues": [],
+    "config.origin": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "config.path": [
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "config.print": [
+      {
+        "name": "changed",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "config.reload": [
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "config.reload_if_changed": [
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "config.validate": [
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "connection.list": [],
+    "context.get": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "context.pack": [
+      {
+        "name": "to",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "notes",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "task",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "files",
+        "required": false,
+        "type": "[path]"
+      },
+      {
+        "name": "gate_dir",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "include_recap",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "deliver",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "context.report": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "used",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "copymode.cancel": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "copymode.enter": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "copymode.move": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "motion",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "count",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "copymode.search": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "query",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "backward",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "copymode.select": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "mode",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "copymode.state": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "copymode.swap_ends": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "copymode.yank": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "to_end_of_line",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "keep",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "core.auth": [
+      {
+        "name": "token",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "subject",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "core.health": [],
+    "core.hello": [
+      {
+        "name": "protocol",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "min_protocol",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "require",
+        "required": false,
+        "type": "[string]"
+      }
+    ],
+    "core.info": [],
+    "core.restrict": [
+      {
+        "name": "scopes",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "target",
+        "required": false,
+        "type": "{sessions?:[string], panes?:[string], hosts?:[string]}"
+      },
+      {
+        "name": "grant",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "core.shutdown": [],
+    "core.status": [],
+    "core.stop": [
+      {
+        "name": "if_idle",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "discard",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "'discard'"
+      },
+      {
+        "name": "restore",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "restart",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "diagnostics.bundle": [
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "diff.view": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "file",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "dispatch.offer": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "dispatch.pause": [
+      {
+        "name": "reason",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "dispatch.policy": [
+      {
+        "name": "mode",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "preset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_total",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_per_host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "quiet_hours",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "failure_cutoff",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "ask_first",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "dispatch.provider_limit": [
+      {
+        "name": "provider",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "note",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "dispatch.report_outcome": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ok",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "dispatch.resume": [],
+    "dispatch.status": [],
+    "dispatch.tick": [
+      {
+        "name": "now_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "events.poll": [
+      {
+        "name": "after",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "boot",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "fan.compare": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "fan.select": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "attempt",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "by",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "fan.start": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "prompt",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "attempts",
+        "required": true,
+        "type": "[{kind, argv?}]"
+      },
+      {
+        "name": "base",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_parallel",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "fan.status": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "fan.verify": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "attempts",
+        "required": false,
+        "type": "[int]"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "federation.arbitrate": [
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "owner_host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "reports",
+        "required": true,
+        "type": "[{host, task, holder, at_ms}]"
+      },
+      {
+        "name": "now_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "window_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "files.list": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "files.preview": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "max_bytes",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "files.roots": [
+      {
+        "name": "set",
+        "required": false,
+        "type": "[path]"
+      }
+    ],
+    "files.select": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "flow.run": [
+      {
+        "name": "steps",
+        "required": true,
+        "type": "[...]"
+      },
+      {
+        "name": "dry_run",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "font.adjust": [
+      {
+        "name": "step",
+        "required": true,
+        "type": "in|out|reset"
+      }
+    ],
+    "font.resolve": [],
+    "forward.close": [
+      {
+        "name": "forward_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "forward.list": [
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "forward.open": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "'local'|'reverse'"
+      },
+      {
+        "name": "listen_port",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "target_port",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "target_host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "expose",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "forward.socket": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "remote_socket",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "gate.record": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "check",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "passed",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "note",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "gate.require": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "checks",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "allow_claimed",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "gate.run": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "check",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "gate.status": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "git.status": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "git.trust": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "trusted",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "'trust'"
+      }
+    ],
+    "handoff.live": [
+      {
+        "name": "exe",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "handoff.plan": [],
+    "handoff.snapshot": [
+      {
+        "name": "write",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "handoff.verify": [
+      {
+        "name": "snapshot",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "help": [
+      {
+        "name": "action",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "history.clear": [
+      {
+        "name": "session",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "'clear'"
+      }
+    ],
+    "history.get": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "history.policy": [
+      {
+        "name": "enabled",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_lines",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "history.restore": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "history.save": [
+      {
+        "name": "session",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "hooks.install": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "hooks.uninstall": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.add": [
+      {
+        "name": "label",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "user",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "port",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "identity_file",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "proxy_jump",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "keepalive_secs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "managed_control",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.api": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "method",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "idempotency_key",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retry_uncertain",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "host.check": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.connect": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.copy_from": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "remote_path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "local_path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "overwrite",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_bytes",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.copy_to": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "local_path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "remote_path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "overwrite",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_bytes",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.disconnect": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "host.discover": [
+      {
+        "name": "provider",
+        "required": false,
+        "type": "'tailscale'"
+      }
+    ],
+    "host.edit": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "label",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "user",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "port",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "identity_file",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "proxy_jump",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "keepalive_secs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "managed_control",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.exec": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "command",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "idempotency_key",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retry_uncertain",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "host.list": [],
+    "host.ports": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.remove": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "host.status": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "inbox.dismiss": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "snooze_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "inbox.list": [
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "include_hidden",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "hosts",
+        "required": false,
+        "type": "[{host_id, forward_id?}]"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "inbox.restore": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "inbox.snooze": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "snooze_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "forward_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "integration.hook_install": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "op",
+        "required": false,
+        "type": "'install'|'uninstall'"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "integration.hook_snippet": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "integration.inventory": [
+      {
+        "name": "versions",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "isolation.capabilities": [],
+    "isolation.run": [
+      {
+        "name": "argv",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "write_paths",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "network",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "mechanism",
+        "required": false,
+        "type": "os|container"
+      },
+      {
+        "name": "image",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "memory_mb",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cpus",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "job.cancel": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "grace_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "job.get": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "job.list": [],
+    "job.log": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "after_seq",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "job.match": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "pattern",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "regex",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "tail_bytes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "job.output": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tail_bytes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "job.purge": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "job.start": [
+      {
+        "name": "argv",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "env",
+        "required": false,
+        "type": "{NAME:value}"
+      },
+      {
+        "name": "retain_secs",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "job.wait": [
+      {
+        "name": "job",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "contains",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "keys.bind": [
+      {
+        "name": "chord",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "action",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "command",
+        "required": false,
+        "type": "[argv]"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "replace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "repeat",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "keys.conflicts": [],
+    "keys.doctor": [],
+    "keys.explain": [
+      {
+        "name": "chord",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "keys.export": [
+      {
+        "name": "format",
+        "required": false,
+        "type": "json|text"
+      }
+    ],
+    "keys.list": [
+      {
+        "name": "context",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "unavailable",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "keys.mode": [
+      {
+        "name": "mode",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "keys.preset": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "dry_run",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "keys.reset": [
+      {
+        "name": "chord",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "keys.unbind": [
+      {
+        "name": "chord",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "layout.columns": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "width",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.columns.cycle": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.columns.scroll": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.get": [],
+    "layout.master_stack": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ratio",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "min_cells",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "orientation",
+        "required": false,
+        "type": "auto|left|top"
+      }
+    ],
+    "layout.rects": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.scheme.set": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "scheme",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.template.cycle": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "next|previous"
+      }
+    ],
+    "layout.template.delete": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.template.export": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.template.list": [],
+    "layout.template.load": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "layout.template.save": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "link.validate": [
+      {
+        "name": "url",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "market.index": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "sha256",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "market.install": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "version",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "market.list": [],
+    "market.unpin": [],
+    "notice.claim": [
+      {
+        "name": "notice",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "notify.config": [
+      {
+        "name": "enabled",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "types",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "provider",
+        "required": false,
+        "type": "{kind:'command', argv:[string]}|null"
+      }
+    ],
+    "notify.log": [],
+    "notify.test": [],
+    "packs.list": [],
+    "pane.attach": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.balance": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.break_out": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.broadcast_text": [
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.capture": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "format",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scope",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "lines",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "unwrap",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_bytes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.close": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      },
+      {
+        "name": "close_empty_workspace",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "pane.close_others": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      }
+    ],
+    "pane.cycle": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "next|previous"
+      },
+      {
+        "name": "wrap",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.detach": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.dock": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.float": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rect",
+        "required": false,
+        "type": "[x,y,w,h]"
+      }
+    ],
+    "pane.float_rect": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rect",
+        "required": true,
+        "type": "[x,y,w,h]"
+      }
+    ],
+    "pane.float_toggle": [
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.focus": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.focus_directional": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "left|right|up|down"
+      },
+      {
+        "name": "wrap",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.focus_previous": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.icon": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "icon",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.move": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.multi_copy": [
+      {
+        "name": "query",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "case_sensitive",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "format",
+        "required": false,
+        "type": "text|markdown|json"
+      },
+      {
+        "name": "copy",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.multi_search": [
+      {
+        "name": "query",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "case_sensitive",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.multifocus": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "selected",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.neighbors": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.new": [
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "title",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.nudge": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "left|right|up|down"
+      }
+    ],
+    "pane.reopen": [],
+    "pane.reorder": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "index",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.report": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "state",
+        "required": false,
+        "type": "working|idle|blocked|done|failed"
+      },
+      {
+        "name": "message",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "seq",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "reply",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "submission",
+        "required": false,
+        "type": "{session, generation}"
+      },
+      {
+        "name": "wait",
+        "required": false,
+        "type": "{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}"
+      },
+      {
+        "name": "hook",
+        "required": false,
+        "type": "{kind, event, fields?, needs?:bool, revision?}"
+      }
+    ],
+    "pane.resize": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ratio",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.resize_cells": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cells",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "available_cells",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "min_cells",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.resize_edge": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "edge",
+        "required": true,
+        "type": "left|right|up|down"
+      },
+      {
+        "name": "delta_cells",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "min_cells",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.resize_percent": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "percent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "preset",
+        "required": false,
+        "type": "quarter|third|half|two_thirds|three_quarters"
+      },
+      {
+        "name": "available_cells",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "min_cells",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.restore": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scheme",
+        "required": false,
+        "type": "alternating|spiral|longest_side|aspect_sensitive"
+      }
+    ],
+    "pane.retile": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "target",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "edge",
+        "required": true,
+        "type": "left|right|top|bottom"
+      }
+    ],
+    "pane.reveal": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.rotate_split": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.snapshot_at": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "at_ms",
+        "required": true,
+        "type": "|id"
+      }
+    ],
+    "pane.split": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": true,
+        "type": "right|down|left|up"
+      },
+      {
+        "name": "ratio",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "env",
+        "required": false,
+        "type": "object"
+      }
+    ],
+    "pane.split_auto": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scheme",
+        "required": false,
+        "type": "alternating|spiral|longest_side|aspect_sensitive"
+      }
+    ],
+    "pane.split_preselect": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      }
+    ],
+    "pane.split_preview": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down|left|up"
+      },
+      {
+        "name": "ratio",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.subagent": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "event",
+        "required": true,
+        "type": "start|stop"
+      },
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.swap": [
+      {
+        "name": "a",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "b",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.terminate": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      },
+      {
+        "name": "close_empty_workspace",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "pane.timeline": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "since_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.timeline_clear": [
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "'clear'"
+      }
+    ],
+    "pane.title": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "title",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.titles": [
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "pane.zoom": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "on",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "pane.zoom_toggle": [
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "panel.state": [
+      {
+        "name": "processes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "panel.toggle": [
+      {
+        "name": "panel",
+        "required": true,
+        "type": "sidebar|compact|right|changes|files|activity"
+      },
+      {
+        "name": "on",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "plugin.activate": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.cleanup": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      }
+    ],
+    "plugin.disable": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.info": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.install": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.link": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.list": [
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "plugin.logs": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "plugin.pane": [
+      {
+        "name": "plugin",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "entry",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": false,
+        "type": "'right'|'down'|'tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
+    "plugin.remove": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.stage": [
+      {
+        "name": "manifest",
+        "required": true,
+        "type": "{name,version,hooks:[{event,argv}]}"
+      }
+    ],
+    "plugin.unlink": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "purge_state",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "port.discover": [],
+    "power.keep_awake": [
+      {
+        "name": "on",
+        "required": true,
+        "type": "bool"
+      }
+    ],
+    "power.report": [
+      {
+        "name": "window_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "power.status": [],
+    "privacy.config": [
+      {
+        "name": "redact",
+        "required": false,
+        "type": "[string]"
+      }
+    ],
+    "privacy.delete": [
+      {
+        "name": "what",
+        "required": true,
+        "type": "[settings|layout|jobs|history|timeline|tokens|keybindings|work_records|receipts|tasks|artifacts|attachments]"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "'delete'"
+      }
+    ],
+    "privacy.export": [],
+    "publish.commit": [
+      {
+        "name": "confirmation",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "message",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "publish.confirm": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "step",
+        "required": true,
+        "type": "'commit'|'push'"
+      },
+      {
+        "name": "revision",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "remote",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "branch",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "publish.push": [
+      {
+        "name": "confirmation",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "publish.status": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "verify_remote",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "receipt.finish": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "outcome",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "exit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "evidence",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "note",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "receipt.get": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "receipt.list": [
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "receipt.resolve": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "outcome",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "evidence",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "note",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "receipt.start": [
+      {
+        "name": "actor",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "target",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "inputs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "queued",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "mutation",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retry_of",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "remote.exec": [
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "command",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "idempotency_key",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retry_uncertain",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "remote.fetch_open": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "remote_path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "origin",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "open",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "remote.open_session": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": true,
+        "type": "'split'|'new_tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
+    "remote.open_url": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "url",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "origin",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "open",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "remote.read_file": [
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "remote.session": [
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "remote.write_file": [
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "idempotency_key",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "retry_uncertain",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "repo.identity": [
+      {
+        "name": "url",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.answer": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "approve",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "value",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "values",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cancel",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "reason",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "answer_key",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.cancel": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "reason",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.create": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "approve|pick|multi|prompt"
+      },
+      {
+        "name": "title",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "detail",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "options",
+        "required": false,
+        "type": "[string|{id,label}]"
+      },
+      {
+        "name": "min",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "default",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "schema",
+        "required": false,
+        "type": "{type,min,max,min_len,max_len,pattern}"
+      },
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "if_no_responder",
+        "required": false,
+        "type": "wait|fail"
+      },
+      {
+        "name": "on_timeout",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.items": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "query",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.list": [
+      {
+        "name": "status",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.responder": [
+      {
+        "name": "client",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ttl_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "request.wait": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "resource.host": [],
+    "resource.sessions": [],
+    "restore.summary": [],
+    "resume.agent": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "trust",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "resume.allow": [
+      {
+        "name": "set",
+        "required": false,
+        "type": "[{exe, flags}]"
+      }
+    ],
+    "resume.list": [],
+    "resume.plan": [
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "cwd",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "resume.report": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "exe",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "args",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "expires_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "resume.rules": [
+      {
+        "name": "enabled",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "resume.run": [
+      {
+        "name": "record",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      }
+    ],
+    "review.comment": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "checkpoint",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "file",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "line",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "hunk",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "author",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "review.decide": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "decision",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "note",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "review.link": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "artifact|test"
+      },
+      {
+        "name": "ref",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "note",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "review.list": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "checkpoint",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "review.send": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "checkpoint",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ids",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "review.summary": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "schedule.add": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "every_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "at_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "catchup",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "overlap",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_runs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_failures",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "schedule.approve": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "via_request",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "schedule.list": [],
+    "schedule.remove": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "schedule.tick": [
+      {
+        "name": "now_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "screen.image": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "image",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "length",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "screen.sync": [
+      {
+        "name": "version",
+        "required": false,
+        "type": "1"
+      },
+      {
+        "name": "epoch",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "sessions",
+        "required": true,
+        "type": "[{session, generation}]"
+      },
+      {
+        "name": "wait_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_bytes",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.after": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ms",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.args": [
+      {
+        "name": "origin",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "json",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "file",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "stdin",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.cancel": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "script.every": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ms",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_runs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "ttl_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.exec": [
+      {
+        "name": "argv",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.invoke": [
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "origin",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.list": [],
+    "script.subscribe": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kinds",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "action",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_fires",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "ttl_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "script.unsubscribe": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "secret.job": [
+      {
+        "name": "argv",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "secrets",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "secret.list": [],
+    "secret.remove": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "secret.set": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "source",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "allow",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "server.modes": [],
+    "service.ssh_config": [
+      {
+        "name": "authorized_keys",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "port",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "listen",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "expose",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "mode",
+        "required": false,
+        "type": "'persistent'|'ephemeral'"
+      }
+    ],
+    "session.clear": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "scrollback",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.click_cursor": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "x",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "y",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.close": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.create": [
+      {
+        "name": "argv",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "cols",
+        "required": false,
+        "type": "u16"
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "type": "u16"
+      }
+    ],
+    "session.find": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "query",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "case_sensitive",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": false,
+        "type": "next|previous"
+      },
+      {
+        "name": "current",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "reveal",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.foreground": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.hints": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.hyperlink_at": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "x",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "y",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.insert_path": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.link_at": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "x",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "y",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.list": [
+      {
+        "name": "match",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.mouse": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "event",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.paste": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "bulk",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.paste_image": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "remote_host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "remote_path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.prompt_jump": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "direction",
+        "required": true,
+        "type": "previous|next"
+      }
+    ],
+    "session.prompts": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.read": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.rename": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.reset": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.resize": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cell_w",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cell_h",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.resize_owner": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "takeover",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "expected_owner",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.resume": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      }
+    ],
+    "session.run": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "command",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "quiet_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.running": [
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.screen": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.scroll": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "lines",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "pages",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "to",
+        "required": false,
+        "type": "top|bottom"
+      }
+    ],
+    "session.search": [
+      {
+        "name": "query",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.select": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "select",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.select_drag": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "x",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "y",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "scroll_lines",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.select_end": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "copy",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.selection": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.send_key": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ctrl",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "alt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "shift",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "logo",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.send_text": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.theme": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "theme",
+        "required": false,
+        "type": "{foreground,background,cursor,accent,ansi:[16 x [r,g,b]],palette?}"
+      },
+      {
+        "name": "cursor_style",
+        "required": false,
+        "type": "block|bar|underline"
+      },
+      {
+        "name": "cursor_blink",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "session.type_text": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "session.wait": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "contains",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "after",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "until_exit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "session.wheel": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "lines",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "x",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "y",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "mods",
+        "required": false,
+        "type": "object"
+      }
+    ],
+    "settings.get": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "presentation",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "settings.list": [
+      {
+        "name": "query",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "section",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scope",
+        "required": false,
+        "type": "client|shared"
+      },
+      {
+        "name": "changed",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "presentation",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "int"
+      }
+    ],
+    "settings.reset": [
+      {
+        "name": "key",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "section",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "config",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "settings.set": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "value",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "client",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "config",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "ship.commit": [
+      {
+        "name": "plan",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "message",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "ship.merge": [
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "branch",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "strategy",
+        "required": false,
+        "type": "ff|squash|merge"
+      },
+      {
+        "name": "message",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "base",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "ship.merge_check": [
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "branch",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "base",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "ship.pr": [
+      {
+        "name": "plan",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "title",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "body",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "dry_run",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "ship.preview": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "remote",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "ship.push": [
+      {
+        "name": "plan",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "sidebar.rows": [],
+    "skill.get": [
+      {
+        "name": "topic",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "skill.install": [
+      {
+        "name": "dir",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "skill.topics": [],
+    "state.info": [],
+    "state.rollback": [
+      {
+        "name": "store",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tab.activate": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tab.autobalance": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "on",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tab.broadcast": [
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "on",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tab.close": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      }
+    ],
+    "tab.close_others": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      }
+    ],
+    "tab.create": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cols",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rows",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tab.get": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tab.history": [
+      {
+        "name": "direction",
+        "required": true,
+        "type": "back|forward"
+      }
+    ],
+    "tab.list": [
+      {
+        "name": "workspace",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tab.move": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tab.navigate": [
+      {
+        "name": "direction",
+        "required": true,
+        "type": "next|previous"
+      }
+    ],
+    "tab.rename": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tab.reorder": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "index",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tab.select": [
+      {
+        "name": "index",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "last",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tab.set_gap": [
+      {
+        "name": "tab",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "gap_cells",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tape.parse": [
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "vars",
+        "required": false,
+        "type": "{name:string}"
+      },
+      {
+        "name": "includes",
+        "required": false,
+        "type": "{name:text}"
+      }
+    ],
+    "tape.record_pause": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "paused",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tape.record_start": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tape.record_stop": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tape.run": [
+      {
+        "name": "session",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "vars",
+        "required": false,
+        "type": "{name:string}"
+      },
+      {
+        "name": "includes",
+        "required": false,
+        "type": "{name:text}"
+      },
+      {
+        "name": "dry_run",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "target.resolve": [
+      {
+        "name": "target",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.block": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "reason",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.board": [
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "task.claim": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ttl_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "task.create": [
+      {
+        "name": "title",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "repo",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "worktree",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "draft",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "task.draft_discard": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.draft_get": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.draft_list": [],
+    "task.draft_save": [
+      {
+        "name": "key",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "title",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "repo",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "attachments",
+        "required": false,
+        "type": "[sha256]"
+      }
+    ],
+    "task.finish": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.get": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.list": [
+      {
+        "name": "stage",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "work",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "task.next": [
+      {
+        "name": "holder",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "task.policy": [
+      {
+        "name": "require_review",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "locked_stages",
+        "required": false,
+        "type": "[string]"
+      }
+    ],
+    "task.reap": [],
+    "task.release": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "holder",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.stage": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "stage",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.unblock": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "task.update": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "title",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "prompt",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "worktree",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "task.verify": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "theme.apply": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "config",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "theme.import": [
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "format",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "save",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "theme.list": [],
+    "theme.preview": [
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "theme",
+        "required": false,
+        "type": "object"
+      }
+    ],
+    "theme.resolve": [
+      {
+        "name": "appearance",
+        "required": false,
+        "type": "dark|light"
+      }
+    ],
+    "theme.revert": [],
+    "thread.append": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "source",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "role",
+        "required": true,
+        "type": "'prompt'|'reply'|'edit'|'command'"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "thread.get": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "role",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "thread.recap": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "thread.transcript": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "token.issue": [
+      {
+        "name": "label",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "'device'|'agent'"
+      },
+      {
+        "name": "subject",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "scopes",
+        "required": false,
+        "type": "[read|input|task|control]"
+      },
+      {
+        "name": "sessions",
+        "required": false,
+        "type": "[id]"
+      },
+      {
+        "name": "panes",
+        "required": false,
+        "type": "[id]"
+      },
+      {
+        "name": "hosts",
+        "required": false,
+        "type": "[id]"
+      },
+      {
+        "name": "ttl_secs",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "profile",
+        "required": false,
+        "type": "mcp|agent_hook|plugin"
+      },
+      {
+        "name": "actions",
+        "required": false,
+        "type": "[remote.open_session]"
+      },
+      {
+        "name": "single_use",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "digest",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "clipboard",
+        "required": false,
+        "type": "[read|write]"
+      }
+    ],
+    "token.list": [],
+    "token.revoke": [
+      {
+        "name": "token_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "token.revoke_subject": [
+      {
+        "name": "subject",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tool.call": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "args",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "tool",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "tool.discover": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "tool.list": [],
+    "tool.register": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "cli|mcp"
+      },
+      {
+        "name": "argv",
+        "required": true,
+        "type": "[string]"
+      },
+      {
+        "name": "params",
+        "required": false,
+        "type": "[{name, required?, max_len?, choices?, pattern?, allow_dash?}]"
+      },
+      {
+        "name": "output",
+        "required": false,
+        "type": "text|json"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "effect",
+        "required": false,
+        "type": "read|write"
+      },
+      {
+        "name": "env",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "allow",
+        "required": false,
+        "type": "[string]"
+      }
+    ],
+    "tool.remove": [
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "update.channel": [
+      {
+        "name": "set",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "update.check": [
+      {
+        "name": "manifest",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "signature",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "allowed_signers",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "identity",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "files",
+        "required": false,
+        "type": "[path]"
+      }
+    ],
+    "update.verify": [
+      {
+        "name": "path",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "sha256",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "verify.configure": [
+      {
+        "name": "argv",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "verify.get": [],
+    "view.from_output": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "'json'|'table'|'diff'"
+      },
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "view.kinds": [],
+    "view.validate": [
+      {
+        "name": "view",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "work.archive": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "work.close": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "outcome",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "work.create": [
+      {
+        "name": "objective",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "owner",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "work.decide": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "actor",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "decision",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rationale",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "work.get": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "work.link": [
+      {
+        "name": "id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ref",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "work.list": [
+      {
+        "name": "status",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "work.search": [
+      {
+        "name": "q",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scopes",
+        "required": false,
+        "type": "[work|tasks|receipts|artifacts|sessions|agents|outputs]"
+      }
+    ],
+    "workspace.activate": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "workspace.activate_slot": [
+      {
+        "name": "slot",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "create",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "workspace.close": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": true,
+        "type": "true"
+      },
+      {
+        "name": "keep_sessions",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "workspace.collapse": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "collapsed",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "workspace.create": [
+      {
+        "name": "name",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "env",
+        "required": false,
+        "type": "object"
+      },
+      {
+        "name": "focus",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "unique_name",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "workspace.defaults": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "env",
+        "required": false,
+        "type": "object"
+      },
+      {
+        "name": "color",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "config",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "workspace.get": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "workspace.list": [],
+    "workspace.rename": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "workspace.slot": [
+      {
+        "name": "workspace",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "slot",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "worktree.create": [
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "base",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "branch",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "by",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "open",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "workspace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "focus",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "worktree.list": [
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "trust",
+        "required": false,
+        "type": "[path]"
+      }
+    ],
+    "worktree.remove": [
+      {
+        "name": "repo",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "name",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "worktree.repositories": [
+      {
+        "name": "worktrees",
+        "required": false,
+        "type": "bool"
+      }
+    ]
+  },
+  "protocol": {
+    "features": [
+      "capture",
+      "file-copy",
+      "forwards",
+      "host-profiles",
+      "resume-events",
+      "scoped-tokens",
+      "tape"
+    ],
+    "min": 1,
+    "version": 1
+  },
+  "screen_sync_version": 1,
+  "stores": {
+    "layout": {
+      "file": "layout.json",
+      "schema": 3
+    },
+    "more": {
+      "file": "more.json",
+      "schema": 1
+    },
+    "settings": {
+      "file": "settings.json",
+      "schema": 1
+    },
+    "tokens": {
+      "file": "ext/tokens.json",
+      "schema": 2
+    },
+    "work": {
+      "file": "work/work.json",
+      "schema": 1
+    }
+  }
+}
