@@ -1307,7 +1307,8 @@ fn git_out_as(
         if m.is_empty() {
             m = String::from_utf8_lossy(&o.stdout).trim().to_string();
         }
-        Err(m)
+        // Child text can carry escapes and a remote's credentials: never shown raw (BIN-01).
+        Err(sanitize(&m, 2000, true))
     }
 }
 

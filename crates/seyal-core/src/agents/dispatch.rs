@@ -739,7 +739,7 @@ fn publish_commit(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             }
             Err(err(
                 "git_failed",
-                clip(&crate::redact::strip_url_userinfo(&m), 400),
+                clip(&super::sanitize(&m, 2000, true), 400),
             ))
         }
     };

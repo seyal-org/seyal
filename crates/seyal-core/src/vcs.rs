@@ -39,7 +39,11 @@ pub(crate) fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> R<String> 
     } else if o.success() {
         Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
     } else {
-        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+        Err(crate::agents::sanitize(
+            String::from_utf8_lossy(&o.stderr).trim(),
+            2000,
+            true,
+        ))
     }
 }
 

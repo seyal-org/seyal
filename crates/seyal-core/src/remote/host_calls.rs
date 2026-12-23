@@ -622,6 +622,7 @@ impl Runtime {
 /// through: any other `word: ` prefix of remote text (`sh: seyalctl: not found`) is part of the
 /// message of a generic `remote_failed`, never a made-up code.
 fn remote_error(text: &str) -> ErrorBody {
+    let text = &crate::agents::sanitize(text, 2000, true);
     match text.split_once(": ") {
         Some((code, msg)) if crate::api_schema::ERROR_CODES.contains(&code) => err(code, msg),
         _ => err("remote_failed", text),
@@ -631,6 +632,16 @@ fn remote_error(text: &str) -> ErrorBody {
 #[cfg(test)]
 mod remote_error_tests {
     use super::remote_error;
+
+    #[test]
+    fn remote_text_carries_no_control_characters() {
+        // BIN-01
+        let e = remote_error("boom \u{1b}[2J https://user:tok@host/x");
+        assert!(!e.message.chars().any(char::is_control), "{}", e.message);
+        assert!(!e.message.contains("tok@"), "{}", e.message);
+        let f = super::super::hosts::fail_err(super::super::ssh::classify("x"), "a\u{1b}[31m");
+        assert!(!f.message.chars().any(char::is_control));
+    }
 
     #[test]
     fn only_a_registered_code_is_passed_through() {

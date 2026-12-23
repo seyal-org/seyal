@@ -159,7 +159,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                             serde_json::json!({"error": {"code": c, "message": m}})
                         );
                     } else {
-                        eprintln!("{c}: {m}");
+                        eprintln!("{}: {}", printable(&c), printable(&m));
                     }
                     std::process::exit(code_for(&c))
                 }
@@ -174,7 +174,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     Ok(())
                 }
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("{}", printable(&e.to_string()));
                     std::process::exit(2)
                 }
             };
@@ -319,7 +319,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 Some(Ok(c)) => c,
                 Some(Err(e)) => match crate::client::incompatible_message("seyalctl", &e) {
                     Some(message) => {
-                        eprintln!("{message}");
+                        eprintln!("{}", printable(&message));
                         std::process::exit(INCOMPATIBLE)
                     }
                     None => anyhow::bail!("cannot reach Seyal"),
@@ -396,7 +396,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             }
@@ -422,7 +422,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             };
@@ -485,7 +485,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(crate::hooks::SendFailure::Call(e)) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             };
@@ -523,7 +523,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             };
@@ -593,7 +593,7 @@ fn run_action(
     if let Some(limits) = limits
         && let Err(e) = crate::remote::host_calls::narrow(&mut c, limits)
     {
-        eprintln!("{}: {}", e.code, e.message);
+        eprintln!("{}: {}", printable(&e.code), printable(&e.message));
         std::process::exit(crate::remote::host_calls::NOT_CALLED);
     }
     // `call_listing` only walks registered read-only listing methods without explicit page params.
@@ -618,7 +618,7 @@ fn run_action(
                     serde_json::json!({"error": {"code": code, "message": m}})
                 );
             } else {
-                eprintln!("{msg}");
+                eprintln!("{}", printable(&msg));
             }
             std::process::exit(code_for(&msg));
         }
@@ -647,7 +647,7 @@ fn connect_with(
     };
     let mut c = opened.unwrap_or_else(|e| {
         if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
-            eprintln!("{message}");
+            eprintln!("{}", printable(&message));
             std::process::exit(INCOMPATIBLE)
         }
         eprintln!(
@@ -694,7 +694,7 @@ fn run_standalone(method: &str, params: Option<String>, json: bool) -> anyhow::R
         }
         Err(e) => {
             let msg = format!("{}: {}", e.code, e.message);
-            eprintln!("{msg}");
+            eprintln!("{}", printable(&msg));
             std::process::exit(code_for(&msg));
         }
     }
@@ -719,7 +719,7 @@ fn run_sugar(
             Ok(c) => Some(c),
             Err(e) => {
                 if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
-                    eprintln!("{message}");
+                    eprintln!("{}", printable(&message));
                     std::process::exit(INCOMPATIBLE);
                 }
                 None
@@ -750,8 +750,31 @@ fn run_sugar(
             Ok(())
         }
         Err(msg) => {
-            eprintln!("{msg}");
+            eprintln!("{}", printable(&msg));
             std::process::exit(code_for(&msg));
         }
+    }
+}
+
+/// An error text with every control character (an escape sequence a child process or a remote
+/// printed) shown as `\u{..}`, so it cannot move the cursor or fake output on the person's
+/// terminal. Newlines and tabs stay.
+pub(crate) fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod printable_tests {
+    #[test]
+    fn escapes_leave_no_control_character() {
+        assert_eq!(super::printable("a\u{1b}[2Jb\n"), "a\\u{1b}[2Jb\n");
     }
 }

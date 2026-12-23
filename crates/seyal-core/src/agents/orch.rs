@@ -172,7 +172,9 @@ impl Runtime {
                     true,
                     grant.as_deref(),
                 ) {
-                    Err(e) if matches!(e.code.as_str(), "human_active" | "person_draft") => return Err(e),
+                    Err(e) if matches!(e.code.as_str(), "human_active" | "person_draft") => {
+                        return Err(e);
+                    }
                     Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {
                         session.wait_change(
                             generation,

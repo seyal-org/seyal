@@ -280,7 +280,7 @@ pub(crate) fn fail_err(f: Fail, detail: &str) -> ErrorBody {
             "{} [retry_safe={}] ({})",
             f.hint(),
             f.retry_safe(),
-            detail.lines().next().unwrap_or("")
+            crate::agents::sanitize(detail.lines().next().unwrap_or(""), 300, false)
         ),
     )
 }
