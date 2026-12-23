@@ -258,7 +258,7 @@ impl Runtime {
         let valid_token = self.x_inner(|i| {
             i.per
                 .get(&child)
-                .is_some_and(|per| per.session == sid && per.token == token)
+                .is_some_and(|per| per.session == sid && super::token_matches(&per.token, token))
         });
         if sid != child_session || !valid_token {
             return Err(err(

@@ -397,9 +397,26 @@ pub fn set_aside(path: &Path, tag: &str) -> std::io::Result<PathBuf> {
     ))
 }
 
-/// `bytes` random bytes from the OS, as lowercase hex.
+#[cfg(test)]
+thread_local! {
+    /// Test hook: while set on this thread, `random_hex` fails as if the system source did.
+    pub(crate) static FAIL_RANDOM: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether two secrets (or their hashes) are equal, in time that depends only on their length.
+/// Use it for every comparison of a presented secret with a stored one.
+pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
+}
+
+/// `bytes` random bytes from the OS, as lowercase hex. An error means there is no randomness: the
+/// caller must refuse, never fall back to something guessable.
 pub fn random_hex(bytes: usize) -> std::io::Result<String> {
     use std::io::Read;
+    #[cfg(test)]
+    if FAIL_RANDOM.with(std::cell::Cell::get) {
+        return Err(std::io::Error::other("injected: no system randomness"));
+    }
     let mut b = vec![0u8; bytes];
     std::fs::File::open("/dev/urandom")?.read_exact(&mut b)?;
     Ok(b.iter().map(|x| format!("{x:02x}")).collect())
