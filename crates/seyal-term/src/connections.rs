@@ -110,6 +110,8 @@ pub(super) struct State {
     pub activity: super::connections_activity::State,
     /// Local reads this window asked for that have not answered (`ask_quietly`).
     pub quiet: Vec<(String, std::time::Instant)>,
+    /// The Agents view of one host (`connections_agents.rs`).
+    pub agents: Option<super::connections_agents::View>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -120,7 +122,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane | Action::Forwards => None,
+        Action::Focus | Action::OpenPane | Action::Forwards | Action::Agents => None,
     }
 }
 
@@ -234,6 +236,7 @@ impl App {
     pub(super) fn refresh_hosts(&mut self) {
         let list = self.call("host.list", json!({}));
         self.conn.hosts = parse_hosts(&list);
+        self.count_agent_grants();
         self.force_dirty = true;
     }
 
@@ -724,6 +727,9 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if let Some(view) = &app.conn.agents {
+        return super::connections_agents::draw(app, view, scene, width, height);
+    }
     if app.conn.keys.open {
         return super::connections_keys::draw(app, scene, width, height);
     }
@@ -1018,6 +1024,7 @@ impl App {
         self.conn.keys = Default::default();
         self.conn.import = None;
         self.conn.forwards = None;
+        self.conn.agents = None;
         self.refresh_hosts();
         self.ask_contexts();
         self.ask_recent_activity();
@@ -1105,6 +1112,11 @@ impl App {
                     Action::Forwards => {
                         if let Some(id) = &item.id {
                             self.open_forwards(id);
+                        }
+                    }
+                    Action::Agents => {
+                        if let Some(id) = &item.id {
+                            self.open_agents(id);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1214,7 +1226,7 @@ impl App {
         if self.conn.keys.open {
             return self.keys_wheel(delta);
         }
-        if self.conn.forwards.is_some() {
+        if self.conn.forwards.is_some() || self.conn.agents.is_some() {
             return true;
         }
         let [_, _, width, height] = self.geometry().viewport;
@@ -1291,6 +1303,10 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.agents.is_some() {
+            self.agents_key(key);
+            return self.sync();
+        }
         if self.conn.keys.open {
             return self.keys_key(key);
         }
@@ -1370,6 +1386,11 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.agents.is_some() {
+            let took = self.agents_click();
+            self.sync();
+            return took;
+        }
         if self.conn.keys.open {
             return self.keys_click();
         }

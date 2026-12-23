@@ -9,6 +9,9 @@ use super::{
 impl App {
     /// The accessibility rows: each row, then each of its actions, then Add Host.
     pub(in crate::app) fn accessible_connections(&self) -> crate::app::panels::AccessiblePanel {
+        if let Some(view) = &self.conn.agents {
+            return self.accessible_agents(view);
+        }
         if let Some(view) = &self.conn.import {
             return crate::app::panels::AccessiblePanel {
                 id: A11Y_CONNECTIONS,
@@ -149,6 +152,11 @@ impl App {
         }
         if self.overlay != Overlay::Connections {
             return false;
+        }
+        if self.conn.agents.is_some() {
+            let took = self.accessible_agents_click(node);
+            self.sync();
+            return took;
         }
         if self.conn.keys.open {
             return self.accessible_keys_click(node);

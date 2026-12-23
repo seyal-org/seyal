@@ -95,6 +95,8 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[path = "connections_agents.rs"]
+mod connections_agents;
 #[path = "connections_forwards.rs"]
 mod connections_forwards;
 #[path = "connections_keys.rs"]

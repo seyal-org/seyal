@@ -124,6 +124,12 @@ Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh
 | No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
 | Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
 
+Agents view (#457), made by `connections/capture.sh` with synthetic grants: a saved host lists the agent grants that name it, each with families, expiry and Revoke (`token.revoke`).
+
+| State | Capture |
+|---|---|
+| Three grants on one host (one protected); a fourth grant names another host and is not listed | [agents](connections/agents.png) |
+
 Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
 
 ## Visual findings
