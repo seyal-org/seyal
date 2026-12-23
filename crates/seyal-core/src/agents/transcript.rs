@@ -344,7 +344,11 @@ mod tests {
 
     /// The shipped profiles, by shape: lines with `message.role` and lines with `payload.role`.
     fn profile(shape: &str) -> TranscriptProfile {
-        let first = if shape == "message" { "message" } else { "payload" };
+        let first = if shape == "message" {
+            "message"
+        } else {
+            "payload"
+        };
         Manifest::builtin()
             .kinds
             .into_values()
