@@ -319,6 +319,12 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
+| `budget.run_tokens` | `0` | app data | Token budget (input plus output, reported or estimated figures only) for one run; 0 is no budget, the default. Usage an agent does not report is not counted and cannot be enforced. (**Not in release 2026.12.16**) |
+| `budget.run_enforce` | `"warn"` | app data | What happens when the run token budget is reached: `warn` (an event), `ask` (the next start asks first) or `stop` (the next start is refused and says why). Running work is never ended. (**Not in release 2026.12.16**) |
+| `budget.team_tokens` | `0` | app data | Token budget (input plus output, reported or estimated figures only) for one team; 0 is no budget, the default. Usage an agent does not report is not counted and cannot be enforced. (**Not in release 2026.12.16**) |
+| `budget.team_enforce` | `"warn"` | app data | What happens when the team token budget is reached: `warn` (an event), `ask` (the next start asks first) or `stop` (the next start is refused and says why). Running work is never ended. (**Not in release 2026.12.16**) |
+| `budget.day_tokens` | `0` | app data | Token budget (input plus output, reported or estimated figures only) for one day; 0 is no budget, the default. Usage an agent does not report is not counted and cannot be enforced. (**Not in release 2026.12.16**) |
+| `budget.day_enforce` | `"warn"` | app data | What happens when the day token budget is reached: `warn` (an event), `ask` (the next start asks first) or `stop` (the next start is refused and says why). Running work is never ended. (**Not in release 2026.12.16**) |
 | `integrations.auto_register` | `true` | app data | At startup, attempt to register Seyal’s MCP server with installed agent CLIs (Claude, Codex). The development branch also requires `mcp.grant` to be on. (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | Seyal writes it | Latest automatic Claude and Codex MCP registration result (read only) |
 

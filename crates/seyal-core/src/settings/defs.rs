@@ -651,6 +651,42 @@ pub const DEFS: &[Def] = &[
         description: "Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size",
     },
     Def {
+        key: "budget.run_tokens",
+        kind: Kind::Int(0, 1_000_000_000_000),
+        default: || json!(0),
+        description: "Token budget (input plus output, reported or estimated) for one run. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced",
+    },
+    Def {
+        key: "budget.run_enforce",
+        kind: Kind::Choice(&["warn", "ask", "stop"]),
+        default: || json!("warn"),
+        description: "What happens when the run token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended",
+    },
+    Def {
+        key: "budget.team_tokens",
+        kind: Kind::Int(0, 1_000_000_000_000),
+        default: || json!(0),
+        description: "Token budget (input plus output, reported or estimated) for one team. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced",
+    },
+    Def {
+        key: "budget.team_enforce",
+        kind: Kind::Choice(&["warn", "ask", "stop"]),
+        default: || json!("warn"),
+        description: "What happens when the team token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended",
+    },
+    Def {
+        key: "budget.day_tokens",
+        kind: Kind::Int(0, 1_000_000_000_000),
+        default: || json!(0),
+        description: "Token budget (input plus output, reported or estimated) for one day. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced",
+    },
+    Def {
+        key: "budget.day_enforce",
+        kind: Kind::Choice(&["warn", "ask", "stop"]),
+        default: || json!("warn"),
+        description: "What happens when the day token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended",
+    },
+    Def {
         key: "packs.review",
         kind: Kind::Choice(&["on", "off"]),
         default: || json!("on"),

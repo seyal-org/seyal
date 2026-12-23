@@ -514,6 +514,7 @@ impl Runtime {
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
             m if self.packs.handler(m).is_some() => self.packs.call(self, m, p),
+            m if crate::usage::handles(m) => self.usage_call(m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),
             m if crate::running::handles(m) => self.running_call(m, p),
             m if crate::screen_sync::handles(m) => self.screen_call(m, p),

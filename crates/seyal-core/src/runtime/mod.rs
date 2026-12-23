@@ -182,6 +182,8 @@ pub struct Runtime {
     pub(crate) screens: crate::screen_sync::ScreenSync,
     /// Packs moved onto hooks (`packs::hooks`).
     pub(crate) packs: crate::packs::hooks::PackRegistry,
+    /// The usage ledger (`usage/`), loaded on first use.
+    pub(crate) usage: crate::usage::Usage,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -520,6 +522,7 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
+            usage: crate::usage::Usage::new(state_dir.clone()),
             more: Arc::new(crate::runtime::families::State::new(state_dir)),
             next: Mutex::new(SessionIds {
                 next: next_session_id,

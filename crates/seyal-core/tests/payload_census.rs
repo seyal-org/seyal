@@ -370,6 +370,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("keys.export", "reply: metadata class"),
     ("history.policy", "control frame"),
     ("fan.start", "control frame"),
+    ("usage.record", "control frame; every text field at most 128 characters"),
 ];
 
 #[test]
@@ -444,6 +445,10 @@ const FITS_CONTROL: &[&str] = &[
     "core.auth",
     "core.status",
     "packs.list",
+    "usage.summary",
+    "usage.export",
+    "usage.budget.get",
+    "usage.budget.check",
     "power.status",
     "session.selection",
     "session.hyperlink_at",
@@ -1170,6 +1175,10 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("resource.host", json!({})),
         ("power.report", json!({})),
         ("packs.list", json!({})),
+        ("usage.summary", json!({})),
+        ("usage.export", json!({})),
+        ("usage.budget.get", json!({})),
+        ("usage.budget.check", json!({})),
         ("power.status", json!({})),
         ("skill.topics", json!({})),
         ("compat.verbs", json!({"shim": "compat-mux"})),

@@ -72,6 +72,7 @@ agent.rs agents
 agents_api.rs agents
 agents_api agents
 agents agents
+usage agents
 activity.rs agents
 timeline.rs workspace
 timeline/tests.rs workspace
