@@ -3,11 +3,108 @@
 //! survives a restart.
 mod common;
 
-use serde_json::Value;
-use seyal_core::agents::{
-    manifest::{GENERIC, Manifest},
-    profile,
+use std::{
+    os::unix::fs::PermissionsExt,
+    path::{Path, PathBuf},
+    sync::Arc,
+    thread,
+    time::{Duration, Instant},
 };
+
+use serde_json::{Value, json};
+use seyal_core::{
+    agents::{
+        manifest::{GENERIC, Manifest, Store},
+        profile,
+    },
+    runtime::Runtime,
+};
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+
+fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
+    let end = Instant::now() + Duration::from_secs(20);
+    loop {
+        if let Some(v) = f() {
+            return v;
+        }
+        assert!(Instant::now() < end, "timed out: {what}");
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+fn state_file(name: &str) -> PathBuf {
+    let dir = common::unique_dir(name);
+    dir.join("terminal-runtime.json")
+}
+
+fn presets(r: &Arc<Runtime>) -> Vec<Value> {
+    ok(r, "agent.presets", json!({"verify": false}))
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+fn has_kind(r: &Arc<Runtime>, kind: &str) -> bool {
+    presets(r).iter().any(|k| k["kind"] == kind)
+}
+
+/// A small profile for a made-up kind that launches `program`.
+fn profile_for(id: &str, program: &Path, hooks_dir: &str) -> String {
+    format!(
+        r#"id = "{id}"
+version = "2026.12.23.1"
+engine = 1
+display = "Made-up {id}"
+
+[detect]
+process_names = ["{id}-agent"]
+identify = ["{id} agent"]
+
+[launch]
+command = ["{p}"]
+resume = ["{p}", "--resume", "{{session}}"]
+model_args = ["--model", "{{value}}"]
+models = ["m1"]
+default_permission = "careful"
+
+[[launch.permissions]]
+name = "careful"
+args = ["--careful"]
+weakens = false
+
+[[launch.permissions]]
+name = "open"
+args = ["--open"]
+weakens = true
+
+[capabilities]
+queue = false
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = ["{hooks_dir}", "hooks.json"]
+
+[[integration.hooks.events]]
+event = "Begin"
+report = "working"
+
+[[integration.hooks.events]]
+event = "Done"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "Done"
+out = {{ state = "idle" }}
+"#,
+        p = program.display()
+    )
+}
 
 /// A manifest as the consumers read it: JSON, without the profile bookkeeping.
 fn flat(m: &Manifest) -> Value {
@@ -36,4 +133,357 @@ fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     assert_eq!(got["wrappers"], golden["wrappers"]);
     assert_eq!(got["version"], golden["version"]);
     assert!(got["kinds"][GENERIC]["rules"].as_array().unwrap().len() > 40);
+}
+
+// ------------------------------------------------------------------ schema errors
+
+fn minimal(extra: &str) -> String {
+    format!("id = \"eta\"\nversion = \"1\"\nengine = 1\n{extra}")
+}
+
+#[test]
+fn unknown_keys_and_bad_values_are_typed_errors_naming_the_key_and_line() {
+    use profile::ProfileError as E;
+    let unknown = |text: String| match profile::parse(&text) {
+        Err(E::UnknownKey { path, line, .. }) => (path, line),
+        Err(other) => panic!("expected an unknown-key error, got {other}"),
+        Ok(_) => panic!("accepted:\n{text}"),
+    };
+    assert_eq!(unknown(minimal("colour = 1\n")), ("colour".into(), 4));
+    assert_eq!(
+        unknown(minimal("[detect]\nprocess_name = [\"x\"]\n")),
+        ("detect.process_name".into(), 5)
+    );
+    assert_eq!(
+        unknown(minimal(
+            "[[launch.permissions]]\nname = \"a\"\nweaken = true\n"
+        )),
+        ("launch.permissions[0].weaken".into(), 6)
+    );
+    // Keys the engine cannot honour yet are refused, not ignored.
+    assert_eq!(
+        unknown(minimal(
+            "[[detect.rules]]\nid = \"a\"\nstate = \"idle\"\nregion = \"bottom_lines(8)\"\n"
+        ))
+        .0,
+        "detect.rules[0].region"
+    );
+    let msg = profile::parse(&minimal("[detect]\nproces = 1\n"))
+        .err()
+        .unwrap()
+        .to_string();
+    assert!(
+        msg.contains("line 5") && msg.contains("detect.proces"),
+        "{msg}"
+    );
+    assert!(
+        msg.contains("process_names"),
+        "names what is allowed: {msg}"
+    );
+
+    let invalid = |text: String| match profile::parse(&text) {
+        Err(E::Invalid { field, .. }) => field,
+        Err(other) => panic!("expected an invalid-value error, got {other}"),
+        Ok(_) => panic!("accepted:\n{text}"),
+    };
+    assert_eq!(
+        invalid("id = \"Bad Id\"\nversion = \"1\"\nengine = 1\n".into()),
+        "id"
+    );
+    assert_eq!(
+        invalid(minimal(
+            "[launch]\ncommand = [\"eta\"]\nresume = [\"eta\", \"--resume\"]\n"
+        )),
+        "launch.resume"
+    );
+    assert_eq!(
+        invalid(minimal("[mcp]\nregister = [\"x\", \"mcp\"]\n")),
+        "mcp.register"
+    );
+    assert_eq!(
+        invalid(minimal("[integration]\nmechanism = \"shell\"\n")),
+        "integration.mechanism"
+    );
+    assert_eq!(
+        invalid(minimal("[capabilities]\nreply = \"telepathy\"\n")),
+        "capabilities.reply"
+    );
+    assert!(matches!(
+        profile::parse("id = \"eta\"\nversion = \"1\"\nengine = 2\n"),
+        Err(E::Engine { need: 2 })
+    ));
+    assert!(matches!(
+        profile::parse(&"#".repeat(profile::MAX_FILE + 1)),
+        Err(E::TooLarge { .. })
+    ));
+    assert!(matches!(profile::parse("id = ["), Err(E::Syntax(_))));
+    // Stored for later slices, accepted today.
+    profile::parse(&minimal(
+        "aliases = [\"eta-cli\"]\n[drivers.acp]\ncommand = [\"eta\", \"acp\"]\nmeta = { mode = \"{mode}\" }\n\
+         [instructions]\nmechanism = \"skill-dir\"\npath = \"{home}/.eta/skills\"\n",
+    ))
+    .unwrap();
+}
+
+// ------------------------------------------------------------------ persistence
+
+#[test]
+fn a_profile_loaded_through_the_action_survives_a_restart() {
+    let file = state_file("profiles-restart");
+    let program = Path::new("/nonexistent/theta-agent");
+    let r = Runtime::with_state(Some(file.clone()));
+    assert!(!has_kind(&r, "theta"));
+    let loaded = ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": profile_for("theta", program, ".theta-test")}),
+    );
+    assert!(
+        loaded["kinds"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("theta"))
+    );
+    assert!(has_kind(&r, "theta"));
+    let saved = file.with_file_name("agent-profiles.json");
+    let mode = std::fs::metadata(&saved).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "owner-only store");
+    let envelope: Value = serde_json::from_slice(&std::fs::read(&saved).unwrap()).unwrap();
+    assert_eq!(envelope["store_schema"], 1);
+    drop(r);
+
+    // A new daemon on the same state directory has the kind with no further action.
+    let again = Runtime::with_state(Some(file.clone()));
+    assert!(has_kind(&again, "theta"), "the loaded profile came back");
+    let info = ok(&again, "agent.manifest", json!({}));
+    assert_eq!(info["saved_profiles"], 1);
+
+    // Rolling a load back forgets it for the next start too.
+    ok(
+        &again,
+        "agent.manifest_load",
+        json!({"json": profile_for("lambda", program, ".lambda-test")}),
+    );
+    assert!(has_kind(&again, "lambda"));
+    ok(&again, "agent.manifest_rollback", json!({}));
+    assert!(!has_kind(&again, "lambda"));
+    drop(again);
+    let third = Runtime::with_state(Some(file));
+    assert!(has_kind(&third, "theta") && !has_kind(&third, "lambda"));
+}
+
+#[test]
+fn a_corrupt_or_newer_store_never_blocks_startup() {
+    // Corrupt: set aside, the daemon starts with the bundled profiles and writes a fresh file.
+    let file = state_file("profiles-corrupt");
+    let saved = file.with_file_name("agent-profiles.json");
+    std::fs::write(&saved, "{ not json").unwrap();
+    let r = Runtime::with_state(Some(file.clone()));
+    assert!(has_kind(&r, "claude"));
+    let aside = std::fs::read_dir(saved.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .any(|e| {
+            e.file_name()
+                .to_string_lossy()
+                .starts_with("agent-profiles.json.corrupt")
+        });
+    assert!(aside, "the unreadable file was set aside, not deleted");
+
+    // Newer schema: never read, never overwritten; this run keeps the load in memory only.
+    let file = state_file("profiles-newer");
+    let saved = file.with_file_name("agent-profiles.json");
+    let newer = r#"{"store_schema":99,"saved_by":"future","data":{"profiles":[]}}"#;
+    std::fs::write(&saved, newer).unwrap();
+    let r = Runtime::with_state(Some(file));
+    assert!(has_kind(&r, "claude"));
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": profile_for("iota", Path::new("/nonexistent/iota"), ".iota-test")}),
+    );
+    assert!(has_kind(&r, "iota"), "usable for this run");
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), newer);
+}
+
+#[test]
+fn config_directory_profiles_override_per_kind_and_bad_files_are_reported() {
+    let dir = common::unique_dir("profiles-config");
+    let good = profile_for("kappa", Path::new("/nonexistent/kappa"), ".kappa-test");
+    std::fs::write(dir.join("kappa.toml"), &good).unwrap();
+    // The file name must match the id; unknown keys and symlinks are refused with the reason.
+    std::fs::write(dir.join("other.toml"), &good).unwrap();
+    std::fs::write(
+        dir.join("bad.toml"),
+        "id = \"bad\"\nversion = \"1\"\nengine = 1\nwat = 1\n",
+    )
+    .unwrap();
+    std::os::unix::fs::symlink(dir.join("kappa.toml"), dir.join("link.toml")).unwrap();
+    // A partial override of a built-in kind keeps what it does not name (hooks, resume, MCP).
+    let stock = Manifest::builtin();
+    let first = stock
+        .kinds
+        .iter()
+        .find(|(_, k)| k.hooks.is_some())
+        .unwrap()
+        .0;
+    std::fs::write(
+        dir.join(format!("{first}.toml")),
+        format!(
+            "id = \"{first}\"\nversion = \"9\"\nengine = 1\ndisplay = \"Mine\"\n[launch]\ncommand = [\"/opt/mine\"]\n"
+        ),
+    )
+    .unwrap();
+    let store = Store::with_overrides(None, Some(&dir));
+    let m = &store.active.manifest;
+    assert_eq!(m.kinds["kappa"].command, ["/nonexistent/kappa"]);
+    assert_eq!(m.kinds[first].command, ["/opt/mine"]);
+    assert_eq!(
+        m.kinds[first].hooks, stock.kinds[first].hooks,
+        "unnamed sections are kept"
+    );
+    assert_eq!(m.kinds[first].resume, stock.kinds[first].resume);
+    assert_eq!(
+        m.kinds[first].profile.as_ref().unwrap().display.as_deref(),
+        Some("Mine")
+    );
+    assert!(!m.kinds.contains_key("other") && !m.kinds.contains_key("bad"));
+    let all = store.problems.join("\n");
+    assert!(
+        all.contains("other.toml") && all.contains("must match the id"),
+        "{all}"
+    );
+    assert!(
+        all.contains("bad.toml") && all.contains("unknown key `wat`"),
+        "{all}"
+    );
+    assert!(
+        all.contains("link.toml") && all.contains("not a regular file"),
+        "{all}"
+    );
+    assert!(
+        store.history.is_empty(),
+        "startup loads are not rollback steps"
+    );
+}
+
+// ------------------------------------------------------------------ a made-up kind, no Rust
+
+fn script(path: &Path, body: &str) {
+    std::fs::write(path, body).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `zeta` exists only as `<config>/agents/zeta.toml` and a stand-in executable: it is listed,
+/// launched with its presets and its resume form, detected by process name, reports state through
+/// the report channel and gets a hook install plan for its declared mechanism.
+#[test]
+fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
+    let work = common::unique_dir("zeta-profile");
+    let argv_log = work.join("argv");
+    let stand_in = work.join("zeta-stand-in");
+    script(
+        &stand_in,
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> '{}'\nprintf 'zeta agent ready\\n'\nexec sleep 120\n",
+            argv_log.display()
+        ),
+    );
+    // The process-name match needs a process that really has that name.
+    let named = work.join("zeta-agent");
+    std::os::unix::fs::symlink("/bin/sh", &named).unwrap();
+
+    let hooks_dir = format!(".zeta-e2e-{}", std::process::id());
+    let config = seyal_core::userconfig::path().expect("test config path");
+    let agents = config.parent().unwrap().join("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(
+        agents.join("zeta.toml"),
+        profile_for("zeta", &stand_in, &hooks_dir),
+    )
+    .unwrap();
+    let r = Runtime::with_state(Some(state_file("zeta-profile")));
+
+    // Listed: presets carry its models and permissions, inventory knows it resumes.
+    let zeta = presets(&r)
+        .into_iter()
+        .find(|k| k["kind"] == "zeta")
+        .expect("zeta is offered as a preset");
+    assert_eq!(zeta["models"], json!(["m1"]), "{zeta}");
+    assert_eq!(zeta["permissions"].as_array().unwrap().len(), 2, "{zeta}");
+    let inv = ok(&r, "integration.inventory", json!({}));
+    let row = inv["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|h| h["kind"] == "zeta")
+        .unwrap();
+    assert_eq!(row["resume"], true);
+
+    // Launched with a preset (model and permission become its argv) and with resume.
+    ok(
+        &r,
+        "agent.start_preset",
+        json!({"name": "z1", "kind": "zeta", "model": "m1", "permission": "open", "confirm_weaken": true}),
+    );
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "z2", "kind": "zeta", "resume": "abc-123"}),
+    );
+    let seen = until("stand-in recorded both launches", || {
+        let t = std::fs::read_to_string(&argv_log).unwrap_or_default();
+        (t.lines().count() >= 2).then_some(t)
+    });
+    assert!(seen.lines().any(|l| l == "--model m1 --open"), "{seen}");
+    assert!(seen.lines().any(|l| l == "--resume abc-123"), "{seen}");
+    let screen = until("first screen", || {
+        let t = ok(&r, "agent.read", json!({"agent": "z1", "redact": false}));
+        let t = t["text"].as_str().unwrap_or("").to_string();
+        t.contains("zeta agent ready").then_some(t)
+    });
+    assert!(screen.contains("zeta agent ready"));
+
+    // Detected by process name through the profile's detect.process_names.
+    ok(
+        &r,
+        "agent.start",
+        json!({"name": "z3", "kind": "zeta", "argv": [named, "-c", "read -r line"]}),
+    );
+    let found = until("process visible", || {
+        let v = ok(&r, "agent.discover", json!({"agent": "z3"}));
+        (v["classification"] != "unknown").then_some(v)
+    });
+    assert_eq!(found["classification"], "process_name_only");
+
+    // State arrives through the report channel and is labelled as a claim.
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent": "z1", "state": "working"}),
+    );
+    let got = ok(&r, "agent.get", json!({"agent": "z1"}));
+    assert_eq!(got["kind"], "zeta");
+    assert_eq!(got["state"], "working", "{got}");
+
+    // The declared mechanism produces a hook install plan; a dry run writes nothing.
+    let plan = ok(&r, "hooks.install", json!({"agent": "zeta"}));
+    assert_eq!(
+        (&plan["would_change"], &plan["applied"]),
+        (&json!(true), &json!(false)),
+        "{plan}"
+    );
+    let target = PathBuf::from(std::env::var_os("HOME").unwrap())
+        .join(&hooks_dir)
+        .join("hooks.json");
+    assert!(!target.exists(), "a dry run writes nothing");
+    assert!(
+        plan["changes"].as_array().is_some_and(|c| !c.is_empty()),
+        "{plan}"
+    );
+
+    for n in ["z1", "z2", "z3"] {
+        ok(&r, "agent.close", json!({"agent": n}));
+    }
+    let _ = std::fs::remove_file(agents.join("zeta.toml"));
 }
