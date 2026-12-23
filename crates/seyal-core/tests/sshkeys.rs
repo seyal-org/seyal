@@ -87,7 +87,7 @@ fn agent_named<'a>(list: &'a Value, socket: Option<&Path>) -> &'a Value {
         .unwrap()
         .iter()
         .find(|a| a["socket"].as_str().map(Path::new) == socket)
-        .unwrap_or_else(|| panic!("no agent {socket:?} in {list}"))
+        .unwrap_or_else(|| panic!("no agent {socket:?} in the sshkey.list result"))
 }
 
 fn key_named<'a>(list: &'a Value, file: &Path) -> &'a Value {
@@ -96,7 +96,7 @@ fn key_named<'a>(list: &'a Value, file: &Path) -> &'a Value {
         .unwrap()
         .iter()
         .find(|k| k["file"].as_str().map(Path::new) == Some(file))
-        .unwrap_or_else(|| panic!("no key {} in {list}", file.display()))
+        .unwrap_or_else(|| panic!("no key {} in the sshkey.list result", file.display()))
 }
 
 fn screen(r: &Arc<Runtime>, session: &str) -> String {
