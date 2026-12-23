@@ -115,9 +115,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.close",
-        "Close one forward",
+        "Close one forward. A caller limited to hosts may close only forwards of those hosts; host_id, when given, is ignored in favour of the forward's own host",
         "control",
-        "{forward_id}",
+        "{forward_id, host_id?}",
     ),
     spec(
         "host.copy_to",

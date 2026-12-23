@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::{
     proto::ErrorBody,
     runtime::{Runtime, err},
+    sync::LockExt,
 };
 
 /// Scopes: read, input, task (jobs), control (layout/sessions; implies task), admin (state and
@@ -167,7 +168,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "host.status" | "host.check" | "host.ports" | "host.connect" | "host.disconnect"
         | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
         | "host.remove" | "host.copy_to" | "host.copy_from" | "forward.socket"
-        | "remote.fetch_open" | "remote.open_url" => H,
+        | "remote.fetch_open" | "remote.open_url" | "forward.close" => H,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,
@@ -586,6 +587,21 @@ impl Runtime {
                 Err(err("denied", format!("{method} needs scope {needed}")))
             };
         }
+        // A forward is targeted by the host it belongs to, not by what the caller says (HNC-08).
+        if method == "forward.close" && caller.restricted() {
+            let host = params["forward_id"].as_str().and_then(|id| {
+                self.rx()
+                    .fwd
+                    .locked()
+                    .items
+                    .iter()
+                    .find(|x| x.id == id)
+                    .map(|x| x.host_id.clone())
+            });
+            let mut resolved = params.clone();
+            resolved["host_id"] = host.map_or(Value::Null, Value::String);
+            return caller.authorize(method, &scope, &resolved);
+        }
         caller.authorize(method, &scope, params)
     }
 }
@@ -671,5 +687,49 @@ mod tests {
         let mut granted = Caller::full();
         granted.token = Some("t1".into());
         assert!(!acts_for_person(&granted));
+    }
+
+    #[test]
+    fn forward_close_is_targeted_by_the_forwards_own_host() {
+        // HNC-08: a host-limited caller closes only forwards of its hosts, whatever host_id it names.
+        let rt = Runtime::new();
+        for (id, host) in [("f1", "h1"), ("f2", "h2")] {
+            rt.rx()
+                .fwd
+                .locked()
+                .items
+                .push(crate::remote::forward::Fwd {
+                    id: id.into(),
+                    host_id: host.into(),
+                    kind: "local",
+                    spec: String::new(),
+                    listen: String::new(),
+                    target: String::new(),
+                    exposed: false,
+                    created: std::time::Instant::now(),
+                    socket: None,
+                });
+        }
+        let mut c = Caller::full();
+        c.hosts = Some(vec!["h1".into()]);
+        assert!(
+            rt.gate(&c, "forward.close", &json!({"forward_id": "f1"}))
+                .is_ok()
+        );
+        for p in [
+            json!({"forward_id": "f2"}),
+            json!({"forward_id": "f2", "host_id": "h1"}),
+            json!({"forward_id": "nope"}),
+        ] {
+            assert_eq!(rt.gate(&c, "forward.close", &p).unwrap_err().code, "denied");
+        }
+        assert!(
+            rt.gate(
+                &Caller::full(),
+                "forward.close",
+                &json!({"forward_id": "f2"})
+            )
+            .is_ok()
+        );
     }
 }

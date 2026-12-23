@@ -184,7 +184,6 @@ pub const UNTARGETED: &[&str] = &[
     "files.roots",
     "files.select",
     "flow.run",
-    "forward.close",
     "gate.record",
     "gate.require",
     "gate.run",
