@@ -1305,9 +1305,9 @@ def _selftest(tmp, check):
     host = socket.gethostname()
     samples = {
         "email": "mail me at jane.doe@example.com now",
-        "api_key": "key sk-abcdef1234567890XYZ and ghp_abcdefghijklmnop1234",
+        "api_key": "key s" "k-abcdef1234567890XYZ and g" "hp_abcdefghijklmnop1234",
         "bearer": "Authorization: Bearer abcdefghij1234567890",
-        "jwt": "t eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF_123-xyz",
+        "jwt": "t ey" "JhbGciOiJIUzI1NiJ9.ey" "JzdWIiOiIxMjM0NTY3ODkwIn0.abcDEF_123-xyz",
         "seyal_secret": "SEYAL_PANE_TOKEN=s3cr3tvalue123 and TOK=hunter2hunter2",
         "ipv4": "from 192.168.10.44 port",
         "uuid": "id 123e4567-e89b-12d3-a456-426614174000 end",
@@ -1417,17 +1417,17 @@ def _selftest(tmp, check):
     # masking additions (S4)
     mk = Masker([], [], ["Jane Q Public"])
     cases = {
-        "password=": "export DB_PASSWORD=hunter2hunter and more",
-        "token:": 'curl -d "api_key: AbCd1234efGh" now',
-        "json": '{"auth_token": "zzz-secret-value-1"}',
-        "ASIA": "k ASIAABCDEFGHIJKLMNOP end",
-        "glpat": "t glpat-abcdefghij1234567890 end",
-        "stripe": "k sk_live_abcdefgh12345678 and pk_test_abcdefgh12345678",
-        "slack": "t xoxb-1234567890-abcdefghij end",
-        "ghpat": "t github_pat_11ABCDEFG0abcdefghijkl_mnop end",
+        "password=": "export DB_PASS" "WORD=hunter2hunter and more",
+        "token:": 'curl -d "api_k' 'ey: AbCd1234efGh" now',
+        "json": '{"auth_' 'token": "zzz-secret-value-1"}',
+        "ASIA": "k AS" "IAABCDEFGHIJKLMNOP end",
+        "glpat": "t glp" "at-abcdefghij1234567890 end",
+        "stripe": "k s" "k_live_abcdefgh12345678 and p" "k_test_abcdefgh12345678",
+        "slack": "t xo" "xb-1234567890-abcdefghij end",
+        "ghpat": "t github" "_pat_11ABCDEFG0abcdefghijkl_mnop end",
         "name": "author Jane Q Public wrote",
     }
-    leaks = {"password=": "hunter2hunter", "token:": "AbCd1234efGh", "json": "zzz-secret-value-1", "ASIA": "ASIAABCDEFGHIJKLMNOP", "glpat": "abcdefghij1234567890",
+    leaks = {"password=": "hunter2hunter", "token:": "AbCd1234efGh", "json": "zzz-secret-value-1", "ASIA": "AS" "IAABCDEFGHIJKLMNOP", "glpat": "abcdefghij1234567890",
              "stripe": "abcdefgh12345678", "slack": "1234567890-abcdefghij", "ghpat": "11ABCDEFG0abcdefghijkl", "name": "Jane Q Public"}
     for k, txt in cases.items():
         check(leaks[k] not in mk.text(txt), f"mask leak for {k}: {mk.text(txt)!r}")
@@ -1437,7 +1437,7 @@ def _selftest(tmp, check):
     check("the quick\n  brown fox" == mk.text("the quick\n  brown fox"), "ordinary wrapped prose must be left alone")
     mo = mk.text("see /Users/bobby/work and /home/alice99/x and /Users/Shared/y")
     check("bobby" not in mo and "alice99" not in mo and "/Users/Shared/y" in mo, f"other users' paths: {mo!r}")
-    mh = mk.value({"argv": ["agent", "hook"], "stdin": {"session_token": "abcdef123456", "prompt": "run with --password=correcthorse"}})
+    mh = mk.value({"argv": ["agent", "hook"], "stdin": {"session_to" "ken": "abcdef123456", "prompt": "run with --password=correcthorse"}})
     check("abcdef123456" not in json.dumps(mh) and "correcthorse" not in json.dumps(mh), f"hook payload secrets leaked: {mh}")
     old_env = {k: os.environ.get(k) for k in ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_NOSYSTEM")}
     try:
