@@ -1,13 +1,13 @@
 /* Shared layout for the Home sections below the hero. */
 .section {
   position: relative;
-  padding: clamp(56px, 10vh, 120px) var(--pad);
+  padding: clamp(96px, 15vh, 176px) var(--pad);
 }
 
 .head {
   max-width: 40rem;
   display: grid;
-  gap: 14px;
+  gap: 18px;
 }
 
 .head h2,

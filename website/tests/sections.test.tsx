@@ -23,10 +23,10 @@ const flapWords = (row: Element) =>
 
 describe('Home sections (server-rendered content)', () => {
   it('lists the sections in order with the anchors the hero links to', () => {
-    expect(HOME_SECTIONS.map((s) => s.id)).toEqual(['compare', 'needs-you', 'real-app', 'how', 'actions', 'follow']);
+    expect(HOME_SECTIONS.map((s) => s.id)).toEqual(['compare', 'needs-you', 'real-app', 'handover', 'asks', 'how', 'doors', 'follow']);
     const { container } = renderHome();
     const ids = [...container.querySelectorAll('main section[id], section[id]')].map((s) => s.id);
-    expect(ids).toEqual(['compare', 'needs-you', 'real-app', 'how', 'actions', 'follow']);
+    expect(ids).toEqual(['compare', 'needs-you', 'real-app', 'handover', 'asks', 'how', 'doors', 'follow']);
   });
 
   it('keeps one h1 and one h2 per section, each labelling its landmark', () => {
@@ -37,11 +37,13 @@ describe('Home sections (server-rendered content)', () => {
       'Same work. Different terminal.',
       'Know which one needs you.',
       'A pane that needs you gets an amber outline.',
+      'Agents hand off. You stay informed.',
+      'It asks. You decide, once.',
       'Close the window. Your work keeps going.',
-      'Everything is an action. Script anything.',
+      'Every button is an action.',
       'Seyal is in preview.',
     ]);
-    for (const id of ['compare', 'needs-you', 'real-app', 'how', 'actions', 'follow']) {
+    for (const id of ['compare', 'needs-you', 'real-app', 'handover', 'asks', 'how', 'doors', 'follow']) {
       const s = container.querySelector(`#${id}`)!;
       expect(screen.getByRole('region', { name: s.querySelector('h2')!.textContent! })).toBe(s);
     }
@@ -121,16 +123,24 @@ describe('closing view, actions and follow sections', () => {
     expect(how.querySelectorAll('h3').length).toBeGreaterThanOrEqual(4);
   });
 
-  it('actions: names the doors and the command as text, labels the sample, links the CLI reference', () => {
+  it('doors: four ways in as a radio group, one action', () => {
     renderHome();
-    const a = document.getElementById('actions')!;
-    const text = a.textContent ?? '';
-    expect(text).toMatch(/Every feature is an action/);
-    for (const s of ['palette', 'seyalctl', 'MCP', 'action registry', 'seyalctl actions.list', 'agent.explain']) {
-      expect(text, s).toContain(s);
-    }
-    expect(within(a).getByRole('link', { name: 'Read the CLI reference' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/reference\/cli\/?$/));
-    expect(a.querySelector('canvas')).toBeNull(); // made by the lazy chunk, aria-hidden, fresh for every start
+    const a = document.getElementById('doors')!;
+    const group = within(a).getByRole('radiogroup', { name: 'Way in' });
+    const radios = within(group).getAllByRole('radio');
+    expect(radios.map((r) => r.textContent)).toEqual(['Palette', 'Command line', 'Socket', 'MCP']);
+    expect(radios.filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(1);
+    expect(a.textContent).toMatch(/call the same registry/);
+  });
+
+  it('handover and asks: controls are real buttons with names', () => {
+    renderHome();
+    const h = document.getElementById('handover')!;
+    expect(within(h).getByRole('button', { name: /Task: review the new tests/ })).toBeInTheDocument();
+    const a = document.getElementById('asks')!;
+    expect(within(a).getByRole('group', { name: /Press Y to allow once, N to deny/ })).toBeInTheDocument();
+    expect(within(a).getByRole('button', { name: /Allow once/ })).toBeInTheDocument();
+    expect(a.textContent).toMatch(/sandbox programs/i);
   });
 
   it('follow: no public release, so follow and read, with no install command', () => {

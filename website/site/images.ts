@@ -10,7 +10,12 @@ export type AppImageId =
   | 'session-switcher'
   | 'split-right'
   | 'palette-pane'
-  | 'zoomed';
+  | 'zoomed'
+  | 'handover-idle'
+  | 'handover-working'
+  | 'handover-done'
+  | 'approval-ask'
+  | 'approval-allowed';
 
 /** Image id of a capture named like its file in docs/screens (`26-activity-sidebar` is `activity-sidebar`). */
 export const imageIdForScreen = (file: string): AppImageId => file.replace(/^\d+-/, '') as AppImageId;

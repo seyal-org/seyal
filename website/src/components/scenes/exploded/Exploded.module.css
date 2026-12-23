@@ -20,7 +20,7 @@
    the first paint (html[data-motion] is set before it), so nothing moves when the script arrives. */
 @media (scripting: enabled) and (min-width: 900px) {
   :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) {
-    height: 420svh;
+    height: 300svh;
   }
 
   :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .pin {

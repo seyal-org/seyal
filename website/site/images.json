@@ -662,6 +662,416 @@
           "sha256": "00d289b747474002a7c39c3319ee12747c27efa3dba738c845ca8588a2e7d31d"
         }
       ]
+    },
+    {
+      "id": "handover-idle",
+      "source": "docs/screens/40-handover-idle.png",
+      "commit": "e805a7718",
+      "sourceSha256": "67aabb3d320c0859c23e7ff212fdbc2be25f836c9a913ab6e0934d348e77e351",
+      "sourceWidth": 2400,
+      "sourceHeight": 1500,
+      "variants": [
+        {
+          "file": "handover-idle-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 400,
+          "bytes": 5679,
+          "sha256": "26a0dbabc9ce1ffc8a183a74d9b924267719d572b1d6698eb2a39142514e985b"
+        },
+        {
+          "file": "handover-idle-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 400,
+          "bytes": 7562,
+          "sha256": "1a9be89e2b9cf9badad397b65324902ca624df91279a53bbbf21c49d62cee657"
+        },
+        {
+          "file": "handover-idle-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 400,
+          "bytes": 13579,
+          "sha256": "76b1ad39f880a223f3e39bc43ba839ad84f5ee2c8dc2acfa70ba2cfe8b2fb82c"
+        },
+        {
+          "file": "handover-idle-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 800,
+          "bytes": 13277,
+          "sha256": "2293c2c3e2c4fd3fc6d596efebe8fa15477b6f88442e00cf766539820900e577"
+        },
+        {
+          "file": "handover-idle-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 800,
+          "bytes": 18966,
+          "sha256": "45558f81a3867abeb7700073f8f2bcaae9dd105547ce5350cfa25f9ae2a7cb3f"
+        },
+        {
+          "file": "handover-idle-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 800,
+          "bytes": 38106,
+          "sha256": "3d2d135311a741167fb4add9a61643f5cf900302510658ed73b45c0eefca4450"
+        },
+        {
+          "file": "handover-idle-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 20008,
+          "sha256": "f3bdd654e8cf07fdee125f7eb6449e1aaefca62aa93b2074c693b8781dcdb92b"
+        },
+        {
+          "file": "handover-idle-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 30050,
+          "sha256": "1e588c69cf7ab2fba6d91c731a1f3468a6289c1d076c77d592b3bc7d777625a9"
+        },
+        {
+          "file": "handover-idle-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 69172,
+          "sha256": "6bf1674ece12a1fe326fe1e229d1ebfa7d86ef7b61f973efe781ba13f462f5c0"
+        }
+      ]
+    },
+    {
+      "id": "handover-working",
+      "source": "docs/screens/41-handover-working.png",
+      "commit": "e805a7718",
+      "sourceSha256": "6b6b6fbcf4aa1bfbad32855f5b459fbcee5a640b2b6687dc9f265cc8c659fac5",
+      "sourceWidth": 2400,
+      "sourceHeight": 1500,
+      "variants": [
+        {
+          "file": "handover-working-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 400,
+          "bytes": 5960,
+          "sha256": "b3e2bb8b8157ea32f29e206aaff4ba44a7bd926cf0daadd8b5eed1a2abb3df08"
+        },
+        {
+          "file": "handover-working-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 400,
+          "bytes": 7982,
+          "sha256": "2b603b4c6417817e95d48ca5b2cda74cfebd28e58eec40e0acdb65ae6d0f767d"
+        },
+        {
+          "file": "handover-working-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 400,
+          "bytes": 14204,
+          "sha256": "024b8424fa2ce3a42257ffbaf6ef41497e446d603befc648097f26e128a15919"
+        },
+        {
+          "file": "handover-working-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 800,
+          "bytes": 14027,
+          "sha256": "4e6ab8fcd0bf5aebe69173254dfd3550595cf1417886a3942520a2dcf44ac69c"
+        },
+        {
+          "file": "handover-working-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 800,
+          "bytes": 20152,
+          "sha256": "f925a56704ac918eb8784fb5c1e54d0fa17c62b58f72dfc331039543fa35d35d"
+        },
+        {
+          "file": "handover-working-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 800,
+          "bytes": 40111,
+          "sha256": "302193eeead7ca991e1a32889732c44a506f5f0c25a8eacda7785b1a5778f3a0"
+        },
+        {
+          "file": "handover-working-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 21348,
+          "sha256": "7f6602aa58fb843111fd611654fb3614f3ae5811f0a584238759ce5709f64c2e"
+        },
+        {
+          "file": "handover-working-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 32154,
+          "sha256": "da31c71d21497bb3e795396e80522700534b4f28f46e33bce803f2f61b4546c3"
+        },
+        {
+          "file": "handover-working-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 72670,
+          "sha256": "6efcf2a1515bdd88eaaef22507b695ab9036334848779fb1618eea4e60f6b5bf"
+        }
+      ]
+    },
+    {
+      "id": "handover-done",
+      "source": "docs/screens/42-handover-done.png",
+      "commit": "e805a7718",
+      "sourceSha256": "99592e3be99956335aa9700ce0a78cb2dfdf4b0c5f4adee73c4054b63180ed0a",
+      "sourceWidth": 2400,
+      "sourceHeight": 1500,
+      "variants": [
+        {
+          "file": "handover-done-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 400,
+          "bytes": 7048,
+          "sha256": "a085580eab803088c8e4320f3856b176be241f4420a0675e2950dd86f6f774ec"
+        },
+        {
+          "file": "handover-done-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 400,
+          "bytes": 9272,
+          "sha256": "88d4ea208ed99c6dc70e0fdf73289117729346d0ca64057bd490298d3cade54e"
+        },
+        {
+          "file": "handover-done-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 400,
+          "bytes": 15579,
+          "sha256": "04b298e41ee0e4d24a3671ae3fae840f93f477ad0aa80c9e26c1f4ac7f6c3ea8"
+        },
+        {
+          "file": "handover-done-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 800,
+          "bytes": 16788,
+          "sha256": "3b6dc543cf72c0b34a31d19bf6a63fdd17ad98f7e81ed551b7706dc9ed9e6424"
+        },
+        {
+          "file": "handover-done-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 800,
+          "bytes": 23384,
+          "sha256": "a61e208c5ba63f139f50f3a25c722390cf518219f2ab709cca79a15ce5925084"
+        },
+        {
+          "file": "handover-done-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 800,
+          "bytes": 43584,
+          "sha256": "53e70f5ec0dab6684fba9a1ff29f0866b41c3bcf6b0e80f1a364851d8eaffee3"
+        },
+        {
+          "file": "handover-done-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 25442,
+          "sha256": "d06a3d83b56ae7b37e24a4c1192ccb0a8c1c8ef3d631a4dd9a1abe3e93d6ae2b"
+        },
+        {
+          "file": "handover-done-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 37062,
+          "sha256": "57596a465503fcc40fbe57d19b1a89a2962ee06fafedac0317dea16a6657f373"
+        },
+        {
+          "file": "handover-done-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 78381,
+          "sha256": "31b2e2158b89d1cc321cfedeb8b9863ecb68b9836eff6ab4b457deb4283ee5a2"
+        }
+      ]
+    },
+    {
+      "id": "approval-ask",
+      "source": "docs/screens/43-approval-ask.png",
+      "commit": "e805a7718",
+      "sourceSha256": "b08fdb7d70ef215ba15e3f1bbe91f618e8568f54bfd74690ea2a5c13a842be93",
+      "sourceWidth": 2400,
+      "sourceHeight": 1500,
+      "variants": [
+        {
+          "file": "approval-ask-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 400,
+          "bytes": 19930,
+          "sha256": "faf12dfc0ffc9bb6cfaa46b1eb368dab84b6fc82accecb54eaa31a77c4e728d5"
+        },
+        {
+          "file": "approval-ask-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 400,
+          "bytes": 26248,
+          "sha256": "e88be7e8ef5097edf15aafa6b66349c1842c9df04f7b08c6e9ff95cf0b27959c"
+        },
+        {
+          "file": "approval-ask-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 400,
+          "bytes": 31351,
+          "sha256": "7731c1cdaa7738e3ac4e723d552ee561ac8446ac6fe6f70e80925ce2b57647c4"
+        },
+        {
+          "file": "approval-ask-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 800,
+          "bytes": 54215,
+          "sha256": "ab23fc214730e84e87c53bec93e6ff634f647563cfa60364c307e212cce49249"
+        },
+        {
+          "file": "approval-ask-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 800,
+          "bytes": 73106,
+          "sha256": "3405ff5e19ebfeaf3ea24bba2fa25313c9ed7b781b5d77bddab52ba0febe5feb"
+        },
+        {
+          "file": "approval-ask-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 800,
+          "bytes": 97146,
+          "sha256": "9ee03d279fda10bd03e0492a56f24ba0ac9c5648e675148de28d9420d44240ae"
+        },
+        {
+          "file": "approval-ask-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 86476,
+          "sha256": "46c915bc2185bcced452c2d5eab7f3fbafefe63a53141a75505384c6691b25f2"
+        },
+        {
+          "file": "approval-ask-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 119358,
+          "sha256": "7c766706c7ba357ec70da8b7f9916bfe20638dc4bd7a4717ae0a311c4a70ef8a"
+        },
+        {
+          "file": "approval-ask-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 166527,
+          "sha256": "157300a7e6b1cdb01c2a06635bb1c391065127885877e809b9e2731137ff84b3"
+        }
+      ]
+    },
+    {
+      "id": "approval-allowed",
+      "source": "docs/screens/44-approval-allowed.png",
+      "commit": "e805a7718",
+      "sourceSha256": "55fcc22535c23e82ae312ab240f2831f4f8e45c47019311f6e48a2173413f304",
+      "sourceWidth": 2400,
+      "sourceHeight": 1500,
+      "variants": [
+        {
+          "file": "approval-allowed-640.avif",
+          "format": "avif",
+          "width": 640,
+          "height": 400,
+          "bytes": 12672,
+          "sha256": "a0cc98b4699ea89968f893b1c36cd9c33da89b6683bc2ff5aa79e6e129b96b8b"
+        },
+        {
+          "file": "approval-allowed-640.webp",
+          "format": "webp",
+          "width": 640,
+          "height": 400,
+          "bytes": 17626,
+          "sha256": "857802900ab83aeff3094e21d3ef64dcf887e0d432a3cc1f56a8483788d5cc02"
+        },
+        {
+          "file": "approval-allowed-640.jpg",
+          "format": "jpg",
+          "width": 640,
+          "height": 400,
+          "bytes": 24601,
+          "sha256": "5e7e1b86fad83a93073dabcd9b1988ee4b38a2ca827afc48d73ac41541242355"
+        },
+        {
+          "file": "approval-allowed-1280.avif",
+          "format": "avif",
+          "width": 1280,
+          "height": 800,
+          "bytes": 32722,
+          "sha256": "8c6fd22a5565b9659f6476ecf29feb3be662c154276da9485b8fea922191a983"
+        },
+        {
+          "file": "approval-allowed-1280.webp",
+          "format": "webp",
+          "width": 1280,
+          "height": 800,
+          "bytes": 48028,
+          "sha256": "98400954b7d1f86a398a999a80d36a0a18fbb6c23a504abb63733b984e0a1734"
+        },
+        {
+          "file": "approval-allowed-1280.jpg",
+          "format": "jpg",
+          "width": 1280,
+          "height": 800,
+          "bytes": 76235,
+          "sha256": "8d747f5f07fc4de5a6b14f17888bf83ce396cda84e18bd17efe2ab8632d0d66b"
+        },
+        {
+          "file": "approval-allowed-1920.avif",
+          "format": "avif",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 49717,
+          "sha256": "d7ee43b6a42959ae03412c0a07fe2841b33ebcc248af633ce75925980bc9a0a7"
+        },
+        {
+          "file": "approval-allowed-1920.webp",
+          "format": "webp",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 75866,
+          "sha256": "84297766db5912558a1056bf00b010c97db1b25b41199f4085d47d62f9f997dc"
+        },
+        {
+          "file": "approval-allowed-1920.jpg",
+          "format": "jpg",
+          "width": 1920,
+          "height": 1200,
+          "bytes": 130163,
+          "sha256": "d0553b39bc188d0be8ad703489d8c033d3c689fe2eb512b40dd1c93a679d965f"
+        }
+      ]
     }
   ]
 }

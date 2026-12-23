@@ -1,7 +1,7 @@
 /* Before/after. The panes keep terminal colours in both page themes (a terminal keeps its own palette). */
 .cmp {
   position: relative;
-  margin-top: 30px;
+  margin-top: 56px;
   max-width: 1240px;
   aspect-ratio: 16 / 9;
   border-radius: 14px;
