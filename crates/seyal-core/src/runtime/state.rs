@@ -266,8 +266,10 @@ pub struct State {
     /// had when they were restored. The person's first input removes the entry and drops exactly
     /// those records (#147); records reported later are kept. Only shrinks after a restore.
     pub restored_untouched: Mutex<HashMap<String, Vec<String>>>,
-    /// Sessions of saved panes whose shell could not be started at the restore (#147). Set once by
-    /// the restore; readers keep only those still without a session.
+    /// What became of the saved layout when it was loaded: see `lifecycle::layout_outcome`.
+    pub layout_outcome: Value,
+    /// Sessions of saved panes whose shell could not be started (#147). Readers keep only those
+    /// still in the layout and without a session.
     pub restore_failed: Mutex<std::collections::HashSet<String>>,
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
@@ -301,6 +303,7 @@ impl State {
 
     pub fn new(dir: Option<PathBuf>, revision: u64, status: persist::Status) -> State {
         State {
+            layout_outcome: crate::persistence::lifecycle::layout_outcome(&status),
             revision: AtomicU64::new(revision),
             gate: crate::lockrank::Ranked::new(crate::lockrank::rank::GATE, "st.gate", ()),
             persist: crate::lockrank::Ranked::new(

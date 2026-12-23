@@ -195,6 +195,7 @@ fn restore_off_leaves_nothing_restored_and_the_summary_says_so() {
     let sum = rt.call("restore.summary", json!({})).unwrap();
     assert_eq!(sum["restore_setting"], "off", "{sum}");
     assert_eq!(sum["fresh_shells"], 0);
+    assert_eq!(sum["live"], 0, "no process, so not live: {sum}");
     rt.shutdown(Duration::from_secs(5));
 }
 

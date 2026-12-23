@@ -36,7 +36,8 @@ pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'
     }
 }
 
-/// What became of the saved layout at this start (#147), from what the loader recorded:
+/// What became of the saved layout at this start (#147), from what the loader recorded. Taken once
+/// when the state is loaded: a later rollback or freeze does not rewrite what happened then.
 /// - `ok`: it loaded, or there was none.
 /// - `recovered_previous`: it was damaged; the last good snapshot was used, so the newest changes
 ///   may be missing.
@@ -45,7 +46,7 @@ pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'
 ///   `unreadable`), so this service saves no layout.
 ///
 /// `set_aside` names the damaged file kept beside the state files (a name, never a path).
-fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
+pub(crate) fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
     let reason = s
         .frozen
         .as_deref()
@@ -69,8 +70,8 @@ fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
 }
 
 impl Runtime {
-    /// Saved panes whose shell could not be started by [`Runtime::cold_restore`] and that still
-    /// have none. A pane given a shell since (`pane.restore`), or closed, is no longer one.
+    /// Saved panes whose shell could not be started, by [`Runtime::cold_restore`] or by
+    /// `pane.restore`, and that still have none. A pane given a shell since (`pane.restore`), or closed, is no longer one.
     fn panes_without_shell(&self) -> HashSet<String> {
         let failed = self.st.restore_failed.locked().clone();
         if failed.is_empty() {
@@ -121,8 +122,8 @@ impl Runtime {
     /// `restore.summary`: counts for the one-time "what came back" card. Read only.
     pub(crate) fn restore_summary(&self) -> Value {
         let with_record = self.sessions_with_resume_record();
-        let without_shell = self.panes_without_shell();
-        let layout = layout_outcome(&self.st.persist.locked());
+        let failed_panes = self.panes_without_shell().len();
+        let running: HashSet<String> = self.sessions.locked().keys().cloned().collect();
         let setting = self
             .settings
             .locked()
@@ -134,8 +135,9 @@ impl Runtime {
         let tabs: usize = model.workspaces.iter().map(|w| w.tabs.len()).sum();
         let mut counts = std::collections::BTreeMap::<&str, u64>::new();
         for p in &model.panes {
-            // No process at all: never counted as live or as a fresh shell.
-            if without_shell.contains(&p.session) {
+            // No process at all (its shell failed, or `core.restore` is off and no window has
+            // started one yet): never counted as live or as a fresh shell.
+            if !running.contains(&p.session) {
                 continue;
             }
             let origin = meta.get(&p.session).and_then(|m| m.origin);
@@ -148,8 +150,8 @@ impl Runtime {
             "live": n("live"), "fresh_shells": n("restored_layout"),
             "restarted_shells": n("restarted_shell"),
             "resumable_agents": n("agent_unavailable"),
-            "failed_panes": without_shell.len(),
-            "layout": layout,
+            "failed_panes": failed_panes,
+            "layout": self.st.layout_outcome,
             "restore_setting": setting,
             "nothing_rerun": true,
             "note": "restored panes hold new shells; nothing from the old processes was run again",

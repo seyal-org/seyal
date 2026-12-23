@@ -52,7 +52,8 @@ fn is_empty(list: &Value) -> bool {
 /// The line to show for a [`read`] reply, or None when everything is fine. It has room for about
 /// 65 characters; the troubleshooting page has the detail. The most consequential condition wins:
 /// a saved layout that is not in use and not being written, then frozen stores (changes that a
-/// restart loses), then failing writes, then what the last start lost, then the rest.
+/// restart loses), then failing writes, then panes with no shell, then a damaged layout, then the
+/// rest.
 pub(super) fn message(health: &Value) -> Option<String> {
     if health["status"] != "degraded" {
         return None;
@@ -82,15 +83,6 @@ pub(super) fn message(health: &Value) -> Option<String> {
             join(&failing)
         ));
     }
-    match layout["outcome"].as_str() {
-        Some("recovered_previous") => {
-            return Some("Saved layout was damaged · older copy restored · check your tabs".into());
-        }
-        Some("started_empty") => {
-            return Some("Saved layout damaged, no good copy · open new tabs · file kept".into());
-        }
-        _ => {}
-    }
     match health["restore_failed_panes"].as_u64() {
         None | Some(0) => {}
         Some(1) => return Some("1 pane could not start a shell · close it, open a new one".into()),
@@ -98,6 +90,26 @@ pub(super) fn message(health: &Value) -> Option<String> {
             return Some(format!(
                 "{n} panes could not start a shell · close them, open new ones"
             ));
+        }
+    }
+    // The outcome is fixed for the life of the service; its line goes once the person has moved
+    // the damaged file away. The list of names is cut at 64: past that, assume it is there.
+    let aside = health["quarantined"].as_array();
+    let listed = aside.is_some_and(|l| l.contains(&layout["set_aside"]))
+        || health["quarantined_total"].as_u64() > aside.map(|l| l.len() as u64);
+    if listed {
+        match layout["outcome"].as_str() {
+            Some("recovered_previous") => {
+                return Some(
+                    "Saved layout was damaged · older copy restored · check your tabs".into(),
+                );
+            }
+            Some("started_empty") => {
+                return Some(
+                    "Saved layout damaged, no good copy · open new tabs · file kept".into(),
+                );
+            }
+            _ => {}
         }
     }
     if !is_empty(&health["quarantined"])
@@ -175,7 +187,9 @@ mod tests {
     fn after_start(outcome: &str, reason: Value) -> Value {
         json!({"status": "degraded", "frozen_stores": [], "write_failures": [],
             "quarantined": ["layout.json.corrupt-1-0"],
-            "restore": {"layout": {"outcome": outcome, "reason": reason}}})
+            "quarantined_total": 1,
+            "restore": {"layout": {"outcome": outcome, "reason": reason,
+                "set_aside": "layout.json.corrupt-1-0"}}})
     }
 
     #[test]
@@ -210,6 +224,20 @@ mod tests {
         let mut h = after_start("started_empty", Value::Null);
         h["write_failures"] = json!([{"store": "layout", "error": "StorageFull"}]);
         assert!(message(&h).unwrap().starts_with("Cannot save layout"));
+    }
+
+    #[test]
+    fn a_damaged_layout_line_gives_way_to_a_dead_pane_and_goes_when_the_file_is_moved() {
+        let mut h = after_start("recovered_previous", Value::Null);
+        h["restore_failed_panes"] = json!(1);
+        assert!(message(&h).unwrap().starts_with("1 pane could not"));
+        h["restore_failed_panes"] = json!(0);
+        // Moved away, while something else keeps the service degraded.
+        h["quarantined"] = json!(["work.json.corrupt-2-0"]);
+        assert!(message(&h).unwrap().contains("state file was set aside"));
+        // Not listed only because the list is cut.
+        h["quarantined_total"] = json!(65);
+        assert!(message(&h).unwrap().contains("older copy restored"));
     }
 
     #[test]

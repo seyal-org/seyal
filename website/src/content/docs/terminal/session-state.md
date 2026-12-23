@@ -62,7 +62,7 @@ Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout
 
 ## When something could not be restored
 
-A line at the bottom of the window says what was lost and what to do next. It stays until the problem is fixed. When Seyal kept a damaged file, it stays until you move that file out of the [state directory](/help/troubleshooting/). (**Not in release 2026.12.16**)
+A line at the bottom of the window says what was lost and what to do next. It stays until the problem is fixed. When Seyal kept a damaged file, it stays until you move that file out of the [state directory](/help/troubleshooting/). After the next service restart the line for a kept file reads "A damaged state file was set aside · see Troubleshooting". (**Not in release 2026.12.16**)
 
 | Line in the window | What happened | What to do |
 | --- | --- | --- |

@@ -1450,10 +1450,6 @@ mod tests {
         rt.closing_sessions
             .locked()
             .insert("cap-padding".into(), vec![filler; padding]);
-        let out = rt.cold_restore();
-        rt.closing_sessions.locked().remove("cap-padding");
-        assert_eq!(out["failed"].as_array().unwrap().len(), 2, "{out}");
-
         let check = |want: u64, live: u64, status: &str| {
             let sum = rt.call("restore.summary", json!({})).unwrap();
             assert_eq!(sum["failed_panes"], want, "{sum}");
@@ -1463,9 +1459,18 @@ mod tests {
             assert_eq!(health["restore_failed_panes"], want, "{health}");
             assert_eq!(health["status"], status, "{health}");
         };
-        check(2, 0, "degraded");
         let layout = rt.call("layout.get", json!({})).unwrap();
         let pane = |i: usize| layout["model"]["panes"][i]["id"].clone();
+        // Nothing has tried yet, as with `core.restore` off: no failure, and still not live.
+        check(0, 0, "ok");
+        // The window's own start-up path fails, then the service's restore does.
+        rt.call("pane.restore", json!({"pane": pane(0)}))
+            .unwrap_err();
+        check(1, 0, "degraded");
+        let out = rt.cold_restore();
+        rt.closing_sessions.locked().remove("cap-padding");
+        assert_eq!(out["failed"].as_array().unwrap().len(), 2, "{out}");
+        check(2, 0, "degraded");
         rt.call(
             "pane.restore",
             json!({"pane": pane(0), "argv":["/bin/sh","-c","exec sleep 300"]}),
