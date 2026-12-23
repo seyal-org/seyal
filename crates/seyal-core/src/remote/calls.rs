@@ -281,6 +281,9 @@ impl Runtime {
                 let to = dur(&p, 120_000);
                 // census: host.copy_to, host.copy_from
                 let t = self.transport(&prof, 20)?;
+                if m == "host.copy_from" && p["local_path"].is_null() && p["folder"].is_null() {
+                    return Err(err("invalid_params", "give local_path or folder"));
+                }
                 let tid = p["transfer_id"].as_str().map(str::to_owned);
                 if let Some(t) = &tid
                     && (t.is_empty()
@@ -320,7 +323,23 @@ impl Runtime {
                     max_bytes: p["max_bytes"].as_u64(),
                     timeout: to,
                 };
-                let local = need(&p, "local_path")?;
+                let folder_target;
+                let local = match p["local_path"].as_str() {
+                    Some(l) => l,
+                    None if m == "host.copy_from" && p["folder"].as_str().is_some() => {
+                        // A folder to save into: the file keeps the name it has on the host.
+                        let name = need(&p, "remote_path")?
+                            .rsplit('/')
+                            .next()
+                            .filter(|n| !n.is_empty() && *n != "~" && !n.contains(char::is_control))
+                            .ok_or_else(|| err("invalid_params", "remote_path must name a file"))?;
+                        folder_target = Path::new(need(&p, "folder")?).join(name);
+                        folder_target
+                            .to_str()
+                            .ok_or_else(|| err("invalid_params", "folder is not valid text"))?
+                    }
+                    None => need(&p, "local_path")?,
+                };
                 // A person's own confirmation (the app's transfer card) authorizes the folder of
                 // exactly this file; a grant, an approved call or a limited caller never gets it.
                 let _confirmed = if p["local_confirmed"].as_bool().unwrap_or(false) {

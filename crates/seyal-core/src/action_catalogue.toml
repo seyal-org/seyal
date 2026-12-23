@@ -630,6 +630,28 @@ fields = ["user", "port"]
 labels = { host = "Host", label = "Name", user = "User", port = "Port" }
 hints = { host = "user@example.com or an ssh alias", label = "A name to recognise it by", user = "Defaults to your ssh config", port = "22" }
 
+# CONN-013 (#458): the window offers these per host (Download from <host>…, a drop on a host's pane).
+["host.copy_to"]
+title = "Upload to Host…"
+description = "Copy a file to a saved host and check it."
+group = "Connections"
+visibility = "automation"
+keywords = ["upload", "scp", "copy", "send file"]
+
+["host.copy_from"]
+title = "Download from Host…"
+description = "Copy a file from a saved host and check it."
+group = "Connections"
+visibility = "automation"
+keywords = ["download", "scp", "copy", "get file"]
+
+["host.copy_cancel"]
+title = "Cancel Transfer"
+description = "Stop an upload or download; the partial file stays so a repeat resumes."
+group = "Connections"
+visibility = "automation"
+keywords = ["upload", "download", "stop"]
+
 ["host.connect"]
 title = "Connect to Host…"
 description = "Open a terminal on a saved host."
