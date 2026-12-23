@@ -22,12 +22,12 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-fn start(rt: &Arc<Runtime>, name: &str, script: &str) {
+fn start(rt: &Arc<Runtime>, name: &str, script: &str) -> Value {
     rt.call(
         "agent.start",
-        json!({"name": name, "kind": "generic", "argv": ["/bin/sh", "-c", script]}),
+        json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
     )
-    .unwrap();
+    .unwrap()
 }
 
 /// The agent's own token, which only its process (its environment) knows.
@@ -38,12 +38,23 @@ fn token_of(rt: &Arc<Runtime>, name: &str, file: &std::path::Path) -> String {
     std::fs::read_to_string(file).unwrap().trim().to_string()
 }
 
+/// A control caller that is not the agent and not a person: it may use `agent.report` but
+/// holds neither the agent's pane nor every scope (an MCP client, a plugin).
+fn outsider() -> seyal_core::access::Caller {
+    seyal_core::access::Caller {
+        scopes: ["read", "input", "task", "control"]
+            .map(String::from)
+            .to_vec(),
+        ..seyal_core::access::Caller::full()
+    }
+}
+
 #[test]
-fn a_report_is_bounded_and_a_wrong_token_is_refused_but_the_agents_own_token_is_free() {
+fn a_report_needs_the_agents_token_or_its_own_pane_or_a_person() {
     let rt = Runtime::new();
     let file = std::env::temp_dir().join(format!("ident-{}.tok", std::process::id()));
     let _ = std::fs::remove_file(&file);
-    start(
+    let started = start(
         &rt,
         "rep",
         &format!(
@@ -51,8 +62,51 @@ fn a_report_is_bounded_and_a_wrong_token_is_refused_but_the_agents_own_token_is_
             file.display()
         ),
     );
-    // A control caller cannot push the counter to the top: that would refuse the agent's own
-    // later reports (HNB-10).
+    let as_outsider =
+        |p: Value| seyal_core::access::with_caller(Some(outsider()), || rt.call("agent.report", p));
+    // A control caller with neither is refused, with or without a seq (FXR-06).
+    for seq in [0u64, 1, u64::MAX] {
+        let e = as_outsider(json!({"agent": "rep", "state": "working", "seq": seq})).unwrap_err();
+        assert_eq!(e.code, "denied", "seq {seq}: {} {}", e.code, e.message);
+        assert!(e.message.contains("agent_token"), "{}", e.message);
+    }
+    let got = rt.call("agent.get", json!({"agent": "rep"})).unwrap();
+    assert!(
+        got["report"].is_null(),
+        "a refused report changed nothing: {got}"
+    );
+    // A wrong token is refused too.
+    let wrong =
+        as_outsider(json!({"agent": "rep", "state": "working", "seq": 1, "agent_token": "nope"}))
+            .unwrap_err();
+    assert_eq!(wrong.code, "denied");
+    // The agent's own pane (a pane token for its session) reports freely, as its hooks do:
+    // `pane.report` is its door, and a far seq is not bounded there.
+    let described = rt.call("agent.describe", json!({"agent": "rep"})).unwrap();
+    let pane_caller = seyal_core::access::Caller {
+        sessions: Some(vec![described["session"].as_str().unwrap().to_string()]),
+        panes: Some(vec![started["pane"].as_str().unwrap().to_string()]),
+        ..seyal_core::access::Caller::full()
+    };
+    let r = seyal_core::access::with_caller(Some(pane_caller), || {
+        rt.call(
+            "pane.report",
+            json!({"pane": started["pane"], "state": "working", "seq": 5000000}),
+        )
+    });
+    assert!(r.is_ok(), "{r:?}");
+    let got = rt.call("agent.get", json!({"agent": "rep"})).unwrap();
+    assert_eq!(got["report"]["via"], "pane", "{got}");
+    // pane.report from a caller that is neither that pane nor a person is refused as well.
+    let e = seyal_core::access::with_caller(Some(outsider()), || {
+        rt.call(
+            "pane.report",
+            json!({"pane": started["pane"], "state": "idle"}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{} {}", e.code, e.message);
+    // A person (the window) reports as control; a counter pushed to the top is still refused.
     let far = rt
         .call(
             "agent.report",
@@ -60,28 +114,17 @@ fn a_report_is_bounded_and_a_wrong_token_is_refused_but_the_agents_own_token_is_
         )
         .unwrap_err();
     assert_eq!(far.code, "invalid_params");
-    let wrong = rt
-        .call(
-            "agent.report",
-            json!({"agent": "rep", "state": "working", "seq": 1, "agent_token": "nope"}),
-        )
-        .unwrap_err();
-    assert_eq!(wrong.code, "denied");
-    // A near seq is applied and its source is recorded as the control caller.
     rt.call(
         "agent.report",
-        json!({"agent": "rep", "state": "working", "seq": 1}),
+        json!({"agent": "rep", "state": "idle", "seq": 5000001}),
     )
     .unwrap();
-    let got = rt.call("agent.get", json!({"agent": "rep"})).unwrap();
-    assert_eq!(got["report"]["via"], "control", "{got}");
-    // The agent's own token vouches for the report.
+    // The agent's own token vouches for the report, even from an outsider connection.
     let token = token_of(&rt, "rep", &file);
-    rt.call(
-        "agent.report",
-        json!({"agent": "rep", "state": "blocked", "seq": 5000000, "agent_token": token}),
-    )
-    .unwrap();
+    let r = as_outsider(
+        json!({"agent": "rep", "state": "blocked", "seq": 9000000, "agent_token": token}),
+    );
+    assert!(r.is_ok(), "{r:?}");
     let got = rt.call("agent.get", json!({"agent": "rep"})).unwrap();
     assert_eq!(got["report"]["via"], "token", "{got}");
     let _ = std::fs::remove_file(&file);

@@ -35,7 +35,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.report",
-        description: "Agent/hook reports its state (a claim; ignored when stale seq; seq may jump at most 1048576 ahead unless agent_token (the agent's own SEYAL_AGENT_TOKEN) vouches); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
+        description: "Agent/hook reports its state (a claim; ignored when stale seq; accepted only with agent_token (the agent's own SEYAL_AGENT_TOKEN), from the agent's own pane, or from a person at the window; any other caller is refused with denied; without the token seq may jump at most 1048576 ahead); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
         scope: "control",
         params: "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, agent_token?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
     },
