@@ -397,8 +397,8 @@ fn container_run(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     }
     full.push(image.into());
     full.extend(argv);
-    // The sandboxed start is the step `isolation.run` itself takes, not a start the caller chose.
-    let v = rt.call_implied("job.start", json!({"argv": full}))?;
+    // The argv is the caller's own, so the start runs under the caller's grant with no lift.
+    let v = rt.call("job.start", json!({"argv": full}))?;
     Ok(
         json!({"job": v["job"], "isolated": true, "mechanism": caps["mechanism"], "controls": caps["controls"],
         "limits": caps["limits"], "network": network, "write_paths": writes, "cwd": cwd, "image": image,
@@ -1143,7 +1143,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             if let Some(c) = p["cwd"].as_str() {
                 sp["cwd"] = json!(c);
             }
-            let v = rt.call_implied("job.start", sp)?;
+            let v = rt.call("job.start", sp)?;
             Ok(
                 json!({"job": v["job"], "isolated": true, "mechanism": caps["mechanism"], "controls": caps["controls"], "limits": caps["limits"], "network": network, "write_paths": write}),
             )

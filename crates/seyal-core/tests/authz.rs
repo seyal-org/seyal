@@ -1246,8 +1246,10 @@ fn the_profile_preview_names_the_programs_it_can_run_and_the_dynamic_actions() {
         !runs.contains("job.start") && !runs.contains("script.exec"),
         "{runs}"
     );
-    assert!(runs.contains("isolation.run"), "{runs}");
-    assert!(v["excluded_programs"].to_string().contains("job.start"));
+    // isolation.run runs the caller's own argv (inside a sandbox), so the profile excludes it too.
+    assert!(!runs.contains("isolation.run"), "{runs}");
+    let excluded = v["excluded_programs"].to_string();
+    assert!(excluded.contains("job.start") && excluded.contains("isolation.run"));
     assert!(v["dynamic_actions"].as_str().unwrap().contains("@dynamic"));
     assert!(v["opt_in"].as_str().unwrap().contains("mcp.grant"));
     assert!(v["tool_list"].as_str().unwrap().contains("not what"));

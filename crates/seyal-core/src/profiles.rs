@@ -112,7 +112,7 @@ const NEVER: &[&str] = &[
 /// account from the caller's own parameters. They need scope `control`, and a profile that
 /// grants `control` for managing panes and agents still leaves these out; only a token that
 /// names the scope itself, without a profile, holds them.
-pub const ARBITRARY_PROGRAM: &[&str] = &["job.start", "script.exec"];
+pub const ARBITRARY_PROGRAM: &[&str] = &["job.start", "script.exec", "isolation.run"];
 
 impl Profile {
     fn covers(&self, scope: &str) -> bool {

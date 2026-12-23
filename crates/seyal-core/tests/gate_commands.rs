@@ -213,3 +213,21 @@ fn the_mcp_profile_still_runs_a_stored_gate_without_reaching_job_start() {
     .unwrap();
     assert_eq!(run["status"]["ready"], true, "{run}");
 }
+
+#[test]
+fn the_mcp_profile_cannot_run_a_program_with_isolation_run() {
+    // isolation.run runs the caller's own argv, so it is neither in the profile nor lifted.
+    let d = state_dir("isorun");
+    let rt = rt_in(&d);
+    let mut c = as_scopes(&["read", "input", "task", "control"]);
+    seyal_core::profiles::find("mcp").unwrap().narrow(&mut c);
+    let r = access::with_caller(Some(c), || {
+        rt.call("isolation.run", json!({"argv": ["/usr/bin/true"]}))
+    });
+    assert_eq!(code(r), "denied");
+    assert!(
+        rt.call("job.list", json!({})).unwrap()["jobs"]
+            .as_array()
+            .is_none_or(|j| j.is_empty())
+    );
+}
