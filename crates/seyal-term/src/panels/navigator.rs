@@ -36,6 +36,8 @@ pub(in crate::app) struct TabRow {
     pub expanded: bool,
     pub pane_count: usize,
     pub status: Option<Status>,
+    /// A live pane of it runs an agent, whether or not the activity list names it.
+    pub has_agent: bool,
     pub persistent_disclosure: bool,
     /// The tilde-abbreviated path of the tab's focused pane.
     pub directory: Option<String>,
@@ -43,6 +45,8 @@ pub(in crate::app) struct TabRow {
     pub process: Option<String>,
     /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
     pub tile: Option<String>,
+    /// The git branch of the tab's focused pane.
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -275,12 +279,17 @@ impl Source<'_> {
                 expanded: tab_expanded,
                 pane_count: ids.len(),
                 status,
+                has_agent: ids.iter().any(|id| {
+                    live.get(id.as_str())
+                        .is_some_and(|pane| pane.agent.is_some())
+                }),
                 persistent_disclosure,
                 directory: lead
                     .and_then(|id| self.directory(id))
                     .map(tabstrip::tilde_path),
                 process: lead.and_then(|id| live.get(id)?.process.clone()),
                 tile: lead.and_then(|id| live.get(id)?.tile.clone()),
+                branch: lead.and_then(|id| live.get(id)?.branch.clone()),
             }));
             if !tab_expanded {
                 continue;

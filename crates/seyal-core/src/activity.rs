@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -650,7 +650,7 @@ impl Runtime {
                 json!({"agent": name, "kind": x["kind"], "state": x["state"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": x["parent"],
-                    "message": x["reported_message"], "unseen": unseen,
+                    "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,
                     "state_secs": x["state_secs"], "subagents": sub})
             })
             .collect();
@@ -687,6 +687,11 @@ impl Runtime {
             self.background_processes(agents, table, &mut bg);
         }
         let bg_total = bg.len();
+        // The cap never lets a tab's own programs push out what an agent started: rows with an
+        // owning agent come first, jobs before processes in each part (the order within is
+        // kept), and the cap cuts from the end. Jobs name no agent (a pane credential cannot
+        // start one, and a grant that can carries no pane), so they sit in the second part.
+        bg.sort_by_key(|b| (b["agent"].is_null(), b["kind"] != "job"));
         bg.truncate(max);
         json!({"agents": items, "background": bg,
             "processes_available": table.map(|table| table.is_some()),

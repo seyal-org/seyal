@@ -2,6 +2,8 @@
 
 Every image the capture script makes is 3840×2160 (4K UHD), a 1280×720 window rendered at scale 3, except `panels/narrow.png` (a 640×500 window, 1920×1500). The captures in `ux-approval/` are earlier review evidence and are not regenerated. The resolution is chosen so text stays sharp on high-density displays and in website or marketing use. Regenerate them all, including the two website images in `website/public/images/release-2026-12-16/` (the docs check keeps site images in the folder of the release the site describes), from the repository root:
 
+Sidebar "Agents & processes" before/after evidence: [orch-sidebar/](orch-sidebar/README.md).
+
 ```sh
 cargo build --release -p seyal-term
 docs/screens/capture.sh

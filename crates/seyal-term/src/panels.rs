@@ -31,8 +31,14 @@ use sidebar_layout::sidebar_layout;
 use sidebar_layout::sidebar_layout_with;
 pub(super) use sidebar_layout::{SidebarHit, SidebarMetrics, sidebar_hit};
 use sidebar_layout::{SidebarLayout, sidebar_layout_shaped};
+#[path = "panels/activity.rs"]
+mod activity;
 #[path = "panels/agents.rs"]
-mod agents;
+pub(in crate::app) mod agents;
+pub(in crate::app) use activity::*;
+
+/// What separates the parts of a row's detail line.
+pub(super) const SEPARATOR: &str = " \u{b7} ";
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{
@@ -248,6 +254,8 @@ pub(super) fn right_visible(pref: RightPref, has_agent: bool, has_changes: bool)
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct AgentChip {
     pub name: String,
+    /// The kind Core reports for the agent (`claude`, `codex`, a custom one), which picks its tile.
+    pub kind: Option<String>,
     pub state: String,
     /// `observed` (read from the screen) or `claimed` (the agent said so).
     pub source: String,
@@ -278,6 +286,9 @@ pub(super) struct PaneRow {
     pub tab: String,
     pub workspace: String,
     pub title: String,
+    /// Whether the title is one somebody or something set (Core's `title_source` is not `none`),
+    /// not the placeholder shown for a pane with no title.
+    pub titled: bool,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -391,13 +402,14 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         .flatten()
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
-            let title = opt(&row["title"], 120)
-                .filter(|title| title != &pane)
-                .unwrap_or_else(|| "Terminal".into());
+            let real = opt(&row["title"], 120).filter(|title| title != &pane);
+            let titled = real.is_some() && row["title_source"].as_str() != Some("none");
+            let title = real.unwrap_or_else(|| "Terminal".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
             let wait = Wait::parse(&row["agent"]["wait"]);
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
+                kind: opt(&row["agent"]["kind"], 48),
                 state: opt(&row["agent"]["state"], 24).unwrap_or_else(|| "unknown".into()),
                 source: opt(&row["agent"]["source"], 24).unwrap_or_else(|| "unknown".into()),
                 message: opt(&row["agent"]["message"], 160),
@@ -429,6 +441,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 focused: row["focused"] == true,
                 pane,
                 title,
+                titled,
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
@@ -474,141 +487,6 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             })
         })
         .collect()
-}
-
-/// Where something lives, so a click can take the person there.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Place {
-    pub workspace: String,
-    pub tab: String,
-    pub pane: String,
-}
-
-fn place(x: &Value) -> Option<Place> {
-    Some(Place {
-        pane: opt(&x["pane"], 64)?,
-        tab: opt(&x["tab"], 64).unwrap_or_default(),
-        workspace: opt(&x["workspace"], 64).unwrap_or_default(),
-    })
-}
-
-/// One agent of the sidebar's activity list, subagents nested.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct AgentNode {
-    pub name: String,
-    pub title: String,
-    pub message: Option<String>,
-    pub dot: Dot,
-    pub parent: Option<String>,
-    pub place: Option<Place>,
-    pub subagents: Vec<String>,
-    /// Finished and not looked at yet.
-    pub unseen: bool,
-}
-
-/// A background job or process.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct BgItem {
-    pub label: String,
-    /// The program's name, for its tile.
-    pub program: String,
-    /// In front of its shell (the pane's running program), not left behind a prompt.
-    pub foreground: bool,
-    pub owner: Option<String>,
-    pub secs: u64,
-    pub place: Option<Place>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct Activity {
-    pub agents: Vec<AgentNode>,
-    pub subagent_total: usize,
-    pub background: Vec<BgItem>,
-    pub blocked: usize,
-    pub active_workspace: String,
-    pub active_tab: String,
-}
-
-impl Activity {
-    /// Whether the agent on `pane` finished and has not been looked at.
-    pub(crate) fn unseen_pane(&self, pane: &str) -> bool {
-        self.agents
-            .iter()
-            .any(|a| a.unseen && a.place.as_ref().is_some_and(|p| p.pane == pane))
-    }
-}
-
-pub(super) fn agent_display_name(name: &str, kind: Option<&str>) -> String {
-    let Some(kind) = kind.filter(|kind| !kind.is_empty()) else {
-        return plain(name, 48);
-    };
-    let generated = name
-        .strip_prefix(kind)
-        .and_then(|suffix| suffix.strip_prefix('-'))
-        .is_some_and(|hex| !hex.is_empty() && hex.bytes().all(|c| c.is_ascii_hexdigit()));
-    if !generated {
-        return plain(name, 48);
-    }
-    let kind = plain(kind, 48);
-    let mut chars = kind.chars();
-    chars
-        .next()
-        .into_iter()
-        .flat_map(char::to_uppercase)
-        .chain(chars)
-        .collect()
-}
-
-pub(super) fn parse_activity(state: &Value) -> Activity {
-    let a = &state["activity"];
-    let agents: Vec<AgentNode> = a["agents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|x| {
-            let name = opt(&x["agent"], 48)?;
-            Some(AgentNode {
-                title: agent_display_name(&name, x["kind"].as_str()),
-                name,
-                message: opt(&x["message"], 160).filter(|text| !text.trim().is_empty()),
-                dot: Dot::with_wait(
-                    x["state"].as_str().unwrap_or(""),
-                    x["unseen"] == true,
-                    Wait::parse(&x["wait"]).as_ref(),
-                ),
-                parent: opt(&x["parent"], 48),
-                unseen: x["unseen"] == true,
-                place: place(x),
-                subagents: x["subagents"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|s| opt(&s["kind"], 48).unwrap_or_else(|| "subagent".into()))
-                    .collect(),
-            })
-        })
-        .collect();
-    let background = a["background"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|x| BgItem {
-            label: plain(x["label"].as_str().unwrap_or(""), 160),
-            program: plain(x["program"].as_str().unwrap_or(""), 48),
-            foreground: x["foreground"].as_bool().unwrap_or(false),
-            owner: opt(&x["agent"], 48),
-            secs: x["secs"].as_u64().unwrap_or(0),
-            place: place(x),
-        })
-        .collect();
-    Activity {
-        subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
-        blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
-        agents,
-        background,
-        active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
-        active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
-    }
 }
 
 pub(super) fn evidence_text(source: &str) -> &'static str {

@@ -69,8 +69,16 @@ window side; both have tests).
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
-- **Agents & processes.** The visible sidebar lists agents and running programs. Select a row
-  with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
+- **Agents & processes.** The visible sidebar lists every agent in every workspace and tab (up to `activity.max_items`, 100 by default, needing-you first),
+  including agents started by another agent and agents Seyal only observes, in any state. An agent row has three lines: its name with its state word; then its workspace, kind and branch; then its folder, cut in the middle when long. The state word is on every agent row, also while the pointer is over it, and takes its width before the name does (the name gives way, never the word). The words are Needs you, Needs input, Working, Background, Failed, Done, Idle, Unknown (and Running on a process row). Tab rows in the sidebar have two lines, name with the same word, then program, branch and last folder; they never show the workspace and never swap the word for a dot. The compact placements (the rail, and tabs in the title bar) show the state as a dot on the tile, and the word in the item's accessible name. A row is
+  named by the agent's own name, else the title of its pane. An agent that another agent started
+  is indented under it (by the real parent link, never by name) and stays a row of its own.
+  Processes are only what agents started (language servers, servers, watchers, jobs), listed
+  after the agents, grouped by agent and naming it; your own shells and panes are not listed. An
+  agent's background shell wrappers fold into one counted row (`3 shells`). A pane that hosts an
+  agent is never a process row. A job names no agent: Core has no identity for who started one (a pane program cannot start jobs, and a grant that can carries no pane), so jobs are shown in the Activity panel and the inbox, not under an agent here. A process that leaves its agent's process tree (a daemon) is not
+  listed. Each built-in agent kind has its own glyph (see Process icons in
+  `config.md`). Select a row with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
   open it and drag the divider above the open section to resize it. Seyal remembers the height
   (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
   On the rail, agents and processes are small tiles and **+N** counts items that do not fit.

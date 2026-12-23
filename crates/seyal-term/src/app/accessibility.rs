@@ -959,7 +959,7 @@ impl AccessibilityIds {
                         if w.waiting > 0 {
                             name.push_str(&format!(", {} need you", w.waiting));
                         } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
-                            name.push_str(&format!(", {}", status.label()));
+                            name.push_str(&format!(", {}", status.tag()));
                         }
                     }
                     (row.target(), name, w.active)
@@ -987,9 +987,11 @@ impl AccessibilityIds {
                         name.push_str(&format!(", {process}"));
                     }
                     if appearance.show_status
-                        && let Some(status) = tab.status
+                        && let Some((_, word)) = state
+                            .tab_word(tab)
+                            .or_else(|| tab.status.map(|status| (status, status.tag())))
                     {
-                        name.push_str(&format!(", {}", status.label()));
+                        name.push_str(&format!(", {word}"));
                     }
                     (row.target(), name, tab.active)
                 }
