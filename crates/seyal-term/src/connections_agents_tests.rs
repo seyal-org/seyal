@@ -66,7 +66,11 @@ fn app_with_grants() -> (App, String, [String; 2]) {
             json!({"label": label, "kind":"agent", "subject":"bot", "ttl_secs": 7200,
                    "scopes": ["read"], "hosts": [h], "families": ["exec"]}),
         );
-        assert!(t.get("error").is_none(), "{t}");
+        assert!(
+            t.get("error").is_none(),
+            "issuing a grant failed: {:?}",
+            t.get("error")
+        );
         ids.push(t["token_id"].as_str().unwrap().to_owned());
     }
     app.refresh_hosts();
@@ -115,7 +119,10 @@ fn the_view_lists_grants_and_enter_revokes_then_refreshes_the_counts() {
             .unwrap()["revoked"]
             == true
     };
-    assert!(revoked(&ids[0]) && !revoked(&ids[1]), "{list}");
+    assert!(
+        revoked(&ids[0]) && !revoked(&ids[1]),
+        "only the first grant is revoked"
+    );
     assert_eq!(app.conn.agents.as_ref().unwrap().rows.len(), 1);
     assert_eq!(app.conn.hosts[0].agents, 1);
     // Down to All Hosts, Enter goes back.

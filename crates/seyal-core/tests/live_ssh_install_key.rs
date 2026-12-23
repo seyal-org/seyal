@@ -14,7 +14,7 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::runtime::Runtime;
 
-const PASSWORD: &str = "live-test-pw-91";
+const LIVE_LOGIN: &str = "live-test-pw-91";
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
@@ -54,7 +54,7 @@ fn the_key_is_installed_once_after_the_command_is_shown_and_confirmed() {
     };
     // Password-only server: the harness key is removed and tester gets a password.
     l.remote(&format!(
-        "echo 'tester:{PASSWORD}' | chpasswd && : > /home/tester/.ssh/authorized_keys"
+        "echo 'tester:{LIVE_LOGIN}' | chpasswd && : > /home/tester/.ssh/authorized_keys"
     ));
     let d = common::unique_dir("live-install-key");
     let r = Runtime::with_state(Some(d.join("layout.json")));
@@ -103,7 +103,7 @@ fn the_key_is_installed_once_after_the_command_is_shown_and_confirmed() {
     );
     assert_eq!(l.exec_log().len(), sessions_before);
 
-    let run = |r: &Arc<Runtime>, password: bool| {
+    let run = |r: &Arc<Runtime>, first_login: bool| {
         let v = ok(
             r,
             "host.install_key",
@@ -111,12 +111,12 @@ fn the_key_is_installed_once_after_the_command_is_shown_and_confirmed() {
                 "confirm": true, "fingerprint": fp, "pane": anchor, "placement": "split"}),
         );
         let session = v["session"].as_str().unwrap().to_string();
-        if password {
+        if first_login {
             wait_screen(r, &session, "assword");
             ok(
                 r,
                 "session.send_text",
-                json!({"session": session, "text": format!("{PASSWORD}\r")}),
+                json!({"session": session, "text": format!("{LIVE_LOGIN}\r")}),
             );
         }
         session

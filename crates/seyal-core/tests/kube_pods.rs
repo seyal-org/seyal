@@ -501,7 +501,10 @@ fn a_protected_context_needs_a_grant_that_includes_protected_targets_and_revokin
         .iter()
         .find(|r| r["action"] == "kube.port_forward" && r["context"] == "prod")
         .unwrap();
-    assert_eq!(rec["caller"]["grant"], t2["token_id"], "{rec}");
+    assert_eq!(
+        rec["caller"]["grant"], t2["token_id"],
+        "the record names the grant that asked"
+    );
 
     let pid_of_theirs = pids(&e, "port-forward")[1];
     admin
