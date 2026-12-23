@@ -222,13 +222,16 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let sessions = rt.sessions.locked();
         let meta = rt.st.meta.locked();
         sessions.iter().any(|(id, session)| {
-            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.kube.is_some())
+            !session.snapshot().exited
+                && meta
+                    .get(id)
+                    .is_some_and(|m| m.kube.is_some() || m.kube_job.is_some())
         })
     };
     if has_kube_pane {
         return Err(err(
             "busy",
-            "live handoff is unavailable while a Kubernetes context pane is live; use a cold restart",
+            "live handoff is unavailable while a Kubernetes pane is live; use a cold restart",
         ));
     }
     if rt.state_lock_status() != "held" {
@@ -511,6 +514,9 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
                 format!("session {id:?} is not a live terminal"),
             ));
         }
+        // An out-of-bound size is a bad record, handled like the other bad records above: the
+        // handoff fails with an error to the predecessor, which keeps its sessions.
+        crate::runtime::check_grid(cols, rows).map_err(|e| fail(&mut conn, e.message))?;
         rt.adopt_session(
             id,
             fd,

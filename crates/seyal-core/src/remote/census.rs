@@ -158,6 +158,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first",
     ),
     row(
+        "token.revoke",
+        Command,
+        "[env SEYAL_SOCKET='<socket>'] seyalctl token.revoke '<params>'",
+        "when a token that holds a grant on this host is revoked or ends; tells that host to stop the work the token started",
+    ),
+    row(
         "host.ports",
         Command,
         crate::remote::ports::DISCOVER_CMD,
@@ -222,6 +228,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         Session,
         "ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
         "",
+    ),
+    row(
+        "host.install_key",
+        Session,
+        "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
+        "only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there",
+    ),
+    row(
+        "host.install_key",
+        Command,
+        "sh -c '<install script>' seyal '<public key line>'",
+        "only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600",
     ),
     row(
         "sshkey.list",

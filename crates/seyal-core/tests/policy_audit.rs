@@ -228,6 +228,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         ],
     ),
     (
+        "kube.pods: one `kubectl get pods` for a context the caller names, only when called, bounded and names only; it touches no saved host (it targets its context, so a grant needs that context and the `kube.read` family) and a protected context needs a protected grant",
+        &["kube.pods"],
+    ),
+    (
         "control scope, not read: reads a file on a host over ssh (no authorized roots exist on a remote), nothing is written there",
         &["remote.read_file"],
     ),
@@ -436,6 +440,10 @@ const AUTHORITY_AT_CONTROL: Reviewed = &[
 
 /// Rule 3. An action that starts a process but is not `Execute` or `Authority`: reviewed.
 const SPAWN_NOT_EXECUTE: Reviewed = &[
+    (
+        "host.copy_cancel: sets the stop flag of a running copy in this process; it runs no process and contacts no host (the copy call it stops is the one that does)",
+        &["host.copy_cancel"],
+    ),
     (
         "word match: describes a start directory, a review start, ending or detaching a process, a selection mode, a recorded or planned argv; nothing is started",
         &[

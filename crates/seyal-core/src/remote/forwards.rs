@@ -502,6 +502,7 @@ impl Runtime {
             "forward.opened",
             json!({"forward_id": id, "host_id": prof.id}),
         );
+        self.tell_host(&prof.id);
         Ok(
             json!({"forward_id": id, "socket": local, "target": remote, "note": "private socket (0600 in a 0700 directory). A connection to it holds the remote daemon's full scope; prefer host.api with forward_id, which is narrowed to your scopes"}),
         )

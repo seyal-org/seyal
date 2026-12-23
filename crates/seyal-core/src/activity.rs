@@ -651,7 +651,9 @@ impl Runtime {
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": x["parent"],
                     "message": x["reported_message"], "unseen": unseen,
-                    "state_secs": x["state_secs"], "subagents": sub})
+                    "state_secs": x["state_secs"], "subagents": sub,
+                    "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
+                        + x["repos_more"].as_u64().unwrap_or(0)})
             })
             .collect();
         // Needs the person first, then finished-unseen, then working, then the rest; ranked

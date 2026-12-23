@@ -1,0 +1,11 @@
+[
+  {"action": "kube.open_pane", "params": {"context": "dev"}},
+  {"action": "kube.open_pane", "params": {"context": "prod", "dir": "down"}},
+  {"wait_ms": 300},
+  {"type": "text", "session": "focused", "text": "kubectl config current-context\n"},
+  {"action": "pane.focus_directional", "params": {"direction": "left"}},
+  {"wait_ms": 200},
+  {"type": "text", "session": "focused", "text": "env -i \"$(command -v k9s)\" 600 # a stand-in, see capture.sh\n"},
+  {"wait_ms": 800},
+  {"snapshot": "docs/screens/connections/kubernetes-panes.png"}
+]

@@ -46,9 +46,17 @@ An action approval covers the specific action and parameters presented to you.
 
 **Not in release 2026.12.16.**
 
-Error pop-ups have no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
+A pop-up appears only when you must act or something you asked for did not happen. A failure is titled with the action (for example **Couldn't paste**), and the same failure again is one pop-up with a count (**×5**), not five. It has no timer. The window shows up to three pop-ups at once. Press **Cmd+Shift+Backspace** (**Ctrl+Shift+Backspace** on Linux and Windows) to dismiss the newest one, or click **Dismiss** on an error pop-up. **Details** appears when the notice has technical details. Problems stay listed in the inbox afterwards.
 
-Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Requests remain available in the inbox. (**Not in release 2026.12.16**)
+Some results need no pop-up and get none. Opening a link or revealing a folder is its own confirmation, and so is the broadcast badge on each pane. Closing a pane with only an idle shell in it says nothing. Closing a pane that runs a program raises one pop-up that names it, for example “build closed · npm test keeps running for 10 s, then ends”, with **Undo**. **Edit › Reopen Closed Pane** also stays in the menu.
+
+A short result you cannot otherwise see (**Copied**, the font size, “No agent is waiting for you”) shows as a brief hint for two seconds plus 60 milliseconds per character, at least five seconds with Reduce Motion on. It is never counted on the bell.
+
+Internal timing problems that you cannot act on, such as a full input queue, are not shown. They are kept in `app.diagnostics` under `client_notes`. If typing was really lost, one hint says “Some keystrokes were not delivered” with the reason (for example, that the session ended).
+
+A problem in the config file or the theme stays on the status line, with the line number, for as long as it exists. It is shown once and is not repeated when the file reloads.
+
+Set `ui.toasts` to choose which pop-ups appear. `important` (default) includes errors, agents that need you or fail, and brief feedback. `all` adds finished-agent pop-ups. `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. An already scheduled service notification can still arrive. Whatever you must act on is never hidden: an agent that needs input still gets its pop-up, and an approval card still opens, though neither takes keyboard focus. Requests remain available in the inbox. (**Not in release 2026.12.16**)
 
 ## Confirm a paste
 

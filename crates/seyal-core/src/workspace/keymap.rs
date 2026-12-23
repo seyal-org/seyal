@@ -251,11 +251,11 @@ impl Runtime {
         let entries: &[Entry] = match name.as_str() {
             "prefix" => PRESET_PREFIX,
             "modal" => PRESET_MODAL,
-            "none" => &[],
+            "standard" | "none" => &[],
             _ => {
                 return Err(err(
                     "not_found",
-                    "presets are prefix, modal and none (remove all preset bindings)",
+                    "presets are prefix, modal and standard (remove all preset bindings)",
                 ));
             }
         };
@@ -517,7 +517,7 @@ impl Runtime {
     /// answers, asked about the targets `context` names or else the caller's own, so a listing
     /// cannot say more than a call would be allowed. Where a pane's own agent must name a child, a
     /// workspace or a task and `context` does not, the question is which one, not the grant.
-    fn grant_refusal(
+    pub(super) fn grant_refusal(
         &self,
         caller: &crate::access::Caller,
         method: &str,
@@ -549,6 +549,7 @@ impl Runtime {
             let own = match kind {
                 "session" => &caller.sessions,
                 "pane" => &caller.panes,
+                "kube_context" => &caller.kube_contexts,
                 _ => &caller.hosts,
             };
             let own = || {
@@ -576,6 +577,47 @@ impl Runtime {
         )
     }
 
+    /// Why `spec` cannot run for `caller` here, for a listing: the grant, the scopes asked for, a
+    /// target the context lacks (`subject` is the one a row supplies itself) and the state of the
+    /// runtime. `None` when it can run.
+    pub(super) fn listing_unavailable(
+        &self,
+        caller: &crate::access::Caller,
+        spec: &crate::runtime::ActionSpec,
+        context: &serde_json::Map<String, Value>,
+        scopes: Option<&[String]>,
+        subject: Option<&str>,
+    ) -> Option<(&'static str, String, Option<String>)> {
+        let mut why = self.grant_refusal(caller, spec.name, context).or_else(|| {
+            let held = scopes?
+                .iter()
+                .any(|s| *s == spec.scope || (spec.scope == "task" && s == "control"));
+            (!held).then(|| needs_scope(spec.scope))
+        });
+        if why.is_none() {
+            for arg in crate::schema::parse(spec.params) {
+                if arg.required
+                    && matches!(arg.name.as_str(), "pane" | "tab" | "session" | "workspace")
+                    && subject != Some(arg.name.as_str())
+                    && context.get(&arg.name).is_none_or(Value::is_null)
+                {
+                    why = Some((
+                        "needs_context",
+                        format!("needs a {}", arg.name),
+                        Some(arg.name.clone()),
+                    ));
+                    break;
+                }
+            }
+        }
+        if why.is_none()
+            && let Some((code, reason)) = self.state_unavailable(spec.name, context)
+        {
+            why = Some((code, reason.to_owned(), None));
+        }
+        why
+    }
+
     /// Palette search (ACT-002): ranked actions with shortcut and availability.
     pub(crate) fn actions_search(&self, p: Value) -> CallResult {
         #[derive(Deserialize)]
@@ -588,6 +630,9 @@ impl Runtime {
             available: bool,
             /// Only these visibilities (primary, advanced, automation). Absent: every action.
             visibility: Option<Vec<String>>,
+            /// Only actions the shipped catalogue has an entry for (plugin actions have none).
+            #[serde(default)]
+            catalogued: bool,
             limit: Option<usize>,
             /// Rows skipped before the page; `matches` is the whole count.
             #[serde(default)]
@@ -596,8 +641,14 @@ impl Runtime {
             /// gives those for the one row a person chooses.
             #[serde(default)]
             brief: bool,
+            /// The row menu of a row of this kind (layout, agent, tab, pane, workspace): the
+            /// actions the catalogue lists for it, in menu order, instead of a ranked search.
+            row: Option<String>,
         }
         let a: S = params(p)?;
+        if let Some(kind) = a.row.as_deref() {
+            return self.row_menu(kind, &a.context, a.scopes.as_deref(), a.available);
+        }
         let query = a.query.unwrap_or_default();
         if let Some(only) = &a.visibility
             && let Some(bad) = only
@@ -636,6 +687,9 @@ impl Runtime {
         };
         let mut rows: Vec<(usize, usize, Value)> = Vec::new();
         for plugin in self.plugin_action_specs() {
+            if a.catalogued {
+                continue;
+            }
             let name = plugin["name"].as_str().unwrap_or("").to_owned();
             let desc = plugin["description"].as_str().unwrap_or("").to_owned();
             let shown = crate::presentation::for_plugin(&name, &desc);
@@ -679,6 +733,9 @@ impl Runtime {
         }
         for spec in ACTIONS.iter() {
             let shown = crate::presentation::resolve(spec, &user);
+            if a.catalogued && !shown.listed {
+                continue;
+            }
             if let Some(only) = &a.visibility
                 && !only.contains(&shown.visibility)
             {
@@ -711,29 +768,8 @@ impl Runtime {
             .flatten()
             .min();
             let Some(best) = best else { continue };
-            let mut why = self
-                .grant_refusal(&caller, spec.name, &a.context)
-                .or_else(|| filtered(spec.scope));
-            if why.is_none() {
-                for arg in crate::schema::parse(spec.params) {
-                    if arg.required
-                        && matches!(arg.name.as_str(), "pane" | "tab" | "session" | "workspace")
-                        && a.context.get(&arg.name).is_none_or(Value::is_null)
-                    {
-                        why = Some((
-                            "needs_context",
-                            format!("needs a {}", arg.name),
-                            Some(arg.name.clone()),
-                        ));
-                        break;
-                    }
-                }
-            }
-            if why.is_none()
-                && let Some((code, reason)) = self.state_unavailable(spec.name, &a.context)
-            {
-                why = Some((code, reason.to_owned(), None));
-            }
+            let why =
+                self.listing_unavailable(&caller, spec, &a.context, a.scopes.as_deref(), None);
             if a.available && why.is_some() {
                 continue;
             }

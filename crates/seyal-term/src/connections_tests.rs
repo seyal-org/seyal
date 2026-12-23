@@ -260,7 +260,7 @@ fn the_real_open_pane_dispatcher_surfaces_a_core_error() {
         app.notices
             .latest()
             .and_then(|notice| notice.detail.as_deref()),
-        Some("Error code: not_found")
+        Some("remote.open_session failed with code not_found")
     );
 }
 
@@ -406,7 +406,7 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
         app.notices
             .latest()
             .and_then(|notice| notice.detail.as_deref()),
-        Some("Error code: not_found")
+        Some("remote.open_session failed with code not_found")
     );
     app.selected = 6;
     assert_eq!(app.selected_connection_target(), Some(Target::AddHost));

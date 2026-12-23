@@ -87,19 +87,21 @@ impl Runtime {
             .iter()
             .filter(|x| x.host_id == p.id)
             .count();
+        let ending = self.grants_ending_on(p);
         let h = self.rx.hosts.locked();
         let c = h.conns.get(&p.id).unwrap_or(&Conn::Down);
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
             "group": p.group, "tags": p.tags, "favorite": p.favorite, "last_opened_ms": p.last_opened_ms,
-            "transport": "ssh", "state": Self::state_name(c),
+            "transport": "ssh", "state": Self::state_name(c), "grants_ending": ending,
             "forward_rules": p.forward_rules.len(), "forwards_open": forwards_open});
         // An imported host: ssh is given the alias, so settings not saved here come from that file.
         if let Some(alias) = &p.ssh_alias {
             v["ssh_alias"] = json!(alias);
             v["source"] = json!(p.source);
         }
+        v["upload_dir"] = json!(p.upload_dir);
         // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
         v["environment"] = json!(p.environment);
         v["environment_label"] = super::environments::for_host(

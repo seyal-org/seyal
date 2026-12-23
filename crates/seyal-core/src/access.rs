@@ -52,9 +52,11 @@ enum Kind {
     Session,
     Pane,
     Host,
+    /// A Kubernetes context name (CONN-012).
+    Kube,
 }
 
-use Kind::{Host, Pane, Session};
+use Kind::{Host, Kube, Pane, Session};
 
 /// Per action: the parameters that name a target, each required and checked against the
 /// caller's list of that kind. Anything not listed here is not a target for that action.
@@ -67,6 +69,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
     const PT: &[(&str, Kind)] = &[("pane", Pane), ("target", Pane)];
     const H: &[(&str, Kind)] = &[("host_id", Host)];
     const HH: &[(&str, Kind)] = &[("host", Host)];
+    const K: &[(&str, Kind)] = &[("context", Kube)];
     Some(match method {
         "session.close"
         | "session.rename"
@@ -165,7 +168,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "sshkey.add_to_agent" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
-        "remote.open_session" => HP,
+        "remote.open_session" | "host.install_key" => HP,
         "pane.retile" => PT,
         "host.status"
         | "host.check"
@@ -184,9 +187,12 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "host.remove"
         | "host.copy_to"
         | "host.copy_from"
+        | "host.copy_cancel"
         | "forward.socket"
         | "remote.fetch_open"
         | "remote.open_url" => H,
+        "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
+        | "kube.port_forward" => K,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,
@@ -271,6 +277,21 @@ fn clamp_trust<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Trust, D::Error
     Trust::deserialize(d).map(|_| Trust::Managed)
 }
 
+/// Builds between two releases stored only that another machine's grant was calling, not which:
+/// such a caller names none that stands, so what it left behind does not run.
+fn remote_grant<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Stored {
+        Unnamed(bool),
+        Id(Option<String>),
+    }
+    Ok(match Stored::deserialize(d)? {
+        Stored::Unnamed(was) => was.then(|| "remote:unnamed".to_string()),
+        Stored::Id(id) => id,
+    })
+}
+
 /// A connection's grant.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Caller {
@@ -280,6 +301,12 @@ pub struct Caller {
     pub sessions: Option<Vec<String>>,
     pub panes: Option<Vec<String>>,
     pub hosts: Option<Vec<String>>,
+    /// When set, only these Kubernetes contexts may be targeted (CONN-012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kube_contexts: Option<Vec<String>>,
+    /// When set, the only action families allowed on host and context targets (CONN-012).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub families: Option<Vec<String>>,
     /// When set, the only actions (besides `OPEN` ones) this caller may call: a grant's allowlist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actions: Option<Vec<String>>,
@@ -292,10 +319,14 @@ pub struct Caller {
     /// starts or leaves waiting is the grant's and ends with it: see [`Caller::grant`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approved_for: Option<String>,
-    /// Acts for a grant of another machine, which sent it here (`host.api`, `core.restrict
-    /// {grant:true}`). That grant's id means nothing on this one, so `token` stays empty.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub remote_grant: bool,
+    /// The grant of another machine this caller acts for, by the id that machine gave it
+    /// (`host.api`, `core.restrict {grant}`; see `remote::grants`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "remote_grant"
+    )]
+    pub remote_grant: Option<String>,
 }
 
 impl Caller {
@@ -315,23 +346,28 @@ impl Caller {
             sessions: None,
             panes: None,
             hosts: None,
+            kube_contexts: None,
+            families: None,
             actions: None,
             token: None,
             approved_for: None,
-            remote_grant: false,
+            remote_grant: None,
         }
     }
 
     /// The grant this caller's work lives and ends with: its own token, or the one an approved
     /// call was made for. `None` for a person and for the embedding application.
     pub fn grant(&self) -> Option<&str> {
-        self.token.as_deref().or(self.approved_for.as_deref())
+        self.token
+            .as_deref()
+            .or(self.approved_for.as_deref())
+            .or(self.remote_grant.as_deref())
     }
 
     /// Whether a grant is calling, of this machine or another, and not a person: what only a
     /// person may do is refused to it whatever its scopes.
     pub fn is_grant(&self) -> bool {
-        self.token.is_some() || self.remote_grant
+        self.token.is_some() || self.remote_grant.is_some()
     }
 
     /// Every scope, no limit on targets or actions and no grant: what a fresh connection holds.
@@ -349,7 +385,10 @@ impl Caller {
     }
 
     pub fn restricted(&self) -> bool {
-        self.sessions.is_some() || self.panes.is_some() || self.hosts.is_some()
+        self.sessions.is_some()
+            || self.panes.is_some()
+            || self.hosts.is_some()
+            || self.kube_contexts.is_some()
     }
 
     /// Whether this caller's grant allows calling `method` at all (the open actions always). An
@@ -381,6 +420,54 @@ impl Caller {
         )
     }
 
+    /// CONN-012: the grant does not name this host or context. Typed so a client can ask a person
+    /// for exactly that target (`approval.request` with the same action and params).
+    fn missing_target(&self, method: &str, kind: Kind, target: Option<&str>) -> ErrorBody {
+        let (what, list) = match kind {
+            Kube => ("kube context", &self.kube_contexts),
+            _ => ("host", &self.hosts),
+        };
+        err(
+            "missing_scope",
+            format!(
+                "{method}: this grant does not include {what} {}; it reaches {:?}. A person can approve this one call (approval.request) or issue a grant that names it",
+                target.unwrap_or("(none given)"),
+                list.as_deref().unwrap_or(&[])
+            ),
+        )
+    }
+
+    /// CONN-012: a grant with a family list may only run the actions of those families on a host
+    /// or Kubernetes context. One with no list is every family (older grants).
+    fn family_check(&self, method: &str) -> Result<(), ErrorBody> {
+        let Some(families) = &self.families else {
+            return Ok(());
+        };
+        let targets_remote =
+            schema(method).is_some_and(|d| d.iter().any(|(_, k)| matches!(k, Host | Kube)));
+        if !targets_remote || OPEN.contains(&method) {
+            return Ok(());
+        }
+        let held = |f: &str| families.iter().any(|x| x == f);
+        let ok = match crate::policy::family_of(method) {
+            Some(f) => held(f),
+            None => {
+                crate::policy::is_family_status(method) && families.iter().any(|f| f != "protected")
+            }
+        };
+        if ok {
+            return Ok(());
+        }
+        let needs = crate::policy::family_of(method)
+            .unwrap_or("a grant with no family list (it is not a family action)");
+        Err(err(
+            "missing_scope",
+            format!(
+                "{method}: this grant's families are {families:?}; it needs {needs}. A person can approve this one call (approval.request) or issue a grant with that family"
+            ),
+        ))
+    }
+
     /// Scope and target check for `method` with `params` (already known to exist as `scope`).
     pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
         if !self.allows_action(method) {
@@ -392,6 +479,7 @@ impl Caller {
         if !self.has(scope) {
             return Err(err("denied", format!("{method} needs scope {scope}")));
         }
+        self.family_check(method)?;
         if !self.restricted() || OPEN.contains(&method) {
             return Ok(());
         }
@@ -406,9 +494,13 @@ impl Caller {
                 Session => &self.sessions,
                 Pane => &self.panes,
                 Host => &self.hosts,
+                Kube => &self.kube_contexts,
             };
             let ok = matches!((list, params[*key].as_str()), (Some(l), Some(v)) if l.iter().any(|a| a == v));
             if !ok {
+                if matches!(kind, Host | Kube) {
+                    return Err(self.missing_target(method, *kind, params[*key].as_str()));
+                }
                 return Err(self.denied(method));
             }
         }
@@ -461,7 +553,7 @@ impl Caller {
         scope: &str,
         params: &Value,
     ) -> Caller {
-        let (mut sessions, mut panes, mut hosts) = (None, None, None);
+        let (mut sessions, mut panes, mut hosts, mut kube_contexts) = (None, None, None, None);
         for (param, kind) in target_params(action) {
             let v = params[param]
                 .as_str()
@@ -470,6 +562,7 @@ impl Caller {
             let slot = match kind {
                 "session" => &mut sessions,
                 "pane" => &mut panes,
+                "kube_context" => &mut kube_contexts,
                 _ => &mut hosts,
             };
             slot.get_or_insert_with(Vec::new).extend(v);
@@ -480,10 +573,12 @@ impl Caller {
             sessions,
             panes,
             hosts,
+            kube_contexts,
+            families: None,
             actions: None,
             token: None,
             approved_for: requester.grant().map(String::from),
-            remote_grant: false,
+            remote_grant: None,
         }
     }
 }
@@ -595,6 +690,7 @@ pub fn target_params(method: &str) -> Vec<(&'static str, &'static str)> {
                     Session => "session",
                     Pane => "pane",
                     Host => "host",
+                    Kube => "kube_context",
                 },
             )
         })
@@ -623,6 +719,23 @@ pub fn isolation_status() -> Value {
         "os_isolated_callers": "unsupported",
         "trust_classes": ["embedded", "managed", "os_isolated"],
     })
+}
+
+/// The clock for a `*.tick` action. The daemon's own clock for everyone; a `now_ms` is accepted
+/// only from the in-process embedding application (tests and the user's own app) and refused
+/// from any other caller, since a supplied time could fire approved work early, expire it, or
+/// step over quiet hours.
+pub(crate) fn tick_clock(p: &serde_json::Value) -> Result<u64, crate::proto::ErrorBody> {
+    match p.get("now_ms") {
+        None | Some(serde_json::Value::Null) => Ok(crate::work::now_ms()),
+        Some(v) if current().trust == Trust::Embedded => v.as_u64().ok_or_else(|| {
+            crate::runtime::err("invalid_params", "now_ms must be a non-negative integer")
+        }),
+        Some(_) => Err(crate::runtime::err(
+            "invalid_params",
+            "now_ms is not accepted: the clock is the daemon's own (only the embedding application may set it)",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -657,5 +770,24 @@ mod tests {
         let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
         assert_eq!(free.grant(), None);
         assert!(!free.restricted());
+    }
+
+    /// Unreleased builds stored `true` for "another machine's grant": one such row must not make
+    /// the file it is in unreadable, and what it left behind must not run.
+    #[test]
+    fn a_stored_caller_that_names_no_grant_loads_and_never_stands() {
+        let mut stored = serde_json::to_value(Caller::full()).unwrap();
+        assert!(stored.get("remote_grant").is_none());
+        let load = |v: &Value| serde_json::from_value::<Caller>(v.clone());
+        stored["remote_grant"] = serde_json::json!(true);
+        let c = load(&stored).unwrap();
+        assert!(c.is_grant());
+        assert!(!crate::runtime::Runtime::new().grant_alive(c.grant().unwrap()));
+        stored["remote_grant"] = serde_json::json!(false);
+        assert_eq!(load(&stored).unwrap(), Caller::full());
+        stored["remote_grant"] = serde_json::json!("remote:x");
+        assert_eq!(load(&stored).unwrap().grant(), Some("remote:x"));
+        stored["remote_grant"] = serde_json::json!(7);
+        assert!(load(&stored).is_err());
     }
 }

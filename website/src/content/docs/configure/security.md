@@ -54,6 +54,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.exec` | runs this command | `<command>` | exactly the command given |
 | `host.api` | runs this command | `seyalctl [--limits '<limits>'] '<method>' '<params>'` | without forward_id; --limits only for a limited caller |
 | `host.api` | runs this command | `core.restrict '<limits>', then <method> '<params>'` | with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first |
+| `token.revoke` | runs this command | `[env SEYAL_SOCKET='<socket>'] seyalctl token.revoke '<params>'` | when a token that holds a grant on this host is revoked or ends; tells that host to stop the work the token started |
 | `host.ports` | runs this command | `if command -v ss >/dev/null 2>&1; then echo @ss; ss -H -tlnp 2>/dev/null; elif command -v lsof >/dev/null 2>&1; then echo @lsof; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null; else echo @none; fi` |  |
 | `host.copy_to` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` | size of the target (unless overwrite) and of the partial `<part>` |
 | `host.copy_to` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify the finished partial |
@@ -65,6 +66,8 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
+| `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
 | `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
 | `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
@@ -105,9 +108,17 @@ The first table lists each action that can touch a remote machine and exactly wh
 
 Each call of an action in the first table is kept in a local record you can read back with `activity.remote_list` or export with `activity.remote_export`. It never holds output or what you type, and stays on this computer. See [See what ran](/terminal/connecting-machines/#see-what-ran). (**Not in release 2026.12.16**)
 
+### Kubernetes
+
+Kubernetes actions are separate from the ssh table above, because they run your own `kubectl` on this computer. Listing contexts (`kubectl config view`) reads local files and never calls a cluster. Four actions do reach a cluster, each only when you or an agent you granted call it: `kube.pods` runs `kubectl get pods` once, and `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward` open a pane running `kubectl exec`, `logs` or `port-forward` with an explicit context and namespace. A port forward listens on this computer only and ends when its pane closes or the grant that opened it is revoked. Each call is kept in the same local record as the ssh actions, with the kubectl command that ran. A context with a protected label needs a grant issued with `"protected":true`, like a protected host. See [Pods](/terminal/connecting-machines/#pods). (**Not in release 2026.12.16**)
+
 ## Protected targets
 
 On the development branch, panes and hosts with a protected environment label (only `prod` by default) need more than an ordinary grant. A token or agent can send input to them, or run commands on them, only when you issued its grant with `"protected":true`; otherwise the call is refused with `protected_target`. A grant of another machine never can. You are asked before a paste of several lines, broadcast input or a broadcast reaches such a pane. Only labelled panes are protected: running `ssh` yourself in a local shell does not label that pane, so open protected machines from their saved host. One switch, `connections.protection`, turns this off. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
+
+## Agent access to hosts and contexts
+
+On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. The Connections popover lists the agents that reach each host, with a Revoke button. (**Not in release 2026.12.16**)
 
 ## Where these checks apply
 

@@ -47,7 +47,7 @@ fn home() -> Option<PathBuf> {
 }
 
 /// `~` and `~/...` against `HOME`; anything else unchanged.
-fn expand(path: &str) -> PathBuf {
+pub(super) fn expand(path: &str) -> PathBuf {
     match (path.strip_prefix('~'), home()) {
         (Some(""), Some(h)) => h,
         (Some(rest), Some(h)) if rest.starts_with('/') => h.join(&rest[1..]),
@@ -170,7 +170,7 @@ impl Passphrase {
 }
 
 /// One local tool run, bounded; never a shell.
-fn run(
+pub(super) fn run(
     program: &str,
     args: &[&str],
     env: &[(&str, Option<&str>)],
@@ -280,7 +280,7 @@ impl Runtime {
         }
     }
 
-    fn tool(&self, key: &str, default: &str) -> String {
+    pub(super) fn tool(&self, key: &str, default: &str) -> String {
         let t = self.setting_str(key);
         if t.trim().is_empty() {
             default.into()
@@ -589,7 +589,7 @@ impl Runtime {
     }
 
     /// Opens a pane next to `anchor` running a local key tool; the person answers its prompts.
-    fn spawn_key_tool_pane(
+    pub(super) fn spawn_key_tool_pane(
         &self,
         argv: &[String],
         anchor: &str,

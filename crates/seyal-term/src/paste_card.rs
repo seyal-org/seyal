@@ -21,6 +21,16 @@ pub(super) struct Summary {
     /// The pane's environment label when it is a protected target (CONN-004): several lines
     /// always ask there, whatever the paste warning says.
     pub protected: Option<String>,
+    /// Files about to go to a saved host (CONN-013): the card then asks about an upload.
+    pub upload: Option<Upload>,
+}
+
+/// What an upload card names: the host, the folder on it, and the file names.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Upload {
+    pub host: String,
+    pub dir: String,
+    pub files: Vec<String>,
 }
 
 fn escaped(line: &str) -> String {
@@ -56,10 +66,17 @@ pub(super) fn summarize(text: &str, reasons: &[String], pane: &str) -> Summary {
             .collect(),
         pane: escaped(pane),
         protected: None,
+        upload: None,
     }
 }
 
 pub(super) fn title(s: &Summary) -> String {
+    if let Some(u) = &s.upload {
+        return match u.files.len() {
+            1 => format!("Upload 1 file to \"{}\"?", u.host),
+            n => format!("Upload {n} files to \"{}\"?", u.host),
+        };
+    }
     let n = if s.lines == 1 {
         "1 line".to_owned()
     } else {
@@ -72,7 +89,59 @@ pub(super) fn title(s: &Summary) -> String {
     }
 }
 
+/// The upload card: nothing is sent before the person says so.
+fn lay_out_upload(s: &Summary, u: &Upload, focus: Target, window: (f32, f32)) -> Laid {
+    let mut preview: Vec<String> = u
+        .files
+        .iter()
+        .take(PREVIEW_LINES)
+        .map(|f| {
+            let line = escaped(&format!("{}/{f}", u.dir.trim_end_matches('/')));
+            if line.chars().count() > PREVIEW_COLS {
+                let tail: String = line
+                    .chars()
+                    .skip(line.chars().count() - PREVIEW_COLS)
+                    .collect();
+                format!("...{tail}")
+            } else {
+                line
+            }
+        })
+        .collect();
+    if u.files.len() > PREVIEW_LINES {
+        preview.push(format!("... {} more files", u.files.len() - PREVIEW_LINES));
+    }
+    let paragraphs = vec![
+        format!(
+            "Each file is copied to the folder shown on {} and its checksum is checked. A file that is already there is never replaced.",
+            u.host
+        ),
+        "The copy uses this host's own connection, so a host that asks you to sign in again, for example with a second factor, asks again.".to_owned(),
+    ];
+    let go = if u.files.len() == 1 {
+        "Upload".to_owned()
+    } else {
+        format!("Upload {} files", u.files.len())
+    };
+    lay_out_simple(&Simple {
+        kicker: "Upload to a saved host",
+        title: &title(s),
+        paragraphs: &paragraphs,
+        preview: &preview,
+        hint: "Y uploads. N or Esc cancels.",
+        buttons: &[
+            ("Cancel".into(), Target::NotNow, false),
+            (go, Target::Send, true),
+        ],
+        focus,
+        window,
+    })
+}
+
 pub(super) fn lay_out(s: &Summary, focus: Target, window: (f32, f32)) -> Laid {
+    if let Some(u) = &s.upload {
+        return lay_out_upload(s, u, focus, window);
+    }
     let mut paragraphs = vec![
         "Text with several lines or control characters can run commands as soon as it arrives. Check it first."
             .to_owned(),

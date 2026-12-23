@@ -125,6 +125,7 @@ runtime/capability.rs kernel
 runtime/embedder.rs kernel
 runtime/specs kernel
 runtime/f19_state_tests.rs kernel
+runtime/restore_no_shell_tests.rs kernel
 runtime/call_path_tests.rs kernel
 runtime/idle_tests.rs kernel
 runtime/layout_ids.rs kernel

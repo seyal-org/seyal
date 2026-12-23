@@ -128,7 +128,7 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
-                self.toast("Terminal input queue is full");
+                self.input_lost("input_queue_full", "Seyal is busy");
             }
         } else {
             let (text, result) =
@@ -197,7 +197,14 @@ impl App {
     pub(super) fn paste_finish(&mut self, accept: bool) {
         self.paste_summary = None;
         let pending = self.pending_paste.take();
+        let upload = self.pending_upload.take();
         self.set_overlay(Overlay::None);
+        if let Some(upload) = upload {
+            if accept {
+                self.start_upload(upload);
+            }
+            return;
+        }
         if let Some((session, text)) = pending
             && accept
         {
@@ -235,7 +242,7 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
-                self.toast("Terminal input queue is full");
+                self.input_lost("input_queue_full", "Seyal is busy");
             }
         } else {
             let result = seyal_client::bulk::paste(
@@ -255,7 +262,10 @@ impl App {
         result: backend::CallResult,
     ) -> bool {
         if self.active_session() != Some(session.as_str()) {
-            self.toast("Terminal focus changed while pasting");
+            self.input_lost(
+                "focus_changed_while_pasting",
+                "the focus changed while pasting",
+            );
             return false;
         }
         match result {
@@ -292,7 +302,7 @@ impl App {
             }
             Ok(_) => true,
             Err(error) => {
-                self.toast(format!("Could not paste: {}", error.message));
+                self.failed("Couldn\u{2019}t paste", error.message);
                 false
             }
         }
@@ -1263,6 +1273,8 @@ impl App {
         } else if self.overlay == Overlay::Palette {
             if self.form.is_some() {
                 self.form_text(&t);
+            } else if self.pick.is_some() {
+                self.pick_text(&t);
             } else if self.form_prep.is_some() {
                 // Loading a form: the hidden search is not edited.
             } else {

@@ -378,9 +378,18 @@ fn revoking_a_grant_closes_the_forwards_it_opened_from_rules_and_keeps_the_perso
     };
     assert_eq!(by(&theirs["forward_id"]), t["token_id"]);
     assert_eq!(by(&mine["forward_id"]), "person");
+    let before = forward_lines("revrule.example", &format!("-O cancel -D 127.0.0.1:{p1} "));
+    let started = std::time::Instant::now();
     let out = admin
         .call("token.revoke", json!({"token_id": t["token_id"]}))
         .unwrap();
+    // Census: the revoke returns with the forward gone from the table and cancelled over ssh,
+    // within a second; the person's own forward is untouched.
+    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert_eq!(
+        forward_lines("revrule.example", &format!("-O cancel -D 127.0.0.1:{p1} ")),
+        before + 1
+    );
     assert_eq!(
         out["stopped"]["forwards_closed"],
         json!([theirs["forward_id"]]),

@@ -11,7 +11,7 @@ Run your coding agent in a Seyal pane to keep its conversation beside your edito
 2. Press **Cmd+D** to split right. Use the new pane for tests or logs while the agent works.
 3. Look in the pane header or the tab list for agent status. In the release, select an agent from the bell’s list to jump to its pane, or press **Cmd+J** to go to the next blocked agent. On the development branch, click an agent’s inbox row or select it and press **Enter** to jump when it has a pane. Blocked agent rows also offer **Show**. **Cmd+J** also visits panes with pending requests. (**Not in release 2026.12.16** applies to those two changes.)
 
-For agents you launch regularly, search the command palette for agent actions. On the development branch, type "start agent" or "launch agent" to find **Start Agent…**. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
+For agents you launch regularly, search the command palette for agent actions. On the development branch, type "start agent" or "launch agent" to find **New Agent Task…**: describe the task, and Seyal makes a worktree on a new branch, opens it in a tab, starts the agent there and tracks it in the sidebar. (**Not in release 2026.12.16**) The agent’s own sign-in and permissions still apply.
 
 When one agent is ready for a second opinion, [hand off a review](/agents/coordination/) with the relevant notes and track its reply. For changes in parallel, put each writer in its own [Git worktree](/terminal/git-review/).
 
@@ -46,6 +46,8 @@ Detection manifests describe process names and terminal patterns for particular 
 **Not in release 2026.12.16.** An entry for a built-in kind that leaves out `resume`, `mcp_list`, `mcp_add`, `hooks`, `legacy_hooks` or `transcript` (as every manifest written before they existed does) keeps what the kind already has for them. An entry that names one replaces it, and an empty list or `null` removes it; removing one needs the `approve` scope, like any change to what a kind runs. MCP registration is kept only for an entry that has a launch `command`.
 
 Agents and programs using a token do not hold the `approve` scope, so they get `denied` for those changes. Make them yourself in the app or in a terminal outside Seyal.
+
+A kind that names a `command` is listed by `integration.inventory`, and `agent.start` launches it from that command when you give no `argv`.
 
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 

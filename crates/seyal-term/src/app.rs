@@ -95,12 +95,20 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[path = "connections_activity.rs"]
+mod connections_activity;
+#[path = "connections_agents.rs"]
+mod connections_agents;
 #[path = "connections_forwards.rs"]
 mod connections_forwards;
 #[path = "connections_keys.rs"]
 mod connections_keys;
+#[path = "connections_kube.rs"]
+mod connections_kube;
 #[path = "connections_list.rs"]
 mod connections_list;
+#[path = "connections_pods.rs"]
+mod connections_pods;
 #[cfg(test)]
 #[path = "app/decision_keys_tests.rs"]
 mod decision_keys_tests;
@@ -131,6 +139,9 @@ mod mouse;
 #[cfg(test)]
 #[path = "app/mouse_tests.rs"]
 mod mouse_tests;
+#[cfg(test)]
+#[path = "app/notice_flow_tests.rs"]
+mod notice_flow_tests;
 #[path = "notices.rs"]
 mod notices;
 #[cfg(feature = "embedded")]
@@ -147,6 +158,11 @@ mod palette;
 mod palette_flow_tests;
 #[path = "app/palette_input.rs"]
 mod palette_input;
+#[path = "app/palette_pick.rs"]
+mod palette_pick;
+#[cfg(test)]
+#[path = "app/palette_pick_tests.rs"]
+mod palette_pick_tests;
 #[path = "palette_rows.rs"]
 mod palette_rows;
 #[path = "pane_close.rs"]
@@ -170,6 +186,8 @@ mod panels;
 mod param_cache;
 #[path = "paste_card.rs"]
 mod paste_card;
+#[path = "pick.rs"]
+mod pick;
 #[path = "place.rs"]
 mod place;
 #[path = "popover.rs"]
@@ -207,6 +225,13 @@ mod restore_notice;
 mod restore_notice_tests;
 #[path = "restore_offer.rs"]
 mod restore_offer;
+#[path = "row_actions.rs"]
+mod row_actions;
+#[path = "app/row_actions_flow.rs"]
+mod row_actions_flow;
+#[cfg(test)]
+#[path = "app/row_actions_tests.rs"]
+mod row_actions_tests;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
@@ -235,6 +260,11 @@ mod tile_context;
 mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
+#[path = "transfer.rs"]
+mod transfer;
+#[cfg(test)]
+#[path = "transfer_tests.rs"]
+mod transfer_tests;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
@@ -404,6 +434,8 @@ struct PendingForm {
 
 enum UserEvent {
     ActionComplete(String, Value),
+    /// A step of an upload or download running on its worker.
+    Transfer(transfer::Step),
     /// A palette search finished on its worker.
     PaletteReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
@@ -654,6 +686,15 @@ struct App {
     layout_boot: Option<layout_boot::Pending>,
     /// A newer release is available (set by the update check, shown on the banner line).
     update_notice: Option<String>,
+    /// A problem in the config file or the theme, shown on the status line for as long as it is
+    /// there. It is a state, not an event: a reload that finds the same problem changes nothing.
+    config_notice: Option<String>,
+    /// This window runs without the shared service (it could not own the socket).
+    service_notice: Option<String>,
+    /// Action id to catalogue title, filled once off the UI thread (see `failure_title`).
+    action_titles: commands::TitleCache,
+    /// The theme's own problem, kept apart so a config read does not clear it.
+    theme_notice: Option<String>,
     pending_announcement: Option<String>,
     /// What a request, an error or a paste prompt said: a slot terminal output cannot overwrite.
     priority_announcement: Option<(String, Instant)>,
@@ -667,8 +708,12 @@ struct App {
     workspace_name_caret: usize,
     /// The parameter form of the palette's chosen action, when one is open.
     form: Option<form::Form>,
-    /// Show advanced: lists the advanced commands too. Off again when the palette closes.
-    palette_advanced: bool,
+    /// The palette choosing one thing in place (see `pick.rs`), instead of a form.
+    pick: Option<pick::Pick>,
+    /// The command list as it was when a command was chosen, for going back from a pick.
+    list_before: pick::Saved,
+    /// Tab chose the command: it opens only if it is a pick, otherwise nothing changes.
+    probing: bool,
     /// Names of the commands run from the palette, newest first.
     palette_recent: Vec<String>,
     /// The newest palette search, the one the worker still answers (older ones are skipped).
@@ -677,6 +722,12 @@ struct App {
     palette_pending: bool,
     /// A command chosen whose parameters, presets or agents are being fetched off the UI thread.
     form_prep: Option<PendingForm>,
+    /// The New Agent Task text kept when the form closed without starting, for next time.
+    agent_task_draft: String,
+    /// New Agent Task forms that were started, oldest first, each kept until Core answers so a
+    /// failure reopens it with everything as it was. Window actions run one at a time in order,
+    /// so each `agent.start` answer belongs to the oldest one waiting.
+    agent_task_started: std::collections::VecDeque<form::Form>,
     /// Parameter names per action, asked of the service once (`param_cache.rs`).
     portable_keys: std::sync::Mutex<Option<std::collections::HashSet<String>>>,
     param_cache: std::sync::Mutex<std::collections::HashMap<String, Vec<String>>>,
@@ -698,11 +749,16 @@ struct App {
     palette_agents: Vec<Value>,
     /// Appearance and setting rows, built once per opening.
     palette_presets: Vec<Value>,
-    palette_keep_advanced: bool,
     /// `palette.favorites` as of the last search: keys listed first when nothing is typed.
     palette_favorites: Vec<String>,
     /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.
     palette_favorite_key: String,
+    /// `palette.actions_key`, with the platform's own when none is set: the chord that opens the
+    /// actions menu of the highlighted row.
+    palette_actions_key: String,
+    /// The action a row menu item is about to run and the menu's words for it: a card that asks
+    /// first calls it by the same name the person chose.
+    row_item_words: Option<(String, String)>,
     /// The row to select again when the next search arrives (after a favorite toggle).
     palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.
@@ -711,6 +767,9 @@ struct App {
     filtered: Vec<Value>,
     key_bindings: Vec<Value>,
     settings_sheet: Option<settings_sheet::SettingsSheet>,
+    /// Settings stepped aside for a confirmation of a command with a home there: the page to come
+    /// back to once it is answered, with the result.
+    settings_return: Option<settings_sheet::SettingsReturn>,
     /// `ui.status_item`: whether the menu-bar icon is shown.
     #[cfg(target_os = "macos")]
     status_item: bool,
@@ -790,6 +849,10 @@ struct App {
     ws_ghost: [gpu::Fragment; 2],
     copy_mode: bool,
     pending_paste: Option<(String, String)>,
+    /// Dropped files waiting on the upload card, and the transfer running (CONN-013).
+    pending_upload: Option<transfer::PendingUpload>,
+    transfer: Option<transfer::Live>,
+    transfer_dispatch: Option<Dispatch>,
     bell_until: Option<Instant>,
     /// The focused button of the inbox entry that is selected.
     inbox_act: usize,
@@ -855,7 +918,7 @@ impl App {
                 take_over(&mut |method, params| worker.call(method, params));
                 let _ = proxy.send_event(UserEvent::SizingTaken);
             }) {
-                self.toast("Terminal resize queue is full");
+                self.internal("resize_queue_full", "terminal resize queue is full");
             }
         } else if self.proxy.is_none() {
             take_over(&mut |method, params| self.rt.call(method, params));

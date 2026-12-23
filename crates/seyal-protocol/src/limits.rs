@@ -65,6 +65,7 @@ pub const WAITING_METHODS: &[&str] = &[
     "job.match",
     "request.wait",
     "agent.wait",
+    "agent.await",
     "agent.prompt",
     "agent.cancel",
     "agent.wait_regex",
@@ -203,6 +204,7 @@ const METADATA_METHODS: &[&str] = &[
     "resource.sessions",
     "job.log",
     "kube.contexts",
+    "kube.pods",
     "connections.environments",
     "worktree.repositories",
 ];

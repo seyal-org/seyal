@@ -173,6 +173,38 @@ mod lane_tests {
         assert_eq!(fired[0]["ok"], true, "{fired:?}");
         assert_eq!(sub_state(&rt, &id).0, 1);
     }
+
+    /// A subscription stored by a target-restricted creator only fires for events that creator
+    /// may see (#506); events it may not see are skipped and the cursor still moves past them.
+    #[test]
+    fn a_restricted_creator_only_fires_for_its_own_targets() {
+        let _turn = crate::pool::TEST_TURN
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let rt = Runtime::new();
+        let id = rt
+            .call(
+                "script.subscribe",
+                json!({"name": "w", "kinds": ["session.created"], "action": "session.list", "max_fires": 5}),
+            )
+            .unwrap()["subscription"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let mut creator = crate::access::current();
+        creator.sessions = Some(vec!["mine".into()]);
+        set_sub(&rt, &id, |s| s.creator = Some(creator));
+        rt.emit("session.created", json!({"session": "other"}));
+        let fired = fire_subs(&rt, crate::work::now_ms(), true);
+        assert!(fired.is_empty(), "{fired:?}");
+        let (fires, _, after) = sub_state(&rt, &id);
+        assert_eq!(fires, 0);
+        assert_eq!(after, rt.last_seq(), "cursor moved past the hidden event");
+        rt.emit("session.created", json!({"session": "mine"}));
+        let fired = fire_subs(&rt, crate::work::now_ms(), true);
+        assert_eq!(fired.len(), 1, "{fired:?}");
+        assert_eq!(sub_state(&rt, &id).0, 1);
+    }
 }
 const MAX_FILE: u64 = 64 * 1024;
 
@@ -529,6 +561,9 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
             e.seq > s.after_seq
                 && !e.kind.starts_with("script.")
                 && s.kinds.iter().any(|k| matches_kind(k, &e.kind))
+                && s.creator
+                    .as_ref()
+                    .is_none_or(|c| crate::events::poll::visible_to(c, &e.data))
         });
         let Some(e) = hit else {
             let seq = events

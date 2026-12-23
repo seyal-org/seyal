@@ -718,3 +718,155 @@ fn a_session_create_waiting_for_the_id_lock_does_not_write_a_mark_after_a_handof
     assert_eq!(std::fs::read(d.join(super::SESSION_HWM)).ok(), before);
     assert!(rt.sessions.locked().is_empty());
 }
+
+fn aside_names(d: &std::path::Path, stem: &str) -> Vec<String> {
+    std::fs::read_dir(d)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|n| n.starts_with(stem) && n.contains(".corrupt-"))
+        .collect()
+}
+
+/// REL-03: `privacy.json` and `keybindings.json` use the versioned, durable store. A file from
+/// before the envelope loads and is kept as `.v0.bak`; a save writes the envelope.
+#[test]
+fn privacy_and_keys_read_the_legacy_format_and_save_the_envelope() {
+    let d = dir("rel03-legacy");
+    std::fs::write(d.join("privacy.json"), r#"["hunter2-secret"]"#).unwrap();
+    let legacy_key = json!([{"context": "global", "chord": "ctrl+alt+z",
+        "binding": {"action": "pane.zoom", "params": null, "repeat": false}}]);
+    std::fs::write(d.join("keybindings.json"), legacy_key.to_string()).unwrap();
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    assert_eq!(rt.redactions(), vec!["hunter2-secret".to_string()]);
+    assert!(d.join("privacy.json.v0.bak").exists());
+    assert!(d.join("keybindings.json.v0.bak").exists());
+    assert!(
+        rt.st.keys.locked().user.len() == 1,
+        "the legacy binding loads"
+    );
+    rt.call(
+        "privacy.config",
+        json!({"redact": ["hunter2-secret", "other-one"]}),
+    )
+    .unwrap();
+    rt.call(
+        "keys.bind",
+        json!({"chord": "cmd+shift+j", "action": "pane.zoom", "replace": true}),
+    )
+    .unwrap();
+    for (f, n) in [("privacy.json", 2), ("keybindings.json", 2)] {
+        let v: Value = serde_json::from_slice(&std::fs::read(d.join(f)).unwrap()).unwrap();
+        assert_eq!(v["store_schema"], 1, "{f}");
+        assert_eq!(v["data"].as_array().unwrap().len(), n, "{f}");
+    }
+    // A fresh start reads the envelope back.
+    drop(rt);
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    assert_eq!(rt.redactions().len(), 2);
+    assert_eq!(rt.st.keys.locked().user.len(), 2);
+    assert_eq!(health(&rt)["status"], "ok", "{}", health(&rt));
+}
+
+/// REL-03: a truncated file is set aside whole, reported by `core.health`, and the empty start
+/// does not overwrite it; a file from a newer build freezes the store instead.
+#[test]
+fn damaged_privacy_and_keys_files_are_set_aside_and_reported() {
+    let d = dir("rel03-damaged");
+    std::fs::write(d.join("privacy.json"), r#"{"store_schema":1,"data":["abc"#).unwrap();
+    std::fs::write(d.join("keybindings.json"), r#"[{"context":"glo"#).unwrap();
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    assert!(rt.redactions().is_empty());
+    assert!(!d.join("privacy.json").exists() && !d.join("keybindings.json").exists());
+    assert_eq!(aside_names(&d, "privacy.json").len(), 1);
+    assert_eq!(aside_names(&d, "keybindings.json").len(), 1);
+    let h = health(&rt);
+    assert_eq!(h["status"], "degraded");
+    let q = h["quarantined"].to_string();
+    assert!(
+        q.contains("privacy.json") && q.contains("keybindings.json"),
+        "{q}"
+    );
+
+    // A successful `privacy.config` makes the patterns active again: the note goes.
+    rt.call("privacy.config", json!({"redact": ["fresh-pattern"]}))
+        .unwrap();
+    assert!(health(&rt)["privacy_note"].is_null());
+
+    let d = dir("rel03-newer");
+    let newer = r#"{"store_schema":99,"saved_by":"x","data":["abcd"]}"#;
+    std::fs::write(d.join("privacy.json"), newer).unwrap();
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    let e = rt
+        .call("privacy.config", json!({"redact": ["wxyz-new"]}))
+        .unwrap_err();
+    assert_eq!(e.code, "store_frozen");
+    assert_eq!(
+        std::fs::read_to_string(d.join("privacy.json")).unwrap(),
+        newer
+    );
+    assert!(frozen_stores(&rt).contains(&("privacy".into(), "newer_format".into())));
+}
+
+/// REL-03: `state.rollback` puts the bare v0 file back for an older build and freezes saving, so
+/// neither store replaces it again before the restart.
+#[test]
+fn privacy_and_keys_roll_back_to_the_bare_file() {
+    let d = dir("rel03-rollback");
+    let legacy_privacy = r#"["hunter2-secret"]"#;
+    let legacy_keys = json!([{"context": "global", "chord": "ctrl+alt+z",
+        "binding": {"action": "pane.zoom", "params": null, "repeat": false}}])
+    .to_string();
+    std::fs::write(d.join("privacy.json"), legacy_privacy).unwrap();
+    std::fs::write(d.join("keybindings.json"), &legacy_keys).unwrap();
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.call(
+        "privacy.config",
+        json!({"redact": ["hunter2-secret", "other-one"]}),
+    )
+    .unwrap();
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+alt+y", "action": "pane.zoom", "replace": true}),
+    )
+    .unwrap();
+    for store in ["privacy", "keys"] {
+        let r = rt.call("state.rollback", json!({"store": store})).unwrap();
+        assert_eq!(r["restart_required"], true, "{store}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(d.join("privacy.json")).unwrap(),
+        legacy_privacy
+    );
+    assert_eq!(
+        std::fs::read_to_string(d.join("keybindings.json")).unwrap(),
+        legacy_keys
+    );
+    // Frozen until restart: nothing replaces the restored files.
+    let e = rt
+        .call("privacy.config", json!({"redact": ["third-one"]}))
+        .unwrap_err();
+    assert_eq!(e.code, "store_frozen");
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+alt+x", "action": "pane.zoom", "replace": true}),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(d.join("keybindings.json")).unwrap(),
+        legacy_keys
+    );
+    let frozen = frozen_stores(&rt);
+    assert!(
+        frozen.contains(&("privacy".into(), "rolled_back".into())),
+        "{frozen:?}"
+    );
+    assert!(
+        frozen.contains(&("keys".into(), "rolled_back".into())),
+        "{frozen:?}"
+    );
+    // The patterns in memory are still applied after a rollback: no "inactive" note.
+    assert!(health(&rt)["privacy_note"].is_null());
+    let info = rt.call("state.info", json!({})).unwrap();
+    assert!(info["stores"]["keys"]["frozen"].is_string(), "{info}");
+}

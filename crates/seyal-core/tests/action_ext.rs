@@ -106,7 +106,13 @@ fn live_extension_is_discoverable_and_callable_over_cli_and_mcp() {
     let server_rt = rt.clone();
     let server_socket = socket.clone();
     thread::spawn(move || {
-        server::serve_takeover(server_rt, &server_socket, || ready_tx.send(()).unwrap()).unwrap()
+        server::serve_takeover(
+            server_rt,
+            &server_socket,
+            || ready_tx.send(()).unwrap(),
+            |_| {},
+        )
+        .unwrap()
     });
     ready_rx.recv_timeout(Duration::from_secs(5)).unwrap();
 

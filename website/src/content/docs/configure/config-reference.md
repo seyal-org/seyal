@@ -81,7 +81,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.show_process_icon` | `true` | Show the program glyph on sidebar rows, the rail, title-bar tabs and pane headers. In the release, process icons default to off. The glyph tiles and the new default are **Not in release 2026.12.16**. |
 | `ui.process_icons_context` | `true` | A shell at its prompt takes the tile of the project it is in (Rust, Node, Python, Go, Ruby, Java, container, cloud or git), found from marker files in its folder or the ones above it. The subtitle stays the folder and the program. (**Not in release 2026.12.16**) |
 | `ui.process_icons` | `""` | Extra process-icon entries separated by semicolons: a glyph (`shell git build agent test logs folder bench node remote vm python go ruby java k8s editor db monitor cloud container run`), a `#RRGGBB` colour and program names, for example `git #ef6a3a jj; test #2fa36b mytests`. `@marker FILE glyph` lines choose a shell's tile from files in its folder and `@launcher NAME [WORD...]` lines name programs that run another, such as `uv run`. Yours come before the shipped list; a program in no entry gets a run glyph in a hue taken from its name. (**Not in release 2026.12.16**) |
-| `ui.show_pane_status` | `true` | Show verified agent status in pane headers. |
+| `ui.show_pane_status` | `true` | Show each pane's verified agent status in its header (**Show status in pane headers** in Settings). |
 | `ui.pane_padding` | `18` | Space between a pane's side edges and its text. The bottom keeps 4 less. (**Not in release 2026.12.16**) The release default is `10`. |
 | `ui.pane_gap` | `10` | Space between split panes. (**Not in release 2026.12.16**) The release default is `2`. |
 | `ui.border_width` | `1` | Thickness of pane and sidebar borders. |
@@ -93,7 +93,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `mux.undo_close_secs` | `10` | Seconds to keep a closed pane’s session for [undo](/terminal/session-state/) when its tab is still open and unchanged. `0` ends it immediately. |
 | `mux.zoom_focus` | `"unzoom"` | What focusing another pane does while one is zoomed. |
 | `mux.cwd_inherit` | `"source"` | Where a new split or tab starts: your shell's default, or the folder of the pane it came from. |
-| `layout.autobalance` | `true` | Share space equally after a split, close or move. |
+| `layout.autobalance` | `true` | Share space equally after a split, close or move, in every tab (**Keep panes balanced** in Settings; a tab can differ). |
 | `confirm.pane` | `true` | In release 2026.12.16, controls the close card when it finds no agent or foreground program. In development, controls confirmation when the pane is listed as running. Background commands matched by `activity.ignore` are skipped, so they may be running when a pane closes without asking. A pending request from an agent in the pane or a close that removes the workspace still prompts. (**Not in release 2026.12.16** applies to the development close rules.) |
 | `confirm.tab` | `true` | Controls whether to ask before closing a tab when the card finds no agent or foreground program. Background work alone does not force confirmation. |
 | `confirm.workspace` | `true` | Controls whether to ask before closing a workspace when the card finds no agent or foreground program. Background work alone does not force confirmation. |
@@ -119,13 +119,13 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `notify.channel` | `"in_app"` | Core labels alerts `in_app`, `system` or `outer`, or suppresses them with `off`. On the development branch, Term shows `in_app` alerts in the window and uses `system` for desktop notifications. `outer` is available in alert data for clients. (**Not in release 2026.12.16** applies to Term’s routing.) |
+| `notify.channel` | `"in_app"` | Core labels alerts `in_app` or `system`, or suppresses them with `off`. On the development branch, Term shows `in_app` alerts in the window and uses `system` for desktop notifications. `outer` is no longer accepted: the window never delivered it, so a config that sets it reports an invalid choice. (**Not in release 2026.12.16** applies to Term’s routing and to the removal of `outer`.) |
 | `notify.position` | `"top_right"` | Preferred corner carried in Core’s alert data. The development desktop places in-app pop-ups at the bottom right of the workspace. (**Not in release 2026.12.16** applies to these pop-ups.) |
 | `notify.delay_ms` | `0` | Delay in milliseconds carried in Core’s alert data. The development background service sends eligible system alerts immediately at zero. With a positive delay, it waits and sends only if the alert is still unread. In-app pop-ups and system alerts from an embedded runtime have no such wait. (**Not in release 2026.12.16** applies to desktop delivery.) |
 | `notify.sound_done` | `"chime"` | Sound name in Core’s completion alerts. The development branch also includes it in failure and finished-turn alerts and passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.sound_request` | `"ping"` | Sound name in Core’s alerts about blocked agents or pending approvals. The development desktop requests it for system notifications when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | Whether Core creates separate alerts for sub-agents. |
-| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. Requests remain in the inbox. (**Not in release 2026.12.16**) |
+| `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. Requests remain in the inbox. (**Not in release 2026.12.16**) |
 | `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or (**Not in release 2026.12.16**) an OSC 9 or OSC 777 notification. |
 
@@ -146,12 +146,12 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. Release 2026.12.16 supplies defaults for each prefix. On the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes. (**Not in release 2026.12.16** applies to the preset.) |
+| `keys.prefix` | `"ctrl+b"` | Chord that starts a key sequence. Separate several with commas. Release 2026.12.16 supplies defaults for each prefix. On the development branch, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces the previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes. (**Not in release 2026.12.16** applies to the preset.) |
 | `keys.sequence_timeout_ms` | `900` | How long a started sequence waits for its next key. |
 | `keys.repeat_ms` | `600` | How long a repeatable binding stays armed after it ran. 0 never repeats. |
-| `palette.keep_advanced` | `false` | Keep advanced commands in the command palette when you open it again. (Not in release 2026.12.16) |
 | `palette.favorites` | `""` | Commands listed first under **Favorites** when the palette opens with nothing typed. Press **Ctrl+D** on a palette row to add or remove it, or list action IDs here separated by commas (at most 20). An ID that no longer exists is skipped. (Not in release 2026.12.16) |
 | `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. A palette shortcut on the same key is reported under **Keyboard Shortcuts…** and on **Settings › Shortcuts**. (Not in release 2026.12.16) |
+| `palette.actions_key` | `""` | The key that opens the actions menu of the highlighted row in the palette and its lists. Empty means **Cmd+K** on macOS and **Ctrl+K** elsewhere. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+k"`. It is never used in a terminal pane. (Not in release 2026.12.16) |
 
 ### Advanced
 
@@ -190,6 +190,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 
 | Key | Default | Use |
 | --- | --- | --- |
+| `connections.revoke_close_panes` | `false` | When you revoke an agent's grant (or it ends), also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because you may be working in one; the port forwards it opened always close. **Not in release 2026.12.16.** |
 | `connections.protection` | `true` | **Settings > General > Connections > Protect production targets.** On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent needs a grant that includes protected targets. Typing is never intercepted. Off turns every protection off; the labels still show. **Not in release 2026.12.16.** |
 
 ### Kubernetes
@@ -198,10 +199,11 @@ These settings are not shown in the Settings window. See [Kubernetes contexts](/
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs to list your contexts. A name found on PATH, or a full path. Seyal only runs `kubectl config view`, which reads local files and never contacts a cluster. **Not in release 2026.12.16.** |
+| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs. A name found on PATH, or a full path. To list your contexts it runs `kubectl config view`, which reads local files and never contacts a cluster. It contacts a cluster only when you, or an agent you granted, ask for pods or open a pod pane. **Not in release 2026.12.16.** |
 | `kube.kubeconfig` | `""` | Kubeconfig files to read, separated by `:` as in `KUBECONFIG`. `~/` means your home folder. Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config`. **Not in release 2026.12.16.** |
 | `kube.tools` | `"kubectl,k9s,helm,oc"` | Programs whose context Seyal reads from their environment when one is running in a pane. Separate names with commas. Add the cluster tools you use. **Not in release 2026.12.16.** |
 | `kube.context_env` | `""` | Environment variables that name the context in your setup, separated by commas. Seyal checks them before the kubeconfig's current context. Empty: none. **Not in release 2026.12.16.** |
+| `kube.exec_shell` | `"sh"` | The command a pod shell pane runs when none is given, split on spaces. `sh` exists in almost every image; use `bash` where you prefer it. **Not in release 2026.12.16.** |
 ### SSH keys
 
 These settings are not shown in the Settings window. See [SSH keys](/terminal/connecting-machines/#ssh-keys). **Not in release 2026.12.16.**
@@ -210,6 +212,7 @@ These settings are not shown in the Settings window. See [SSH keys](/terminal/co
 | --- | --- | --- |
 | `remote.ssh_key_dir` | `"~/.ssh"` | The folder Seyal lists SSH keys from: each `.pub` file with its private key beside it. `~/` means your home folder. Seyal never opens the private key. **Not in release 2026.12.16.** |
 | `remote.ssh_keygen_path` | `"ssh-keygen"` | The ssh-keygen Seyal runs to describe your keys and, in a pane, to create one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
+| `remote.ssh_copy_id_path` | `"ssh-copy-id"` | The ssh-copy-id Seyal runs in a pane to install a public key on a saved host, after showing you the command. A name found on PATH, or a full path. Without it, a short `sh` command through `ssh` is used. **Not in release 2026.12.16.** |
 | `remote.ssh_add_path` | `"ssh-add"` | The ssh-add Seyal runs to list your agent's keys and, in a pane, to add one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
 
 ### Limits
@@ -228,6 +231,7 @@ Set these limits in the config file. The development Settings window exposes som
 | `jobs.retention_secs` | `3600` | How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour. |
 | `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
 | `remote.activity_max_bytes` | `4194304` | Largest size of the local record of what ran on other machines. The oldest entries go first. Typical: 4 MB. (Not in release 2026.12.16) |
+| `remote.transfer_max_bytes` | `4294967296` | The largest file one upload or download may move. A larger file is refused before anything is sent. Typical: 4 GB. (Not in release 2026.12.16) |
 | `remote.activity_max_days` | `90` | Days the local record of what ran on other machines keeps an entry. Typical: 90 days. (Not in release 2026.12.16) |
 | `remote.ssh_config_path` | `""` | The OpenSSH config file that **Import from SSH config** reads. Empty uses `~/.ssh/config`. Hosts imported from another file connect with `ssh -F <file>`. (Not in release 2026.12.16) |
 | `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |

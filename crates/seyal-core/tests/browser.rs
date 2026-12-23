@@ -276,10 +276,12 @@ fn pane_caller(pane: &str, scopes: &[&str]) -> Caller {
         sessions: Some(vec![format!("s-{pane}")]),
         panes: Some(vec![pane.into()]),
         hosts: None,
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
     }
 }
 

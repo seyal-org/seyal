@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::settings::{DEFS, validate};
+use crate::settings::{DEFS, RETIRED, validate};
 
 pub(crate) const MAX_BYTES: usize = 64 * 1024;
 pub(crate) const VERSION: i64 = 1;
@@ -162,6 +162,9 @@ pub(crate) fn parse(text: &str) -> Parsed {
                     ),
                 });
             }
+            continue;
+        }
+        if RETIRED.contains(&key.as_str()) {
             continue;
         }
         let Some(def) = DEFS.iter().find(|d| d.key == key) else {

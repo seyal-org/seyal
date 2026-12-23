@@ -367,6 +367,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
         placement: Option<(SavedHostPlacement, HeldIds)>,
     ) -> Result<Option<SavedHostPlacementResult>, ErrorBody> {
+        check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
         if self
             .test_rejected_cleanup_saturated
@@ -1301,6 +1302,8 @@ mod tests {
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
                 protected: false,
+                kube_contexts: None,
+                families: None,
             })
             .collect::<Vec<_>>();
         std::fs::write(

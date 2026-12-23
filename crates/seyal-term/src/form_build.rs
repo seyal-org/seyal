@@ -39,6 +39,8 @@ pub(super) struct Context {
     /// The repositories Core lists for a worktree, and the focused pane's among them.
     pub repositories: Vec<Choice>,
     pub repository: Option<String>,
+    /// The names of the saved layouts.
+    pub layouts: Vec<Choice>,
 }
 
 impl Context {
@@ -60,6 +62,7 @@ impl Context {
             "workspace" => &self.workspaces,
             "session" => &self.sessions,
             "agent" => &self.agents,
+            "layout" => &self.layouts,
             _ => &[],
         }
     }
@@ -99,7 +102,7 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
         .map(|c| Choice::new(c, humanize(c)))
         .collect();
     let control = match (arg["type"].as_str().unwrap_or(""), arg["kind"].as_str()) {
-        (_, Some(kind @ ("pane" | "tab" | "workspace" | "session" | "agent"))) => {
+        (_, Some(kind @ ("pane" | "tab" | "workspace" | "session" | "agent" | "layout"))) => {
             Control::Pick(ctx.options(kind).to_vec())
         }
         (_, Some("folder")) => Control::Folder,
@@ -120,6 +123,12 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
         _ => Control::Text,
     };
     let mut field = Field::new(name, &humanize(name), control);
+    field.kind = arg["kind"].as_str().map(str::to_owned);
+    if arg["kind"] == "layout" {
+        // `name` alone says nothing about what is chosen.
+        field.label = "Saved layout".into();
+        field.unset = true;
+    }
     // A value with no single plain shape is typed as text and read back by what it looks like:
     // JSON where it parses, a list of words for an array, otherwise the text itself.
     match arg["type"].as_str().unwrap_or("") {
@@ -199,6 +208,10 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         }
         let mut field = field_for(arg, ctx);
         field.optional = !required;
+        // A starting value the row chose (the folder downloads go to), not the pane's folder.
+        if let Some(text) = row["defaults"][name].as_str() {
+            field.text = text.to_owned();
+        }
         fields.push(field);
     }
     // Required ones first, in the order Core declares them.
@@ -314,6 +327,30 @@ mod tests {
         assert_eq!(control(&form, "cwd"), &Control::Folder);
         assert_eq!(control(&form, "text"), &Control::Text);
         assert!(matches!(control(&form, "mode"), Control::Pick(o) if o.len() == 5));
+    }
+
+    #[test]
+    fn a_saved_layout_name_is_picked_from_the_layouts_and_starts_unchosen() {
+        let args = json!([
+            arg("name", "string", true, &[], json!("layout")),
+            arg("tab", "string", true, &[], json!("tab")),
+        ]);
+        let mut with = ctx();
+        with.layouts = vec![Choice::new("dev", "dev"), Choice::new("review", "review")];
+        let form = generic(&row("layout.template.load", args.clone()), &with);
+        assert!(matches!(control(&form, "name"), Control::Pick(o) if o.len() == 2));
+        assert_eq!(form.preset["tab"], "t2", "the current tab is not asked");
+        assert_eq!(form.fields[0].label, "Saved layout");
+        assert!(form.fields[0].unset, "nothing is chosen for the person");
+        // No layout saved yet: an empty pick, not a text box to type a name into.
+        let none = generic(&row("layout.template.load", args), &ctx());
+        assert!(matches!(control(&none, "name"), Control::Pick(o) if o.is_empty()));
+        // A `name` that is not a layout stays text.
+        let text = json!([arg("name", "string", true, &[], Value::Null)]);
+        assert_eq!(
+            control(&generic(&row("layout.template.save", text), &with), "name"),
+            &Control::Text
+        );
     }
 
     #[test]

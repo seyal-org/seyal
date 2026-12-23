@@ -9,7 +9,7 @@ const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-para
 
 fn code_for(msg: &str) -> i32 {
     match msg.split(':').next().unwrap_or("") {
-        "denied" => 4,
+        "denied" | "missing_scope" => 4,
         "not_found" | "unknown_method" => 5,
         "invalid_params" => 2,
         _ => 1,
@@ -519,7 +519,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
     run_action(&method, args.next(), &socket, json, None)
 }
 
-/// Takes `--limits <json>` off the front of `args`: what another Seyal sends with a call it makes
+/// Takes `--as-caller <json>` off the front of `args`: what another Seyal sends with a call it makes
 /// for a caller that holds less than everything (`host.api`). `core.restrict` parameters; they
 /// must name scopes and actions, so a malformed one never means "no limits".
 fn take_limits(args: &mut Vec<String>) -> Option<Value> {
@@ -558,11 +558,13 @@ fn run_action(
         None => Value::Object(Default::default()),
     };
     let mut c = connect(socket);
-    if let Some(limits) = limits
-        && let Err(e) = crate::remote::host_calls::narrow(&mut c, limits)
-    {
-        eprintln!("{}: {}", e.code, e.message);
-        std::process::exit(crate::remote::host_calls::NOT_CALLED);
+    if let Some(limits) = limits {
+        use crate::remote::host_calls::{LIMITS_HELD, NOT_CALLED, narrow};
+        if let Err(e) = narrow(&mut c, limits) {
+            eprintln!("{}: {}", e.code, e.message);
+            std::process::exit(NOT_CALLED);
+        }
+        eprintln!("{LIMITS_HELD}");
     }
     // `call_listing` only walks registered read-only listing methods without explicit page params.
     match seyal_client::Calls::call_listing(&mut c, method, params) {

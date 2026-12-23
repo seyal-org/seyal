@@ -13,10 +13,10 @@ A card added in code is not found automatically: add it to that test file and he
 The palette's default list: every `primary` command of `crates/seyal-core/src/action_catalogue.toml`
 and each variant it defines. Aliases are the catalogue's `keywords`; a user adds more under
 `[actions."<id>"]`. Shortcuts are the window's built-in keys (macOS / other platforms); a user's
-own binding wins. Advanced commands (Tab) and the rows only the window runs (tabs, appearance presets,
+own binding wins. Advanced commands (found only by typing; no switch, Tab opens a row's choices and nothing else), actions the catalogue does not list, and the rows only the window runs (tabs, appearance presets,
 **Settings…**, **Keyboard Shortcuts…**) are not listed. With nothing typed the palette lists
 **Favorites** (`palette.favorites`, toggled with `palette.favorite_key`, default Ctrl+D, shown on the palette's bottom line), then
-**Recent**, then these commands.
+**Recent**, then these commands. A highlighted row's own actions (saved layout, agent, tab) are in its **⌘K** menu (`palette.actions_key`), not in this list: Delete Saved Layout and Show Changes are menu items, and their typed actions stay for CLI and MCP.
 
 | Title | Group | Aliases | Default shortcut | Id (developers) |
 | --- | --- | --- | --- | --- |
@@ -56,7 +56,7 @@ own binding wins. Advanced commands (Tab) and the rows only the window runs (tab
 | Search All Panes… | Navigation | find, look for, search everywhere | — | `session.search` |
 | Select Text with Keyboard | Terminal | — | — | `copymode.enter` |
 | Larger / Smaller Text | Appearance | — | ⌘= / Ctrl+Shift+= | `font.adjust` |
-| Start Agent… | Agents | launch agent, ai, coding agent, assistant, run agent | — | `agent.start` |
+| New Agent Task… | Agents | start agent, launch agent, ai, coding agent, assistant, run agent, task | ⌥⌘N / none | `agent.start` |
 | Stop Agent | Agents | — | — | `agent.close` |
 | Interrupt Agent | Agents | — | — | `agent.interrupt` |
 | Go to Agent That Needs You | Agents | — | ⌘J / Ctrl+Shift+J | `attention.jump` |

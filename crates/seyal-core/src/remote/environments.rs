@@ -323,10 +323,18 @@ const AGENT_INPUT: &[(&str, &str)] = &[
 ];
 
 /// Actions that run a command on, call into or write to a saved host (`host_id`).
-const HOST_COMMANDS: &[&str] = &["host.exec", "host.api", "host.copy_to"];
+const HOST_COMMANDS: &[&str] = &["host.exec", "host.api", "host.copy_to", "host.install_key"];
 
 /// The same for an ssh destination (`host`).
 const DESTINATION_COMMANDS: &[&str] = &["remote.exec", "remote.write_file"];
+
+/// The pod actions (CONN-009): each names a Kubernetes context, whose label decides.
+const CONTEXT_COMMANDS: &[&str] = &[
+    "kube.pods",
+    "kube.exec_pane",
+    "kube.logs_pane",
+    "kube.port_forward",
+];
 
 impl crate::runtime::Runtime {
     /// Whether `caller` may reach protected targets: a person, the window and a call a person
@@ -336,7 +344,7 @@ impl crate::runtime::Runtime {
         if !caller.is_grant() {
             return true;
         }
-        if caller.remote_grant {
+        if caller.remote_grant.is_some() {
             return false;
         }
         let Some(id) = caller.token.as_deref() else {
@@ -435,6 +443,10 @@ impl crate::runtime::Runtime {
                     prof.group.as_deref(),
                 )
             })
+        } else if CONTEXT_COMMANDS.contains(&method) {
+            p["context"]
+                .as_str()
+                .and_then(|c| for_context(&self.labels(), c))
         } else if DESTINATION_COMMANDS.contains(&method) {
             p["host"]
                 .as_str()
@@ -447,6 +459,7 @@ impl crate::runtime::Runtime {
                 let target = p["host_id"]
                     .as_str()
                     .or(p["host"].as_str())
+                    .or(p["context"].as_str())
                     .unwrap_or("host");
                 Err(Self::protected_refusal(
                     method,

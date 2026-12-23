@@ -60,6 +60,11 @@ pub struct Profile {
     /// Offer only the identity files ssh is given (`-o IdentitiesOnly=yes`), not every agent key.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub identities_only: bool,
+    // ---- file transfer (CONN-013).
+    /// Remote directory a dropped file is uploaded to; absolute or `~/…`. Unset means the home
+    /// directory. Seyal never reads the remote working directory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upload_dir: Option<String>,
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -172,6 +177,19 @@ impl Profile {
                 "environment is a label name: 1..32 lower-case letters, digits, - or _".into(),
             );
         }
+        if let Some(d) = &self.upload_dir {
+            let ok = d == "~"
+                || (!d.is_empty()
+                    && d.len() <= 1024
+                    && (d == "/" || d.starts_with('/') || d.starts_with("~/"))
+                    && !d.chars().any(char::is_control)
+                    && !d.split('/').any(|c| c == ".."));
+            if !ok {
+                return Err(
+                    "upload_dir must be an absolute remote directory (or ~/…), without ..".into(),
+                );
+            }
+        }
         if self.tags.len() > MAX_TAGS || !self.tags.iter().all(|t| tag_ok(t)) {
             return Err(format!(
                 "tags: at most {MAX_TAGS}, each 1..{MAX_TAG_CHARS} letters, digits or - _ . : /"
@@ -258,6 +276,7 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
             "identities_only" => {
                 p.identities_only = v.as_bool().ok_or("identities_only must be bool")?
             }
+            "upload_dir" => p.upload_dir = opt(v)?.filter(|e| !e.is_empty()),
             other => return Err(format!("unknown field {other}")),
         }
     }

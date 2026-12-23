@@ -112,9 +112,9 @@ impl App {
         self.cursor_visible = true;
         self.last_cursor_blink = Instant::now();
         let resolved = self.call("theme.resolve", json!({"appearance": appearance}));
-        if let Some(error) = resolved["error"].as_str() {
-            self.toast(format!("Theme: {error}"));
-        }
+        self.theme_notice = resolved["error"]
+            .as_str()
+            .map(|error| format!("Theme: {}", crate::app::text_safe::clean(error)));
         let shell_palette = resolved["source"] == "shell";
         let theme = serde_json::from_value::<Theme>(resolved["theme"].clone())
             .unwrap_or_else(|_| Theme::seyal_dark());
@@ -246,24 +246,31 @@ impl App {
         self.sync();
     }
 
-    /// Shows the first config problem (a "config issue" note); the rest are in `config check`.
+    /// What stays on the status line while it is true: a restarted service, a theme or config
+    /// problem, a degraded runtime (most urgent first).
+    pub(super) fn lasting_condition(&self) -> Option<&str> {
+        self.restart_banner()
+            .or(self.service_notice.as_deref())
+            .or(self.theme_notice.as_deref())
+            .or(self.config_notice.as_deref())
+            .or_else(|| self.health.text())
+    }
+
+    /// Shows the first config problem on the status line (the rest are in `config check`), and
+    /// clears it once the file is fixed. Reading the same problem again changes nothing.
     pub(super) fn config_note(&mut self) {
         let issues = self.call("config.issues", json!({}));
         let Some(list) = issues["issues"].as_array().filter(|l| !l.is_empty()) else {
+            self.config_notice = None;
+            self.force_dirty = true;
             return;
         };
-        let first = &list[0];
-        let field = first["field"].as_str().filter(|f| !f.is_empty());
-        let more = match list.len() {
-            1 => String::new(),
-            n => format!(" (+{} more: seyal-term --ctl config check)", n - 1),
-        };
-        self.toast(format!(
-            "Config issue, line {}: {}{}{more}",
-            first["line"],
-            field.map(|f| format!("{f}: ")).unwrap_or_default(),
-            first["message"].as_str().unwrap_or("")
-        ));
+        let (notice, spoken) = config_issue_text(&list[0], list.len());
+        if self.config_notice.as_ref() != Some(&notice) {
+            self.announce(spoken);
+        }
+        self.config_notice = Some(notice);
+        self.force_dirty = true;
     }
     /// Most panes that animate at once. More panes in a signal state still show it, standing
     /// still, so the cost of motion does not grow with the number of panes.
@@ -468,6 +475,48 @@ pub(super) fn os_increase_contrast() -> bool {
     {
         false
     }
+}
+
+/// The status line for the first config issue, and the full text for the screen reader. The
+/// field is named once; the list of allowed values is cut so the line reads whole.
+pub(super) fn config_issue_text(first: &Value, count: usize) -> (String, String) {
+    let field = first["field"].as_str().filter(|f| !f.is_empty());
+    let full = first["message"].as_str().unwrap_or("");
+    let short = full.split(" [").next().unwrap_or(full);
+    // "x must be one of" without its list reads as cut off.
+    let short = match short.strip_suffix(" must be one of") {
+        Some(name) => format!("{name} is not an allowed value"),
+        None => short.to_owned(),
+    };
+    let short = short.as_str();
+    let said = match field {
+        Some(f) if !short.starts_with(f) => format!("{f}: {short}"),
+        _ => short.to_owned(),
+    };
+    // The banner is one line of about sixty characters.
+    let said: String = if said.chars().count() > 56 {
+        said.chars().take(55).chain(['\u{2026}']).collect()
+    } else {
+        said
+    };
+    let more = match count {
+        1 => String::new(),
+        n => format!(" (+{} more)", n - 1),
+    };
+    let line = first["line"]
+        .as_u64()
+        .map(|l| format!(" line {l}"))
+        .unwrap_or_default();
+    let spoken_full = match field {
+        Some(f) if !full.starts_with(f) => format!("{f}: {full}"),
+        _ => full.to_owned(),
+    };
+    (
+        crate::app::text_safe::clean(&format!("Config issue,{line}: {said}{more}")),
+        crate::app::text_safe::clean(&format!(
+            "Config issue,{line}: {spoken_full}. Run seyal-term --ctl config check for all {count}."
+        )),
+    )
 }
 
 #[cfg(test)]
