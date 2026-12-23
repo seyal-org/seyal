@@ -180,6 +180,25 @@ Listing keys runs only programs on this computer, and nothing in the background.
 
 The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir` to another absolute path or one starting with `~/`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 
+## Install a public key on a saved host
+
+`host.install_key` adds one of your public keys to `~/.ssh/authorized_keys` on a saved host. That changes a file on the other machine, so Seyal shows you the command first and runs nothing until you confirm. (**Not in release 2026.12.16**)
+
+```sh
+# 1. Preview: the exact command, the host and the key's fingerprint. Nothing runs, no connection is made.
+seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_ed25519.pub"}'
+# 2. Confirm: opens a pane that runs that command.
+seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_ed25519.pub","confirm":true,"fingerprint":"SHA256:...","pane":"PANE_ID","placement":"split"}'
+```
+
+- The pane runs your own `ssh-copy-id` (set `remote.ssh_copy_id_path` for another program). If it is not found, the pane runs one short `sh` command through `ssh`. The preview says which, and shows the command word for word.
+- You answer the host's password or passphrase prompt in that pane. Seyal never reads, keeps or logs it.
+- The key is added only if its line is not already there, so a second run leaves one line. The `sh` fallback creates `~/.ssh` with mode 700 and sets `authorized_keys` to mode 600.
+- `public_key_file` must be a public key (`.pub`) of one line. Pass the preview's `fingerprint` with `confirm` so a key changed in between is refused.
+- A confirmed install is written to the [local record of remote activity](#see-what-ran) with the command and the fingerprint. A preview is not.
+- An agent needs a grant for the host and for the pane. Hosts marked protected need the protected-target grant.
+- Removing keys from a host is not part of this.
+
 ## Preview a service on that machine
 
 If a development server on the remote machine listens on port 3000, you can open a local loopback forward and view it at `http://127.0.0.1:4300`. Use a free local listen port.
