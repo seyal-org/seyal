@@ -204,6 +204,7 @@ const METADATA_METHODS: &[&str] = &[
     "resource.sessions",
     "job.log",
     "kube.contexts",
+    "kube.pods",
     "connections.environments",
     "worktree.repositories",
 ];

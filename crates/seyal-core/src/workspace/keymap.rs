@@ -549,6 +549,7 @@ impl Runtime {
             let own = match kind {
                 "session" => &caller.sessions,
                 "pane" => &caller.panes,
+                "kube_context" => &caller.kube_contexts,
                 _ => &caller.hosts,
             };
             let own = || {

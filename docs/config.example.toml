@@ -351,6 +351,8 @@ version = 1
 # activity_max_bytes = 4194304
 # Days the local record of remote activity keeps an entry (whole number 1 to 3650)
 # activity_max_days = 90
+# Largest file one upload or download may move; a larger file is refused before any byte is sent (whole number 1048576 to 4294967296)
+# transfer_max_bytes = 4294967296
 # A remote host not heard from for this long is reported stale (whole number 5 to 86400)
 # stale_secs = 60
 # OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects (text)
@@ -359,16 +361,20 @@ version = 1
 # ssh_key_dir = "~/.ssh"
 # The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (text)
 # ssh_keygen_path = "ssh-keygen"
+# The ssh-copy-id program `host.install_key` runs in a pane to install a public key on a saved host: a name looked up on PATH or an absolute path. When it is not found, one documented POSIX sh command through ssh is used instead (text)
+# ssh_copy_id_path = "ssh-copy-id"
 # The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
 # ssh_add_path = "ssh-add"
 
 [kube]
-# The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path (text)
+# The kubectl program Seyal runs: `kubectl config view` to list Kubernetes contexts (it reads only local files and never calls a cluster), and, only when you or a granted agent ask, `get pods` and the pod panes (exec, logs, port-forward): a name looked up on PATH or an absolute path (text)
 # kubectl_path = "kubectl"
 # Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config (text)
 # kubeconfig = ""
 # Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use (text)
 # tools = "kubectl,k9s,helm,oc"
+# The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer (text)
+# exec_shell = "sh"
 # Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none (text)
 # context_env = ""
 
@@ -383,6 +389,8 @@ version = 1
 [connections]
 # Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)
 # protection = true
+# When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because a person may be working in one; the forwards and port forwards the grant opened are always closed (true or false)
+# revoke_close_panes = false
 #
 # Environment labels: one [environments.<name>] table each, over the shipped dev, staging
 # and prod (only prod protected). A saved host's own environment wins over its group.

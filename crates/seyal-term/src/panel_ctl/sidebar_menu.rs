@@ -128,6 +128,9 @@ impl App {
             ],
             NavigationTarget::Pane(id) => {
                 let mut actions = vec![RenamePane];
+                if self.transfer_host(id).is_some() {
+                    actions.push(DownloadFromHost);
+                }
                 // A finished, failed or exited outcome the pane shows, which Core lets a person
                 // clear. An outcome nobody can see (a shell command that worked) has nothing to
                 // clear.
@@ -332,6 +335,7 @@ impl App {
                 }
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
+                (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
                 (ClearStatus | SnoozeStatus | RestoreStatus, NavigationTarget::Pane(id)) => {
                     if let Some(key) = self
                         .panels

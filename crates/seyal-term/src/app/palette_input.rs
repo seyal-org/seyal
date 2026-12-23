@@ -720,6 +720,9 @@ impl App {
 
     /// Runs a validated form: the confirmation card for a destructive action, else the action.
     pub(super) fn run_form(&mut self, form: form::Form) {
+        if form.kind == form::Kind::Pods {
+            return self.pods_form_run(form);
+        }
         let (name, params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
@@ -835,6 +838,7 @@ impl App {
     fn form_outcome(&mut self, outcome: Outcome) {
         match outcome {
             Outcome::Nothing | Outcome::Changed => {}
+            Outcome::Cancel | Outcome::Back if self.leave_pods_form() => {}
             Outcome::Cancel => {
                 self.keep_task_draft();
                 self.form = None;

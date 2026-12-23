@@ -5,7 +5,9 @@
 //!    (same user; see `platform::process::environment`): the context is what that program uses,
 //!    from its KUBECONFIG (or its HOME's `~/.kube/config`) and the `kube.context_env` variables,
 //!    read through kubectl. This also covers a startup file that exported another KUBECONFIG.
-//! 2. The pane was started by `kube.open_pane`: the context it was started on.
+//! 2. The pane was started by `kube.open_pane` and its front file is as Seyal wrote it: the
+//!    context it was started on. (kubectl writes `config use-context` and `set-context
+//!    --current` into that file; after that the record is not trusted.)
 //! 3. Otherwise `unknown`.
 //!
 //! Per-command flags (such as `--context`) are not read: the answer is the pane's context, the one
@@ -26,7 +28,7 @@ use super::{PaneKube, list_setting};
 /// Most `kube.context_env` names honoured.
 const MAX_CONTEXT_VARS: usize = 16;
 
-fn base(program: &str) -> &str {
+pub(super) fn base(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
@@ -51,6 +53,8 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
         .locked()
         .get(&session)
         .and_then(|m| m.kube.clone());
+    // A front file kubectl has rewritten no longer says where the pane is. Read with no lock held.
+    let launched = launched.filter(PaneKube::intact);
     let unknown = |reason: &str| {
         json!({"pane": a.pane, "context": null, "namespace": null, "source": "unknown",
             "reason": reason})

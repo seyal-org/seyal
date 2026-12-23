@@ -13,7 +13,7 @@ fn stores(rt: &Arc<Runtime>) -> Value {
 /// Rewrites a versioned file as the bare payload an older build wrote.
 fn make_legacy(file: &Path) -> Vec<u8> {
     let v: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    let expected = if file.ends_with("tokens.json") { 2 } else { 1 };
+    let expected = if file.ends_with("tokens.json") { 3 } else { 1 };
     assert_eq!(v["store_schema"], expected, "{file:?} is versioned");
     let bare = serde_json::to_vec(&v["data"]).unwrap();
     std::fs::write(file, &bare).unwrap();
@@ -51,7 +51,7 @@ fn other_stores_are_versioned_migrate_from_old_files_with_backup_and_roll_back()
             let v: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
             assert_eq!(
                 v["store_schema"],
-                if *name == "tokens" { 2 } else { 1 },
+                if *name == "tokens" { 3 } else { 1 },
                 "{name} is written versioned"
             );
         }

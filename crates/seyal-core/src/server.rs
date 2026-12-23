@@ -713,6 +713,9 @@ fn handle_inner(
             if let Some(l) = strings(&target["hosts"]) {
                 Caller::narrow(&mut acc.caller.hosts, l);
             }
+            if let Some(l) = strings(&target["kube_contexts"]) {
+                Caller::narrow(&mut acc.caller.kube_contexts, l);
+            }
             match refused {
                 Some((code, message)) => failure(req.id, &code, message),
                 None => Response {
@@ -773,10 +776,16 @@ fn handle_inner(
                     if let Some(list) = strings(&v["hosts"]) {
                         Caller::narrow(&mut acc.caller.hosts, list);
                     }
+                    if let Some(list) = strings(&v["kube_contexts"]) {
+                        Caller::narrow(&mut acc.caller.kube_contexts, list);
+                    }
+                    if let Some(list) = strings(&v["families"]) {
+                        Caller::narrow(&mut acc.caller.families, list);
+                    }
                     Response {
                         id: req.id,
                         ok: true,
-                        result: json!({"scopes": acc.caller.scopes, "sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts, "actions": acc.caller.actions, "profile": v["profile"], "token_id": v["token_id"], "expires": v["expires"]}),
+                        result: json!({"scopes": acc.caller.scopes, "sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts, "kube_contexts": acc.caller.kube_contexts, "families": acc.caller.families, "actions": acc.caller.actions, "profile": v["profile"], "token_id": v["token_id"], "expires": v["expires"]}),
                         error: None,
                     }
                 }

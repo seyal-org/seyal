@@ -51,6 +51,10 @@ pub struct State {
     pub(crate) fwd: Mutex<Forwards>,
     pub(crate) tokens: crate::lockrank::Ranked<Tokens>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
+    /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
+    pub(crate) transfers: Mutex<
+        std::collections::HashMap<String, (String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    >,
     pub(crate) ops: Mutex<std::collections::HashMap<(String, String, String), Op>>,
     /// Where this machine's grants called others, and whether a thread is telling those of an end
     /// (see `grants`).
@@ -138,6 +142,7 @@ impl State {
                 next,
             }),
             fwd: Mutex::new(Forwards::default()),
+            transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
             reached: Mutex::new(super::grants::There::load(
                 dir.as_ref().map(|d| d.join("grants-there.json")),
@@ -145,7 +150,7 @@ impl State {
             telling: Default::default(),
             tokens: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::TOKENS,
-                "tokens",
+                "grant store",
                 Tokens::load(dir.as_ref().map(|d| d.join("tokens.json"))),
             ),
             hosts_frozen,

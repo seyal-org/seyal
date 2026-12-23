@@ -9,7 +9,8 @@
 //! for Focus, `host.edit` to mark a favorite and `host.add` (through the palette form) for Add
 //! Host. Nothing here trusts a host key: a rejected key is shown with its reason, and Retry asks
 //! Core to try again, nothing more. The rows, their sections and the search live in
-//! `connections_list.rs`.
+//! `connections_list.rs`; the Kubernetes section and a pane's context badge in
+//! `connections_kube.rs`, and the Recent activity section in `connections_activity.rs`.
 
 use std::collections::HashSet;
 
@@ -23,7 +24,7 @@ use super::process_tile::TileKind;
 use super::tokens;
 use super::{App, Overlay};
 
-pub(super) use super::connections_list::{Action, HostEntry, Item, items, parse_hosts};
+pub(super) use super::connections_list::{Action, HostEntry, Item, Kind, items, parse_hosts};
 
 // ---------------------------------------------------------------- what Core says
 
@@ -103,8 +104,16 @@ pub(super) struct State {
     pub import: Option<import::ImportView>,
     /// The Forwards view of one host, when it replaces the list (`connections_forwards.rs`).
     pub forwards: Option<super::connections_forwards::View>,
+    /// The Pods view of one Kubernetes context, when it replaces the list (`connections_pods.rs`).
+    pub pods: Option<super::connections_pods::View>,
     /// The Keys view (`connections_keys.rs`), shown in place of the host list while `open`.
     pub keys: super::connections_keys::State,
+    pub kube: super::connections_kube::State,
+    pub activity: super::connections_activity::State,
+    /// Local reads this window asked for that have not answered (`ask_quietly`).
+    pub quiet: Vec<(String, std::time::Instant)>,
+    /// The Agents view of one host (`connections_agents.rs`).
+    pub agents: Option<super::connections_agents::View>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -115,7 +124,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane | Action::Forwards => None,
+        Action::Focus | Action::OpenPane | Action::Forwards | Action::Agents | Action::Pods => None,
     }
 }
 
@@ -152,6 +161,20 @@ pub(super) struct Chip {
     pub historical: bool,
     /// Forwards open on saved hosts (CONN-005): the chip shows the count while there are any.
     pub forwards: usize,
+    /// A Kubernetes context badge, not a host: the label is the context and namespace.
+    pub context: bool,
+}
+
+impl Chip {
+    /// The location as a screen reader says it.
+    pub(super) fn spoken(&self) -> String {
+        match self.link {
+            _ if self.context => format!("Kubernetes context {}", self.label),
+            _ if self.historical => format!("Last saved location: {}", self.label),
+            Some(link) => format!("Runs on {}, {}", self.label, link.word()),
+            None => format!("Runs on {}", self.label),
+        }
+    }
 }
 
 impl Default for Chip {
@@ -161,6 +184,7 @@ impl Default for Chip {
             link: Some(Link::Local),
             historical: false,
             forwards: 0,
+            context: false,
         }
     }
 }
@@ -214,6 +238,7 @@ impl App {
     pub(super) fn refresh_hosts(&mut self) {
         let list = self.call("host.list", json!({}));
         self.conn.hosts = parse_hosts(&list);
+        self.count_agent_grants();
         self.force_dirty = true;
     }
 
@@ -235,6 +260,7 @@ impl App {
                 link,
                 historical: false,
                 forwards: 0,
+                context: false,
             });
         }
         if row.endpoint_unknown {
@@ -243,6 +269,7 @@ impl App {
                 link: None,
                 historical: false,
                 forwards: 0,
+                context: false,
             });
         }
         row.saved_host.as_ref().map(|saved| Chip {
@@ -250,6 +277,7 @@ impl App {
             link: None,
             historical: true,
             forwards: 0,
+            context: false,
         })
     }
 
@@ -403,7 +431,14 @@ pub(super) fn draw_location(
         tokens::tray(colors.dark),
         [0; 4],
     );
-    draw_dot(scene, [x + 11.0, top + height * 0.5], chip.link, colors);
+    let mark = [x + 11.0, top + height * 0.5];
+    if chip.context {
+        // The wheel says what the name is; a context has no connection state to colour.
+        let ink = tokens::text_secondary(colors.dark);
+        super::process_glyph::draw(scene, mark, 12.0, "k8s", ink);
+    } else {
+        draw_dot(scene, mark, chip.link, colors);
+    }
     let text_w = (used - 22.0 - 8.0).max(0.0);
     let (name, rest) = if full <= w {
         (name_w.min(text_w), word)
@@ -694,6 +729,9 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if let Some(view) = &app.conn.agents {
+        return super::connections_agents::draw(app, view, scene, width, height);
+    }
     if app.conn.keys.open {
         return super::connections_keys::draw(app, scene, width, height);
     }
@@ -702,6 +740,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
     if let Some(view) = &app.conn.forwards {
         return super::connections_forwards::draw(app, view, scene, width, height);
+    }
+    if let Some(view) = &app.conn.pods {
+        return super::connections_pods::draw(app, view, scene, width, height);
     }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
@@ -848,9 +889,18 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
 }
 
-/// The dot a link wears: its status colour, hollow for a saved host that is not connected.
-fn dot_of(link: Link, colors: ChromeColors) -> Leading<'static> {
-    match link.status() {
+/// The dot a row wears: a host's link in its status colour (hollow for a saved host that is not
+/// connected), how a recorded call ended, and a hollow ring for a row with no state to show.
+fn dot_of(item: &Item, colors: ChromeColors) -> Leading<'static> {
+    use super::connections_list::Outcome;
+    let status = match item.kind {
+        Kind::Host => item.link.status(),
+        Kind::Record(Outcome::Done) => Some(Status::Succeeded),
+        Kind::Record(Outcome::Failed) => Some(Status::Failed),
+        Kind::Record(Outcome::Uncertain) => Some(Status::AwaitingInput),
+        Kind::Context | Kind::Note => None,
+    };
+    match status {
         Some(status) => Leading::Dot {
             color: colors.status_color(status),
             hollow: false,
@@ -915,25 +965,17 @@ fn draw_row(
             .or_else(|| actions.first().map(|(_, action)| *action))
             .map(Action::label)
     };
-    // Connection rows lead with an 8 pt status dot in the 22 pt slot `menu_row` reserves.
+    // Connection rows lead with an 8 pt status dot in the 22 pt slot `menu_row` reserves. A row
+    // with no action keeps the room its words would take.
     let text_left = rect[0] + 12.0 + 22.0;
-    let title = fit(
-        &item.label,
-        13.0,
-        kit::Weight::Medium,
-        rect[2] - (text_left - rect[0]) - 100.0,
-    );
-    let detail = fit(
-        &item.subtitle,
-        11.0,
-        kit::Weight::Regular,
-        rect[2] - (text_left - rect[0]) - 100.0,
-    );
+    let room = rect[2] - (text_left - rect[0]) - if actions.is_empty() { 12.0 } else { 100.0 };
+    let title = fit(&item.label, 13.0, kit::Weight::Medium, room);
+    let detail = fit(&item.subtitle, 11.0, kit::Weight::Regular, room);
     kit::menu_row(
         scene,
         rect,
         &RowSpec {
-            leading: dot_of(item.link, colors),
+            leading: dot_of(item, colors),
             detail: Some(&detail),
             hint: word,
             ..RowSpec::new(&title)
@@ -987,7 +1029,11 @@ impl App {
         self.conn.keys = Default::default();
         self.conn.import = None;
         self.conn.forwards = None;
+        self.conn.agents = None;
+        self.conn.pods = None;
         self.refresh_hosts();
+        self.ask_contexts();
+        self.ask_recent_activity();
         // The palette's favorite chord also marks a host here; read the live setting.
         if let Some(chord) =
             self.call("settings.get", json!({"key": "palette.favorite_key"}))["value"]
@@ -1058,6 +1104,10 @@ impl App {
                             self.action("pane.focus", json!({"pane": pane}));
                         }
                     }
+                    Action::OpenPane if item.kind == Kind::Context => {
+                        self.set_overlay(Overlay::None);
+                        self.open_context_pane(&item, false);
+                    }
                     Action::OpenPane => {
                         self.set_overlay(Overlay::None);
                         let pane = self.focused.clone();
@@ -1068,6 +1118,16 @@ impl App {
                     Action::Forwards => {
                         if let Some(id) = &item.id {
                             self.open_forwards(id);
+                        }
+                    }
+                    Action::Agents => {
+                        if let Some(id) = &item.id {
+                            self.open_agents(id);
+                        }
+                    }
+                    Action::Pods => {
+                        if let Some(context) = super::connections_kube::context_of(&item) {
+                            self.open_pods(context);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1177,7 +1237,7 @@ impl App {
         if self.conn.keys.open {
             return self.keys_wheel(delta);
         }
-        if self.conn.forwards.is_some() {
+        if self.conn.forwards.is_some() || self.conn.agents.is_some() || self.conn.pods.is_some() {
             return true;
         }
         let [_, _, width, height] = self.geometry().viewport;
@@ -1218,10 +1278,15 @@ impl App {
     /// Opens the selected saved host in a new tab (⌘Enter, Ctrl+Enter elsewhere).
     pub(super) fn open_selected_connection_in_tab(&mut self) {
         let all = items(self);
-        let Some(item) = all.get(self.selected).filter(|item| item.id.is_some()) else {
+        let openable =
+            |item: &&Item| item.id.is_some() && item.actions().contains(&Action::OpenPane);
+        let Some(item) = all.get(self.selected).filter(openable) else {
             return;
         };
         self.set_overlay(Overlay::None);
+        if item.kind == Kind::Context {
+            return self.open_context_pane(item, true);
+        }
         let pane = self.focused.clone();
         if let Some((name, params)) = open_saved_host_tab_call(item, &pane) {
             self.action(name, params);
@@ -1249,6 +1314,10 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.agents.is_some() {
+            self.agents_key(key);
+            return self.sync();
+        }
         if self.conn.keys.open {
             return self.keys_key(key);
         }
@@ -1259,6 +1328,10 @@ impl App {
         }
         if self.conn.forwards.is_some() {
             self.forwards_key(key);
+            return self.sync();
+        }
+        if self.conn.pods.is_some() {
+            self.pods_key(key);
             return self.sync();
         }
         let count = self.connection_row_count();
@@ -1328,6 +1401,11 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.agents.is_some() {
+            let took = self.agents_click();
+            self.sync();
+            return took;
+        }
         if self.conn.keys.open {
             return self.keys_click();
         }
@@ -1338,6 +1416,11 @@ impl App {
         }
         if self.conn.forwards.is_some() {
             let took = self.forwards_click();
+            self.sync();
+            return took;
+        }
+        if self.conn.pods.is_some() {
+            let took = self.pods_click();
             self.sync();
             return took;
         }

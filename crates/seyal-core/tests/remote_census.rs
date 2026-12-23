@@ -87,6 +87,42 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "the scene runner's own step (a screenshot fixture, never at runtime)",
     ),
     (
+        "transfer.rs",
+        "host.copy_to",
+        5,
+        "Upload pressed on the drop card (one call per file), or a copy form the person submitted: never implicit; one more names the action in an upload failure",
+    ),
+    (
+        "transfer.rs",
+        "host.copy_from",
+        4,
+        "a Download form the person submitted (palette or pane menu): never implicit; one more names the action in a download failure",
+    ),
+    (
+        "connections_agents.rs",
+        "token.revoke",
+        1,
+        "Revoke pressed on a grant row in the Agents view",
+    ),
+    (
+        "app/events.rs",
+        "token.revoke",
+        1,
+        "handling the answer to a revoke (calls nothing)",
+    ),
+    (
+        "app/commands.rs",
+        "host.copy_to",
+        1,
+        "routes a submitted copy form to the transfer runner (calls nothing itself)",
+    ),
+    (
+        "app/commands.rs",
+        "host.copy_from",
+        1,
+        "routes a submitted Download form to the transfer runner (calls nothing itself)",
+    ),
+    (
         "connections_keys.rs",
         "sshkey.list",
         1,
@@ -189,7 +225,7 @@ fn is_signature(code: &str) -> bool {
 /// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
 /// registry data. A new literal fails until it is listed here.
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
-    ("src/access.rs", 16, "target and scope tables"),
+    ("src/access.rs", 17, "target and scope tables"),
     (
         "src/agents/mod.rs",
         2,
@@ -201,18 +237,18 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "delegates: a grant ending closes its forwards and connections",
     ),
     ("src/integrations.rs", 2, "grant profile data"),
-    ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
+    ("src/policy.rs", 2, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        41,
+        43,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 23, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 40, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
-    ("src/profiles.rs", 3, "grant profile data"),
+    ("src/profiles.rs", 4, "grant profile data"),
     (
         "src/remote/environments.rs",
-        5,
+        6,
         "protected-target gate lists (refuse or ask; nothing is sent)",
     ),
     (
@@ -225,7 +261,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 17, "action specs"),
+    ("src/remote/specs.rs", 18, "action specs"),
     (
         "src/remote/sshkeys.rs",
         1,

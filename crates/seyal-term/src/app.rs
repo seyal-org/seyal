@@ -95,12 +95,20 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[path = "connections_activity.rs"]
+mod connections_activity;
+#[path = "connections_agents.rs"]
+mod connections_agents;
 #[path = "connections_forwards.rs"]
 mod connections_forwards;
 #[path = "connections_keys.rs"]
 mod connections_keys;
+#[path = "connections_kube.rs"]
+mod connections_kube;
 #[path = "connections_list.rs"]
 mod connections_list;
+#[path = "connections_pods.rs"]
+mod connections_pods;
 #[cfg(test)]
 #[path = "app/decision_keys_tests.rs"]
 mod decision_keys_tests;
@@ -252,6 +260,11 @@ mod tile_context;
 mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
+#[path = "transfer.rs"]
+mod transfer;
+#[cfg(test)]
+#[path = "transfer_tests.rs"]
+mod transfer_tests;
 #[cfg(test)]
 #[path = "app/ui_tests.rs"]
 mod ui_tests;
@@ -421,6 +434,8 @@ struct PendingForm {
 
 enum UserEvent {
     ActionComplete(String, Value),
+    /// A step of an upload or download running on its worker.
+    Transfer(transfer::Step),
     /// A palette search finished on its worker.
     PaletteReady,
     /// The settings window's page data (shortcuts, agent programs) arrived on its worker.
@@ -834,6 +849,10 @@ struct App {
     ws_ghost: [gpu::Fragment; 2],
     copy_mode: bool,
     pending_paste: Option<(String, String)>,
+    /// Dropped files waiting on the upload card, and the transfer running (CONN-013).
+    pending_upload: Option<transfer::PendingUpload>,
+    transfer: Option<transfer::Live>,
+    transfer_dispatch: Option<Dispatch>,
     bell_until: Option<Instant>,
     /// The focused button of the inbox entry that is selected.
     inbox_act: usize,

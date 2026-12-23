@@ -192,6 +192,9 @@ pub(super) enum Kind {
     RemoveWorktree { by_repo: Vec<(String, Vec<Choice>)> },
     /// The result of creating a worktree; Run opens it in a tab and Cancel is "Done".
     Created,
+    /// A form of the Connections Pods view (`connections_pods.rs`): it checks its own values and
+    /// Cancel returns to the view.
+    Pods,
 }
 
 #[derive(Clone, Debug, PartialEq)]

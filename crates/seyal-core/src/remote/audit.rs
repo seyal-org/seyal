@@ -65,7 +65,17 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "remote.read_file"
             | "remote.write_file"
             | "remote.session"
+            | "kube.pods"
+            | "kube.exec_pane"
+            | "kube.logs_pane"
+            | "kube.port_forward"
     )
+}
+
+/// Whether this call is recorded: the listed actions always, and `host.install_key` only when it
+/// is confirmed (the preview contacts nothing).
+pub(crate) fn recorded_call(m: &str, p: &Value) -> bool {
+    recorded(m) || (m == "host.install_key" && p["confirm"] == true)
 }
 
 fn now_ms() -> u64 {
@@ -300,6 +310,11 @@ fn append(path: &Path, rec: &mut Value, max_bytes: u64, max_days: u64) -> std::i
             cutoff,
         )?;
     }
+    // The data directory is made by the first thing saved in it, which may be this record (a
+    // remote call with no host saved yet).
+    if let Some(dir) = path.parent() {
+        crate::private::create_dir(dir)?;
+    }
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -349,17 +364,36 @@ impl Runtime {
     /// Writes the one record of a finished call of a recorded action. A failure to write is kept
     /// and reported by `activity.remote_list`; it never changes the call's own answer.
     pub(crate) fn audit_remote(&self, m: &str, p: &Value, host: Option<String>, r: &CallResult) {
-        if !recorded(m) {
+        self.audit_remote_command(m, p, host, r, None);
+    }
+
+    /// As `audit_remote`, with the exact command given by a caller that already knows it (the
+    /// Kubernetes actions build theirs themselves).
+    pub(crate) fn audit_remote_command(
+        &self,
+        m: &str,
+        p: &Value,
+        host: Option<String>,
+        r: &CallResult,
+        command: Option<String>,
+    ) {
+        if !recorded_call(m, p) || (m == "host.install_key" && r.is_err()) {
+            // A refused install_key opened no pane and touched no host: nothing to record.
             return;
         }
         let Some(path) = self.activity_path() else {
             return;
         };
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
-        let command = cut(
-            &self.scrub_text(&command_of(m, p, prof.as_ref())),
-            MAX_COMMAND,
-        );
+        let text = match (command, m, r) {
+            (Some(command), _, _) => command,
+            // The command was built (and shown) by the action itself, with the key's fingerprint.
+            (None, "host.install_key", Ok(v)) => {
+                v["command"].as_str().unwrap_or_default().to_string()
+            }
+            _ => command_of(m, p, prof.as_ref()),
+        };
+        let command = cut(&self.scrub_text(&text), MAX_COMMAND);
         let mut rec = json!({
             "time_ms": now_ms(),
             "action": m,
@@ -368,13 +402,33 @@ impl Runtime {
             "outcome": outcome_of(r),
         });
         if let Some(h) = &host {
-            rec["host_id"] = json!(cut(h, MAX_FIELD));
+            // As given by the caller, so masked like the command: an unknown id is still recorded.
+            rec["host_id"] = json!(cut(&self.scrub_text(h), MAX_FIELD));
         }
         if let Some(x) = &prof {
             rec["host_label"] = json!(cut(&x.label, MAX_FIELD));
         }
+        if m.starts_with("kube.") {
+            // The cluster a pod action named (the context), and the namespace it used.
+            if let Some(c) = p["context"].as_str() {
+                rec["context"] = json!(cut(&self.scrub_text(c), MAX_FIELD));
+            }
+            let ns = r
+                .as_ref()
+                .ok()
+                .and_then(|v| v["namespace"].as_str())
+                .or(p["namespace"].as_str());
+            if let Some(n) = ns {
+                rec["namespace"] = json!(cut(&self.scrub_text(n), MAX_FIELD));
+            }
+        }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
-            rec["host"] = json!(cut(t, MAX_FIELD));
+            rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));
+        }
+        if let (true, Ok(v)) = (m == "host.install_key", r)
+            && let Some(fp) = v["fingerprint"].as_str()
+        {
+            rec["fingerprint"] = json!(cut(fp, MAX_FIELD));
         }
         if let Some(b) = bytes_of(m, p, r) {
             rec["bytes"] = json!(b);
@@ -503,6 +557,17 @@ mod tests {
             "the readable entries are kept"
         );
         assert_eq!(good[1]["seq"], 2);
+    }
+
+    #[test]
+    fn the_first_record_makes_its_directory() {
+        let p = dir("first").join("not-yet").join(FILE);
+        assert!(!p.parent().unwrap().exists());
+        let mut rec = json!({"time_ms": now_ms(), "action": "remote.exec", "command": "id"});
+        append(&p, &mut rec, 1 << 20, 90).unwrap();
+        let (good, damaged) = read_all(&p).unwrap();
+        assert_eq!((good.len(), damaged), (1, 0));
+        assert_eq!(good[0]["seq"], 1);
     }
 
     #[test]

@@ -1144,8 +1144,14 @@ impl App {
     /// Hovering a row of a list that has a selection lens (the palette, the workspace dropdown,
     /// the tab overflow) moves the selection there, so the lens follows the pointer.
     pub(super) fn hover_selects_row(&mut self) {
+        if self.overlay == Overlay::Connections && self.conn.agents.is_some() {
+            return self.agents_hover();
+        }
         if self.overlay == Overlay::Connections && self.conn.forwards.is_some() {
             return self.forwards_hover();
+        }
+        if self.overlay == Overlay::Connections && self.conn.pods.is_some() {
+            return self.pods_hover();
         }
         let [_, _, width, height] = self.geometry().viewport;
         let point = self.logical_pointer();

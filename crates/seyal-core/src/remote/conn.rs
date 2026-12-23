@@ -101,6 +101,7 @@ impl Runtime {
             v["ssh_alias"] = json!(alias);
             v["source"] = json!(p.source);
         }
+        v["upload_dir"] = json!(p.upload_dir);
         // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
         v["environment"] = json!(p.environment);
         v["environment_label"] = super::environments::for_host(

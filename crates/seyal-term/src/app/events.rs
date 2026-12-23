@@ -388,6 +388,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.force_dirty = true;
                 self.sync();
             }
+            UserEvent::Transfer(step) => {
+                self.transfer_step(step);
+                self.force_dirty = true;
+            }
             UserEvent::ServiceStopped => el.exit(),
             UserEvent::PanelChanges(repo, value) => {
                 self.apply_changes(repo, value);
@@ -502,6 +506,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                     return;
                 }
+                if self.connection_read_answered(&name, &value) {
+                    return self.sync();
+                }
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;
@@ -523,6 +530,9 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
+                }
+                if name == "token.revoke" {
+                    self.agents_answered();
                 }
                 if name.starts_with("forward.") {
                     self.forwards_answered();

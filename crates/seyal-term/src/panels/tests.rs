@@ -861,6 +861,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             saved_host: None,
             endpoint_unknown: false,
             environment: None,
+            kube: None,
+            kube_tool: false,
             identity: Default::default(),
             attention: Default::default(),
         })

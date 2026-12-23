@@ -14,6 +14,7 @@ impl App {
         // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
         if self.overlay == Overlay::Paste && next != Overlay::Paste {
             self.pending_paste = None;
+            self.pending_upload = None;
             self.paste_summary = None;
         }
         if next == Overlay::None {

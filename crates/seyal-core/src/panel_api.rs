@@ -239,6 +239,7 @@ impl Runtime {
         let mut repositories = HashMap::new();
         let markers = self.setting_str("ui.project_markers");
         let remote_programs = identity::parse_programs(&self.setting_str("ui.remote_programs"));
+        let kube = self.kube_panel_view();
         let mut rows = Vec::with_capacity(pane_ids.len());
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
@@ -368,6 +369,11 @@ impl Runtime {
                 // The shell holds the terminal: the login shell, or a pane's own command that is
                 // a shell (by its executable) not running a command (`sh -c`). Any other program
                 // started as the pane's command is the program, not a prompt.
+                let front = foreground
+                    .zip(child)
+                    .filter(|(g, c)| inspect && i64::from(*g) != i64::from(*c))
+                    .and_then(|(g, _)| u32::try_from(g).ok());
+                kube.mark(&mut row, sid, front);
                 at_prompt = foreground
                     .zip(child)
                     .is_some_and(|(g, c)| i64::from(g) == i64::from(c))

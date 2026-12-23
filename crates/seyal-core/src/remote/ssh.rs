@@ -27,7 +27,7 @@ pub fn destination(p: &Profile) -> String {
 
 /// `-F <file>` when the host came from a config file other than the user's default one (which
 /// ssh reads by itself, together with the system-wide config that `-F` would skip).
-fn config_args(p: &Profile) -> Vec<String> {
+pub(super) fn config_args(p: &Profile) -> Vec<String> {
     match (&p.ssh_alias, &p.source) {
         (Some(_), Some(src)) if !crate::remote::ssh_config::is_default_config(src) => {
             vec!["-F".into(), src.clone()]

@@ -190,6 +190,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 
 | Key | Default | Use |
 | --- | --- | --- |
+| `connections.revoke_close_panes` | `false` | When you revoke an agent's grant (or it ends), also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because you may be working in one; the port forwards it opened always close. **Not in release 2026.12.16.** |
 | `connections.protection` | `true` | **Settings > General > Connections > Protect production targets.** On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent needs a grant that includes protected targets. Typing is never intercepted. Off turns every protection off; the labels still show. **Not in release 2026.12.16.** |
 
 ### Kubernetes
@@ -198,10 +199,11 @@ These settings are not shown in the Settings window. See [Kubernetes contexts](/
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs to list your contexts. A name found on PATH, or a full path. Seyal only runs `kubectl config view`, which reads local files and never contacts a cluster. **Not in release 2026.12.16.** |
+| `kube.kubectl_path` | `"kubectl"` | The kubectl Seyal runs. A name found on PATH, or a full path. To list your contexts it runs `kubectl config view`, which reads local files and never contacts a cluster. It contacts a cluster only when you, or an agent you granted, ask for pods or open a pod pane. **Not in release 2026.12.16.** |
 | `kube.kubeconfig` | `""` | Kubeconfig files to read, separated by `:` as in `KUBECONFIG`. `~/` means your home folder. Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config`. **Not in release 2026.12.16.** |
 | `kube.tools` | `"kubectl,k9s,helm,oc"` | Programs whose context Seyal reads from their environment when one is running in a pane. Separate names with commas. Add the cluster tools you use. **Not in release 2026.12.16.** |
 | `kube.context_env` | `""` | Environment variables that name the context in your setup, separated by commas. Seyal checks them before the kubeconfig's current context. Empty: none. **Not in release 2026.12.16.** |
+| `kube.exec_shell` | `"sh"` | The command a pod shell pane runs when none is given, split on spaces. `sh` exists in almost every image; use `bash` where you prefer it. **Not in release 2026.12.16.** |
 ### SSH keys
 
 These settings are not shown in the Settings window. See [SSH keys](/terminal/connecting-machines/#ssh-keys). **Not in release 2026.12.16.**
@@ -210,6 +212,7 @@ These settings are not shown in the Settings window. See [SSH keys](/terminal/co
 | --- | --- | --- |
 | `remote.ssh_key_dir` | `"~/.ssh"` | The folder Seyal lists SSH keys from: each `.pub` file with its private key beside it. `~/` means your home folder. Seyal never opens the private key. **Not in release 2026.12.16.** |
 | `remote.ssh_keygen_path` | `"ssh-keygen"` | The ssh-keygen Seyal runs to describe your keys and, in a pane, to create one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
+| `remote.ssh_copy_id_path` | `"ssh-copy-id"` | The ssh-copy-id Seyal runs in a pane to install a public key on a saved host, after showing you the command. A name found on PATH, or a full path. Without it, a short `sh` command through `ssh` is used. **Not in release 2026.12.16.** |
 | `remote.ssh_add_path` | `"ssh-add"` | The ssh-add Seyal runs to list your agent's keys and, in a pane, to add one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
 
 ### Limits
@@ -228,6 +231,7 @@ Set these limits in the config file. The development Settings window exposes som
 | `jobs.retention_secs` | `3600` | How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour. |
 | `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
 | `remote.activity_max_bytes` | `4194304` | Largest size of the local record of what ran on other machines. The oldest entries go first. Typical: 4 MB. (Not in release 2026.12.16) |
+| `remote.transfer_max_bytes` | `4294967296` | The largest file one upload or download may move. A larger file is refused before anything is sent. Typical: 4 GB. (Not in release 2026.12.16) |
 | `remote.activity_max_days` | `90` | Days the local record of what ran on other machines keeps an entry. Typical: 90 days. (Not in release 2026.12.16) |
 | `remote.ssh_config_path` | `""` | The OpenSSH config file that **Import from SSH config** reads. Empty uses `~/.ssh/config`. Hosts imported from another file connect with `ssh -F <file>`. (Not in release 2026.12.16) |
 | `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
