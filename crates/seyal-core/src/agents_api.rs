@@ -225,27 +225,52 @@ impl Runtime {
         let blocked = self
             .agent_state(&name, Some(session))
             .is_ok_and(|v| v.lifecycle.0 == State::Blocked);
-        if !blocked {
+        if blocked {
+            // A dialog is showing: input answers it, unless the screen also shows a draft that is
+            // not the dialog's own row, which Enter would send (as `agent.answer` refuses).
+            let evidence = self.dialog_evidence(&name, session);
+            if self.draft_beside_dialog(&name, session, &evidence) {
+                return Err(err(
+                    "person_draft",
+                    "a person has an unsent draft in this agent's input; nothing was sent",
+                ));
+            }
+        } else {
             self.draft_gate(&name, session)?;
         }
         Ok(())
     }
 
-    /// Whether a session hosts an agent that shows a dialog right now. A person's key then
-    /// answers the dialog; it is not the start of a draft, whether or not anything sampled the
-    /// agent before the key.
+    /// The rows the agent's current dialog matched on (empty when none).
+    pub(crate) fn dialog_evidence(&self, name: &str, session: &str) -> Vec<String> {
+        let Some(kind) = self.agents.locked().get(name).map(|a| a.kind.clone()) else {
+            return Vec::new();
+        };
+        let Ok(s) = self.get(session) else {
+            return Vec::new();
+        };
+        let text = screen_text(&s.snapshot().screen);
+        self.x_inner(|i| i.manifest.active.detect(&kind, &text).evidence)
+    }
+
+    /// Whether a session hosts an agent whose current screen reads as a dialog. A person's key then
+    /// answers the dialog; it is not the start of a draft. Detection on the current snapshot only:
+    /// no retry, no events, no bookkeeping, and the caller has already written the key.
     pub(crate) fn session_shows_dialog(&self, session: &str) -> bool {
-        let Some(name) = self
+        let Some(kind) = self
             .agents
             .locked()
-            .iter()
-            .find(|(_, a)| a.session == session)
-            .map(|(n, _)| n.clone())
+            .values()
+            .find(|a| a.session == session)
+            .map(|a| a.kind.clone())
         else {
             return false;
         };
-        self.agent_state(&name, Some(session))
-            .is_ok_and(|v| v.lifecycle.0 == State::Blocked)
+        let Ok(s) = self.get(session) else {
+            return false;
+        };
+        let text = screen_text(&s.snapshot().screen);
+        self.observe_agent_screen(&kind, &text).0 == State::Blocked
     }
 
     /// Refuses automated text while a person's unsent draft is in the agent's input line:

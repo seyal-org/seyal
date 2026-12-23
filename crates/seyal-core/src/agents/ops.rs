@@ -228,10 +228,19 @@ impl Runtime {
         }
         // Keys that type, edit or send the line would merge with, or send, a person's unsent
         // draft. Keys that answer a dialog (the agent is blocked) or only move are not held.
-        if chords.iter().any(key_edits_input)
-            && !force
-            && v["state"] != "blocked"
-            && self.draft_present(name, &sid, true)?
+        let edits = chords.iter().any(key_edits_input) && !force;
+        let blocked = v["state"] == "blocked";
+        let evidence = if edits && blocked {
+            self.dialog_evidence(name, &sid)
+        } else {
+            Vec::new()
+        };
+        if edits
+            && if blocked {
+                self.draft_beside_dialog(name, &sid, &evidence)
+            } else {
+                self.draft_present(name, &sid, true)?
+            }
         {
             return Err(err(
                 "person_draft",

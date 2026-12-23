@@ -552,6 +552,8 @@ fn a_key_chord_is_judged_by_what_it_sends_not_by_its_name() {
         "ctrl+j",
         "Backspace",
         "ctrl+u",
+        "ctrl+d",
+        "Delete",
     ] {
         let e = with_caller(Some(auto.clone()), || {
             r.call("agent.keys", json!({"agent": "w", "keys": [key]}))
@@ -579,7 +581,18 @@ fn a_key_chord_is_judged_by_what_it_sends_not_by_its_name() {
         );
     }
     // Keys that only move or cancel go through.
-    for key in ["Up", "Left", "PageUp", "Escape", "F5"] {
+    for key in [
+        "Up",
+        "Left",
+        "PageUp",
+        "Home",
+        "End",
+        "Escape",
+        "F5",
+        "ctrl+c",
+        "ctrl+l",
+        "shift+Tab",
+    ] {
         with_caller(Some(auto.clone()), || {
             r.call("agent.keys", json!({"agent": "w", "keys": [key]}))
         })
@@ -693,4 +706,60 @@ fn a_hidden_cursor_with_quotes_and_selectors_in_the_output_is_not_a_draft() {
     until("delivered", || {
         screen(&r, "hid").contains("got: AUTOMATED").then_some(())
     });
+}
+
+#[test]
+fn input_while_a_dialog_shows_still_will_not_send_a_draft() {
+    let r = Runtime::new();
+    start(
+        &r,
+        "dlg2",
+        "claude",
+        "printf 'Do you want to proceed? (y/n)\\n> '",
+    );
+    until("dialog", || {
+        screen(&r, "dlg2").contains("proceed?").then_some(())
+    });
+    person_types(&r, "dlg2", "half");
+    past_grace();
+    let sid = session(&r, "dlg2");
+    let grant = Caller {
+        token: Some("t".into()),
+        ..Caller::full()
+    };
+    for (m, p) in [
+        ("agent.keys", json!({"agent": "dlg2", "keys": ["Enter"]})),
+        ("session.send_text", json!({"session": sid, "text": "x\r"})),
+    ] {
+        let e = with_caller(Some(grant.clone()), || r.call(m, p)).unwrap_err();
+        assert_eq!(e.code, "person_draft", "{m}: {}", e.message);
+    }
+    assert!(screen(&r, "dlg2").contains("half"));
+}
+
+/// A person's key is never refused or held by the guard: a thousand keys on an idle agent pane,
+/// with the per-key time recorded (run with --nocapture).
+#[test]
+fn a_persons_keys_are_not_held_by_the_guard() {
+    let r = Runtime::new();
+    start(&r, "typist", "claude", "printf '> '");
+    let sid = session(&r, "typist");
+    let t = Instant::now();
+    for _ in 0..1000 {
+        ok(
+            &r,
+            "session.type_text",
+            json!({"session": sid, "text": "a"}),
+        );
+    }
+    let per = t.elapsed().as_secs_f64() * 1e6 / 1000.0;
+    eprintln!("PER_KEY_US session.type_text on an agent pane: {per:.1}");
+    assert!(per < 5000.0, "{per} us per key");
+    let t = Instant::now();
+    for _ in 0..1000 {
+        ok(&r, "session.send_key", json!({"session": sid, "key": "b"}));
+    }
+    let per = t.elapsed().as_secs_f64() * 1e6 / 1000.0;
+    eprintln!("PER_KEY_US session.send_key on an agent pane: {per:.1}");
+    assert!(per < 5000.0, "{per} us per key");
 }

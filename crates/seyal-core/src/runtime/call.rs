@@ -355,9 +355,9 @@ impl Runtime {
                 if automated_caller() {
                     s.write_raw(a.text.into_bytes());
                 } else {
-                    let dialog = self.session_shows_dialog(&a.session);
                     s.type_text(a.text);
-                    if dialog {
+                    // After the write: the key never waits for this.
+                    if self.session_shows_dialog(&a.session) {
                         s.clear_person_unsent();
                     }
                 }
@@ -447,9 +447,8 @@ impl Runtime {
                 if automated {
                     session.key_automated(press);
                 } else {
-                    let dialog = self.session_shows_dialog(&a.session);
                     session.key(press);
-                    if dialog {
+                    if self.session_shows_dialog(&a.session) {
                         session.clear_person_unsent();
                     }
                 }
