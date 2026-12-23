@@ -12,7 +12,7 @@
   "working_text": ["esc to interrupt", "Working"],
   "approval_text": ["Would you like to run", "Allow command", "Yes, proceed", "\\(y/n\\)"],
   "login_text": ["Sign in with ChatGPT", "Provide your own API key", "Please log in", "not logged in"],
-  "pause_for_person_text": ["Do you trust the contents of this directory", "Yes, continue"],
+  "pause_for_person_text": ["Do you trust the contents of this directory", "Yes, continue", "Hooks need review", "Trust all and continue"],
   "pause_hint": "A first-run dialog (for example directory trust) needs your own answer. Type the key names you would press, e.g. `Enter` or `1 Enter`.",
   "escape_keys": ["Escape"],
   "interrupt_keys": ["Escape"],

@@ -772,7 +772,14 @@ class Runner:
             self.stop.wait(0.05)
 
     def begin(self):
-        rc, r = self.d.ctl("agent.start", self.subst(self.a["start"]), timeout=60)
+        tmpl = self.subst(self.a["start"])
+        if tmpl.get("cwd"):
+            # agent.start does not apply `cwd` to a fresh isolated service (the agent would start in the
+            # person's home folder), so start it through a wrapper that enters the throwaway repository
+            # first and refuses to run anywhere else.
+            inner = tmpl.get("argv") or [shutil.which(self.a["binary"]) or self.a["binary"], *self.a.get("launch_args", [])]
+            tmpl["argv"] = ["/bin/sh", "-c", 'cd "$1" || exit 97; shift; exec "$@"', "sh", tmpl["cwd"], *inner]
+        rc, r = self.d.ctl("agent.start", tmpl, timeout=60)
         if rc != 0 or not isinstance(r, dict):
             raise Blocked(f"agent.start failed (exit {rc}): {str(r)[:200]}")
         self.session = r.get("session") or (r.get("agent_info") or {}).get("session")
