@@ -70,7 +70,7 @@ A line at the bottom of the window says what was lost and what to do next. It st
 | "Saved layout damaged, no good copy · open new tabs · file kept" | Seyal started with an empty layout. (**Not in release 2026.12.16**) | Open the tabs you need. The damaged file is kept if you want to examine it. |
 | "Layout is from a newer Seyal · update to use it · not saving now" | An older Seyal does not change a newer layout file. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | Update Seyal, then restart the service. |
 | "Can't open saved layout · see Troubleshooting · not saving now" | The layout file exists but could not be read, so Seyal left it alone. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | See [troubleshooting](/help/troubleshooting/). |
-| "1 pane could not start a shell · close it, open a new one" | The pane came back but its shell did not start, for example because the system had no free terminals. Nothing runs in it. (**Not in release 2026.12.16**) | To keep the pane and its place, close programs you do not need, then close and reopen the window: Seyal tries to start the shell again. Or close the pane and open a new one. |
+| "1 pane could not start a shell · close it, open a new one" | The pane came back but its shell did not start, for example because the system had no free terminals. Nothing runs in it. (**Not in release 2026.12.16**) | To keep the pane where it is in the layout, close programs you do not need, then close and reopen the window: Seyal tries to start the shell again, in your home folder. Or close the pane and open a new one. |
 
 ## Recover after a crash
 
