@@ -276,9 +276,8 @@ impl App {
     /// loop (a scene, a test) the answer is taken in place.
     pub(super) fn ask_quietly(&mut self, name: &str, params: Value) {
         let now = Instant::now();
-        self.conn
-            .quiet
-            .retain(|(_, asked)| now.duration_since(*asked) < QUIET_WAIT);
+        // An old entry stays until its answer or the cap takes it: a late answer must still find
+        // its entry, or it would be shown as a failed action.
         if self.conn.quiet.len() >= MAX_QUIET {
             self.conn.quiet.remove(0);
         }

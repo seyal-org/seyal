@@ -52,9 +52,9 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
         .meta
         .locked()
         .get(&session)
-        .and_then(|m| m.kube.clone())
-        // A front file kubectl has rewritten no longer says where the pane is.
-        .filter(PaneKube::intact);
+        .and_then(|m| m.kube.clone());
+    // A front file kubectl has rewritten no longer says where the pane is. Read with no lock held.
+    let launched = launched.filter(PaneKube::intact);
     let unknown = |reason: &str| {
         json!({"pane": a.pane, "context": null, "namespace": null, "source": "unknown",
             "reason": reason})

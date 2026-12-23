@@ -270,15 +270,22 @@ fn a_read_still_on_its_way_is_not_asked_again_and_lost_reads_do_not_pile_up() {
     let Some(long_ago) = now.checked_sub(QUIET_WAIT * 2) else {
         return;
     };
-    app.conn.quiet = (0..200)
-        .map(|_| ("kube.contexts".to_owned(), long_ago))
-        .collect();
+    app.conn.quiet = vec![("kube.contexts".to_owned(), long_ago)];
     app.ask_contexts();
     assert_eq!(runs(&dir), 1);
-    assert!(
-        app.conn.quiet.is_empty(),
-        "lost reads were dropped, this one answered"
-    );
+    // The late answer of the old read still finds an entry, so it is never shown as an error.
+    assert_eq!(app.conn.quiet.len(), 1);
+    let failed = json!({"error": {"code": "unavailable", "message": "no kubectl"}});
+    assert!(app.connection_read_answered("kube.contexts", &failed));
+    assert!(app.conn.quiet.is_empty());
+    // Reads that never answer are bounded.
+    for _ in 0..200 {
+        app.ask_quietly("kube.pane_context", json!({"pane": "nope"}));
+        app.conn
+            .quiet
+            .push(("kube.pane_context".into(), std::time::Instant::now()));
+    }
+    assert!(app.conn.quiet.len() <= 65, "{}", app.conn.quiet.len());
     let _ = crate::test_support::remove_own(&dir);
 }
 

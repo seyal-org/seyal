@@ -427,6 +427,20 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
         json!({"context": "prod", "namespace": "payments"}),
         "the other pane is untouched"
     );
+    // The same for a namespace change, in a pane opened without choosing one: kubectl writes it
+    // into the pane's own file, so the badge stops vouching and the user's files stay as they are.
+    let third = ok(&r, "kube.open_pane", json!({"context": "dev", "tab": true}));
+    assert_eq!(
+        row(&third["pane"])["kube"],
+        json!({"context": "dev", "namespace": "team-a"})
+    );
+    run_in(
+        &r,
+        third["session"].as_str().unwrap(),
+        &format!("{k} config set-context --current --namespace=x >/dev/null"),
+        "NS",
+    );
+    assert_eq!(row(&third["pane"])["kube"], json!({"changed": true}));
 
     assert_eq!(
         (std::fs::read(&f.a).unwrap(), std::fs::read(&f.b).unwrap()),
