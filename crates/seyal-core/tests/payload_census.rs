@@ -445,6 +445,7 @@ fn every_action_that_moves_content_has_a_reviewed_bound() {
 /// fit the 64 KiB control class by their shape. Every other read action is in `CONTENT_ACTIONS`
 /// (reviewed bound) or is a listing/metadata/screen-class reply by `reply_class`.
 const FITS_CONTROL: &[&str] = &[
+    "agent.approvals",
     "browser.screenshot",
     "core.restrict",
     "core.info",
@@ -1135,6 +1136,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("agent.handovers", json!({})),
         ("agent.describe", json!({"agent": a0})),
         ("agent.blocked", json!({"agent": a0})),
+        ("agent.approvals", json!({"limit": 16})),
         ("agent.explain", json!({"agent": a0})),
         ("agent.discover", json!({"agent": a0})),
         ("agent.auto_detect", json!({})),

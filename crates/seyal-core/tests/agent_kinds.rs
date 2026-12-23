@@ -491,7 +491,7 @@ fn a_generic_entry_replaces_and_drops_shared_rules_and_rollback_restores_them() 
 fn a_kind_replaces_or_drops_generic_rules_for_itself_only() {
     let mut s = Store::default();
     let text = json!({"version": 1, "kinds": {
-        "zeta": {"rules": [{"id": "approve", "state": "idle", "contains": ["approve all"]}]},
+        "zeta": {"rules": [{"id": "approve", "state": "idle", "contains": ["approve? all"]}]},
         "eta": {"drop_rules": ["*"],
                 "rules": [{"id": "ready", "state": "idle", "last_line": ["eta>"]}]}
     }})
@@ -502,7 +502,7 @@ fn a_kind_replaces_or_drops_generic_rules_for_itself_only() {
         "screen rules are not a launch change"
     );
     s.load(&text, "inline", None).unwrap();
-    let screen = "approve all\n>";
+    let screen = "approve? all\n>";
     assert_eq!(
         read(&s, "zeta", screen),
         (State::Idle, Some("approve".into()))
@@ -547,7 +547,7 @@ fn last_line_and_drop_rules_are_bounded() {
     Manifest::builtin().validate().unwrap();
     assert_eq!(
         Manifest::builtin().kinds["generic"].rules.len(),
-        47,
+        49,
         "room is left for shared rules"
     );
 }

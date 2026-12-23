@@ -100,6 +100,44 @@ orchestrator sees `blocked` in `agent.await` and may tell its user; it cannot an
 grant. For `pty` children the answer uses the profile's approve/deny keys (`agent.answer`). Every
 decision is logged with its decider.
 
+**Implemented for pane-started children (PTY, observed prompts).** Child = an agent with a spawn
+ancestor (`pane_tree`; an agent made by `agent.task` is covered only if it is also a spawn
+descendant, which routing checks, task budgets use `agent.parent`). One request per blocked prompt
+(session + digest of the redacted shown lines), kind `approve`, with a Core-written `review`. The
+shown lines are fixed when the route is made; the request, the stale check (re-sampled before any
+key), the answer and the decision record all use exactly them, so a changed command under an
+unchanged question is a different prompt. Every path (rule, grant, `request.answer`, `agent.answer`)
+claims the route under the state lock before typing, so a prompt is answered once; a send that is
+deferred (a person typing) or failed retries; keys that leave the same prompt on screen, or a lapsed
+request, open a new person request; a prompt that vanishes unanswered is recorded `prompt_gone`.
+Decided by, in order: `agents.approval_rules` (a consent key: held in the config file until a person
+approves; `{id?, rule, digest, kind?, root?, decision}`), then a live grant (`agent.grant {agent|session,
+rules:["id:digest"], kinds?, decision?, expires_secs ≤ 3600, max_uses?}`, scope `approve`, bound to the
+holder's session, revocable), else a person. **Automation is narrow:** the manifest rule must carry
+`auto: true` (author opt-in; loading it needs `approve`), `last_line` (anchored on the last screen
+line), be the only blocked rule matching the screen, have keys for the choice, and still have the
+digest the user rule or grant named. Anything else (including every built-in rule) is attention for a
+person. Notes: `root` and `kind` compare names the starter chose (`root` is a narrowing, not an
+authority: a pane can name its own child `lead`); rule and grant decisions are recorded decisions with
+no open request; the decision log keeps the newest 256 records (identical non-decision outcomes merge into a
+`count` and go first when it is full; it is written whole to `runs/approvals.json`, mode 0600, only
+by the runtime that owns the state directory, and read back at start; `agent.approvals`
+returns the newest 16, `agent.approval` events carry each one); `request.cancel` on an agent prompt
+needs `approve`; the recorded decider is the connection's identity, not what the caller claims. Input gate:
+while a child's prompt is open (a route that is not over, or a blocked child with spawn ancestors),
+every `input`-scope action that can type an answer into it (keys, text, paste, mouse, tapes,
+buffer paste, `agent.keys`, `agent.prompt`, a broadcast) is refused to a caller without `approve`.
+Selection, viewport scrolling (`session.scroll`; not `session.wheel`, which can encode arrow keys
+or mouse presses for the program), theme, copy mode, the recorder, `agent.interrupt` (the safe direction), mail,
+results and an agent hook's own claims (`pane.report`, `pane.subagent`) are not gated; `review.send`
+types into the agent and stays gated (`INPUT_NOT_GATED`; a test lists the registry against it, so a new input action is gated
+until listed). Limits: this is Core's gate, not an OS boundary (same user: a process outside
+Seyal can write to the pty); a prompt whose text keeps changing (over 4 changes in 60 s) gets one
+request that offers no keys, "answer in the agent's own pane", because an answer cannot be bound to
+a moving prompt; a slow child that has not yet consumed a typed answer for 3 s may be asked about
+again (up to 3 times). `agent.get` of a blocked child carries
+`blocked_request`, since a pane token cannot call `agent.approvals`.
+
 ## Orchestrator onboarding (AGT-073)
 Any kind can orchestrate when it can (a) call Seyal and (b) knows how. (a) MCP registration from the
 profile's `[mcp]`, and always the `$SEYAL_CLI` in the pane environment (works for any agent with a

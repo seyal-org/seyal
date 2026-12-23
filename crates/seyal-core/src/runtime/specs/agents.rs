@@ -55,7 +55,19 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "agent.answer",
         description: "Answer an observed approval prompt by explicit choice bound to its fingerprint",
         scope: "approve",
-        params: "{agent, fingerprint, choice:approve|deny, by?, holder?, force?}",
+        params: "{agent, fingerprint, digest?, choice:approve|deny, by?, holder?, force?}",
+    },
+    ActionSpec {
+        name: "agent.grant",
+        description: "Give a run scoped, expiring permission to decide approval prompts of its descendants, or revoke a grant",
+        scope: "approve",
+        params: "{agent?, session?, rules?:[string], kinds?:[string], decision?:approve|deny, expires_secs?, max_uses?, scope?:subtree, revoke?}",
+    },
+    ActionSpec {
+        name: "agent.approvals",
+        description: "Child prompt routing: rules, live permissions, pending prompts and the latest decisions with their decider",
+        scope: "read",
+        params: "{limit?}",
     },
     ActionSpec {
         name: "agent.attach",
@@ -71,7 +83,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.focus",
-        description: "Focus the agent's pane and mark it seen",
+        description: "Show the agent's pane (its tab and workspace come forward) and mark it seen",
         scope: "control",
         params: "{agent, client?}",
     },

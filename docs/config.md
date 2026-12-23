@@ -315,9 +315,11 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.auto_tab_cap` | `4` | app data | Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) |
 | `agents.auto_scheme` | `"longest_side"` | app data | Where an auto-placed agent splits: the longer side of the focused pane (a grid), or the tab's own insertion scheme |
 | `agents.max_parallel_turns` | `4` | app data | Most tasks one orchestrating agent tree may have running at once; more needs a person's approval |
+| `agents.approval_rules` | `""` | app data | JSON list of rules that answer a child agent's approval prompt without asking: {"rule": the screen rule that recognised the prompt, "digest": that rule's digest, "kind"?, "root"?, "decision": "approve"|"deny"}. It applies only to a rule its author marked auto and anchored; an approving rule must name the rule and its digest (agent.blocked shows both). Only a person (scope approve) can change it, in the window or in the config file after approving the held change |
 | `agents.command_path` | `""` | app data | Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports |
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
+| `agent.draft_wait_secs` | `120` | app data | How long a person's unsent draft in an agent's input holds queued text before the task shows `waiting_for_person` (nothing is typed meanwhile) |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
 | `integrations.auto_register` | `true` | app data | At startup, attempt to register Seyal’s MCP server with installed agent CLIs (Claude, Codex). The development branch also requires `mcp.grant` to be on. (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | Seyal writes it | Latest automatic Claude and Codex MCP registration result (read only) |

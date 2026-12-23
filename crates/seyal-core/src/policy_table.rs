@@ -19,6 +19,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "actions.search",
             "activity.state",
             "adapter.get",
+            "agent.approvals",
             "agent.auto_detect",
             "agent.blocked",
             "agent.children",
@@ -548,6 +549,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
         &[
             "notify.config",
             "agent.answer",
+            "agent.grant",
             "agent.mail_grant",
             "agent.mail_policy",
             "agents.mode",
@@ -599,6 +601,7 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
     (
         Sensitivity::Content,
         &[
+            "agent.approvals",
             "agent.blocked",
             "agent.children",
             "agent.delegation",
