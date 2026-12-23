@@ -484,6 +484,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "remote.exec",
             "remote.fetch_open",
             "remote.open_url",
+            "host.install_key",
             "remote.open_session",
             "sshkey.add_to_agent",
             "sshkey.generate",

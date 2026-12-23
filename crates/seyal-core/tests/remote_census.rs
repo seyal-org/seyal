@@ -159,7 +159,7 @@ fn is_signature(code: &str) -> bool {
 /// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
 /// registry data. A new literal fails until it is listed here.
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
-    ("src/access.rs", 16, "target and scope tables"),
+    ("src/access.rs", 17, "target and scope tables"),
     (
         "src/agents/mod.rs",
         2,
@@ -174,10 +174,10 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/policy.rs", 1, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
-        35,
+        37,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 19, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 20, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 2, "grant profile data"),
     (
@@ -185,7 +185,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 14, "action specs"),
+    ("src/remote/specs.rs", 15, "action specs"),
     (
         "src/remote/sshkeys.rs",
         1,

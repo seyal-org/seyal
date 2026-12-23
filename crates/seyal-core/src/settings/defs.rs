@@ -885,6 +885,12 @@ pub const DEFS: &[Def] = &[
         description: "The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path",
     },
     Def {
+        key: "remote.ssh_copy_id_path",
+        kind: Kind::Text,
+        default: || json!("ssh-copy-id"),
+        description: "The ssh-copy-id program `host.install_key` runs in a pane to install a public key on a saved host: a name looked up on PATH or an absolute path. When it is not found, one documented POSIX sh command through ssh is used instead",
+    },
+    Def {
         key: "remote.ssh_add_path",
         kind: Kind::Text,
         default: || json!("ssh-add"),

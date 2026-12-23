@@ -17,6 +17,7 @@ pub mod modes;
 pub mod ports;
 pub mod profile;
 mod specs;
+pub mod install_key;
 pub mod ssh;
 pub mod sshkeys;
 pub mod version;
