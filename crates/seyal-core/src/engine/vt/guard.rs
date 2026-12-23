@@ -67,10 +67,11 @@ enum State {
     Osc(Osc),
     /// Past the cap of an OSC: bytes are dropped up to the real terminator.
     OscDiscard,
-    /// ESC _ was read and is held back: a graphics command starts with `G`.
-    ApcIntro,
-    /// The control data of a graphics command, held back until it is complete.
-    ApcHeader(Vec<u8>),
+    /// ESC and the introducer of an APC, SOS or PM string (`_`, `X`, `^`) were read and are held
+    /// back: a graphics command starts with `G`.
+    ApcIntro(u8),
+    /// The introducer and control data of a graphics command, held back until it is complete.
+    ApcHeader(u8, Vec<u8>),
     /// The rest of an APC; `drop`: the engine is not given it.
     ApcPayload(Payload),
 }
@@ -124,14 +125,14 @@ fn is_end(b: u8) -> bool {
     matches!(b, BEL | ESC | CAN | SUB)
 }
 
-/// Whether `input` holds an ESC that may start a string the guard reads (OSC or APC), or ends in
+/// Whether `input` holds an ESC that may start a string the guard reads (OSC, APC, SOS, PM), or ends in
 /// an ESC whose next byte is not yet known. Anything else, colour changes and cursor movement
 /// included, passes through without being copied.
 fn starts_watched_string(input: &[u8]) -> bool {
     let mut rest = input;
     while let Some(at) = rest.iter().position(|&b| b == ESC) {
         match rest.get(at + 1) {
-            None | Some(b']' | b'_') => return true,
+            None | Some(b']' | b'_' | b'X' | b'^') => return true,
             Some(_) => rest = &rest[at + 1..],
         }
     }
@@ -305,9 +306,9 @@ impl Seq {
                     }
                 },
                 State::Esc => match input[i] {
-                    b'_' => {
+                    intro @ (b'_' | b'X' | b'^') => {
                         i += 1;
-                        self.state = State::ApcIntro;
+                        self.state = State::ApcIntro(intro);
                     }
                     b']' => {
                         i += 1;
@@ -326,17 +327,21 @@ impl Seq {
                         self.state = State::Ground;
                     }
                 },
-                State::ApcIntro => {
+                State::ApcIntro(intro) => {
                     if input[i] == b'G' {
                         i += 1;
-                        self.state = State::ApcHeader(Vec::new());
+                        self.state = State::ApcHeader(*intro, Vec::new());
                     } else {
-                        // Another kind of APC: the engine bounds it.
-                        out.extend_from_slice(&[ESC, b'_']);
-                        self.state = State::Ground;
+                        // Not a graphics command: nothing in Seyal uses another string, and the
+                        // engine would still read a `G` after non-ASCII bytes as one.
+                        self.state = State::ApcPayload(Payload {
+                            drop: true,
+                            track: false,
+                            bytes: 0,
+                        });
                     }
                 }
-                State::ApcHeader(header) => {
+                State::ApcHeader(intro, header) => {
                     let rest = &input[i..];
                     let n = rest
                         .iter()
@@ -356,7 +361,9 @@ impl Seq {
                     if let Some(&end) = input.get(i) {
                         i += 1;
                         let header = std::mem::take(header);
-                        let payload = self.start_command(&header, end == b';', geometry, out);
+                        let intro = *intro;
+                        let payload =
+                            self.start_command(intro, &header, end == b';', geometry, out);
                         self.state = if end == b';' {
                             State::ApcPayload(payload)
                         } else {
@@ -445,6 +452,7 @@ impl Seq {
     /// the grid, unless the command belongs to a load that is refused (VTX-02).
     fn start_command(
         &mut self,
+        intro: u8,
         header: &[u8],
         follows: bool,
         geometry: Geometry,
@@ -486,7 +494,7 @@ impl Seq {
             }
         }
         if !payload.drop {
-            out.extend_from_slice(&[ESC, b'_', b'G']);
+            out.extend_from_slice(&[ESC, intro, b'G']);
             out.extend_from_slice(&shown);
             if follows {
                 out.push(b';');
