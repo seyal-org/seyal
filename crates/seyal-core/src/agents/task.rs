@@ -64,6 +64,8 @@ pub(crate) struct TaskExt {
     pub delivery_note: Option<String>,
     /// The submission generation the text went in under: a result belongs to this turn only.
     pub submission: Option<u64>,
+    /// Reports for this task that came after its one result and were ignored.
+    pub ignored_reports: u32,
     /// What the system saw when the child's turn settled with no report (never a report).
     pub inferred: Option<Inferred>,
 }
@@ -1163,7 +1165,9 @@ impl Runtime {
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": delivered_report(&delivery, ext.delivery_note.as_deref()),
-            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result"), "untrusted": true, "at_ms": at})),
+            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result"), "untrusted": true, "at_ms": at,
+                "task": id, "submission": ext.submission.map(|g| json!({"session": child_session, "generation": g}))})),
+            "ignored_reports": ext.ignored_reports,
             "inferred": ext.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms,
                 "note": "built from what Seyal saw when the turn settled; the agent did not report it"})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),

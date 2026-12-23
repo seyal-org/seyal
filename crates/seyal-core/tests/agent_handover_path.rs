@@ -180,3 +180,87 @@ fn a_turn_that_settles_without_a_report_returns_an_inferred_result() {
         "an inferred result never completes the task"
     );
 }
+
+/// The worker reports a result with its own agent token (printed by the stand-in).
+fn report_result(r: &Arc<Runtime>, agent: &str, task: &Value, text: &str) -> Value {
+    let token = until("the token", || {
+        screen(r, agent)
+            .split("TOK=")
+            .nth(1)
+            .and_then(|x| x.split_whitespace().next())
+            .map(String::from)
+    });
+    ok(
+        r,
+        "agent.delegation_result",
+        json!({"task": task, "token": token, "result": text}),
+    )
+}
+
+fn token_worker(name: &str) -> Value {
+    json!({"name": name, "kind": "generic", "placement": "tab", "argv": ["/bin/sh", "-c",
+        "echo TOK=$SEYAL_AGENT_TOKEN; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done"]})
+}
+
+#[test]
+fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", token_worker("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let t = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "report twice"}),
+    );
+    delivered(&r, &t["task"]);
+    let first = report_result(&r, "worker", &t["task"], "the first answer");
+    assert_eq!(first["delivered"].is_null(), false, "{first}");
+    let second = report_result(&r, "worker", &t["task"], "a different answer");
+    assert_eq!(second["accepted"], false, "{second}");
+    assert_eq!(second["reason"], "already_reported");
+    let row = await_first(&r, &t["task"]);
+    assert_eq!(row["result"]["text"], "the first answer", "{row}");
+    assert_eq!(row["result"]["task"], t["task"]);
+    assert_eq!(row["result"]["submission"]["generation"], 1, "{row}");
+    assert_eq!(row["ignored_reports"], 1, "{row}");
+}
+
+#[test]
+fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", generic("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let t = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "answer by hook"}),
+    );
+    delivered(&r, &t["task"]);
+    end_turn(&r, "worker", Some("the hook's own words"));
+    let row = await_first(&r, &t["task"]);
+    // The agent's own reply outranks the screen, which also shows text.
+    assert_eq!(row["inferred"]["source"], "hook", "{row}");
+    assert_eq!(row["inferred"]["text"], "the hook's own words");
+    // Another prompt typed afterwards starts a new turn: it is not this task's answer.
+    let t2 = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "second job"}),
+    );
+    delivered(&r, &t2["task"]);
+    let v = ok(&r, "agent.get", json!({"agent": "worker"}));
+    assert!(v["submission"]["generation"].as_u64().unwrap() > 1, "{v}");
+    let again = ok(
+        &r,
+        "agent.await",
+        json!({"tasks": [t["task"]], "timeout_ms": 100}),
+    );
+    let still = &again["done"][0];
+    assert_eq!(still["inferred"]["text"], "the hook's own words", "{again}");
+}

@@ -266,6 +266,11 @@ impl Runtime {
             _ => false,
         });
         if !first {
+            self.x_inner(|i| {
+                if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
+                    e.ignored_reports += 1;
+                }
+            });
             self.emit(
                 "agent.result_ignored",
                 json!({"task": id, "child": child, "reason": "already_reported"}),
