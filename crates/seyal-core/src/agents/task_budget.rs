@@ -10,6 +10,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::runtime::{CallResult, Runtime, err};
+use crate::sync::LockExt;
 
 /// What the budget said about a start that may go ahead.
 pub(crate) struct BudgetNote {
@@ -20,6 +21,28 @@ pub(crate) struct BudgetNote {
 }
 
 impl Runtime {
+    /// A task or handover is sent as the caller's own agent; sending as another agent is a
+    /// person's call (HNB-11).
+    pub(super) fn check_sender(&self, from: &str) -> Result<(), crate::proto::ErrorBody> {
+        let caller = crate::access::current();
+        // The caller's own agent: the one in its pane, or one its grant started (recorded as the
+        // grant's work).
+        let session = self.agents.locked().get(from).map(|a| a.session.clone());
+        let holds = caller.token.as_ref().is_some_and(|t| {
+            self.st.tokens.locked().owned.get(t).is_some_and(|w| {
+                w.iter()
+                    .any(|(_, id, sess)| id == from || (sess.is_some() && *sess == session))
+            })
+        });
+        if self.caller_agent().is_some_and(|c| c.name == from) || holds || caller.has("approve") {
+            return Ok(());
+        }
+        Err(err(
+            "denied",
+            format!("this caller may send only as its own agent, not as {from}"),
+        ))
+    }
+
     /// `ok` and `warn` go ahead (a warn is reported in the reply); `ask` becomes a request to
     /// the person and the start waits for the same call to be repeated after a yes; `stop`
     /// refuses with the reason.

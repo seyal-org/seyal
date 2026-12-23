@@ -332,6 +332,14 @@ impl Runtime {
         {
             p["parent"] = json!(a);
         }
+        // The depth and fan-out limits hold for every way an agent gets a parent, not only
+        // `agent.delegate` (HNB-05).
+        // A tool in a pane is already held to children and depth by the pane-spawn gate.
+        if let Some(par) = p["parent"].as_str()
+            && crate::pane_spawn::origin().is_none()
+        {
+            self.check_spawn_limits(par)?;
+        }
         if p["anchor"].is_null()
             && let Some(a) = &anchor_pane
         {

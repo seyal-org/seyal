@@ -191,6 +191,9 @@ impl Runtime {
                 .map(|c| c.name.clone())
                 .unwrap_or_else(|| "client".to_string()),
         };
+        if p["from"].is_string() {
+            self.check_sender(&from)?;
+        }
         let person_or_client = from == "client";
         let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
         let from_session = match &unrecorded {

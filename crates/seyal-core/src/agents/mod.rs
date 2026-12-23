@@ -343,6 +343,8 @@ pub(crate) struct Attempt {
 }
 
 pub(crate) struct Fan {
+    /// When it was made: the oldest finished fan is the first to go when the table is full.
+    pub created_ms: u64,
     pub prompt: String,
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,

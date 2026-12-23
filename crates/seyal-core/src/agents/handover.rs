@@ -88,6 +88,7 @@ impl Runtime {
                 )
             })?,
         };
+        self.check_sender(&from)?;
         // The agent in the caller's own pane may have no record yet; it gets one once everything
         // that can refuse the handover has passed.
         let unrecorded = me.filter(|c| c.name == from && !self.agents.locked().contains_key(&from));
@@ -341,7 +342,8 @@ impl Runtime {
                     let since = *draft_since.get_or_insert_with(std::time::Instant::now);
                     // Shown before the deadline, so a short deadline still reports the wait.
                     let limit = Duration::from_secs(
-                        (rt.setting_int("agent.draft_wait_secs").max(1) as u64).min((secs / 2).max(1)),
+                        (rt.setting_int("agent.draft_wait_secs").max(1) as u64)
+                            .min((secs / 2).max(1)),
                     );
                     if !waiting && since.elapsed() >= limit {
                         waiting = true;
@@ -445,7 +447,7 @@ impl Runtime {
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": t.status, "delivery": t.delivery, "depth": t.depth,
                             "age_ms": now_ms().saturating_sub(t.created_ms),
-                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed"}))}),
+                            "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
                     )
                 })
                 .collect()
