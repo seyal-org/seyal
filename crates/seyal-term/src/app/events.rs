@@ -519,6 +519,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
                 }
+                if name == "token.revoke" {
+                    self.agents_answered();
+                }
                 if name.starts_with("forward.") {
                     self.forwards_answered();
                 }

@@ -32,6 +32,8 @@ pub(super) struct HostEntry {
     /// Forwards open on the host now, and its saved forward rules (CONN-005).
     pub forwards_open: usize,
     pub forward_rules: usize,
+    /// Active agent grants that name the host (`connections_agents.rs`).
+    pub agents: usize,
 }
 
 /// The short reason a typed failure code stands for.
@@ -110,6 +112,7 @@ pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
                 last_opened: host["last_opened_ms"].as_u64(),
                 forwards_open: host["forwards_open"].as_u64().unwrap_or(0).min(999) as usize,
                 forward_rules: host["forward_rules"].as_u64().unwrap_or(0).min(999) as usize,
+                agents: 0,
             })
         })
         .collect()
@@ -131,6 +134,8 @@ pub(super) enum Action {
     Retry,
     /// Show the host's saved forwards and open ones (`connections_forwards.rs`).
     Forwards,
+    /// Show the agent grants that reach the host, each with Revoke (`connections_agents.rs`).
+    Agents,
 }
 
 impl Action {
@@ -142,6 +147,7 @@ impl Action {
             Action::Reconnect => "Reconnect",
             Action::Retry => "Retry",
             Action::Forwards => "Forwards",
+            Action::Agents => "Agents",
         }
     }
 }
@@ -176,6 +182,8 @@ pub(super) struct Item {
     /// Forwards open on the host, and its saved forward rules.
     pub forwards_open: usize,
     pub forward_rules: usize,
+    /// Active agent grants that name the host.
+    pub agents: usize,
 }
 
 impl Item {
@@ -186,6 +194,9 @@ impl Item {
             && (self.link == Link::Connected || self.forward_rules > 0 || self.forwards_open > 0)
         {
             out.push(Action::Forwards);
+        }
+        if self.id.is_some() && self.agents > 0 {
+            out.push(Action::Agents);
         }
         out
     }
@@ -311,6 +322,7 @@ fn pool(app: &App) -> Vec<Item> {
             section: Section::default(),
             forwards_open: host.forwards_open,
             forward_rules: host.forward_rules,
+            agents: host.agents,
         });
     }
     all

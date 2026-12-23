@@ -101,6 +101,8 @@ pub(super) struct State {
     pub probed: Option<String>,
     /// The Forwards view of one host, when it replaces the list (`connections_forwards.rs`).
     pub forwards: Option<super::connections_forwards::View>,
+    /// The Agents view of one host (`connections_agents.rs`).
+    pub agents: Option<super::connections_agents::View>,
 }
 
 /// What a click or Enter on `action` of `item` asks Core for: the action and its parameters.
@@ -111,7 +113,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane | Action::Forwards => None,
+        Action::Focus | Action::OpenPane | Action::Forwards | Action::Agents => None,
     }
 }
 
@@ -211,6 +213,7 @@ impl App {
     pub(super) fn refresh_hosts(&mut self) {
         let list = self.call("host.list", json!({}));
         self.conn.hosts = parse_hosts(&list);
+        self.count_agent_grants();
         self.force_dirty = true;
     }
 
@@ -668,6 +671,9 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if let Some(view) = &app.conn.agents {
+        return super::connections_agents::draw(app, view, scene, width, height);
+    }
     if let Some(view) = &app.conn.forwards {
         return super::connections_forwards::draw(app, view, scene, width, height);
     }
@@ -937,6 +943,7 @@ impl App {
         self.conn.first = 0;
         self.conn.action = 0;
         self.conn.forwards = None;
+        self.conn.agents = None;
         self.refresh_hosts();
         // The palette's favorite chord also marks a host here; read the live setting.
         if let Some(chord) =
@@ -1016,6 +1023,11 @@ impl App {
                     Action::Forwards => {
                         if let Some(id) = &item.id {
                             self.open_forwards(id);
+                        }
+                    }
+                    Action::Agents => {
+                        if let Some(id) = &item.id {
+                            self.open_agents(id);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1113,7 +1125,7 @@ impl App {
         if self.overlay != Overlay::Connections {
             return false;
         }
-        if self.conn.forwards.is_some() {
+        if self.conn.forwards.is_some() || self.conn.agents.is_some() {
             return true;
         }
         let [_, _, width, height] = self.geometry().viewport;
@@ -1178,6 +1190,10 @@ impl App {
     /// Keys while the popover is open. Always consumes the key.
     pub(super) fn connections_key(&mut self, key: &winit::keyboard::Key, text: Option<&str>) {
         use winit::keyboard::{Key as WinitKey, NamedKey};
+        if self.conn.agents.is_some() {
+            self.agents_key(key);
+            return self.sync();
+        }
         if self.conn.forwards.is_some() {
             self.forwards_key(key);
             return self.sync();
@@ -1249,6 +1265,11 @@ impl App {
 
     /// A press while the popover is open. True when it took the press.
     pub(super) fn connections_click(&mut self) -> bool {
+        if self.conn.agents.is_some() {
+            let took = self.agents_click();
+            self.sync();
+            return took;
+        }
         if self.conn.forwards.is_some() {
             let took = self.forwards_click();
             self.sync();
@@ -1273,6 +1294,9 @@ impl App {
 
     /// The accessibility rows: each row, then each of its actions, then Add Host.
     pub(super) fn accessible_connections(&self) -> super::panels::AccessiblePanel {
+        if let Some(view) = &self.conn.agents {
+            return self.accessible_agents(view);
+        }
         if let Some(view) = &self.conn.forwards {
             return self.accessible_forwards(view);
         }
@@ -1399,6 +1423,11 @@ impl App {
             self.run_connection_target(Target::SshPane);
             self.sync();
             return true;
+        }
+        if self.conn.agents.is_some() {
+            let took = self.accessible_agents_click(node);
+            self.sync();
+            return took;
         }
         if self.conn.forwards.is_some() {
             let took = self.accessible_forwards_click(node);
