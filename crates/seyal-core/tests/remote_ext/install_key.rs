@@ -273,9 +273,12 @@ fn an_agent_needs_a_grant_for_the_host_and_a_pane() {
     agent.panes = Some(vec![pane.clone()]);
     assert_eq!(
         ask(&other, agent.clone(), false).unwrap_err().code,
-        "denied"
+        "missing_scope"
     );
-    assert_eq!(ask(&other, agent.clone(), true).unwrap_err().code, "denied");
+    assert_eq!(
+        ask(&other, agent.clone(), true).unwrap_err().code,
+        "missing_scope"
+    );
     assert!(!marker.exists());
     let mut read_only = agent.clone();
     read_only.scopes = vec!["read".into()];

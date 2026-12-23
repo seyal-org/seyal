@@ -1097,7 +1097,11 @@ fn restricted_connections_cannot_reach_other_sessions_panes_or_hosts() {
         ("session.list", json!({})),
     ] {
         let e = c.call(m, p).unwrap_err().to_string();
-        assert!(e.starts_with("denied"), "{m}: {e}");
+        // A host outside the grant answers `missing_scope` (#457), anything else `denied`.
+        assert!(
+            e.starts_with("denied") || e.starts_with("missing_scope"),
+            "{m}: {e}"
+        );
     }
     // narrowing again never widens
     c.call("core.restrict", json!({"target":{"sessions":[s2]}}))

@@ -507,7 +507,7 @@ fn a_token_naming_hosts_reaches_exactly_those_hosts_through_the_mcp_profile() {
         rt.gate(&c, "host.status", &json!({"host_id": "h2"}))
             .unwrap_err()
             .code,
-        "denied"
+        "missing_scope"
     );
     for never in [
         "host.add",
