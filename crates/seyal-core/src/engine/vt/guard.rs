@@ -28,8 +28,9 @@ pub(super) struct Guard {
 }
 
 impl Guard {
-    /// What the engine may be given for `input`. Returns `input` itself when nothing changes.
-    pub(super) fn filter<'a>(&'a mut self, input: &'a [u8]) -> &'a [u8] {
+    /// What the engine may be given for `input`, on a grid of `geometry`. Returns `input` itself
+    /// when nothing changes.
+    pub(super) fn filter<'a>(&'a mut self, input: &'a [u8], geometry: Geometry) -> &'a [u8] {
         let Self {
             vs15,
             seq,
@@ -37,9 +38,22 @@ impl Guard {
             out,
         } = self;
         let input = vs15.run(input, mid);
-        seq.run(input, out)
+        seq.run(input, geometry, out)
     }
 }
+
+/// The grid the engine draws on: what a placement may be sized against.
+#[derive(Clone, Copy)]
+pub(super) struct Geometry {
+    pub(super) cols: u16,
+    pub(super) rows: u16,
+    /// Pixels in a cell; 0 while the window has not said.
+    pub(super) cell: (u32, u32),
+}
+
+/// Most bytes of the control data of a graphics command that is looked at; a longer one is
+/// dropped whole. The real keys fit in well under a hundred.
+const HEADER_MAX: usize = 512;
 
 /// How far an open escape sequence has got.
 #[derive(Default)]
@@ -52,6 +66,12 @@ enum State {
     Osc(Osc),
     /// Past the cap of an OSC: bytes are dropped up to the real terminator.
     OscDiscard,
+    /// ESC _ was read and is held back: a graphics command starts with `G`.
+    ApcIntro,
+    /// The control data of a graphics command, held back until it is complete.
+    ApcHeader(Vec<u8>),
+    /// The rest of an APC; `drop`: the engine is not given it.
+    ApcPayload { drop: bool },
 }
 
 struct Osc {
@@ -78,6 +98,58 @@ fn is_end(b: u8) -> bool {
     matches!(b, BEL | ESC | CAN | SUB)
 }
 
+fn is_apc_end(b: u8) -> bool {
+    matches!(b, ESC | CAN | SUB)
+}
+
+/// ENG-03: the engine moves the cursor down once for every row a placement covers, and works
+/// that out from `r` and `c` (cells), `w` and `h` (the source rectangle, pixels) and `X` and
+/// `Y` (offsets inside the first cell) with unchecked 32-bit arithmetic: `r=4294967295` keeps the
+/// engine thread busy for billions of steps. Each key is cut down to what the grid can show; a
+/// value within the limit is kept as written. Other keys are copied untouched. What the engine
+/// derives from the image's own size, when only one of `r` and `c` is given, is not bounded
+/// here.
+fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) {
+    let (cols, rows) = (u64::from(geometry.cols), u64::from(geometry.rows));
+    let (cw, ch) = (u64::from(geometry.cell.0), u64::from(geometry.cell.1));
+    let source = |cell: u64, cells: u64| if cell > 0 { cells * cell } else { 1 << 24 };
+    let offset = |cell: u64| if cell > 0 { cell } else { 1 << 16 };
+    for (n, pair) in header.split(|&b| b == b',').enumerate() {
+        if n > 0 {
+            out.push(b',');
+        }
+        let limit = match pair {
+            [b'c', b'=', ..] => cols,
+            [b'r', b'=', ..] => rows,
+            [b'w', b'=', ..] => source(cw, cols),
+            [b'h', b'=', ..] => source(ch, rows),
+            [b'X', b'=', ..] => offset(cw),
+            [b'Y', b'=', ..] => offset(ch),
+            _ => u64::MAX,
+        };
+        match pair.get(2..).and_then(number) {
+            Some(value) if value > limit => {
+                out.extend_from_slice(&pair[..2]);
+                out.extend_from_slice(limit.to_string().as_bytes());
+            }
+            _ => out.extend_from_slice(pair),
+        }
+    }
+}
+
+/// A graphics key's value as the engine reads it: digits, or one other character standing for
+/// its code. Saturates; `None` for anything else.
+fn number(value: &[u8]) -> Option<u64> {
+    match value {
+        [] => None,
+        [b] if !b.is_ascii_digit() => Some(u64::from(*b)),
+        _ if value.iter().all(u8::is_ascii_digit) => Some(value.iter().fold(0u64, |n, d| {
+            n.saturating_mul(10).saturating_add(u64::from(d - b'0'))
+        })),
+        _ => None,
+    }
+}
+
 fn cap_for(number: u32) -> usize {
     match number {
         52 => OSC52_CAP,
@@ -87,7 +159,7 @@ fn cap_for(number: u32) -> usize {
 }
 
 impl Seq {
-    fn run<'a>(&mut self, input: &'a [u8], out: &'a mut Vec<u8>) -> &'a [u8] {
+    fn run<'a>(&mut self, input: &'a [u8], geometry: Geometry, out: &'a mut Vec<u8>) -> &'a [u8] {
         if matches!(self.state, State::Ground) && !input.contains(&ESC) {
             return input;
         }
@@ -107,6 +179,10 @@ impl Seq {
                     }
                 },
                 State::Esc => match input[i] {
+                    b'_' => {
+                        i += 1;
+                        self.state = State::ApcIntro;
+                    }
                     b']' => {
                         i += 1;
                         out.extend_from_slice(&[ESC, b']']);
@@ -124,6 +200,55 @@ impl Seq {
                         self.state = State::Ground;
                     }
                 },
+                State::ApcIntro => {
+                    if input[i] == b'G' {
+                        i += 1;
+                        self.state = State::ApcHeader(Vec::new());
+                    } else {
+                        // Another kind of APC: the engine bounds it.
+                        out.extend_from_slice(&[ESC, b'_']);
+                        self.state = State::Ground;
+                    }
+                }
+                State::ApcHeader(header) => {
+                    let rest = &input[i..];
+                    let n = rest
+                        .iter()
+                        .position(|&b| b == b';' || is_apc_end(b))
+                        .unwrap_or(rest.len());
+                    if header.len() + n > HEADER_MAX {
+                        // Not a command anyone sends: nothing of it reaches the engine.
+                        self.state = State::ApcPayload { drop: true };
+                        continue;
+                    }
+                    header.extend_from_slice(&rest[..n]);
+                    i += n;
+                    if let Some(&end) = input.get(i) {
+                        i += 1;
+                        let header = std::mem::take(header);
+                        let drop = Self::start_command(&header, end == b';', geometry, out);
+                        self.state = if end == b';' {
+                            State::ApcPayload { drop }
+                        } else {
+                            Self::after_apc_end(end, out)
+                        };
+                    }
+                }
+                State::ApcPayload { drop } => {
+                    let rest = &input[i..];
+                    let n = rest
+                        .iter()
+                        .position(|&b| is_apc_end(b))
+                        .unwrap_or(rest.len());
+                    if !*drop {
+                        out.extend_from_slice(&rest[..n]);
+                    }
+                    i += n;
+                    if let Some(&end) = input.get(i) {
+                        i += 1;
+                        self.state = Self::after_apc_end(end, out);
+                    }
+                }
                 State::Osc(osc) if osc.in_number => {
                     let b = input[i];
                     if b.is_ascii_digit() {
@@ -171,6 +296,26 @@ impl Seq {
             }
         }
         out
+    }
+
+    fn after_apc_end(end: u8, out: &mut Vec<u8>) -> State {
+        if end == ESC {
+            State::Esc
+        } else {
+            out.push(end);
+            State::Ground
+        }
+    }
+
+    /// Writes the start of a graphics command to `out` with its placement geometry limited to
+    /// the grid, and says whether the rest of the command is to be dropped.
+    fn start_command(header: &[u8], follows: bool, geometry: Geometry, out: &mut Vec<u8>) -> bool {
+        out.extend_from_slice(&[ESC, b'_', b'G']);
+        clamp_placement(header, geometry, out);
+        if follows {
+            out.push(b';');
+        }
+        false
     }
 
     /// The state after a byte that ends a control string. `forward`: the engine is still in the

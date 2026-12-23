@@ -928,3 +928,23 @@ fn a_text_selector_after_a_wide_character_at_the_margin_changes_nothing() {
         }
     }
 }
+
+#[test]
+fn a_placement_with_an_absurd_size_returns_quickly_and_leaves_the_pane_working() {
+    // ENG-03: one placement with r=u32::MAX spun the engine thread about 4.3 billion times.
+    let started = std::time::Instant::now();
+    let mut e = VtEngine::new(80, 24).unwrap();
+    e.resize(80, 24).unwrap();
+    e.set_cell_size(10, 20).unwrap();
+    // One red pixel, as raw RGB.
+    e.feed(b"\x1b_Ga=T,f=24,s=1,v=1,i=9,r=4294967295,c=4294967295,Y=4294967295;/wAA\x1b\\");
+    e.feed(b"\x1b_Ga=p,i=9,p=2,w=4294967295,h=4294967295,r=4294967295\x1b\\");
+    e.feed(b"\r\nafter");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    let s = e.screen().unwrap();
+    assert!((0..24).any(|y| text(&s, y).contains("after")));
+}
