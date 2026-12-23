@@ -296,7 +296,7 @@ Tomorrow's features stay additive only if their names and formats are versioned 
 | Item | Today | Freeze | When | Later change stays additive because |
 |---|---|---|---|---|
 | Pack ids, `packs.<id>` keys, `pack.changed` event | None | Ids `review remote plugins teamwork automation browser`; keys; event name | P0/P1 | New packs add ids; no id is reused or renamed |
-| `disabled` error detail; future `locked` | `disabled` is a stable code (`crates/seyal-core/src/api_schema.rs`) | Detail: `{pack, can_enable}`. `locked` reserved, distinct, for administrator policy | P1 | Clients branch on code; a new code is a new branch, not a changed one |
+| `disabled` error detail; future `locked` | `disabled` is a stable code (`crates/seyal-core/src/api_schema.rs`) | Detail: `{pack, reason, can_enable_by}`. `locked` reserved, distinct, for administrator policy | P1 | Clients branch on code; a new code is a new branch, not a changed one |
 | Policy file schema | None | Restrict-only; unknown keys ignored with a warning; wrong type invalidates | Before E1 ships | New lockable keys are new keys |
 | Profile schema v1, hook marker, env vars, report vocabulary | Marker `# seyal-hook` and `SEYAL_CLI`, `SEYAL_PANE` built (`hooks.rs`, `seyalctl.rs`); `SEYAL_RUN`, profile TOML designed only | Schema `v1` with unknown keys an error; marker; the three env names; the report words | Profile slice | A new schema is `v2` read beside `v1`; new words are added, none renamed |
 | `AgentEvent` kinds and fields | Designed only | Kinds, `{run, source, source_seq, kind, data}` | Reducer slice | New kinds ignored by old readers |
