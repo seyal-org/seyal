@@ -197,7 +197,8 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
 #[test]
 fn evidence_heavy_detections_stay_within_the_budget() {
     let rt = Runtime::new();
-    let line = format!("approve {}", "€x".repeat(70));
+    // The generic rule matches `approve?`, not the bare word (#374).
+    let line = format!("approve? {}", "€x".repeat(70));
     let script = format!("for i in $(seq 40); do echo \"$i {line}\"; done; sleep 30");
     for i in 0..AGENTS {
         rt.call(
