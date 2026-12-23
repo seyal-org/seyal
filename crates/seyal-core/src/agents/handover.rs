@@ -280,7 +280,16 @@ impl Runtime {
                         true,
                         grant.as_deref(),
                     ) {
-                        Ok(_) => {
+                        Ok(sent) => {
+                            if let Some(t) = &task {
+                                let generation = sent["submission"]["generation"].as_u64();
+                                rt.x_inner(|i| {
+                                    if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut())
+                                    {
+                                        x.submission = generation;
+                                    }
+                                });
+                            }
                             mark(&rt, "running", "delivered");
                             rt.emit(
                                 "agent.handover_delivered",
@@ -350,6 +359,8 @@ impl Runtime {
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": t.status, "delivery": t.delivery, "depth": t.depth,
                             "timed_out": t.delivery == "timed_out",
+                            "inferred": t.ext.as_ref().and_then(|e| e.inferred.as_ref()).filter(|_| t.result.is_none())
+                                .map(|x| json!({"text": super::task::bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms})),
                             "delivered": super::task::delivered_report(&t.delivery, t.ext.as_ref().and_then(|e| e.delivery_note.as_deref())),
                             "age_ms": now_ms().saturating_sub(t.created_ms),
                             "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),

@@ -62,6 +62,19 @@ pub(crate) struct TaskExt {
     pub results: Vec<String>,
     /// The error code that refused the text, when delivery ended `refused`.
     pub delivery_note: Option<String>,
+    /// The submission generation the text went in under: a result belongs to this turn only.
+    pub submission: Option<u64>,
+    /// What the system saw when the child's turn settled with no report (never a report).
+    pub inferred: Option<Inferred>,
+}
+
+/// A result built from observation, kept apart from what the child reported.
+#[derive(Clone)]
+pub(crate) struct Inferred {
+    pub text: String,
+    /// `hook` (the agent's own end-of-turn reply), `transcript` or `screen`.
+    pub source: &'static str,
+    pub at_ms: u64,
 }
 
 /// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
@@ -801,17 +814,16 @@ impl Runtime {
             self.set_status(id, "running", None);
             return false;
         }
-        if ext.reply == "turn" && view["submission_settled"] == true && super::ready(&view) {
-            // No report came: the settled screen is the reply, labelled as inferred.
-            let text = view["text"].as_str().unwrap_or("");
-            let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-            let tail = tail[tail.len().saturating_sub(40)..].join("\n");
+        if let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
+            && ext.reply == "turn"
+        {
+            // No report came and the turn asked for none: what was seen is the reply, labelled.
             self.x_inner(|i| {
                 if let Some(t) = i.tasks.get_mut(id) {
-                    t.result = Some((bounded(&tail), now_ms()));
+                    t.result = Some((bounded(&found.text), now_ms()));
                 }
             });
-            self.complete(id, "done", "screen");
+            self.complete(id, "done", found.source);
         }
         false
     }
@@ -1151,7 +1163,9 @@ impl Runtime {
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
             "delivered": delivered_report(&delivery, ext.delivery_note.as_deref()),
-            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "untrusted": true, "at_ms": at})),
+            "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "inferred": !matches!(ext.source.as_str(), "" | "result"), "untrusted": true, "at_ms": at})),
+            "inferred": ext.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "inferred": true, "source": x.source, "untrusted": true, "at_ms": x.at_ms,
+                "note": "built from what Seyal saw when the turn settled; the agent did not report it"})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
             "now": now, "changes": changes, "blocked": blocked,
             "placement": ext.placement, "driver_note": ext.driver_note, "cancel": ext.cancel, "close": ext.close_note,
@@ -1239,7 +1253,7 @@ impl Runtime {
                 };
                 if is_terminal(&s) {
                     done.push(t.clone());
-                } else if s == "blocked" {
+                } else if s == "blocked" || self.has_inferred(t) {
                     early = true;
                     done.push(t.clone());
                 } else {

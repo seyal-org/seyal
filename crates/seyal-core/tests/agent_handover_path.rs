@@ -117,3 +117,66 @@ fn a_task_says_whether_its_text_was_delivered_and_why_not() {
         json!({"delivered": false, "reason": "timed_out"})
     );
 }
+
+fn generic(name: &str) -> Value {
+    json!({"name": name, "kind": "generic", "argv": ["/bin/sh","-c",STANDIN], "placement": "tab"})
+}
+fn await_first(r: &Arc<Runtime>, task: &Value) -> Value {
+    until("an await result", || {
+        let w = ok(
+            r,
+            "agent.await",
+            json!({"tasks": [task], "timeout_ms": 300}),
+        );
+        w["done"].as_array()?.first().cloned()
+    })
+}
+/// The agent ends its turn the way a hook does: an idle report stamped for the submission.
+fn end_turn(r: &Arc<Runtime>, agent: &str, reply: Option<&str>) {
+    let stamp = until("the submission", || {
+        let s = ok(r, "agent.get", json!({"agent": agent}))["submission"].clone();
+        (!s.is_null()).then_some(s)
+    });
+    let mut report = json!({"agent": agent, "state": "idle", "submission": stamp, "seq": 1});
+    if let Some(t) = reply {
+        report["reply"] = json!(t);
+    }
+    ok(r, "agent.report", report);
+}
+fn delivered(r: &Arc<Runtime>, task: &Value) {
+    until("delivered", || {
+        let w = ok(r, "agent.await", json!({"tasks": [task], "timeout_ms": 50}));
+        (w["pending"][0]["delivered"]["delivered"] == true).then_some(())
+    });
+}
+
+#[test]
+fn a_turn_that_settles_without_a_report_returns_an_inferred_result() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", generic("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    let t = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "do the thing"}),
+    );
+    delivered(&r, &t["task"]);
+    // The worker's turn ends (its hook says so) and it never reports a result.
+    end_turn(&r, "worker", None);
+    let row = await_first(&r, &t["task"]);
+    assert_eq!(row["result"], Value::Null, "nothing was reported: {row}");
+    let inferred = &row["inferred"];
+    assert_eq!(inferred["inferred"], true, "{row}");
+    assert_eq!(inferred["source"], "screen");
+    assert!(
+        inferred["text"].as_str().unwrap().contains("got: Task"),
+        "{row}"
+    );
+    assert_ne!(
+        row["status"], "done",
+        "an inferred result never completes the task"
+    );
+}

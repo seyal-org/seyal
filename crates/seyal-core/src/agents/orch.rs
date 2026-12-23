@@ -254,14 +254,26 @@ impl Runtime {
                 "token does not belong to the child of this task",
             ));
         }
-        self.x_inner(|i| {
-            if let Some(t) = i.tasks.get_mut(id) {
+        // One result per task: a second report for the same submission is ignored and logged.
+        let first = self.x_inner(|i| match i.tasks.get_mut(id) {
+            Some(t) if t.result.is_none() => {
                 t.result = Some((text.clone(), now_ms()));
                 if t.status == "running" || t.status == "cancel_requested" {
                     t.status = "result_ready".into();
                 }
+                true
             }
+            _ => false,
         });
+        if !first {
+            self.emit(
+                "agent.result_ignored",
+                json!({"task": id, "child": child, "reason": "already_reported"}),
+            );
+            return Ok(
+                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": "already_reported", "source": "claimed"}),
+            );
+        }
         // Return through authorized mail: the child must be allowed to write to its parent.
         let mail = self.mail_deliver(super::workflow::Outgoing {
             to: &parent,
