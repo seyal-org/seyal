@@ -19,7 +19,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 
 | Key | Default | Use |
 | --- | --- | --- |
-| `ui.appearance` | `"system"` | Follow the system, or always use light or dark. The development Settings window shows one theme per appearance and marks the one in use, so it does not ask for this. (**Not in release 2026.12.16**) |
+| `ui.appearance` | `"system"` | Follow the system, or always use light or dark. The development Settings window offers **System**, **Light** and **Dark** on Themes. A Light or Dark pin also sets the native window appearance. (**Not in release 2026.12.16**) |
 | `ui.font` | `"system"` | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas, the first installed one used. (**Not in release 2026.12.16**) |
 | `ui.light_palette` | `"light"` | Choose `light` or `sand` for light appearance. The development branch calls its `light` theme Porcelain and also uses the chosen palette in the terminal when `term.theme = "app"` (**Not in release 2026.12.16**). |
 | `ui.dark_palette` | `"graphite"` | The theme for dark appearance: `graphite` or `aurora`. It colours the same surfaces as the light palette. |
