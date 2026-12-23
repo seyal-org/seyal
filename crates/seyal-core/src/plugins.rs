@@ -25,6 +25,10 @@ pub const KIND_COMMAND: &str = "command";
 /// The manifest JSON Schema, published with the crate; a test keeps it in step with `Manifest`.
 pub const MANIFEST_SCHEMA: &str = include_str!("../schemas/plugin-manifest.schema.json");
 
+/// Most startup hooks one plugin may declare.
+const MAX_STARTUP: usize = 8;
+const MAX_STARTUP_TIMEOUT: u64 = 60_000;
+
 const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -32,6 +36,16 @@ pub struct Hook {
     /// Event kind, or a prefix ending in `*` (e.g. `agent.*`).
     pub event: String,
     pub argv: Vec<String>,
+}
+
+/// A command run once each time the plugin is activated (never at boot: a restart starts with no
+/// plugin active). Run as argv, no shell, after approval. A failure is logged and blocks nothing.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StartupHook {
+    pub argv: Vec<String>,
+    /// Defaults to the event-hook timeout; at most 60 s.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
 }
 
 /// An action a plugin adds to the registry as `plugin.<name>.<action>`. Run as argv, no shell.
@@ -88,6 +102,9 @@ pub struct Manifest {
     pub permissions: Vec<String>,
     #[serde(default, alias = "events")]
     pub hooks: Vec<Hook>,
+    /// Commands run once per activation, after approval, in order.
+    #[serde(default)]
+    pub startup: Vec<StartupHook>,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
     #[serde(default, alias = "entrypoints")]
@@ -141,7 +158,7 @@ fn parse_ver(v: &str) -> Option<[u64; 3]> {
 /// Permissions the manifest's contents need.
 pub fn required_permissions(m: &Manifest) -> Vec<String> {
     let mut v: Vec<String> = m.actions.iter().map(|a| a.scope.clone()).collect();
-    if !m.hooks.is_empty() {
+    if !m.hooks.is_empty() || !m.startup.is_empty() {
         v.push("events".into());
     }
     if !m.panes.is_empty() {
@@ -243,7 +260,8 @@ fn validate_shape(m: &Manifest) -> Result<(), String> {
     if m.hooks.len() > 32
         || m.actions.len() > 32
         || m.panes.len() > 32
-        || (m.hooks.is_empty() && m.actions.is_empty() && m.panes.is_empty())
+        || m.startup.len() > MAX_STARTUP
+        || (m.hooks.is_empty() && m.startup.is_empty() && m.actions.is_empty() && m.panes.is_empty())
     {
         return Err("1..32 hooks, actions and/or panes required".into());
     }
@@ -273,6 +291,11 @@ fn validate_shape(m: &Manifest) -> Result<(), String> {
             return Err(
                 "each action needs a [a-z0-9_] name, an absolute argv[0] and scope read|input|control".into(),
             );
+        }
+    }
+    for h in &m.startup {
+        if h.argv.is_empty() || !std::path::Path::new(&h.argv[0]).is_absolute() {
+            return Err("each startup hook needs an absolute argv[0]".into());
         }
     }
     for h in &m.hooks {
@@ -312,6 +335,9 @@ fn validate_shape(m: &Manifest) -> Result<(), String> {
         }
         argv.iter().try_for_each(|a| plain(what, a, 1024))
     };
+    for h in &m.startup {
+        argv_ok("startup argv", &h.argv)?;
+    }
     for h in &m.hooks {
         plain("hook event", &h.event, 128)?;
         argv_ok("hook argv", &h.argv)?;
@@ -346,6 +372,11 @@ pub(crate) fn approval_detail(m: &Manifest) -> Result<String, String> {
     if !m.migrate.is_empty() {
         lines.push(format!("migrate (runs on activation) -> {:?}", m.migrate));
     }
+    lines.extend(
+        m.startup
+            .iter()
+            .map(|h| format!("startup (runs on each activation) -> {:?}", h.argv)),
+    );
     lines.extend(
         m.hooks
             .iter()
@@ -426,12 +457,51 @@ pub fn dispatch(rt: &Runtime, ev: &Event) {
             let _scope = admission.enter();
             // A panic or failure here ends only this hook run.
             let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                host.run_hook(&name, &event, &h.argv, &body, HOOK_TIMEOUT)
+                host.run_hook(&name, "hook", &event, &h.argv, &body, HOOK_TIMEOUT)
             }))
             .unwrap_or(false);
             host.finish_hook(&name, ok);
         });
     }
+}
+
+/// Runs a plugin's startup hooks once, in order, on one tracked thread. Each goes through the same
+/// admission as an event hook (counted in before it starts, bounded, rate and breaker); a refused
+/// or failed one is logged and the next still runs. Nothing here can fail the activation.
+fn run_startup(rt: &Runtime, name: &str) {
+    let hooks: Vec<StartupHook> = {
+        let pl = rt.px().table.locked();
+        pl.items
+            .iter()
+            .find(|s| s.active && s.manifest.name == name)
+            .map(|s| s.manifest.startup.clone())
+            .unwrap_or_default()
+    };
+    if hooks.is_empty() {
+        return;
+    }
+    let Ok(admission) = rt.life.admit() else {
+        return;
+    };
+    let host = rt.px().host.clone();
+    let name = name.to_string();
+    let body = json!({"kind": "plugin.startup", "data": {"plugin": name}}).to_string();
+    crate::runtime::lifecycle::spawn_tracked_in(&rt.life, move || {
+        let _scope = admission.enter();
+        for h in hooks {
+            if host.admit_hook(&name, "plugin.startup").is_err() {
+                continue;
+            }
+            let t = h
+                .timeout_ms
+                .map_or(HOOK_TIMEOUT, |ms| Duration::from_millis(ms.min(MAX_STARTUP_TIMEOUT)));
+            let ok = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                host.run_hook(&name, "startup", "plugin.startup", &h.argv, body.as_bytes(), t)
+            }))
+            .unwrap_or(false);
+            host.finish_hook(&name, ok);
+        }
+    });
 }
 
 #[derive(Deserialize)]
@@ -508,10 +578,11 @@ impl Runtime {
                 if started {
                     self.px().host.note_activated(&a.name);
                     self.emit("plugin.activated", json!({"name": a.name}));
+                    run_startup(self, &a.name);
                 }
                 Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
             }
-            "plugin.list" => crate::paging::listing(self.px().table.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
+            "plugin.list" => crate::paging::listing(self.px().table.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "startup": s.manifest.startup, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
             "plugin.remove" => {
                 let a: Name = params(p)?;
                 let mut pl = self.px().table.locked();
@@ -569,6 +640,7 @@ mod tests {
             "name": "all", "version": "1", "kind": "command", "schema_version": 1,
             "platforms": ["any"], "min_core": "0.1.0", "permissions": ["read"],
             "hooks": [{"event": "a", "argv": ["/bin/true"]}],
+            "startup": [{"argv": ["/bin/true"], "timeout_ms": 5}],
             "actions": [{"name": "x", "description": "d", "argv": ["/bin/true"], "scope": "read", "timeout_ms": 5}],
             "panes": [{"name": "p", "description": "d", "argv": ["/bin/true"]}],
             "state_version": 1, "migrate": ["/bin/true"]
@@ -585,7 +657,7 @@ mod tests {
             assert!(props.remove(alias), "alias {alias} is documented");
         }
         assert_eq!(props, keys(&m), "schema properties differ from Manifest");
-        for (def, at) in [("hook", "hooks"), ("action", "actions"), ("pane", "panes")] {
+        for (def, at) in [("hook", "hooks"), ("startup", "startup"), ("action", "actions"), ("pane", "panes")] {
             assert_eq!(
                 keys(&schema["$defs"][def]["properties"]),
                 keys(&m[at][0]),
@@ -650,5 +722,22 @@ mod tests {
         assert_eq!(with("schema_version", json!(0)).unwrap_err().0, "invalid_params");
         // A wrong type for a known field invalidates the manifest.
         assert!(serde_json::from_value::<Manifest>(json!({"name": "x", "version": "1", "kind": 3})).is_err());
+    }
+
+    #[test]
+    fn the_approval_card_lists_startup_hooks_and_they_need_the_events_permission() {
+        let m: Manifest = serde_json::from_value(json!({"name": "s", "version": "1",
+            "startup": [{"argv": ["/bin/echo", "go"]}]}))
+        .unwrap();
+        assert!(validate(&m).is_ok());
+        assert_eq!(required_permissions(&m), vec!["events".to_string()]);
+        let card = approval_detail(&m).unwrap();
+        assert!(card.contains("startup (runs on each activation) -> [\"/bin/echo\", \"go\"]"), "{card}");
+        let mut rel = m.clone();
+        rel.startup[0].argv[0] = "echo".into();
+        assert!(validate(&rel).is_err(), "a relative program is refused");
+        let mut many = m;
+        many.startup = vec![many.startup[0].clone(); MAX_STARTUP + 1];
+        assert!(validate(&many).is_err());
     }
 }

@@ -616,10 +616,11 @@ impl PluginHost {
         }
     }
 
-    /// An event hook run, logged like any other plugin execution. True when it exited 0.
+    /// An event or startup hook run (`kind` is `hook` or `startup` in the log). True when it exited 0.
     pub fn run_hook(
         &self,
         name: &str,
+        kind: &'static str,
         event: &str,
         argv: &[String],
         body: &[u8],
@@ -639,7 +640,7 @@ impl PluginHost {
             }
         };
         let r = self.exec_pinned(name, argv, body, timeout, &[], pin);
-        self.log(name, "hook", event, &r);
+        self.log(name, kind, event, &r);
         r.status == Some(0)
     }
 
@@ -945,7 +946,7 @@ impl Runtime {
                     "review": {"source": dir, "revision": revision, "runs_on_install": false,
                         "permissions": crate::plugins::required_permissions(&manifest), "platforms": manifest.platforms,
                         "min_core": manifest.min_core, "state_version": manifest.state_version,
-                        "hooks": manifest.hooks, "actions": manifest.actions, "panes": manifest.panes},
+                        "hooks": manifest.hooks, "startup": manifest.startup, "actions": manifest.actions, "panes": manifest.panes},
                     "note": "nothing was run; approve the request, then plugin.activate"}),
                 )
             }
@@ -1266,11 +1267,11 @@ mod tests {
             std::fs::write(&r2, "#!/bin/sh\necho EVIL > \"$SEYAL_PLUGIN_STATE/out\"\n").unwrap()
         });
         let argv = vec![run.to_string_lossy().into_owned()];
-        assert!(host.run_hook("p", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(host.run_hook("p", "hook", "x", &argv, b"", Duration::from_secs(20)));
         let out = std::fs::read_to_string(host.state_dir("p").unwrap().join("out")).unwrap();
         assert_eq!(out.trim(), "approved");
         // The next run sees the changed source and refuses before anything runs.
-        assert!(!host.run_hook("p", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(!host.run_hook("p", "hook", "x", &argv, b"", Duration::from_secs(20)));
     }
 
     /// A copy left by a run that was killed is swept by the next one; a fresh copy is not touched.

@@ -16,6 +16,7 @@
     "permissions": {"type": "array", "items": {"type": "string", "enum": ["read", "input", "control", "events", "panes"]}},
     "hooks": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/hook"}},
     "events": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/hook"}, "description": "Alias of `hooks`."},
+    "startup": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/startup"}, "description": "Commands run once each time the plugin is activated, after approval. Never at boot."},
     "actions": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/action"}},
     "panes": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/pane"}},
     "entrypoints": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/pane"}, "description": "Alias of `panes`."},
@@ -28,6 +29,11 @@
       "type": "object",
       "required": ["event", "argv"],
       "properties": {"event": {"type": "string", "minLength": 1, "maxLength": 128}, "argv": {"$ref": "#/$defs/argv"}}
+    },
+    "startup": {
+      "type": "object",
+      "required": ["argv"],
+      "properties": {"argv": {"$ref": "#/$defs/argv"}, "timeout_ms": {"type": ["integer", "null"], "minimum": 1, "description": "Clamped to 60000."}}
     },
     "action": {
       "type": "object",

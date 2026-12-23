@@ -132,3 +132,75 @@ fn turning_it_off_with_a_plugin_process_running_needs_confirm_and_kills_it() {
     assert!(res.is_err(), "a killed action does not succeed");
     assert_eq!(pack(&r)["state"], "off");
 }
+
+fn wait_lines(f: &Path, n: usize) -> usize {
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let c = std::fs::read_to_string(f).map_or(0, |t| t.lines().count());
+        if c >= n || Instant::now() >= end {
+            return c;
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+#[test]
+fn a_startup_hook_runs_once_per_activation_after_approval_and_a_failure_blocks_nothing() {
+    let (r, d) = runtime("startup");
+    let out = d.join("started");
+    let ok_hook = script(&d, "s1.sh", &format!("#!/bin/sh\necho s1 >> {}\n", out.display()));
+    let bad = script(&d, "s0.sh", "#!/bin/sh\nexit 3\n");
+    let m = json!({"name": "st", "version": "1",
+        "startup": [{"argv": [bad]}, {"argv": [ok_hook]}]});
+    // Staged and unapproved: activation is refused and nothing ran.
+    let staged = ok(&r, "plugin.stage", json!({"manifest": m}));
+    assert_eq!(
+        r.call("plugin.activate", json!({"name": "st"})).unwrap_err().code,
+        "not_approved"
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!out.exists(), "a startup hook ran without approval");
+    ok(&r, "request.answer", json!({"id": staged["request"], "approve": true}));
+    // The first one exits 3; activation still succeeds and the second runs.
+    ok(&r, "plugin.activate", json!({"name": "st"}));
+    assert_eq!(wait_lines(&out, 1), 1);
+    // Asking again while active is not a new activation.
+    ok(&r, "plugin.activate", json!({"name": "st"}));
+    std::thread::sleep(Duration::from_millis(400));
+    assert_eq!(wait_lines(&out, 1), 1, "ran again without a new activation");
+    // Deactivate and activate: a new activation runs it once more.
+    ok(&r, "plugin.disable", json!({"name": "st"}));
+    ok(&r, "plugin.activate", json!({"name": "st"}));
+    assert_eq!(wait_lines(&out, 2), 2);
+    let logs = ok(&r, "plugin.logs", json!({"name": "st"}));
+    let kinds: Vec<&str> = logs["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds.iter().all(|k| *k == "startup"), "{kinds:?}");
+    assert!(logs["entries"].as_array().unwrap().iter().any(|e| e["status"] == 3));
+}
+
+#[test]
+fn startup_hooks_do_not_run_with_the_pack_off_and_a_fresh_runtime_starts_none() {
+    let (r, d) = runtime("startup-off");
+    let out = d.join("started-off");
+    let hook = script(&d, "s.sh", &format!("#!/bin/sh\necho x >> {}\n", out.display()));
+    let m = json!({"name": "so", "version": "1", "startup": [{"argv": [hook]}]});
+    let staged = ok(&r, "plugin.stage", json!({"manifest": m}));
+    ok(&r, "request.answer", json!({"id": staged["request"], "approve": true}));
+    set(&r, "off", false).unwrap();
+    assert_eq!(
+        r.call("plugin.activate", json!({"name": "so"})).unwrap_err().code,
+        "disabled"
+    );
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(!out.exists(), "a startup hook ran while the pack was off");
+    // A runtime that starts with nothing active runs nothing at boot.
+    let (r2, _) = runtime("startup-boot");
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(ok(&r2, "plugin.list", json!({})).as_array().map(Vec::len), Some(0));
+    assert!(!out.exists());
+}

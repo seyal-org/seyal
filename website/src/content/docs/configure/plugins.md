@@ -18,3 +18,7 @@ Seyal records a plugin's revision and content digest. If the plugin has changed,
 ## The plugin manifest
 
 A plugin is a folder with a `plugin.json`. Its fields are published as a JSON Schema (`plugin-manifest.schema.json`, shipped with Seyal Core). Fields Seyal does not know are ignored, so a newer manifest still loads; a known field with the wrong type is refused. Two fields are reserved: `kind` (only `command` today, which is also what a manifest without it means) and `schema_version` (only `1`). A manifest that names another kind or a newer version is refused with `incompatible` and nothing is half-read. **Not in release 2026.12.16.**
+
+### Startup commands
+
+A plugin can list `startup` commands (`{"argv": [...], "timeout_ms": ...}`). Seyal runs them in order each time the plugin is activated, after you approved the plugin, never when Seyal starts and never when the Plugins pack is off. Each command is shown on the approval card exactly as it will run. A command that fails is recorded in `plugin.logs` and does not stop the others or the activation. **Not in release 2026.12.16.**

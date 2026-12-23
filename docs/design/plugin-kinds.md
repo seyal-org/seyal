@@ -45,13 +45,14 @@ Status, sidebar and progress items declared from typed state and drawn by the ap
 | Boot behaviour: staged and active plugins live in memory, so a restart starts with none active and nothing runs | built | `plugins/state.rs`; `packs/plugins.rs` |
 | Manifest unknown fields | tolerated and ignored; a wrong type for a known field invalidates the manifest. Rule documented and tested | `plugins.rs` (`Manifest`) |
 | Published manifest JSON Schema, with reserved `kind` (only `command`) and `schema_version` (only 1; anything else refused `incompatible`) | built | `crates/seyal-core/schemas/plugin-manifest.schema.json`; tests `the_published_schema_matches_the_parser`, `kind_and_schema_version_are_reserved` |
+| Startup hooks: `startup: [{argv, timeout_ms?}]`, run once per activation (not at boot), in order, on one tracked thread, through the same admission as event hooks; a failure is logged (`plugin.logs`, kind `startup`) and blocks nothing; listed on the approval card | built | `plugins.rs` (`run_startup`); tests in `tests/packs_plugins.rs` |
 | Events today: `plugin.activated`, `plugin.disabled`, `plugin.unlinked`, `plugin.cleaned`, `plugin.revision_changed`, `plugin.action` | built, incomplete | `plugins/directory.rs`, `plugins.rs` |
 
 ## 3. Gaps to close (all planned), each with an acceptance test
 
 | # | Gap | Acceptance test |
 |---|---|---|
-| G1 | **Startup hooks**: a command that runs once when an active plugin starts | An approved plugin's startup hook runs once per activation; a refused or unapproved plugin never runs it; a hook that fails does not block start and is logged; a restart with nothing active runs none. |
+| G1 (built) | **Startup hooks**: a command that runs once when an active plugin starts | An approved plugin's startup hook runs once per activation; a refused or unapproved plugin never runs it; a hook that fails does not block start and is logged; a restart with nothing active runs none. |
 | G2 | **Link handlers** (tier 1): pattern to action mapping for links in pane output | A handler is data only; opening a matching link calls the named typed action under the caller's own scope; a handler naming an action the caller cannot call is refused, not widened. |
 | G3 | **Context payload**: every plugin process gets the same environment names for workspace, tab, pane, agent and selection | The variable names are fixed in this document and in the schema; a hook, action and pane program each receive them; a value the caller may not read is omitted, never filled in; the names are asserted by a test. |
 | G4 (built) | **Manifest JSON schema** checked against the types that parse it | The schema file is generated, a test fails when it drifts from `Manifest`, and every shipped example validates. |
