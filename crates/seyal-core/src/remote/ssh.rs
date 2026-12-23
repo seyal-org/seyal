@@ -104,6 +104,9 @@ pub fn base_args_for(
     }
     if let Some(c) = ctl {
         a.extend(["-o".into(), format!("ControlPath={}", c.display())]);
+        // Only the connect step makes a master (it passes `ControlMaster=yes` before these); a
+        // user's `ControlMaster auto` must not let an ordinary run start one that outlives us.
+        a.extend(["-o".into(), "ControlMaster=no".into()]);
     }
     a
 }
@@ -300,6 +303,10 @@ pub(crate) mod tests {
         assert!(j.contains("ServerAliveInterval=20") && j.contains("-p 2222"));
         assert!(j.contains("IdentitiesOnly=yes") && j.contains("ControlPath=/tmp/c/h1.sock"));
         assert!(a.contains(&"-a".to_string()) && !a.contains(&"-A".to_string()));
+        assert!(
+            a.windows(2).any(|w| w == ["-o", "ControlMaster=no"]),
+            "ordinary runs never become a master (EXT-04)"
+        );
         assert_eq!(&a[a.len() - 2..], ["--", "me@example.com"]);
         let mut p = prof();
         p.forward_agent = true;

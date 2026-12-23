@@ -191,22 +191,29 @@ impl Runtime {
             .ctl_dir()
             .map_err(|e| (Fail::Other, e))?
             .join(format!("{}.err", p.id));
-        let sink = std::fs::File::create(&errf).map_err(|e| (Fail::Other, e.to_string()))?;
+        // A fresh file we create ourselves: a planted link or file is never followed or reused.
+        let _ = std::fs::remove_file(&errf);
+        let sink = {
+            use std::os::unix::fs::OpenOptionsExt;
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&errf)
+                .map_err(|e| (Fail::Other, format!("{}: {e}", errf.display())))?
+        };
         let mut c = crate::childenv::command(ssh::program());
-        c.args(ssh::base_args(p, Some(&ctl), to.as_secs()))
-            .args([
-                "-o",
-                "ControlMaster=yes",
-                "-o",
-                "ControlPersist=900",
-                "-N",
-                "-f",
-                "--",
-            ])
+        // First option wins in ssh: the master request goes before the `ControlMaster=no` that
+        // `base_args` puts on every other run.
+        c.args(["-o", "ControlMaster=yes"])
+            .args(ssh::base_args(p, Some(&ctl), to.as_secs()))
+            .args(["-o", "ControlPersist=900", "-N", "-f", "--"])
             .arg(ssh::destination(p))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(sink);
+        crate::childenv::clean(&mut c);
         let mut child = c.spawn().map_err(|e| (Fail::Other, format!("ssh: {e}")))?;
         let end = Instant::now() + to + Duration::from_secs(5);
         let status = loop {

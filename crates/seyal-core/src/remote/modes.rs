@@ -36,7 +36,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "remote.fetch_open",
-        description: "Fetch a remote file into a private local directory with the verified copy, and optionally open it with the system opener (explicit open:true and confirm:true, safe file types only). Refused when the request came from terminal output",
+        description: "Fetch a remote file into a private local directory with the verified copy, and optionally open it with the system opener (explicit open:true and confirm:true, safe file types only). `origin` must be 'explicit' or 'user'; it is a label the calling client sets, which Seyal cannot verify, so a client that relays terminal output must not label it explicit",
         scope: "control",
         params: "{host_id, remote_path, origin, open?, confirm?}",
     },
@@ -48,7 +48,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "remote.open_url",
-        description: "Make a remote http(s) URL on the remote's loopback reachable locally through a loopback-only forward on the host's control connection, and return the local URL. Explicit requests only (never from terminal output); the URL is opened only with open:true and confirm:true",
+        description: "Make a remote http(s) URL on the remote's loopback reachable locally through a loopback-only forward on the host's control connection, and return the local URL. `origin` must be 'explicit' or 'user'; it is a label the calling client sets, which Seyal cannot verify, so a client that relays terminal output must not label it explicit. The URL is opened only with open:true and confirm:true",
         scope: "control",
         params: "{host_id, url, origin, open?, confirm?}",
     },

@@ -360,7 +360,11 @@ impl Runtime {
     }
 
     pub(crate) fn host_check(self: &Arc<Self>, p: &Value) -> CallResult {
-        let prof = self.host(need(p, "host_id")?)?;
+        // A probe never asks to forward the user's agent, whatever the profile says (EXT-06).
+        let prof = Profile {
+            forward_agent: false,
+            ..self.host(need(p, "host_id")?)?
+        };
         self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
         let to = dur(p, 20_000);
         let mut checks = vec![];
