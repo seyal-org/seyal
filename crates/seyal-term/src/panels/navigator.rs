@@ -36,6 +36,8 @@ pub(in crate::app) struct TabRow {
     pub expanded: bool,
     pub pane_count: usize,
     pub status: Option<Status>,
+    /// A live pane of it runs an agent, whether or not the activity list names it.
+    pub has_agent: bool,
     pub persistent_disclosure: bool,
     /// The tilde-abbreviated path of the tab's focused pane.
     pub directory: Option<String>,
@@ -277,6 +279,10 @@ impl Source<'_> {
                 expanded: tab_expanded,
                 pane_count: ids.len(),
                 status,
+                has_agent: ids.iter().any(|id| {
+                    live.get(id.as_str())
+                        .is_some_and(|pane| pane.agent.is_some())
+                }),
                 persistent_disclosure,
                 directory: lead
                     .and_then(|id| self.directory(id))

@@ -274,6 +274,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         process: process.map(str::to_owned),
         tile: None,
         branch: None,
+        has_agent: false,
     };
     let text_of = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();
@@ -327,6 +328,7 @@ fn the_tab_subtitle_is_the_program_then_the_branch_then_the_last_folder() {
         process: Some("/usr/bin/cargo".into()),
         tile: None,
         branch: Some("main".into()),
+        has_agent: false,
     };
     assert_eq!(
         draw::tab_subtitle(&tab, &appearance).as_deref(),
@@ -387,6 +389,7 @@ pub(super) fn plain_tab(panes: usize, status: Option<Status>) -> navigator::TabR
         process: Some("cargo".into()),
         tile: None,
         branch: None,
+        has_agent: false,
     }
 }
 
@@ -907,6 +910,7 @@ fn a_tab_row_shows_the_resolved_tile_and_never_a_command_line() {
         process: Some("uv".into()),
         tile: tile.map(str::to_owned),
         branch: None,
+        has_agent: false,
     };
     let draw_with = |tab: &navigator::TabRow| {
         let mut scene = UiScene::default();

@@ -527,7 +527,8 @@ impl PanelsState {
         &self,
         tab: &super::navigator::TabRow,
     ) -> Option<(Status, String)> {
-        self.activity
+        let (word, status) = self
+            .activity
             .agents
             .iter()
             .filter(|agent| {
@@ -537,15 +538,20 @@ impl PanelsState {
                     .is_some_and(|place| place.tab == tab.id)
             })
             .min_by_key(|agent| urgency(agent))
-            .map(|agent| {
-                let (word, status) = chip_word(agent);
-                (status, word)
-            })
+            .map(chip_word)
+            // A live agent pane Core's capped (or not yet read) activity list does not hold.
+            .or_else(|| tab.has_agent.then(|| dot_word(Dot::Unknown)))?;
+        Some((status, word))
     }
 
     /// What the agent says its state is: the chip's word and status.
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
-        Some(match agent.dot {
+        Self::dot_status(agent.dot)
+    }
+
+    /// The status a dot stands for; an unknown state has none.
+    pub(in crate::app) fn dot_status(dot: Dot) -> Option<Status> {
+        Some(match dot {
             Dot::Approval => Status::Approval,
             Dot::Blocked => Status::AwaitingInput,
             Dot::Working => Status::Working,
@@ -647,7 +653,12 @@ fn chip(
 /// The state tag of an agent row: always a word, for every state. Done work reads "Done", as in
 /// the inbox; an agent at rest says "Idle" and one whose state is not known says "Unknown".
 pub(in crate::app) fn chip_word(agent: &AgentNode) -> (String, Status) {
-    match PanelsState::agent_status(agent) {
+    dot_word(agent.dot)
+}
+
+/// The word and status a dot is drawn with: the one source for agent rows and tabs.
+pub(in crate::app) fn dot_word(dot: Dot) -> (String, Status) {
+    match PanelsState::dot_status(dot) {
         Some(status) => (status.tag(), status),
         None => ("Unknown".to_owned(), Status::Idle),
     }

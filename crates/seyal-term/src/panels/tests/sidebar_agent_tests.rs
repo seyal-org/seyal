@@ -573,3 +573,21 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
             .is_none()
     );
 }
+
+/// A pane with an agent that the activity list does not hold (not read yet, or past its cap)
+/// still gets the row's Unknown word; a plain shell tab gets none. Failed also matches its row.
+#[test]
+fn a_live_agent_pane_missing_from_the_activity_list_reads_unknown() {
+    let mut state = agents_across_tabs();
+    state.activity = parse_activity(&json!({"activity":{"agents":[],"background":[]}}));
+    let tab = |has_agent| navigator::TabRow {
+        id: "t1".into(),
+        has_agent,
+        ..plain_tab(1, None)
+    };
+    assert_eq!(state.tab_word(&tab(true)).unwrap().1, "Unknown");
+    assert!(state.tab_word(&tab(false)).is_none());
+    state.activity = parse_activity(&json!({"activity":{"agents":[
+        {"agent":"x","kind":"claude","state":"failed","pane":"p1","tab":"t1"}],"background":[]}}));
+    assert_eq!(state.tab_word(&tab(true)).unwrap().1, "Failed");
+}
