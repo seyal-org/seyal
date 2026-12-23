@@ -1997,11 +1997,7 @@ fn agent(r: &Arc<Runtime>, name: &str, parent: Option<&str>) {
     );
 }
 fn say(r: &Arc<Runtime>, name: &str, state: &str, seq: u64) {
-    ok(
-        r,
-        "agent.report",
-        json!({"agent": name, "state": state, "seq": seq}),
-    );
+    common::report_ok(r, json!({"agent": name, "state": state, "seq": seq}));
     ok(r, "agent.get", json!({"agent": name})); // state changes are announced when read
 }
 fn alerts(r: &Arc<Runtime>) -> Vec<Value> {

@@ -1005,9 +1005,8 @@ fn prompt_wait_does_not_match_stale_reports() {
         }),
     );
     ready(&rt, "test-stale");
-    ok(
+    common::report_ok(
         &rt,
-        "agent.report",
         json!({"agent": "test-stale", "state": "done", "seq": 1}),
     );
     let after_report = ok(&rt, "agent.get", json!({"agent": "test-stale"}));

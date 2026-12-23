@@ -139,7 +139,7 @@ fn end_turn(r: &Arc<Runtime>, agent: &str, reply: Option<&str>) {
     if let Some(t) = reply {
         report["reply"] = json!(t);
     }
-    ok(r, "agent.report", report);
+    common::report_ok(r, report);
 }
 fn delivered(r: &Arc<Runtime>, task: &Value) {
     until("delivered", || {
@@ -351,9 +351,8 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
             .then_some(())
     });
     // The asker puts a question to the person: a wait of kind input.
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent": "asker", "state": "blocked", "wait": {"kind": "input"}}),
     );
     let row = await_first(&r, &ask["task"]);
@@ -366,9 +365,8 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
             .contains("answer")
     );
     // The limited agent's turn failed with a rate limit; the handover shows it too.
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent": "limited", "state": "failed",
             "wait": {"kind": "error", "detail": "rate_limit: 429 too many requests"}}),
     );
@@ -388,9 +386,8 @@ fn a_child_that_asks_or_is_rate_limited_surfaces_on_the_task_with_the_reason() {
         json!({"from": "boss", "to": "limited2", "task": "limit me"}),
     );
     delivered(&r, &t2["task"]);
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent": "limited2", "state": "failed",
             "wait": {"kind": "error", "detail": "rate_limit: 429 too many requests"}}),
     );

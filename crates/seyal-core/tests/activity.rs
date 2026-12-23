@@ -93,13 +93,12 @@ fn blocked_agents_come_first_with_a_place_to_go() {
         )
         .unwrap();
     }
-    rt.call(
-        "agent.report",
+    common::report_as(
+        &rt,
         json!({"agent":"stuck","state":"blocked","message":"approve?"}),
     )
     .unwrap();
-    rt.call("agent.report", json!({"agent":"calm","state":"idle"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent":"calm","state":"idle"})).unwrap();
     let s = rt
         .call("activity.state", json!({"processes":false}))
         .unwrap();
@@ -128,10 +127,8 @@ fn cap_ranks_before_truncating_and_counts_cover_everything() {
     for name in ["aaa", "mmm", "zzz"] {
         agent(&rt, name);
     }
-    rt.call("agent.report", json!({"agent":"zzz","state":"blocked"}))
-        .unwrap();
-    rt.call("agent.report", json!({"agent":"aaa","state":"idle"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent":"zzz","state":"blocked"})).unwrap();
+    common::report_as(&rt, json!({"agent":"aaa","state":"idle"})).unwrap();
     rt.call(
         "settings.set",
         json!({"key":"activity.max_items","value":1}),
@@ -201,8 +198,8 @@ fn a_stamped_turn_between_reads_counts_and_reading_never_marks_it_seen() {
         .unwrap()["submission"]
         .clone();
     for (state, seq) in [("working", 1), ("idle", 2)] {
-        rt.call(
-            "agent.report",
+        common::report_as(
+            &rt,
             json!({"agent":"stamped","state":state,"submission":stamp,"seq":seq}),
         )
         .unwrap();
