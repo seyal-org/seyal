@@ -142,36 +142,43 @@ contains = ["thinking"]
 [[detect.rules]]
 id = "password-colon"
 state = "blocked"
+wait = "input"
 contains = ["password:"]
 
 [[detect.rules]]
 id = "enter-password"
 state = "blocked"
+wait = "input"
 contains = ["enter your password"]
 
 [[detect.rules]]
 id = "please-authenticate"
 state = "blocked"
+wait = "input"
 contains = ["please authenticate"]
 
 [[detect.rules]]
 id = "authentication-required"
 state = "blocked"
+wait = "input"
 contains = ["authentication required"]
 
 [[detect.rules]]
 id = "sign-in-to"
 state = "blocked"
+wait = "input"
 contains = ["sign in to"]
 
 [[detect.rules]]
 id = "sign-in-with"
 state = "blocked"
+wait = "input"
 contains = ["sign in with"]
 
 [[detect.rules]]
 id = "sign-in-required"
 state = "blocked"
+wait = "input"
 contains = ["sign-in required"]
 
 [[detect.rules]]

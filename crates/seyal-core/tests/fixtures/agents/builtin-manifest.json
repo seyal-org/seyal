@@ -850,7 +850,8 @@
      "deny_keys": [],
      "id": "password-colon",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -861,7 +862,8 @@
      "deny_keys": [],
      "id": "enter-password",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -872,7 +874,8 @@
      "deny_keys": [],
      "id": "please-authenticate",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -883,7 +886,8 @@
      "deny_keys": [],
      "id": "authentication-required",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -894,7 +898,8 @@
      "deny_keys": [],
      "id": "sign-in-to",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -905,7 +910,8 @@
      "deny_keys": [],
      "id": "sign-in-with",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],
@@ -916,7 +922,8 @@
      "deny_keys": [],
      "id": "sign-in-required",
      "state": "blocked",
-     "tail": 25
+     "tail": 25,
+     "wait": "input"
     },
     {
      "approve_keys": [],

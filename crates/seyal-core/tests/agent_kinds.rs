@@ -118,6 +118,12 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         register_in(&m, "zeta", false, launch.clone()).0,
         Outcome::AlreadyRegistered
     );
+    // A server whose name only starts with ours is another server: ours is still to be added.
+    std::fs::write(&state, "seyal-other -- /bin/sh\n").unwrap();
+    assert_eq!(
+        register_in(&m, "zeta", false, launch.clone()).0,
+        Outcome::Registered
+    );
     // A registration naming a program that is gone is reported, not taken for a working one.
     std::fs::write(&state, "seyal -- /nonexistent-seyal-dir/seyal-mcp\n").unwrap();
     let (stale, _) = register_in(&m, "zeta", false, launch.clone());

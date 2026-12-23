@@ -176,6 +176,15 @@ pub(crate) fn token_matches(stored: &str, presented: &str) -> bool {
     !stored.is_empty() && crate::private::ct_eq(stored.as_bytes(), presented.as_bytes())
 }
 
+/// The furthest a caller that is neither the agent's pane nor holder of its token may move a
+/// report or metadata `seq` ahead of the last one kept (HNB-10).
+pub(crate) const SEQ_JUMP_MAX: u64 = 1 << 20;
+
+/// Whether `seq` is 0 (unsequenced) or at most [`SEQ_JUMP_MAX`] past `last`.
+pub(crate) fn seq_in_bounds(last: u64, seq: u64) -> bool {
+    seq == 0 || seq <= last.saturating_add(SEQ_JUMP_MAX)
+}
+
 // ---------------------------------------------------------------- state
 
 pub(crate) struct Meta {
@@ -385,6 +394,9 @@ pub(crate) struct Inner {
     pub observed: HashMap<String, crate::activity::Obs>,
     /// Approval routing of child agents' prompts: grants, open routes, decisions (AGT-069).
     pub approvals: approval::Routes,
+    /// What probing an installed program printed (`--help`, `--version`), by probe: a `control`
+    /// caller runs the program and refreshes it, a read caller is served this (HND-05).
+    pub probes: HashMap<String, Option<String>>,
 }
 
 #[derive(Default)]
@@ -831,7 +843,10 @@ impl Runtime {
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
                 self.poll_reports();
-                return self.x_view(p["agent"].as_str().unwrap_or(""));
+                let name = p["agent"].as_str().unwrap_or("");
+                let mut v = self.x_view(name)?;
+                self.guard_screen_text(name, &mut v);
+                return Ok(v);
             }
             "agent.list" => {
                 self.poll_reports();

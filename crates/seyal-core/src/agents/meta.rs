@@ -224,6 +224,13 @@ impl Runtime {
             if seq != 0 && seq <= per.meta_seq {
                 return Ok(json!({"applied": false, "reason": "stale seq", "source": "claimed"}));
             }
+            // A counter pushed to the top would refuse every later patch (HNB-10).
+            if !super::seq_in_bounds(per.meta_seq, seq) {
+                return Err(err(
+                    "invalid_params",
+                    format!("seq may move ahead by at most {}", super::SEQ_JUMP_MAX),
+                ));
+            }
             let now = Instant::now();
             let mut next: BTreeMap<String, Meta> = std::mem::take(&mut per.meta);
             next.retain(|_, m| m.expires.is_none_or(|e| e > now));
@@ -613,7 +620,9 @@ impl Runtime {
         let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
             return false;
         };
-        let ok_token = v["token"].as_str() == Some(token);
+        let ok_token = v["token"]
+            .as_str()
+            .is_some_and(|t| super::token_matches(token, t));
         let seq = v["seq"].as_u64().unwrap_or(0);
         // Legacy hooks append to the occupant’s file. Its byte positions order their
         // reports independently of explicit adapter sequences and wall-clock time.
@@ -683,6 +692,7 @@ impl Runtime {
                 screen_gen,
                 set_aside: false,
                 reply,
+                via: "token",
             };
             agent.record_report(report, correlated, submission.is_none(), work_screen);
             let completion = if correlated {

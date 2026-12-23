@@ -395,6 +395,9 @@ fn pack(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         && let Some(from) = p["from"].as_str()
     {
         let v = rt.call("agent.get", json!({"agent": from}))?;
+        if v["text_withheld"] == "private" {
+            return Err(err("private", "this agent's output is marked private"));
+        }
         pack["recap"] = json!({"source": "observed", "text": scrub(&clip(v["text"].as_str().unwrap_or(""), 2048), &literals)});
         if let Some(list) = pack["included"].as_array_mut() {
             list.push(json!("screen recap"));

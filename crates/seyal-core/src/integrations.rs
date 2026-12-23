@@ -44,6 +44,14 @@ pub(crate) fn mcp_program() -> Option<PathBuf> {
     mcp_binary()
 }
 
+/// Whether a listing line is the entry named exactly [`NAME`]: the name, then `:` or a space or
+/// the end. Another server whose name only starts with it (`seyal-other`) is not ours (BIN-04).
+fn names_entry(line: &str) -> bool {
+    line.trim_start().strip_prefix(NAME).is_some_and(|rest| {
+        rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())
+    })
+}
+
 /// The program path a registration listing line names when that path no longer exists. A line
 /// reads `name: <program and arguments> - <status>`; the program may contain spaces, so the
 /// longest prefix of the text that is a path is taken, never a split on whitespace. A line that
@@ -168,7 +176,7 @@ pub fn register_in(
         }
         Err(e) => return (Outcome::Failed(e.to_string()), vec![]),
     };
-    if let Some(line) = listed.lines().find(|l| l.trim_start().starts_with(NAME)) {
+    if let Some(line) = listed.lines().find(|l| names_entry(l)) {
         // A registration that names a program which is gone (a removed checkout) never connects.
         if let Some(gone) = missing_registered_program(line, launched.as_deref()) {
             return (

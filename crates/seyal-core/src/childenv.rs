@@ -13,6 +13,52 @@ use std::{
 
 use portable_pty::CommandBuilder;
 
+/// The safety floor of the names a workspace's `env` or `terminal.pane_env` may set (BIN-07,
+/// AUZ-04). A name starting with one of these prefixes (any case) is refused: Seyal's own context
+/// and credentials (`SEYAL_`, which hooks trust) and what the dynamic loader reads.
+/// The floor is code, so no setting or saved file can lower it.
+pub const REFUSED_ENV_PREFIXES: &[&str] = &["SEYAL_", "LD_", "DYLD_"];
+
+/// Exact names refused for the same reason: they change how a shell, a runtime or git starts
+/// the next program, or where Seyal's hook commands are found. A documented default list of
+/// the common ones; it is not complete, which is why `pane_env` entries and workspace variables
+/// are the user's own and still reviewed by `env_name_ok`.
+pub const REFUSED_ENV_NAMES: &[&str] = &[
+    "PATH",
+    "HOME",
+    "SHELL",
+    "TERM",
+    "IFS",
+    "PS4",
+    "BASH_ENV",
+    "ENV",
+    "ZDOTDIR",
+    "PROMPT_COMMAND",
+    "CDPATH",
+    "NODE_OPTIONS",
+    "PYTHONSTARTUP",
+    "PYTHONPATH",
+    "PERL5OPT",
+    "PERL5LIB",
+    "RUBYOPT",
+    "RUBYLIB",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_EXEC_PATH",
+    "GIT_ASKPASS",
+    "GIT_CONFIG_GLOBAL",
+    "GIT_CONFIG_SYSTEM",
+    "GIT_CONFIG_COUNT",
+];
+
+/// Whether an environment variable name is on the refused list ([`REFUSED_ENV_PREFIXES`],
+/// [`REFUSED_ENV_NAMES`]) or names a socket.
+pub fn is_refused_env_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    REFUSED_ENV_PREFIXES.iter().any(|p| upper.starts_with(p))
+        || REFUSED_ENV_NAMES.contains(&upper.as_str())
+}
+
 /// Whether an environment variable name carries the socket path.
 pub fn is_socket_var(name: &OsStr) -> bool {
     name.to_str()

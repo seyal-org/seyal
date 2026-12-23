@@ -326,7 +326,7 @@ fn reported_waits_are_validated_masked_and_bounded() {
 }
 
 #[test]
-fn screen_text_alone_is_a_low_confidence_observed_question_never_background() {
+fn screen_text_alone_is_a_low_confidence_observed_approval_never_background() {
     let (rt, _) = start();
     rt.call(
         "agent.start",
@@ -346,7 +346,7 @@ fn screen_text_alone_is_a_low_confidence_observed_question_never_background() {
                     w["source"].as_str(),
                     w["confidence"].as_str()
                 ),
-                (Some("input"), Some("observed"), Some("low"))
+                (Some("approval"), Some("observed"), Some("low"))
             );
             assert!(w.get("background").is_none() && w.get("detail").is_none());
             return;
