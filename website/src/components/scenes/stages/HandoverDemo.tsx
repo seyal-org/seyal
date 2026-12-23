@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { scramble } from './scramble';
 import styles from './Stage.module.css';
 
-const TEXT = ['Ready', 'Delivered. review is working.', 'review finished. implement has the result.'];
+const TEXT = ['Drag the task onto review.', 'Delivered. review is working.', 'review is done. implement has the result.'];
 
 /**
  * Drag the task onto review (or press Enter on it). Three server-rendered captures crossfade: both idle, the
@@ -55,10 +55,10 @@ export function HandoverDemo({ frames }: { frames: readonly [ReactNode, ReactNod
           ))}
         </div>
         <div ref={zone} className={styles.zone} aria-hidden="true">
-          <span>review</span>
+          <span>Drop on review</span>
         </div>
         <div ref={flap} className={styles.flap} aria-live="polite">
-          Ready
+          Drag the task onto review.
         </div>
       </figure>
       <div className={styles.tray}>

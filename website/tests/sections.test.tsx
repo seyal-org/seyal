@@ -23,10 +23,10 @@ const flapWords = (row: Element) =>
 
 describe('Home sections (server-rendered content)', () => {
   it('lists the sections in order with the anchors the hero links to', () => {
-    expect(HOME_SECTIONS.map((s) => s.id)).toEqual(['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']);
+    expect(HOME_SECTIONS.map((s) => s.id)).toEqual(['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']);
     const { container } = renderHome();
     const ids = [...container.querySelectorAll('main section[id], section[id]')].map((s) => s.id);
-    expect(ids).toEqual(['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']);
+    expect(ids).toEqual(['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']);
   });
 
   it('keeps one h1 and one h2 per section, each labelling its landmark', () => {
@@ -36,13 +36,12 @@ describe('Home sections (server-rendered content)', () => {
     expect(h2).toEqual([
       'Same work. Different terminal.',
       'Know which one needs you.',
-      'Agents hand off. You stay informed.',
+      'Hand a task to another agent.',
       'It asks. You decide, once.',
       'Close the window. Work keeps going.',
-      'Every button is an action.',
       'Seyal is in preview.',
     ]);
-    for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']) {
+    for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']) {
       const s = container.querySelector(`#${id}`)!;
       expect(screen.getByRole('region', { name: s.querySelector('h2')!.textContent! })).toBe(s);
     }
@@ -102,16 +101,6 @@ describe('closing view, actions and follow sections', () => {
     expect(text).toMatch(/Restart the Mac\..*fresh shells/);
     expect(text).not.toMatch(/scrollback|handoff|seyald|socket/i);
     expect(within(how).getByText(/What you look at/)).toBeInTheDocument();
-  });
-
-  it('doors: four ways in as a radio group, one action', () => {
-    renderHome();
-    const a = document.getElementById('doors')!;
-    const group = within(a).getByRole('radiogroup', { name: 'Way in' });
-    const radios = within(group).getAllByRole('radio');
-    expect(radios.map((r) => r.textContent)).toEqual(['Palette', 'Command line', 'Socket', 'MCP']);
-    expect(radios.filter((r) => r.getAttribute('aria-checked') === 'true')).toHaveLength(1);
-    expect(a.textContent).toMatch(/call the same registry/);
   });
 
   it('handover and asks: controls are real buttons with names', () => {

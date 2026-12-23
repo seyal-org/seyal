@@ -10,10 +10,6 @@
   grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
 }
 
-.flip.wide {
-  grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
-}
-
 .flip .copy {
   order: 2;
 }
@@ -262,6 +258,26 @@
   font: 700 1rem var(--mono);
 }
 
+.key[data-tone='yes'] {
+  border-color: color-mix(in srgb, var(--status-done) 55%, transparent);
+  background: color-mix(in srgb, var(--status-done) 12%, var(--surface-card));
+}
+
+.key[data-tone='yes'] b {
+  background: var(--status-done);
+  color: #0b1a10;
+}
+
+.key[data-tone='no'] {
+  border-color: color-mix(in srgb, var(--status-failed) 55%, transparent);
+  background: color-mix(in srgb, var(--status-failed) 10%, var(--surface-card));
+}
+
+.key[data-tone='no'] b {
+  background: var(--status-failed);
+  color: #1d0b09;
+}
+
 .key:active:not(:disabled) {
   transform: translateY(3px);
   box-shadow: 0 0 0 var(--line);
@@ -269,87 +285,19 @@
 
 .key:disabled {
   cursor: default;
-  background: var(--surface-tray);
   color: var(--text-secondary);
   box-shadow: none;
+  opacity: 0.55;
 }
 
-/* ---- doors ---- */
-.seg {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--surface-tray);
-  max-width: max-content;
-}
-
-.seg button {
-  min-height: 44px;
-  padding: 0 18px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: 600 0.9rem var(--sans);
-  cursor: pointer;
-}
-
-.seg button[aria-checked='true'] {
-  background: var(--accent-fill);
-  color: #fff;
-}
-
-.seg button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.pair {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-  align-items: start;
-}
-
-.outcome {
-  display: grid;
-  gap: 10px;
-}
-
-.door {
-  display: grid;
-  align-content: start;
-  /* The code panel takes the picture's box, so switching ways never moves what is below. */
-  min-width: 0;
-}
-
-.code {
-  margin: 0;
-  aspect-ratio: 8 / 5;
-  overflow: auto;
-  padding: 18px;
-  border-radius: 12px;
-  border: 1px solid var(--line);
-  background: var(--surface-card);
-  font: 0.9rem / 1.7 var(--mono);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.same {
-  font: 0.9rem var(--mono);
-  color: var(--accent-text);
+.key[data-picked]:disabled {
+  opacity: 1;
+  color: var(--text-primary);
 }
 
 @media (max-width: 860px) {
   .stage,
-  .flip,
-  .flip.wide {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pair {
+  .flip {
     grid-template-columns: minmax(0, 1fr);
   }
   .flip .copy {

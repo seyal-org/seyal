@@ -6,7 +6,7 @@
 import type { ComponentType } from 'react';
 import { Compare } from '@/components/scenes/compare/Compare';
 import { NeedsYou } from '@/components/scenes/needs-you/NeedsYou';
-import { Asks, Doors, Handover } from '@/components/scenes/Stages';
+import { Asks, Handover } from '@/components/scenes/Stages';
 import { Exploded } from '@/components/scenes/exploded/Exploded';
 import { Follow } from '@/components/scenes/follow/Follow';
 
@@ -23,6 +23,5 @@ export const HOME_SECTIONS: readonly HomeSection[] = [
   { id: 'handover', Component: Handover },
   { id: 'asks', Component: Asks },
   { id: 'how', Component: Exploded },
-  { id: 'doors', Component: Doors },
   { id: 'follow', Component: Follow },
 ];

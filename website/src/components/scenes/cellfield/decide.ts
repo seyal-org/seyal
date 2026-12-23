@@ -30,8 +30,8 @@ export const TABLET_MAX_WIDTH = 820;
 export function heroProfile(width: number, height: number, coarse: boolean): HeroProfile {
   const phone = width <= PHONE_MAX_WIDTH || (coarse && height <= 500);
   if (phone) return { fontPx: 7, silhouette: true, fill: 0.96, letterSpacing: 1, stroke: 2, radius: 10 };
-  if (width <= TABLET_MAX_WIDTH) return { fontPx: 10, silhouette: false, fill: 0.93, letterSpacing: -4, stroke: 6, radius: 6 };
-  return { fontPx: 13, silhouette: false, fill: 0.9, letterSpacing: -4, stroke: 6, radius: 8 };
+  if (width <= TABLET_MAX_WIDTH) return { fontPx: 10, silhouette: false, fill: 0.93, letterSpacing: -1, stroke: 2, radius: 6 };
+  return { fontPx: 13, silhouette: false, fill: 0.9, letterSpacing: -1, stroke: 2, radius: 8 };
 }
 
 /** DPR cap: 2 on desktop, 1.5 on coarse pointers. */

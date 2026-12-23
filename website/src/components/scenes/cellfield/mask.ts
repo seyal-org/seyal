@@ -89,7 +89,7 @@ function measureGlyph(text: string, sans: string, letterSpacing: number, stroke:
   g.strokeStyle = '#fff';
   g.lineJoin = 'round';
   g.lineWidth = stroke;
-  g.font = `900 200px ${sans}`;
+  g.font = `800 200px ${sans}`;
   if ('letterSpacing' in g) g.letterSpacing = `${letterSpacing}px`;
   g.strokeText(text, PROBE.x, PROBE.y);
   g.fillText(text, PROBE.x, PROBE.y);
@@ -104,7 +104,7 @@ function measureGlyph(text: string, sans: string, letterSpacing: number, stroke:
 /** Rasterise `text` heavy (900) and sample it per cell. Needs a DOM canvas. */
 export type MaskFace = { fill: number; letterSpacing: number; stroke: number };
 
-export function makeMask(cols: number, rows: number, cw: number, ch: number, text: string, top: number, sans: string, face: MaskFace = { fill: 0.9, letterSpacing: -4, stroke: 6 }): Mask {
+export function makeMask(cols: number, rows: number, cw: number, ch: number, text: string, top: number, sans: string, face: MaskFace = { fill: 0.9, letterSpacing: -1, stroke: 2 }): Mask {
   const W = Math.round(cols * cw);
   const H = Math.round(rows * ch);
   const cv = document.createElement('canvas');
@@ -115,7 +115,7 @@ export function makeMask(cols: number, rows: number, cw: number, ch: number, tex
   g.fillStyle = '#fff';
   g.strokeStyle = '#fff';
   g.lineJoin = 'round';
-  g.font = `900 200px ${sans}`;
+  g.font = `800 200px ${sans}`;
   if ('letterSpacing' in g) g.letterSpacing = `${face.letterSpacing}px`;
   g.lineWidth = face.stroke;
   const glyph = measureGlyph(text, sans, face.letterSpacing, face.stroke);

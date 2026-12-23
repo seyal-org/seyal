@@ -1,6 +1,7 @@
 /* The exploded view. The panel is a dark object in both page themes (like the hero window), so what is drawn on it
    has one contrast in either theme. Every transform of the scene is written through CSSOM by the lazy chunk. */
 .how {
+  padding-block: clamp(32px, 6vh, 72px);
   /* The tilted layers may reach past the column; clip them at the page edge, not at the section padding. */
   overflow-x: clip;
 }
@@ -20,13 +21,13 @@
    the first paint (html[data-motion] is set before it), so nothing moves when the script arrives. */
 @media (scripting: enabled) and (min-width: 900px) {
   :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) {
-    height: 300svh;
+    height: 230svh;
   }
 
   :global(html[data-motion='on']) .pinwrap:not([data-pin='off']) .pin {
     position: sticky;
-    top: 64px;
-    height: calc(100svh - 64px);
+    top: clamp(72px, 10svh, 110px);
+    height: min(calc(100svh - 110px), 600px);
   }
 }
 
@@ -321,7 +322,7 @@
 }
 
 .facts {
-  margin-top: clamp(72px, 9vw, 128px);
+  margin-top: clamp(40px, 5vw, 72px);
   max-width: 46rem;
   display: grid;
   gap: 12px;

@@ -57,7 +57,7 @@ test.describe('anchors', () => {
     await gotoReady(page, '/');
     await page.getByRole('link', { name: 'See the difference' }).click();
     await expect(page).toHaveURL(/#compare$/);
-    for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'doors', 'follow']) {
+    for (const id of ['compare', 'needs-you', 'handover', 'asks', 'how', 'follow']) {
       await page.evaluate((h) => (location.hash = h), id);
       await expect(page.locator(`#${id}`)).toBeInViewport({ ratio: 0.1 });
       const top = await page.locator(`#${id} h2`).evaluate((h) => h.getBoundingClientRect().top);

@@ -55,11 +55,11 @@ export function AsksDemo({ ask, allowed }: { ask: ReactNode; allowed: ReactNode 
         <b>worktree.create</b> <span>name=fix-login</span> <span>base=main</span>
       </p>
       <div className={styles.keys}>
-        <button type="button" className={styles.key} disabled={done} onClick={() => choose('yes')}>
+        <button type="button" className={styles.key} data-tone="yes" data-picked={answer === 'yes' ? '' : undefined} disabled={done} onClick={() => choose('yes')}>
           <b>Y</b>
           <span>Allow once</span>
         </button>
-        <button type="button" className={styles.key} disabled={done} onClick={() => choose('no')}>
+        <button type="button" className={styles.key} data-tone="no" data-picked={answer === 'no' ? '' : undefined} disabled={done} onClick={() => choose('no')}>
           <b>N</b>
           <span>Don&rsquo;t allow</span>
         </button>
