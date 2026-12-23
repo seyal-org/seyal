@@ -242,6 +242,9 @@ impl App {
                 self.refresh_hosts();
             }
             if e["kind"] == "alert.new" {
+                if e["replayed"] != true {
+                    self.request_alert_attention(&e["data"]);
+                }
                 self.on_alert(&e["data"]);
             }
             if e["kind"]

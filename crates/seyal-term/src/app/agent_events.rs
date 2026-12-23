@@ -1,5 +1,13 @@
 use super::*;
 use serde_json::json;
+use winit::window::UserAttentionType;
+
+fn needs_window_attention(alert: &Value, focused: bool, mode: notices::Mode) -> bool {
+    !focused
+        && mode != notices::Mode::Off
+        && alert["kind"] == "request"
+        && matches!(alert["channel"].as_str(), Some("in_app" | "system"))
+}
 
 impl App {
     pub(super) fn refresh_agent_status(&mut self) {
@@ -57,6 +65,14 @@ impl App {
                 notify::show_alert(alert);
             }
             _ => {}
+        }
+    }
+
+    pub(super) fn request_alert_attention(&self, alert: &Value) {
+        if needs_window_attention(alert, self.window_focused, self.toast_mode)
+            && let Some(window) = &self.window
+        {
+            window.request_user_attention(Some(UserAttentionType::Informational));
         }
     }
 
@@ -172,6 +188,30 @@ impl App {
                     ),
                 );
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_enabled_input_alerts_request_attention_in_the_background() {
+        let in_app = json!({"kind": "request", "channel": "in_app"});
+        let system = json!({"kind": "request", "channel": "system", "request": "r1"});
+        let mode = notices::Mode::Important;
+
+        assert!(needs_window_attention(&in_app, false, mode));
+        assert!(needs_window_attention(&system, false, mode));
+        assert!(!needs_window_attention(&in_app, true, mode));
+        assert!(!needs_window_attention(&in_app, false, notices::Mode::Off));
+        for alert in [
+            json!({"kind": "request", "channel": "off"}),
+            json!({"kind": "done", "channel": "in_app"}),
+            json!({"kind": "failed", "channel": "system"}),
+        ] {
+            assert!(!needs_window_attention(&alert, false, mode));
         }
     }
 }

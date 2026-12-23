@@ -412,8 +412,8 @@ impl Backend {
     pub(crate) fn events(&self) -> EventSource {
         match self {
             #[cfg(feature = "embedded")]
-            Backend::Local(rt) => EventSource::Local(rt.clone()),
-            Backend::Remote(r) => EventSource::Remote(r.socket.clone(), None, None),
+            Backend::Local(rt) => EventSource::Local(rt.clone(), rt.last_seq()),
+            Backend::Remote(r) => EventSource::Remote(r.socket.clone(), None, None, None),
         }
     }
 }
@@ -464,8 +464,24 @@ pub(crate) fn normalize_poll(v: &Value, after: &mut u64) -> Value {
 /// Polls `events.poll` for one thread, on its own connection when remote.
 pub(crate) enum EventSource {
     #[cfg(feature = "embedded")]
-    Local(Arc<Runtime>),
-    Remote(PathBuf, Option<Client>, Option<String>),
+    Local(Arc<Runtime>, u64),
+    Remote(PathBuf, Option<Client>, Option<String>, Option<u64>),
+}
+
+/// Tag replayed alerts so they can still update the UI without requesting native attention.
+fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
+    if let Some(events) = batch.as_array_mut() {
+        for event in events {
+            let Some(seq) = event["seq"].as_u64() else {
+                continue;
+            };
+            if event["kind"] == "alert.new" && seq <= *live_after {
+                event["replayed"] = Value::Bool(true);
+            }
+            *live_after = (*live_after).max(seq);
+        }
+    }
+    batch
 }
 
 impl EventSource {
@@ -474,7 +490,7 @@ impl EventSource {
     pub(crate) fn poll(&mut self, after: &mut u64) -> Value {
         match self {
             #[cfg(feature = "embedded")]
-            EventSource::Local(rt) => rt
+            EventSource::Local(rt, live_after) => rt
                 .call(
                     "events.poll",
                     json!({"after": *after, "timeout_ms": 30000, "limit": 128}),
@@ -485,9 +501,9 @@ impl EventSource {
                         std::thread::sleep(Duration::from_millis(500));
                         Value::Null
                     },
-                    |v| normalize_poll(&v, after),
+                    |v| mark_replayed_alerts(normalize_poll(&v, after), live_after),
                 ),
-            EventSource::Remote(path, conn, boot) => {
+            EventSource::Remote(path, conn, boot, live_after) => {
                 if conn.is_none() {
                     *conn = Client::connect(path).ok();
                     *after = 0;
@@ -503,10 +519,16 @@ impl EventSource {
                         // one means a restarted service, whose sequence numbers began again.
                         let id = v["boot"].as_str().map(str::to_owned);
                         if id != *boot {
+                            if live_after.is_some() {
+                                *live_after = Some(0);
+                            }
                             *boot = id;
                             *after = 0;
                         }
-                        normalize_poll(&v, after)
+                        let batch = normalize_poll(&v, after);
+                        let live_after = live_after
+                            .get_or_insert_with(|| v["last_seq"].as_u64().unwrap_or(*after));
+                        mark_replayed_alerts(batch, live_after)
                     }
                     Ok(Err(_)) => {
                         std::thread::sleep(Duration::from_millis(500));
@@ -529,6 +551,22 @@ mod poll_tests {
 
     fn ev(seq: u64) -> Value {
         json!({"seq": seq, "kind": "k", "data": {}})
+    }
+
+    #[test]
+    fn historical_and_replayed_alerts_keep_their_data_and_are_marked() {
+        let mut live_after = 10;
+        let alerts = json!([
+            {"seq": 10, "kind": "alert.new", "data": {"kind": "request"}},
+            {"seq": 11, "kind": "alert.new", "data": {"kind": "request"}}
+        ]);
+        let batch = mark_replayed_alerts(alerts.clone(), &mut live_after);
+        assert_eq!(batch[0]["replayed"], true);
+        assert_eq!(batch[0]["data"], alerts[0]["data"]);
+        assert!(batch[1]["replayed"].is_null());
+        let replay = mark_replayed_alerts(alerts, &mut live_after);
+        assert_eq!(replay[1]["replayed"], true);
+        assert_eq!(live_after, 11);
     }
 
     #[test]
