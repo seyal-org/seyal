@@ -16,7 +16,7 @@ export function Compare() {
     <section id="compare" className={section.section} aria-labelledby="compare-title">
       <header className={section.head}>
         <h2 id="compare-title">Same work. Different terminal.</h2>
-        <p>Your shells stay open. Tabs and panes keep them in order. A status shows which one is waiting for you.</p>
+        <p>Your shells stay open. A status shows which one is waiting for you.</p>
       </header>
       <CompareSlider
         before={

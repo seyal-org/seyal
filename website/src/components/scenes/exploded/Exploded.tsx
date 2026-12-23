@@ -30,17 +30,6 @@ export function Exploded() {
             <p className={styles.lede}>
               Your shells run in a background service, not in the window. Close the window and they carry on.
             </p>
-            <ol className={styles.steps}>
-              <li>
-                <h3>The window is a view.</h3>
-              </li>
-              <li>
-                <h3>A service holds the work.</h3>
-              </li>
-              <li>
-                <h3>Open it again. Same panes.</h3>
-              </li>
-            </ol>
           </div>
           <figure className={styles.fig}>
             <ExplodedPanel src={src}>
@@ -55,14 +44,13 @@ export function Exploded() {
                 </div>
                 <div className={`${styles.card} ${styles.cProgs}`}>
                   <b>Your programs</b>
-                  <span>What runs in them.</span>
-                  <ul aria-label="Examples of programs">
+                                    <ul aria-label="Examples of programs">
                     <li>build</li>
                     <li>tests</li>
                     <li>logs</li>
                   </ul>
                 </div>
-                <p className={styles.closed}>Close the window: the top layer goes, the other two stay.</p>
+                <p className={styles.closed}>Close the window: the top layer goes.</p>
               </div>
             </ExplodedPanel>
           </figure>

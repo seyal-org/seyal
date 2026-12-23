@@ -1,8 +1,36 @@
 .follow {
   display: grid;
-  gap: 18px;
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+  column-gap: clamp(32px, 5vw, 80px);
+  row-gap: 18px;
+  align-content: start;
   justify-items: start;
   padding-bottom: clamp(72px, 12vh, 140px);
+}
+
+.follow > * {
+  grid-column: 2;
+}
+
+/* The statement carries the section: set large on the left, the words and actions on the right. */
+.follow h2[id] {
+  grid-column: 1;
+  grid-row: 1 / span 4;
+  max-width: 8ch;
+  font-size: clamp(3rem, 8vw, 7rem);
+  line-height: 0.96;
+}
+
+@media (max-width: 860px) {
+  .follow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .follow > *,
+  .follow h2[id] {
+    grid-column: 1;
+    grid-row: auto;
+    max-width: none;
+  }
 }
 
 .lede {

@@ -251,8 +251,8 @@
   }
   .copy h1 {
     grid-row: auto;
-    max-width: 14ch;
-    font-size: clamp(2.2rem, 9.6vw, 3rem);
+    max-width: 20ch;
+    font-size: clamp(1.7rem, 7.2vw, 3rem);
   }
   .tfoot {
     font-size: 0.72rem;

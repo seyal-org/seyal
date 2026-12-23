@@ -102,8 +102,6 @@ describe('closing view, actions and follow sections', () => {
     expect(text).toMatch(/Restart the Mac\..*fresh shells/);
     expect(text).not.toMatch(/scrollback|handoff|seyald|socket/i);
     expect(within(how).getByText(/What you look at/)).toBeInTheDocument();
-    expect(how.querySelectorAll('ol li')).toHaveLength(3);
-    expect(how.querySelectorAll('h3').length).toBeGreaterThanOrEqual(3);
   });
 
   it('doors: four ways in as a radio group, one action', () => {

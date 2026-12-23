@@ -28,8 +28,7 @@ export function Hero() {
         <div className={styles.copy}>
           <h1 id="hero-title">The terminal that keeps your work running.</h1>
           <p className={styles.lede}>
-            A native terminal for macOS. Shells, builds, logs and tools share one window and keep running when you
-            close it.
+            A native terminal for macOS. Your shells and builds share one window and keep running when you close it.
           </p>
           <p className={styles.actions}>
             <a className={styles.btn} href="#compare">

@@ -36,9 +36,7 @@ test.describe('closing sections without JavaScript', () => {
     ]) {
       await expect(page.getByRole('heading', { level: 2, name })).toBeVisible();
     }
-    await expect(page.locator('#how ol li')).toHaveCount(3);
-    await expect(page.locator('#how')).toContainText('Restart the service or the Mac');
-    await expect(page.locator('#how')).toContainText('A diagram, not a live view');
+    await expect(page.locator('#how')).toContainText('Restart the Mac');
     await expect(page.locator('#actions')).toContainText('seyalctl actions.list');
     await expect(page.locator('#actions')).toContainText('agent.explain');
     await expect(page.locator('#actions')).toContainText('A sample, not a live session');
@@ -89,8 +87,6 @@ test.describe('exploded view', () => {
     const top = await pinEl(page, 'how').evaluate((e) => e.getBoundingClientRect().top);
     expect(Math.abs(top - 64)).toBeLessThan(2);
     // The text stays real text and fully present while the scene plays.
-    await expect(page.locator('#how ol li')).toHaveCount(3);
-    await expect(page.locator('#how h3').first()).toBeVisible();
   });
 
   test('motion off: a static labelled diagram, no reserved scroll length, no scene', async ({ page }) => {
