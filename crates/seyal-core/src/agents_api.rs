@@ -848,6 +848,8 @@ impl Runtime {
         let wait = wait
             .map(|w| w.into_wait(a.state, |s| self.scrub_text(s)))
             .transpose()?;
+        // Read before the agents lock: the session whose pane token this caller holds, if any.
+        let pane_token_session = self.caller_pane_token_session();
         let mut ag = self.agents.locked();
         let x = ag
             .get_mut(&a.agent)
@@ -877,9 +879,7 @@ impl Runtime {
         // Who vouches for this report. The agent's own pane (a pane token whose session this
         // is) and its report token are the agent speaking; any other caller is `control`, whose
         // `seq` may not jump far ahead: a counter pushed to the top would lock the agent out.
-        let own_pane = crate::access::ambient()
-            .and_then(|c| c.sessions)
-            .is_some_and(|s| s.contains(&x.session));
+        let own_pane = pane_token_session.as_deref() == Some(x.session.as_str());
         let token_ok = match &a.agent_token {
             Some(t) => {
                 let stored = self.x_inner(|i| {

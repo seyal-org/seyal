@@ -9,7 +9,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use seyal_core::runtime::Runtime;
+use seyal_core::{client::Client, runtime::Runtime, server};
 
 fn until(what: &str, mut f: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(30);
@@ -38,6 +38,28 @@ fn token_of(rt: &Arc<Runtime>, name: &str, file: &std::path::Path) -> String {
     std::fs::read_to_string(file).unwrap().trim().to_string()
 }
 
+fn tmp_sock(rt: Arc<Runtime>) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "aid{}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::set_permissions(&dir, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let sock = dir.join("core.sock");
+    let s2 = sock.clone();
+    thread::spawn(move || server::serve_with(rt, &s2, &[]).unwrap());
+    common::wait_ready(&sock);
+    sock
+}
+
+/// A client that authenticated with `token` (a pane token or one a person issued).
+fn client_with(sock: &std::path::Path, token: &str) -> Client {
+    let mut c = Client::connect(sock).unwrap();
+    c.call("core.auth", json!({"token": token})).unwrap();
+    c
+}
+
 /// A control caller that is not the agent and not a person: it may use `agent.report` but
 /// holds neither the agent's pane nor every scope (an MCP client, a plugin).
 fn outsider() -> seyal_core::access::Caller {
@@ -54,11 +76,14 @@ fn a_report_needs_the_agents_token_or_its_own_pane_or_a_person() {
     let rt = Runtime::new();
     let file = std::env::temp_dir().join(format!("ident-{}.tok", std::process::id()));
     let _ = std::fs::remove_file(&file);
+    let pane_file = file.with_extension("pane");
+    let _ = std::fs::remove_file(&pane_file);
     let started = start(
         &rt,
         "rep",
         &format!(
-            "printf %s \"$SEYAL_AGENT_TOKEN\" > {}; sleep 120",
+            "printf %s \"$SEYAL_PANE_TOKEN\" > {}; printf %s \"$SEYAL_AGENT_TOKEN\" > {}; sleep 120",
+            pane_file.display(),
             file.display()
         ),
     );
@@ -82,18 +107,19 @@ fn a_report_needs_the_agents_token_or_its_own_pane_or_a_person() {
     assert_eq!(wrong.code, "denied");
     // The agent's own pane (a pane token for its session) reports freely, as its hooks do:
     // `pane.report` is its door, and a far seq is not bounded there.
-    let described = rt.call("agent.describe", json!({"agent": "rep"})).unwrap();
-    let pane_caller = seyal_core::access::Caller {
-        sessions: Some(vec![described["session"].as_str().unwrap().to_string()]),
-        panes: Some(vec![started["pane"].as_str().unwrap().to_string()]),
-        ..seyal_core::access::Caller::full()
+    let sock = tmp_sock(rt.clone());
+    let pane_token = {
+        until("the pane token", || pane_file.exists());
+        std::fs::read_to_string(&pane_file)
+            .unwrap()
+            .trim()
+            .to_string()
     };
-    let r = seyal_core::access::with_caller(Some(pane_caller), || {
-        rt.call(
-            "pane.report",
-            json!({"pane": started["pane"], "state": "working", "seq": 5000000}),
-        )
-    });
+    let mut pane_caller = client_with(&sock, &pane_token);
+    let r = pane_caller.call(
+        "pane.report",
+        json!({"pane": started["pane"], "state": "working", "seq": 5000000}),
+    );
     assert!(r.is_ok(), "{r:?}");
     let got = rt.call("agent.get", json!({"agent": "rep"})).unwrap();
     assert_eq!(got["report"]["via"], "pane", "{got}");
@@ -128,6 +154,56 @@ fn a_report_needs_the_agents_token_or_its_own_pane_or_a_person() {
     let got = rt.call("agent.get", json!({"agent": "rep"})).unwrap();
     assert_eq!(got["report"]["via"], "token", "{got}");
     let _ = std::fs::remove_file(&file);
+    let _ = std::fs::remove_file(&pane_file);
+}
+
+#[test]
+fn a_session_limited_token_a_person_issued_is_not_the_agents_pane() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let a = start(&rt, "pa", "sleep 120");
+    let b = start(&rt, "pb", "sleep 120");
+    let sessions: Vec<String> = ["pa", "pb"]
+        .iter()
+        .map(|n| {
+            rt.call("agent.describe", json!({"agent": n})).unwrap()["session"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        })
+        .collect();
+    let issued = rt
+        .call(
+            "token.issue",
+            json!({"label": "t", "kind": "agent", "subject": "bot", "ttl_secs": 600,
+                   "scopes": ["read", "input", "task", "control"], "sessions": sessions,
+                   "panes": [a["pane"], b["pane"]]}),
+        )
+        .unwrap();
+    let mut c = client_with(&sock, issued["token"].as_str().unwrap());
+    for (agent, pane) in [("pa", &a["pane"]), ("pb", &b["pane"])] {
+        let e = c
+            .call(
+                "pane.report",
+                json!({"pane": pane, "state": "working", "seq": 5000000}),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.starts_with("denied"), "{agent}: {e}");
+        let e = c
+            .call(
+                "agent.report",
+                json!({"agent": agent, "state": "working", "seq": 1}),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(e.starts_with("denied"), "{agent}: {e}");
+        let got = rt.call("agent.get", json!({"agent": agent})).unwrap();
+        assert!(
+            got["report"].is_null(),
+            "refused reports changed nothing: {got}"
+        );
+    }
 }
 
 #[test]

@@ -326,6 +326,15 @@ impl Runtime {
                 .unwrap_or(true)
     }
 
+    /// The session whose pane token the current caller authenticated with. A token a person
+    /// issued, even one limited to that session, carries another subject and is not one.
+    pub(crate) fn caller_pane_token_session(&self) -> Option<String> {
+        let id = crate::access::ambient()?.token?;
+        let tokens = self.tokens();
+        let grant = tokens.items.iter().find(|g| g.id == id)?;
+        grant.subject.strip_prefix(SUBJECT).map(String::from)
+    }
+
     /// A detached session started by a pane gets a token too, with no pane or spawn scope.
     fn issue_terminal_token(
         &self,
