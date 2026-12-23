@@ -44,9 +44,12 @@ fn secret_cut(line: &str) -> Option<usize> {
             continue;
         }
         let name = line[..i].trim_end_matches([' ', '"', '\'']);
+        // The char before the name may be multi-byte: step past the whole char, not one byte.
         let ident_start = name
-            .rfind(|ch: char| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')))
-            .map_or(0, |p| p + 1);
+            .char_indices()
+            .rev()
+            .find(|(_, ch)| !(ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | '.')))
+            .map_or(0, |(p, ch)| p + ch.len_utf8());
         if is_secret_key(&name[ident_start..]) || name.to_ascii_lowercase().ends_with("private key")
         {
             note(i + 1);
@@ -508,5 +511,17 @@ mod url_tests {
         assert_eq!(strip_url_userinfo("://"), "://");
         // The generic redaction does the same.
         assert!(!redact("remote https://u:tok@h/x").contains("tok"));
+    }
+}
+
+#[cfg(test)]
+mod multibyte_tests {
+    use super::*;
+
+    #[test]
+    fn a_multibyte_char_before_a_secret_name_does_not_panic_and_still_masks() {
+        let r = redact("héllo→password=hunter2 and ✓ token: abc");
+        assert!(!r.contains("hunter2") && !r.contains("abc"), "{r}");
+        assert!(!redact("é=1 ü:2").is_empty());
     }
 }
