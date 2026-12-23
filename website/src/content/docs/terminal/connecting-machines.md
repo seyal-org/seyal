@@ -30,6 +30,42 @@ For **Host key rejected**, verify the host key and update `known_hosts` as descr
 
 A pane opened from a saved profile shows the saved name as its location; the separate managed connection state remains in the popover. A plain `ssh` command in a local pane does not add a remote location. After a cold restart, a saved-profile pane restores as a local shell and shows **Last saved** location history; it does not reconnect automatically. (**Not in release 2026.12.16**)
 
+### Find a host: search, favorites, recents and groups
+
+(**Not in release 2026.12.16**) With nothing typed, the popover lists:
+
+1. **Live**: this Mac and hosts whose managed connection is up, starting or just lost.
+2. **Favorites**: hosts you marked.
+3. **Recent**: the last five hosts you opened a pane from.
+4. One section per group, in name order.
+5. **Saved**: every other host.
+
+Each host appears once, in the first of these that fits.
+
+Type to search. Hosts that match the label rank first, then those matching `user@host` (an OpenSSH alias saved as the host is found here), the group or a tag. A few letters are enough: the start of a word, or the first letters of several words in order (`frk` finds `edge-frankfurt`), work too. When two matches rank the same, a favorite comes first, then the host you opened most recently.
+
+| Key | Does |
+| --- | --- |
+| Up, Down | Move the selection |
+| Left, Right | Choose an action of the row |
+| Enter | Run the chosen action |
+| Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host in a new tab |
+| The palette favorite key, `palette.favorite_key` (default Ctrl+D) | Mark or unmark the selected host as a favorite |
+| Esc | Close the popover |
+
+Screen readers hear each row's section, group and favorite state. Each saved host also offers an **Add to Favorites** or **Remove from Favorites** action. In the command palette, every saved host is listed as **Open SSH: <name>**, which opens a pane on it beside the focused one.
+
+Set a group and tags when you add or edit a host. A group is one name of up to 48 characters. Each host takes at most 8 tags, each of 1–24 letters, digits or `- _ . : /`:
+
+```sh
+seyal --ctl host.edit '{"host_id":"h1","group":"Production","tags":["web","eu-west"],"favorite":true}'
+seyal --ctl host.list '{"group":"production"}'
+seyal --ctl host.list '{"tag":"web","favorite":true}'
+seyal --ctl host.list '{"text":"eu-"}'
+```
+
+`host.list` filters ignore case. Every filter you give must match. `text` looks in the label, host, user, group and tags. Group names that differ only in case are one group. `"group": null` removes the group. Opening a pane from a saved host records the time for **Recent**. Organizing a host is local data in `hosts.json`: it connects to nothing and never drops a live connection.
+
 ### Open a saved profile from the CLI
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`. (**Not in release 2026.12.16**)
@@ -51,7 +87,7 @@ Save the SSH hostname and account you already use. Replace the example values wi
 seyal --ctl host.add '{"label":"Project server","host":"build.example.com","user":"alice"}'
 ```
 
-The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
+The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. Add `"identities_only":true` to offer that host only the key files you name (SSH's `IdentitiesOnly`), not every key loaded in your agent. (**Not in release 2026.12.16**) For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
 
 ### Trust the host key yourself
 
@@ -108,6 +144,41 @@ Host build.example.com
 ```
 
 The first pane signs in and later panes reuse its connection until `ControlPersist` runs out. End it early with `ssh -O exit build.example.com`. Keep the `ControlPath` short: a Unix socket path must stay under about 100 characters. (**Not in release 2026.12.16**)
+
+## SSH keys
+
+Seyal has no key store, and it never stores a private key or a passphrase. Your keys stay where they already are: key files in `~/.ssh`, your SSH agent (including a password manager's or a hardware key's agent), the macOS Keychain through `ssh-add --apple-use-keychain`, and your kubeconfig for Kubernetes. Seyal shows them and runs your own `ssh-keygen` and `ssh-add` for you. (**Not in release 2026.12.16**)
+
+Open the Connections popover and choose **SSH Keys…** to see:
+
+- each key pair in your key folder, with its type, fingerprint and comment;
+- whether the key has a passphrase and whether an agent holds it;
+- which saved hosts would offer it.
+
+**Create SSH Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Add to Agent** (on a Mac, **Add to Agent and Keychain**) opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
+
+The same actions work from the CLI or an agent:
+
+```sh
+seyal --ctl sshkey.list
+seyal --ctl sshkey.generate '{"comment":"laptop","pane":"PANE_ID","placement":"split"}'
+seyal --ctl sshkey.add_to_agent '{"file":"~/.ssh/id_ed25519","pane":"PANE_ID","placement":"split"}'
+```
+
+- `sshkey.generate` refuses a file that already exists, or whose `.pub` exists. Without `file` it picks the first free name: `id_ed25519`, then `id_ed25519_2`, and so on.
+- `type` can be `ed25519` (the default), `ecdsa` or `rsa`, with `bits` for the last two.
+- `keychain:true` on `sshkey.add_to_agent` works on macOS only.
+
+(**Not in release 2026.12.16**)
+
+Listing keys runs only programs on this computer, and nothing in the background. It starts no new program after 20 seconds and marks the listing `incomplete`:
+
+- `ssh-keygen -l` reads each `.pub` file.
+- `ssh-keygen -y` with an empty passphrase tells whether a private key has one. Seyal discards its output and never opens the private key file itself.
+- `ssh-add -l` asks your agent which keys it holds.
+- `ssh -G` prints what your SSH config gives each saved host, without connecting. Like any `ssh` run, it still runs a `Match exec` command in your config.
+
+The agent is the one in `SSH_AUTH_SOCK`, plus any `IdentityAgent` socket your SSH config names for a saved host (an external agent). Seyal lists keys from `~/.ssh` unless you set `remote.ssh_key_dir` to another absolute path or one starting with `~/`. Set `remote.ssh_keygen_path` and `remote.ssh_add_path` to use other programs. (**Not in release 2026.12.16**)
 
 ## Preview a service on that machine
 

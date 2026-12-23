@@ -184,6 +184,16 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 | `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
 
+### SSH keys
+
+These settings are not shown in the Settings window. See [SSH keys](/terminal/connecting-machines/#ssh-keys). **Not in release 2026.12.16.**
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `remote.ssh_key_dir` | `"~/.ssh"` | The folder Seyal lists SSH keys from: each `.pub` file with its private key beside it. `~/` means your home folder. Seyal never opens the private key. **Not in release 2026.12.16.** |
+| `remote.ssh_keygen_path` | `"ssh-keygen"` | The ssh-keygen Seyal runs to describe your keys and, in a pane, to create one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
+| `remote.ssh_add_path` | `"ssh-add"` | The ssh-add Seyal runs to list your agent's keys and, in a pane, to add one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
+
 ### Limits
 
 Set these limits in the config file. The development Settings window exposes some, including timeline limits under Advanced. (**Not in release 2026.12.16**) See [Customize](/configure/customize/#what-only-the-config-file-can-do).

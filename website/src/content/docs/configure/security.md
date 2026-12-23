@@ -63,7 +63,8 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` |  |
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
-| `remote.open_session` | interactive login shell | `ssh -tt [-p <port>] [-i <identity>] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `remote.open_session` | interactive login shell | `ssh -tt [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `sshkey.list` | no command | `ssh -G [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
 | `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
 | `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
@@ -87,7 +88,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 
 | Placeholder | Stands for |
 |---|---|
-| `<base>` | `-o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity> -o IdentitiesOnly=yes] [-J <jump>] -a\|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]` |
+| `<base>` | `-o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]` |
 | `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
 | `<dest>` | `[user@]host` of the saved profile |
 | `<host>` | the destination given to the action |

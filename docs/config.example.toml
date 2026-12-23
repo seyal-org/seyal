@@ -353,6 +353,12 @@ version = 1
 # activity_max_days = 90
 # A remote host not heard from for this long is reported stale (whole number 5 to 86400)
 # stale_secs = 60
+# The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (text)
+# ssh_key_dir = "~/.ssh"
+# The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (text)
+# ssh_keygen_path = "ssh-keygen"
+# The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
+# ssh_add_path = "ssh-add"
 
 [jobs]
 # How long a finished job and its log are kept (a job may override) (whole number 0 to 604800)

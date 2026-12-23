@@ -460,6 +460,9 @@
     "skill.get": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "skill.install": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "skill.topics": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "sshkey.add_to_agent": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "sshkey.generate": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[pane:pane] approvable=true schedulable=true",
+    "sshkey.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "state.info": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "state.rollback": "scope=admin effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "tab.activate": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -549,7 +552,8 @@
     "workspace.slot": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.create": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
-    "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
+    "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
   "policy_revision": 13
 }

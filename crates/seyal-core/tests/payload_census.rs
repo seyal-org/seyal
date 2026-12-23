@@ -326,6 +326,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("host.copy_to", "moves files on disk, not through a frame"),
     ("host.copy_from", "moves files on disk, not through a frame"),
     ("host.discover", "control frame"),
+    (
+        "host.list",
+        "metadata listing: at most MAX_PROFILES bounded profiles; `text` is a filter",
+    ),
     ("pane.multi_copy", "control frame"),
     (
         "attachment.put",
