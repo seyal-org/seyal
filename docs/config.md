@@ -37,7 +37,7 @@ Filter `settings.list` by `query` or by the key's first part with `section` (`ui
 On the development branch, `offset` and `limit` page the list. A page shorter than `limit` is the last.
 Pass `presentation:true` to either action to get the window section, label, help, control kind, option labels, unit, group, `consent`, `readonly` and `file_only` from `settings_meta.rs`. The full list with presentation data fits one reply. (**Not in release 2026.12.16** applies to pagination and `presentation`.)
 
-**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns` and `palette.favorites`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the six added keys and the Settings window.)
+**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns`, `palette.favorites` and `remote.ssh_config_path`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the seven added keys and the Settings window.)
 
 The development Settings window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. (**Not in release 2026.12.16** applies to the Settings window and `activity.min_age_secs`.) Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
 
@@ -391,6 +391,17 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 | `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
 
+### Kubernetes
+
+Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime](runtime.md#kubernetes-contexts)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs to list contexts (`kubectl config view`, which reads only local files, runs no auth plugin and never calls a cluster): a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
+| `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
+| `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+
 ### Limits
 
 Set these limits in the config file. Some also appear in Settings, such as the timeline limits under Advanced.
@@ -406,6 +417,7 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |
 | `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
 | `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.ssh_config_path` | `""` | app data | OpenSSH client config that `host.import_ssh_config` reads when no path is given (empty: `~/.ssh/config`). A file other than `~/.ssh/config` is passed to ssh with `-F` when an imported host connects (**Not in release 2026.12.16**) |
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
 | `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
 | `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |

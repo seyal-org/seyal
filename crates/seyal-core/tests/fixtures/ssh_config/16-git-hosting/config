@@ -1,0 +1,9 @@
+Host code.example.com
+    User git
+    IdentityFile ~/.ssh/code_ed25519
+    IdentitiesOnly yes
+
+Host code-work
+    HostName code.example.com
+    User git
+    IdentityFile ~/.ssh/work_ed25519

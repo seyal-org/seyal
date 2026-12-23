@@ -254,6 +254,9 @@ pub struct SessMeta {
     pub saved_host_label: Option<String>,
     /// Broadcast grouping identity: profile ID plus the saved launch route, including port.
     pub saved_host_route: Option<String>,
+    /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
+    /// pane's private kubeconfig front file, removed when the session ends.
+    pub kube: Option<crate::kube::PaneKube>,
 }
 
 pub struct State {

@@ -121,7 +121,8 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes saved-host PTY publication against the live-handoff snapshot and transfer.
+    /// Serializes saved-host and `kube.open_pane` PTY publication against the live-handoff snapshot
+    /// and transfer.
     pub(crate) saved_host_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]

@@ -30,6 +30,42 @@ For **Host key rejected**, verify the host key and update `known_hosts` as descr
 
 A pane opened from a saved profile shows the saved name as its location; the separate managed connection state remains in the popover. A plain `ssh` command in a local pane does not add a remote location. After a cold restart, a saved-profile pane restores as a local shell and shows **Last saved** location history; it does not reconnect automatically. (**Not in release 2026.12.16**)
 
+### Find a host: search, favorites, recents and groups
+
+(**Not in release 2026.12.16**) With nothing typed, the popover lists:
+
+1. **Live**: this Mac and hosts whose managed connection is up, starting or just lost.
+2. **Favorites**: hosts you marked.
+3. **Recent**: the last five hosts you opened a pane from.
+4. One section per group, in name order.
+5. **Saved**: every other host.
+
+Each host appears once, in the first of these that fits.
+
+Type to search. Hosts that match the label rank first, then those matching `user@host` (an OpenSSH alias saved as the host is found here), the group or a tag. A few letters are enough: the start of a word, or the first letters of several words in order (`frk` finds `edge-frankfurt`), work too. When two matches rank the same, a favorite comes first, then the host you opened most recently.
+
+| Key | Does |
+| --- | --- |
+| Up, Down | Move the selection |
+| Left, Right | Choose an action of the row |
+| Enter | Run the chosen action |
+| Cmd+Enter (Ctrl+Enter on Linux) | Open the selected saved host in a new tab |
+| The palette favorite key, `palette.favorite_key` (default Ctrl+D) | Mark or unmark the selected host as a favorite |
+| Esc | Close the popover |
+
+Screen readers hear each row's section, group and favorite state. Each saved host also offers an **Add to Favorites** or **Remove from Favorites** action. In the command palette, every saved host is listed as **Open SSH: <name>**, which opens a pane on it beside the focused one.
+
+Set a group and tags when you add or edit a host. A group is one name of up to 48 characters. Each host takes at most 8 tags, each of 1–24 letters, digits or `- _ . : /`:
+
+```sh
+seyal --ctl host.edit '{"host_id":"h1","group":"Production","tags":["web","eu-west"],"favorite":true}'
+seyal --ctl host.list '{"group":"production"}'
+seyal --ctl host.list '{"tag":"web","favorite":true}'
+seyal --ctl host.list '{"text":"eu-"}'
+```
+
+`host.list` filters ignore case. Every filter you give must match. `text` looks in the label, host, user, group and tags. Group names that differ only in case are one group. `"group": null` removes the group. Opening a pane from a saved host records the time for **Recent**. Organizing a host is local data in `hosts.json`: it connects to nothing and never drops a live connection.
+
 ### Open a saved profile from the CLI
 
 `remote.open_session` needs the stable `host_id` from `host.list`, a live pane anchor, and an explicit placement. `split` accepts `dir: right` or `down`; `new_tab` creates a tab in the anchor's workspace and does not take `dir`. (**Not in release 2026.12.16**)
@@ -52,6 +88,38 @@ seyal --ctl host.add '{"label":"Project server","host":"build.example.com","user
 ```
 
 The reply carries a `host_id` such as `h1`. Add `"port"`, `"identity_file"` or `"forward_agent":true` when you need them. For a saved-host pane, `forward_agent` controls agent forwarding. False (the default) passes `-a`, even if SSH config says `ForwardAgent yes`. True passes `-A`. Other applicable SSH config settings still apply. (**Not in release 2026.12.16**) Saving a host connects to nothing and trusts nothing. `host.list` shows saved hosts and their last known state without touching the network.
+
+### Import hosts from your SSH config
+
+**Import from SSH Config…** at the foot of the Connections popover lists the hosts in `~/.ssh/config`, or in the file the `remote.ssh_config_path` setting names. Seyal follows `Include` lines (globs and relative paths resolve under `~/.ssh`), skips wildcard and negated `Host` patterns and says how many it skipped, and asks your own `ssh -G <alias>` for each host's settings. Each host shows one of these statuses (**Not in release 2026.12.16**):
+
+| Status | Meaning |
+|---|---|
+| New | Not saved yet. Ticked by default; untick it to leave it out |
+| Already saved | A saved host has this alias, or points at the same host, user and port |
+| Not imported | A saved host already uses this alias or name for another machine. Seyal never overwrites it |
+| Skipped | ssh could not report it, or a value cannot be saved (the reason is shown) |
+
+Nothing is saved until you press **Import N Hosts**. A summary then says what was imported. Up and Down move, Space or Enter ticks a row, and Escape goes back to the host list. (**Not in release 2026.12.16**)
+
+An imported host keeps its alias. Its panes and connections run `ssh <alias>`, so your config, including `Match` rules, `ProxyCommand` and every `IdentityFile`, keeps applying, and a later change to the config takes effect without importing again. A host imported from a file other than `~/.ssh/config` connects with `ssh -F <file> <alias>`. A field you later set with `host.edit` (user, port, identity file, jump host, keepalive) is passed as well and wins. The saved **Forward agent** choice starts as the config's `ForwardAgent` value and stays explicit, as for any saved host. `host` holds the HostName at import time for display. To point the host somewhere else, clear the alias with `host.edit {"host_id":"h1","ssh_alias":null}` first. (**Not in release 2026.12.16**)
+
+Reading the config makes no SSH connection: `ssh -G` prints the settings and exits. It does evaluate your config the way `ssh` would, so a `Match exec` line runs its local command and `CanonicalizeHostname` can look a name up in DNS. (**Not in release 2026.12.16**)
+
+From the CLI, `host.import_ssh_config` is a dry run unless you pass `confirm` with the aliases you chose. Seyal keeps at most 256 saved hosts. An import that would go past that limit saves nothing and returns the error `limit`. (**Not in release 2026.12.16**)
+
+```sh
+seyal --ctl host.import_ssh_config '{}'
+seyal --ctl host.import_ssh_config '{"confirm":true,"select":["build","nas"]}'
+```
+
+### Export saved hosts as SSH config
+
+`host.export_ssh_config` writes saved hosts as an OpenSSH config snippet, each block marked with the saved host it came from. Without `path` the snippet is returned as text. For a host imported from your ssh config, the snippet holds the settings the local `ssh -G` reports for its alias (no SSH connection), so it stands on its own. With `path` it is written to a new file; only you can ask for that, while a granted agent gets the text. Seyal refuses a file that exists and never writes `~/.ssh/config`, so you review the snippet and copy what you want. Pass `host_ids` to export only some hosts. Hosts exported and imported again point at the same machines with the same settings; their names become config-safe aliases, so `build box` comes back as `build-box`. (**Not in release 2026.12.16**)
+
+```sh
+seyal --ctl host.export_ssh_config '{"path":"/Users/me/seyal-hosts.conf"}'
+```
 
 ### Trust the host key yourself
 
@@ -81,6 +149,23 @@ Use `host.connect` to reconnect after a drop. When you finish, `seyal --ctl host
 
 `remote.exec` takes an SSH destination, not a saved host ID. It does not use the saved port or key, so it reaches the default port 22 of whatever name you give. Use a saved host for `host.connect` and the forwards below, and test `remote.exec` against a host that SSH can reach with plain settings.
 
+## What Seyal runs on the remote machine
+
+Seyal runs a command on a remote machine only when you, or an agent you granted that host, ask for it. That means `host.check`, `host.exec`, `host.api`, `host.ports`, a copy or one of the `remote.*` command actions, or an action that you point at a saved host and that calls one of those, such as `files.list` with a `host_id`. Connecting, checking status, listing hosts, opening or closing a forward and opening the Connections popover run no remote command. A saved-host pane opens only your login shell. The remote shell history holds only what you type there. On a host saved with `"managed_control":false`, `host.connect` first checks whether your own connection sharing (see below) is already up for the host. If it isn't, it signs in and closes the connection again. That proves the key and host trust work, without running a command. The full list of commands is on [What Seyal protects](/configure/security/#what-seyal-runs-on-your-machines). (**Not in release 2026.12.16**)
+
+### Share one sign-in across panes
+
+Seyal does not hold a connection for saved-host panes. Each pane runs your `ssh`, so your own SSH config decides whether panes share a connection. To sign in once (for example, one MFA prompt) and reuse it for later panes to the same host, turn on connection sharing for that host in `~/.ssh/config`:
+
+```text
+Host build.example.com
+  ControlMaster auto
+  ControlPath ~/.ssh/cm-%C
+  ControlPersist 10m
+```
+
+The first pane signs in and later panes reuse its connection until `ControlPersist` runs out. End it early with `ssh -O exit build.example.com`. Keep the `ControlPath` short: a Unix socket path must stay under about 100 characters. (**Not in release 2026.12.16**)
+
 ## Preview a service on that machine
 
 If a development server on the remote machine listens on port 3000, you can open a local loopback forward and view it at `http://127.0.0.1:4300`. Use a free local listen port.
@@ -102,3 +187,26 @@ If a remote write returns `outcome_uncertain`, inspect the remote state before r
 ## Kubernetes and other contexts
 
 Release 2026.12.16 has no Kubernetes actions, settings or context labels. Run `kubectl` and your usual tools in a pane. Seyal does not read or change your kube context and does not warn about the wrong cluster. Until there is first-class support, put the environment in the pane or tab name so it is visible, and check the context with `kubectl config current-context` before a change that matters. Use a test cluster, not a production one, while you learn the setup.
+
+### Kubernetes contexts
+
+The development branch can list your Kubernetes contexts, open a pane on one, and tell you which context a pane is on. These are actions for the CLI and agents. The Connections section and the pane badge are not built yet. (**Not in release 2026.12.16**)
+
+| Task | Example | Availability |
+|---|---|---|
+| List contexts | `seyal --ctl kube.contexts '{}'` | **Not in release 2026.12.16** |
+| Open a pane on a context | `seyal --ctl kube.open_pane '{"context":"staging"}'` | **Not in release 2026.12.16** |
+| Choose the namespace too, in a new tab | `seyal --ctl kube.open_pane '{"context":"staging","namespace":"payments","tab":true}'` | **Not in release 2026.12.16** |
+| Ask which context a pane is on | `seyal --ctl kube.pane_context '{"pane":"PANE_ID"}'` | **Not in release 2026.12.16** |
+
+What Seyal does and does not do:
+
+- **Reads only names, locally.** Seyal runs your own `kubectl config view`. That command merges your kubeconfig files, reads only local files, runs no login plugin and never contacts a cluster. Seyal keeps the context, cluster, user and namespace names. It never reads, shows or stores tokens, certificates or login settings. Set the kubectl program and the files in the [Kubernetes settings](/configure/config-reference/#kubernetes).
+- **Never changes your kubeconfig.** `kube.open_pane` splits the focused pane, or opens a tab with `"tab":true`. The new shell gets its own `KUBECONFIG`: a small private file that selects the context (and namespace), followed by your own files. Your global current context and your other panes stay as they are. Seyal deletes that file when the pane's session ends. While such a pane is open, a live service handoff returns `busy`; use a cold restart.
+- **Says unknown rather than guessing.** `kube.pane_context` answers `open_pane` for a pane that `kube.open_pane` started. It answers `process_environment` when one of your `kube.tools` programs (kubectl, k9s, helm, oc by default) is running in front of the pane's shell: Seyal reads that program's context from its environment. Otherwise it answers `unknown`. It looks only when asked, so nothing runs while you are not using it.
+
+Known limits:
+
+- A shell startup file that sets `KUBECONFIG` replaces the pane's own setting. While a Kubernetes tool runs, `kube.pane_context` reports what that tool actually uses.
+- Flags on a single command, such as `--context`, are not read.
+- Seyal cannot read the environment of another user's programs. On macOS it also cannot read the environment of Apple's own programs. In those cases a pane reports `unknown`, or the context it was opened on.

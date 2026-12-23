@@ -2,10 +2,10 @@ use super::gpu::UiColor;
 use super::*;
 use crate::lock::LockExt;
 
-/// Adds the focused pane to a `pane.*` step that left it out, when the action declares a `pane`
-/// (the argumentless ones, `pane.reopen`, refuse it).
+/// Adds the focused pane to a `pane.*` or `remote.open_session` step that left it out, when the
+/// action declares a `pane` (the argumentless ones, `pane.reopen`, refuse it).
 pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
-    if action.starts_with("pane.")
+    if (action.starts_with("pane.") || action == "remote.open_session")
         && params.get("pane").is_none()
         && app.call("actions.describe", json!({"action": action}))["params"]
             .as_str()
@@ -781,6 +781,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "request.create" {
                 app.replace_pending(|a| a.refresh_pending());
             }
+        } else if let Some(path) = step["ssh_import"].as_str() {
+            // "Import from SSH Config…" of the Connections popover, reading this config file
+            // (relative to the working directory) through Core's dry run.
+            let path =
+                std::fs::canonicalize(path).map_err(|e| format!("ssh_import {path}: {e}"))?;
+            if app.overlay != Overlay::Connections {
+                app.toggle_connections();
+            }
+            app.start_ssh_import(Some(path.display().to_string()));
         } else if let Some(destination) = step["open_host_pane"].as_str() {
             // The Open Pane path of the Connections popover, for a fixture host.
             app.open_host_pane(destination);

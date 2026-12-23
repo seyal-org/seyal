@@ -1,0 +1,12 @@
+Host db
+    HostName db.corp.example
+
+Match host db.corp.example exec "test -e @DIR@/never-there"
+    User wrong
+
+Match host db.corp.example
+    User dbadmin
+    Port 2200
+
+Match all
+    ServerAliveInterval 15
