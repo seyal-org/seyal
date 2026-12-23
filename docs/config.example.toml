@@ -371,6 +371,8 @@ version = 1
 [connections]
 # Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)
 # protection = true
+# When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because a person may be working in one; the forwards and port forwards the grant opened are always closed (true or false)
+# revoke_close_panes = false
 #
 # Environment labels: one [environments.<name>] table each, over the shipped dev, staging
 # and prod (only prod protected). A saved host's own environment wins over its group.
