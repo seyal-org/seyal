@@ -182,6 +182,9 @@ fn turning_it_off_with_a_running_job_needs_confirm_and_stops_the_job() {
     let id = j["job"].as_str().unwrap().to_string();
     assert_eq!(row(&r)["state"], "running");
     assert_eq!(row(&r)["live_objects"], 1);
+    // The objects themselves are listed, so a client can say what turning it off stops.
+    assert_eq!(row(&r)["live"][0]["kind"], "job");
+    assert_eq!(row(&r)["live"][0]["id"], id.as_str());
     let e = set(&r, "off", false).unwrap_err();
     assert_eq!(e.code, "confirm_required", "{}", e.message);
     assert_eq!(row(&r)["state"], "running", "refused, nothing changed");

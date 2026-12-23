@@ -7,7 +7,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime};
 
 pub(crate) const SPECS: &[ActionSpec] = &[ActionSpec {
     name: "packs.list",
-    description: "The packs (feature groups a person can switch off): id, title, description, setting, state (off, idle or running), requires, default state, live object count, health and whether an administrator locked it. A person switches one with settings.set on packs.<id>",
+    description: "The packs (feature groups a person can switch off): id, title, description, setting, state (off, idle or running), requires, default state, live object count and the objects (kind and id), health and whether an administrator locked it. A person switches one with settings.set on packs.<id>",
     scope: "read",
     params: "{}",
 }];
@@ -19,7 +19,8 @@ impl Runtime {
             .map(|p| {
                 let on = self.pack_state(p.id) == PackState::On;
                 let hooks = self.packs.get(p.id);
-                let live = hooks.map_or(0, |h| h.live_objects().len());
+                let objects = hooks.map(|h| h.live_objects()).unwrap_or_default();
+                let live = objects.len();
                 let state = match (on, live) {
                     (false, _) => "off",
                     (true, 0) => "idle",
@@ -34,6 +35,9 @@ impl Runtime {
                     "default_state": p.default_state.as_str(),
                     "requires": p.requires,
                     "live_objects": live,
+                    // What the count stands for (kind and id of each), so a client can say what
+                    // turning the pack off would stop.
+                    "live": objects,
                     "store_health": hooks
                         .and_then(|h| h.health())
                         .unwrap_or_else(|| json!("not_reported")),

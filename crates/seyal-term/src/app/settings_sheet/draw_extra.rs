@@ -953,13 +953,23 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 true,
             );
         }
-        Popup::Consent { key, value, .. } => {
+        Popup::Consent {
+            key, value, stop, ..
+        } => {
             let Some(s) = sheet.model.get(key) else {
                 return;
             };
             let on = *value == true || *value == "on";
-            let verb = if on { "Turn on" } else { "Change" };
-            let what = if s.consequence.is_empty() {
+            let verb = if on {
+                "Turn on"
+            } else if stop.is_some() {
+                "Turn off"
+            } else {
+                "Change"
+            };
+            let what = if let Some(stop) = stop {
+                stop.as_str()
+            } else if s.consequence.is_empty() {
                 "This setting changes what Seyal records or which address it contacts. Change it only if you mean to."
             } else {
                 s.consequence.as_str()
