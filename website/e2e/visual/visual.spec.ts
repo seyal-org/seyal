@@ -37,7 +37,8 @@ async function settle(page: Page) {
       await new Promise((r) => setTimeout(r, 40));
     }
     window.scrollTo(0, 0);
-    await Promise.all([...document.images].map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
+    // Images inside closed feature rows are not rendered and never load; only the ones on screen are waited for.
+    await Promise.all([...document.images].map((i) => (i.complete || !i.checkVisibility() ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
   });
   await page.evaluate(() => document.fonts.ready);
 }

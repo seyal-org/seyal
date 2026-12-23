@@ -341,9 +341,9 @@ first pageview is right even if the visitor moves on before the runtime arrives.
 - **Wiring is by markup**, so pages never import analytics: `data-evt="<event>" data-evt-<prop>="<value>"` on the element
   (clicks; `language_hover` on pointer or focus, once per page view), `[data-section="id"]` for `section_reached` (once per page view),
   github.com links (automatic), and `document.dispatchEvent(new CustomEvent('seyal:evt', {detail:{name}}))` (the search dialog does this).
-- **Wired today**: `pageview`, `docs_search_open`, `outbound_github_click`, `web_vitals`, `language_hover` (the hero's names list).
+- **Wired today**: `pageview`, `docs_search_open`, `outbound_github_click`, `web_vitals`. 
   **Planned** (registry `status: 'planned'`, not listed on the privacy page until wired): `download_click`, `copy_install_command`
-  (only where a release allows install commands), `section_reached`, `demo_replay`. The slice that adds each page adds its attributes and flips the
+  (only where a release allows install commands), `section_reached`, `demo_replay`, `language_hover` (nothing on the page fires it yet). The slice that adds each page adds its attributes and flips the
   status in `events.ts` in the same PR.
 - **Renamed from plan section 5**: `install_copy` is `copy_install_command`, `docs_search` is `docs_search_open` (no result or length
   props: nothing about the query), `section_view` is `section_reached`, `lang_hover` is `language_hover`, `outbound_click` is

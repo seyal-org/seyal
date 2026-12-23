@@ -333,7 +333,7 @@ describe('privacy model', () => {
   });
   it('lists only the events that something fires, and the three stored keys', () => {
     expect(privacyModel({ provider: 'none' }).events.map((e) => e.name)).toEqual(WIRED_EVENT_NAMES);
-    expect(WIRED_EVENT_NAMES).toEqual(['pageview', 'docs_search_open', 'language_hover', 'outbound_github_click', 'web_vitals']);
+    expect(WIRED_EVENT_NAMES).toEqual(['pageview', 'docs_search_open', 'outbound_github_click', 'web_vitals']);
     expect(STORED_KEYS.map((k) => k.key)).toEqual(['seyal.theme', 'seyal.motion', OPT_OUT_KEY]);
     expect(privacyModel({ provider: 'none' }).canOptOut).toBe(false);
     expect(privacyModel(plausible).canOptOut).toBe(true);

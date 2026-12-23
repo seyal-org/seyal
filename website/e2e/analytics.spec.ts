@@ -149,27 +149,6 @@ test.describe('console adapter', () => {
     expect(await context.cookies()).toEqual([]);
   });
 
-  test('counts a language hover once per page view', async ({ page }) => {
-    const lines: string[] = [];
-    page.on('console', (m) => m.text().startsWith('[analytics]') && lines.push(m.text()));
-    await gotoReady(page, '/');
-    await page.keyboard.press('Shift');
-    await expect.poll(() => lines.length).toBe(1);
-    // The page no longer has the names list that carried this event, so the hover logic is exercised on stand-in elements.
-    await page.evaluate(() => {
-      const ul = document.createElement('ul');
-      ul.innerHTML = ['ja', 'ta', 'ar', 'hi', 'ko'].map((c) => `<li data-evt="language_hover" data-evt-script="${c}" style="padding:12px">${c}</li>`).join('');
-      document.body.prepend(ul);
-    });
-    const items = page.locator('li[data-evt="language_hover"]');
-    await items.nth(3).hover();
-    await items.nth(4).hover();
-    await expect.poll(() => lines.filter((l) => l.includes('language_hover')).length).toBe(1);
-    await page.waitForTimeout(300);
-    expect(lines.filter((l) => l.includes('language_hover'))).toHaveLength(1);
-    expect(lines.find((l) => l.includes('language_hover'))).toMatch(/"props":\{"script":"[A-Za-z-]+"\}/);
-  });
-
   test('reports web vitals once, when the page is hidden', async ({ page }) => {
     const lines: string[] = [];
     page.on('console', (m) => m.text().startsWith('[analytics]') && lines.push(m.text()));

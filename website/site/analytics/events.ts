@@ -88,7 +88,7 @@ export const EVENTS = {
   },
   language_hover: {
     name: 'language_hover',
-    status: 'wired',
+    status: 'planned',
     props: { script: ID },
     collects: 'A writing system in the hero list was pointed at. Counted at most once per page view; only totals are useful.',
     firedBy: 'The list of scripts under the hero',
