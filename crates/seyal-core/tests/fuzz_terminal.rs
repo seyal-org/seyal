@@ -152,8 +152,36 @@ fn long_osc(rng: &mut Rng) -> Vec<u8> {
     s
 }
 
+/// A chunked raw or zlib load with more data than the image storage holds (VTX-02), or a
+/// smaller one, whole or abandoned halfway.
+fn chunked_load(rng: &mut Rng) -> Vec<u8> {
+    let chunk = rng.range(100_000, 1_000_000) / 4 * 4;
+    let total = rng.range(1 << 20, 72 << 20);
+    let first = format!(
+        "a={},f={},s={},v={},i={},o={},m=1",
+        rng.pick(&["t", "T"]),
+        rng.pick(&["24", "32"]),
+        rng.pick(&[1, 8, 4096, 100_000]),
+        rng.pick(&[1, 8, 4096, 100_000]),
+        rng.range(1, 3),
+        rng.pick(&["z", "", "z"]),
+    );
+    let body = "A".repeat(chunk);
+    let mut s = Vec::new();
+    for n in 0..total / chunk + 1 {
+        let keys = if n == 0 { first.as_str() } else { "m=1" };
+        s.extend_from_slice(format!("\x1b_G{keys};{body}\x1b\\").as_bytes());
+    }
+    if !rng.chance(1, 4) {
+        s.extend_from_slice(format!("\x1b_Gm=0;{}\x1b\\", &body[..8]).as_bytes());
+    }
+    s
+}
+
 fn segment(rng: &mut Rng) -> Vec<u8> {
-    match rng.below(16) {
+    match rng.below(17) {
+        16 if rng.chance(1, 300) => chunked_load(rng),
+        16 => b"\x1b_Ga=t,f=24,s=1,v=1,i=1,m=1;AAAA\x1b\\\x1b_Gm=1;AAAA\x1b\\".to_vec(),
         15 => placements(rng),
         14 if rng.chance(1, 40) => long_osc(rng),
         14 => b"\x1b]66;n=2;x\x07\x1b]5522;type=read\x07\x1b]72;a\x1b\\".to_vec(),
@@ -322,6 +350,30 @@ fn an_open_osc_capture_stays_bounded() {
             "OSC {number}: the text after the terminator is missing"
         );
         let _ = e.take_clipboard();
+    }
+}
+
+/// VTX-02: a chunked image load may not make the engine hold more than the image storage.
+#[test]
+fn a_chunked_image_load_stays_inside_the_image_storage() {
+    let chunk = format!("\x1b_Gm=1;{}\x1b\\", "A".repeat(1_000_000)).into_bytes();
+    for compression in ["", ",o=z"] {
+        let mut e = VtEngine::with_scrollback(80, 24, 1 << 20).expect("engine");
+        let before = rss_bytes();
+        e.feed(format!("\x1b_Ga=t,f=24,s=1,v=1,i=9,m=1{compression};AAAA\x1b\\").as_bytes());
+        for _ in 0..300 {
+            e.feed(&chunk);
+        }
+        let grew = rss_bytes().saturating_sub(before);
+        assert!(
+            // Held: the 64 MiB of data and the copy a growing buffer makes (about 210 MiB
+            // measured with the filter, 686 MiB without it).
+            grew < 300 << 20,
+            "load{compression}: grew {} MiB",
+            grew >> 20
+        );
+        e.feed(b"\x1b_Gm=0;AAAA\x1b\\\r\nok\r\n");
+        assert!(e.screen().is_ok());
     }
 }
 
