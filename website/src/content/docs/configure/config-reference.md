@@ -211,6 +211,7 @@ These settings are not shown in the Settings window. See [SSH keys](/terminal/co
 | `remote.ssh_key_dir` | `"~/.ssh"` | The folder Seyal lists SSH keys from: each `.pub` file with its private key beside it. `~/` means your home folder. Seyal never opens the private key. **Not in release 2026.12.16.** |
 | `remote.ssh_keygen_path` | `"ssh-keygen"` | The ssh-keygen Seyal runs to describe your keys and, in a pane, to create one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
 | `remote.ssh_add_path` | `"ssh-add"` | The ssh-add Seyal runs to list your agent's keys and, in a pane, to add one. A name found on PATH, or a full path. **Not in release 2026.12.16.** |
+| `remote.ssh_copy_id_path` | `"ssh-copy-id"` | The ssh-copy-id Seyal runs in a pane to install a public key on a saved host, after showing you the command. A name found on PATH, or a full path. Without it, a short `sh` command through `ssh` is used. **Not in release 2026.12.16.** |
 
 ### Limits
 
