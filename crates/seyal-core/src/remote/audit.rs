@@ -373,13 +373,14 @@ impl Runtime {
             "outcome": outcome_of(r),
         });
         if let Some(h) = &host {
-            rec["host_id"] = json!(cut(h, MAX_FIELD));
+            // As given by the caller, so masked like the command: an unknown id is still recorded.
+            rec["host_id"] = json!(cut(&self.scrub_text(h), MAX_FIELD));
         }
         if let Some(x) = &prof {
             rec["host_label"] = json!(cut(&x.label, MAX_FIELD));
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
-            rec["host"] = json!(cut(t, MAX_FIELD));
+            rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));
         }
         if let Some(b) = bytes_of(m, p, r) {
             rec["bytes"] = json!(b);
