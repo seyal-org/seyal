@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { loadEnv } from '@/lib/env';
 import { DEMO_BY_ID } from '@site/feature-demos.ts';
-import { PLATFORM_ROWS, SHOT_COMMIT, docsHref, type Feature } from '@site/features.ts';
+import { PLATFORM_ROWS, docsHref, type Feature } from '@site/features.ts';
 import { docTitle } from '@site/docs-content.ts';
 import { DemoPlayer } from './DemoPlayer';
 import { ClaimChip } from '@/components/ClaimChip';
@@ -101,7 +101,7 @@ export function FeatureSection({ feature: f }: { feature: Feature }) {
                 />
               </a>
               <figcaption>
-                {s.caption} Synthetic sample from the offscreen scene runner (<code>docs/screens/{s.file}.png</code> at {SHOT_COMMIT}), unretouched. The image opens full size.
+                {s.caption}
               </figcaption>
             </figure>
           ))}

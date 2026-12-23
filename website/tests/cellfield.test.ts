@@ -145,8 +145,10 @@ describe('hero scene', () => {
     const b = new Buf(cols, rows);
     const inside = paintHero(b, 1, { ...input, hp: [10, 5] });
     expect(inside.hovered).not.toBeNull();
+    // The lens reads one script wherever the pointer is; no pointer, no lens.
     const outside = paintHero(b, 1, { ...input, hp: [10, 1] });
-    expect(outside.hovered).toBeNull();
+    expect(outside.hovered).not.toBeNull();
+    expect(paintHero(b, 1, { ...input, hp: null }).hovered).toBeNull();
     // cells away from the pointer are unchanged by it
     const plain = new Buf(cols, rows);
     paintHero(plain, 1, input);
@@ -154,10 +156,13 @@ describe('hero scene', () => {
     paintHero(hot, 1, { ...input, hp: [10, 5], tick: 3 });
     const far = (7 * cols + 34) * 4;
     expect(hot.bg[far]).toBe(plain.bg[far]);
-    // backdrop (outside the mask) is identical with and without the pointer
-    const back = (10 * cols + 20) * 4;
+    // backdrop (outside the mask) is identical with and without the pointer, away from the lens
+    const back = (10 * cols + 36) * 4;
     expect(hot.bg[back]).toBe(plain.bg[back]);
-    expect(hot.g[10 * cols + 20]).toBe(plain.g[10 * cols + 20]);
+    expect(hot.g[10 * cols + 36]).toBe(plain.g[10 * cols + 36]);
+    // inside the lens the backdrop lights up and reads one script
+    const lens = (10 * cols + 12) * 4;
+    expect(hot.bg[lens]).not.toBe(plain.bg[lens]);
   });
   it('silhouette mode: letter cells are solid and the backdrop is sparser', () => {
     const sil = { ...input, silhouette: true };

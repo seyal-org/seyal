@@ -123,7 +123,10 @@
   background: var(--surface-tray);
   outline: 2px solid transparent;
   outline-offset: -2px;
-  transition: outline-color 0.25s;
+  transition:
+    outline-color 0.25s,
+    opacity 0.4s ease-out,
+    transform 0.45s cubic-bezier(0.2, 0.7, 0.2, 1);
   --tone: var(--status-working);
   --flap-tone: var(--flap-working);
 }
@@ -141,6 +144,35 @@
 
 .row[data-state='running'] {
   --tone: var(--status-idle);
+}
+
+.row[data-pre] {
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+}
+
+/* The jump lands on the row: two soft rings leave it. */
+.row[data-focus] {
+  animation: land 1.1s ease-out 2;
+}
+
+@keyframes land {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--needs-line) 55%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 14px transparent;
+  }
+}
+
+.board[data-pressed] .hint kbd {
+  transform: translateY(2px) scale(0.96);
+  box-shadow: none;
+  background: var(--surface-hover);
+}
+
+.hint kbd {
+  transition: transform 0.12s ease-out;
 }
 
 .dot {
@@ -335,4 +367,13 @@
   .word {
     forced-color-adjust: none;
   }
+}
+
+:global(html[data-motion='off']) .row,
+:global(html[data-motion='off']) .hint kbd {
+  transition: none;
+}
+
+:global(html[data-motion='off']) .row[data-focus] {
+  animation: none;
 }

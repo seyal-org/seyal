@@ -62,7 +62,15 @@ export class Buf {
       this.bg[i * 4 + 2] = C.bg[2];
       this.bg[i * 4 + 3] = 255;
     }
-    if (ruler) for (let y = 1; y < this.r; y += 4) for (let x = 1; x < this.c; x += 8) this.set(x, y, '+', C.ruler);
+    if (ruler) {
+      // A small shell prompt (>_) marks the grid.
+      for (let y = 1; y < this.r; y += 4) {
+        for (let x = 1; x < this.c; x += 8) {
+          this.set(x, y, '>', C.ruler);
+          this.set(x + 1, y, '_', C.ruler);
+        }
+      }
+    }
   }
   set(x: number, y: number, ch: string | null, fg?: RGB | null, bg?: RGB | null, glow = 0): void {
     x |= 0;

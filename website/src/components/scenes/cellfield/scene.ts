@@ -107,8 +107,26 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
   if (segment01(q, 0.02, 0.12) >= 1) b.set(2 + PROMPT.length, 0, ' ', null, C.t1);
   const lead = segment01(q, 0.12, 1) * 1.08;
   const R = X.radius;
-  let hovered: Script | null = null;
+  // The lens: one script, read whole across the circle, so it looks like a magnifier and not noise. The script
+  // changes every few cells the pointer travels.
+  const lensSc = hp ? (S[order[(Math.floor((X.tick | 0) / 7) * 3) % n] ?? 0] ?? null) : null;
+  const lensGlyph = (sc: Script, x: number, y: number, hx: number, hy: number): number => {
+    const len = sc.map.length;
+    return sc.map[(((x - hx + y * 3 - hy * 3) % len) + len) % len] ?? 0;
+  };
   const on = (x: number, y: number) => x >= 0 && y >= 0 && x < cols && y < rows && (M.cov[y * cols + x] ?? 0) > MASK_THRESHOLD;
+  if (hp && lensSc) {
+    const rx = Math.ceil((R * X.ch) / X.cw) + 1;
+    for (let y = Math.max(1, hp[1] - R - 1); y <= Math.min(rows - 1, hp[1] + R + 1); y++) {
+      for (let x = Math.max(0, hp[0] - rx); x <= Math.min(cols - 1, hp[0] + rx); x++) {
+        if (on(x, y)) continue;
+        const dd = Math.hypot(((x - hp[0]) * X.cw) / X.ch, y - hp[1]);
+        if (dd >= R) continue;
+        const k = 1 - dd / R;
+        b.set(x, y, lensGlyph(lensSc, x, y, hp[0], hp[1]), mix(mix(C.panel, lensSc.col as Rgb, 0.3 + k * 0.35), C.t1, k * 0.25), mix(C.panel, C.acc, 0.05 + k * 0.1));
+      }
+    }
+  }
   for (let y = 0; y < rows; y++) {
     for (let x = 0; x < cols; x++) {
       const idx = y * cols + x;
@@ -116,25 +134,23 @@ export function paintHero(b: Buf, q: number, X: HeroInput): HeroResult {
       const d = lead - x / cols;
       if (d < 0) continue;
       let hot = 0;
-      let dd = 99;
       if (hp) {
-        dd = Math.hypot(((x - hp[0]) * X.cw) / X.ch, y - hp[1]);
+        const dd = Math.hypot(((x - hp[0]) * X.cw) / X.ch, y - hp[1]);
         if (dd < R) hot = 1 - dd / R;
       }
       const start = M.start[idx] ?? 0;
       let si = (y * 3 + start * 7) % n;
       if (d < 0.12) si = (si + Math.floor((1 - d / 0.12) * 6) * 5) % n;
-      if (hot > 0) si = (si + (X.tick | 0) * 2 + Math.floor(dd)) % n;
-      const sc = S[order[si] ?? 0];
+      const sc = hot > 0 && lensSc && hp ? lensSc : S[order[si] ?? 0];
       if (!sc) continue;
-      if (hp && x === hp[0] && y === hp[1]) hovered = sc;
       const edge = !(on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1));
-      const body = mix(mix(C.panel, C.acc, (sil ? 0.7 : 0.46) + hot * 0.12), sc.col, 0.22 + (sc.origin ? 0.12 : 0));
+      const body = mix(mix(C.panel, C.acc, (sil ? 0.7 : 0.46) + hot * 0.2), sc.col, 0.22 + (sc.origin ? 0.12 : 0) + hot * 0.2);
       const bg = edge ? mix(body, C.t1, sil ? 0.5 : 0.3) : body;
       // Silhouette: the glyph is only a hint a little lighter than the block, so the letter shape stays the signal.
-      const fg = sil ? mix(body, C.t1, 0.28 + hot * 0.5) : mix(mix(sc.col, C.t1, 0.72), C.t1, hot * 0.6);
-      b.set(x, y, sc.map[(x - start + y * 3) % sc.map.length] ?? 0, fg, bg);
+      const fg = sil ? mix(body, C.t1, 0.28 + hot * 0.5) : mix(mix(sc.col, C.t1, 0.72), C.t1, hot * 0.7);
+      const g = hot > 0 && lensSc && hp ? lensGlyph(sc, x, y, hp[0], hp[1]) : (sc.map[(x - start + y * 3) % sc.map.length] ?? 0);
+      b.set(x, y, g, fg, bg);
     }
   }
-  return { hovered };
+  return { hovered: lensSc };
 }

@@ -3,6 +3,7 @@
 // triangle and a fragment shader draw the cell grid from the glyph atlas. Frames are drawn only when
 // something changed: the 3.2 s intro, a pointer moving to another cell, a resize. At idle no requestAnimationFrame
 // callback is pending and nothing is drawn.
+import styles from '../Hero.module.css';
 import type { LangEntry } from '@site/langs.ts';
 import { atlasFits, ATLAS_MAX, atlasKey, makeAtlas, SANS, TCOLS, type Atlas, type Script } from './atlas';
 import { dprCap, heroProfile } from './decide';
@@ -432,7 +433,7 @@ export class CellFieldRenderer {
     if (had) this.schedule();
   }
 
-  // ---- tooltip ----
+  // ---- lens (ring and label) ----
   private showTip(sc: Script | null): void {
     const tip = this.o.tip;
     if (!tip) return;
@@ -440,20 +441,30 @@ export class CellFieldRenderer {
       tip.removeAttribute('data-show');
       return;
     }
-    const name = document.createElement('span');
-    name.textContent = `${sc.language} \u00b7 `;
-    const text = document.createElement('span');
+    let ring = tip.querySelector<HTMLElement>('[data-lens-ring]');
+    let label = tip.querySelector<HTMLElement>('[data-lens-label]');
+    if (!ring || !label) {
+      ring = document.createElement('span');
+      ring.dataset.lensRing = '';
+      ring.className = styles.ring ?? '';
+      label = document.createElement('span');
+      label.dataset.lensLabel = '';
+      label.className = styles.label ?? '';
+      tip.replaceChildren(ring, label);
+    }
+    const text = document.createElement('b');
     text.lang = sc.lang;
     text.textContent = sc.text;
     const small = document.createElement('small');
-    small.textContent = `${sc.script}${sc.origin ? ' \u00b7 where the name comes from' : ' \u00b7 name transliteration'}`;
-    tip.replaceChildren(name, text, small);
+    small.textContent = sc.language;
+    label.replaceChildren(text, small);
+    if (this.input) tip.style.setProperty('--lens-r', `${Math.round(this.input.radius * this.input.ch)}px`);
     tip.setAttribute('data-show', '');
     this.moveTip();
   }
   private moveTip(): void {
     const tip = this.o.tip;
     if (!tip || !this.pc) return;
-    tip.style.transform = `translate(${Math.min(this.pc[0] + 16, window.innerWidth - 220)}px, ${this.pc[1] + 18}px)`;
+    tip.style.transform = `translate3d(${this.pc[0]}px, ${this.pc[1]}px, 0)`;
   }
 }

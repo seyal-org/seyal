@@ -20,12 +20,6 @@
 }
 
 .tbar,
-.tfoot {
-  flex: none;
-  background: #1a1b20;
-  color: #a8a9b1;
-}
-
 .tbar {
   position: relative;
   display: flex;
@@ -119,131 +113,76 @@
   display: none;
 }
 
-.tfoot {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 2px 18px;
-  padding: 8px 14px;
-  border-top: 1px solid rgb(255 255 255 / 7%);
-  font-size: 0.82rem;
-}
-
-.tfoot b {
-  color: #ececf0;
-  font-weight: 600;
-}
-
-.tamil {
-  color: #ffb246;
-}
-
+/* The lens: a ring at the pointer (drawn at the same radius as the lit cells) and a label under it. Only transform
+   and opacity change, so following the pointer never repaints the canvas. */
 .tip {
   position: fixed;
   z-index: 30;
   left: 0;
   top: 0;
+  width: 0;
+  height: 0;
   pointer-events: none;
-  padding: 6px 10px;
-  border-radius: 8px;
-  background: #1a1b20;
-  border: 1px solid #454852;
-  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
-  font-size: 0.85rem;
-  color: #ececf0;
-  white-space: nowrap;
   opacity: 0;
-  transform: translate(-999px, -999px);
-}
-
-.tip small {
-  display: block;
-  color: #a8a9b1;
-  font-size: 0.72rem;
+  transform: translate3d(-999px, -999px, 0);
+  transition:
+    opacity 0.18s ease-out,
+    transform 0.09s linear;
+  will-change: transform;
 }
 
 .tip[data-show] {
   opacity: 1;
 }
 
-/* names list */
-.names {
-  margin-top: 4px;
-  color: var(--text-secondary);
-  font-size: 0.9rem;
+.ring {
+  position: absolute;
+  left: calc(var(--lens-r, 96px) * -1);
+  top: calc(var(--lens-r, 96px) * -1);
+  width: calc(var(--lens-r, 96px) * 2);
+  height: calc(var(--lens-r, 96px) * 2);
+  border-radius: 50%;
+  border: 1.5px solid rgb(168 190 255 / 85%);
+  background: radial-gradient(circle, transparent 55%, rgb(130 166 255 / 16%) 100%);
+  box-shadow:
+    0 0 0 1px rgb(10 12 20 / 55%),
+    inset 0 0 0 1px rgb(255 255 255 / 12%),
+    0 0 28px rgb(130 166 255 / 30%);
 }
 
-.names summary {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 44px;
-  padding: 0 14px 0 12px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  cursor: pointer;
-  color: var(--text-primary);
-  list-style: none;
-}
-
-.names summary::-webkit-details-marker {
-  display: none;
-}
-
-/* The chevron says "this opens": it points right when closed and down when open. */
-.names summary::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-right: 2px solid currentcolor;
-  border-bottom: 2px solid currentcolor;
-  transform: rotate(-45deg);
-  transition: transform 0.15s;
-}
-
-.names[open] summary::before {
-  transform: rotate(45deg);
-}
-
-.names summary:hover {
-  background: var(--surface-hover);
-}
-
-:global(html[data-motion='off']) .names summary::before {
-  transition: none;
-}
-
-.names p {
-  margin: 4px 0 12px;
-}
-
-.names ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.label {
+  position: absolute;
+  left: 0;
+  top: calc(var(--lens-r, 96px) + 10px);
+  transform: translateX(-50%);
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
-  gap: 6px 20px;
+  justify-items: center;
+  gap: 1px;
+  padding: 6px 14px 7px;
+  border-radius: 999px;
+  background: #1a1b20;
+  border: 1px solid #454852;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 50%);
+  color: #ececf0;
+  white-space: nowrap;
 }
 
-.names li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 2px 8px;
+.label b {
+  font: 600 1.15rem / 1.25 var(--sans);
 }
 
-.nameText {
-  color: var(--text-primary);
-  font-weight: 600;
-  font-size: 1.05rem;
+.label small {
+  color: #a8a9b1;
+  font-size: 0.74rem;
 }
 
-.names small {
-  font-size: 0.8rem;
+@media (prefers-reduced-motion: reduce) {
+  .tip {
+    transition: none;
+  }
 }
 
-/* copy under the window */
+
 .copy {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);

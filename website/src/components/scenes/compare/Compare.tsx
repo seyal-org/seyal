@@ -1,5 +1,4 @@
 import { PLAIN_TERMINAL } from '@site/demos.ts';
-import { appImage, captionFor } from '@site/images.ts';
 import { AppPicture } from '../AppPicture';
 import { CompareSlider } from './CompareSlider';
 import styles from './Compare.module.css';
@@ -8,17 +7,16 @@ import section from '../../home/Section.module.css';
 const SHOT = 'activity-sidebar' as const;
 
 /**
- * "Same work. Different terminal." Both panes are plain server-rendered content: the "before" is a generic
+ * "Same work. Different terminal." Both panes are plain server-rendered content: the "before" is a plain
  * single-pane terminal drawn in HTML, the "after" is the real capture. The slider only changes how much of
  * each one is visible.
  */
 export function Compare() {
-  const image = appImage(SHOT);
   return (
     <section id="compare" className={section.section} aria-labelledby="compare-title">
       <header className={section.head}>
         <h2 id="compare-title">Same work. Different terminal.</h2>
-        <p>Persistent sessions, tabs and panes, and a status that shows which one needs you.</p>
+        <p>Your shells stay open. Tabs and panes keep them in order. A status shows which one is waiting for you.</p>
       </header>
       <CompareSlider
         before={
@@ -49,10 +47,6 @@ export function Compare() {
           </div>
         }
       />
-      <p className={section.note}>
-        Before is a generic plain terminal, drawn here. After is a capture of Seyal, resized and otherwise unchanged.{' '}
-        {captionFor(image)} Drag the divider, or focus it and use the arrow keys.
-      </p>
     </section>
   );
 }

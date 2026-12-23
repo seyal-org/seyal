@@ -39,6 +39,8 @@
 
 .before {
   clip-path: inset(0 calc(100% - var(--x)) 0 0);
+  /* Own layer: the divider moves without repainting the capture. */
+  will-change: clip-path;
   background: #101114;
   color: #c9cad2;
 }
@@ -102,9 +104,11 @@
   position: absolute;
   top: 0;
   bottom: 0;
-  left: var(--x);
+  left: 0;
   width: 44px;
-  margin-left: -22px;
+  /* Transform, not left: the container's width is the unit, so the divider matches the clip edge exactly. */
+  transform: translate3d(calc((100cqw - 44px) * var(--f)), 0, 0);
+  will-change: transform;
   z-index: 4;
   display: grid;
   place-items: center;

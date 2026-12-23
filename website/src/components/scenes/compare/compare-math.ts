@@ -37,5 +37,5 @@ export function pressedSide(f: number): Side | null {
   return v >= 99 ? 'before' : v <= 1 ? 'after' : null;
 }
 
-export const easeInOut = (t: number): number => t * t * (3 - 2 * t);
-export const TOGGLE_MS = 900;
+export const easeInOut = (t: number): number => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2);
+export const TOGGLE_MS = 750;

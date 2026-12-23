@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import Home from '@/app/page';
 import { PrefsProvider } from '@/components/chrome/PrefsProvider';
@@ -26,30 +26,16 @@ describe('Home hero (server-rendered content)', () => {
 
   it('states the preview status and offers both buttons', () => {
     renderHome();
-    expect(screen.getByText('Preview. macOS Apple Silicon. No public release yet: this page describes the development build.')).toBeInTheDocument();
+    expect(screen.getByText('Preview for macOS on Apple Silicon. No public release yet.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'See the difference' })).toHaveAttribute('href', '#compare');
     expect(screen.getAllByRole('link', { name: 'Read the docs' })[0]).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(document.getElementById('compare')).not.toBeNull();
   });
 
-  it('renders both caption lines', () => {
-    renderHome();
-    expect(screen.getByText(/Seyal, in the scripts people write it/)).toBeInTheDocument();
-    expect(screen.getByText(/Less talk, more doing/)).toBeInTheDocument();
-  });
-
-  it('lists all names once, with lang and dir, in one details element', () => {
+  it('has no caption lines or name list under the terminal', () => {
     const { container } = renderHome();
-    const details = container.querySelectorAll('details');
-    expect(details).toHaveLength(1);
-    expect(within(details[0] as HTMLElement).getByText('Seyal in 64 languages')).toBeInTheDocument();
-    const items = details[0]?.querySelectorAll('li') ?? [];
-    expect(items).toHaveLength(64);
-    const ar = container.querySelector('li [lang="ar"]');
-    expect(ar).toHaveAttribute('dir', 'rtl');
-    expect(container.querySelector('li [lang="ta"]')).toHaveTextContent('செயல்');
-    expect(container.querySelector('li [lang="bn"]')).toBeNull();
-    expect(container.querySelectorAll('[lang]:not(li *)').length).toBeGreaterThan(0);
+    expect(container.querySelector('details')).toBeNull();
+    expect(container.textContent).not.toMatch(/languages|transliteration|Less talk, more doing/);
   });
 
   it('hides the decorative terminal from assistive technology and has a static word layer', () => {

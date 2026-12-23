@@ -36,7 +36,7 @@ describe('Home sections (server-rendered content)', () => {
     expect(h2).toEqual([
       'Same work. Different terminal.',
       'Know which one needs you.',
-      'The real app.',
+      'A pane that needs you gets an amber outline.',
       'Close the window. Your work keeps going.',
       'Everything is an action. Script anything.',
       'Seyal is in preview.',
@@ -77,10 +77,7 @@ describe('Home sections (server-rendered content)', () => {
     expect(within(compare).getByRole('img', { name: /Seyal on macOS/ })).toHaveAccessibleName(
       /deploy \(Needs input\), editor \(Working\) and tests \(Succeeded\)/,
     );
-    expect(compare.textContent).toMatch(
-      /Synthetic sample from a development build, rendered offscreen by the scene runner\. Added to the repository in [0-9a-f]{9}\./,
-    );
-    expect(compare.textContent).not.toMatch(/retouch/i);
+    expect(compare.textContent).not.toMatch(/Synthetic|retouch|repository/i);
   });
 
   it('compare: Before is a generic terminal (no product name)', () => {
@@ -89,11 +86,12 @@ describe('Home sections (server-rendered content)', () => {
     expect(pane.textContent).not.toMatch(/seyal/i);
   });
 
-  it('real app: sized lazy images with alt text and a commit caption each', () => {
+  it('real app: one sized lazy image with alt text and no caption', () => {
     renderHome();
     const section = document.getElementById('real-app')!;
     const imgs = section.querySelectorAll('img');
-    expect(imgs.length).toBeGreaterThanOrEqual(2);
+    expect(imgs).toHaveLength(1);
+    expect(section.querySelector('figcaption')).toBeNull();
     for (const img of imgs) {
       expect(img).toHaveAttribute('width', '1920');
       expect(img).toHaveAttribute('height', '1080');
@@ -102,46 +100,35 @@ describe('Home sections (server-rendered content)', () => {
       expect(img.getAttribute('srcset')!.split(', ')).toHaveLength(3);
     }
     expect(section.querySelectorAll('picture source[type="image/avif"]').length).toBe(imgs.length);
-    const captions = [...section.querySelectorAll('figcaption')].map((c) => c.textContent);
-    expect(captions).toHaveLength(imgs.length);
-    for (const c of captions) {
-      expect(c).toMatch(
-        /Synthetic sample from a development build, rendered offscreen by the scene runner\. Added to the repository in [0-9a-f]{9}\./,
-      );
-      expect(c).not.toMatch(/retouch/i);
-    }
   });
 });
 
 describe('closing view, actions and follow sections', () => {
-  it('how: plain words, what survives and what does not, and says it is a diagram', () => {
+  it('how: plain words, what survives and what does not', () => {
     renderHome();
     const how = document.getElementById('how')!;
     const text = how.textContent ?? '';
-    expect(text).toMatch(/A diagram, not a live view/);
-    expect(text).toMatch(/Close the window:.*shells keep running in the background service/);
-    expect(text).toMatch(/Close the window:.*quit\.behavior = "ask"/);
-    expect(text).toMatch(/Close a pane:.*10 seconds by default.*mux\.undo_close_secs.*Cmd\+Shift\+T/);
+    expect(text).not.toMatch(/Synthetic|diagram, not/i);
+    expect(text).toMatch(/Close the window\..*shells keep running/);
+    expect(text).toMatch(/Close a pane\..*10 seconds.*⌘⇧T/);
     expect(text).not.toMatch(/Close a pane and confirm/);
     expect(text).not.toMatch(/On the development branch/); // one status line on the hero, not a caveat per paragraph
-    expect(text).toMatch(/Quit Seyal and End All Shells/);
-    expect(text).toMatch(/Restart the service or the Mac:.*fresh shells/);
+    expect(text).toMatch(/End all shells\./);
+    expect(text).toMatch(/Restart the Mac\..*fresh shells/);
     expect(text).not.toMatch(/scrollback|handoff|seyald|socket/i);
     expect(within(how).getByText(/Title bar, tabs, panes, side panel/)).toBeInTheDocument();
     expect(how.querySelectorAll('ol li')).toHaveLength(3);
     expect(how.querySelectorAll('h3').length).toBeGreaterThanOrEqual(4);
-    expect(text).toMatch(/Synthetic sample from a development build/);
   });
 
   it('actions: names the doors and the command as text, labels the sample, links the CLI reference', () => {
     renderHome();
     const a = document.getElementById('actions')!;
     const text = a.textContent ?? '';
-    expect(text).toMatch(/design rule, not a promise about each build/);
-    for (const s of ['palette', 'seyalctl', 'MCP', 'action registry', 'seyalctl actions.list', 'agent.explain', 'seyal --ctl actions.list']) {
+    expect(text).toMatch(/Every feature is an action/);
+    for (const s of ['palette', 'seyalctl', 'MCP', 'action registry', 'seyalctl actions.list', 'agent.explain']) {
       expect(text, s).toContain(s);
     }
-    expect(text).toMatch(/A sample, not a live session/);
     expect(within(a).getByRole('link', { name: 'Read the CLI reference' })).toHaveAttribute('href', expect.stringMatching(/^\/docs\/reference\/cli\/?$/));
     expect(a.querySelector('canvas')).toBeNull(); // made by the lazy chunk, aria-hidden, fresh for every start
   });
@@ -163,9 +150,6 @@ describe('needs-you section copy and chips', () => {
     const text = document.getElementById('needs-you')!.textContent ?? '';
     expect(text).toMatch(/observed/);
     expect(text).toMatch(/claimed/);
-    expect(text).toMatch(/Other programs show as running/);
-    expect(text).toMatch(/activity\.ignore/);
-    expect(text).toMatch(/2 seconds/);
     expect(text).not.toMatch(/everything you run/i);
     expect(text).not.toMatch(/any command/i);
     expect(text).not.toMatch(/outlines?/i);
@@ -202,7 +186,7 @@ describe('needs-you board', () => {
       expect(r).toHaveTextContent('Running');
       expect(r.getAttribute('data-state')).toBe('running');
     }
-    expect(document.getElementById('needs-you')!.textContent).toMatch(/Sample, not live/);
+    expect(document.getElementById('needs-you')!.textContent).toMatch(/Sample/);
     expect(screen.getAllByText('⌘J', { selector: 'kbd' })).toHaveLength(2);
   });
 });

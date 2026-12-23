@@ -64,5 +64,5 @@ export const PLAIN_TERMINAL: readonly PlainLine[] = [
   { t: 'prompt', text: 'tail -f app.log', extra: true },
   { t: 'dim', text: 'GET /health 200', extra: true },
   { t: 'dim', text: 'GET /health 200', extra: true },
-  { t: 'warn', text: 'one shell. Close the window and it all ends.' },
+  { t: 'warn', text: 'One shell. Close the window and it all ends.' },
 ];

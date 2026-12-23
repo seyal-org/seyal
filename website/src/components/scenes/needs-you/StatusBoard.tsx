@@ -10,6 +10,9 @@ import styles from './NeedsYou.module.css';
 /** Width of the status column in flap cells: the longest state word. */
 const CELLS = Math.max(...Object.values(PROCESS_STATES).map((s) => s.label.length));
 const ROW_GAP_MS = 350;
+/** Rows enter one after another, then the flaps turn, then the jump key is pressed. */
+const ENTER_GAP_MS = 110;
+const PRESS_MS = 220;
 /** Below this width nothing autoplays (plan section 3): the final state shows, with a Play button. */
 const SMALL = '(max-width: 820px)';
 const label = (s: ProcessState) => PROCESS_STATES[s].label;
@@ -68,7 +71,15 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
     setStarted(true);
     setAnnounce('');
     show((s) => s.from);
-    let t = 0;
+    const all = [...(root.current?.querySelectorAll<HTMLElement>('[data-row]') ?? [])];
+    for (const el of all) {
+      el.dataset.pre = '';
+      el.removeAttribute('data-focus');
+    }
+    root.current?.removeAttribute('data-pressed');
+    void root.current?.offsetHeight;
+    all.forEach((el, i) => window.setTimeout(() => !cancelled() && el.removeAttribute('data-pre'), i * ENTER_GAP_MS));
+    let t = all.length * ENTER_GAP_MS + 120;
     const jobs: Promise<void>[] = [];
     for (const r of rows.filter(isAgent)) {
       if (r.status.from === r.status.to) continue;
@@ -88,6 +99,15 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
       );
     }
     await Promise.all(jobs);
+    // The jump key goes down, and the row that needs input is picked out.
+    if (!cancelled()) {
+      root.current?.setAttribute('data-pressed', '');
+      await new Promise((res) => setTimeout(res, PRESS_MS));
+      if (!cancelled()) {
+        root.current?.removeAttribute('data-pressed');
+        for (const r of rows.filter(isAgent)) if (r.status.to === 'needs') rowEl(r.id)?.setAttribute('data-focus', '');
+      }
+    }
     // A run cancelled by the motion toggle still has to release the button; one replaced by a newer play must not.
     if (id === latest.current) setPlaying(false);
     if (cancelled()) return;
@@ -107,10 +127,12 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
     if (motion === 'off') {
       run.current++;
       show((s) => s.to);
+      for (const r of el.querySelectorAll<HTMLElement>('[data-row]')) r.removeAttribute('data-pre');
       return;
     }
     if (played.current || typeof IntersectionObserver === 'undefined' || matchMedia(SMALL).matches) return;
     show((s) => s.from);
+    for (const r of el.querySelectorAll<HTMLElement>('[data-row]')) r.dataset.pre = '';
     // Any part of the board inside the middle 70 percent of the viewport counts as seen; a visible-fraction
     // threshold could never be reached on a short screen.
     const io = new IntersectionObserver(
@@ -125,14 +147,17 @@ export function StatusBoard({ rows, hint }: { rows: readonly BoardRow[]; hint: R
     io.observe(el);
     return () => {
       io.disconnect();
-      if (!played.current) show((s) => s.to);
+      if (!played.current) {
+        show((s) => s.to);
+        for (const r of el.querySelectorAll<HTMLElement>('[data-row]')) r.removeAttribute('data-pre');
+      }
     };
   }, [motion, play, show]);
 
   return (
     <div ref={root} className={styles.board} data-board="">
       <div className={styles.boardHead}>
-        <span className={styles.sample}>Sample, not live</span>
+        <span className={styles.sample}>Sample</span>
         <span className={styles.hint}>{hint}</span>
       </div>
       <ul className={styles.rows}>

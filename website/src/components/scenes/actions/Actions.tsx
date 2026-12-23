@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { CALLERS, DESKTOP_COMMAND, REGISTRY_LABEL, SAMPLE_ACTIONS, SAMPLE_COMMAND } from '@site/actions-sample.ts';
+import { CALLERS, REGISTRY_LABEL, SAMPLE_ACTIONS, SAMPLE_COMMAND } from '@site/actions-sample.ts';
 import { ActionsPanel } from './ActionsPanel';
 import styles from './Actions.module.css';
 
@@ -42,17 +42,8 @@ export function Actions() {
           <div className={styles.copy}>
             <h2 id="actions-title">Everything is an action. Script anything.</h2>
             <p>
-              Every feature is a named action in Seyal&rsquo;s runtime. That is a design rule, not a promise about each
-              build. The action palette, the command line, the socket API and MCP all expose the runtime&rsquo;s
-              actions, so a script or an agent can reach what you reach by hand.
-            </p>
-            <p className={styles.aside}>
-              Some actions need a window, such as taking a screenshot; listing sessions works from a headless runtime.
-              In the desktop app run <code>{DESKTOP_COMMAND}</code>; with the headless runtime run{' '}
-              <code>{SAMPLE_COMMAND}</code> to see every action your build has, with its parameters and permissions.
-            </p>
-            <p className={styles.aside}>
-              Diagram: three ways in, one registry, one result. A sample, not a live session; the real list is longer.
+              Every feature is an action. The palette, the command line, the socket API and MCP call the same ones,
+              so a script or an agent can do what you do by hand.
             </p>
             <p>
               <Link className={styles.link} href="/docs/reference/cli/" prefetch={false}>
