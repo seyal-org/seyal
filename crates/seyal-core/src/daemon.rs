@@ -71,12 +71,16 @@ pub fn run(
         };
         let restored = rt.cold_restore();
         eprintln!("handoff adopted; restore: {restored}");
+        let shown = socket.clone();
         return server::serve_takeover(rt, &socket, || {
+            eprintln!("seyald listening on {}", shown.display());
             crate::persistence::live::serving(&mut conn)
         });
     }
     // Bind first: restoring starts shells, which must not happen in a second, losing service.
-    server::serve_after_bind(rt, &socket, others, |rt| {
+    let shown = socket.clone();
+    server::serve_after_bind(rt, &socket, others, move |rt| {
+        eprintln!("seyald listening on {}", shown.display());
         let restored = rt.cold_restore();
         eprintln!("restore: {restored}");
     })

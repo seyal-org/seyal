@@ -65,6 +65,9 @@ pub struct State {
     pub(crate) hosts_drop: [std::sync::atomic::AtomicBool; 2],
     /// The last save of `hosts.json` failed (error kind only); `core.health` shows it.
     pub(crate) hosts_write_error: Mutex<Option<String>>,
+    /// How many times `hosts.json` was written (or tried): lets a caller see that a request
+    /// changed the hosts, and report whether that change reached the disk (FLT-01).
+    pub(crate) hosts_saves: std::sync::atomic::AtomicU64,
 }
 
 /// What is known about one state-changing remote request, keyed by (caller, host, key).
@@ -166,6 +169,7 @@ impl State {
             hosts_frozen,
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),
+            hosts_saves: Default::default(),
             dir,
         };
         if assigned {
@@ -180,6 +184,8 @@ impl State {
             self.hosts_drop[0].store(true, std::sync::atomic::Ordering::SeqCst);
             return;
         }
+        self.hosts_saves
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
             // Durable (synced before the rename), like the other stores. The version marker goes
             // first: a build that cannot read it still finds `hosts.json` as it always was.
@@ -187,6 +193,20 @@ impl State {
             let r = crate::private::write_durable(&d.join("hosts.json"), &b);
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
+        }
+    }
+
+    /// The error kind of the last failed save, while memory holds hosts the disk does not.
+    pub(crate) fn unsaved(&self) -> Option<String> {
+        crate::sync::LockExt::locked(&self.hosts_write_error).clone()
+    }
+
+    /// Writes again what a failed save left only in memory (the 5 s retry). A frozen or
+    /// poisoned store never writes.
+    pub(crate) fn retry_save(&self) {
+        if self.unsaved().is_some() {
+            let h = self.hosts.lock().unwrap_or_else(|e| e.into_inner());
+            self.save_hosts(&h);
         }
     }
 

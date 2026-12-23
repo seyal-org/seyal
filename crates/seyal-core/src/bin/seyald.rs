@@ -141,8 +141,9 @@ fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     };
-    // Said only once the state directory is ours: a refused second daemon never "listens".
-    eprintln!("seyald listening on {}", path.display());
+    // "listening" is said by `daemon::run` once the socket is bound, not before: a refused
+    // second daemon, or a bind that fails, never claims it.
+    let shown = path.clone();
     seyal_core::daemon::run(
         rt,
         path,
@@ -154,4 +155,5 @@ fn main() -> anyhow::Result<()> {
             server::candidates()
         },
     )
+    .map_err(|e| e.context(format!("seyald: serving on the socket {}", shown.display())))
 }

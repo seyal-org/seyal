@@ -335,6 +335,13 @@ impl Registry {
         None
     }
 
+    /// Writes again what a failed save left only in memory (the 5 s retry).
+    pub(crate) fn retry_save(&mut self) {
+        if self.write_error.is_some() {
+            self.save();
+        }
+    }
+
     pub(super) fn save(&mut self) {
         let Some(f) = &self.file else { return };
         if self.frozen.is_some() {
