@@ -16,7 +16,11 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
-echo "$*" >> "$D/log"
+# A run with a very long command line (the remote activity tests send multi-kilobyte arguments)
+# is not logged: a long line is written in pieces and would interleave with the lines other
+# tests read from this shared log.
+line="$*"
+[ "${#line}" -le 1000 ] && printf '%s\n' "$line" >> "$D/log"
 PATH="$D:$PATH"
 ctl=""; op=""; master=0; fwd=""; interactive=0
 while [ $# -gt 0 ]; do
