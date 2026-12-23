@@ -17,6 +17,7 @@
     "hooks": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/hook"}},
     "events": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/hook"}, "description": "Alias of `hooks`."},
     "startup": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/startup"}, "description": "Commands run once each time the plugin is activated, after approval. Never at boot."},
+    "link_handlers": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/link_handler"}, "description": "URL pattern to typed action, data only. Resolved by plugin.resolve_link; the caller calls the action under its own scope."},
     "actions": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/action"}},
     "panes": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/pane"}},
     "entrypoints": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/pane"}, "description": "Alias of `panes`."},
@@ -34,6 +35,15 @@
       "type": "object",
       "required": ["argv"],
       "properties": {"argv": {"$ref": "#/$defs/argv"}, "timeout_ms": {"type": ["integer", "null"], "minimum": 1, "description": "Clamped to 60000."}}
+    },
+    "link_handler": {
+      "type": "object",
+      "required": ["pattern", "action"],
+      "properties": {
+        "pattern": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]*:", "maxLength": 256, "description": "Literal scheme, then text where * matches any run of characters."},
+        "action": {"type": "string", "pattern": "^[a-z0-9_.]{1,96}$"},
+        "params": {"type": ["object", "null"], "maxProperties": 16, "additionalProperties": {"type": "string", "maxLength": 512}, "description": "{url} in a value is replaced by the link."}
+      }
     },
     "action": {
       "type": "object",

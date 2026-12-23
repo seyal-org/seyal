@@ -274,6 +274,7 @@ const OBSERVE_REVIEWED: Reviewed = &[
             "plugin.info",
             "plugin.list",
             "plugin.logs",
+            "plugin.resolve_link",
             "repo.identity",
             "schedule.list",
             "script.args",

@@ -22,3 +22,7 @@ A plugin is a folder with a `plugin.json`. Its fields are published as a JSON Sc
 ### Startup commands
 
 A plugin can list `startup` commands (`{"argv": [...], "timeout_ms": ...}`). Seyal runs them in order each time the plugin is activated, after you approved the plugin, never when Seyal starts and never when the Plugins pack is off. Each command is shown on the approval card exactly as it will run. A command that fails is recorded in `plugin.logs` and does not stop the others or the activation. **Not in release 2026.12.16.**
+
+### Link handlers
+
+A plugin can map a link pattern to one of Seyal's actions (`link_handlers`: `pattern`, `action`, optional `params`, where `{url}` in a parameter is replaced by the link). A handler is data: Seyal runs no plugin code to resolve it. `seyal --ctl plugin.resolve_link '{"url": "https://..."}'` lists the handlers of your active plugins that match, as the action and parameters to call; you call the action yourself with your own permissions. A handler that names an action you may not call is listed as `refused`. Handlers appear on the approval card. **Not in release 2026.12.16.**

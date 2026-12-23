@@ -4,6 +4,7 @@
 
 pub mod compat;
 pub(crate) mod directory;
+pub mod links;
 pub mod market;
 pub(crate) mod state;
 
@@ -105,6 +106,9 @@ pub struct Manifest {
     /// Commands run once per activation, after approval, in order.
     #[serde(default)]
     pub startup: Vec<StartupHook>,
+    /// URL pattern to typed action mappings, data only (`plugin.resolve_link`).
+    #[serde(default)]
+    pub link_handlers: Vec<links::LinkHandler>,
     #[serde(default)]
     pub actions: Vec<PluginAction>,
     #[serde(default, alias = "entrypoints")]
@@ -261,7 +265,11 @@ fn validate_shape(m: &Manifest) -> Result<(), String> {
         || m.actions.len() > 32
         || m.panes.len() > 32
         || m.startup.len() > MAX_STARTUP
-        || (m.hooks.is_empty() && m.startup.is_empty() && m.actions.is_empty() && m.panes.is_empty())
+        || (m.hooks.is_empty()
+            && m.startup.is_empty()
+            && m.link_handlers.is_empty()
+            && m.actions.is_empty()
+            && m.panes.is_empty())
     {
         return Err("1..32 hooks, actions and/or panes required".into());
     }
@@ -293,6 +301,7 @@ fn validate_shape(m: &Manifest) -> Result<(), String> {
             );
         }
     }
+    links::validate(&m.link_handlers)?;
     for h in &m.startup {
         if h.argv.is_empty() || !std::path::Path::new(&h.argv[0]).is_absolute() {
             return Err("each startup hook needs an absolute argv[0]".into());
@@ -377,6 +386,14 @@ pub(crate) fn approval_detail(m: &Manifest) -> Result<String, String> {
             .iter()
             .map(|h| format!("startup (runs on each activation) -> {:?}", h.argv)),
     );
+    lines.extend(m.link_handlers.iter().map(|h| {
+        format!(
+            "link handler {:?} -> action {:?} params {}",
+            h.pattern,
+            h.action,
+            serde_json::to_string(&h.params).unwrap_or_default()
+        )
+    }));
     lines.extend(
         m.hooks
             .iter()
@@ -582,7 +599,7 @@ impl Runtime {
                 }
                 Ok(json!({"name": a.name, "migrated": migrated.map(|(f, t)| json!({"from": f, "to": t}))}))
             }
-            "plugin.list" => crate::paging::listing(self.px().table.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "startup": s.manifest.startup, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
+            "plugin.list" => crate::paging::listing(self.px().table.locked().items.iter().map(|s| json!({"name": s.manifest.name, "version": s.manifest.version, "active": s.active, "request": s.request, "hooks": s.manifest.hooks, "startup": s.manifest.startup, "link_handlers": s.manifest.link_handlers, "actions": s.manifest.actions, "panes": s.manifest.panes, "platforms": s.manifest.platforms, "permissions": required_permissions(&s.manifest), "state_version": s.manifest.state_version})).collect(), if p.is_null() { crate::paging::Page::default() } else { params(p)? }),
             "plugin.remove" => {
                 let a: Name = params(p)?;
                 let mut pl = self.px().table.locked();
@@ -641,6 +658,7 @@ mod tests {
             "platforms": ["any"], "min_core": "0.1.0", "permissions": ["read"],
             "hooks": [{"event": "a", "argv": ["/bin/true"]}],
             "startup": [{"argv": ["/bin/true"], "timeout_ms": 5}],
+            "link_handlers": [{"pattern": "https://a/*", "action": "pane.split", "params": {"pane": "{url}"}}],
             "actions": [{"name": "x", "description": "d", "argv": ["/bin/true"], "scope": "read", "timeout_ms": 5}],
             "panes": [{"name": "p", "description": "d", "argv": ["/bin/true"]}],
             "state_version": 1, "migrate": ["/bin/true"]
@@ -657,7 +675,7 @@ mod tests {
             assert!(props.remove(alias), "alias {alias} is documented");
         }
         assert_eq!(props, keys(&m), "schema properties differ from Manifest");
-        for (def, at) in [("hook", "hooks"), ("startup", "startup"), ("action", "actions"), ("pane", "panes")] {
+        for (def, at) in [("hook", "hooks"), ("startup", "startup"), ("link_handler", "link_handlers"), ("action", "actions"), ("pane", "panes")] {
             assert_eq!(
                 keys(&schema["$defs"][def]["properties"]),
                 keys(&m[at][0]),

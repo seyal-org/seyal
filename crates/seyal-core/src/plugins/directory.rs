@@ -946,7 +946,7 @@ impl Runtime {
                     "review": {"source": dir, "revision": revision, "runs_on_install": false,
                         "permissions": crate::plugins::required_permissions(&manifest), "platforms": manifest.platforms,
                         "min_core": manifest.min_core, "state_version": manifest.state_version,
-                        "hooks": manifest.hooks, "startup": manifest.startup, "actions": manifest.actions, "panes": manifest.panes},
+                        "hooks": manifest.hooks, "startup": manifest.startup, "link_handlers": manifest.link_handlers, "actions": manifest.actions, "panes": manifest.panes},
                     "note": "nothing was run; approve the request, then plugin.activate"}),
                 )
             }
@@ -1040,6 +1040,7 @@ impl Runtime {
                     "state_dir": host.root().join(name).join("state")}),
                 )
             }
+            "plugin.resolve_link" => self.plugin_resolve_link(&p),
             "plugin.logs" => {
                 let name = need(&p, "name")?;
                 let n = p["limit"].as_u64().unwrap_or(20).min(LOG_KEEP as u64) as usize;

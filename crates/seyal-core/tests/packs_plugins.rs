@@ -204,3 +204,57 @@ fn startup_hooks_do_not_run_with_the_pack_off_and_a_fresh_runtime_starts_none() 
     assert_eq!(ok(&r2, "plugin.list", json!({})).as_array().map(Vec::len), Some(0));
     assert!(!out.exists());
 }
+
+fn read_only() -> seyal_core::access::Caller {
+    seyal_core::access::Caller {
+        trust: seyal_core::access::Trust::Managed,
+        scopes: vec!["read".into()],
+        sessions: None,
+        panes: None,
+        hosts: None,
+        actions: None,
+        token: None,
+        approved_for: None,
+        remote_grant: false,
+    }
+}
+
+#[test]
+fn link_handlers_resolve_as_data_under_the_callers_own_scope() {
+    let (r, _d) = runtime("links");
+    let m = json!({"name": "lh", "version": "1", "link_handlers": [
+        {"pattern": "https://docs.example/*", "action": "plugin.list", "params": {"q": "{url}"}},
+        {"pattern": "https://docs.example/*", "action": "pane.new", "params": {"argv": "{url}"}},
+        {"pattern": "https://docs.example/*", "action": "no.such_action"},
+        {"pattern": "https://other.example/*", "action": "plugin.list"}]});
+    let staged = ok(&r, "plugin.stage", json!({"manifest": m}));
+    let url = "https://docs.example/a/b";
+    // Staged but not approved: nothing resolves.
+    assert_eq!(ok(&r, "plugin.resolve_link", json!({"url": url}))["matches"], json!([]));
+    ok(&r, "request.answer", json!({"id": staged["request"], "approve": true}));
+    ok(&r, "plugin.activate", json!({"name": "lh"}));
+
+    // The embedding application holds every scope: both known actions resolve; the unknown one is refused.
+    let full = ok(&r, "plugin.resolve_link", json!({"url": url}));
+    let acts: Vec<&str> = full["matches"].as_array().unwrap().iter().map(|m| m["action"].as_str().unwrap()).collect();
+    assert_eq!(acts, ["plugin.list", "pane.new"]);
+    assert_eq!(full["matches"][0]["params"], json!({"q": url}));
+    assert_eq!(full["refused"][0]["code"], "unknown_method");
+
+    // A read-only caller is not widened: the control action is refused, the read action resolves.
+    let r2 = r.clone();
+    let narrow = seyal_core::access::with_caller(Some(read_only()), move || {
+        r2.call("plugin.resolve_link", json!({"url": url})).unwrap()
+    });
+    let acts: Vec<&str> = narrow["matches"].as_array().unwrap().iter().map(|m| m["action"].as_str().unwrap()).collect();
+    assert_eq!(acts, ["plugin.list"]);
+    let refused: Vec<&str> = narrow["refused"].as_array().unwrap().iter().map(|m| m["action"].as_str().unwrap()).collect();
+    assert_eq!(refused, ["pane.new", "no.such_action"]);
+    assert_eq!(narrow["refused"][0]["code"], "denied");
+
+    // Nothing else matches, a bad url is refused, and the pack off refuses the lookup.
+    assert_eq!(ok(&r, "plugin.resolve_link", json!({"url": "ftp://x"}))["matches"], json!([]));
+    assert_eq!(r.call("plugin.resolve_link", json!({"url": "a\nb"})).unwrap_err().code, "invalid_params");
+    set(&r, "off", false).unwrap();
+    assert_eq!(r.call("plugin.resolve_link", json!({"url": url})).unwrap_err().code, "disabled");
+}

@@ -143,6 +143,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "plugin.info",
             "plugin.list",
             "plugin.logs",
+            "plugin.resolve_link",
             "port.discover",
             "power.report",
             "packs.list",

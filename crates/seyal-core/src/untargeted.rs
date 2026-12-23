@@ -260,6 +260,7 @@ pub const UNTARGETED: &[&str] = &[
     "plugin.link",
     "plugin.list",
     "plugin.logs",
+    "plugin.resolve_link",
     "power.keep_awake",
     "packs.list",
     "power.status",
