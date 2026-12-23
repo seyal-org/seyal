@@ -24,6 +24,7 @@
 //! Only a person turns a pack on or off: the `packs.<id>` keys are consent settings, written only
 //! through `settings.set`.
 
+pub(crate) mod automation;
 pub(crate) mod browser;
 mod gate;
 pub(crate) mod hooks;

@@ -8,7 +8,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    sync::{Arc, Weak},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -874,35 +874,22 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
     json!({"ran": ran, "subscriptions": fired})
 }
 
-/// Background driver: one thread, holds only a weak reference.
-pub fn start(rt: &Arc<Runtime>) {
-    let weak: Weak<Runtime> = Arc::downgrade(rt);
-    rt.life.spawn("seyal-more", move |life| {
-        let mut n = 0u64;
-        loop {
-            if !life.sleep(Duration::from_millis(500)) {
-                return;
-            }
-            let Some(rt) = weak.upgrade() else { return };
-            // Work this thread hands to the pool is admitted under the runtime.
-            let Ok(admission) = rt.life.admit() else {
-                return;
-            };
-            let _scope = admission.enter();
-            let busy = {
-                let g = rt.more.automation.d.locked();
-                !g.sched.schedules.is_empty() || !g.sched.subs.is_empty()
-            };
-            if busy {
-                tick(&rt, now_ms(), false);
-            }
-            n += 1;
-            if n.is_multiple_of(10) {
-                rt.sweep_grant_work();
-                crate::agents::dispatch::auto_tick(&rt);
-            }
-        }
-    });
+/// One pass of the scheduler driver, run about every 500 ms by the Automation pack's tick while
+/// the pack is on (there is no thread of its own). It does work only when a schedule or a
+/// subscription exists.
+pub(crate) fn drive(rt: &Arc<Runtime>) {
+    // Work this pass hands to the pool is admitted under the runtime.
+    let Ok(admission) = rt.life.admit() else {
+        return;
+    };
+    let _scope = admission.enter();
+    let busy = {
+        let g = rt.more.automation.d.locked();
+        !g.sched.schedules.is_empty() || !g.sched.subs.is_empty()
+    };
+    if busy {
+        tick(rt, now_ms(), false);
+    }
 }
 
 #[cfg(test)]

@@ -273,13 +273,13 @@ impl Runtime {
 
     fn busy_reasons(&self) -> Vec<String> {
         let mut why = vec![];
+        // Packs report what they run; a job is the only live object of a kind named `job`.
         let running = self
-            .jobs
-            .locked()
-            .map
+            .packs
+            .live_objects()
             .iter()
-            .filter(|(_, j)| j.0.locked().finished.is_none())
-            .map(|(k, _)| k.clone())
+            .filter(|o| o["kind"] == "job")
+            .filter_map(|o| o["id"].as_str().map(String::from))
             .collect::<Vec<_>>();
         if !running.is_empty() {
             why.push(format!("jobs running: {}", running.join(",")));
@@ -375,11 +375,10 @@ impl Runtime {
                     .iter()
                     .map(|f| json!({"at": f.at, "where": f.place, "message": f.message, "repaired_locks": f.repaired}))
                     .collect();
-                let poisoned: Vec<&str> = [
+                let mut poisoned: Vec<&str> = [
                     ("sessions", self.sessions.is_poisoned()),
                     ("tokens", self.st.tokens.is_poisoned()),
                     ("model", self.model.is_poisoned()),
-                    ("jobs", self.jobs.is_poisoned()),
                     ("settings", self.settings.is_poisoned()),
                     ("work", self.work.is_poisoned()),
                     ("more", self.more.poisoned()),
@@ -393,6 +392,8 @@ impl Runtime {
                 .filter(|(_, p)| *p)
                 .map(|(n, _)| n)
                 .collect();
+                // Packs report their own poisoned locks (Automation: the job table).
+                poisoned.extend(self.packs.locks(false));
                 // A frozen store (rolled back, discarded, deleted, or newer than this build) never
                 // writes to disk again until a restart: its later changes live in memory only.
                 // A store whose lock a panic poisoned is frozen too (see `runtime::POISONED`).
@@ -457,19 +458,7 @@ impl Runtime {
                 for (name, e) in self.st.side_writes.locked().iter() {
                     failing.push(json!({"store": name, "error": e}));
                 }
-                let logs_failed = self
-                    .jobs
-                    .locked()
-                    .map
-                    .values()
-                    // A job busy with a slow rewrite is skipped, not waited for.
-                    .filter(|j| j.0.try_lock().is_ok_and(|g| g.spool_failed))
-                    .count();
-                if logs_failed > 0 {
-                    failing.push(
-                        json!({"store": "job_log", "error": "WriteFailed", "jobs": logs_failed}),
-                    );
-                }
+                failing.extend(self.packs.write_failures());
                 // Files set aside as unusable (kept whole, never deleted by Seyal): names only, in the
                 // state directory and the stores' subdirectories. Nothing bounds how many pile up;
                 // see docs/recovery.md.
@@ -658,6 +647,14 @@ mod tests {
     use crate::sync::LockExt;
     use serde_json::json;
 
+    /// The job table the Automation pack owns.
+    fn jobs_lock(rt: &Runtime) -> &std::sync::Mutex<crate::jobs::Jobs> {
+        rt.packs
+            .state::<crate::packs::automation::AutomationPack>("automation")
+            .and_then(|p| p.jobs_for_test())
+            .unwrap()
+    }
+
     /// A thread that panics while holding a core lock poisons it. Before repair, every later call
     /// that needs the lock would panic too; now the boundary clears the poison and says so. (The
     /// locks of persisted stores are not cleared: they stay frozen, see `f19_state_tests`.)
@@ -674,11 +671,13 @@ mod tests {
             .unwrap()
             .to_string();
         let r2 = rt.clone();
+        // The job table lives in the Automation pack; start it so there is a lock to poison.
+        rt.call("job.list", json!({})).unwrap();
         let out = std::thread::spawn(move || {
             contain(&r2, "an action holding locks", || {
                 let _a = r2.sessions.lock().unwrap();
                 let _b = r2.agents.lock().unwrap();
-                let _c = r2.jobs.lock().unwrap();
+                let _c = jobs_lock(&r2).lock().unwrap();
                 let _d = r2.st.meta.lock().unwrap();
                 panic!("died holding four locks");
             })
@@ -689,7 +688,7 @@ mod tests {
         assert!(
             !rt.sessions.is_poisoned()
                 && !rt.agents.is_poisoned()
-                && !rt.jobs.is_poisoned()
+                && !jobs_lock(&rt).is_poisoned()
                 && !rt.st.meta.is_poisoned()
         );
         // Everything that needs those locks still answers, including the untouched session.

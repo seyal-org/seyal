@@ -162,7 +162,8 @@ impl Runtime {
             // Only "no such job" means it is gone; any other answer keeps it tracked.
             "job" => match access::as_embedding(|| self.call("job.get", json!({"job": e.1}))) {
                 Ok(j) => j["state"] == "running",
-                Err(e) => e.code != "not_found",
+                // A pack that is off stopped its jobs: they are gone.
+                Err(e) => e.code != "not_found" && e.code != "disabled",
             },
             "session" | "forward" | "host" => self.thing_alive(e),
             _ => self
