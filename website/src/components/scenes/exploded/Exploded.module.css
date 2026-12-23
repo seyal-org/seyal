@@ -321,7 +321,7 @@
 }
 
 .facts {
-  margin-top: clamp(28px, 5vw, 56px);
+  margin-top: clamp(72px, 9vw, 128px);
   max-width: 46rem;
   display: grid;
   gap: 12px;

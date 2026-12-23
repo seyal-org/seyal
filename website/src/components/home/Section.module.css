@@ -42,7 +42,3 @@
   }
 }
 
-/* Less empty space between the hero's disclosure and the first section. */
-.field > :first-child {
-  padding-top: clamp(24px, 5vh, 56px);
-}

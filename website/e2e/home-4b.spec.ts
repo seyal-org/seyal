@@ -30,7 +30,7 @@ test.describe('closing sections without JavaScript', () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/');
     for (const name of [
-      'Close the window. Your work keeps going.',
+      'Close the window. Work keeps going.',
       'Everything is an action. Script anything.',
       'Seyal is in preview.',
     ]) {

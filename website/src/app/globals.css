@@ -49,7 +49,8 @@
 }
 
 :root {
-  --pad: clamp(24px, 5vw, 80px);
+  /* Side padding, and past 1440 px the page stops growing: the extra width goes to the gutters. */
+  --pad: max(clamp(24px, 5vw, 80px), calc((100vw - 1440px) / 2));
   --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif;
   --mono: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
@@ -131,6 +132,7 @@ h1 {
 }
 
 p {
+  text-wrap: pretty;
   margin: 0;
 }
 

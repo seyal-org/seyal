@@ -6,7 +6,7 @@ import section from '../../home/Section.module.css';
 import styles from './Exploded.module.css';
 
 /**
- * "Close the window. Your work keeps going." Plain words, claims limited to what the docs say:
+ * "Close the window. Work keeps going." Plain words, claims limited to what the docs say:
  * terminal/session-state.md (what closing a window, closing a pane, quitting and restarting each do),
  * start/concepts.md ("What stays running") and docs/service.md (the service owns the shells and the saved layout).
  * Live handoff of running programs to a new service (docs/adr/0004-live-handoff.md) is not claimed: it has no
@@ -26,29 +26,19 @@ export function Exploded() {
       <div className={styles.pinwrap} data-stage="">
         <div className={styles.pin}>
           <div className={styles.copy}>
-            <h2 id="how-title">Close the window. Your work keeps going.</h2>
+            <h2 id="how-title">Close the window. Work keeps going.</h2>
             <p className={styles.lede}>
-              Your shells run in a background service, not in the window. Close the window and they carry on. Open
-              Seyal again to get back to them.
+              Your shells run in a background service, not in the window. Close the window and they carry on.
             </p>
             <ol className={styles.steps}>
               <li>
                 <h3>The window is a view.</h3>
-                <p>
-                  Tabs, panes and the list of what is running. It is where you look, not where programs run.
-                </p>
               </li>
               <li>
-                <h3>A background service holds the work.</h3>
-                <p>
-                  Your shells and their programs belong to the service, which also saves your layout.
-                </p>
+                <h3>A service holds the work.</h3>
               </li>
               <li>
-                <h3>Close the window. The work stays.</h3>
-                <p>
-                  Open Seyal again and you are back in the same panes.
-                </p>
+                <h3>Open it again. Same panes.</h3>
               </li>
             </ol>
           </div>
@@ -57,15 +47,15 @@ export function Exploded() {
               <div className={styles.diagram}>
                 <div className={`${styles.card} ${styles.cWindow}`}>
                   <b>The window</b>
-                  <span>Title bar, tabs, panes, side panel. What you look at.</span>
+                  <span>What you look at.</span>
                 </div>
                 <div className={`${styles.card} ${styles.cService}`}>
                   <b>The background service</b>
-                  <span>Holds your terminals and your layout. Keeps running with no window.</span>
+                  <span>Holds your shells and layout.</span>
                 </div>
                 <div className={`${styles.card} ${styles.cProgs}`}>
                   <b>Your programs</b>
-                  <span>Shells, and what runs in them. Examples:</span>
+                  <span>What runs in them.</span>
                   <ul aria-label="Examples of programs">
                     <li>build</li>
                     <li>tests</li>
@@ -79,24 +69,20 @@ export function Exploded() {
         </div>
       </div>
       <div className={styles.facts}>
-        <h3>What keeps running</h3>
         <ul>
           <li>
-            <strong>Close the window.</strong> The shells keep running. Seyal may ask first when something is running.
+            <strong>Close the window.</strong> Shells keep running. Seyal may ask first.
           </li>
           <li>
-            <strong>Close a pane.</strong> Its shell stays for 10 seconds, so <kbd>⌘⇧T</kbd> can reopen it.
+            <strong>Close a pane.</strong> <kbd>⌘⇧T</kbd> reopens it for 10 seconds.
           </li>
           <li>
-            <strong>End all shells.</strong> The shells stop and the saved layout stays.
-          </li>
-          <li>
-            <strong>Restart the Mac.</strong> The layout and working directories come back with fresh shells.
+            <strong>Restart the Mac.</strong> The layout comes back with fresh shells.
           </li>
         </ul>
         <p>
           <Link className={styles.link} href="/docs/terminal/session-state/" prefetch={false}>
-            What happens when you close, quit or restart Seyal
+            Close, quit and restart
           </Link>
         </p>
       </div>

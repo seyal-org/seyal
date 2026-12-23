@@ -38,7 +38,7 @@ describe('Home sections (server-rendered content)', () => {
       'Know which one needs you.',
       'Agents hand off. You stay informed.',
       'It asks. You decide, once.',
-      'Close the window. Your work keeps going.',
+      'Close the window. Work keeps going.',
       'Every button is an action.',
       'Seyal is in preview.',
     ]);
@@ -95,16 +95,15 @@ describe('closing view, actions and follow sections', () => {
     const how = document.getElementById('how')!;
     const text = how.textContent ?? '';
     expect(text).not.toMatch(/Synthetic|diagram, not/i);
-    expect(text).toMatch(/Close the window\..*shells keep running/);
-    expect(text).toMatch(/Close a pane\..*10 seconds.*⌘⇧T/);
+    expect(text).toMatch(/Close the window\..*Shells keep running/);
+    expect(text).toMatch(/Close a pane\..*⌘⇧T.*10 seconds/);
     expect(text).not.toMatch(/Close a pane and confirm/);
     expect(text).not.toMatch(/On the development branch/); // one status line on the hero, not a caveat per paragraph
-    expect(text).toMatch(/End all shells\./);
     expect(text).toMatch(/Restart the Mac\..*fresh shells/);
     expect(text).not.toMatch(/scrollback|handoff|seyald|socket/i);
-    expect(within(how).getByText(/Title bar, tabs, panes, side panel/)).toBeInTheDocument();
+    expect(within(how).getByText(/What you look at/)).toBeInTheDocument();
     expect(how.querySelectorAll('ol li')).toHaveLength(3);
-    expect(how.querySelectorAll('h3').length).toBeGreaterThanOrEqual(4);
+    expect(how.querySelectorAll('h3').length).toBeGreaterThanOrEqual(3);
   });
 
   it('doors: four ways in as a radio group, one action', () => {

@@ -146,8 +146,7 @@
   background: radial-gradient(circle, transparent 55%, rgb(130 166 255 / 16%) 100%);
   box-shadow:
     0 0 0 1px rgb(10 12 20 / 55%),
-    inset 0 0 0 1px rgb(255 255 255 / 12%),
-    0 0 28px rgb(130 166 255 / 30%);
+    inset 0 0 0 1px rgb(255 255 255 / 12%);
 }
 
 .label {
