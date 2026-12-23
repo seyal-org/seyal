@@ -379,7 +379,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("keys.export", "reply: metadata class"),
     ("history.policy", "control frame"),
     ("fan.start", "control frame"),
-    ("usage.record", "control frame; every text field at most 128 characters"),
+    (
+        "usage.record",
+        "control frame; every text field at most 128 characters",
+    ),
 ];
 
 #[test]
@@ -743,6 +746,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
+    ("agents_api/prompt.rs", &["agent.prompt"]),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
@@ -790,6 +795,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
     ("session.rs", &[]),
+    // The engine thread's loop: waits on its own channel, never for an action.
+    ("session/engine_loop.rs", &[]),
     // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
     ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
