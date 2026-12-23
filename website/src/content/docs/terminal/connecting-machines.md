@@ -71,7 +71,7 @@ seyal --ctl host.status '{"host_id":"HOST_ID"}'
 
 ### Read the check
 
-`host.check` reports each step separately: `link`, `host_trust`, `authentication` and `platform`. On a machine without the remote Seyal runtime the last item, `seyald_installed`, is false and the overall `ok` is false. The earlier steps can all be true, and a plain SSH shell works. Seyal does not install anything on the remote machine.
+`host.check` reports each step separately: `link`, `host_trust`, `authentication` and `platform`. On a machine without the remote Seyal runtime the last item, `seyald_installed`, is false and the overall `ok` is false. The earlier steps can all be true, and a plain SSH shell works. Seyal does not install anything on the remote machine. `host.check` and `host.ports` log in to the machine with your SSH identity, so a client that holds a limited token needs `control` scope for them (the shared MCP profile includes it; a read-only token does not). From your own terminal with `seyal --ctl` nothing changes.
 
 `host.status` reports the connection state and whether it is stale. A lost managed connection reports `disconnected` in release 2026.12.16. On the development branch it reports `failed` with `error.code` set to `connection_dropped`. (**Not in release 2026.12.16**)
 

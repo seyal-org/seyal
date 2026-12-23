@@ -290,7 +290,20 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
             .iter()
             .find(|a| a["name"] == want["name"])
             .unwrap_or_else(|| panic!("{} was removed or renamed", want["name"]));
-        assert_eq!(got["scope"], want["scope"], "{}", want["name"]);
+        // EXT-01 / EXT-06: an arbitrary argv, and a login to a host with the user's keys, moved
+        // to control; the baseline keeps the old value.
+        let name = want["name"].as_str().unwrap();
+        let scope = if seyal_core::profiles::ARBITRARY_PROGRAM.contains(&name)
+            || ["host.check", "host.ports"].contains(&name)
+        {
+            json!("control")
+        } else if name == "gate.require" {
+            // HNB-02: it decides what counts as passing, so it needs approve.
+            json!("approve")
+        } else {
+            want["scope"].clone()
+        };
+        assert_eq!(got["scope"], scope, "{}", want["name"]);
         let params = got["params"].as_str().unwrap_or_default().to_owned();
         let expected = want["params"].as_str().unwrap();
         // settings.set gained the optional `confirm` for turning a pack off with live objects.
@@ -308,6 +321,13 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
                 "provider_session?, wait?",
                 "provider_session?, agent_token?, wait?",
             )
+        } else if want["name"] == "gate.require" {
+            // HNB-02: the argv of each check is stored with the gate (optional in the schema so
+            // an older caller gets an explicit error, not a parse failure).
+            "{dir, checks:[string], commands?:{check:[string]}, allow_claimed?}".to_owned()
+        } else if want["name"] == "gate.run" {
+            // HNB-02: only the stored argv runs; a caller's argv is refused.
+            "{dir, check, argv?:[string], timeout_ms?}".to_owned()
         } else if want["name"] == "forward.close" {
             // Targeted by the forward's host: the optional `host_id` was added.
             "{forward_id, host_id?}".to_owned()

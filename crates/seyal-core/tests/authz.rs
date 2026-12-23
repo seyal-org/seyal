@@ -1241,7 +1241,13 @@ fn the_profile_preview_names_the_programs_it_can_run_and_the_dynamic_actions() {
     // EXT-01, ARC-04, UIX-04: the preview says what the default mcp profile really grants.
     let v = seyal_core::profiles::find("mcp").unwrap().view(false);
     let runs = v["runs_programs"].to_string();
-    assert!(runs.contains("job.start"), "{runs}");
+    // EXT-01: job.start and script.exec run any argv, so the profile no longer resolves to them.
+    assert!(
+        !runs.contains("job.start") && !runs.contains("script.exec"),
+        "{runs}"
+    );
+    assert!(runs.contains("isolation.run"), "{runs}");
+    assert!(v["excluded_programs"].to_string().contains("job.start"));
     assert!(v["dynamic_actions"].as_str().unwrap().contains("@dynamic"));
     assert!(v["opt_in"].as_str().unwrap().contains("mcp.grant"));
     assert!(v["tool_list"].as_str().unwrap().contains("not what"));
@@ -1275,4 +1281,54 @@ fn authority_actions_need_admin_or_approve_and_no_listed_action_is_unknown() {
     // These are answered by the connection itself (server.rs), not by `Runtime::call`.
     unserved.retain(|n| !matches!(*n, "core.restrict" | "core.auth"));
     assert!(unserved.is_empty(), "listed but not served: {unserved:?}");
+}
+
+#[test]
+fn arbitrary_program_actions_need_control_and_no_profile_reaches_them() {
+    // EXT-01: a caller-supplied argv is control authority, not task authority.
+    for n in seyal_core::profiles::ARBITRARY_PROGRAM {
+        let a = ACTIONS.iter().find(|a| a.name == *n).unwrap();
+        assert_eq!(a.scope, "control", "{n}");
+        for p in seyal_core::profiles::PROFILES {
+            assert!(
+                !p.actions_for(true).iter().any(|x| x == n),
+                "{} reaches {n}",
+                p.name
+            );
+        }
+    }
+    let rt = Runtime::new();
+    let mut task = reader(&[]);
+    task.scopes = vec!["read".into(), "input".into(), "task".into()];
+    task.sessions = None;
+    task.panes = None;
+    task.hosts = None;
+    for (n, p) in [
+        ("job.start", json!({"argv": ["/bin/true"]})),
+        (
+            "script.exec",
+            json!({"argv": ["/bin/true"], "host": "local"}),
+        ),
+    ] {
+        let e = access::with_caller(Some(task.clone()), || rt.call(n, p.clone())).unwrap_err();
+        assert_eq!(e.code, "denied", "{n}: {e:?}");
+    }
+}
+
+#[test]
+fn host_probes_that_log_in_with_the_users_keys_need_control() {
+    // EXT-06: host.check and host.ports open an ssh login; host.status (a local probe) stays read.
+    let scope = |n: &str| ACTIONS.iter().find(|a| a.name == n).unwrap().scope;
+    assert_eq!(scope("host.check"), "control");
+    assert_eq!(scope("host.ports"), "control");
+    assert_eq!(scope("host.status"), "read");
+    let rt = Runtime::new();
+    let mut c = reader(&[]);
+    c.sessions = None;
+    c.hosts = None;
+    for n in ["host.check", "host.ports"] {
+        let e = access::with_caller(Some(c.clone()), || rt.call(n, json!({"host_id": "h"})))
+            .unwrap_err();
+        assert_eq!(e.code, "denied", "{n}: {e:?}");
+    }
 }

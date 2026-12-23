@@ -39,15 +39,15 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "gate.require",
-        description: "Set the checks a worktree needs before it counts as ready; allow_claimed lets manually recorded results count",
-        scope: "control",
-        params: "{dir, checks:[string], allow_claimed?}",
+        description: "Set the checks a worktree needs before it counts as ready, with the argv stored for each check (commands:{check:[argv]} names every check). allow_claimed lets manually recorded results count. Needs approve: it decides what counts as passing",
+        scope: "approve",
+        params: "{dir, checks:[string], commands?:{check:[string]}, allow_claimed?}",
     },
     ActionSpec {
         name: "gate.run",
-        description: "Run a check command in the worktree as a job and record the observed result against the exact HEAD and diff; evidence is void if the tree changed while it ran",
+        description: "Run the command gate.require stored for a check, in the worktree as a job, and record the observed result against the exact HEAD and diff; evidence is void if the tree changed while it ran. A caller's own argv is refused. A gate stored without commands (legacy) cannot run",
         scope: "control",
-        params: "{dir, check, argv:[string], timeout_ms?}",
+        params: "{dir, check, argv?:[string], timeout_ms?}",
     },
     ActionSpec {
         name: "gate.record",
@@ -81,6 +81,10 @@ pub struct Evidence {
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Gate {
     pub checks: Vec<String>,
+    /// The argv of each check, stored by `gate.require`. Empty for a gate stored before commands
+    /// existed (`legacy`): it stays readable and takes manual records, but `gate.run` refuses it.
+    #[serde(default)]
+    pub commands: std::collections::BTreeMap<String, Vec<String>>,
     pub allow_claimed: bool,
     pub evidence: Vec<Evidence>,
 }
@@ -88,6 +92,50 @@ pub struct Gate {
 #[derive(Serialize, Deserialize, Default)]
 pub struct Data {
     pub gates: std::collections::BTreeMap<String, Gate>,
+}
+
+impl Gate {
+    /// A gate with a check that has no stored command: made before `gate.require` stored them.
+    pub fn legacy(&self) -> bool {
+        self.checks.iter().any(|c| !self.commands.contains_key(c))
+    }
+}
+
+/// The commands of a `gate.require`: one argv for every check and for no other name.
+fn commands_of(
+    p: &Value,
+    checks: &[String],
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, crate::proto::ErrorBody> {
+    let named = p["commands"].as_object().ok_or_else(|| {
+        err(
+            "invalid_params",
+            "commands:{check:[argv]} is required: gate.run runs only the command stored here",
+        )
+    })?;
+    let mut out = std::collections::BTreeMap::new();
+    for (name, v) in named {
+        let argv: Vec<String> = serde_json::from_value(v.clone())
+            .map_err(|_| err("invalid_params", "each command is an argv array of strings"))?;
+        if !checks.contains(name)
+            || argv.is_empty()
+            || argv.len() > 64
+            || argv.iter().any(|a| a.len() > 4096 || a.contains('\0'))
+            || argv[0].trim().is_empty()
+        {
+            return Err(err(
+                "invalid_params",
+                format!("command for {name}: a named check, 1-64 arguments of up to 4096 bytes"),
+            ));
+        }
+        out.insert(name.clone(), argv);
+    }
+    if let Some(missing) = checks.iter().find(|c| !out.contains_key(*c)) {
+        return Err(err(
+            "invalid_params",
+            format!("check {missing} has no command in commands"),
+        ));
+    }
+    Ok(out)
 }
 
 /// [`canon`] for a directory the caller names: it must be a repository the caller may use.
@@ -137,6 +185,7 @@ pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::prot
     let ready = !rows.is_empty() && rows.iter().all(|r| r["state"] == "satisfied");
     Ok(Some(
         json!({"dir": dir, "revision": rev, "fingerprint": clip(&fp, 16), "checks": rows, "ready": ready,
+        "legacy": g.legacy(),
         "merge_authority": false, "agent_turn_end_grants_merge": false, "note": "ready means the required checks hold for this exact state; merging still needs a person"}),
     ))
 }
@@ -280,9 +329,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             {
                 return Err(err("invalid_params", "1-32 check names of up to 64 bytes"));
             }
+            let commands = commands_of(&p, &checks)?;
             let mut g = rt.more.review.d.locked();
             let e = g.attrib.gates.entry(dir.clone()).or_default();
             e.checks = checks;
+            e.commands = commands;
             e.allow_claimed = p["allow_claimed"] == true;
             drop(g);
             rt.more.review.save();
@@ -291,15 +342,37 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "gate.run" | "gate.record" => {
             let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let check = str_arg(&p, "check")?.to_string();
-            if !rt.more.review.d.locked().attrib.gates.contains_key(&dir) {
+            if m == "gate.run" && !p["argv"].is_null() {
                 return Err(err(
-                    "not_found",
-                    "no gate is set for this directory (gate.require)",
+                    "invalid_params",
+                    "gate.run runs only the command stored by gate.require; it takes no argv",
+                ));
+            }
+            let stored = {
+                let g = rt.more.review.d.locked();
+                let Some(gate) = g.attrib.gates.get(&dir) else {
+                    return Err(err(
+                        "not_found",
+                        "no gate is set for this directory (gate.require)",
+                    ));
+                };
+                if !gate.checks.contains(&check) {
+                    return Err(err(
+                        "invalid_params",
+                        format!("{check} is not a required check of this gate"),
+                    ));
+                }
+                gate.commands.get(&check).cloned()
+            };
+            if m == "gate.run" && stored.is_none() {
+                return Err(err(
+                    "not_configured",
+                    "this gate was stored without commands (legacy) and cannot run a check; set it again with gate.require and commands",
                 ));
             }
             let (rev, fp) = tree_state(&dir)?;
             let (passed, source, void) = if m == "gate.run" {
-                let id = rt.call("job.start", json!({"argv": p["argv"], "cwd": dir}))?["job"]
+                let id = rt.call_implied("job.start", json!({"argv": stored, "cwd": dir}))?["job"]
                     .as_str()
                     .unwrap_or("")
                     .to_string();
