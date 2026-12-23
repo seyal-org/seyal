@@ -136,8 +136,7 @@ pub(super) fn open_saved_host_tab_call(item: &Item, pane: &str) -> Option<(&'sta
 }
 
 // ---------------------------------------------------------------- the chip
-
-/// What the chip says for a pane whose location Core does not know.
+/// The chip of a pane whose location Core does not know: never this machine (#431).
 pub(super) const UNKNOWN_LOCATION: &str = "Location unknown";
 
 /// What the sidebar-footer chip and the rail tile show.
@@ -229,7 +228,6 @@ impl App {
             });
         }
         if row.endpoint_unknown {
-            // Never "this machine": Core cannot say where the pane runs (#431).
             return Some(Chip {
                 label: UNKNOWN_LOCATION.to_owned(),
                 link: None,

@@ -706,6 +706,23 @@ mod endpoint_tests {
             .find(|r| r["session"] == sid.as_str());
         assert_eq!(listed.unwrap()["endpoint"], "unknown");
         assert!(rt.inherited_cwd(&pane).is_none());
+        rt.call(
+            "settings.set",
+            json!({"key": "term.title_template", "value": "{host}"}),
+        )
+        .unwrap();
+        let titles = rt.call("pane.titles", json!({})).unwrap();
+        let title = |p: &str| {
+            titles
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["pane"] == p)
+                .unwrap()["title"]
+                .clone()
+        };
+        assert_eq!(title(&pane), "unknown", "the {{host}} title is never local");
+        assert_eq!(title(local["pane"].as_str().unwrap()), "local");
 
         // A broadcast that reaches it asks first and names it.
         for p in [local["pane"].as_str().unwrap(), pane.as_str()] {
