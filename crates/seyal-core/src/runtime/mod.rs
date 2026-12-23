@@ -28,6 +28,8 @@ pub mod capability;
 pub(crate) mod embedder;
 #[cfg(test)]
 mod f19_state_tests;
+#[cfg(test)]
+mod restore_no_shell_tests;
 pub mod families;
 pub mod help;
 mod hints;

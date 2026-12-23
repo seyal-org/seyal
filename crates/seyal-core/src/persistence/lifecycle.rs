@@ -316,6 +316,8 @@ impl Runtime {
                 Err(e) => failed.push(json!({"session": session, "error": e.message})),
             }
         }
+        // Replaced, not added to: every pane without a session was just tried again, so this list
+        // is the whole answer.
         *self.st.restore_failed.locked() = failed
             .iter()
             .filter_map(|f| f["session"].as_str().map(String::from))
