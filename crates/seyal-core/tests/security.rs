@@ -26,9 +26,12 @@ fn serve(rt: Arc<Runtime>) -> PathBuf {
 }
 
 fn denied(c: &mut Client, m: &str, p: Value) -> bool {
-    c.call(m, p)
-        .err()
-        .is_some_and(|e| e.to_string().starts_with("denied"))
+    c.call(m, p).err().is_some_and(|e| {
+        // A host or context outside the grant answers `missing_scope` (#457), anything else
+        // outside it `denied`.
+        let e = e.to_string();
+        e.starts_with("denied") || e.starts_with("missing_scope")
+    })
 }
 
 fn sleeper(rt: &Arc<Runtime>) -> String {

@@ -5,9 +5,9 @@ use super::super::ActionSpec;
 pub(super) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "agent.start",
-        description: "Start an agent (known kind or explicit argv) in its own PTY. placement tab|split|auto picks where: from a running agent the default is a new tab named after the agent; auto splits the longer side of the anchor pane (a grid) until agents.auto_tab_cap panes, then opens a tab. Name defaults to the kind (made unique); parent defaults to the calling agent. prompt is written once the agent is idle. The program must exist and be executable; wait_ready waits for a settled first screen, exit or timeout",
+        description: "Start an agent (known kind or explicit argv) in its own PTY. placement tab|split|auto picks where: from a running agent the default is a new tab named after the agent; auto splits the longer side of the anchor pane (a grid) until agents.auto_tab_cap panes, then opens a tab. Name defaults to the kind (made unique); parent defaults to the calling agent. prompt is written once the agent is idle. worktree is a name, or {repo, name, branch?}: a new git worktree (and branch) made first, which becomes cwd. The program must exist and be executable; wait_ready waits for a settled first screen, exit or timeout",
         scope: "control",
-        params: "{name?, kind?, argv?, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:name|{repo?,name?}, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
+        params: "{name?, kind?, argv?, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:string|object, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
     },
     ActionSpec {
         name: "agent.list",
@@ -113,7 +113,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "worktree.remove",
-        description: "Remove a worktree checkout only (never its branch); refuses uncommitted or unmerged work unless force",
+        description: "Remove a worktree checkout only (never its branch); refuses uncommitted or unmerged work unless force, and always refuses a worktree Seyal did not create",
         scope: "control",
         params: "{repo, name, force?}",
     },
@@ -125,9 +125,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "changes.get",
-        description: "Observed changes since a baseline or a recorded start: added, modified, deleted, renamed and untracked files, commits made since, what was dirty at the start, bounded diff",
+        description: "Observed changes since a baseline or a recorded start: added, modified, deleted, renamed and untracked files, commits made since, what was dirty at the start, bounded diff. With `agent` instead of `path`: the changes of every repository that agent works in (its home first), each without the diff",
         scope: "read",
-        params: "{path, baseline?, begin?}",
+        params: "{path?, agent?, baseline?, begin?}",
     },
     ActionSpec {
         name: "checkpoint.create",

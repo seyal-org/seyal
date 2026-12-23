@@ -236,6 +236,7 @@ pub const CANCELLED_WITH_CALLER: &[&str] = &[
     "job.match",
     "request.wait",
     "agent.wait",
+    "agent.await",
     "agent.wait_regex",
     "agent.prompt",
 ];

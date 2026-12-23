@@ -209,6 +209,10 @@ const METADATA_METHODS: &[&str] = &[
     // byte budget with a visible `truncated` marker; far above a control frame by design.
     "diagnostics.bundle",
     "app.diagnostics",
+    "kube.contexts",
+    "kube.pods",
+    "connections.environments",
+    "worktree.repositories",
 ];
 
 /// A listing or search: every `*.list`, `*_list` (`agent.queue_list`) and `*.search` method returns a collection kept under a

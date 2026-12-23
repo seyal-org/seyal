@@ -37,7 +37,7 @@ Filter `settings.list` by `query` or by the key's first part with `section` (`ui
 On the development branch, `offset` and `limit` page the list. A page shorter than `limit` is the last.
 Pass `presentation:true` to either action to get the window section, label, help, control kind, option labels, unit, group, `consent`, `readonly` and `file_only` from `settings_meta.rs`. The full list with presentation data fits one reply. (**Not in release 2026.12.16** applies to pagination and `presentation`.)
 
-**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns` and `palette.favorites`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the six added keys and the Settings window.) The development branch also lists `state.backup_days` and `env.refused_names` there.
+**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns`, `palette.favorites` and `remote.ssh_config_path`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the seven added keys and the Settings window.) The development branch also lists `state.backup_days` and `env.refused_names` there.
 
 The development Settings window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. (**Not in release 2026.12.16** applies to the Settings window and `activity.min_age_secs`.) Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
 
@@ -72,13 +72,13 @@ The colour entry matches the exact workspace name on each machine. Right-click a
 layout state through the API takes priority until you change that workspace's colour in the window.
 
 **Keys**: `[keys] split_right = "cmd+d"`, or `"none"` to switch the name's core default off. A name is an action id or one
-of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 supplies defaults for each configured prefix. On the development branch, press **Tab** in the palette and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces any previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) The file’s bindings and runtime overrides take precedence over defaults.
+of the short names listed in the example file. Sequences use spaces (`"ctrl+b d"`). Release 2026.12.16 supplies defaults for each configured prefix. On the development branch, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It replaces any previous preset and installs sequences for the first prefix. Add explicit bindings for additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) The file’s bindings and runtime overrides take precedence over defaults.
 Term's fixed leader shortcuts (docs/term-keys.md) are outside the registry, so `"none"` cannot disable them. On the development branch, `[keys]` refuses bindings for actions that hold `approve` or `admin`, or change settings, approvals or access. Both `config check` and `config.issues` report the entry as not allowed. The `keys.bind`, `keys.unbind`, `keys.reset` and `keys.preset` actions refuse any token. (**Not in release 2026.12.16**)
 
 **Command names.** The following palette customizations are **Not in release 2026.12.16**. The palette shows customer titles and descriptions that Core ships as data
 (`crates/seyal-core/src/action_catalogue.toml`: title, one-line description, group, visibility `primary`,
-`advanced` or `automation`). An action the catalogue does not list gets a verb-first title generated from its id
-(`pane.split_auto` reads "Split auto pane") and `advanced` visibility (`automation` for read-only and input
+`advanced` or `automation`). An action the catalogue does not list is never shown in the palette; it stays available to the CLI and MCP, where its title is generated from its id
+(`pane.split_auto` reads "Split auto pane") and its visibility is `advanced` (`automation` for read-only and input
 actions). Override any field, or add keywords, per action id; a bad value is ignored and the default stays. An action that approves, answers or administers keeps its shipped title and description:
 
 ```toml
@@ -89,8 +89,8 @@ keywords = ["carve"]
 visibility = "advanced"
 ```
 
-`popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start_preset` and `agent.handover` is advanced; **Start Agent…** is a main command); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
+`popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The empty palette lists only
+primary commands (agent-to-agent orchestration such as `agent.handover` is advanced; **New Agent Task…** is a main command). An action with no catalogue entry, such as `agent.start_preset`, is never listed; an `[actions."id"]` entry in config.toml changes how a listed action looks but does not add one to the palette; typing finds advanced catalogue commands too, after the primary ones, under **Advanced**. There is no advanced switch, and Tab only opens the choices of a command that is a single choice. The setting `palette.keep_advanced` is gone; an old config file that still sets it loads without a problem and the value is ignored. (**Not in release 2026.12.16**)
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -116,7 +116,7 @@ engine's defaults. `auto`, `dark` and `light` are what older Settings windows wr
 they are read as `app`, so a file an older window wrote follows the theme (so do `term.theme_mode = "auto"` with the default
 names `light` and `dark`). `theme.apply` with one of those older names still pins what it asked for. While an override is
 in force, Settings › Themes says so and offers **Use theme colours**; `theme.resolve` reports `override: true`. An interface
-font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
+font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports the operating system appearance and reacts to changes, including while a Light or Dark pin is in force. Core applies a Light or Dark `ui.appearance` pin to the app theme. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -124,8 +124,10 @@ and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
-**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
-each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
+**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`. On the development branch, Settings > Themes offers
+**System**, **Light** and **Dark**. System follows the operating system. Light or Dark pins that side, including the native
+window appearance, until you choose System again. (**Not in release 2026.12.16** applies to the Settings control.) Settings shows
+one theme for each appearance and marks the one in use. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 On the development branch, the workspace colour appears on the orb in the title bar, in its dropdown and on workspace rows in the sidebar. (**Not in release 2026.12.16**)
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
@@ -161,7 +163,7 @@ request is shown and Allow is answered. Reject answers no at once. The visible s
 that begin to wait and agents that fail; short feedback for something you just did (the key that finds nothing
 waiting, a copy, a font size) shows briefly, repeats merge into one with a count, and none of it is kept in the inbox
 or counted on the bell. `all` also shows a toast when an agent finishes a turn or exits (it fades after about ten
-seconds). `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. The inbox remains available.
+seconds). `off` hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. The inbox remains available.
 An agent toast reads `workspace > tab` then the message, and has **Jump**, which goes to that toast's own agent
 (its tab and workspace come to the front), and **Later**, which closes it; a waiting toast also closes by itself
 once the agent no longer waits. Error pop-ups have no timer. Toasts are announced to assistive technology and stack
@@ -226,7 +228,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force |
+| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force. Settings > Themes offers System, Light and Dark. A Light or Dark pin also sets the native window appearance. (**Not in release 2026.12.16** applies to the Settings control.) |
 | `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif. (**Not in release 2026.12.16**) |
 | `ui.light_palette` | `"light"` | config file | The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.dark_palette` | `"graphite"` | config file | The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
@@ -337,13 +339,13 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `notify.channel` | `"in_app"` | app data | Core labels alerts `in_app`, `system` or `outer`, or suppresses them with `off`. Development Term uses `in_app` and `system` for desktop delivery. (**Not in release 2026.12.16** applies to Term’s routing.) |
+| `notify.channel` | `"in_app"` | app data | Core labels alerts `in_app` or `system`, or suppresses them with `off`. `outer` was never delivered by the window and is no longer accepted: a config that sets it reports an invalid choice. Development Term uses `in_app` and `system` for desktop delivery. (**Not in release 2026.12.16** applies to Term’s routing.) |
 | `notify.position` | `"top_right"` | app data | Preferred corner in Core’s alert data. Development Term places in-app pop-ups at the bottom right. (**Not in release 2026.12.16** applies to these pop-ups.) |
 | `notify.delay_ms` | `0` | app data | Milliseconds in Core’s alert data. The development background service sends eligible system alerts immediately at zero. After a positive delay, it sends only if the alert is still unread. In-app pop-ups and embedded system notifications have no such delay. (**Not in release 2026.12.16** applies to desktop delivery.) |
 | `notify.sound_done` | `"chime"` | app data | Sound name in Core’s completion alerts. Development Core also includes it in failure and finished-turn alerts and development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
-| `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. (**Not in release 2026.12.16**) |
+| `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. (**Not in release 2026.12.16**) |
 | `ui.attention_snooze_minutes` | `60` | config file | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly, with no new pop-up, when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |
 
@@ -380,9 +382,9 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | `keys.prefix` | `"ctrl+b"` | app data | Prefix chords for key sequences, comma separated (at most three aliases) |
 | `keys.sequence_timeout_ms` | `900` | app data | How long a started key sequence waits for its next chord before cancelling |
 | `keys.repeat_ms` | `600` | app data | How long a repeatable binding stays armed after it ran (0: never) |
-| `palette.keep_advanced` | `false` | app data | Keep advanced commands visible in the command palette between openings. (**Not in release 2026.12.16**) |
 | `palette.favorites` | `""` | app data | Commands the palette lists first under **Favorites** when nothing is typed: action ids (a variant as `id#Title`), comma separated, at most 20. An id that no longer exists is skipped. The palette's favorite key and `settings.set` change it; the file can set it too. (**Not in release 2026.12.16**) |
 | `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. (**Not in release 2026.12.16**) |
+| `palette.actions_key` | `""` | app data | Chord that opens the actions menu of the highlighted row in the palette and its lists. Empty: ⌘K on macOS, Ctrl+K elsewhere. One chord in normal form with `ctrl`, `alt` or `cmd`. Only palette and list keys: a terminal pane keeps the chord. (**Not in release 2026.12.16**) |
 
 ### Advanced
 
@@ -418,6 +420,50 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | `core.max_connections` | `128` | app data | Most client connections held at once, one thread each (1 to 1024); one past it is refused with `busy`. Applies to the next connection |
 | `core.max_waiting` | `96` | app data | Most requests served at once that wait for an event, a screen change or a timeout (1 to 512); one past it is refused with `busy`. Applies to new connections |
 
+### Connections
+
+Environment labels and protected targets (CONN-004). Labels themselves are the `[environments.<name>]` tables below. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `connections.revoke_close_panes` | `false` | app data | When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them; the forwards the grant opened are always closed (**Not in release 2026.12.16**) |
+| `connections.protection` | `true` | app data | The one switch for protected targets (Settings > General > Connections). On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent's input or commands there need a grant issued with `protected:true` (`protected_target` otherwise). Ordinary typing is never intercepted. Off turns every protection off; labels still show (**Not in release 2026.12.16**) |
+
+**Environment labels** (`[environments.<name>]`, a file table like `[workspace_colors]`). Seyal ships `dev`, `staging` and `prod`; only `prod` is protected. A table with a shipped name changes it; any other lowercase name (letters, digits, `-`, `_`, up to 32 characters; at most 16 `[environments.*]` tables) adds one. Fields, all optional: `display` (shown text), `color` (`#RRGGBB`), `protected` (bool), `groups` (saved-host groups, matched without case) and `contexts` (Kubernetes context names, matched exactly). A table with a bad field is left out whole and reported by `config check`. A saved host's own `environment` (`host.add` / `host.edit`) wins over its group; an ssh pane opened on the same destination as a saved host takes that host's label; a pane opened with `kube.open_pane` takes the label listing its context. The pane keeps its label across attach, restart and live handoff. `connections.environments` lists the labels in force. (**Not in release 2026.12.16**)
+
+```toml
+[environments.prod]
+display = "Production"
+groups = ["Production"]
+contexts = ["prod-eu"]
+
+[environments.dr]
+color = "#225588"
+protected = true
+```
+
+### Kubernetes
+
+Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime](runtime.md#kubernetes-contexts)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs: `kubectl config view` to list contexts (it reads only local files, runs no auth plugin and never calls a cluster), and, only when a person or a granted agent asks, `get pods` and the pod panes of `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward`: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
+| `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
+| `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+| `kube.exec_shell` | `"sh"` | app data | The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer (**Not in release 2026.12.16**) |
+### SSH keys
+
+Used by `sshkey.list`, `sshkey.generate`, `sshkey.add_to_agent` and `host.install_key` (see [runtime](runtime.md#ssh-keys)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `remote.ssh_key_dir` | `"~/.ssh"` | app data | The folder Seyal lists SSH keys from (`~/` is the home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (**Not in release 2026.12.16**) |
+| `remote.ssh_keygen_path` | `"ssh-keygen"` | app data | The ssh-keygen Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `remote.ssh_copy_id_path` | `"ssh-copy-id"` | app data | The ssh-copy-id `host.install_key` runs in a pane to install a public key on a saved host: a name looked up on PATH or an absolute path. When it is not found, one documented POSIX sh command through ssh is used (**Not in release 2026.12.16**) |
+| `remote.ssh_add_path` | `"ssh-add"` | app data | The ssh-add Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+
 ### Limits
 
 Set these limits in the config file. Some also appear in Settings, such as the timeline limits under Advanced.
@@ -435,6 +481,10 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `state.backup_days` | `90` | app data | Days Seyal keeps the older copies it leaves beside its saved files (`.vN.bak`, `.corrupt-*`, `.prev` and `more.json.pre-split`) before removing them, at start and every hour. Range 0 to 3650; 0 keeps them for ever. The saved files themselves are never removed, and `privacy.delete` still removes the copies at once. After a copy expires, `state.rollback` for that file has nothing to restore. (**Not in release 2026.12.16**) |
 | `env.refused_names` | `""` | app data | Environment variable names (comma-separated or a JSON array; a trailing `*` means every name starting with it, any case) that a workspace's `env` and `terminal.pane_env` may not set, in addition to the fixed list Seyal always refuses (`SEYAL_*`, `LD_*`, `DYLD_*`, `PATH`, `HOME`, `SHELL`, `TERM` and shell or runtime start-up variables). It can only add: no setting or file removes the fixed list. An entry that is not a variable name is reported by `config.check`. (**Not in release 2026.12.16**) |
 | `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.activity_max_bytes` | `4194304` | app data | Largest size of `remote-activity.jsonl` (64 KiB to 64 MiB); oldest entries dropped first (**Not in release 2026.12.16**) |
+| `remote.transfer_max_bytes` | `4294967296` | app data | Largest file one upload or download may move (1 MiB to 4 GiB); a larger file is refused before any byte is sent (**Not in release 2026.12.16**) |
+| `remote.activity_max_days` | `90` | app data | Days an entry of `remote-activity.jsonl` is kept (1 to 3650) (**Not in release 2026.12.16**) |
+| `remote.ssh_config_path` | `""` | app data | OpenSSH client config that `host.import_ssh_config` reads when no path is given (empty: `~/.ssh/config`). A file other than `~/.ssh/config` is passed to ssh with `-F` when an imported host connects (**Not in release 2026.12.16**) |
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
 | `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
 | `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |

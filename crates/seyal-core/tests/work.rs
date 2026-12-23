@@ -616,10 +616,12 @@ fn the_mcp_profile_still_verifies_with_the_command_a_person_configured() {
         sessions: None,
         panes: None,
         hosts: None,
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
     };
     seyal_core::profiles::find("mcp").unwrap().narrow(&mut c);
     assert!(!c.actions.as_ref().unwrap().iter().any(|a| a == "job.start"));

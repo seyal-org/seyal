@@ -1246,7 +1246,11 @@ fn every_adapter_applies_the_same_scope_and_target_checks() {
     assert!(!tool_text(&r[0]).0, "{}", tool_text(&r[0]).1);
     for i in [1, 2, 3, 4] {
         let (err, text) = tool_text(&r[i]);
-        assert!(err && text.starts_with("denied"), "call {i}: {text}");
+        // A host outside the grant answers `missing_scope` (#457), anything else `denied`.
+        assert!(
+            err && (text.starts_with("denied") || text.starts_with("missing_scope")),
+            "call {i}: {text}"
+        );
     }
     // 3. The same limits hold for a plain socket client presenting that token, and for panes
     //    and hosts, not only sessions.

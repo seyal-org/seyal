@@ -106,7 +106,12 @@ const RULE: &[(&str, N)] = &[
     ("auto", Leaf),
     ("wait", Leaf),
 ];
-const PERM: &[(&str, N)] = &[("name", Leaf), ("args", Leaf), ("weakens", Leaf)];
+const PERM: &[(&str, N)] = &[
+    ("name", Leaf),
+    ("args", Leaf),
+    ("weakens", Leaf),
+    ("about", Leaf),
+];
 const EVENT: &[(&str, N)] = &[("event", Leaf), ("report", Leaf)];
 const HOOK_RULE: &[(&str, N)] = &[
     ("event", Leaf),
@@ -748,6 +753,7 @@ const BUNDLED: &[&str] = &[
     include_str!("profiles/pi.toml"),
     include_str!("profiles/droid.toml"),
     include_str!("profiles/copilot.toml"),
+    include_str!("profiles/bob.toml"),
 ];
 
 /// The manifest the bundled profiles make. They are compiled-in data checked by tests, so one

@@ -360,6 +360,7 @@ impl Runtime {
     /// Canonical authorized roots: `files.roots` plus the state directory, minus Seyal's own
     /// stores inside it (see `refuse_state`).
     pub fn read_roots(&self) -> Vec<PathBuf> {
+        let confirmed = CONFIRMED_DIR.with(|c| c.borrow().clone());
         let mut v: Vec<PathBuf> = self
             .more
             .core
@@ -377,6 +378,7 @@ impl Runtime {
                 .as_ref()
                 .and_then(|d| std::fs::canonicalize(d).ok()),
         );
+        v.extend(confirmed);
         v
     }
 
@@ -851,5 +853,30 @@ mod fs_confinement_tests {
         assert!(open_absolute_dir(&alias.join("child")).is_err());
 
         crate::test_support::remove_own(&base).unwrap();
+    }
+}
+
+thread_local! {
+    /// The one folder a person confirmed for the transfer running on this thread (see
+    /// [`ConfirmedDir`]); never stored, never set from the wire.
+    static CONFIRMED_DIR: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A person's confirmation of one local folder for the call in progress (CONN-013): the transfer
+/// card names the exact file, so its folder counts as authorized until this guard drops. Seyal's
+/// own stores stay refused (`refuse_state`). Only an unrestricted caller may open one.
+pub(crate) struct ConfirmedDir;
+
+impl ConfirmedDir {
+    pub(crate) fn open(dir: &Path) -> Option<ConfirmedDir> {
+        let canon = std::fs::canonicalize(dir).ok()?;
+        CONFIRMED_DIR.with(|c| *c.borrow_mut() = Some(canon));
+        Some(ConfirmedDir)
+    }
+}
+
+impl Drop for ConfirmedDir {
+    fn drop(&mut self) {
+        CONFIRMED_DIR.with(|c| *c.borrow_mut() = None);
     }
 }

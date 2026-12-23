@@ -58,18 +58,19 @@ fn pane_folders(rt: &Arc<Runtime>) -> (Vec<PathBuf>, Option<PathBuf>) {
             .and_then(|w| w.tabs.get(w.active_tab))
             .and_then(|t| t.focus.clone())
     };
-    let remote: std::collections::HashSet<String> = rt
+    // Sessions known to run here; one whose location is unknown is not (#431).
+    let local: std::collections::HashSet<String> = rt
         .st
         .meta
         .locked()
         .iter()
-        .filter(|(_, m)| m.host.is_some())
+        .filter(|(_, m)| !m.off_this_machine())
         .map(|(s, _)| s.clone())
         .collect();
     let mut dirs = Vec::new();
     let mut focused = None;
     for row in rt.pane_titles(None).unwrap_or_default() {
-        let Some(sid) = row["session"].as_str().filter(|s| !remote.contains(*s)) else {
+        let Some(sid) = row["session"].as_str().filter(|s| local.contains(*s)) else {
             continue;
         };
         // Only the process-verified folder: what a shell reports is output, not evidence.

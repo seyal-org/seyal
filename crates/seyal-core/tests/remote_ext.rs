@@ -16,7 +16,11 @@ use seyal_core::{client::Client, runtime::Runtime, server};
 
 const FAKE_SSH: &str = r#"#!/bin/sh
 D="$(dirname "$0")"
-echo "$*" >> "$D/log"
+# A run with a very long command line (the remote activity tests send multi-kilobyte arguments)
+# is not logged: a long line is written in pieces and would interleave with the lines other
+# tests read from this shared log.
+line="$*"
+[ "${#line}" -le 1000 ] && printf '%s\n' "$line" >> "$D/log"
 PATH="$D:$PATH"
 ctl=""; op=""; master=0; fwd=""; interactive=0
 while [ $# -gt 0 ]; do
@@ -26,7 +30,7 @@ while [ $# -gt 0 ]; do
     -O) op="$2"; shift 2;;
     -tt) interactive=1; shift;;
     -p|-i|-J) shift 2;;
-    -L|-R) fwd="$2"; shift 2;;
+    -L|-R|-D) fwd="$2"; shift 2;;
     *) shift;;
   esac
 done
@@ -1470,3 +1474,17 @@ fn remote_write_file_keeps_the_mode_and_refuses_a_symlink() {
     );
     assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
 }
+#[path = "remote_ext/install_key.rs"]
+mod install_key;
+
+#[path = "remote_ext/host_organize.rs"]
+mod host_organize;
+
+#[path = "remote_ext/activity.rs"]
+mod activity;
+#[path = "remote_ext/agent_scopes.rs"]
+mod agent_scopes;
+#[path = "remote_ext/environments.rs"]
+mod environments;
+#[path = "remote_ext/forward_rules.rs"]
+mod forward_rules;

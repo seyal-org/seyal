@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::settings::{DEFS, validate};
+use crate::settings::{DEFS, RETIRED, validate};
 
 pub(crate) const MAX_BYTES: usize = 64 * 1024;
 pub(crate) const VERSION: i64 = 1;
@@ -39,6 +39,8 @@ pub struct Parsed {
     pub values: BTreeMap<String, (Value, usize)>,
     pub keys: Vec<FileKey>,
     pub workspace_colors: BTreeMap<String, String>,
+    /// `[environments.<name>]` tables (CONN-004): labels, their groups and contexts.
+    pub environments: BTreeMap<String, crate::remote::environments::Spec>,
     pub problems: Vec<Problem>,
     /// Nothing may be applied (a syntax error, or a legacy file with any problem).
     pub fatal: bool,
@@ -86,6 +88,7 @@ pub(crate) fn parse(text: &str) -> Parsed {
         values: BTreeMap::new(),
         keys: vec![],
         workspace_colors: BTreeMap::new(),
+        environments: BTreeMap::new(),
         problems: vec![],
         fatal: false,
     };
@@ -159,6 +162,9 @@ pub(crate) fn parse(text: &str) -> Parsed {
                     ),
                 });
             }
+            continue;
+        }
+        if RETIRED.contains(&key.as_str()) {
             continue;
         }
         let Some(def) = DEFS.iter().find(|d| d.key == key) else {

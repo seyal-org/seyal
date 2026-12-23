@@ -44,10 +44,12 @@ fn reader(sessions: &[&str]) -> Caller {
         sessions: Some(sessions.iter().map(|s| s.to_string()).collect()),
         panes: Some(vec![]),
         hosts: Some(vec![]),
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
     }
 }
 
@@ -419,7 +421,13 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
     );
     assert_eq!(
         ident,
-        ["access.rs", "runtime/call.rs"],
+        [
+            "access.rs",
+            // Only skips a refusal for the embedding application, which already holds every scope.
+            "agents_api/blocked_input.rs",
+            "agents_api/blocked_input_tests.rs",
+            "runtime/call.rs"
+        ],
         "new embedder identity needs review"
     );
 }
@@ -685,10 +693,12 @@ fn the_embedded_and_daemon_boundaries_deny_the_same_cases_with_the_same_codes() 
         sessions: Some(vec![mine.clone()]),
         panes: None,
         hosts: None,
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
         trust: Trust::Managed,
     };
     let outcome = |r: Result<Value, ClientError>| match r {
@@ -794,10 +804,12 @@ fn scoped(scopes: &[&str]) -> Caller {
         sessions: None,
         panes: None,
         hosts: None,
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
     }
 }
 
@@ -877,10 +889,12 @@ fn composed_paths_run_as_the_initiating_caller_flow_script_subscription_bridge_a
         sessions: Some(vec![mine.clone()]),
         panes: Some(vec![]),
         hosts: Some(vec![hid.clone()]),
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
     };
     let work = rt.call("work.list", json!({})).unwrap();
     let before = seq(&rt);

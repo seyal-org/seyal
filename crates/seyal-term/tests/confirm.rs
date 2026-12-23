@@ -120,8 +120,9 @@ fn shift_tab_in_the_strip_goes_back_to_the_link_and_enter_there_leaves_the_pane_
 #[test]
 fn closing_a_tab_still_asks_in_the_centred_card_cancel_keeps_and_accept_closes() {
     // Two tabs of one pane each, in the title bar; the shown tab's close button is at about (504, 27)
-    // in a 800x500 window (the capsule's width follows the measured face, which differs a little
-    // between the debug and release builds; 504 is inside the button of both).
+    // in a 800x500 window, where the title-bar search field is hidden because the tabs fit only
+    // without it (the capsule's width follows the measured face, which differs a little between
+    // the debug and release builds; 504 is the button's centre in the debug build the tests use).
     let steps = |last: Value| {
         vec![
             json!({"action":"settings.set","params":{"key":"ui.tabs","value":"titlebar"}}),

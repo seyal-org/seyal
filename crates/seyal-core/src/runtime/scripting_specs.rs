@@ -85,7 +85,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "config.path",
-        "Where the config file is ($SEYAL_CONFIG or ~/.config/seyal/config.toml) and whether it exists",
+        "Where the config file is ($SEYAL_CONFIG, else $XDG_CONFIG_HOME or ~/.config + seyal/config.toml) and whether it exists",
         "read",
         "{path?}",
     ),

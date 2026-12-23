@@ -364,6 +364,8 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
 }
 
 /// Removes the checkout (never the branch). Dirty or ahead-of-baseline work needs `force`.
+/// Only a worktree Seyal created, with its creation record, is ever removed: one the person
+/// made themselves is refused, even with `force`.
 pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     if !valid(name) {
         return Err("invalid name".into());
@@ -384,6 +386,12 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
         })?;
     if !path.exists() {
         return Err(format!("no worktree {name}"));
+    }
+    if prov.is_none() {
+        return Err(format!(
+            "not_made_by_seyal: {} has no record that Seyal created it, so Seyal will not remove it; use git worktree remove",
+            path.display()
+        ));
     }
     if !owner_ok(&path) {
         return Err(format!(

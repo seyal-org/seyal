@@ -34,21 +34,25 @@ default_permission = "default"
 name = "default"
 args = []
 weakens = false
+about = "Asks before editing files or running commands"
 
 [[launch.permissions]]
 name = "plan"
 args = ["--permission-mode", "plan"]
 weakens = false
+about = "Reads and plans; changes nothing until you approve"
 
 [[launch.permissions]]
 name = "accept-edits"
 args = ["--permission-mode", "acceptEdits"]
 weakens = true
+about = "Edits files without asking; still asks before commands"
 
 [[launch.permissions]]
 name = "bypass"
 args = ["--dangerously-skip-permissions"]
 weakens = true
+about = "Never asks: edits files and runs any command"
 
 [mcp]
 register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]

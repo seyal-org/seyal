@@ -211,19 +211,11 @@ impl App {
                 if state.load(Ordering::Acquire) == epoch
                     && let Err(error) = worker.call(method, params)
                 {
-                    invalidate(
-                        &state,
-                        &proxy,
-                        format!("Terminal input interrupted: {}", error.message),
-                    );
+                    invalidate(&state, &proxy, error.message);
                 }
             })
         }) {
-            invalidate(
-                &self.input_epoch,
-                &proxy,
-                "Terminal input queue is full; pending input discarded".into(),
-            );
+            invalidate(&self.input_epoch, &proxy, "Seyal is busy".into());
         }
     }
 
@@ -251,14 +243,14 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
-                self.toast("Terminal command queue is full");
+                self.busy("Couldn\u{2019}t change focus", "command_queue_full");
             }
         } else if self.proxy.is_none() {
             let result = focus(|method, params| self.rt.call(method, params), &target);
             let layout = self.rt.call("layout.get", json!({})).ok();
             self.apply_focus(target, result, layout);
         } else {
-            self.toast("Terminal focus worker is unavailable");
+            self.busy("Couldn\u{2019}t change focus", "focus_worker_unavailable");
         }
     }
 
@@ -275,10 +267,7 @@ impl App {
             return false;
         }
         if let Err(error) = result {
-            self.toast(format!(
-                "Could not change terminal focus: {}",
-                error.message
-            ));
+            self.failed("Couldn\u{2019}t change focus", error.message);
             return false;
         }
         let ready = match target {
@@ -288,7 +277,10 @@ impl App {
             FocusTarget::Pane(pane) => self.focused == pane,
         };
         if !ready {
-            self.toast("Terminal focus changed before it could be confirmed");
+            self.internal(
+                "focus_changed_unconfirmed",
+                "terminal focus changed before it could be confirmed",
+            );
         }
         ready
     }
@@ -316,7 +308,7 @@ impl App {
             }) {
                 self.input_transition.pending = true;
             } else {
-                self.toast("Terminal command queue is full");
+                self.busy("Couldn\u{2019}t open a terminal", "command_queue_full");
             }
         } else if self.proxy.is_none() {
             let result = spawn_tab(
@@ -327,7 +319,7 @@ impl App {
             let layout = self.rt.call("layout.get", json!({})).ok();
             self.finish_tab(serial, result, layout);
         } else {
-            self.toast("Terminal input worker is unavailable");
+            self.input_lost("input_worker_unavailable", "Seyal is busy");
         }
         self.set_overlay(Overlay::None);
     }
@@ -353,11 +345,14 @@ impl App {
                 true
             }
             Ok(_) => {
-                self.toast("Terminal focus changed while opening the tab");
+                self.internal(
+                    "focus_changed_while_opening",
+                    "terminal focus changed while opening the tab",
+                );
                 false
             }
             Err(error) => {
-                self.toast(format!("Could not open terminal: {}", error.message));
+                self.failed("Couldn\u{2019}t open a terminal", error.message);
                 false
             }
         };
@@ -367,7 +362,7 @@ impl App {
     pub(super) fn complete_input_transition(&mut self, keep_input: bool) {
         self.input_transition.pending = false;
         if std::mem::take(&mut self.input_transition.overflow) {
-            self.toast("Terminal input discarded because the queue filled");
+            self.input_lost("input_discarded", "Seyal is busy");
         }
         if !keep_input {
             // What was typed after a queued focus change is meant for the pane that change

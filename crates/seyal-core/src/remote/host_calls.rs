@@ -60,24 +60,30 @@ pub(crate) fn refusal_ran_nothing(code: &str) -> bool {
     )
 }
 
-/// The option of `seyalctl` that holds the call it makes to the limits given with it.
-pub(crate) const LIMITS: &str = "--limits";
+/// The option of `seyalctl` that holds the call it makes to the limits given with it. Its name goes
+/// with what `core.restrict` takes: when that changes so that an older `seyalctl` would drop part
+/// of it, the name must change too, and the older one refuses the call.
+pub(crate) const LIMITS: &str = "--as-caller";
 /// How that `seyalctl` exits when the limits could not be applied, so it made no call.
 pub(crate) const NOT_CALLED: i32 = 75;
+/// The line it writes to stderr once the limits hold, before it calls: a failure without it (an
+/// older `seyalctl` that takes the option for an action, none at all, no daemon) called nothing.
+pub(crate) const LIMITS_HELD: &str = "seyalctl: limits held";
 
 /// What a caller holds, as `core.restrict` parameters for another daemon: a fresh connection there
 /// holds every scope. It gets this caller's scopes and the one `method`. Target lists are this
 /// daemon's ids and mean nothing there, so a caller limited to some targets gets none; a grant is
-/// named as one, or that daemon would take it for a person.
-fn limits_there(caller: &access::Caller, method: &str) -> Value {
+/// named as one (`grants::Runtime::grant_there`), or that daemon would take it for a person and
+/// could not end its work with it.
+fn limits_there(caller: &access::Caller, method: &str, grant: Option<Value>) -> Value {
     let mut limits = json!({"scopes": caller.scopes, "actions": [method]});
     let none = |l: &Option<Vec<String>>| l.as_ref().map(|_| json!([]));
     if caller.restricted() {
         limits["target"] = json!({"sessions": none(&caller.sessions),
             "panes": none(&caller.panes), "hosts": none(&caller.hosts)});
     }
-    if caller.is_grant() {
-        limits["grant"] = json!(true);
+    if let Some(grant) = grant {
+        limits["grant"] = grant;
     }
     limits
 }
@@ -90,7 +96,11 @@ pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<()
     let got = c
         .call("core.restrict", limits.clone())
         .map_err(|e| match e {
-            ClientError::Service(e) if matches!(e.code.as_str(), "busy" | "shutting_down") => e,
+            ClientError::Service(e)
+                if matches!(e.code.as_str(), "auth_failed" | "busy" | "shutting_down") =>
+            {
+                e
+            }
             e => err(
                 "remote_failed",
                 format!("remote would not narrow the connection: {e}"),
@@ -113,10 +123,11 @@ pub(crate) fn narrow(c: &mut crate::client::Client, limits: &Value) -> Result<()
             "remote did not narrow the connection to this caller's limits and this action; nothing was called",
         ));
     }
-    if limits["grant"] == true && got["grant"] != true {
+    let named = |k: &str| got["grant"][k] == limits["grant"][k];
+    if !limits["grant"].is_null() && !(named("id") && named("approved")) {
         return Err(err(
             "missing_feature",
-            "Seyal on the other machine cannot tell a grant from a person; nothing was called. Update Seyal there, or make the call yourself",
+            "Seyal on the other machine cannot hold this call to its grant; nothing was called. Update Seyal there, or make the call yourself",
         ));
     }
     Ok(())
@@ -179,6 +190,7 @@ impl Runtime {
         to: Duration,
     ) -> Result<(Output, String), ErrorBody> {
         self.run_keyed(&prof.id, p, op_digest("exec", cmd), || {
+            // census: host.exec
             self.host_run(prof, cmd, None, to).map_err(|e| {
                 if nothing_sent(&e.code) {
                     KeyedErr::Forget(e)
@@ -371,8 +383,8 @@ impl Runtime {
         let mut push = |name: &str, ok: bool, detail: Value| {
             checks.push(json!({"check": name, "ok": ok, "detail": detail}))
         };
-        let probe = "uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null";
-        let o = match self.host_run(&prof, probe, None, to) {
+        // census: host.check
+        let o = match self.host_run(&prof, super::census::CHECK_PROBE, None, to) {
             Ok(o) => o,
             Err(e) => {
                 let blocked = matches!(e.code.as_str(), "auth_failed" | "host_key");
@@ -460,7 +472,8 @@ impl Runtime {
 
     pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {
         let o = self
-            .host_run(prof, "seyalctl core.info '{}'", None, to)
+            // census: host.check
+            .host_run(prof, super::census::CHECK_INFO, None, to)
             .map_err(|e| e.message)?;
         if o.status != Some(0) {
             return Err(if o.stderr.is_empty() {
@@ -508,30 +521,37 @@ impl Runtime {
         // or target limits (it is not a way to reach `approve` actions on another host).
         self.gate(&access::current(), method, &params)?;
         self.note_remote_activity("call", "host.api", &prof.id);
+        let changing = self
+            .policy_of(method)
+            .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
         if let Some(fid) = p["forward_id"].as_str() {
-            let sock = {
+            let (sock, there) = {
                 let f = self.rx().fwd.locked();
                 let x = f
                     .items
                     .iter()
                     .find(|x| x.id == fid && x.host_id == prof.id)
                     .ok_or_else(|| err("not_found", format!("no forward {fid} for {}", prof.id)))?;
-                x.socket
+                let sock = x
+                    .socket
                     .clone()
-                    .ok_or_else(|| err("invalid_params", "forward is not a socket forward"))?
+                    .ok_or_else(|| err("invalid_params", "forward is not a socket forward"))?;
+                (sock, x.target.clone())
             };
             // A state-changing call over the socket is once per key like the ssh path: a link that
             // drops after the request was written leaves the outcome unknown (`outcome_uncertain`).
             // The outer error is the link (nothing known about the outcome); the inner one is the
             // remote daemon's own typed answer, which settles the key like any reply.
             let caller = access::current();
+            let grant = self.grant_there(&caller, &prof, Some(&there), changing)?;
+            let limits = limits_there(&caller, method, grant);
             let send = || -> Result<Result<Value, ErrorBody>, KeyedErr> {
                 let mut c = crate::client::Client::connect(&sock).map_err(|e| {
                     KeyedErr::Forget(err("remote_failed", format!("forwarded socket: {e}")))
                 })?;
                 // The forwarded socket is the remote daemon's own: a fresh connection there holds
                 // every scope. Narrowed before anything is sent; if that fails, nothing is called.
-                narrow(&mut c, &limits_there(&caller, method)).map_err(KeyedErr::Forget)?;
+                narrow(&mut c, &limits).map_err(KeyedErr::Forget)?;
                 match c.call_checked(method, params.clone()) {
                     // A refusal that ran nothing (the client's own size check before anything is
                     // sent, the remote's busy or shutting down) is not a completed operation.
@@ -540,10 +560,8 @@ impl Runtime {
                     Err(e) => Err(KeyedErr::Uncertain(err("remote_failed", e.to_string()))),
                 }
             };
-            let changing = self
-                .policy_of(method)
-                .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
             let reply = if changing {
+                // census: host.api (the operation key's text; nothing runs over ssh here)
                 let cmd = format!("seyalctl {} {}", quote(method), quote(&params.to_string()));
                 self.run_keyed(&prof.id, p, op_digest("exec", &cmd), send)?
                     .0
@@ -562,15 +580,19 @@ impl Runtime {
         // with a remote from before the option.
         let caller = access::current();
         let limited = !crate::access::acts_for_person(&caller);
+        // census: host.api
         let cmd = if limited {
-            let limits = limits_there(&caller, method).to_string();
+            let grant = self.grant_there(&caller, &prof, None, changing)?;
+            let limits = limits_there(&caller, method, grant).to_string();
             format!("seyalctl {LIMITS} {} {request}", quote(&limits))
         } else {
+            // census: host.api
             format!("seyalctl {request}")
         };
         let to = dur(p, 30_000);
         let send = || -> Result<Output, KeyedErr> {
-            let o = self.host_run(&prof, &cmd, None, to).map_err(|e| {
+            // census: host.api
+            let mut o = self.host_run(&prof, &cmd, None, to).map_err(|e| {
                 if nothing_sent(&e.code) {
                     KeyedErr::Forget(e)
                 } else {
@@ -578,8 +600,10 @@ impl Runtime {
                 }
             })?;
             if limited && o.status != Some(0) {
-                // An older `seyalctl` takes the option for the action's name.
-                if o.stderr.contains(&format!("no action {LIMITS}")) {
+                let held = o.stderr.lines().any(|l| l == LIMITS_HELD);
+                o.stderr = o.stderr.replace(LIMITS_HELD, "").trim().to_string();
+                let e = remote_error(&o.stderr);
+                if !held && e.code == "unknown_method" {
                     return Err(KeyedErr::Forget(err(
                         "missing_feature",
                         format!(
@@ -588,18 +612,16 @@ impl Runtime {
                         ),
                     )));
                 }
-                let e = remote_error(&o.stderr);
-                if o.status == Some(NOT_CALLED) || refusal_ran_nothing(&e.code) {
+                let called = held || o.stderr.is_empty();
+                if !called || o.status == Some(NOT_CALLED) || refusal_ran_nothing(&e.code) {
                     return Err(KeyedErr::Forget(e));
                 }
             }
             Ok(o)
         };
-        let changing = self
-            .policy_of(method)
-            .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
         let o = if changing {
             // The key names the request, whatever limits it was sent with.
+            // census: host.api
             let digest = op_digest("exec", &format!("seyalctl {request}"));
             self.run_keyed(&prof.id, p, digest, send)?.0
         } else {
@@ -625,7 +647,7 @@ impl Runtime {
 /// A remote `code: message` line as a typed error. Only a registered code (api_schema) is passed
 /// through: any other `word: ` prefix of remote text (`sh: seyalctl: not found`) is part of the
 /// message of a generic `remote_failed`, never a made-up code.
-fn remote_error(text: &str) -> ErrorBody {
+pub(crate) fn remote_error(text: &str) -> ErrorBody {
     let text = &crate::redact::sanitize_text(text, 2000, true);
     match text.split_once(": ") {
         Some((code, msg)) if crate::api_schema::ERROR_CODES.contains(&code) => err(code, msg),

@@ -164,6 +164,105 @@ fn live_handoff_keeps_the_same_pid_and_screen_and_the_new_daemon_serves_input() 
     wait_for("the successor to be gone", 10, || !alive(successor));
 }
 
+/// #431: a pane opened with `remote.session` keeps where it runs across a live handoff, so
+/// Connections never shows it as a local pane; a local pane stays local.
+#[test]
+fn live_handoff_keeps_where_each_pane_runs() {
+    let dir = tmp("ep");
+    let sock = dir.join("core.sock");
+    // The ssh client is a stand-in that only stays up: nothing connects anywhere.
+    let ssh = dir.join("fake-ssh");
+    std::fs::write(&ssh, "#!/bin/sh\necho FAKE-SSH-UP; exec sleep 300\n").unwrap();
+    std::fs::set_permissions(&ssh, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(&sock)
+        .env("SEYAL_SSH", &ssh)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut old = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    wait_for("daemon", 20, || Client::connect(&sock).is_ok());
+    let mut c = Client::connect(&sock).unwrap();
+    let local = echo_tab(&mut c);
+    let remote = c
+        .call("remote.session", json!({"host": "me@handoff.example"}))
+        .unwrap()["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let focus = c.call("layout.get", json!({})).unwrap()["model"]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let remote_pane = c
+        .call(
+            "pane.attach",
+            json!({"session": remote, "pane": focus, "dir": "right"}),
+        )
+        .unwrap()["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_text(&sock, &local, "UP-");
+    wait_text(&sock, &remote, "FAKE-SSH-UP");
+    let pids = [session_pid(&mut c, &local), session_pid(&mut c, &remote)];
+
+    let r = c.call("handoff.live", json!({})).unwrap();
+    let successor = r["successor_pid"].as_i64().unwrap();
+    old.extra.push(successor);
+    old.extra.extend(pids);
+    drop(c);
+    let _ = old.wait();
+    wait_for("successor", 20, || Client::connect(&sock).is_ok());
+    let mut c = Client::connect(&sock).unwrap();
+
+    let state = c.call("panel.state", json!({})).unwrap();
+    let rows = state["rows"].as_array().unwrap();
+    let row = |session: &str| {
+        rows.iter()
+            .find(|x| x["session"] == session)
+            .unwrap()
+            .clone()
+    };
+    let remote_row = row(&remote);
+    assert_eq!(remote_row["pane"], remote_pane.as_str());
+    assert_eq!(remote_row["host"], "me@handoff.example", "{remote_row}");
+    assert!(remote_row["endpoint"].is_null(), "{remote_row}");
+    assert_eq!(remote_row["identity"]["connection"], "remote");
+    assert!(remote_row["repo"].is_null() && remote_row["process"].is_null());
+    let local_row = row(&local);
+    assert!(
+        local_row["host"].is_null() && local_row["endpoint"].is_null(),
+        "{local_row}"
+    );
+    let list = c.call("session.list", json!({})).unwrap();
+    let endpoint = |s: &str| {
+        list.as_array()
+            .unwrap()
+            .iter()
+            .find(|x| x["session"] == s)
+            .unwrap()["endpoint"]
+            .clone()
+    };
+    assert_eq!(endpoint(&remote), "remote");
+    assert_eq!(endpoint(&local), "local");
+
+    let _ = c.call("core.stop", json!({}));
+    wait_for("successor stop", 10, || Client::connect(&sock).is_err());
+    for pid in pids {
+        // Processes this test started; `kill` keeps the test free of unsafe code.
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+    }
+    wait_for("the successor to be gone", 10, || !alive(successor));
+}
+
 #[test]
 fn live_handoff_replaces_a_service_with_no_live_sessions() {
     let dir = tmp("le");
@@ -237,6 +336,100 @@ fn live_handoff_failure_leaves_the_old_daemon_serving_and_jobs_block_it() {
     let _ = old.wait();
     // SAFETY: kill a process this test started.
     unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+}
+
+/// A successor launcher (exec keeps the pid, so `$3.$$` is the name the successor binds under
+/// first) that runs `before`, then `seyald`, with its stderr in `log`.
+fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let wrapper = dir.join("successor.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n{before}\nexec {} \"$@\" 2>{}\n",
+            env!("CARGO_BIN_EXE_seyald"),
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    wrapper
+}
+
+/// A successor that adopts the sessions and then cannot bind (its temporary socket name is taken
+/// by a directory) must leave the old daemon answering on the public path with its shell intact.
+#[test]
+fn live_handoff_that_fails_after_adoption_leaves_the_old_daemon_reachable() {
+    let dir = tmp("bf");
+    let sock = dir.join("core.sock");
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(&dir, "mkdir \"$3.$$\"", &log);
+    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    // The successor got as far as adopting the sessions before it failed to bind.
+    let said = std::fs::read_to_string(&log).unwrap_or_else(|x| format!("no log: {x}; {e}"));
+    assert!(said.contains("handoff adopted"), "{said}");
+    // The public path still names the old daemon, on a fresh connection.
+    let mut again = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut again, &s), pid);
+    assert!(alive(pid));
+    again
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "after-failed-handoff\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:after-failed-handoff");
+    let _ = again.call("core.stop", json!({}));
+    let _ = old.wait();
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+}
+
+/// A public path at the socket-path limit leaves no room for the successor's temporary name, so
+/// the handoff is refused instead of removing the old daemon's socket to bind in place.
+#[test]
+fn live_handoff_for_a_path_at_the_socket_limit_is_refused_and_the_old_daemon_keeps_it() {
+    let limit = if cfg!(target_os = "macos") { 103 } else { 107 };
+    // The service's state directory is the socket's, so it also holds the handoff socket
+    // (`handoff-<pid>.sock`): the file name is what makes the public path long, not the directory.
+    let dir = tmp("ll");
+    // The directory must leave room for `handoff-<pid>.sock` (up to 19 characters with the slash).
+    if dir.as_os_str().len() + 19 > limit {
+        common::skipped("TMPDIR is too long to build a public path at the socket limit");
+        let _ = common::remove_own(&dir);
+        return;
+    }
+    let sock = dir.join("s".repeat(limit - dir.as_os_str().len() - 1));
+    assert_eq!(sock.as_os_str().len(), limit);
+    let mut old = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let s = echo_tab(&mut c);
+    wait_text(&sock, &s, "UP-");
+    let pid = session_pid(&mut c, &s);
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(&dir, "", &log);
+    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    let said = std::fs::read_to_string(&log).unwrap_or_else(|x| format!("no log: {x}; {e}"));
+    assert!(said.contains("handoff adopted"), "{said}");
+    let mut again = Client::connect(&sock).unwrap();
+    assert_eq!(session_pid(&mut again, &s), pid);
+    again
+        .call(
+            "session.send_text",
+            json!({"session": s, "text": "after-long-path\n"}),
+        )
+        .unwrap();
+    wait_text(&sock, &s, "GOT:after-long-path");
+    let _ = again.call("core.stop", json!({}));
+    let _ = old.wait();
+    let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+    let _ = common::remove_own(&dir);
 }
 
 #[test]
@@ -442,183 +635,8 @@ fn job_logs_survive_a_daemon_restart_are_bounded_and_expire() {
     let _ = Command::new("pkill").args(["-f", "sleep 6012"]).status();
 }
 
-// ---- STATE-019: schema versioning, migration, backup and rollback for the other stores ----
-
 use seyal_core::runtime::Runtime;
 use std::sync::Arc;
-
-fn rt_in(dir: &Path) -> Arc<Runtime> {
-    Runtime::with_state(Some(dir.join("layout.json")))
-}
-
-fn stores(rt: &Arc<Runtime>) -> Value {
-    rt.call("state.info", json!({})).unwrap()["stores"].clone()
-}
-
-/// Rewrites a versioned file as the bare payload an older build wrote.
-fn make_legacy(file: &Path) -> Vec<u8> {
-    let v: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
-    let expected = if file.ends_with("tokens.json") { 2 } else { 1 };
-    assert_eq!(v["store_schema"], expected, "{file:?} is versioned");
-    let bare = serde_json::to_vec(&v["data"]).unwrap();
-    std::fs::write(file, &bare).unwrap();
-    bare
-}
-
-#[test]
-fn other_stores_are_versioned_migrate_from_old_files_with_backup_and_roll_back() {
-    let dir = tmp("stores");
-    let files = [
-        ("settings", dir.join("settings.json")),
-        ("tokens", dir.join("ext/tokens.json")),
-        ("work", dir.join("work/work.json")),
-    ];
-    {
-        let rt = rt_in(&dir);
-        rt.call(
-            "settings.set",
-            json!({"key": "core.restore", "value": "off"}),
-        )
-        .unwrap();
-        rt.call(
-            "token.issue",
-            json!({"label":"d","kind":"device","subject":"pixel","scopes":["read"],"ttl_secs":600}),
-        )
-        .unwrap();
-        rt.call(
-            "work.create",
-            json!({"objective": "ship it", "owner": "me"}),
-        )
-        .unwrap();
-        rt.call("resume.rules", json!({"enabled": true, "rules": [{"command": "echo", "keep_flags": ["--keep"], "value_flags": [], "drop_flags": []}]})).unwrap();
-        for (name, f) in &files {
-            let v: Value = serde_json::from_slice(&std::fs::read(f).unwrap()).unwrap();
-            assert_eq!(
-                v["store_schema"],
-                if *name == "tokens" { 2 } else { 1 },
-                "{name} is written versioned"
-            );
-        }
-    }
-    // What an older build left on disk: the bare payloads.
-    let legacy: Vec<(&str, PathBuf, Vec<u8>)> = files
-        .iter()
-        .map(|(n, f)| (*n, f.clone(), make_legacy(f)))
-        .collect();
-
-    // The new build reads every one of them, keeps a backup and rewrites versioned on next save.
-    let rt = rt_in(&dir);
-    let info = stores(&rt);
-    for (name, f, bytes) in &legacy {
-        assert_eq!(info[*name]["migrated_from"], 0, "{name}: {info}");
-        let bak = PathBuf::from(info[*name]["backup"].as_str().unwrap());
-        assert_eq!(
-            &std::fs::read(&bak).unwrap(),
-            bytes,
-            "{name} backup is the old file"
-        );
-        assert!(bak.to_string_lossy().ends_with(".v0.bak") && f.exists());
-    }
-    assert_eq!(
-        rt.call("settings.get", json!({"key": "core.restore"}))
-            .unwrap()["value"],
-        "off"
-    );
-    assert_eq!(
-        rt.call("token.list", json!({}))
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert_eq!(
-        rt.call("work.list", json!({}))
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
-    assert!(
-        rt.call(
-            "resume.plan",
-            json!({"argv": ["/bin/echo", "--keep"], "cwd": "/tmp"})
-        )
-        .is_ok()
-    );
-    rt.call(
-        "settings.set",
-        json!({"key": "core.restore", "value": "on"}),
-    )
-    .unwrap();
-    let v: Value = serde_json::from_slice(&std::fs::read(&legacy[0].1).unwrap()).unwrap();
-    assert_eq!(v["store_schema"], 1);
-
-    // Rolling back puts the old bytes back, and saving stays frozen so nothing overwrites them.
-    rt.call("token.issue", json!({"label":"post-migration","kind":"device","subject":"post-migration","scopes":["read"],"ttl_secs":600})).unwrap();
-    for (name, f, bytes) in &legacy {
-        if *name == "tokens" {
-            let current = std::fs::read(f).unwrap();
-            let error = rt
-                .call("state.rollback", json!({"store": name}))
-                .unwrap_err();
-            assert_eq!(error.code, "unsupported");
-            assert_eq!(
-                std::fs::read(f).unwrap(),
-                current,
-                "token rollback preserves schema 2"
-            );
-            assert_ne!(current, *bytes);
-            continue;
-        }
-        let r = rt.call("state.rollback", json!({"store": name})).unwrap();
-        assert_eq!(r["restart_required"], true);
-        assert_eq!(&std::fs::read(f).unwrap(), bytes, "{name} rolled back");
-    }
-    rt.call(
-        "settings.set",
-        json!({"key": "core.restore", "value": "off"}),
-    )
-    .unwrap();
-    assert_eq!(std::fs::read(&legacy[0].1).unwrap(), legacy[0].2);
-    assert!(rt.call("state.rollback", json!({"store": "nope"})).is_err());
-    drop(rt);
-
-    // A file from a newer build is never read or overwritten; a corrupt one is set aside.
-    let newer = br#"{"store_schema":9,"data":{"core.restore":"off"}}"#.to_vec();
-    std::fs::write(&files[0].1, &newer).unwrap();
-    std::fs::write(&files[2].1, b"{not json").unwrap();
-    let rt = rt_in(&dir);
-    let info = stores(&rt);
-    assert!(
-        info["settings"]["frozen"]
-            .as_str()
-            .unwrap()
-            .contains("newer"),
-        "{info}"
-    );
-    assert_eq!(info["settings"]["found"], 9);
-    assert!(info["work"]["quarantined"].is_string(), "{info}");
-    rt.call(
-        "settings.set",
-        json!({"key": "core.restore", "value": "on"}),
-    )
-    .unwrap();
-    assert_eq!(
-        std::fs::read(&files[0].1).unwrap(),
-        newer,
-        "newer file untouched"
-    );
-    assert_eq!(
-        rt.call("work.list", json!({}))
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .len(),
-        0
-    );
-}
 
 // ---- STATE-020: standalone runtime mode ----------------------------------------------------
 
@@ -1385,3 +1403,5 @@ fn native_resume_launches_the_known_form_with_the_users_environment_and_reports_
 
 #[path = "fr_c/reported_resume.rs"]
 mod reported_resume;
+#[path = "fr_c/stores.rs"]
+mod stores;

@@ -29,9 +29,14 @@ impl App {
         if name == "worktree.remove" {
             self.worktree_removed(&reply);
         }
+        self.settings_action_done(name, &reply);
+        self.task_answered(name, &reply);
         // Without an event loop the answer arrives here, not as `ActionComplete`.
         if name == "remote.session" && reply.get("error").is_none() {
             self.ssh_session_opened(&reply);
+        }
+        if name == "sshkey.list" {
+            self.keys_listed(&reply);
         }
     }
 
@@ -109,6 +114,74 @@ impl App {
         self.force_dirty = true;
     }
 
+    /// Core asked before typing reaches protected panes (CONN-004): `tab.broadcast` turning on,
+    /// or `pane.multifocus` adding a pane. The card names each protected pane and its label;
+    /// accepting repeats the call Core returned with `confirm: true`. Returns whether it asked.
+    pub(super) fn ask_protected_broadcast(&mut self, action: &str, reply: &Value) -> bool {
+        let Some(panes) = reply["protected_panes"]
+            .as_array()
+            .filter(|p| !p.is_empty())
+        else {
+            return false;
+        };
+        if reply["needs_confirm"] != true || !reply["params"].is_object() {
+            return false;
+        }
+        let rows: Vec<(String, String)> = panes
+            .iter()
+            .map(|row| {
+                let pane = row["pane"].as_str().unwrap_or_default();
+                let label = super::environment_tag::parse(&row["environment"])
+                    .map_or_else(|| "protected".to_owned(), |tag| tag.words());
+                // The pane by the host it runs on, else the name its header shows.
+                let meta = self.panels.pane_metadata(pane);
+                let mut name = meta
+                    .map(|m| m.title.clone())
+                    .filter(|t| !t.is_empty())
+                    .unwrap_or_else(|| self.pane_title(pane));
+                if let Some(place) = self.pane_location(meta).filter(|p| !p.historical) {
+                    name = place.label;
+                }
+                (format!("{name} \u{b7} {label}"), String::new())
+            })
+            .collect();
+        let n = rows.len();
+        let lead = if n == 1 {
+            "Everything you type will also go to this protected pane.".to_owned()
+        } else {
+            format!("Everything you type will also go to these {n} protected panes.")
+        };
+        self.pending_action = None;
+        self.param_fields.clear();
+        self.param_values.clear();
+        self.confirm = Some(confirm::Confirm {
+            title: "Send typing to protected panes?".to_owned(),
+            subject: String::new(),
+            detail: lead.clone(),
+            agents: None,
+            action: action.to_owned(),
+            params: reply["params"].clone(),
+            label: "Broadcast".to_owned(),
+            focus: 0,
+            remember: None,
+            dont_ask: false,
+            confirm_value: Some(Value::Bool(true)),
+            rich: Some(confirm::Rich {
+                lead,
+                rows,
+                note: Some("Broadcast stays on until you turn it off.".to_owned()),
+                typed: None,
+            }),
+        });
+        self.announce(format!(
+            "Send typing to protected panes? {n} protected pane{}",
+            if n == 1 { "" } else { "s" }
+        ));
+        self.set_overlay(Overlay::Confirm);
+        self.force_dirty = true;
+        true
+    }
+
     /// The question for an action the registry says needs confirmation.
     pub(super) fn open_generic_confirm(&mut self, name: &str, params: Value) {
         self.pending_action = None;
@@ -119,7 +192,13 @@ impl App {
             self.ask_for_value(name, &params, entry.as_ref());
             return;
         }
-        let card = confirm_generic::generic(name, &params, entry.as_ref());
+        let mut card = confirm_generic::generic(name, &params, entry.as_ref());
+        if let Some((action, words)) = self.row_item_words.take()
+            && action == name
+        {
+            card.title = format!("{words}?");
+            card.label = words;
+        }
         let typed = card.rich.as_ref().is_some_and(|r| r.typed.is_some());
         if !typed
             && let Some(pane) = params["pane"].as_str().map(str::to_owned)

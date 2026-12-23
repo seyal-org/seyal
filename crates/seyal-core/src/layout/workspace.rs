@@ -378,6 +378,7 @@ impl Model {
             icon: None,
             cwd: None,
             saved_host: None,
+            environment: None,
             selected: false,
         });
         let ws = self.ws_mut(workspace)?;

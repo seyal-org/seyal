@@ -99,6 +99,9 @@ pub struct Perm {
     /// Lowers or removes approval prompts. Needs explicit confirmation to select.
     #[serde(default)]
     pub weakens: bool,
+    /// One line on what the mode lets the agent do, shown under the choice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
 }
 
 /// What a blocked hook rule waits for.

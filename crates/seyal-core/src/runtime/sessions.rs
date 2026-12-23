@@ -241,6 +241,8 @@ impl Runtime {
             PaneRef::None,
             crate::runtime::state::SessMeta {
                 host: Some(host.to_owned()),
+                // CONN-004: a destination a saved host also uses carries its label.
+                environment: self.destination_environment(host),
                 ..Default::default()
             },
         )
@@ -410,6 +412,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
         placement: Option<(PanePlacement, HeldIds)>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
+        check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
         if self
             .test_rejected_cleanup_saturated
@@ -623,7 +626,8 @@ impl Runtime {
                         .unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 };
-                commit_pane_placement(model, id, target, held, saved).map(|result| {
+                let environment = metadata.environment.clone();
+                commit_pane_placement(model, id, target, held, saved, environment).map(|result| {
                     if let Some(before) = shape_before.as_ref() {
                         model.remember_active_tab();
                         model.settle_topology(before, balance.unwrap_or(true));
@@ -717,9 +721,9 @@ impl Runtime {
             .meta
             .locked()
             .get(&session)
-            .is_some_and(|m| m.host.is_some())
+            .is_none_or(crate::runtime::state::SessMeta::off_this_machine)
         {
-            return None; // a remote path means nothing here
+            return None; // a remote (or unknown) path means nothing here
         }
         let cwd = PathBuf::from(crate::runtime::state::verified_cwd(
             &*self.session(&session)?,
@@ -801,6 +805,16 @@ impl Runtime {
             self.tokens().save_current();
         }
         self.agent_session_ended(id);
+        // A `kube.open_pane` pane's front kubeconfig goes with its session.
+        let kube = self
+            .st
+            .meta
+            .locked()
+            .get_mut(id)
+            .and_then(|m| m.kube.take());
+        if let Some(k) = &kube {
+            crate::kube::session_ended(k);
+        }
         if ended.is_some() {
             self.model.locked().session_names.remove(id);
             self.emit("session.closed", json!({"session": id}));
@@ -1075,6 +1089,7 @@ fn commit_pane_placement(
     placement: &PanePlacement,
     held: &HeldIds,
     saved_host: crate::layout::SavedHost,
+    environment: Option<String>,
 ) -> Result<PlacedSession, ErrorBody> {
     let (pane, tab) = match placement {
         PanePlacement::Split { anchor, dir } => {
@@ -1119,6 +1134,7 @@ fn commit_pane_placement(
         .find(|entry| entry.id == pane)
         .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
     record.saved_host = Some(saved_host);
+    record.environment = environment;
     Ok(PlacedSession { pane, tab })
 }
 
@@ -1344,6 +1360,9 @@ mod tests {
                 used: false,
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
+                protected: false,
+                kube_contexts: None,
+                families: None,
             })
             .collect::<Vec<_>>();
         std::fs::write(

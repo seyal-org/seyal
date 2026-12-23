@@ -79,6 +79,28 @@ Use the `id` of each message in the first reply. Until you acknowledge a message
 
 **Not in release 2026.12.16.** Only assistant text comes back, never tool input or output or thinking. Secrets Seyal knows are masked, a message is cut to 8 KiB and a reply to 64 KiB (`truncated` says so), and only the last 1 MiB of the file is looked at. When there is nothing to read, the answer is `{"available": false, "reason": "..."}`: no hook has named a file, the agent kind has none, or the file is not one Seyal will open (outside the directories its kind allows, not a regular `.jsonl` file you own, a link, or gone). The reason never says where the file is. The text is what the provider's file claims the agent said, not proof the work is correct: check tests and diffs.
 
+## Wait for results
+
+`agent.await` blocks until a handover's receiver has reported, instead of polling mail. **Not in release 2026.12.16.** Give it the task IDs, `mode` of `any` or `all` (default `all`) and a `timeout_ms` (default 60000, at most 600000). **Not in release 2026.12.16.**
+
+```sh
+seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'
+```
+
+Output from a candidate build, after `review` reported with `agent.result` (fields abridged to the ones that matter):
+
+```json
+{"done": [{"task": "t1", "from": "implement", "to": "review", "status": "done",
+           "result": {"text": "Missing: empty-input case", "source": "claimed", "untrusted": true, "truncated": false}}],
+ "pending": [], "timed_out": false}
+```
+
+- `done` means the receiver reported a result, not that the work is right. The text is the receiver's claim, marked `untrusted`, and Seyal never types it into another pane. Each result is clipped to 2 KiB (`truncated`); the full text is in `agent.handovers`.
+- `blocked` returns at once. The receiver is waiting on an approval or question that only a person answers; read it with `agent.blocked` and answer it with `agent.answer`.
+- `orphaned` means the receiver ended or was closed without a result, and `undelivered` means the prompt never reached it. Neither is reported as done.
+- At the timeout, unfinished tasks come back under `pending` with `"timed_out": true`. Call again to keep waiting.
+- An agent can await only the tasks it sent.
+
 ## Take over a pane
 
 Use `agent.focus` to bring the terminal into view. For a longer intervention, `agent.attach` reserves the agent for a named holder and holds back automated input. Return control with `agent.release` using that same holder.

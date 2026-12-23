@@ -24,7 +24,7 @@ pub(super) const HELP_PT: f32 = 11.0;
 const TITLE_LINE: f32 = 17.0;
 const HELP_LINE: f32 = 14.0;
 const CAPTION_LINE: f32 = 13.0;
-const SEGMENT_PAD: f32 = 16.0;
+const CHIP_GAP: f32 = 4.0;
 const TILE_W: f32 = 118.0;
 const TILE_GAP: f32 = 16.0;
 const TILE_H: f32 = 84.0;
@@ -99,6 +99,20 @@ fn row_caption(sheet: &SettingsSheet, row: &Row) -> String {
         .join(", ")
 }
 
+/// How many lines the chips of a control take when wrapped to `width`.
+fn option_lines(s: &Setting, width: f32) -> usize {
+    let (mut x, mut lines) = (0.0, 1);
+    for (_, l) in &s.options {
+        let w = super::draw::chip_width(l);
+        if x > 0.0 && x + w > width {
+            x = 0.0;
+            lines += 1;
+        }
+        x += w + CHIP_GAP;
+    }
+    lines
+}
+
 /// The width and height a control takes, and whether it goes under the text (a wide control).
 fn control_size(
     sheet: &SettingsSheet,
@@ -115,9 +129,14 @@ fn control_size(
             let w = s
                 .options
                 .iter()
-                .map(|(_, l)| tw(l, 12.0) + SEGMENT_PAD)
+                .map(|(_, l)| super::draw::chip_width(l) + CHIP_GAP)
                 .sum::<f32>()
-                + 4.0;
+                - CHIP_GAP;
+            if w > width {
+                // Too many to fit one line: the chips wrap onto more lines, none is dropped.
+                let lines = option_lines(s, width);
+                return (width, lines as f32 * (CTL_H + CHIP_GAP) - CHIP_GAP, true);
+            }
             (w, CTL_H, w > CTL_COL)
         }
         Ctl::Tiles => {
@@ -370,49 +389,25 @@ pub(super) fn draw_control(
             );
         }
         Ctl::Segmented => {
-            // The segmented tray: padding 2, radius 9, item radius 7.
-            out.shape(r, tokens::tray(c.dark), [0; 4], 9.0, 0.0);
-            let widths: Vec<f32> = s
-                .options
-                .iter()
-                .map(|(_, l)| tw(l, 12.0) + SEGMENT_PAD)
-                .collect();
-            let start = |i: usize| r[0] + 2.0 + widths[..i].iter().sum::<f32>();
-            let now = s.options.iter().position(|(v, _)| *v == s.value);
-            if let Some(now) = now {
-                // The pill slides from where it was.
-                let at = match out.anim("segment", &s.key) {
-                    Some((from, t)) => from + (now as f32 - from) * t,
-                    None => now as f32,
-                };
-                let lo = at.floor() as usize;
-                let frac = at - lo as f32;
-                let x0 = start(lo.min(widths.len() - 1));
-                let (x1, w1) = if lo + 1 < widths.len() {
-                    (start(lo + 1), widths[lo + 1])
-                } else {
-                    (x0, widths[lo])
-                };
-                let x = x0 + (x1 - x0) * frac;
-                let w = widths[lo] + (w1 - widths[lo]) * frac;
-                out.raised([x, r[1] + 2.0, w, r[3] - 4.0], 7.0);
-            }
+            // Two to five choices are chips, as in the forms: the chosen one is outlined.
+            let (mut x, mut y) = (r[0], r[1]);
             for (i, (v, label)) in s.options.iter().enumerate() {
-                let seg = [start(i), r[1] + 2.0, widths[i], r[3] - 4.0];
-                let on = *v == s.value;
-                if !on && out.hovered(seg) && active {
-                    out.shape(seg, tokens::hover(c.dark), [0; 4], 7.0, 0.0);
+                let w = super::draw::chip_width(label);
+                if x > r[0] && x + w > r[0] + r[2] {
+                    x = r[0];
+                    y += CTL_H + CHIP_GAP;
                 }
-                out.text_aligned(seg, label, if on { c.text } else { c.muted }, 12.0, on, 1);
-                out.hit(
-                    seg,
+                super::draw::chip(
+                    out,
+                    [x, y, w, CTL_H],
+                    label,
+                    *v == s.value,
                     Target::Option(s.key.clone(), i),
                     label,
                     HitKind::Radio,
-                    "",
-                    Some(on),
                     active,
                 );
+                x += w + CHIP_GAP;
             }
         }
         Ctl::Tiles => draw_tiles(out, s, r, active),
@@ -842,27 +837,16 @@ pub(super) fn fade(color: [u8; 4], a: f32) -> [u8; 4] {
     ]
 }
 
-/// The box under a consent switch that says what turning it on means.
+/// What a consent switch means, as muted text under its row: shown once, with no box or outline
+/// that could read as keyboard focus.
 pub(super) fn consent_box(out: &mut Out, text: &str, rect: UiRect) {
     let c = out.c;
     let lines = consequence_lines(text, rect[2] + 2.0 * PAD_X);
-    out.shape(
-        rect,
-        mix(c.surface, c.accent, 0.1),
-        mix(c.surface, c.accent, 0.45),
-        10.0,
-        0.0,
-    );
     for (i, line) in lines.iter().enumerate() {
         out.text(
-            [
-                rect[0] + 14.0,
-                rect[1] + 11.0 + i as f32 * 18.0,
-                rect[2] - 28.0,
-                18.0,
-            ],
+            [rect[0], rect[1] + 4.0 + i as f32 * 18.0, rect[2], 18.0],
             line,
-            c.text,
+            c.muted,
             13.0,
             false,
         );

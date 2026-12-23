@@ -266,7 +266,10 @@ fn the_hosts_store_gets_unique_ids_a_version_marker_and_keeps_unknown_fields() {
         .map(|p| p["uid"].as_str().unwrap())
         .collect();
     assert_eq!(uids.len(), 2);
-    assert!(uids[0].len() >= 16 && uids[0] != uids[1], "{uids:?}");
+    assert!(
+        uids[0].len() >= 16 && uids[0] != uids[1],
+        "each saved host needs its own uid of at least 16 characters"
+    );
     // The legacy file stays an array of full profiles (older builds read it); the marker and the
     // syncable/machine-local split sit beside it.
     assert!(s[0]["id"].is_string() && s[0].get("managed_control").is_some());

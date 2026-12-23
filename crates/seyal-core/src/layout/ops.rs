@@ -33,6 +33,7 @@ impl Model {
             icon: None,
             cwd: None,
             saved_host: None,
+            environment: None,
             selected: false,
         });
         Ok(new)
@@ -521,6 +522,42 @@ impl Model {
             p.selected = on;
         }
         Ok(())
+    }
+
+    /// The tab `set_tab_broadcast` would change, and the panes (id, session) it would make
+    /// receive the same typing (empty when it would turn broadcast off). Changes nothing.
+    pub fn tab_broadcast_preview(
+        &self,
+        tab: Option<&str>,
+        on: Option<bool>,
+    ) -> R<(String, Vec<(String, String)>)> {
+        let mut probe = self.clone();
+        let (tab_id, now_on) = probe.set_tab_broadcast(tab, on)?;
+        let panes = if now_on {
+            probe.tab_selected_panes(&tab_id)
+        } else {
+            Vec::new()
+        };
+        Ok((tab_id, panes))
+    }
+
+    /// The selected panes (id, session) of a tab.
+    pub fn tab_selected_panes(&self, tab: &str) -> Vec<(String, String)> {
+        let mut ids = Vec::new();
+        if let Some(root) = self
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .find(|t| t.id == tab)
+            .and_then(|t| t.root.as_ref())
+        {
+            root.panes(&mut ids);
+        }
+        self.panes
+            .iter()
+            .filter(|p| p.selected && ids.contains(&p.id))
+            .map(|p| (p.id.clone(), p.session.clone()))
+            .collect()
     }
 
     /// Turns broadcast on or off for every pane of a tab (the shown tab when `tab` is `None`);

@@ -280,7 +280,7 @@ const BYTES_TOTAL: &[(&str, &str)] = &[
     ("536870912", "512 MB"),
 ];
 
-const APPEARANCE: &[(&str, &str)] = &[("system", "Auto"), ("light", "Light"), ("dark", "Dark")];
+const APPEARANCE: &[(&str, &str)] = &[("system", "System"), ("light", "Light"), ("dark", "Dark")];
 const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Porcelain"), ("sand", "Sand")];
 const DARK_PALETTE: &[(&str, &str)] = &[("graphite", "Graphite"), ("aurora", "Aurora")];
 const SIGNALS: &[(&str, &str)] = &[("classic", "Classic"), ("quiet", "Quiet"), ("full", "Full")];
@@ -303,7 +303,6 @@ const THEME: &[(&str, &str)] = &[
 const CHANNEL: &[(&str, &str)] = &[
     ("in_app", "In the app"),
     ("system", "System notification"),
-    ("outer", "Outer terminal"),
     ("off", "Off"),
 ];
 /// `workspaces` is the older name of `tabs` and is not offered; a file that still says it keeps working.
@@ -332,12 +331,15 @@ const META: &[Meta] = &[
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
     m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
+    // general: Connections (CONN-004): the one human switch; labels live in the config file.
+    m("connections.revoke_close_panes", "general", "Connections", "Close agent panes on revoke", "Also close the panes an agent opened when its access ends."),
+    m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
     m("confirm.workspace", "general", "Closing", "Ask before closing a workspace", "Ask before closing an idle workspace."),
     m("mux.last_tab_behavior", "general", "Closing", "When the last tab closes", "Keep an empty workspace, or end its session.").o(&[("keep_empty", "Keep it empty"), ("close_session", "Close the session")]),
-    m("mux.close_on_exit", "general", "Closing", "When a pane's program exits", "Typing exit closes the pane. Close after any exit, only after a clean one, or never.").o(&[("always", "After any exit"), ("clean", "After a clean exit"), ("never", "Keep it open")]),
+    m("mux.close_on_exit", "general", "Closing", "When a pane's program exits", "Typing exit at a shell prompt closes the pane. The choice covers every program.").o(&[("always", "After any exit"), ("clean", "After a clean exit"), ("never", "Keep it open")]),
     m("mux.undo_close_secs", "general", "Closing", "Undo close for", "How long a closed pane's session is kept so you can reopen it.").u("s"),
     m("quit.behavior", "general", "Closing", "When you close or quit Seyal", "What closing the window does while programs run. Stop everything still asks if an agent is busy.").o(&[("ask", "Ask"), ("keep", "Keep running"), ("stop", "Stop everything")]),
     // general: Menu bar
@@ -377,7 +379,7 @@ const META: &[Meta] = &[
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows and pane headers."),
     m("ui.process_icons_context", "interface", "Pane header", "Icon follows the folder", "Give an idle shell the tile of its project, such as Rust or Node.").hidden(),
-    m("ui.show_pane_status", "interface", "Pane header", "Show agent status", "Show verified agent status in pane headers."),
+    m("ui.show_pane_status", "interface", "Pane header", "Show status in pane headers", "Show each pane's verified agent status in its header."),
     m("ui.pane_signals", "interface", "Pane header", "Pane signals", "How a pane shows an agent needs you: header only, marked, or marked with a ring.").o(SIGNALS),
     // interface: Panes
     m("ui.pane_radius", "interface", "Panes", "Pane corner radius", "Roundness of pane corners.").u("pt"),
@@ -392,9 +394,9 @@ const META: &[Meta] = &[
     m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: one theme for light appearance and one for dark; the one for the appearance in
     // force is marked. A theme colours the sidebar, title bar, pane cards and the terminal.
-    m("ui.appearance", "themes", "Theme", "Appearance", "Follow the system, or always use light or dark. Settings shows one theme for each appearance instead.").o(APPEARANCE).hidden(),
-    m("ui.light_palette", "themes", "Theme", "Theme for light appearance", "Used while the system is light. Colours the whole app.").o(LIGHT_PALETTE).c(Control::Tiles),
-    m("ui.dark_palette", "themes", "Theme", "Theme for dark appearance", "Used while the system is dark. Colours the whole app.").o(DARK_PALETTE).c(Control::Tiles),
+    m("ui.appearance", "themes", "Theme", "Appearance", "Follow the system, or always use light or dark.").o(APPEARANCE),
+    m("ui.light_palette", "themes", "Theme", "Theme for light appearance", "Used while appearance is light. Colours the whole app.").o(LIGHT_PALETTE).c(Control::Tiles),
+    m("ui.dark_palette", "themes", "Theme", "Theme for dark appearance", "Used while appearance is dark. Colours the whole app.").o(DARK_PALETTE).c(Control::Tiles),
     // themes: Imported themes
     m("term.theme_file", "themes", "Imported themes", "Theme file", "Path to a colour theme file in a format Seyal can import.").c(Control::File).hidden(),
     // themes: Accent and workspace colours
@@ -431,7 +433,7 @@ const META: &[Meta] = &[
     // workspaces: New panes
     m("mux.cwd_inherit", "workspaces", "New panes", "New pane folder", "Where a new split or tab starts: your shell's default, or the folder of the pane it came from.").o(&[("none", "Shell default"), ("source", "Same as the source pane")]),
     // workspaces: Splits
-    m("layout.autobalance", "workspaces", "Splits", "Keep splits even", "Share space equally after a split, close or move."),
+    m("layout.autobalance", "workspaces", "Splits", "Keep panes balanced", "All tabs: share space equally after a split, close or move. A tab can differ (tab menu)."),
     m("mux.minimum_pane_cells", "workspaces", "Splits", "Smallest pane size", "A pane cannot be resized below this many columns and rows. Typical: 8.").u("cells").hidden(),
     m("mux.drop_preview_delay_ms", "workspaces", "Splits", "Drop preview delay", "How long a dragged pane rests over a spot before Seyal shows where it would land. Typical: 150 ms.").u("ms").hidden(),
     // workspaces: Zoom
@@ -441,8 +443,8 @@ const META: &[Meta] = &[
     m("keys.sequence_timeout_ms", "shortcuts", "Sequences", "Sequence timeout", "How long a started sequence waits for its next key.").u("ms").hidden(),
     m("keys.repeat_ms", "shortcuts", "Sequences", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms").hidden(),
     // shortcuts: Command palette
-    m("palette.keep_advanced", "shortcuts", "Command palette", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
     m("palette.favorite_key", "shortcuts", "Command palette", "Favorite key", "Chord that adds the selected palette command to Favorites, or takes it out.").c(Control::Record).hidden(),
+    m("palette.actions_key", "shortcuts", "Command palette", "Row actions key", "Chord that opens the actions menu of the highlighted row in the palette and its lists. In a terminal pane the key still goes to the terminal.").c(Control::Record).hidden(),
     // agents: one switch. It writes the grant; the registration follows it (see integrations).
     m("mcp.grant", "agents", "Integration", "Integrate with installed agents", "Lets installed agents open panes, run commands and read output. Off stops them at their next request.").x("Agent tools on this machine can then use Seyal's actions through its tool server: observe panes, type into them, run tasks and change layout. Approvals, settings, secrets and tokens stay out of their reach, and every approval-gated action still asks you. Turning it off disconnects them at their next call and stops what they started."),
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
@@ -506,7 +508,20 @@ const META: &[Meta] = &[
     m("core.max_sessions", "advanced", "Service limits", "Most sessions", "Most terminal sessions the service holds at once. More are refused as busy. Applies to the next session started.").hidden(),
     m("core.max_connections", "advanced", "Service limits", "Most connections", "Most client connections the service holds at once. More are refused as busy. Applies to the next connection.").hidden(),
     m("core.max_waiting", "advanced", "Service limits", "Most waiting requests", "Most requests that wait for an event, a screen change or a timeout at once. More are refused as busy. Applies to new connections.").hidden(),
+    m("remote.activity_max_bytes", "advanced", "Remote and jobs", "Keep remote activity up to", "Largest size of the local record of what ran on other machines; the oldest entries go first. Typical: 4 MB.").u("bytes").hidden(),
+    m("remote.transfer_max_bytes", "advanced", "Remote and jobs", "Largest file to upload or download", "A larger file is refused before anything is sent. Typical: 4 GB, the most one transfer can move.").u("bytes").hidden(),
+    m("remote.activity_max_days", "advanced", "Remote and jobs", "Keep remote activity for", "Days the local record of what ran on other machines keeps an entry. Typical: 90 days.").u("days").hidden(),
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s").hidden(),
+    m("remote.ssh_config_path", "advanced", "Configuration file only", "SSH config to import from", "The OpenSSH config file that Import from SSH config reads. Empty uses ~/.ssh/config.").f(),
+    m("kube.kubectl_path", "advanced", "Kubernetes", "kubectl program", "The kubectl Seyal runs to list Kubernetes contexts. It reads local files only and never calls a cluster.").hidden(),
+    m("kube.kubeconfig", "advanced", "Kubernetes", "Kubeconfig files", "Kubeconfig files to read, separated by colons. Empty uses KUBECONFIG, else ~/.kube/config.").hidden(),
+    m("kube.tools", "advanced", "Kubernetes", "Kubernetes tools", "Programs whose context Seyal reads when one runs in a pane. Separate them with commas.").hidden(),
+    m("kube.exec_shell", "advanced", "Kubernetes", "Pod shell command", "The command a pod shell pane runs when none is given, split on spaces. The default is sh.").hidden(),
+    m("kube.context_env", "advanced", "Kubernetes", "Context variables", "Environment variables that name the context in your setup, separated by commas.").hidden(),
+    m("remote.ssh_key_dir", "advanced", "Remote and jobs", "SSH key folder", "The folder Seyal lists SSH keys from. Seyal never opens a private key.").hidden(),
+    m("remote.ssh_keygen_path", "advanced", "Remote and jobs", "ssh-keygen program", "The ssh-keygen Seyal runs to describe keys and to create one in a pane.").hidden(),
+    m("remote.ssh_copy_id_path", "advanced", "Remote and jobs", "ssh-copy-id program", "The ssh-copy-id Seyal runs in a pane to install a public key on a saved host, after showing the command. Without it, a short sh command through ssh is used.").hidden(),
+    m("remote.ssh_add_path", "advanced", "Remote and jobs", "ssh-add program", "The ssh-add Seyal runs to list agent keys and to add one in a pane.").hidden(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),
@@ -781,8 +796,9 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 22] = [
+    const CONFIG_ONLY: [&str; 23] = [
         "state.backup_days",
+        "remote.ssh_config_path",
         "env.refused_names",
         "update.release_source",
         "palette.favorites",

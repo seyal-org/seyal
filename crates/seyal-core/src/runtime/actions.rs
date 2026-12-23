@@ -30,6 +30,7 @@ pub static ACTIONS: std::sync::LazyLock<Vec<ActionSpec>> = std::sync::LazyLock::
         .chain(crate::bulk::SPECS)
         .chain(crate::packs::list::SPECS)
         .chain(crate::device_policy::SPECS)
+        .chain(crate::kube::SPECS)
         .copied()
         .collect()
 });

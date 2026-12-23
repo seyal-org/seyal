@@ -28,16 +28,19 @@ default_permission = "workspace-write"
 name = "read-only"
 args = ["--sandbox", "read-only"]
 weakens = false
+about = "Reads files only; asks before any change"
 
 [[launch.permissions]]
 name = "workspace-write"
 args = ["--sandbox", "workspace-write"]
 weakens = false
+about = "Edits and runs commands inside this folder only"
 
 [[launch.permissions]]
 name = "full-access"
 args = ["--sandbox", "danger-full-access"]
 weakens = true
+about = "No sandbox: may change anything on this computer"
 
 [mcp]
 register = ["codex", "mcp", "add", "{name}", "--", "{launch...}"]

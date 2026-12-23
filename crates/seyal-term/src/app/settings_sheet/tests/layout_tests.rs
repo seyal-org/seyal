@@ -796,8 +796,10 @@ fn booleans_are_switches_and_long_choices_are_popups() {
     // An on/off choice stored as words is a switch like every other boolean.
     assert_eq!(ctl("core.restore"), model::Ctl::Toggle);
     assert_eq!(ctl("confirm.pane"), model::Ctl::Toggle);
-    // Three long options do not fit a row of segments.
-    assert_eq!(ctl("quit.behavior"), model::Ctl::Select);
+    // Two to five fixed choices are chips, however long (they wrap rather than drop); a list the
+    // machine supplies keeps its pick list.
+    assert_eq!(ctl("quit.behavior"), model::Ctl::Segmented);
+    assert_eq!(ctl("shell.program"), model::Ctl::Select);
     // Two short options stay segmented.
     assert_eq!(ctl("term.font_style"), model::Ctl::Segmented);
     // Turning the word switch writes the word.

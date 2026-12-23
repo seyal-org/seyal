@@ -581,6 +581,109 @@ fn changes_show_file_tiles_and_a_diff_without_git_headers() {
     }
 }
 
+fn mover() -> AgentNode {
+    AgentNode {
+        name: "fix-login".into(),
+        title: "Fix the login test".into(),
+        message: None,
+        dot: Dot::Working,
+        parent: None,
+        place: None,
+        subagents: vec![],
+        unseen: false,
+    }
+}
+
+/// Core's answer for an agent whose home is a worktree inside the repository it later entered.
+fn agent_answer() -> Value {
+    json!({"agent":"fix-login","repos_more":0,"repos":[
+        {"repo":"/Users/me/work/api/worktrees/fix-login","home":true,
+         "changes":{"files":[{"path":"src/auth/login.rs","status":"M"}],"diff":"x"}},
+        {"repo":"/Users/me/work/api","home":false,
+         "changes":{"files":[{"path":"src/api/client.ts","status":"M"}]}},
+        {"repo":"/Users/me/work/web","home":false,"error":{"message":"not a repository"}}]})
+}
+
+fn agent_state() -> PanelsState {
+    let mut view = AgentChanges::new(&mover(), None);
+    view.apply(&agent_answer());
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Changes;
+    state.agent_changes = Some(view);
+    state
+}
+
+#[test]
+fn an_agents_changes_name_the_home_repository_core_names_and_cut_paths_in_the_middle() {
+    let state = agent_state();
+    assert_eq!(
+        state.list_len(),
+        3 + 1 + 1 + 1,
+        "three headers, a file, a file, a note"
+    );
+    let view = state.agent_changes.as_ref().unwrap();
+    let homes: Vec<_> = view.sections.iter().map(|s| s.home).collect();
+    assert_eq!(
+        homes,
+        [true, false, false],
+        "Core's flag, not a path prefix, picks the home"
+    );
+    assert!(
+        view.sections[0].changes.diff.is_empty(),
+        "no diff text is kept"
+    );
+    let mut scene = UiScene::default();
+    draw_right(
+        &mut scene,
+        [700.0, 52.0, 308.0, 560.0],
+        &state,
+        [0.0, 0.0],
+        colors(false),
+    );
+    let texts = texts_of(&scene);
+    for want in [
+        "Home",
+        "Also worked in",
+        "login.rs",
+        "client.ts",
+        "Changes unavailable",
+    ] {
+        assert!(has(&texts, want), "{want} missing from {texts:?}");
+    }
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains('\u{2026}') && t.ends_with("/fix-login")),
+        "the last folder of the worktree shows, the middle is cut: {texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.starts_with("Changes made by path outside")),
+        "the limit is stated: {texts:?}"
+    );
+}
+
+#[test]
+fn an_agents_view_says_so_while_it_reads_and_when_core_fails() {
+    let rect = [700.0, 52.0, 308.0, 560.0];
+    let mut state = PanelsState::new();
+    state.mode = RightMode::Changes;
+    state.agent_changes = Some(AgentChanges::new(&mover(), None));
+    let draw = |state: &PanelsState| {
+        let mut scene = UiScene::default();
+        draw_right(&mut scene, rect, state, [0.0, 0.0], colors(false));
+        texts_of(&scene)
+    };
+    assert!(has(&draw(&state), "Reading changes"));
+    state
+        .agent_changes
+        .as_mut()
+        .unwrap()
+        .apply(&json!({"error":{"message":"no agent x"}}));
+    assert!(has(&draw(&state), "Changes unavailable"));
+}
+
 #[test]
 fn each_empty_state_names_what_is_missing() {
     let rect = [700.0, 52.0, 308.0, 560.0];
@@ -756,6 +859,10 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             wait: None,
             host: None,
             saved_host: None,
+            endpoint_unknown: false,
+            environment: None,
+            kube: None,
+            kube_tool: false,
             identity: Default::default(),
             attention: Default::default(),
         })

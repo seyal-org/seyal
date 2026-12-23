@@ -29,6 +29,97 @@ Tools started inside an ordinary pane, such as an MCP server for an agent, must 
 
 Key bindings run with your own authority when you press the key, so only you can change them (in the window, or with `seyal --ctl` from a terminal outside Seyal): a token or an agent cannot. A key binding, or a `[keys]` line in the configuration file, for a settings, approval or access action is refused; the config line is listed by `seyal --ctl config check` as not allowed and ignored. A binding saved by an earlier version for such an action is ignored too, and `seyal --ctl keys.doctor` lists it. (Not in release 2026.12.16)
 
+## What Seyal runs on your machines
+
+Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or refreshing the Connections popover, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
+
+The first table lists each action that can touch a remote machine and exactly what it runs there. "No command" means the action opens or closes the connection, or asks your local ssh client for a forward or the connection's state: it runs no command, though a sign-in and a forward request can appear in the remote's ssh log. The second table lists actions that reach a host only by calling one of the first table's actions. (**Not in release 2026.12.16**)
+
+<!-- remote-commands:begin -->
+| Action | On the remote | Command | When |
+|---|---|---|---|
+| `host.connect` | no command | `ssh <base> -O check -- <dest>` | managed profile: is the connection already up |
+| `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
+| `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
+| `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
+| `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected |
+| `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
+| `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
+| `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
+| `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
+| `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out |
+| `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
+| `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
+| `host.exec` | runs this command | `<command>` | exactly the command given |
+| `host.api` | runs this command | `seyalctl [--limits '<limits>'] '<method>' '<params>'` | without forward_id; --limits only for a limited caller |
+| `host.api` | runs this command | `core.restrict '<limits>', then <method> '<params>'` | with forward_id: protocol calls over the forwarded seyald socket, not ssh commands; core.restrict is always sent first |
+| `token.revoke` | runs this command | `[env SEYAL_SOCKET='<socket>'] seyalctl token.revoke '<params>'` | when a token that holds a grant on this host is revoked or ends; tells that host to stop the work the token started |
+| `host.ports` | runs this command | `if command -v ss >/dev/null 2>&1; then echo @ss; ss -H -tlnp 2>/dev/null; elif command -v lsof >/dev/null 2>&1; then echo @lsof; lsof -nP -iTCP -sTCP:LISTEN 2>/dev/null; else echo @none; fi` |  |
+| `host.copy_to` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` | size of the target (unless overwrite) and of the partial `<part>` |
+| `host.copy_to` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify the finished partial |
+| `host.copy_to` | runs this command | `: > '<part>'` | starting from zero |
+| `host.copy_to` | runs this command | `cat >> '<part>'` | each chunk, sent on stdin |
+| `host.copy_to` | runs this command | `rm -f '<part>'` | the checksum did not match |
+| `host.copy_to` | runs this command | `mv -f '<part>' '<remote_path>'` | verified |
+| `host.copy_from` | runs this command | `if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi` |  |
+| `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
+| `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
+| `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
+| `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
+| `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
+| `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
+| `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
+| `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
+| `remote.write_file` | runs this command | `t=$(mktemp '<path>'.XXXXXX) && cat > "$t" && mv -f "$t" '<path>'` | over `<direct>`; the text is sent on stdin |
+| `host.import_ssh_config` | no command | `ssh -G [-F <file>] -- <alias>` | one local evaluation of your ssh config per listed alias, plus one `ssh -G -F /dev/null -- seyal-import-defaults` for ssh's built-in defaults; no connection (ssh runs your own `Match exec` commands and name lookups) |
+| `host.export_ssh_config` | no command | `ssh -G [-F <file>] -- <alias>` | only for hosts imported from an ssh config, plus one `ssh -G -F /dev/null -- seyal-import-defaults`; a local evaluation, no connection |
+
+| Action | Reaches the host through | When |
+|---|---|---|
+| `remote.open_url` | `forward.open` | a URL on a saved host: opens a loopback forward |
+| `forward.rule_remove` | `forward.close` | the removed rule's forward, when it is open |
+| `remote.fetch_open` | `host.copy_from` | downloads the file, then opens it here |
+| `compose.call` | `host.api` | an item that lives on another host |
+| `files.list` | `host.api` | with host_id |
+| `files.preview` | `host.api` | with host_id |
+| `files.select` | `host.api` | with host_id |
+| `inbox.list` | `host.api` | with hosts |
+| `inbox.dismiss` | `host.api` | with host_id |
+| `inbox.snooze` | `host.api` | with host_id |
+| `inbox.restore` | `host.api` | with host_id |
+| `agent.list` | `host.api` | with host_id |
+| `agent.get` | `host.api` | with host_id |
+| (a grant ends) | `forward.close`, `host.disconnect` | a revoked or expired grant's forwards and connections are closed; no remote command |
+
+| Placeholder | Stands for |
+|---|---|
+| `<base>` | `[-F <file>] -o BatchMode=yes -o ConnectTimeout=<s> [-o ServerAliveInterval=<n> -o ServerAliveCountMax=3] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A -x -o ForwardX11=no [-o ClearAllForwardings=yes] [-o ControlPath=<private socket>]` |
+| `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
+| `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
+| `<alias>` | a `Host` name from your ssh config |
+| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
+| `<host>` | the destination given to the action |
+| `<part>` | the partial upload, `<remote_path>.seyal-part` |
+| `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
+| `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
+<!-- remote-commands:end -->
+
+Each call of an action in the first table is kept in a local record you can read back with `activity.remote_list` or export with `activity.remote_export`. It never holds output or what you type, and stays on this computer. See [See what ran](/terminal/connecting-machines/#see-what-ran). (**Not in release 2026.12.16**)
+
+### Kubernetes
+
+Kubernetes actions are separate from the ssh table above, because they run your own `kubectl` on this computer. Listing contexts (`kubectl config view`) reads local files and never calls a cluster. Four actions do reach a cluster, each only when you or an agent you granted call it: `kube.pods` runs `kubectl get pods` once, and `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward` open a pane running `kubectl exec`, `logs` or `port-forward` with an explicit context and namespace. A port forward listens on this computer only and ends when its pane closes or the grant that opened it is revoked. Each call is kept in the same local record as the ssh actions, with the kubectl command that ran. A context with a protected label needs a grant issued with `"protected":true`, like a protected host. See [Pods](/terminal/connecting-machines/#pods). (**Not in release 2026.12.16**)
+
+## Protected targets
+
+On the development branch, panes and hosts with a protected environment label (only `prod` by default) need more than an ordinary grant. A token or agent can send input to them, or run commands on them, only when you issued its grant with `"protected":true`; otherwise the call is refused with `protected_target`. A grant of another machine never can. You are asked before a paste of several lines, broadcast input or a broadcast reaches such a pane. Only labelled panes are protected: running `ssh` yourself in a local shell does not label that pane, so open protected machines from their saved host. One switch, `connections.protection`, turns this off. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
+
+## Agent access to hosts and contexts
+
+On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. The Connections popover lists the agents that reach each host, with a Revoke button. (**Not in release 2026.12.16**)
+
 ## Where these checks apply
 
 - Release 2026.12.16 checks the `approve` scope on direct `settings.set` calls for the three keys above. Reload applies valid configuration values for those keys without an approval request.

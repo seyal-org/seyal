@@ -388,6 +388,16 @@ impl Runtime {
     /// Focus exact pane; marking seen is tied to the focus actually succeeding, never to settling.
     fn x_focus(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
+        let panel = match p["panel"].as_str() {
+            None => None,
+            Some(v @ ("changes" | "files" | "activity")) => Some(v),
+            Some(_) => {
+                return Err(err(
+                    "invalid_params",
+                    "panel must be changes, files or activity",
+                ));
+            }
+        };
         let (view, sid) = self.x_state(name)?;
         let Some(pane) = view["pane"].as_str() else {
             return Ok(
@@ -400,6 +410,12 @@ impl Runtime {
         let shown = self.model.locked().pane_is_shown(pane);
         let method = if shown { "pane.focus" } else { "pane.reveal" };
         crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
+        // The right panel follows the focused pane, so the view shown is the agent's own.
+        if let Some(panel) = panel {
+            crate::access::as_embedding(|| {
+                self.call("panel.toggle", json!({"panel": panel, "on": true}))
+            })?;
+        }
         let by = p["client"].as_str().unwrap_or("client").to_string();
         let unread = self.x_per(name, &sid, |per| std::mem::take(&mut per.unread));
         if unread {

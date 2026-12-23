@@ -183,6 +183,7 @@ struct AgentReports {
     turn: TurnRecord,
 }
 
+mod blocked_input;
 mod prompt;
 mod state_evidence;
 pub(crate) use state_evidence::turn_ended;
@@ -1382,3 +1383,7 @@ impl Runtime {
 #[cfg(test)]
 #[path = "agents_api/readiness_tests.rs"]
 mod readiness_tests;
+
+#[cfg(test)]
+#[path = "agents_api/blocked_input_tests.rs"]
+mod blocked_input_tests;

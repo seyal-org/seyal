@@ -48,6 +48,7 @@ pub(super) struct NewTab {
     pub(super) cols: Option<u16>,
     pub(super) rows: Option<u16>,
     pub(super) cwd: Option<String>,
+    pub(super) env: Option<BTreeMap<String, String>>,
 }
 #[derive(Deserialize)]
 pub(super) struct Split {
@@ -163,6 +164,8 @@ pub(super) struct Slot {
 pub(super) struct PaneSelection {
     pub(super) pane: String,
     pub(super) selected: bool,
+    #[serde(default)]
+    pub(super) confirm: bool,
 }
 #[derive(Deserialize)]
 pub(super) struct PaneTitle {
@@ -244,4 +247,23 @@ pub(super) struct ConfirmPane {
     pub(super) pane: String,
     #[serde(default)]
     pub(super) confirm: bool,
+}
+
+/// The `env` of `pane.split` and `tab.create`: at most 32 variables with safe names and values of
+/// at most 4096 bytes.
+pub(super) fn checked_env(
+    env: Option<BTreeMap<String, String>>,
+) -> Result<Vec<(String, String)>, crate::proto::ErrorBody> {
+    let env: Vec<(String, String)> = env.unwrap_or_default().into_iter().collect();
+    if env.len() > 32
+        || env
+            .iter()
+            .any(|(k, v)| !crate::layout_api::env_name_ok(k) || v.len() > 4096 || v.contains('\0'))
+    {
+        return Err(crate::runtime::err(
+            "invalid_params",
+            "env: at most 32 variables with safe names and values of at most 4096 bytes",
+        ));
+    }
+    Ok(env)
 }

@@ -343,7 +343,7 @@ impl Runtime {
             json!({"kind": k, "installed": installed, "command": km.command,
             "models": km.models, "efforts": km.efforts,
             "permissions": km.permissions.iter().map(|p| {
-                let mut o = json!({"name": p.name, "weakens_approvals": p.weakens});
+                let mut o = json!({"name": p.name, "weakens_approvals": p.weakens, "about": p.about});
                 if verify { o["verified"] = check(&p.args); }
                 o
             }).collect::<Vec<_>>(),
@@ -428,15 +428,15 @@ impl Runtime {
     }
 
     fn x_start_preset(self: &Arc<Self>, p: &Value) -> CallResult {
-        let name = req_str(p, "name")?;
         let kind = req_str(p, "kind")?;
         if p["host"].as_str().is_some_and(|h| h != "local") {
             return Err(err("unsupported", "only host local is supported"));
         }
         let (argv, applied) = self.preset_argv(kind, p)?;
-        let mut sp = json!({"name": name, "kind": kind, "argv": argv});
+        let mut sp = json!({"kind": kind, "argv": argv});
         // Where and how it starts is `agent.start`'s own business; the preset only adds options.
         for k in [
+            "name",
             "workspace",
             "parent",
             "role",
@@ -446,6 +446,7 @@ impl Runtime {
             "tab",
             "dir",
             "cwd",
+            "worktree",
             "prompt",
             "focus",
             "from",

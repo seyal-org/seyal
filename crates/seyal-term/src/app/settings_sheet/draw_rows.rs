@@ -54,7 +54,7 @@ pub(super) fn draw_binding(
         .position(|x| x.chord == b.chord && x.context == b.context && x.action == b.action)
         .unwrap_or(0);
     let recording = sheet.recording_binding(index);
-    let w = rect[2] - 2.0 * PAD_X - 140.0;
+    let w = rect[2] - 2.0 * PAD_X - 220.0;
     out.text(
         [rect[0] + PAD_X, rect[1], w, rect[3]],
         &b.title,
@@ -68,6 +68,29 @@ pub(super) fn draw_binding(
         130.0,
         CTL_H,
     ];
+    // Remove (keys.unbind) sits left of the key, in the danger role.
+    let remove = [button[0] - 78.0, button[1], 70.0, CTL_H];
+    out.text_aligned(
+        remove,
+        "Remove",
+        readable(c.danger, c.surface, c.text),
+        12.0,
+        false,
+        1,
+    );
+    out.hit(
+        remove,
+        Target::RemoveBinding(index),
+        &format!(
+            "Remove shortcut {} for {}",
+            super::super::rows::pretty_chord(&b.chord),
+            b.title
+        ),
+        HitKind::Button,
+        "",
+        None,
+        active,
+    );
     let label = if recording {
         "Press keys…".to_owned()
     } else {

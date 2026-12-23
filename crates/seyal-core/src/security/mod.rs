@@ -2,6 +2,7 @@
 
 mod diagnostics;
 pub mod gittrust;
+pub(crate) mod held;
 pub(crate) mod privacy;
 pub mod secure;
 pub mod token;

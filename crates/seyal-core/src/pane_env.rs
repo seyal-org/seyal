@@ -335,7 +335,7 @@ impl Runtime {
         let Some(id) = c.token.as_deref() else {
             let one = c.sessions.as_deref()?;
             let ancestry = c.approved_for.is_none()
-                && !c.remote_grant
+                && c.remote_grant.is_none()
                 && c.actions.is_none()
                 && !c.scopes.iter().any(|s| s != "read" && s != "input");
             return match one {

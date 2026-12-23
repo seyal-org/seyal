@@ -306,7 +306,7 @@ impl App {
             .clamp(8.0, 92.0) as u8;
         let params = json!({"pane":drag.hit.pane,"percent":percent,"available_cells":available,"min_cells":8});
         if let Err(error) = self.rt.call("pane.resize_percent", params) {
-            self.toast(format!("Resize blocked: {}", error.message));
+            self.failed("Couldn\u{2019}t resize", error.message);
         } else {
             self.refresh_layout();
         }
@@ -407,7 +407,7 @@ impl App {
         {
             // Said once: the card is gone or docked (another client, a close), so the drag ends
             // here rather than failing again on every move until the button comes up.
-            self.toast(format!("Could not move the pane: {}", error.message));
+            self.failed("Couldn\u{2019}t move the pane", error.message);
             self.end_float_drag();
             self.refresh_layout();
             return;
@@ -524,7 +524,7 @@ impl App {
             if edge == "newtab" {
                 match self.rt.call("pane.break_out", json!({"pane":source})) {
                     Ok(_) => {}
-                    Err(error) => self.toast(format!("Could not move pane: {}", error.message)),
+                    Err(error) => self.failed("Couldn\u{2019}t move the pane", error.message),
                 }
             } else if edge == "tab" {
                 if target != self.tab {
@@ -1144,6 +1144,15 @@ impl App {
     /// Hovering a row of a list that has a selection lens (the palette, the workspace dropdown,
     /// the tab overflow) moves the selection there, so the lens follows the pointer.
     pub(super) fn hover_selects_row(&mut self) {
+        if self.overlay == Overlay::Connections && self.conn.agents.is_some() {
+            return self.agents_hover();
+        }
+        if self.overlay == Overlay::Connections && self.conn.forwards.is_some() {
+            return self.forwards_hover();
+        }
+        if self.overlay == Overlay::Connections && self.conn.pods.is_some() {
+            return self.pods_hover();
+        }
         let [_, _, width, height] = self.geometry().viewport;
         let point = self.logical_pointer();
         let picked = match self.overlay {

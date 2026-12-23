@@ -37,6 +37,9 @@ pub(super) const EXACT: &[(&str, Owner)] = &[
     ("agent.mail_policy", Pack("teamwork")),
     ("agent.mail_grant", Pack("teamwork")),
     ("secret.job", Pack("automation")),
+    // The record of what ran on other machines belongs with the hosts it names.
+    ("activity.remote_list", Pack("remote")),
+    ("activity.remote_export", Pack("remote")),
     ("help", Core),
 ];
 
@@ -121,6 +124,10 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     ("compose", Pack("remote")),
     ("service", Pack("remote")),
     ("server", Pack("remote")),
+    ("sshkey", Pack("remote")),
+    ("kube", Pack("remote")),
+    // Environment labels of saved hosts and Kubernetes contexts (CONN-004).
+    ("connections", Pack("remote")),
     // Plugins (also every registered `plugin.<name>.<action>`)
     ("plugin", Pack("plugins")),
     ("market", Pack("plugins")),

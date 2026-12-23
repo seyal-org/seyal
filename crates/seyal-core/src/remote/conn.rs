@@ -89,12 +89,38 @@ impl Runtime {
     }
 
     pub(crate) fn host_view(&self, p: &Profile) -> Value {
+        // Counted before the hosts lock is taken (no lock order between the two).
+        let forwards_open = self
+            .rx()
+            .fwd
+            .locked()
+            .items
+            .iter()
+            .filter(|x| x.host_id == p.id)
+            .count();
+        let ending = self.grants_ending_on(p);
         let h = self.rx().hosts.locked();
         let c = h.conns.get(&p.id).unwrap_or(&Conn::Down);
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
             "keepalive_secs": p.keepalive_secs, "managed_control": p.managed_control,
-            "transport": "ssh", "state": Self::state_name(c)});
+            "group": p.group, "tags": p.tags, "favorite": p.favorite, "last_opened_ms": p.last_opened_ms,
+            "transport": "ssh", "state": Self::state_name(c), "grants_ending": ending,
+            "forward_rules": p.forward_rules.len(), "forwards_open": forwards_open});
+        // An imported host: ssh is given the alias, so settings not saved here come from that file.
+        if let Some(alias) = &p.ssh_alias {
+            v["ssh_alias"] = json!(alias);
+            v["source"] = json!(p.source);
+        }
+        v["upload_dir"] = json!(p.upload_dir);
+        // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
+        v["environment"] = json!(p.environment);
+        v["environment_label"] = super::environments::for_host(
+            &self.labels(),
+            p.environment.as_deref(),
+            p.group.as_deref(),
+        )
+        .map_or(Value::Null, |name| self.label_view(&name));
         if let Some(o) = self.host_freshness(&p.id).as_object() {
             for (k, x) in o {
                 v[k] = x.clone();
@@ -151,6 +177,7 @@ impl Runtime {
         input: Option<&[u8]>,
         to: Duration,
     ) -> Result<Output, ErrorBody> {
+        // census: helper (its callers carry the action)
         let t = self.transport(p, to.as_secs())?;
         match t.run(cmd, input, to) {
             Ok(o) if o.status == Some(255) => {
@@ -174,6 +201,7 @@ impl Runtime {
         let Ok(Some(c)) = self.rx().ctl_path(p) else {
             return false;
         };
+        // census: host.connect, host.status
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv(p, Some(&c), 5, &["-O", "check"]));
         matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
@@ -185,12 +213,52 @@ impl Runtime {
             .ctl_path(p)
             .map_err(|e| (Fail::Other, e))?
             .ok_or((Fail::Other, "no control path".into()))?;
-        let _ = std::fs::remove_file(&ctl); // stale socket from a dead master
+        self.open_master(p, &ctl, &format!("{}.err", p.id), "900", to)
+    }
+
+    /// The sign-in test for an unmanaged profile, which runs no remote command. When the user's
+    /// own connection sharing (their ssh config's ControlMaster) is already up for the host, that
+    /// is the answer: it may hold a sign-in BatchMode cannot repeat (MFA). Otherwise a master on a
+    /// private control path used only for this call is opened with `-N` and closed again at once;
+    /// its short ControlPersist ends it even if the close fails.
+    pub(crate) fn link_test(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
+        // census: host.connect
+        let mut users = crate::childenv::command(ssh::program());
+        users.args(ssh::argv(p, None, 5, &["-O", "check"]));
+        if matches!(crate::remote::run(users, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
+        {
+            return Ok(());
+        }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let ctl = self
+            .rx()
+            .ctl_dir()
+            .map_err(|e| (Fail::Other, e))?
+            .join(format!("{}.t{n}.sock", p.id));
+        let r = self.open_master(p, &ctl, &format!("{}.t{n}.err", p.id), "5", to);
+        if r.is_ok() {
+            let _ = exit_master(p, &ctl);
+        }
+        let _ = std::fs::remove_file(&ctl);
+        r
+    }
+
+    fn open_master(
+        &self,
+        p: &Profile,
+        ctl: &std::path::Path,
+        err_name: &str,
+        persist: &str,
+        to: Duration,
+    ) -> Result<(), (Fail, String)> {
+        let _ = std::fs::remove_file(ctl); // stale socket from a dead master
         let errf = self
             .rx()
             .ctl_dir()
             .map_err(|e| (Fail::Other, e))?
-            .join(format!("{}.err", p.id));
+            .join(err_name);
+        // census: host.connect
         // A fresh file we create ourselves: a planted link or file is never followed or reused.
         let _ = std::fs::remove_file(&errf);
         let sink = {
@@ -203,12 +271,13 @@ impl Runtime {
                 .open(&errf)
                 .map_err(|e| (Fail::Other, format!("{}: {e}", errf.display())))?
         };
+        // census: host.connect
         let mut c = crate::childenv::command(ssh::program());
         // First option wins in ssh: the master request goes before the `ControlMaster=no` that
         // `base_args` puts on every other run.
         c.args(["-o", "ControlMaster=yes"])
-            .args(ssh::base_args(p, Some(&ctl), to.as_secs()))
-            .args(["-o", "ControlPersist=900", "-N", "-f", "--"])
+            .args(ssh::base_args(p, Some(ctl), to.as_secs()))
+            .args(["-o", &format!("ControlPersist={persist}"), "-N", "-f", "--"])
             .arg(ssh::destination(p))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -244,25 +313,7 @@ impl Runtime {
             g
         };
         for x in gone {
-            if let (Some(p), Ok(Some(c))) =
-                (p, p.map(|p| self.rx().ctl_path(p)).unwrap_or(Ok(None)))
-            {
-                let mut cmd = crate::childenv::command(ssh::program());
-                cmd.args(ssh::argv_forward(
-                    p,
-                    Some(&c),
-                    5,
-                    &["-O", "cancel", x.flag(), &x.spec],
-                ));
-                let _ = crate::remote::run(cmd, None, Duration::from_secs(8));
-            }
-            if let Some(s) = &x.socket {
-                let _ = std::fs::remove_file(s);
-            }
-            self.emit(
-                "forward.closed",
-                json!({"forward_id": x.id, "host_id": host_id, "reason": "host_disconnected"}),
-            );
+            self.end_forward(x, p, "host_disconnected");
         }
     }
 

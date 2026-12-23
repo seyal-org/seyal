@@ -43,6 +43,9 @@ pub(in crate::app) struct TabRow {
     pub process: Option<String>,
     /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
     pub tile: Option<String>,
+    /// The environment label the tab shows (CONN-004): a protected pane's first, else the
+    /// focused pane's.
+    pub environment: Option<crate::app::environment_tag::EnvTag>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -281,6 +284,11 @@ impl Source<'_> {
                     .map(tabstrip::tilde_path),
                 process: lead.and_then(|id| live.get(id)?.process.clone()),
                 tile: lead.and_then(|id| live.get(id)?.tile.clone()),
+                environment: ids
+                    .iter()
+                    .filter_map(|id| live.get(id.as_str())?.environment.clone())
+                    .find(|tag| tag.protected)
+                    .or_else(|| lead.and_then(|id| live.get(id)?.environment.clone())),
             }));
             if !tab_expanded {
                 continue;

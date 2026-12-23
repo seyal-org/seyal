@@ -2,6 +2,7 @@
 
 use crate::sync::LockExt;
 use std::{
+    collections::HashSet,
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -35,7 +36,59 @@ pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'
     }
 }
 
+/// What became of the saved layout at this start (#147), from what the loader recorded. Taken once
+/// when the state is loaded: a later rollback or freeze does not rewrite what happened then.
+/// - `ok`: it loaded, or there was none.
+/// - `recovered_previous`: it was damaged; the last good snapshot was used, so the newest changes
+///   may be missing.
+/// - `started_empty`: it was damaged and there was no usable snapshot.
+/// - `left_untouched`: it could not be used and stays as it is on disk (`reason`: `newer_format` or
+///   `unreadable`), so this service saves no layout.
+///
+/// `set_aside` names the damaged file kept beside the state files (a name, never a path).
+pub(crate) fn layout_outcome(s: &crate::persistence::persist::Status) -> Value {
+    let reason = s
+        .frozen
+        .as_deref()
+        .map(frozen_reason_code)
+        .filter(|r| matches!(*r, "newer_format" | "unreadable"));
+    let outcome = if s.recovered_from.is_some() {
+        "recovered_previous"
+    } else if s.quarantined.is_some() {
+        "started_empty"
+    } else if reason.is_some() {
+        "left_untouched"
+    } else {
+        "ok"
+    };
+    let set_aside = s
+        .quarantined
+        .as_deref()
+        .and_then(std::path::Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned());
+    json!({"outcome": outcome, "reason": reason, "set_aside": set_aside})
+}
+
 impl Runtime {
+    /// Saved panes whose shell could not be started, by [`Runtime::cold_restore`] or by
+    /// `pane.restore`, and that still have none. A pane given a shell since, or closed, is no
+    /// longer one.
+    fn panes_without_shell(&self) -> HashSet<String> {
+        let failed = self.st.restore_failed.locked().clone();
+        if failed.is_empty() {
+            return failed;
+        }
+        let sessions = self.sessions.locked();
+        self.model
+            .locked()
+            .panes
+            .iter()
+            .map(|p| &p.session)
+            .filter(|s| failed.contains(*s) && !sessions.contains_key(*s))
+            .cloned()
+            .collect()
+    }
+
     /// Restored sessions whose program that ended with the restart can still be resumed, for
     /// [`continuity_of`]: one of the records the pane came back with is still there, unexpired,
     /// and the person has not typed in it yet. A record reported after the restore belongs to a
@@ -70,6 +123,8 @@ impl Runtime {
     /// `restore.summary`: counts for the one-time "what came back" card. Read only.
     pub(crate) fn restore_summary(&self) -> Value {
         let with_record = self.sessions_with_resume_record();
+        let failed_panes = self.panes_without_shell().len();
+        let running: HashSet<String> = self.sessions.locked().keys().cloned().collect();
         let setting = self
             .settings
             .locked()
@@ -81,6 +136,11 @@ impl Runtime {
         let tabs: usize = model.workspaces.iter().map(|w| w.tabs.len()).sum();
         let mut counts = std::collections::BTreeMap::<&str, u64>::new();
         for p in &model.panes {
+            // No session at all (its shell failed, or `core.restore` is off and no window has
+            // started one yet): never counted as live or as a fresh shell.
+            if !running.contains(&p.session) {
+                continue;
+            }
             let origin = meta.get(&p.session).and_then(|m| m.origin);
             let c = continuity_of(origin, with_record.contains(&p.session));
             *counts.entry(c).or_default() += 1;
@@ -91,6 +151,8 @@ impl Runtime {
             "live": n("live"), "fresh_shells": n("restored_layout"),
             "restarted_shells": n("restarted_shell"),
             "resumable_agents": n("agent_unavailable"),
+            "failed_panes": failed_panes,
+            "layout": self.st.layout_outcome,
             "restore_setting": setting,
             "nothing_rerun": true,
             "note": "restored panes hold new shells; nothing from the old processes was run again",
@@ -159,6 +221,8 @@ impl Runtime {
         told.extend(self.packs.take_dropped_changes(self));
         let keys = self.st.keys.locked().take_drop_report();
         told.extend(keys.map(|w| ("keys", w)));
+        let privacy = self.st.redact_store.locked().take_drop_report();
+        told.extend(privacy.map(|w| ("privacy", w)));
         for (store, why) in told {
             self.emit(
                 "store.frozen_change_dropped",
@@ -251,6 +315,12 @@ impl Runtime {
                 Err(e) => failed.push(json!({"session": session, "error": e.message})),
             }
         }
+        // Replaced, not added to: every pane without a session was just tried again, so this list
+        // is the whole answer.
+        *self.st.restore_failed.locked() = failed
+            .iter()
+            .filter_map(|f| f["session"].as_str().map(String::from))
+            .collect();
         self.save_layout();
         json!({"restored": done, "failed": failed, "note": RESTORED_NOTE})
     }
@@ -409,6 +479,7 @@ impl Runtime {
                 let settings_frozen = self.settings.locked().store.frozen.clone();
                 let tokens_frozen = self.tokens().store.frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
+                let privacy_frozen = self.st.redact_store.locked().frozen.clone();
                 let frozen: Vec<Value> = [
                     (
                         "layout",
@@ -420,7 +491,13 @@ impl Runtime {
                 .into_iter()
                 .chain(work.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
                 .chain(packs.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
-                .chain([("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen))])
+                .chain([
+                    ("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen)),
+                    (
+                        "privacy",
+                        or_poisoned(self.st.redact_store.is_poisoned(), privacy_frozen),
+                    ),
+                ])
                 .filter_map(|(store, why)| {
                     why.map(|why| json!({"store": store, "reason": frozen_reason_code(&why)}))
                 })
@@ -459,6 +536,8 @@ impl Runtime {
                 );
                 let keys_err = self.st.keys.locked().write_error.clone();
                 failing.extend(keys_err.map(|e| json!({"store": "keys", "error": e})));
+                let privacy_err = self.st.redact_store.locked().write_error.clone();
+                failing.extend(privacy_err.map(|e| json!({"store": "privacy", "error": e})));
                 for (name, e) in self.st.side_writes.locked().iter() {
                     failing.push(json!({"store": name, "error": e}));
                 }
@@ -486,7 +565,16 @@ impl Runtime {
                     let (limit, open) = crate::platform::sys::open_files();
                     json!({"limit": limit, "open": open, "headroom": open.map(|n| limit.saturating_sub(n as u64))})
                 };
-                let degraded = !faults.is_empty()
+                let privacy_note = self
+                    .st
+                    .redact_unloaded
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                    .then_some(
+                        "privacy.json could not be used: your own redaction patterns are inactive (built-in masking of credential shapes still runs)",
+                    );
+                let failed_panes = self.panes_without_shell().len();
+                let degraded = failed_panes > 0
+                    || !faults.is_empty()
                     || !poisoned.is_empty()
                     || !frozen.is_empty()
                     || !failing.is_empty()
@@ -494,11 +582,13 @@ impl Runtime {
                 Ok(
                     json!({"status": if degraded {"degraded"} else {"ok"}, "faults": faults,
                     "poisoned_locks": poisoned, "frozen_stores": frozen, "write_failures": failing, "quarantined": aside.iter().take(64).collect::<Vec<_>>(), "quarantined_total": aside.len(),
+                    "restore_failed_panes": failed_panes,
                     "action": if !poisoned.is_empty() { json!("restart the daemon: core.stop {restart:true}") }
                         else if faults.iter().any(|f| f["repaired_locks"].as_array().is_some_and(|a| !a.is_empty())) {
                             json!("locks were repaired after a panic; what the failed operation half-did is not undone, so restart when convenient: core.stop {restart:true}")
                         } else { Value::Null },
                     "state_lock": self.state_lock_status(),
+                    "privacy_note": privacy_note,
                     "uptime_secs": self.sx.started.elapsed().as_secs(),
                     "limits": crate::limits::global().snapshot(),
                     "bulk_transfers": crate::bulk::open_count(self),
@@ -513,6 +603,15 @@ impl Runtime {
                 let tokens_store = self.tokens().store.clone();
                 let work_store = self.work().locked().store.clone();
                 let more_store = self.more.status_json();
+                let keys_store = {
+                    let k = self.st.keys.locked();
+                    crate::store_schema::StoreStatus {
+                        frozen: k.frozen.clone(),
+                        write_error: k.write_error.clone(),
+                        ..k.loaded.clone()
+                    }
+                };
+                let privacy_store = self.st.redact_store.locked().clone();
                 Ok(
                     json!({"schema": crate::persistence::persist::SCHEMA, "found": s.found,
                     "migrated_from": s.migrated_from, "backup": s.backup,
@@ -521,14 +620,16 @@ impl Runtime {
                     "stores": {"settings": settings_store,
                         "tokens": tokens_store,
                         "work": work_store,
-                        "more": more_store}}),
+                        "more": more_store,
+                        "keys": keys_store,
+                        "privacy": privacy_store}}),
                 )
             }
             "state.rollback" if p["store"].as_str().is_some_and(|s| s != "layout") => {
                 if p["store"].as_str() == Some("tokens") {
                     return Err(err(
                         "unsupported",
-                        "token grants cannot be rolled back in place: schema 2 is fenced from older writers. For a cold downgrade, keep this tokens.json unchanged, start the older build with a separate state copy, and reissue grants there; do not restore the schema 0 backup over this file.",
+                        "token grants cannot be rolled back in place: schema 3 is fenced from older writers. For a cold downgrade, keep this tokens.json unchanged, start the older build with a separate state copy, and reissue grants there; do not restore the schema 0 backup over this file.",
                     ));
                 }
                 let dir = self
@@ -555,6 +656,20 @@ impl Runtime {
                             .inspect_err(|_| g.store.frozen = prev)
                     }
                     "more" => self.more.rollback(),
+                    // An older build reads the envelope as an empty list and its next save would
+                    // replace the file: put the bare list back and stop saving until restart.
+                    "keys" => {
+                        let mut g = self.st.keys.locked();
+                        let prev = g.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("keybindings.json"))
+                            .inspect_err(|_| g.frozen = prev)
+                    }
+                    "privacy" => {
+                        let mut g = self.st.redact_store.locked();
+                        let prev = g.frozen.replace(FROZEN.into());
+                        crate::store_schema::rollback(&dir.join("privacy.json"))
+                            .inspect_err(|_| g.frozen = prev)
+                    }
                     // A pack's store (the Review pack's `work`).
                     other => match self.packs.rollback(self, other, &dir) {
                         Some(r) => r,
@@ -562,7 +677,7 @@ impl Runtime {
                             return Err(err(
                                 "invalid_params",
                                 format!(
-                                    "unknown store {other}; layout, settings, tokens, work or more"
+                                    "unknown store {other}; layout, settings, tokens, work, more, keys or privacy"
                                 ),
                             ));
                         }

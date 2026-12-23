@@ -278,6 +278,93 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
     );
 }
 
+/// `(action, text in the recorded parameters, what it reads now)`: parameters made optional,
+/// typed or added after `fixtures/packs-baseline.json` was recorded. The recorded text is never
+/// edited; a change that is not additive fails here.
+const ADDED_SINCE: &[(&str, &str, &str)] = &[
+    ("tab.create", "cwd?}", "cwd?, env?:object}"),
+    (
+        "core.restrict",
+        "grant?:bool}",
+        "grant?:{id:string, ttl_secs?:u64, approved?:bool}}",
+    ),
+    (
+        "actions.search",
+        "visibility?:[string], limit?, offset?, brief?}",
+        "visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
+    ),
+    ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
+    ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
+    (
+        "layout.scheme.set",
+        "scheme}",
+        "scheme:alternating|spiral|longest_side|aspect_sensitive}",
+    ),
+    (
+        "agent.start",
+        "worktree?:name|{repo?,name?}",
+        "worktree?:string|object",
+    ),
+    (
+        "changes.get",
+        "{path, baseline?",
+        "{path?, agent?, baseline?",
+    ),
+    (
+        "agent.focus",
+        "client?}",
+        "client?, panel?:changes|files|activity}",
+    ),
+    ("agent.start_preset", "{name, kind", "{name?, kind"),
+    (
+        "agent.start_preset",
+        "cwd?, prompt?",
+        "cwd?, worktree?:string|object, prompt?",
+    ),
+    (
+        "keys.preset",
+        "{name, dry_run?}",
+        "{name:standard|prefix|modal, dry_run?}",
+    ),
+    (
+        "host.add",
+        "managed_control?=true}",
+        "managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false, upload_dir?}",
+    ),
+    (
+        "host.edit",
+        "managed_control?}",
+        "managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?, upload_dir?|null}",
+    ),
+    ("host.list", "{}", "{group?, tag?, favorite?:bool, text?}"),
+    (
+        "forward.open",
+        "direction:'local'|'reverse', listen_port, target_port,",
+        "direction?:'local'|'reverse'|'dynamic', listen_port?, target_port?,",
+    ),
+    ("forward.open", "expose?=false}", "expose?=false, rule_id?}"),
+    (
+        "forward.list",
+        "{host_id?}",
+        "{host_id?, include_ended?=false}",
+    ),
+    (
+        "host.copy_to",
+        "timeout_ms?}",
+        "timeout_ms?, transfer_id?, local_confirmed?}",
+    ),
+    (
+        "host.copy_from",
+        "local_path, overwrite?, max_bytes?, timeout_ms?}",
+        "local_path?, folder?, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
+    ),
+    (
+        "token.issue",
+        "clipboard?:[read|write]}",
+        "clipboard?:[read|write], protected?:bool, kube_contexts?:[name], families?:[exec|open_pane|forward|copy|kube.read|kube.exec|protected]}",
+    ),
+];
+
 #[test]
 fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
     let base: Value = serde_json::from_str(include_str!("fixtures/packs-baseline.json")).unwrap();
@@ -334,6 +421,14 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
         } else {
             expected.to_owned()
         };
+        // Optional parameters and typed values added since the baseline was recorded.
+        let expected = ADDED_SINCE
+            .iter()
+            .filter(|(name, ..)| *name == want["name"].as_str().unwrap())
+            .fold(expected, |e, (name, from, to)| {
+                assert!(e.contains(from), "{name}: {from} is not in {e}");
+                e.replacen(from, to, 1)
+            });
         assert_eq!(params, expected, "{}", want["name"]);
     }
     assert!(
@@ -344,6 +439,10 @@ fn the_defaults_change_nothing_but_packs_list_and_the_pack_settings() {
     );
     let settings = ok(&r, "settings.list", json!({}));
     for want in base["settings"].as_array().unwrap() {
+        // A retired setting is still read from an old file and ignored (`settings::RETIRED`).
+        if seyal_core::settings::RETIRED.contains(&want["key"].as_str().unwrap()) {
+            continue;
+        }
         let got = settings
             .as_array()
             .unwrap()

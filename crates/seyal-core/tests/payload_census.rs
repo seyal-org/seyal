@@ -279,9 +279,37 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "input message 16 KiB; larger by bulk (1 MiB)",
     ),
     ("pane.new", "text over a message is typed in pieces"),
+    (
+        "kube.contexts",
+        "names only: at most 300 contexts with names of at most 253 bytes, in a metadata frame",
+    ),
+    (
+        "kube.open_pane",
+        "a context name of at most 253 bytes and a namespace of at most 63: control frame",
+    ),
+    (
+        "kube.pods",
+        "names only: at most 300 pods with names of at most 253 bytes and 8 container names of at most 63, in a metadata frame",
+    ),
+    (
+        "kube.exec_pane",
+        "a context, namespace, pod and container name, and at most 16 command arguments of at most 1 KiB: control frame",
+    ),
+    (
+        "kube.logs_pane",
+        "a context, namespace and pod name, or a selector of at most 512 bytes: control frame",
+    ),
+    (
+        "kube.port_forward",
+        "a context, namespace and target name and at most 8 ports: control frame",
+    ),
     ("pane.broadcast_text", "control frame"),
     ("agent.prompt", "32 KiB (MAX_PROMPT_BYTES)"),
     ("agent.queue_reply", "control frame"),
+    (
+        "activity.remote_export",
+        "48 KiB page of JSON Lines measured as escaped in the reply (EXPORT_PAGE, const-checked under the control frame); `next` pages the rest",
+    ),
     ("agent.mail_send", "control frame"),
     ("agent.report", "control frame"),
     ("agent.start", "control frame"),
@@ -291,7 +319,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("agent.task", "control frame; task text 8 KiB"),
     (
         "agent.await",
-        "at most 16 tasks, each result bounded to 16 KiB",
+        "at most 16 tasks, each result bounded to 16 KiB (2 KiB for a handover or delegation; measured at that worst case in tests/agent_orchestration.rs)",
     ),
     (
         "agent.guide",
@@ -331,6 +359,18 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("host.copy_to", "moves files on disk, not through a frame"),
     ("host.copy_from", "moves files on disk, not through a frame"),
     ("host.discover", "control frame"),
+    (
+        "host.list",
+        "metadata listing: at most MAX_PROFILES bounded profiles; `text` is a filter",
+    ),
+    (
+        "worktree.repositories",
+        "metadata: at most 64 repositories, each with at most 64 worktrees (paths and branch names)",
+    ),
+    (
+        "connections.environments",
+        "metadata: at most 16 labels, each with at most 32 groups (48 chars) and 32 contexts (253 bytes)",
+    ),
     ("pane.multi_copy", "control frame"),
     (
         "attachment.put",
@@ -382,6 +422,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     (
         "usage.record",
         "control frame; every text field at most 128 characters",
+    ),
+    (
+        "token.issue",
+        "control frame (the word is `kube_contexts`, a list of context names)",
     ),
 ];
 
@@ -463,6 +507,7 @@ const FITS_CONTROL: &[&str] = &[
     "usage.export",
     "usage.budget.get",
     "usage.budget.check",
+    "kube.pane_context",
     "power.status",
     "session.selection",
     "session.hyperlink_at",
@@ -528,7 +573,6 @@ const FITS_CONTROL: &[&str] = &[
     "gate.status",
     "files.select",
     "repo.identity",
-    "worktree.repositories",
     "federation.arbitrate",
     "dispatch.status",
     "publish.status",
@@ -920,6 +964,9 @@ const UNMEASURED: &[&str] = &[
     // Need a record or credential this test does not create; each answers with one record.
     "core.auth",
     "agent.delegation",
+    // Needs task records; its reply is bounded by construction (16 tasks, 2 KiB of result text
+    // each) and measured at that worst case in tests/agent_orchestration.rs.
+    "agent.await",
     "approval.status",
     "fan.status",
     "ship.merge_check",
@@ -1012,9 +1059,23 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
     }
     ready("SB_4");
     // Agents, their queues, mail, threads, views.
+    // Each agent starts in a deeply named repository, so its home and repository list (what
+    // `agent.get`, `agent.list` and the activity count carry) are part of what is measured.
+    let deep = common::unique_dir("big-state-agent-home")
+        .join("a".repeat(120))
+        .join("b".repeat(120));
+    std::fs::create_dir_all(&deep).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .current_dir(&deep)
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
     let mut agents = vec![];
     for i in 0..55 {
-        if call("agent.start", json!({"name": format!("agent{i}"), "argv": ["/bin/sh", "-c", "sleep 900"], "placement": "tab", "workspace": ws})).is_ok() {
+        if call("agent.start", json!({"name": format!("agent{i}"), "argv": ["/bin/sh", "-c", "sleep 900"], "placement": "tab", "workspace": ws, "cwd": deep})).is_ok() {
             agents.push(format!("agent{i}"));
         }
     }
@@ -1224,6 +1285,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("tab.get", json!({"tab": tab0})),
         ("pane.split_preview", json!({"pane": pane})),
         ("pane.neighbors", json!({"pane": pane})),
+        ("kube.pane_context", json!({"pane": pane})),
         ("sidebar.rows", json!({})),
         ("activity.state", json!({})),
         ("activity.state", json!({"processes": true})),

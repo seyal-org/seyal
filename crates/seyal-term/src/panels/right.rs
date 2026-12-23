@@ -13,6 +13,10 @@ use crate::app::menu_glyphs::{self, Glyph};
 use crate::app::process_tile::TileKind;
 use crate::app::{kit, tokens};
 
+#[path = "agent_changes.rs"]
+pub(super) mod agent_changes;
+use agent_changes::draw_agent_changes;
+
 /// A list row in Changes and Files (the design's file row).
 pub(crate) const LIST_ROW: f32 = 30.0;
 /// A diff line: 11.5 pt text at 1.55 leading.
@@ -669,6 +673,10 @@ fn draw_changes(
     pointer: Point,
     colors: ChromeColors,
 ) {
+    if let Some(view) = &state.agent_changes {
+        draw_agent_changes(scene, layout, state, view, pointer, colors);
+        return;
+    }
     let changes = &state.changes;
     if let Some(error) = &changes.error {
         empty(scene, layout, "Changes unavailable", error, colors);

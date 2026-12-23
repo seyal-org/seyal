@@ -39,6 +39,8 @@ mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
 pub mod more_store;
+#[cfg(test)]
+mod restore_no_shell_tests;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
@@ -122,8 +124,8 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes a pack-launched pane's PTY publication (a saved-host pane) against the live-handoff
-    /// snapshot and transfer.
+    /// Serializes a pack-launched pane's PTY publication (a saved-host pane, `kube.open_pane`, an
+    /// ssh-key pane) against the live-handoff snapshot and transfer.
     pub(crate) origin_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
@@ -157,7 +159,7 @@ pub struct Runtime {
     ids_blocked: Option<String>,
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
-    state_lock: Mutex<Option<crate::statelock::Claim>>,
+    pub(crate) state_lock: Mutex<Option<crate::statelock::Claim>>,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
     /// Serialises writes of that mark; see `layout_ids`.
@@ -276,6 +278,26 @@ pub(crate) fn err(code: &str, message: impl Into<String>) -> ErrorBody {
         code: code.into(),
         message: message.into(),
     }
+}
+
+/// Refuses a terminal size whose grid is larger than the protocol allows a client to hold
+/// (`screen_sync::MAX_CELLS`). The runtime's own entry points call it: `session.create` and
+/// everything that spawns through the runtime (panes, splits, tabs, restore), `session.resize`,
+/// and the live-handoff adoption of a predecessor's session. It does not cover the public
+/// `Session::spawn*` and `Session::resize` that a program embedding the crate may call directly
+/// (benches, examples): those take the size as given.
+pub(crate) fn check_grid(cols: u16, rows: u16) -> Result<(), ErrorBody> {
+    let cells = usize::from(cols) * usize::from(rows);
+    if cells > seyal_protocol::screen_sync::MAX_CELLS {
+        return Err(err(
+            "invalid_params",
+            format!(
+                "terminal size {cols}x{rows} exceeds the {} cell limit",
+                seyal_protocol::screen_sync::MAX_CELLS
+            ),
+        ));
+    }
+    Ok(())
 }
 
 /// The string parameter `k` of an action's params, or an `invalid_params` error naming it.
@@ -606,6 +628,7 @@ impl Runtime {
             }
         }
         rt.drop_stale_pane_tokens();
+        rt.reap_stale_forwards();
         // The approved record of the consent settings exists from the first start, with or
         // without a config file, so no later file can be adopted as a first run.
         {
@@ -928,6 +951,7 @@ impl Runtime {
             self.save_layout();
         }
         self.st.keys.locked().retry_save();
+        self.retry_save_there();
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
         self.flush_stores();
@@ -1018,7 +1042,7 @@ impl Runtime {
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
             "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
-            "faults" => self.st.faults, "redact" => self.st.redact,
+            "faults" => self.st.faults, "redact" => self.st.redact, "redact_store" => self.st.redact_store,
             "host_seen" => self.st.host_seen, "clipboard" => self.st.clipboard,
             "more_live" => self.more.live, "more_plive" => self.more.plive,
             "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,

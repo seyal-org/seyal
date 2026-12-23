@@ -9,9 +9,12 @@
 //! a plain local pane that keeps its label (`session.list` names it as `previous_host`); nothing
 //! reconnects, with this pack on or off.
 //!
-//! ## Where the other Connections actions go
-//! `kube.*` and `sshkey.*` land on other branches. When they merge, add their prefixes to
-//! `owners.rs` (Remote) and serve them from [`RemotePack::handles`] and [`RemotePack::call`].
+//! ## Connections
+//! `kube.*`, `sshkey.*`, `connections.environments`, `activity.remote_*` and the saved forward
+//! rules belong to this pack (`owners.rs`). `kube.*` is served from [`RemotePack::call`]; the
+//! rest is part of the host actions (`remote::hosts::handles`). Which machines a grant reached
+//! (`grants-there.json`) and the saved hosts with their forward rules (`hosts.json`) are this
+//! pack's files; `remote-activity.jsonl` is its record of what ran on other machines.
 //!
 //! ## Handoff
 //! Open masters, forwards and running remote operations are reported by `live_objects`. They do
@@ -56,6 +59,17 @@ impl RemotePack {
     fn started(&self) -> Option<&State> {
         self.state.get()
     }
+
+    /// The state for work the core owes the other machines whatever runs now: telling a machine
+    /// that a grant which worked there has ended. Loaded only when the file that remembers such
+    /// machines exists, and never while the pack is off, so an unused pack still holds nothing.
+    fn for_grants(&self, on: bool) -> Option<&State> {
+        if let Some(s) = self.started() {
+            return Some(s);
+        }
+        let file = self.dir.as_ref()?.join(crate::remote::grants::FILE);
+        (on && file.exists()).then(|| self.state())
+    }
 }
 
 impl Runtime {
@@ -72,10 +86,23 @@ impl Runtime {
             .state()
     }
 
+    /// The Remote pack's directory, known without loading its state (`None` for an in-memory
+    /// runtime).
+    pub(crate) fn rx_dir(&self) -> Option<std::path::PathBuf> {
+        self.packs.typed::<RemotePack>("remote")?.dir.clone()
+    }
+
     /// The Remote pack's state if it was ever used (the core's own bookkeeping asks this and must
     /// not load it).
     pub(crate) fn rx_if_started(&self) -> Option<&State> {
         self.packs.typed::<RemotePack>("remote")?.started()
+    }
+
+    /// The state when the core has work to do on other machines for ended grants (see
+    /// [`RemotePack::for_grants`]); `None` when there is nothing to tell and nothing started.
+    pub(crate) fn rx_for_grants(&self) -> Option<&State> {
+        let on = self.pack_state("remote") != crate::packs::PackState::Off;
+        self.packs.typed::<RemotePack>("remote")?.for_grants(on)
     }
 }
 
@@ -117,6 +144,9 @@ impl PackHooks for RemotePack {
         if hosts::handles(action) {
             return rt.remote_ext_call(action, params);
         }
+        if crate::kube::handles(action) {
+            return rt.kube_call(action, params);
+        }
         modes::call(rt, action, params)
             .unwrap_or_else(|| Err(err("unknown_method", format!("no action {action}"))))
     }
@@ -153,7 +183,19 @@ impl PackHooks for RemotePack {
             .or_else(|| poisoned.then(|| crate::runtime::POISONED.to_string()));
         StoreStatus {
             poisoned: if poisoned { vec!["hosts"] } else { vec![] },
-            frozen: frozen.map(|why| ("hosts", why)).into_iter().collect(),
+            frozen: frozen
+                .map(|why| ("hosts", why))
+                .into_iter()
+                // Which machines this daemon's grants reached (told when a grant ends).
+                .chain(
+                    s.reached
+                        .locked()
+                        .store
+                        .frozen
+                        .clone()
+                        .map(|why| ("grants_there", why)),
+                )
+                .collect(),
             failing: s
                 .hosts_write_error
                 .locked()

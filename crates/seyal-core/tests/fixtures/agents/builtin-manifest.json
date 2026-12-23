@@ -20,6 +20,26 @@
    "resume": [],
    "rules": []
   },
+  "bob": {
+   "command": [
+    "bob"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 9,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  },
   "claude": {
    "command": [
     "claude"
@@ -237,11 +257,13 @@
    "order": 1,
    "permissions": [
     {
+     "about": "Asks before editing files or running commands",
      "args": [],
      "name": "default",
      "weakens": false
     },
     {
+     "about": "Reads and plans; changes nothing until you approve",
      "args": [
       "--permission-mode",
       "plan"
@@ -250,6 +272,7 @@
      "weakens": false
     },
     {
+     "about": "Edits files without asking; still asks before commands",
      "args": [
       "--permission-mode",
       "acceptEdits"
@@ -258,6 +281,7 @@
      "weakens": true
     },
     {
+     "about": "Never asks: edits files and runs any command",
      "args": [
       "--dangerously-skip-permissions"
      ],
@@ -444,6 +468,7 @@
    "order": 2,
    "permissions": [
     {
+     "about": "Reads files only; asks before any change",
      "args": [
       "--sandbox",
       "read-only"
@@ -452,6 +477,7 @@
      "weakens": false
     },
     {
+     "about": "Edits and runs commands inside this folder only",
      "args": [
       "--sandbox",
       "workspace-write"
@@ -460,6 +486,7 @@
      "weakens": false
     },
     {
+     "about": "No sandbox: may change anything on this computer",
      "args": [
       "--sandbox",
       "danger-full-access"

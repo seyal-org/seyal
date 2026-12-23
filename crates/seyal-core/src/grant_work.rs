@@ -32,6 +32,25 @@ pub(crate) const MAX_LIVE_KIND: usize = 64;
 
 type Entry = (&'static str, String, Option<String>);
 
+thread_local! {
+    /// Set while Seyal itself closes work because the grant that started it ended.
+    static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the grant whose end it is closing work for, so the record of remote activity
+/// (`remote::audit`) names that cause instead of anyone's request.
+fn as_grant_ended<T>(grant: &str, f: impl FnOnce() -> T) -> T {
+    let prev = GRANT_ENDED.with(|g| g.replace(Some(grant.to_string())));
+    let out = f();
+    GRANT_ENDED.with(|g| *g.borrow_mut() = prev);
+    out
+}
+
+/// The grant whose end the current call is closing work for, if any.
+pub(crate) fn grant_ended() -> Option<String> {
+    GRANT_ENDED.with(|g| g.borrow().clone())
+}
+
 impl Runtime {
     fn session_quota_limit(&self) -> usize {
         #[cfg(test)]
@@ -174,6 +193,15 @@ impl Runtime {
         }
     }
 
+    /// Whether the session is a pane on a saved host, ssh destination or Kubernetes context.
+    fn is_target_pane(&self, session: &str) -> bool {
+        self.st
+            .meta
+            .locked()
+            .get(session)
+            .is_some_and(|m| m.pane_origin.is_some() || m.host.is_some() || m.kube.is_some())
+    }
+
     /// Whether a remembered session, forward or host connection still exists.
     fn thing_alive(&self, e: &Entry) -> bool {
         match e.0 {
@@ -205,6 +233,7 @@ impl Runtime {
         let mut ended: Vec<String> = self.st.tokens.locked().owned.keys().cloned().collect();
         ended.retain(|id| is_opt_in(id) && !self.grant_alive(id));
         self.stop_work_of(&ended);
+        self.sweep_grants_there();
     }
 
     /// Called first by `job.start` and `agent.start`: refuses the start when the calling grant
@@ -301,16 +330,28 @@ impl Runtime {
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
-        let work: Vec<Entry> = {
+        // Each entry with the grant it belonged to, for the record of remote activity.
+        let work: Vec<(String, Entry)> = {
             let mut t = self.st.tokens.locked();
             tokens
                 .iter()
-                .flat_map(|id| t.owned.remove(id).unwrap_or_default())
+                .flat_map(|id| {
+                    let owned = t.owned.remove(id).unwrap_or_default();
+                    owned.into_iter().map(|e| (id.clone(), e))
+                })
                 .collect()
         };
+        let there = self.end_grants_there(tokens);
         let (mut jobs, mut agents) = (vec![], vec![]);
         let (mut sessions, mut forwards, mut hosts) = (vec![], vec![], vec![]);
         let mut kept: Vec<String> = vec![];
+        let mut panes_kept: Vec<String> = vec![];
+        let close_target_panes = self
+            .settings
+            .locked()
+            .get("connections.revoke_close_panes")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
         // Jobs and agents first (closing an agent's session under it would race its own close),
         // then sessions, then forwards, and the connections that carried them last.
         let rank = |k: &str| match k {
@@ -321,21 +362,29 @@ impl Runtime {
             _ => 4,
         };
         let mut work = work;
-        work.sort_by_key(|e| rank(e.0));
-        for e in work {
+        work.sort_by_key(|(_, e)| rank(e.0));
+        for (grant, e) in work {
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
             let stopped = access::as_embedding(|| match e.0 {
                 "job" => self.call("job.cancel", json!({"job": e.1})).is_ok(),
                 "session" => {
-                    self.work_alive(&e)
-                        && self.call("session.close", json!({"session": e.1})).is_ok()
+                    // CONN-012: a pane on a saved host, ssh destination or Kubernetes context stays
+                    // unless the person asked for them to close with the grant.
+                    if !close_target_panes && self.is_target_pane(&e.1) {
+                        panes_kept.push(e.1.clone());
+                        false
+                    } else {
+                        self.work_alive(&e)
+                            && self.call("session.close", json!({"session": e.1})).is_ok()
+                    }
                 }
                 "forward" => {
                     self.work_alive(&e)
-                        && self
-                            .call("forward.close", json!({"forward_id": e.1}))
-                            .is_ok()
+                        && as_grant_ended(&grant, || {
+                            self.call("forward.close", json!({"forward_id": e.1}))
+                        })
+                        .is_ok()
                 }
                 "host" => {
                     // Disconnecting closes every forward on the host. Forwards the grant opened
@@ -363,8 +412,12 @@ impl Runtime {
                 .push(e.1);
             }
         }
+        // Only now: ending the grant's own connections would cut the notice short.
+        self.tell_due();
         json!({"jobs_cancelled": jobs, "agents_closed": agents, "sessions_closed": sessions,
             "forwards_closed": forwards, "hosts_disconnected": hosts, "hosts_kept": kept,
+            "ending_on_hosts": there,
+            "panes_kept": panes_kept,
             "residual": "sessions, forwards and connections that someone else started are not the grant's and stay; a host connection stays while another caller's forwards are open on it (hosts_kept)"})
     }
 
@@ -381,6 +434,7 @@ impl Runtime {
             self.prune_grant_work(&t);
         }
         self.st.tokens.locked().owned.retain(|_, v| !v.is_empty());
+        self.sweep_grants_there();
     }
 }
 

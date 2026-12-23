@@ -59,13 +59,13 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "restore.summary",
-        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents. Per-pane continuity is on session.list. Read only and changes nothing",
+        "Counts of what came back after a restart: tabs, live, fresh and restarted shells, resumable agents, failed_panes (no shell could be started), and layout.outcome (ok, recovered_previous, started_empty or left_untouched). Per-pane continuity is on session.list. Read only and changes nothing",
         "read",
         "{}",
     ),
     spec(
         "state.rollback",
-        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work or more",
+        "Put a supported pre-migration state file back for an older build; token-store rollback is fenced because it can erase ownership data. Freezes saving until restart. store: layout (default), settings, work, more, keys or privacy",
         "admin",
         "{store?}",
     ),
@@ -113,9 +113,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "keys.preset",
-        "Install a key preset (prefix, modal) or remove presets (none); conflicts with your own bindings are kept and reported, unsupported chords are listed",
+        "Install a key preset (prefix, modal) or remove presets (standard; none is the older word for it); conflicts with your own bindings are kept and reported, unsupported chords are listed",
         "control",
-        "{name, dry_run?}",
+        "{name:standard|prefix|modal, dry_run?}",
     ),
     spec(
         "keys.doctor",
@@ -252,6 +252,17 @@ pub struct SessMeta {
     /// Which pack launched this session, kept while a session, pane or undo entry can present it.
     /// Core never reads inside it: the pack interprets it (see [`PaneOrigin`]).
     pub pane_origin: Option<PaneOrigin>,
+    /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
+    /// pane's private kubeconfig front file, removed when the session ends.
+    pub kube: Option<crate::kube::PaneKube>,
+    /// A pane opened with `kube.exec_pane`, `kube.logs_pane` or `kube.port_forward`: what it
+    /// runs. A forward lives exactly as long as this pane (CONN-009).
+    pub kube_job: Option<crate::kube::PaneJob>,
+    /// Where the session runs is not known (a live handoff that could not say): treated as
+    /// another machine, never as this one (#431).
+    pub endpoint_unknown: bool,
+    /// The environment label the session was opened with (CONN-004), by name.
+    pub environment: Option<String>,
 }
 
 /// The opaque origin of a pane's program: the pack that launched it plus that pack's own identity
@@ -270,6 +281,25 @@ pub struct PaneOrigin {
     pub route: String,
 }
 
+impl SessMeta {
+    /// The session may run on another machine: its host is known, or where it runs is not. Its
+    /// folder, processes and repository are then not looked up on this machine.
+    pub fn off_this_machine(&self) -> bool {
+        self.host.is_some() || self.endpoint_unknown
+    }
+
+    /// Where the session runs, in the words `panel.state` and the handoff message use.
+    pub fn endpoint(&self) -> &'static str {
+        if self.endpoint_unknown {
+            "unknown"
+        } else if self.host.is_some() {
+            "remote"
+        } else {
+            "local"
+        }
+    }
+}
+
 pub struct State {
     pub revision: AtomicU64,
     pub gate: crate::lockrank::Ranked<()>,
@@ -280,6 +310,11 @@ pub struct State {
     /// had when they were restored. The person's first input removes the entry and drops exactly
     /// those records (#147); records reported later are kept. Only shrinks after a restore.
     pub restored_untouched: Mutex<HashMap<String, Vec<String>>>,
+    /// What became of the saved layout when it was loaded: see `lifecycle::layout_outcome`.
+    pub layout_outcome: Value,
+    /// Sessions of saved panes whose shell could not be started (#147). Readers keep only those
+    /// still in the layout and without a session.
+    pub restore_failed: Mutex<std::collections::HashSet<String>>,
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pub restart: AtomicBool,
@@ -287,6 +322,11 @@ pub struct State {
     pub standalone: AtomicBool,
     pub keys: Mutex<keys::Registry>,
     pub redact: Mutex<Vec<String>>,
+    /// How `privacy.json` loaded and saved (frozen, set aside, last write error).
+    pub redact_store: Mutex<crate::store_schema::StoreStatus>,
+    /// The user's patterns failed to load and have not been replaced since (`privacy.config`
+    /// clears it): `core.health.privacy_note` says so.
+    pub redact_unloaded: AtomicBool,
     pub host_seen: Mutex<HashMap<String, u64>>,
     pub clipboard: Mutex<Option<String>>,
     /// The theme a client is previewing (not saved).
@@ -313,7 +353,10 @@ impl State {
     }
 
     pub fn new(dir: Option<PathBuf>, revision: u64, status: persist::Status) -> State {
+        let (redact_loaded, redact_status) = privacy::load(dir.as_deref());
+        crate::redact::set_panic_configuration(redact_loaded.clone());
         State {
+            layout_outcome: crate::persistence::lifecycle::layout_outcome(&status),
             revision: AtomicU64::new(revision),
             gate: crate::lockrank::Ranked::new(crate::lockrank::rank::GATE, "st.gate", ()),
             persist: crate::lockrank::Ranked::new(
@@ -324,15 +367,14 @@ impl State {
             meta: Mutex::new(HashMap::new()),
             faults: Mutex::new(VecDeque::new()),
             restored_untouched: Mutex::new(Default::default()),
+            restore_failed: Mutex::new(Default::default()),
             side_writes: Mutex::new(Default::default()),
             restart: AtomicBool::new(false),
             standalone: AtomicBool::new(false),
             keys: Mutex::new(keys::Registry::load(dir.as_deref())),
-            redact: Mutex::new({
-                let loaded = privacy::load(dir.as_deref());
-                crate::redact::set_panic_configuration(loaded.clone());
-                loaded.unwrap_or_default()
-            }),
+            redact: Mutex::new(redact_loaded.clone().unwrap_or_default()),
+            redact_store: Mutex::new(redact_status),
+            redact_unloaded: AtomicBool::new(redact_loaded.is_none()),
             host_seen: Mutex::new(HashMap::new()),
             clipboard: Mutex::new(None),
             preview: Mutex::new(None),
@@ -504,7 +546,7 @@ impl Runtime {
                             "origin":md.origin.unwrap_or("created"),
                             "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
                             "saved_host_id":md.pane_origin.as_ref().map(|o| &o.id),"saved_host_label":md.pane_origin.as_ref().map(|o| &o.label),
-                            "saved_host_route":md.pane_origin.as_ref().map(|o| &o.route),"resize_owner":md.resize_owner,"guarded_resize_owner":true})
+                            "saved_host_route":md.pane_origin.as_ref().map(|o| &o.route),"endpoint":if meta.contains_key(id) { md.endpoint() } else { "unknown" },"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
                 rows.sort_by_key(|x| x["session"].as_str().map(|s| s[1..].parse::<u64>().unwrap_or(0)));
                 Ok(json!(rows))

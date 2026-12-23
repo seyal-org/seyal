@@ -27,6 +27,8 @@ seyal --ctl agent.start '{"name":"review","kind":"claude","cwd":"/absolute/path/
 
 Use `kind` for a known launch command or pass an `argv` array specifying the executable and arguments. Copy the returned agent name for later calls. For a split, use `placement: "split"` with the intended pane as `anchor` and choose `dir: "right"` or `"down"`. Inspect `seyal --ctl help agent.start` for the parameters supported by your build.
 
+To start the agent in a new worktree, add `"worktree": {"repo": "/absolute/path/to/project", "name": "fix-login", "branch": "fix-login"}`. Without a `name`, the agent is named after the worktree, with a number added if that name is taken. A name the agent cannot have is refused before anything is made, and if the agent then fails to start, Seyal removes the new worktree and keeps the branch, so the same call can be run again. `agent.start_preset` takes the same `worktree`, and its `name` is optional too. (**Not in release 2026.12.16**)
+
 ## Send a prompt and observe the result
 
 Read the target's screen before sending anything. These examples use the agent named `review`:
@@ -38,7 +40,7 @@ seyal --ctl agent.wait '{"agents":["review"],"until":["blocked","done","idle"],"
 seyal --ctl agent.read '{"agent":"review","lines":30}'
 ```
 
-If a person is typing, let them finish. A blocked agent needs its prompt inspected. Leave any approval decision with the person authorized to make it. If you receive `already_matched: true`, the state already matched when the wait began. Read the output to determine whether the new work has started or finished. For multiple agents, choose `mode: "any"` to return when one matches or `mode: "all"` to wait for all of them.
+If a person is typing, let them finish. A blocked agent needs its prompt inspected. Leave any approval decision with the person authorized to make it. While an agent waits for approval, Seyal refuses typed input into its pane from a limited caller (a token, a grant, or a program inside a Seyal pane) with `blocked` (not in release 2026.12.16); answer with `agent.answer` if you hold the `approve` scope, or leave it to the person in the window. If you receive `already_matched: true`, the state already matched when the wait began. Read the output to determine whether the new work has started or finished. For multiple agents, choose `mode: "any"` to return when one matches or `mode: "all"` to wait for all of them.
 
 ## Take over and return control
 

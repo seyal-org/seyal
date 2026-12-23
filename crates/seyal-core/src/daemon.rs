@@ -71,13 +71,32 @@ pub fn run(
                 std::process::exit(1)
             }
         };
-        let restored = rt.cold_restore();
-        eprintln!("handoff adopted; restore: {restored}");
+        eprintln!("handoff adopted");
         let shown = socket.clone();
-        return server::serve_takeover(rt, &socket, || {
-            eprintln!("seyald listening on {}", shown.display());
-            crate::persistence::live::serving(&mut conn)
-        });
+        // Said once the socket is ours; the restore then runs while clients wait in the queue, so
+        // a slow restore cannot outlast the predecessor's wait after the swap.
+        let served = server::serve_takeover(
+            rt.clone(),
+            &socket,
+            || {
+                eprintln!("seyald listening on {}", shown.display());
+                crate::persistence::live::serving(&mut conn)
+            },
+            |rt| {
+                // A panic is recorded (core.health) and the service keeps serving: this process
+                // now owns the handed-over terminals, so it must not die here.
+                crate::runtime::state::contain(rt, "cold restore", || {
+                    eprintln!("restore: {}", rt.cold_restore());
+                });
+            },
+        );
+        if let Err(e) = served {
+            eprintln!("handoff failed: {e}");
+            // Exit without dropping sessions: the predecessor still owns these terminals, and
+            // dropping one would hang up its shell.
+            std::process::exit(1)
+        }
+        return Ok(());
     }
     // Bind first: restoring starts shells, which must not happen in a second, losing service.
     let shown = socket.clone();

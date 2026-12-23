@@ -212,10 +212,12 @@ fn a_write_tool_needs_the_control_scope_on_every_call() {
         sessions: None,
         panes: None,
         hosts: None,
+        kube_contexts: None,
+        families: None,
         actions: None,
         token: None,
         approved_for: None,
-        remote_grant: false,
+        remote_grant: None,
     };
     let (w, rd) = access::with_caller(Some(task_only), || {
         (

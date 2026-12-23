@@ -57,7 +57,15 @@ pub struct State {
     pub(crate) hosts: Mutex<Hosts>,
     pub(crate) fwd: Mutex<Forwards>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
+    /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
+    pub(crate) transfers: Mutex<
+        std::collections::HashMap<String, (String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
+    >,
     pub(crate) ops: Mutex<std::collections::HashMap<(String, String, String), Op>>,
+    /// Where this machine's grants called others, and whether a thread is telling those of an end
+    /// (see `grants`).
+    pub(crate) reached: Mutex<super::grants::There>,
+    pub(crate) telling: std::sync::atomic::AtomicBool,
     /// Why saved hosts are not written (the file could not be read); `None` normally.
     pub(crate) hosts_frozen: Option<String>,
     /// A change to the hosts was dropped because the file is frozen, and whether that was
@@ -165,7 +173,12 @@ impl State {
                 next,
             }),
             fwd: Mutex::new(Forwards::default()),
+            transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
+            reached: Mutex::new(super::grants::There::load(
+                dir.as_ref().map(|d| d.join(super::grants::FILE)),
+            )),
+            telling: Default::default(),
             hosts_frozen,
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),
@@ -341,6 +354,7 @@ fn reap_stale_masters(base: &Path, own: &Path) {
         for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
             let sock = f.path();
             if sock.extension().is_some_and(|x| x == "sock") {
+                // census: host.disconnect (a master an earlier run left behind)
                 let mut c = crate::childenv::command(ssh::program());
                 c.args(["-o", "BatchMode=yes", "-o"])
                     .arg(format!("ControlPath={}", sock.display()))
@@ -371,6 +385,7 @@ impl Drop for State {
 }
 
 pub(crate) fn exit_master(p: &Profile, ctl: &Path) -> R<Output> {
+    // census: host.disconnect
     let mut c = crate::childenv::command(ssh::program());
     c.args(ssh::argv(p, Some(ctl), 5, &["-O", "exit"]));
     crate::remote::run(c, None, Duration::from_secs(8))

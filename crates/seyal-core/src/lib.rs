@@ -62,6 +62,7 @@ runtime_modules! {
     pub mod job_spool;
     pub mod jobs;
     mod keyactions;
+    mod kube;
     mod running;
     pub mod layout;
     pub mod limits;

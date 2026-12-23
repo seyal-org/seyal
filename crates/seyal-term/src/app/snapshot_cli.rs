@@ -2,10 +2,10 @@ use super::gpu::UiColor;
 use super::*;
 use crate::lock::LockExt;
 
-/// Adds the focused pane to a `pane.*` step that left it out, when the action declares a `pane`
-/// (the argumentless ones, `pane.reopen`, refuse it).
+/// Adds the focused pane to a `pane.*` or `remote.open_session` step that left it out, when the
+/// action declares a `pane` (the argumentless ones, `pane.reopen`, refuse it).
 pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
-    if action.starts_with("pane.")
+    if (action.starts_with("pane.") || action == "remote.open_session")
         && params.get("pane").is_none()
         && app.call("actions.describe", json!({"action": action}))["params"]
             .as_str()
@@ -67,7 +67,16 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
     } else {
         Vec::new()
     };
-    let mut app = App::with_runtime(None, Runtime::new());
+    // In memory unless the capture script names a private directory (`SEYAL_SNAPSHOT_STATE`):
+    // what Core keeps on disk (a pane's kubeconfig front file, the record of remote activity)
+    // needs one.
+    let state = std::env::var_os("SEYAL_SNAPSHOT_STATE")
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| std::path::PathBuf::from(dir).join("layout.json"));
+    let mut app = App::with_runtime(
+        None,
+        state.map_or_else(Runtime::new, |file| Runtime::with_state(Some(file))),
+    );
     // A window hears Core's events while a script waits; so does a capture.
     let mut events = app.rt.events();
     let mut events_after = 0u64;
@@ -101,6 +110,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         app.rt
             .call("config.reload", json!({}))
             .map_err(|e| format!("SEYAL_CONFIG: {}", e.message))?;
+        // The window's launch shows the first problem of the file on the status line.
+        app.config_note();
     }
     // Same font resolution as the live window (setting, else terminal config, else defaults), so
     // snapshots show what users see. `SEYAL_SNAPSHOT_FONT` pins a family for deterministic tests.
@@ -431,6 +442,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 let typed = step["text"].as_str().unwrap_or("");
                 if app.form.is_some() {
                     app.form_text(typed);
+                } else if app.pick.is_some() {
+                    app.pick_text(typed);
                 } else {
                     app.query.push_str(typed);
                     app.refilter_now();
@@ -473,6 +486,16 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "PageDown" => Some(NamedKey::PageDown),
                 _ => None,
             };
+            if key == "Cmd+K" && app.overlay == Overlay::Palette && app.form.is_none() {
+                // The row-actions key of a list, as the keyboard sends it.
+                app.modifiers = ModifiersState::SUPER;
+                app.palette_list_key(&WinitKey::Character("k".into()), false);
+                app.modifiers = ModifiersState::empty();
+                app.settle_palette();
+                app.force_dirty = true;
+                app.sync();
+                continue;
+            }
             if app.settings_open() {
                 let named = named.or(match key {
                     "Space" => Some(NamedKey::Space),
@@ -621,6 +644,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 };
                 app.form_key(&named);
                 app.modifiers = ModifiersState::empty();
+            } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::WorkspaceMenu {
+                app.finish_workspace_menu(Some(app.selected));
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
                 app.run_palette_entry(app.selected);
             } else if key.eq_ignore_ascii_case("CopyMode") {
@@ -672,6 +697,11 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             } else {
                 return Err(format!("unknown key step {key}"));
             }
+        } else if step["close_pane"].as_bool() == Some(true) {
+            // The window's own close path (Cmd+W): a running program closes with the undo toast.
+            let pane = app.focused.clone();
+            app.request_pane_close(&pane);
+            app.refresh_layout();
         } else if let Some(action) = step["client_action"].as_str() {
             let mut client =
                 Client::connect(&snapshot_socket.path).map_err(|error| error.to_string())?;
@@ -712,11 +742,26 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             let reply =
                 json!({"sent": false, "needs_confirm": true, "reasons": ["multiple lines"]});
             app.finish_paste(session, Some(text.to_owned()), Ok(reply));
+        } else if let Some(text) = step["paste"].as_str() {
+            // A paste through the real path: Core's own answer decides whether it asks.
+            let session = app.active_session().unwrap_or("").to_owned();
+            let rt = app.rt.clone();
+            let reply = seyal_client::bulk::paste(
+                &mut |method, params| rt.call(method, params),
+                &session,
+                text,
+                false,
+            );
+            app.finish_paste(session, Some(text.to_owned()), reply);
         } else if let Some(text) = step["notice"].as_str() {
-            // A notice as the window raises it: `error` (with optional `detail`) or a confirmation.
+            // A notice as the window raises it: `error` (with `title` and optional `detail`) or a
+            // quick hint.
             let message = step["text"].as_str().unwrap_or("");
             if text == "error" {
-                app.notify_error(message, step["detail"].as_str().map(str::to_owned));
+                let title = step["title"]
+                    .as_str()
+                    .unwrap_or("Couldn\u{2019}t finish that");
+                app.notify_error(title, message, step["detail"].as_str().map(str::to_owned));
             } else {
                 app.confirm(message);
             }
@@ -774,13 +819,25 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "settings.set" | "theme.apply" | "theme.preview" | "theme.revert"
             ) {
                 app.settings();
+                app.settings_reload();
             }
             if let Some((message, _)) = &app.result {
                 return Err(format!("script action {action} failed: {message}"));
             }
             if action == "request.create" {
                 app.replace_pending(|a| a.refresh_pending());
+                // As the window does when the request event arrives.
+                app.open_attention_if_allowed();
             }
+        } else if let Some(path) = step["ssh_import"].as_str() {
+            // "Import from SSH Config…" of the Connections popover, reading this config file
+            // (relative to the working directory) through Core's dry run.
+            let path =
+                std::fs::canonicalize(path).map_err(|e| format!("ssh_import {path}: {e}"))?;
+            if app.overlay != Overlay::Connections {
+                app.toggle_connections();
+            }
+            app.start_ssh_import(Some(path.display().to_string()));
         } else if let Some(destination) = step["open_host_pane"].as_str() {
             // The Open Pane path of the Connections popover, for a fixture host.
             app.open_host_pane(destination);

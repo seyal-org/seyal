@@ -61,6 +61,12 @@ impl Runtime {
                 {
                     return Err(err("invalid_state", "that session already has a pane"));
                 }
+                let environment = self
+                    .st
+                    .meta
+                    .locked()
+                    .get(&a.session)
+                    .and_then(|m| m.environment.clone());
                 let saved_host = self.st.meta.locked().get(&a.session).and_then(|metadata| {
                     metadata
                         .pane_origin
@@ -74,10 +80,12 @@ impl Runtime {
                 let id = {
                     let mut model = self.model.locked();
                     let id = model.split(&a.pane, a.dir, 0.5, &a.session).map_err(le)?;
-                    if let Some(saved_host) = saved_host
-                        && let Some(record) = model.panes.iter_mut().find(|pane| pane.id == id)
-                    {
-                        record.saved_host = Some(saved_host);
+                    if let Some(record) = model.panes.iter_mut().find(|pane| pane.id == id) {
+                        if let Some(saved_host) = saved_host {
+                            record.saved_host = Some(saved_host);
+                        }
+                        // The label travels with the session into its new pane (CONN-004).
+                        record.environment = environment;
                     }
                     id
                 };
@@ -103,6 +111,44 @@ impl Runtime {
             }
             "pane.multifocus" => {
                 let a: PaneSelection = params(p)?;
+                if a.selected {
+                    // CONN-004: the set of panes typing reaches would include a protected one.
+                    let after = {
+                        let model = self.model.locked();
+                        let mut probe = model.clone();
+                        drop(model);
+                        probe.set_selected(&a.pane, true).map_err(le)?;
+                        probe
+                            .workspaces
+                            .iter()
+                            .flat_map(|w| &w.tabs)
+                            .find(|t| {
+                                let mut ids = Vec::new();
+                                if let Some(r) = &t.root {
+                                    r.panes(&mut ids);
+                                }
+                                ids.contains(&a.pane)
+                            })
+                            .map(|t| probe.tab_selected_panes(&t.id))
+                            .unwrap_or_default()
+                    };
+                    if after.len() > 1 {
+                        // An agent without a protected grant is refused outright.
+                        let sessions: Vec<String> = after.iter().map(|(_, s)| s.clone()).collect();
+                        self.refuse_protected_sessions(
+                            &crate::access::current(),
+                            "pane.multifocus",
+                            &sessions,
+                        )?;
+                    }
+                    let protected = self.protected_panes(&after);
+                    if after.len() > 1 && !protected.is_empty() && !a.confirm {
+                        return Ok(Flow::Settled(Self::protected_broadcast_question(
+                            protected,
+                            json!({"pane": a.pane, "selected": true}),
+                        )));
+                    }
+                }
                 self.model
                     .locked()
                     .set_selected(&a.pane, a.selected)

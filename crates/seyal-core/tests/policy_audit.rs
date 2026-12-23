@@ -228,6 +228,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         ],
     ),
     (
+        "kube.pods: one `kubectl get pods` for a context the caller names, only when called, bounded and names only; it touches no saved host (it targets its context, so a grant needs that context and the `kube.read` family) and a protected context needs a protected grant",
+        &["kube.pods"],
+    ),
+    (
         "control scope, not read: reads a file on a host over ssh (no authorized roots exist on a remote), nothing is written there",
         &["remote.read_file"],
     ),
@@ -240,9 +244,18 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["update.check"],
     ),
     (
+        "the local record of remote activity (remote/audit.rs): reads remote-activity.jsonl on this computer and contacts nothing; it names hosts, grants and the masked command text, never a credential value; export returns text, writes no file; untargeted, so a host- or pane-limited grant is denied",
+        &["activity.remote_export", "activity.remote_list"],
+    ),
+    (
+        "sshkey.list: reads the public key files in remote.ssh_key_dir and asks only local tools (ssh-keygen -l, ssh-keygen -y with its output dropped, ssh-add -l, ssh -G) about them; it contacts no host, opens no private key and writes nothing; untargeted",
+        &["sshkey.list"],
+    ),
+    (
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",
+            "forward.rule_list",
             "host.list",
             "link.validate",
             "receipt.list",
@@ -427,6 +440,10 @@ const AUTHORITY_AT_CONTROL: Reviewed = &[
 /// Rule 3. An action that starts a process but is not `Execute` or `Authority`: reviewed.
 const SPAWN_NOT_EXECUTE: Reviewed = &[
     (
+        "host.copy_cancel: sets the stop flag of a running copy in this process; it runs no process and contacts no host (the copy call it stops is the one that does)",
+        &["host.copy_cancel"],
+    ),
+    (
         "word match: describes a start directory, a review start, ending or detaching a process, a selection mode, a recorded or planned argv; nothing is started",
         &[
             "changes.begin",
@@ -455,6 +472,10 @@ const SPAWN_NOT_EXECUTE: Reviewed = &[
 /// Rule 5. A credential (token, nonce, secret) in an argument or result must be `Secret`, unless the
 /// value is the caller's own identity token or a name, never echoed back.
 const CREDENTIAL_NOT_SECRET: Reviewed = &[
+    (
+        "activity.remote_list: its description says credential-shaped text in recorded commands is masked; entries hold no credential value",
+        &["activity.remote_list"],
+    ),
     (
         "takes the caller's own agent or pane identity token as proof of who it is; the result never contains it",
         &["agent.result", "agent.delegation_result", "agent.mail_send"],

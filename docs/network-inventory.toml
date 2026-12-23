@@ -78,9 +78,35 @@ turn_off = "Turn the Remote pack off (`packs.remote`)"
 pack = "remote"
 
 [[entry]]
+id = "ssh keys (generate, list, add to agent)"
+kind = "program"
+where = ["crates/seyal-core/src/remote/sshkeys.rs"]
+finds = ["spawn:program"]
+purpose = "Your system `ssh-keygen` and `ssh-add`, to list the keys you hold, check whether one has a passphrase, and open a pane where you generate a key or add it to your agent"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine; no key text is read or stored by Seyal"
+data_kept = "Nothing"
+turn_off = "Turn the Remote pack off (`packs.remote`), or do not use the keys actions"
+pack = "remote"
+
+[[entry]]
+id = "kubectl (contexts, pods, panes)"
+kind = "program"
+where = ["crates/seyal-core/src/kube/mod.rs", "crates/seyal-core/src/kube/jobs.rs", "crates/seyal-core/src/settings/defs.rs"]
+finds = ["program:kubectl", "spawn:tool"]
+purpose = "Your own `kubectl` (setting `kube.kubectl_path`), to list your contexts and pods and to open panes on a context; listing contexts reads only local files"
+trigger = "user action"
+default = "off"
+data_sent = "What `kubectl` itself sends to a cluster you chose; Seyal adds nothing and reads no credentials"
+data_kept = "Names of contexts and namespaces for the pane, locally"
+turn_off = "Turn the Remote pack off (`packs.remote`), or do not use the `kube.*` actions"
+pack = "remote"
+
+[[entry]]
 id = "forward port probe"
 kind = "local socket"
-where = ["crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/modes.rs"]
+where = ["crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/modes.rs", "crates/seyal-core/src/remote/ports.rs"]
 finds = ["socket:TcpListener::bind", "socket:TcpStream::connect_timeout"]
 purpose = "Bind 127.0.0.1 for an instant to check or pick a free port, then connect to the forwarded loopback port to confirm it works"
 trigger = "user action"
@@ -314,8 +340,8 @@ pack = "browser"
 [[entry]]
 id = "open a link or file location"
 kind = "program"
-where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-core/src/remote/modes.rs"]
-finds = ["spawn:program", "program:xdg-open", "program:rundll32", "program:open", "url:https://seyal-org.github.io"]
+where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-term/src/connections_forwards.rs", "crates/seyal-core/src/remote/modes.rs"]
+finds = ["spawn:program", "program:xdg-open", "program:rundll32", "program:open", "url:http://127.0.0.1", "url:https://seyal-org.github.io"]
 purpose = "Hand an http(s) link, a help page, or a folder to the system opener (`open`, `xdg-open`). Your browser then makes the request"
 trigger = "user action"
 default = "off"
@@ -341,8 +367,8 @@ pack = "core"
 id = "system appearance"
 kind = "program"
 where = ["crates/seyal-term/src/app/settings.rs"]
-finds = ["spawn:\"defaults\"", "spawn:\"gsettings\""]
-purpose = "Read the system's reduce-motion and contrast settings (`defaults`, `gsettings`)"
+finds = ["spawn:\"defaults\"", "spawn:\"gsettings\"", "spawn:program"]
+purpose = "Read the system's light or dark appearance, reduce-motion and contrast settings (`defaults`, `gsettings`)"
 trigger = "automatic"
 default = "on"
 data_sent = "Nothing leaves the machine"

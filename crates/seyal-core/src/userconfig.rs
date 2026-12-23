@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use toml::de::{DeTable, DeValue};
 
 use crate::{
-    settings::{DEFS, Kind, validate},
+    settings::{DEFS, Kind, RETIRED, validate},
     workspace::config::{FileKey, MAX_BYTES, Parsed, Problem, VERSION},
     workspace::keys::normalize_in,
 };
@@ -121,7 +121,9 @@ fn flatten<'a>(
         if prefix.is_empty()
             && matches!(
                 k.get_ref().as_ref(),
-                crate::userconfig_edit::WORKSPACE_COLORS | crate::presentation::USER_TABLE
+                crate::userconfig_edit::WORKSPACE_COLORS
+                    | crate::presentation::USER_TABLE
+                    | ENVIRONMENTS
             )
         {
             continue;
@@ -204,6 +206,81 @@ fn key_binding(
     }
 }
 
+/// The top-level table of environment labels (CONN-004).
+pub(crate) const ENVIRONMENTS: &str = "environments";
+
+/// `[environments.<name>]`: each table is checked field by field; a table with any bad field is
+/// reported and left out whole, so a label is never half applied.
+fn environments(text: &str, value: &toml::Spanned<DeValue<'_>>, out: &mut Parsed) {
+    use crate::remote::environments as env;
+    let DeValue::Table(table) = value.get_ref() else {
+        out.problems.push(problem(
+            line_of(text, value.span().start),
+            ENVIRONMENTS,
+            "expected tables named by label, such as [environments.prod]",
+        ));
+        return;
+    };
+    for (key, value) in table.iter() {
+        let name: &str = key.get_ref().as_ref();
+        let line = line_of(text, key.span().start);
+        let field = format!("{ENVIRONMENTS}.{name}");
+        if !env::valid_name(name) {
+            out.problems.push(problem(
+                line,
+                field,
+                "a label name is 1..32 lower-case letters, digits, - or _",
+            ));
+            continue;
+        }
+        let DeValue::Table(fields) = value.get_ref() else {
+            out.problems
+                .push(problem(line, field, "expected a table of label fields"));
+            continue;
+        };
+        let mut checked = BTreeMap::new();
+        let mut ok = true;
+        for (k, v) in fields.iter() {
+            let k: &str = k.get_ref().as_ref();
+            let v = match plain_json(v.get_ref()) {
+                Some(v) => v,
+                None => Value::Null,
+            };
+            if let Some(m) = env::check_field(k, &v) {
+                out.problems.push(problem(line, format!("{field}.{k}"), m));
+                ok = false;
+            } else {
+                checked.insert(k.to_owned(), v);
+            }
+        }
+        if ok && out.environments.len() < env::MAX_LABELS {
+            out.environments
+                .insert(name.to_owned(), env::spec_of(&checked));
+        } else if ok {
+            out.problems.push(problem(
+                line,
+                field,
+                format!("at most {} labels", env::MAX_LABELS),
+            ));
+        }
+    }
+}
+
+/// A TOML string, boolean or array of strings as JSON; anything else is `None`.
+fn plain_json(v: &DeValue<'_>) -> Option<Value> {
+    Some(match v {
+        DeValue::String(s) => Value::String(s.as_ref().to_owned()),
+        DeValue::Boolean(b) => Value::Bool(*b),
+        DeValue::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|i| plain_json(i.get_ref()))
+                .collect::<Option<Vec<_>>>()?,
+        ),
+        _ => return None,
+    })
+}
+
 /// Parses config text. Syntax errors apply nothing (`problems` only); a bad setting is reported
 /// and skipped while the rest stand.
 pub fn parse(text: &str) -> Parsed {
@@ -211,6 +288,7 @@ pub fn parse(text: &str) -> Parsed {
         values: BTreeMap::new(),
         keys: vec![],
         workspace_colors: BTreeMap::new(),
+        environments: BTreeMap::new(),
         problems: vec![],
         fatal: false,
     };
@@ -264,6 +342,9 @@ pub fn parse(text: &str) -> Parsed {
             }
         }
     }
+    if let Some(value) = doc.get_ref().get(ENVIRONMENTS) {
+        environments(text, value, &mut out);
+    }
     if let Some(value) = doc.get_ref().get(crate::presentation::USER_TABLE) {
         match value.get_ref() {
             DeValue::Table(table) => {
@@ -313,6 +394,9 @@ pub fn parse(text: &str) -> Parsed {
                     "a key binding is a chord string such as \"cmd+d\", or \"none\"",
                 )),
             }
+            continue;
+        }
+        if known.is_none() && RETIRED.contains(&key.as_str()) {
             continue;
         }
         let Some(def) = known else {
@@ -404,6 +488,14 @@ pub fn starter_text() -> String {
                 toml_literal(&(d.default)())
             ));
         }
+        if sec == "connections" {
+            s.push_str(
+                "#\n# Environment labels: one [environments.<name>] table each, over the shipped dev, staging\n\
+                 # and prod (only prod protected). A saved host's own environment wins over its group.\n\
+                 # [environments.prod]\n#   display = \"Production\"\n#   color = \"#C8463D\"\n#   protected = true\n\
+                 #   groups = [\"Production\"]\n#   contexts = [\"prod-eu\"]\n",
+            );
+        }
         if sec == "keys" {
             s.push_str(
                 "#\n# Key bindings share this table: name = \"chord\" (ctrl, alt, shift, cmd + a key; a space\n\
@@ -441,6 +533,19 @@ mod tests {
             Some("/h/.config/seyal/config.toml".into())
         );
         assert_eq!(path_from(o("rel"), None, None), None);
+    }
+
+    #[test]
+    fn a_retired_setting_in_an_old_config_file_is_ignored_without_a_problem() {
+        let p = parse("version = 1\n[palette]\nkeep_advanced = true\n");
+        assert!(p.problems.is_empty(), "{:?}", p.problems);
+        assert!(p.values.is_empty());
+        let p = parse("version = 1\n[palette]\nno_such_key = true\n");
+        assert_eq!(
+            p.problems.len(),
+            1,
+            "a key that never existed is still reported"
+        );
     }
 
     #[test]

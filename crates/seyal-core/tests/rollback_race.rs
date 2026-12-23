@@ -139,7 +139,7 @@ fn token_rollback_is_unsupported_and_preserves_schema_two_and_legacy_backup() {
     let file = dir.join("ext/tokens.json");
     let current = std::fs::read(&file).unwrap();
     let envelope: Value = serde_json::from_slice(&current).unwrap();
-    assert_eq!(envelope["store_schema"], 2);
+    assert_eq!(envelope["store_schema"], 3);
     let backup = PathBuf::from(format!("{}.v0.bak", file.display()));
     let legacy = serde_json::to_vec(&envelope["data"]).unwrap();
     std::fs::write(&backup, &legacy).unwrap();

@@ -18,9 +18,16 @@ term=target/release/seyal-term
 "$term" --snapshot /tmp/settings.png --size 1180x760 --scale 3 --script docs/screens/settings.json
 # Mid-transition frames of a page change (animations on; times are approximate)
 "$term" --snapshot /tmp/settings-t.png --size 1190x790 --scale 3 --script docs/screens/settings-transition.json
+# Import from SSH Config in the Connections popover (40 to 42; runs the local ssh -G on docs/screens/ssh-import.config, no connection)
+"$term" --snapshot /tmp/import.png --size 1280x720 --scale 3 --script docs/screens/ssh-import.json
+# Environment labels, a protected pane's paste and broadcast checks (writes docs/screens/connections/).
+# SEYAL_SSH names a stand-in ssh that starts a local shell, so no host is contacted.
+SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/env.png --size 1280x720 --scale 2 --script docs/screens/environments.json
+# Upload confirmation, the Download form (writes docs/screens/connections/upload-confirm.png, download-palette.png, download-form.png; also run by connections/capture.sh)
+SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/transfer.png --size 1280x720 --scale 3 --script docs/screens/connections/transfer.json
 ```
 
-Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
+Each script uses a fresh in-memory runtime, or one with a state directory when `SEYAL_SNAPSHOT_STATE` names a private directory (for scenes of what Core keeps on disk). Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
 
 ## Golden scenes (visual regression)
 
@@ -70,7 +77,7 @@ cargo test --release -p seyal-term --test mcp_stdio live_window_presents_saved_l
 
 ## Keys and mouse (captures in `keys/`)
 
-Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `Enter`/`Alt+C`/`Escape` while the find bar is open, and mouse steps with `"mods":["cmd"]` (`"mods_after":true` keeps them held for the next step). They run the same commands the window runs for real key and pointer events.
+Scripts accept key steps written as chords (`"Cmd+Shift+]"`, `"Cmd+Alt+I"`), `Enter`/`Alt+C`/`Escape` while the find bar is open, and mouse steps with `"mods":["cmd"]` (`"mods_after":true` keeps them held for the next step). They run the same commands the window runs for real key and pointer events. `"Cmd+K"` opens the actions menu of the highlighted row while the palette is open.
 
 | Feature | Script | Captures |
 |---|---|---|
@@ -95,6 +102,41 @@ These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full 
 | Light theme; narrow window (no panels) | [light](panels/light.png), [narrow](panels/narrow.png) |
 
 Offscreen captures of a synthetic Git repository at `~/demo`.
+
+## Connections popover (captures in `connections/`, made by `connections/capture.sh`)
+
+| State | Capture |
+|---|---|
+| No saved hosts | [empty](connections/empty.png) |
+| 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
+| Search `db`: ranked matches, no captions | [search](connections/search.png) |
+| Group sections in name order | [groups](connections/groups.png) |
+| SSH Keys view: three throwaway keys made in the private home, one loaded into a private agent | [keys](connections/keys.png) |
+| Kubernetes section: three contexts with cluster, namespace and current | [kubernetes](connections/kubernetes.png) |
+| Recent activity section: three recorded calls, one that exited 3, one with a masked secret | [activity](connections/activity.png) |
+| Pane context badges: two panes opened on different contexts, and a tool whose context is unknown | [kubernetes-panes](connections/kubernetes-panes.png) |
+| Pods view (CONN-009): five synthetic pods (Running, ContainerCreating, CrashLoopBackOff, Completed, a long name), status colour plus word, age and node | [pods](connections/pods.png) |
+| Pods view with a row's actions (Shell, Logs, Forward…) on the lens | [pods-actions](connections/pods-actions.png) |
+| Forward… form: ports for one pod | [pods-forward](connections/pods-forward.png) |
+| Namespace… form | [pods-namespace](connections/pods-namespace.png) |
+
+Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
+
+| State | Capture |
+|---|---|
+| Host list: a connected host offers Forwards, its subtitle and the host chip count open forwards | [forwards-hosts](connections/forwards-hosts.png) |
+| Open (local with Browser, SOCKS), failed with the reason (port held by another Seyal forward), closed | [forwards](connections/forwards.png) |
+| Host not connected: rules offer Edit and Remove, not Open | [forwards-offline](connections/forwards-offline.png) |
+| No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
+| Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
+
+Agents view (#457), made by `connections/capture.sh` with synthetic grants: a saved host lists the agent grants that name it, each with families, expiry and Revoke (`token.revoke`).
+
+| State | Capture |
+|---|---|
+| Three grants on one host (one protected); a fourth grant names another host and is not listed | [agents](connections/agents.png) |
+
+Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts (and five synthetic pods for `get pods`, with ages relative to the capture time) and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
 
 ## Visual findings
 

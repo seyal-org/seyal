@@ -57,6 +57,7 @@ fn ge(e: String) -> crate::proto::ErrorBody {
         Some(("untrusted_ownership", m)) => err("untrusted_ownership", m),
         Some(("not_a_repository", m)) => err("not_a_repository", m),
         Some(("excluded_overwrite", m)) => err("excluded_overwrite", m),
+        Some(("not_made_by_seyal", m)) => err("not_made_by_seyal", m),
         Some(("checkpoint_root_mismatch", m)) => err("checkpoint_root_mismatch", m),
         Some(("checkpoint_root_unproven", m)) => err("checkpoint_root_unproven", m),
         _ => err("git_failed", e),
@@ -85,6 +86,38 @@ fn active_writers(rt: &Arc<Runtime>, path: &std::path::Path) -> Vec<String> {
         })
         .map(|(a, ..)| a)
         .collect()
+}
+
+/// The changes of every repository an agent works in: `{agent, repos:[{repo, home, changes}],
+/// repos_more}`. A repository that cannot be read carries `error` instead of `changes`.
+fn agent_changes(rt: &Arc<Runtime>, agent: &str) -> CallResult {
+    let view = rt.call("agent.get", json!({"agent": agent}))?;
+    let home = view["home"]["repo"].as_str();
+    let mut repos: Vec<String> = view["repos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|r| r.as_str().map(String::from))
+        .collect();
+    // The home repository leads; the others keep the order they were entered in.
+    repos.sort_by_key(|r| Some(r.as_str()) != home);
+    let repos: Vec<Value> = repos
+        .iter()
+        .map(|repo| {
+            let mut entry = json!({"repo": repo, "home": Some(repo.as_str()) == home});
+            match vcs::worktree::changes(std::path::Path::new(repo), None, None) {
+                Ok(mut c) => {
+                    if let Some(o) = c.as_object_mut() {
+                        o.retain(|k, _| matches!(k.as_str(), "files" | "truncated"));
+                    }
+                    entry["changes"] = c;
+                }
+                Err(e) => entry["error"] = json!({"message": e.to_string()}),
+            }
+            entry
+        })
+        .collect();
+    Ok(json!({"agent": agent, "repos": repos, "repos_more": view["repos_more"]}))
 }
 
 pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
@@ -134,6 +167,14 @@ pub(crate) fn call(rt: &Arc<Runtime>, method: &str, p: Value) -> CallResult {
             let mut a: Repo = params(p)?;
             a.repo = rt.authorize_repo(&a.repo)?;
             vcs::worktree::remove(&a.repo, need(&a.name, "name")?, a.force).map_err(ge)
+        }
+        "changes.get" if p["path"].is_string() && p["agent"].is_string() => {
+            Err(err("invalid_params", "give path or agent, not both"))
+        }
+        // One agent's repositories (`agent` without `path`): its home first, then the others it
+        // entered, each read like a single `changes.get` but without the diff text.
+        "changes.get" if p["path"].is_null() && p["agent"].is_string() => {
+            agent_changes(rt, p["agent"].as_str().unwrap_or_default())
         }
         "changes.get" => {
             let mut a: At = params(p)?;

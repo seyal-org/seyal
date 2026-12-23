@@ -70,7 +70,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "schedule.tick",
-        description: "Run what is due now (the daemon does this on its own about twice a second); now_ms is for tests",
+        description: "Run what is due now (the daemon does this on its own about twice a second). The embedding application, in process, may also pass now_ms (a clock); any other caller that passes it is refused",
         scope: "control",
         params: "{now_ms?}",
     },
@@ -186,20 +186,27 @@ pub fn check_action(
             "params look like they contain a secret; use secret.job with a stored secret name instead",
         ));
     }
-    // A person approves exactly what they can read: refuse what the review could not show whole.
-    if spec.scope != "read"
-        && crate::redact::scrub_json(params, &rt.redactions())
-            .chars()
-            .count()
-            > crate::approval_review::MAX_PARAMS_CHARS
-    {
-        return Err(err(
-            "invalid_params",
-            format!(
-                "params: an unattended action's parameters must fit {} characters to be reviewed in full",
-                crate::approval_review::MAX_PARAMS_CHARS
-            ),
-        ));
+    // A person approves exactly what they can read, and the approval binds the stored parameters.
+    // The review scrubs with the configured redactions, so parameters those would change (a
+    // configured literal, or a marker that hides what follows it) are refused rather than shown
+    // differently from what is bound. Read actions need no approval, so they are not reviewed.
+    if spec.scope != "read" {
+        let shown = params.to_string();
+        if scrub(&shown, &rt.redactions()) != shown {
+            return Err(err(
+                "invalid_params",
+                "params contain text the approval review would hide; use secret.job with a stored secret name instead",
+            ));
+        }
+        if shown.chars().count() > crate::approval_review::MAX_PARAMS_CHARS {
+            return Err(err(
+                "invalid_params",
+                format!(
+                    "params: an unattended action's parameters must fit {} characters to be reviewed in full",
+                    crate::approval_review::MAX_PARAMS_CHARS
+                ),
+            ));
+        }
     }
     // The creator must be able to run it now: scopes and targets of the creating connection.
     rt.gate(&access::current(), action, params)?;
@@ -518,7 +525,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.tick" => {
             rt.sweep_grant_work();
-            Ok(tick(rt, p["now_ms"].as_u64().unwrap_or_else(now_ms), true))
+            let now = crate::access::tick_clock(&p)?;
+            Ok(tick(rt, now, true))
         }
         other => Err(err("unknown_method", other.to_string())),
     }

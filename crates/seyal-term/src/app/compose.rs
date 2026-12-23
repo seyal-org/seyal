@@ -529,34 +529,18 @@ impl App {
                             self.appearance.show_status,
                         )
                     });
-                    let process = match (process, metadata.and_then(|row| row.inference_note())) {
-                        (Some(process), Some(note)) => Some(format!("{process}. {note}")),
-                        (None, note) => note,
-                        (process, None) => process,
-                    };
-                    match self.pane_location(metadata) {
-                        Some(place) => {
-                            let at = if place.historical {
-                                format!("Last saved location: {}", place.label)
-                            } else {
-                                match place.link {
-                                    Some(link) => {
-                                        format!("Runs on {}, {}", place.label, link.word())
-                                    }
-                                    None => format!("Runs on {}", place.label),
-                                }
-                            };
-                            Some(match process {
-                                Some(process) => format!("{process}. {at}"),
-                                None => at,
-                            })
-                        }
+                    let process = super::environment_tag::describe(process, metadata);
+                    match self.header_location(metadata).map(|place| place.spoken()) {
+                        Some(at) => Some(match process {
+                            Some(process) => format!("{process}. {at}"),
+                            None => at,
+                        }),
                         None => process,
                     }
                 }),
             });
             let cwd = cwd.map(display_cwd).filter(|path| path != title);
-            let location = self.pane_location(metadata);
+            let location = self.header_location(metadata);
             let header_status = metadata.and_then(panels::PaneRow::header_status);
             chrome::header(
                 &mut underlay,
@@ -940,13 +924,12 @@ impl App {
             } else {
                 self.layout_notice
                     .as_deref()
-                    .or_else(|| self.restart_banner())
-                    .or_else(|| self.health.text())
+                    .or_else(|| self.lasting_condition())
                     .or(self.update_notice.as_deref())
             }
         });
         if let Some(message) = banner {
-            chrome::banner(&mut chrome, geometry.workspace, colors, message);
+            chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
         }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
@@ -1301,7 +1284,7 @@ impl App {
                     query: &self.query,
                     actions: &self.filtered,
                     selected: self.selected,
-                    advanced: self.palette_advanced,
+                    choosing: self.pick.as_ref().map(|p| p.announcement()),
                 },
                 Overlay::Attention => AccessibleOverlay::Attention {
                     approval_text: if approval_text.is_empty() {

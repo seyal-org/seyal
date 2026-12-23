@@ -81,7 +81,7 @@ pub fn find(name: &str) -> Option<&'static Profile> {
 fn has_host_target(action: &str) -> bool {
     access::target_params(action)
         .iter()
-        .any(|(_, kind)| *kind == "host")
+        .any(|(_, kind)| matches!(*kind, "host" | "kube_context"))
 }
 
 /// Families a granted caller may only observe, never change: its own consent and configuration
@@ -103,9 +103,15 @@ const OBSERVE_ONLY: &[&str] = &[
 const NEVER: &[&str] = &[
     "host.add",
     "host.edit",
+    "host.import_ssh_config",
     "host.remove",
+    // Saved forward rules are host administration too (an auto-start rule opens on connect).
+    "forward.rule_add",
+    "forward.rule_edit",
+    "forward.rule_remove",
     "host.api",
     "remote.open_session",
+    "host.install_key",
 ];
 
 /// Never reached through a profile: they run any program (argv, cwd and env) of the person's
@@ -182,7 +188,8 @@ impl Profile {
         caller
             .scopes
             .retain(|s| self.covers(s) || s == access::SPAWN_SCOPE);
-        let named = caller.hosts.as_ref().is_some_and(|h| !h.is_empty());
+        let named = caller.hosts.as_ref().is_some_and(|h| !h.is_empty())
+            || caller.kube_contexts.as_ref().is_some_and(|h| !h.is_empty());
         let mine = self.actions_for(named);
         caller.actions = Some(match caller.actions.take() {
             Some(prev) => prev.into_iter().filter(|a| mine.contains(a)).collect(),

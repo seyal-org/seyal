@@ -1,6 +1,6 @@
 //! Drawing and hit-testing of the command palette's list: grouped rows with right-aligned key
 //! caps, greyed unavailable rows with their reason, the empty and no-result states, and the
-//! footer caption (advanced commands: Tab, or the button on an empty result). Child of `popover` so it shares its drawing helpers.
+//! footer caption. Child of `popover` so it shares its drawing helpers.
 
 //! Drawing and hit-testing of the command palette: the borderless search header with its esc cap,
 //! grouped 40 pt rows on the shared menu row (tiles, inline descriptions, plain hint text,
@@ -35,7 +35,6 @@ const NOTICE: f32 = 64.0;
 const EMPTY: f32 = 176.0;
 /// The footer's caption, as in the approved design.
 const CAPTION: &str = "Every action is a typed Core action";
-const INCLUDE_ADVANCED: &str = "Include advanced commands";
 
 /// One line of the list.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,7 +56,6 @@ impl Line {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum Hit {
     Row(usize),
-    IncludeAdvanced,
 }
 
 /// What stands in for rows when there are none to show.
@@ -75,7 +73,6 @@ pub(super) struct Layout {
     pub head: UiRect,
     note: Note,
     pub notice: Option<UiRect>,
-    pub include_button: Option<UiRect>,
     /// The rows' area (for the scroll cues).
     pub viewport: UiRect,
     pub first_line: usize,
@@ -122,6 +119,7 @@ fn first_line(lines: &[Line], selected: usize, room: f32) -> usize {
 /// A search that found nothing.
 fn no_results(app: &App) -> bool {
     app.filtered.is_empty()
+        && app.pick.is_none()
         && !app.query.trim().is_empty()
         && !app.palette_pending
         && app.form_prep.is_none()
@@ -129,7 +127,9 @@ fn no_results(app: &App) -> bool {
 
 /// Nothing to show yet and the answer is on its way.
 fn searching(app: &App) -> bool {
-    app.filtered.is_empty() && (app.palette_pending || app.form_prep.is_some())
+    app.filtered.is_empty()
+        && app.pick.is_none()
+        && (app.palette_pending || app.form_prep.is_some())
 }
 
 /// Whether a row is a jump to a tab.
@@ -138,7 +138,7 @@ pub(super) fn is_jump(row: &Value) -> bool {
 }
 
 fn note(app: &App) -> Note {
-    if no_results(app) || searching(app) {
+    if no_results(app) || searching(app) || app.pick_empty().is_some() {
         Note::Empty
     } else if app.filtered.iter().any(|r| r["section"] == "Popular")
         && !app.filtered.iter().any(is_jump)
@@ -201,20 +201,11 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     };
     let footer = [x, body_end, w, FOOT];
     let panel = [x, top, w, footer[1] + FOOT - top];
-    let include_button =
-        (note == Note::Empty && no_results(app) && !app.palette_advanced).then(|| {
-            kit::empty_state_button(
-                [x, top + HEAD + LIST_PAD, w, EMPTY],
-                &no_results_detail(app),
-                INCLUDE_ADVANCED,
-            )
-        });
     Layout {
         panel,
         head: [x, top, w, HEAD],
         note,
         notice: (note != Note::None).then_some([x, top + HEAD + LIST_PAD, w, note_h]),
-        include_button,
         viewport: [x + LIST_PAD, list_top, w - 2.0 * LIST_PAD - lane, used],
         first_line: first,
         total_lines: all.len(),
@@ -224,14 +215,7 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     }
 }
 
-fn no_results_detail(app: &App) -> String {
-    if app.palette_advanced {
-        "Check the spelling, or try fewer words."
-    } else {
-        "Check the spelling, or include advanced commands."
-    }
-    .to_owned()
-}
+const NO_RESULTS_DETAIL: &str = "Check the spelling, or try fewer words.";
 
 pub(super) fn hit(
     app: &App,
@@ -241,9 +225,6 @@ pub(super) fn hit(
 ) -> Option<Hit> {
     let l = layout(app, width, height);
     let inside = |r: UiRect| crate::app::scene::contains(r, pointer);
-    if l.include_button.is_some_and(inside) {
-        return Some(Hit::IncludeAdvanced);
-    }
     l.rows
         .iter()
         .find(|(i, r)| inside(*r) && app.filtered[*i]["available"] != false)
@@ -291,6 +272,12 @@ fn draw_row(
             .as_u64()
             .map(|n| kit::format_chord(&format!("cmd+{n}"), kit::MAC));
     }
+    if hint.is_none() {
+        hint = row["badge"]
+            .as_str()
+            .filter(|b| !b.is_empty())
+            .map(str::to_owned);
+    }
     let described = if available {
         let text = row["description"].as_str().unwrap_or("");
         match row["conflict"].as_str() {
@@ -310,7 +297,9 @@ fn draw_row(
         status,
         ..RowSpec::new(row["title"].as_str().unwrap_or(""))
     };
-    let state = if !available {
+    // A choice that cannot be picked is still a row the keyboard can rest on: the lens shows
+    // where it is and the line under it says why it will not run.
+    let state = if !available && !(selected && row["pick"].is_u64()) {
         RowState::Disabled
     } else if selected {
         RowState::Selected
@@ -353,11 +342,29 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         crate::app::chrome::Icon::Search,
         tokens::text_tertiary(chrome.dark),
     );
-    let esc_w = kit::keycap_width("esc");
+    // While choosing, Esc goes back, not away: the footer says so, and the header's close cap
+    // would say the opposite.
+    let esc_w = if app.pick.is_some() {
+        0.0
+    } else {
+        kit::keycap_width("esc")
+    };
+    // Choosing in place: the command's title as a token ("Open Saved Layout ›") before the filter.
+    let token_w = app.pick.as_ref().map_or(0.0, |chosen| {
+        let token = format!("{} \u{203a}", chosen.title());
+        kit::keycap(
+            scene,
+            hx + 44.0,
+            hy + hh * 0.5,
+            &token,
+            kit::CapSurface::Plain,
+            chrome,
+        ) + 8.0
+    });
     let field = [
-        hx + 44.0,
+        hx + 44.0 + token_w,
         hy,
-        (hw - 44.0 - 18.0 - esc_w - 12.0).max(0.0),
+        (hw - 44.0 - token_w - 18.0 - esc_w - 12.0).max(0.0),
         hh,
     ];
     let value = format!("{}{}", app.query, app.preedit);
@@ -370,22 +377,24 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         ..Default::default()
     };
     if value.is_empty() {
-        scene.caret_and_hint(
-            input,
-            "Jump to a tab, pane or action\u{2026}",
-            tokens::text_tertiary(chrome.dark),
+        let placeholder = app.pick.as_ref().map_or_else(
+            || "Jump to a tab, pane or action\u{2026}".to_owned(),
+            |chosen| chosen.placeholder(),
         );
+        scene.caret_and_hint(input, &placeholder, tokens::text_tertiary(chrome.dark));
     } else {
         scene.text(input);
     }
-    kit::keycap(
-        scene,
-        hx + hw - 18.0 - esc_w,
-        hy + hh * 0.5,
-        "esc",
-        kit::CapSurface::Plain,
-        chrome,
-    );
+    if app.pick.is_none() {
+        kit::keycap(
+            scene,
+            hx + hw - 18.0 - esc_w,
+            hy + hh * 0.5,
+            "esc",
+            kit::CapSurface::Plain,
+            chrome,
+        );
+    }
     scene.shape(crate::app::gpu::UiShape {
         rect: [hx, hy + hh - 1.0, hw, 1.0],
         fill: tokens::line(chrome.dark),
@@ -395,7 +404,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     if let Some(n) = l.notice {
         match l.note {
             Note::Empty => {
-                let (title, detail) = if searching(app) {
+                let (title, detail) = if let Some(words) = app.pick_empty() {
+                    words
+                } else if searching(app) {
                     (
                         if app.form_prep.is_some() {
                             "Loading\u{2026}"
@@ -408,7 +419,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                 } else {
                     (
                         format!("No commands match \u{201c}{}\u{201d}", app.query.trim()),
-                        no_results_detail(app),
+                        NO_RESULTS_DETAIL.to_owned(),
                     )
                 };
                 kit::empty_state(
@@ -417,8 +428,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
                     TileKind::Process(None),
                     &title,
                     &detail,
-                    l.include_button
-                        .map(|_| (INCLUDE_ADVANCED, kit::ButtonKind::Secondary)),
+                    None,
                     chrome,
                 );
             }
@@ -488,7 +498,8 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
     if !app.filtered.is_empty() {
-        for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", "open")] {
+        let go = if app.pick.is_some() { "choose" } else { "open" };
+        for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", go)] {
             x += hint(scene, x, mid, cap, label, chrome);
         }
         // The favorite key, from the live `palette.favorite_key`, while the row can be one.
@@ -496,6 +507,22 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             let cap = kit::format_chord(&app.palette_favorite_key, cfg!(target_os = "macos"));
             x += hint(scene, x, mid, &cap, label, chrome);
         }
+        // The row's own actions, from the live `palette.actions_key`, while the row has some.
+        if app.highlighted_subject().is_some() {
+            let cap = kit::format_chord(&app.palette_actions_key, cfg!(target_os = "macos"));
+            x += hint(scene, x, mid, &cap, "actions", chrome);
+        }
+    }
+    // While choosing, Esc goes back rather than closing, which nobody can guess; the caption
+    // makes way for it.
+    if app.pick.is_some() {
+        let back = if app.query.is_empty() && app.preedit.is_empty() {
+            "esc \u{232b}"
+        } else {
+            "esc"
+        };
+        hint(scene, x, mid, back, "back", chrome);
+        return;
     }
     // The caption sits at the right, under the list, and never reaches the key hints.
     let caption_x = x + 12.0;
@@ -516,6 +543,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
 
 /// "favorite" or "unfavorite" for the selected row, or None when it cannot be a favorite.
 fn favorite_hint(app: &App) -> Option<&'static str> {
+    if app.pick.is_some() {
+        return None;
+    }
     let row = app.filtered.get(app.selected)?;
     let key = crate::app::palette_rows::favorite_key(row)?;
     Some(if app.palette_favorites.iter().any(|f| f == key) {

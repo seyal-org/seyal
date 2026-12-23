@@ -1,0 +1,5 @@
+# Mixed case keywords and trailing comments
+HOST mixed   # a comment
+  hostname mixed.example
+  USER Mixer
+  pOrT 2022

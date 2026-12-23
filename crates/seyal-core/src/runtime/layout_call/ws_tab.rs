@@ -269,7 +269,9 @@ impl Runtime {
                 }
                 // Explicit directory, else (if asked) the one the focused pane reports, else the
                 // workspace's own; the workspace's variables always apply.
-                let (ws_cwd, ws_env) = crate::layout_api::workspace_start(self, &a.workspace);
+                let (ws_cwd, mut ws_env) = crate::layout_api::workspace_start(self, &a.workspace);
+                // The caller's variables come after the workspace's, so they win.
+                ws_env.extend(checked_env(a.env.clone())?);
                 let source = self
                     .model
                     .locked()

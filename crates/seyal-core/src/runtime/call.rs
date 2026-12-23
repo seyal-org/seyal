@@ -122,7 +122,11 @@ impl Runtime {
         // unknown, or is a dormant plugin action's own refusal); nobody else may.
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
+            self.refuse_blocked_input(&caller, method, &p)?;
         }
+        // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
+        // that includes protected targets (people and approved calls are not grants).
+        self.protected_gate(&caller, method, &p)?;
         // Same limit as the socket boundary, after authorization and before any dispatch,
         // approval, event or mutation: input beyond one message goes through `bulk.transfer`.
         if let Some(n) = seyal_protocol::limits::input_too_large(method, &p) {
@@ -487,6 +491,7 @@ impl Runtime {
             }
             "session.resize" => {
                 let a: Size = params(p)?;
+                check_grid(a.cols, a.rows)?;
                 let session = self.get(&a.session)?;
                 let cell = ((1..=1024).contains(&a.cell_w) && (1..=1024).contains(&a.cell_h))
                     .then_some((a.cell_w, a.cell_h));

@@ -360,11 +360,11 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_changes_get",
         how: How::Direct("changes.get"),
-        description: "Observed changes in a git working tree: changed files and a bounded diff (facts from git, not agent claims).",
+        description: "Observed changes in a git working tree: changed files and a bounded diff (facts from git, not agent claims). Give exactly one of path (one repository) or agent (every repository that agent works in, home first, files only).",
         schema: || {
             obj(
-                json!({"path": s("Repository or worktree path."), "baseline": s("Optional baseline revision.")}),
-                &["path"],
+                json!({"path": s("Repository or worktree path."), "agent": s("An agent's name instead of a path."), "baseline": s("Optional baseline revision (with path).")}),
+                &[],
             )
         },
     },
@@ -768,6 +768,36 @@ mod tests {
                 .is_err()
         );
         assert!(call_curated("nope", json!({}), &mut call).is_none());
+    }
+
+    #[test]
+    fn changes_get_takes_a_path_or_an_agent_and_forwards_both_as_given() {
+        let tool = TOOLS
+            .iter()
+            .find(|t| t.name == "seyal_changes_get")
+            .unwrap();
+        let schema = (tool.schema)();
+        assert!(
+            schema["properties"]["path"].is_object() && schema["properties"]["agent"].is_object()
+        );
+        assert!(
+            schema.get("required").is_none(),
+            "Core checks that exactly one is given"
+        );
+        let seen = std::cell::RefCell::new(Vec::<(String, Value)>::new());
+        let mut call = |a: &str, p: Value| -> Result<Value, String> {
+            seen.borrow_mut().push((a.into(), p));
+            Ok(json!({}))
+        };
+        for args in [json!({"path": "/r"}), json!({"agent": "fixer"})] {
+            call_curated("seyal_changes_get", args.clone(), &mut call)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                seen.borrow().last().unwrap(),
+                &("changes.get".to_owned(), args)
+            );
+        }
     }
 
     #[test]

@@ -1537,6 +1537,24 @@ fn worktree_remove_takes_only_the_checkout_and_needs_force_for_work() {
     );
 }
 
+/// A worktree the person made themselves has no creation record: Seyal never removes it, not
+/// even with force (#548).
+#[test]
+fn worktree_remove_refuses_a_worktree_seyal_did_not_create() {
+    let r = rt();
+    let d = repo("wmine", &[("a.txt", "1\n")]);
+    git(
+        &d,
+        &["worktree", "add", "-q", "-b", "mine", "worktrees/mine"],
+    );
+    let p = d.join("worktrees/mine");
+    for force in [false, true] {
+        let asked = json!({"repo": d, "name": "mine", "force": force});
+        assert_eq!(code(&r, "worktree.remove", asked), "not_made_by_seyal");
+        assert!(p.exists(), "the person's worktree stays (force {force})");
+    }
+}
+
 // ---------------------------------------------------------------- AGT-030
 
 #[test]

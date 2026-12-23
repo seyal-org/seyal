@@ -238,12 +238,6 @@ pub const DEFS: &[Def] = &[
         description: "Show the working directory in pane details",
     },
     Def {
-        key: "palette.keep_advanced",
-        kind: Kind::Bool,
-        default: || json!(false),
-        description: "Keep advanced commands visible in the command palette between openings",
-    },
-    Def {
         key: "palette.favorites",
         kind: Kind::Text,
         default: || json!(""),
@@ -254,6 +248,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Text,
         default: || json!("ctrl+d"),
         description: "Chord that toggles the selected palette row as a favorite",
+    },
+    Def {
+        key: "palette.actions_key",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere)",
     },
     Def {
         key: "ui.show_process",
@@ -886,9 +886,9 @@ pub const DEFS: &[Def] = &[
     },
     Def {
         key: "notify.channel",
-        kind: Kind::Choice(&["in_app", "system", "outer", "off"]),
+        kind: Kind::Choice(&["in_app", "system", "off"]),
         default: || json!("in_app"),
-        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, in the outer terminal, or not at all",
+        description: "Where alerts for finished or waiting agents show: in the app, as a system notice, or not at all",
     },
     Def {
         key: "notify.delay_ms",
@@ -975,10 +975,88 @@ pub const DEFS: &[Def] = &[
         description: "Allow clipboard writes that come from a remote origin",
     },
     Def {
+        key: "remote.activity_max_bytes",
+        kind: Kind::Int(65_536, 67_108_864),
+        default: || json!(4_194_304),
+        description: "Largest size of the local record of remote activity; the oldest entries are dropped first",
+    },
+    Def {
+        key: "remote.activity_max_days",
+        kind: Kind::Int(1, 3650),
+        default: || json!(90),
+        description: "Days the local record of remote activity keeps an entry",
+    },
+    Def {
+        key: "remote.transfer_max_bytes",
+        kind: Kind::Int(1_048_576, 4_294_967_296),
+        default: || json!(4_294_967_296u64),
+        description: "Largest file one upload or download may move; a larger file is refused before any byte is sent",
+    },
+    Def {
         key: "remote.stale_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(60),
         description: "A remote host not heard from for this long is reported stale",
+    },
+    Def {
+        key: "remote.ssh_config_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects",
+    },
+    Def {
+        key: "kube.kubectl_path",
+        kind: Kind::Text,
+        default: || json!("kubectl"),
+        description: "The kubectl program Seyal runs: `kubectl config view` to list Kubernetes contexts (it reads only local files and never calls a cluster), and, only when you or a granted agent ask, `get pods` and the pod panes (exec, logs, port-forward): a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "kube.kubeconfig",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config",
+    },
+    Def {
+        key: "kube.tools",
+        kind: Kind::Text,
+        default: || json!("kubectl,k9s,helm,oc"),
+        description: "Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use",
+    },
+    Def {
+        key: "kube.exec_shell",
+        kind: Kind::Text,
+        default: || json!("sh"),
+        description: "The command `kube.exec_pane` runs in a pod when the caller names none, split on spaces (no shell expands it). The default `sh` exists in almost every image; use `bash` or `/bin/ash` where you prefer",
+    },
+    Def {
+        key: "kube.context_env",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none",
+    },
+    Def {
+        key: "remote.ssh_key_dir",
+        kind: Kind::Text,
+        default: || json!("~/.ssh"),
+        description: "The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key",
+    },
+    Def {
+        key: "remote.ssh_keygen_path",
+        kind: Kind::Text,
+        default: || json!("ssh-keygen"),
+        description: "The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "remote.ssh_copy_id_path",
+        kind: Kind::Text,
+        default: || json!("ssh-copy-id"),
+        description: "The ssh-copy-id program `host.install_key` runs in a pane to install a public key on a saved host: a name looked up on PATH or an absolute path. When it is not found, one documented POSIX sh command through ssh is used instead",
+    },
+    Def {
+        key: "remote.ssh_add_path",
+        kind: Kind::Text,
+        default: || json!("ssh-add"),
+        description: "The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path",
     },
     Def {
         key: "jobs.retention_secs",
@@ -1009,5 +1087,19 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Text,
         default: || json!(""),
         description: "Environment variable names (comma-separated or JSON array; a trailing * means every name starting with it) that a workspace's env and terminal.pane_env may not set, in addition to the fixed list Seyal always refuses (SEYAL_*, LD_*, DYLD_*, PATH, shell and runtime start-up variables)",
+    },
+    // ---- environment labels and protected targets (CONN-004)
+    Def {
+        key: "connections.protection",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
+    },
+    // ---- agent access scoped to hosts and contexts (CONN-012)
+    Def {
+        key: "connections.revoke_close_panes",
+        kind: Kind::Bool,
+        default: || json!(false),
+        description: "When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because a person may be working in one; the forwards and port forwards the grant opened are always closed",
     },
 ];

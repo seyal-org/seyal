@@ -31,6 +31,11 @@ impl Runtime {
         &self,
         m: &crate::runtime::state::SessMeta,
     ) -> (String, (String, Option<String>)) {
+        // A session whose location is not known is its own target, never this machine (#431), so
+        // a broadcast that includes it asks first.
+        if m.endpoint_unknown {
+            return ("unknown".to_owned(), ("unknown location".to_owned(), None));
+        }
         if let Some(origin) = &m.pane_origin
             && let Some(group) = self.packs.broadcast_target(self, origin, m.host.as_deref())
         {
@@ -294,7 +299,7 @@ impl Runtime {
                         .iter()
                         .map(|m| match m {
                             Some(m) => self.broadcast_host(m),
-                            None => ("local".to_owned(), ("local".to_owned(), None)),
+                            None => ("unknown".to_owned(), ("unknown location".to_owned(), None)),
                         })
                         .collect()
                 };
@@ -302,10 +307,26 @@ impl Runtime {
                 if hosts.len() > 1 {
                     reasons.push("multi_host");
                 }
+                if hosts.contains_key("unknown") {
+                    reasons.push("unknown_location");
+                }
+                // CONN-004: an agent without a protected grant is refused; anyone else is asked,
+                // with the protected panes named.
+                let ids: Vec<String> = sessions.iter().map(|(_, sid)| sid.clone()).collect();
+                self.refuse_protected_sessions(
+                    &crate::access::current(),
+                    "pane.broadcast_text",
+                    &ids,
+                )?;
+                let protected = self.protected_panes(&sessions);
+                if !protected.is_empty() {
+                    reasons.push("protected");
+                }
                 if !reasons.is_empty() && !a.confirm {
                     return answer(
                         json!({"sent": [], "needs_confirm": true, "reasons": reasons,
                         "unprotected_panes": plain,
+                        "protected_panes": protected,
                         "hosts": broadcast_confirmation_hosts(&hosts),
                         "next": "repeat with confirm:true to broadcast"}),
                     );
@@ -334,7 +355,22 @@ impl Runtime {
                     None,
                     &[],
                     PaneRef::Existing(&a.pane),
-                )?;
+                );
+                let session = match session {
+                    Ok(session) => session,
+                    Err(error) => {
+                        // Reported by `restore.summary` while the pane has no process at all. Only
+                        // a plain shell for a pane without one: a refused program, or a pane whose
+                        // process is still there, lost nothing.
+                        if a.argv.is_empty()
+                            && let Some(old) = old_session
+                            && !self.sessions.locked().contains_key(&old)
+                        {
+                            self.st.restore_failed.locked().insert(old);
+                        }
+                        return Err(error);
+                    }
+                };
                 // A new shell where a program ended: say so, so a window can tell it from the
                 // original process (#147). Never claims the old program is running.
                 if let Some(m) = self.st.meta.locked().get_mut(&session) {
@@ -377,18 +413,7 @@ impl Runtime {
                     }
                     None => self.inherited_cwd(&a.pane),
                 };
-                let env: Vec<(String, String)> =
-                    a.env.clone().unwrap_or_default().into_iter().collect();
-                if env.len() > 32
-                    || env.iter().any(|(k, v)| {
-                        !crate::layout_api::env_name_ok(k) || v.len() > 4096 || v.contains('\0')
-                    })
-                {
-                    return Err(err(
-                        "invalid_params",
-                        "env: at most 32 variables with safe names and values of at most 4096 bytes",
-                    ));
-                }
+                let env = checked_env(a.env.clone())?;
                 let sid =
                     self.new_session_for(&a.argv, None, None, cwd.as_deref(), &env, PaneRef::New)?;
                 let r = {

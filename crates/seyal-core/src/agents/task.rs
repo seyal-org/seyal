@@ -1141,17 +1141,7 @@ impl Runtime {
 
     // ------------------------------------------------------------------ views and await
 
-    /// The status an await reports, without any other lookup.
-    fn shown_status(&self, id: &str) -> Option<String> {
-        self.x_inner(|i| {
-            i.tasks.get(id).map(|t| match t.status.as_str() {
-                "running" | "result_ready" => "working".to_string(),
-                "closed" | "parent_closed" => "orphaned".to_string(),
-                s => s.to_string(),
-            })
-        })
-    }
-
+    /// One task as an await and a task list show it.
     fn task_view(self: &Arc<Self>, id: &str) -> Option<Value> {
         let t = self.x_inner(|i| {
             i.tasks.get(id).map(|t| {
@@ -1193,7 +1183,7 @@ impl Runtime {
             json!({"prompt": prompt,
                 "note": "the person decides; an orchestrator cannot answer a child's prompt"})
         });
-        Some(json!({
+        let mut row = json!({
             "task": id, "status": shown, "from": parent, "to": child, "run": child,
             "summary": summary, "depth": depth, "delivery": delivery,
             "timed_out": delivery == "timed_out" || status == "deadline",
@@ -1210,7 +1200,9 @@ impl Runtime {
             "placement": ext.placement, "driver_note": ext.driver_note, "cancel": ext.cancel, "close": ext.close_note,
             "why": ext.close_note.as_ref().and_then(|n| n["why"].as_str().map(String::from)),
             "age_ms": now_ms().saturating_sub(created),
-        }))
+        });
+        self.borrowed_row(id, &mut row);
+        Some(row)
     }
 
     /// Who is awaiting: the agent of the pane the call came from, which a caller cannot change;

@@ -969,8 +969,18 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
             };
             let what = if let Some(stop) = stop {
                 stop.as_str()
+            } else if on && !s.consequence.is_empty() && s.ctl == Ctl::Toggle {
+                // Turning a switch on: the row above already says what it means, once, so the
+                // card asks the question without repeating it.
+                "What it means is written under the setting."
             } else if s.consequence.is_empty() {
                 "This setting changes what Seyal records or which address it contacts. Change it only if you mean to."
+            } else {
+                s.consequence.as_str()
+            };
+            // The card shows the short line; what is spoken keeps the full consequence.
+            let spoken_what = if s.consequence.is_empty() {
+                what
             } else {
                 s.consequence.as_str()
             };
@@ -1023,7 +1033,7 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 true,
                 true,
             );
-            let spoken = format!("{verb} {}? {what}", s.label);
+            let spoken = format!("{verb} {}? {}", s.label, spoken_what);
             for hit in &mut out.hits {
                 if matches!(hit.target, Target::ConsentCancel | Target::ConsentAccept) {
                     hit.description.clone_from(&spoken);

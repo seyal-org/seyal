@@ -4,11 +4,14 @@
 
 mod draw;
 mod draw_extra;
+mod homes;
+pub(in crate::app) use homes::SettingsReturn;
 mod input;
 mod measure;
 mod model;
 mod packs;
 mod rows;
+mod search;
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +23,7 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use self::draw::{Built, Env, Hit, build, parse_hex};
 pub(in crate::app) use self::draw::{Hit as SheetHit, HitKind};
 use self::draw_extra::PRESETS;
-use self::model::{Binding, ConfigAction, Ctl, Integration, Model, Setting};
+use self::model::{Binding, ConfigAction, Ctl, Found, Homes, Integration, Model, Pick, Setting};
 use std::time::Instant;
 
 /// How many pages Back and Forward remember.
@@ -86,6 +89,15 @@ pub(in crate::app) enum Target {
     Back,
     Forward,
     BindingFilter,
+    /// A chip of a row that runs a typed action (`Pick`), by position.
+    Chosen(Pick, usize),
+    /// The Agent status switch, and one agent's chip under it.
+    AgentStatus,
+    AgentChip(usize),
+    /// The Remove button of a binding, by index.
+    RemoveBinding(usize),
+    /// A moved command in the search results, by position.
+    Found(usize),
 }
 
 impl Target {
@@ -110,6 +122,11 @@ impl Target {
                 | Self::Config(_)
                 | Self::Link(_)
                 | Self::BindingFilter
+                | Self::Chosen(..)
+                | Self::AgentStatus
+                | Self::AgentChip(_)
+                | Self::RemoveBinding(_)
+                | Self::Found(_)
         )
     }
 }
@@ -177,6 +194,8 @@ pub(super) enum Commit {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Undo {
     pub restore: Vec<(String, Value)>,
+    /// Key changes to put back (a reset or a removed binding).
+    pub keys: Option<homes::KeysUndo>,
 }
 
 pub(super) struct SettingsSheet {
@@ -184,6 +203,9 @@ pub(super) struct SettingsSheet {
     pub(super) section: usize,
     pub(super) query: String,
     pub(super) results: Vec<String>,
+    /// Commands that moved into Settings and match the search, with where they went.
+    pub(super) found: Vec<Found>,
+    pub(super) homes: Homes,
     pub(super) show_names: bool,
     pub(super) scroll: usize,
     /// Pixels scrolled into the item at `scroll` (the trackpad moves by pixels).
@@ -203,6 +225,10 @@ pub(super) struct SettingsSheet {
     /// The shortcuts and agent programs, read on a worker; filled when it ends.
     pub(super) page_slot: std::sync::Arc<std::sync::Mutex<Option<RawPageData>>>,
     pub(super) page_loading: bool,
+    /// What the chip rows declare and which agents report status, read on a worker (see
+    /// `settings_homes_data`); the agents only once the Agents page is first shown.
+    pub(super) homes_slot: std::sync::Arc<std::sync::Mutex<Option<HomesRaw>>>,
+    pub(super) hooks_asked: bool,
     /// The last frame drawn had something moving, so one more is due when it stops.
     pub(super) moved: bool,
     /// The last input was a key: focus rings show. A click hides them.
@@ -237,6 +263,8 @@ impl SettingsSheet {
             section: 0,
             query: String::new(),
             results: Vec::new(),
+            found: Vec::new(),
+            homes: Homes::default(),
             show_names: false,
             scroll: 0,
             scroll_px: 0.0,
@@ -250,6 +278,8 @@ impl SettingsSheet {
             fonts_started: false,
             page_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
             page_loading: false,
+            homes_slot: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            hooks_asked: false,
             moved: false,
             keyboard_focus: false,
             anims: Vec::new(),
@@ -339,8 +369,17 @@ impl SettingsSheet {
         self.section = index;
         self.query.clear();
         self.results.clear();
+        self.found.clear();
         self.scroll = 0;
         self.scroll_px = 0.0;
+    }
+
+    /// The id of the page shown.
+    pub(in crate::app) fn page_id(&self) -> Option<String> {
+        self.model
+            .sections()
+            .get(self.section)
+            .map(|s| s.id.clone())
     }
 
     pub(super) fn section_index(&self, label: &str) -> Option<usize> {
@@ -520,6 +559,18 @@ impl App {
         Ok(Value::Array(all))
     }
 
+    /// Opens Settings on a page by its section id (the palette's Keyboard Shortcuts opens the
+    /// Shortcuts page).
+    pub(super) fn open_settings_page(&mut self, section: &str) {
+        self.open_settings(None);
+        if let Some(sheet) = self.settings_sheet.as_mut()
+            && let Some(i) = sheet.model.sections().iter().position(|s| s.id == section)
+        {
+            sheet.go_to(i);
+        }
+        self.settings_want_hooks();
+    }
+
     pub(super) fn open_settings(&mut self, query: Option<&str>) {
         let rows = self.settings_rows(true);
         let mut sheet = SettingsSheet::new(rows.as_ref().unwrap_or(&Value::Null));
@@ -537,6 +588,7 @@ impl App {
             .cloned()
             .unwrap_or_default();
         self.settings_page_data();
+        self.settings_homes_data(false);
         self.settings_theme_override();
         self.settings_pack_status();
         self.settings_search();
@@ -576,8 +628,60 @@ impl App {
         });
     }
 
+    /// Reads the values the chip rows declare once when the window opens and, the first time the
+    /// Agents page (or an agent search result) is shown, which agents already report status: one
+    /// dry run per installed agent, on a worker, and never again for this window (a change made
+    /// here updates the state itself).
+    pub(super) fn settings_homes_data(&mut self, hooks: bool) {
+        let Some(sheet) = self.settings_sheet.as_mut() else {
+            return;
+        };
+        if hooks {
+            if sheet.hooks_asked {
+                return;
+            }
+            sheet.hooks_asked = true;
+        }
+        let slot = sheet.homes_slot.clone();
+        let rt = self.rt.clone();
+        let proxy = self.proxy.clone();
+        let run = move |slot: &std::sync::Mutex<Option<HomesRaw>>| {
+            let raw = fetch_homes(|m, p| rt.call_background(m, p), hooks);
+            if let Ok(mut slot) = slot.lock() {
+                *slot = Some(raw);
+            }
+        };
+        if proxy.is_none() {
+            run(&slot);
+            self.settings_poll();
+            return;
+        }
+        std::thread::spawn(move || {
+            run(&slot);
+            if let Some(proxy) = proxy {
+                let _ = proxy.send_event(crate::app::UserEvent::SettingsReady);
+            }
+        });
+    }
+
     /// Takes the page data a worker finished, if any.
     pub(super) fn settings_poll(&mut self) {
+        let homes = self
+            .settings_sheet
+            .as_ref()
+            .and_then(|s| s.homes_slot.try_lock().ok().and_then(|mut v| v.take()));
+        if let (Some(raw), Some(sheet)) = (homes, self.settings_sheet.as_mut()) {
+            if let Some(presets) = raw.presets {
+                sheet.homes.presets = presets;
+            }
+            if let Some(schemes) = raw.schemes {
+                sheet.homes.schemes = schemes;
+            }
+            if let Some(hooks) = raw.hooks {
+                sheet.homes.hooks = hooks;
+            }
+            self.force_dirty = true;
+        }
         let Some(raw) = self
             .settings_sheet
             .as_ref()
@@ -586,10 +690,14 @@ impl App {
             return;
         };
         let bindings = bindings_from(&self.key_bindings, &raw.titles);
+        let preset = homes::current_preset(&self.key_bindings);
+        let scheme = homes::current_scheme(&self.last_layout, &self.tab);
         if let Some(sheet) = &mut self.settings_sheet {
             sheet.bindings = bindings;
             sheet.integrations = raw.integrations;
             sheet.key_problems = raw.key_problems;
+            sheet.homes.preset = preset;
+            sheet.homes.scheme = scheme;
             sheet.page_loading = false;
         }
         self.force_dirty = true;
@@ -618,7 +726,7 @@ impl App {
     }
 
     /// Reads every row again after a change, keeping the window's own state.
-    fn settings_reload(&mut self) {
+    pub(super) fn settings_reload(&mut self) {
         // What a change can move is the values, never the labels and choices, so one read
         // without the presentation (the larger part of a row) is enough.
         let rows = self.settings_rows(false);
@@ -672,39 +780,6 @@ impl App {
                 ),
             }
         });
-    }
-
-    /// Search is Core's: it ranks keys, labels and help.
-    fn settings_search(&mut self) {
-        let Some(query) = self.settings_sheet.as_ref().map(|s| s.query.clone()) else {
-            return;
-        };
-        let results: Vec<String> = if query.is_empty() {
-            Vec::new()
-        } else {
-            match self.rt.call("settings.list", json!({"query": query})) {
-                Ok(rows) => rows
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|r| r["key"].as_str().map(str::to_owned))
-                    .collect(),
-                Err(e) => {
-                    if let Some(sheet) = &mut self.settings_sheet {
-                        sheet.notice = Some(format!("Search is not available: {}", e.message));
-                    }
-                    Vec::new()
-                }
-            }
-        };
-        if let Some(sheet) = &mut self.settings_sheet {
-            // A key the window does not know (a newer Core) is not listed.
-            let results = results
-                .into_iter()
-                .filter(|k| sheet.model.get(k).is_some())
-                .collect();
-            sheet.results = results;
-        }
     }
 
     fn settings_env(&self) -> Env {
@@ -948,7 +1023,10 @@ impl App {
                 _ => format!("Reset {title} to default."),
             });
             if undoable && !restore.is_empty() {
-                sheet.undo = Some(Undo { restore });
+                sheet.undo = Some(Undo {
+                    restore,
+                    keys: None,
+                });
             }
         }
     }
@@ -1023,7 +1101,10 @@ impl App {
                 changes.len(),
                 if changes.len() == 1 { "" } else { "s" }
             ));
-            sheet.undo = Some(Undo { restore });
+            sheet.undo = Some(Undo {
+                restore,
+                keys: None,
+            });
         }
     }
 
@@ -1031,6 +1112,9 @@ impl App {
         let Some(undo) = self.settings_sheet.as_mut().and_then(|s| s.undo.take()) else {
             return;
         };
+        if let Some(keys) = undo.keys {
+            return self.apply_keys_undo(keys);
+        }
         let mut failed = Vec::new();
         for (key, value) in undo.restore {
             if let Err(e) = self.settings_write(&key, value) {
@@ -1167,7 +1251,7 @@ pub(super) fn fetch_page_data(
                 .collect()
         })
         .unwrap_or_default();
-    let integrations = call("integration.inventory", json!({}))
+    let integrations: Vec<Integration> = call("integration.inventory", json!({}))
         .ok()
         .and_then(|v| v["harnesses"].as_array().cloned())
         .unwrap_or_default()
@@ -1193,6 +1277,58 @@ pub(super) fn fetch_page_data(
         titles,
         integrations,
         key_problems,
+    }
+}
+
+/// The chip rows' declared values and, when asked, which installed agents already report status.
+#[derive(Default)]
+pub(super) struct HomesRaw {
+    presets: Option<Vec<String>>,
+    schemes: Option<Vec<String>>,
+    hooks: Option<Vec<model::HookState>>,
+}
+
+/// One read of the declared choices (`api.schema`), or one dry run of `hooks.install` per
+/// installed agent: a dry run writes nothing and says whether the hook would change anything.
+pub(super) fn fetch_homes(
+    call: impl Fn(&str, Value) -> Result<Value, ErrorBody>,
+    hooks: bool,
+) -> HomesRaw {
+    if !hooks {
+        let declared = |action: &str, param: &str| -> Vec<String> {
+            call("api.schema", json!({"action": action}))
+                .ok()
+                .and_then(|v| v["methods"].get(0).cloned())
+                .map(|m| crate::app::confirm_generic::declared_kinds(Some(&m), param))
+                .unwrap_or_default()
+        };
+        return HomesRaw {
+            presets: Some(declared("keys.preset", "name")),
+            schemes: Some(declared("layout.scheme.set", "scheme")),
+            hooks: None,
+        };
+    }
+    let found: Vec<String> = call("integration.inventory", json!({}))
+        .ok()
+        .and_then(|v| v["harnesses"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter(|h| h["installed"] == true)
+        .filter_map(|h| h["kind"].as_str().map(str::to_owned))
+        .collect();
+    let list = found
+        .into_iter()
+        .filter_map(|kind| {
+            let v = call("hooks.install", json!({"agent": kind})).ok()?;
+            Some(model::HookState {
+                kind,
+                connected: v["would_change"] == false,
+            })
+        })
+        .collect();
+    HomesRaw {
+        hooks: Some(list),
+        ..HomesRaw::default()
     }
 }
 

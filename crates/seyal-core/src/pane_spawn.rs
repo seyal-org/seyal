@@ -338,6 +338,9 @@ impl Runtime {
             }
             "pane.split" if self.anchor_in_tree(pane, session, p["pane"].as_str()) => Some(Ok(())),
             "pane.split" => denied("a pane token may split only its own pane or a pane it started"),
+            "tab.create" if !p["env"].is_null() => {
+                denied("a pane token cannot set the tab environment")
+            }
             "tab.create" => {
                 let workspace = self.tab_of_pane_id(pane).map(|t| t.0);
                 if workspace.is_some() && p["workspace"].as_str() == workspace.as_deref() {

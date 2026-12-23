@@ -1,0 +1,572 @@
+//! OpenSSH client config: list the concrete `Host` aliases of a config file (following
+//! `Include`), read `ssh -G` output, and write saved hosts back as a config snippet (#447).
+//!
+//! This is deliberately not a resolver: the effective settings of an alias come from the user's
+//! own `ssh -G`, so `Match`, `Host *` defaults and every other rule are evaluated by OpenSSH
+//! itself. Nothing here starts a process or touches the network.
+
+use std::path::{Path, PathBuf};
+
+use crate::remote::profile::{Profile, valid_alias};
+
+/// Largest config file read; a bigger one is reported and skipped.
+pub const MAX_FILE_BYTES: u64 = 1 << 20;
+/// Most files one listing reads, `Include`s counted.
+pub const MAX_FILES: usize = 256;
+/// Deepest `Include` nesting followed (OpenSSH's own limit).
+pub const MAX_DEPTH: usize = 16;
+/// Most aliases one listing returns.
+pub const MAX_ALIASES: usize = 1024;
+
+/// The user's home directory, from `HOME`.
+pub fn home() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+}
+
+/// `<home>/.ssh/config`, the file ssh reads by itself.
+pub fn default_config_in(home: &Path) -> PathBuf {
+    home.join(".ssh").join("config")
+}
+
+/// Whether `path` is the user's default config (ssh reads it without `-F`).
+pub fn is_default_config(path: &str) -> bool {
+    home().is_some_and(|h| Path::new(path) == default_config_in(&h))
+}
+
+/// A concrete alias and the file whose `Host` line names it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Alias {
+    pub name: String,
+    pub file: String,
+}
+
+/// A `Host` pattern or other entry that is not imported, and why.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skipped {
+    pub pattern: String,
+    pub file: String,
+    pub reason: &'static str,
+}
+
+/// A config file that could not be read: its path and the reason.
+#[derive(Debug)]
+pub struct ReadError(pub String);
+
+/// What one config file (with its includes) declares.
+#[derive(Debug, Default)]
+pub struct Listing {
+    pub aliases: Vec<Alias>,
+    pub skipped: Vec<Skipped>,
+    /// Every file read, in order.
+    pub files: Vec<String>,
+    /// `Match` blocks seen: ssh evaluates them for each alias, they name no alias themselves.
+    pub match_blocks: usize,
+    /// Problems that did not stop the listing (an unreadable include, a bad line).
+    pub problems: Vec<String>,
+}
+
+/// Lists the concrete aliases of `path`. Only a missing or unreadable top file is an error;
+/// relative `Include` paths resolve under `<home>/.ssh`, as ssh does for a user config.
+pub fn list_aliases(path: &Path, home: &Path) -> Result<Listing, ReadError> {
+    let mut l = Listing::default();
+    let text = read_capped(path)?;
+    walk(path, &text, home, 0, &mut l);
+    Ok(l)
+}
+
+fn read_capped(path: &Path) -> Result<String, ReadError> {
+    let fail = |m: String| ReadError(format!("{}: {m}", path.display()));
+    let meta = std::fs::metadata(path).map_err(|e| fail(e.to_string()))?;
+    if !meta.is_file() {
+        return Err(fail("not a regular file".into()));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(fail("larger than 1 MiB".into()));
+    }
+    let bytes = std::fs::read(path).map_err(|e| fail(e.to_string()))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn walk(path: &Path, text: &str, home: &Path, depth: usize, l: &mut Listing) {
+    let file = path.display().to_string();
+    l.files.push(file.clone());
+    for (n, raw) in text.lines().enumerate() {
+        let Some((key, args)) = split_line(raw) else {
+            l.problems.push(format!(
+                "{file}:{}: unterminated quote, line ignored",
+                n + 1
+            ));
+            continue;
+        };
+        match key.to_ascii_lowercase().as_str() {
+            "host" => {
+                for pat in args {
+                    host_pattern(pat, &file, l);
+                }
+            }
+            "match" => l.match_blocks += 1,
+            "include" => {
+                for arg in args {
+                    if depth + 1 > MAX_DEPTH {
+                        l.problems.push(format!(
+                            "{file}:{}: Include nested deeper than {MAX_DEPTH}, not followed",
+                            n + 1
+                        ));
+                        continue;
+                    }
+                    for inc in expand_include(&arg, home) {
+                        if l.files.len() >= MAX_FILES {
+                            l.problems
+                                .push(format!("more than {MAX_FILES} files, the rest not read"));
+                            return;
+                        }
+                        // ssh skips an include it cannot read; so does the listing, visibly.
+                        match read_capped(&inc) {
+                            Ok(t) => walk(&inc, &t, home, depth + 1, l),
+                            Err(e) => l.problems.push(e.0),
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn host_pattern(pat: String, file: &str, l: &mut Listing) {
+    let reason = if pat.starts_with('!') {
+        Some("negated pattern")
+    } else if pat.contains(['*', '?']) {
+        Some("wildcard pattern: it names no single host")
+    } else if !valid_alias(&pat) {
+        Some("alias has characters ssh cannot take as one host name")
+    } else {
+        None
+    };
+    if let Some(reason) = reason {
+        l.skipped.push(Skipped {
+            pattern: pat,
+            file: file.into(),
+            reason,
+        });
+    } else if l.aliases.iter().all(|a| a.name != pat) {
+        if l.aliases.len() >= MAX_ALIASES {
+            if !l.problems.iter().any(|p| p.contains("aliases, the rest")) {
+                l.problems.push(format!(
+                    "more than {MAX_ALIASES} aliases, the rest not listed"
+                ));
+            }
+            return;
+        }
+        l.aliases.push(Alias {
+            name: pat,
+            file: file.into(),
+        });
+    }
+}
+
+/// Splits one config line into its keyword and arguments: `Key value`, `Key=value`, double
+/// quotes group, an unquoted `#` starts a comment, CR is ignored. `None` for an unterminated
+/// quote; `Some` with an empty key for a blank or comment line.
+pub fn split_line(raw: &str) -> Option<(String, Vec<String>)> {
+    let line = raw.trim_end_matches('\r').trim();
+    if line.is_empty() || line.starts_with('#') {
+        return Some((String::new(), Vec::new()));
+    }
+    let end = line
+        .find(|c: char| c.is_whitespace() || c == '=')
+        .unwrap_or(line.len());
+    let key = line[..end].to_string();
+    let mut rest = line[end..].trim_start();
+    if let Some(r) = rest.strip_prefix('=') {
+        rest = r.trim_start();
+    }
+    let (mut args, mut cur, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in rest.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '#' if !quoted && !any => break,
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    args.push(std::mem::take(&mut cur));
+                    any = false;
+                }
+            }
+            c => {
+                cur.push(c);
+                any = true;
+            }
+        }
+    }
+    if quoted {
+        return None;
+    }
+    if any {
+        args.push(cur);
+    }
+    Some((key, args))
+}
+
+/// The files one `Include` argument names: `~/` is the home directory, a relative path is under
+/// `<home>/.ssh`, and `*`/`?` in any component expand (sorted, like glob(3)).
+pub fn expand_include(arg: &str, home: &Path) -> Vec<PathBuf> {
+    let full = if let Some(r) = arg.strip_prefix("~/") {
+        home.join(r)
+    } else if arg.starts_with('/') {
+        PathBuf::from(arg)
+    } else {
+        home.join(".ssh").join(arg)
+    };
+    let mut found = vec![PathBuf::from("/")];
+    for comp in full.components().skip(1) {
+        let part = comp.as_os_str().to_string_lossy();
+        let mut next = Vec::new();
+        for base in &found {
+            if part.contains(['*', '?']) {
+                let Ok(rd) = std::fs::read_dir(base) else {
+                    continue;
+                };
+                let mut names: Vec<String> = rd
+                    .flatten()
+                    .filter_map(|e| e.file_name().to_str().map(str::to_string))
+                    .filter(|n| (part.starts_with('.') || !n.starts_with('.')) && wild(&part, n))
+                    .collect();
+                names.sort();
+                next.extend(names.into_iter().map(|n| base.join(n)));
+            } else {
+                next.push(base.join(&*part));
+            }
+            if next.len() > MAX_FILES {
+                break;
+            }
+        }
+        found = next;
+    }
+    found.retain(|p| p.is_file());
+    found
+}
+
+/// `*` and `?` matching, iterative with one backtrack point.
+fn wild(pat: &str, s: &str) -> bool {
+    let (p, t): (Vec<char>, Vec<char>) = (pat.chars().collect(), s.chars().collect());
+    let (mut i, mut j, mut star, mut mark) = (0, 0, None, 0);
+    while j < t.len() {
+        if i < p.len() && (p[i] == '?' || p[i] == t[j]) {
+            i += 1;
+            j += 1;
+        } else if i < p.len() && p[i] == '*' {
+            star = Some(i);
+            mark = j;
+            i += 1;
+        } else if let Some(s) = star {
+            i = s + 1;
+            mark += 1;
+            j = mark;
+        } else {
+            return false;
+        }
+    }
+    p[i..].iter().all(|c| *c == '*')
+}
+
+/// The settings `ssh -G` reports for an alias that a saved host shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Effective {
+    pub hostname: String,
+    pub user: String,
+    pub port: u16,
+    pub identity_files: Vec<String>,
+    pub proxy_jump: Option<String>,
+    pub forward_agent: bool,
+    pub server_alive_interval: u32,
+}
+
+/// Reads `ssh -G` output. The first value of a single-valued key wins; identity files are kept
+/// in order minus `defaults` (ssh lists its default key names when the config names none).
+pub fn parse_effective(out: &str, defaults: &[String]) -> Option<Effective> {
+    let mut e = Effective {
+        hostname: String::new(),
+        user: String::new(),
+        port: 22,
+        identity_files: Vec::new(),
+        proxy_jump: None,
+        forward_agent: false,
+        server_alive_interval: 0,
+    };
+    let (mut host_seen, mut user_seen, mut port_seen, mut fa_seen, mut sai_seen) =
+        (false, false, false, false, false);
+    for line in out.lines() {
+        let Some((k, v)) = line.trim_end_matches('\r').split_once(' ') else {
+            continue;
+        };
+        let v = v.trim();
+        match k {
+            "hostname" if !host_seen => (e.hostname, host_seen) = (v.into(), true),
+            "user" if !user_seen => (e.user, user_seen) = (v.into(), true),
+            "port" if !port_seen => {
+                e.port = v.parse().ok()?;
+                port_seen = true;
+            }
+            "identityfile" if !defaults.iter().any(|d| d == v) => {
+                if !e.identity_files.iter().any(|x| x == v) {
+                    e.identity_files.push(v.into());
+                }
+            }
+            "proxyjump" if e.proxy_jump.is_none() && v != "none" => e.proxy_jump = Some(v.into()),
+            "forwardagent" if !fa_seen => (e.forward_agent, fa_seen) = (v != "no", true),
+            "serveraliveinterval" if !sai_seen => {
+                e.server_alive_interval = v.parse().unwrap_or(0);
+                sai_seen = true;
+            }
+            _ => {}
+        }
+    }
+    host_seen.then_some(e)
+}
+
+/// Default identity file names in `ssh -G` output for a config that names none.
+pub fn default_identities(out: &str) -> Vec<String> {
+    out.lines()
+        .filter_map(|l| l.strip_prefix("identityfile "))
+        .map(|v| v.trim().to_string())
+        .collect()
+}
+
+/// A config-safe `Host` name for a saved host: its alias, else its label with anything but
+/// letters, digits, `.`, `_` and `-` turned into `-`.
+fn host_name(p: &Profile) -> String {
+    if let Some(a) = &p.ssh_alias {
+        return a.clone();
+    }
+    let s: String = p
+        .label
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let s = s.trim_matches('-').to_string();
+    if s.is_empty() { p.id.clone() } else { s }
+}
+
+/// A config value: bare, or double-quoted when it has whitespace. `None` if it cannot be written
+/// (a double quote cannot be escaped in ssh_config).
+fn value(v: &str) -> Option<String> {
+    if v.contains('"') {
+        None
+    } else if v.contains(char::is_whitespace) {
+        Some(format!("\"{v}\""))
+    } else {
+        Some(v.into())
+    }
+}
+
+/// A saved host ready to be written: its fields, with an imported host's filled in from `ssh -G`.
+pub struct ExportHost {
+    pub profile: Profile,
+    /// Every identity file ssh would use (an explicit `identity_file` replaces them).
+    pub identities: Vec<String>,
+    /// For an imported host: why its settings could not be read (only HostName is written then).
+    pub unresolved: Option<String>,
+}
+
+impl ExportHost {
+    pub fn plain(profile: Profile) -> Self {
+        Self {
+            profile,
+            identities: Vec::new(),
+            unresolved: None,
+        }
+    }
+
+    /// An imported host and what `ssh -G` said about its alias. Fields the person set win.
+    pub fn resolved(mut profile: Profile, got: Result<Effective, String>) -> Self {
+        match got {
+            Ok(e) => {
+                profile.host = e.hostname.clone();
+                profile.user = profile.user.or(Some(e.user));
+                profile.port = profile.port.or(Some(e.port).filter(|p| *p != 22));
+                profile.proxy_jump = profile.proxy_jump.or(e.proxy_jump);
+                profile.keepalive_secs = profile
+                    .keepalive_secs
+                    .or(Some(e.server_alive_interval).filter(|k| *k > 0));
+                Self {
+                    profile,
+                    identities: e.identity_files,
+                    unresolved: None,
+                }
+            }
+            Err(why) => Self {
+                profile,
+                identities: Vec::new(),
+                unresolved: Some(why),
+            },
+        }
+    }
+}
+
+/// Writes saved hosts as an OpenSSH config snippet. Each block says where it came from; a host
+/// that cannot be written is returned with the reason instead.
+pub fn render_export(hosts: &[ExportHost]) -> (String, Vec<(String, &'static str)>) {
+    let mut out = String::from(
+        "# OpenSSH client config exported from Seyal saved hosts.\n# Review it before you copy any of it into your own ssh config.\n",
+    );
+    let (mut used, mut refused) = (Vec::<String>::new(), Vec::new());
+    for h in hosts {
+        let p = &h.profile;
+        let mut name = host_name(p);
+        if used.contains(&name) {
+            name = format!("{name}-{}", p.id);
+        }
+        let identities: Vec<String> = match &p.identity_file {
+            Some(i) => vec![i.clone()],
+            None => h.identities.clone(),
+        };
+        let mut fields = vec![
+            ("User", p.user.clone()),
+            ("Port", p.port.map(|x| x.to_string())),
+        ];
+        fields.extend(identities.into_iter().map(|i| ("IdentityFile", Some(i))));
+        // A saved host that offers only its own keys (#455) is exported the same way.
+        fields.push((
+            "IdentitiesOnly",
+            p.identities_only.then(|| "yes".to_owned()),
+        ));
+        fields.extend([
+            ("ProxyJump", p.proxy_jump.clone()),
+            (
+                "ForwardAgent",
+                Some(if p.forward_agent { "yes" } else { "no" }.into()),
+            ),
+            (
+                "ServerAliveInterval",
+                p.keepalive_secs.map(|x| x.to_string()),
+            ),
+        ]);
+        let mut lines = vec![format!("    HostName {}", p.host)];
+        let mut bad = false;
+        for (k, v) in fields {
+            if let Some(v) = v {
+                match value(&v) {
+                    Some(v) => lines.push(format!("    {k} {v}")),
+                    None => bad = true,
+                }
+            }
+        }
+        if bad {
+            refused.push((
+                p.id.clone(),
+                "a value has a double quote, which ssh_config cannot hold",
+            ));
+            continue;
+        }
+        used.push(name.clone());
+        out.push_str(&format!("\n# Saved host {} \"{}\"\n", p.id, p.label));
+        if let Some(alias) = &p.ssh_alias {
+            let from = p.source.as_deref().unwrap_or("your ssh config");
+            out.push_str(&match &h.unresolved {
+                None => format!(
+                    "# Imported from alias {alias} in {from}; these are the settings ssh -G reports for it.\n"
+                ),
+                Some(why) => format!(
+                    "# Imported from alias {alias} in {from}; its settings could not be read ({}), so they are not repeated here.\n",
+                    why.replace('\n', " ")
+                ),
+            });
+        }
+        out.push_str(&format!("Host {name}\n{}\n", lines.join("\n")));
+    }
+    (out, refused)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_host_that_offers_only_its_own_keys_is_exported_with_identities_only() {
+        let mut p = crate::remote::profile::Profile {
+            id: "h1".into(),
+            label: "box".into(),
+            host: "box.example".into(),
+            ..Default::default()
+        };
+        let export = |p: &crate::remote::profile::Profile| {
+            render_export(&[ExportHost {
+                profile: p.clone(),
+                identities: Vec::new(),
+                unresolved: None,
+            }])
+            .0
+        };
+        assert!(!export(&p).contains("IdentitiesOnly"));
+        p.identities_only = true;
+        assert!(export(&p).contains("    IdentitiesOnly yes\n"));
+    }
+
+    #[test]
+    fn lines_split_like_ssh() {
+        let s = |l: &str| split_line(l).unwrap();
+        assert_eq!(
+            s("Host a b\r"),
+            ("Host".into(), vec!["a".into(), "b".into()])
+        );
+        assert_eq!(
+            s("  HostName=x.example"),
+            ("HostName".into(), vec!["x.example".into()])
+        );
+        assert_eq!(s("Host = a"), ("Host".into(), vec!["a".into()]));
+        assert_eq!(
+            s(r#"IdentityFile "/k with space" # note"#),
+            ("IdentityFile".into(), vec!["/k with space".into()])
+        );
+        assert_eq!(s("# c").0, "");
+        assert!(split_line(r#"Host "open"#).is_none());
+    }
+
+    #[test]
+    fn wildcard_matching() {
+        assert!(wild("*.conf", "a.conf") && wild("a?c", "abc") && wild("*", ""));
+        assert!(!wild("*.conf", "a.cfg") && !wild("a?c", "ac"));
+        assert!(wild("*a*b", "xxaybzb"));
+    }
+
+    #[test]
+    fn effective_values_drop_default_identities() {
+        let defaults = vec!["~/.ssh/id_rsa".to_string(), "~/.ssh/id_ed25519".to_string()];
+        let e = parse_effective(
+            "host web\nuser deploy\nhostname web.example\nport 2200\nidentityfile ~/.ssh/id_rsa\nidentityfile /k a\nproxyjump j@x:2222\nforwardagent yes\nserveraliveinterval 30\nhostname later\n",
+            &defaults,
+        )
+        .unwrap();
+        assert_eq!(e.hostname, "web.example");
+        assert_eq!(e.identity_files, vec!["/k a"]);
+        assert_eq!(
+            (e.port, e.forward_agent, e.server_alive_interval),
+            (2200, true, 30)
+        );
+        assert_eq!(e.proxy_jump.as_deref(), Some("j@x:2222"));
+        assert!(parse_effective("user x\n", &defaults).is_none());
+        assert_eq!(
+            default_identities("identityfile a\nport 22\nidentityfile b\n"),
+            ["a", "b"]
+        );
+    }
+
+    #[test]
+    fn default_config_is_under_home() {
+        assert_eq!(
+            default_config_in(Path::new("/h")),
+            PathBuf::from("/h/.ssh/config")
+        );
+    }
+}

@@ -55,6 +55,8 @@ pane_env.rs workspace
 pane_peer.rs workspace
 pane_new.rs workspace
 pane_spawn.rs workspace
+# kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
+kube workspace
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
@@ -132,6 +134,7 @@ runtime/capability.rs kernel
 runtime/embedder.rs kernel
 runtime/specs kernel
 runtime/f19_state_tests.rs kernel
+runtime/restore_no_shell_tests.rs kernel
 runtime/call_path_tests.rs kernel
 runtime/idle_tests.rs kernel
 runtime/layout_ids.rs kernel

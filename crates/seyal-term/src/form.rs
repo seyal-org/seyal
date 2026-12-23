@@ -82,6 +82,8 @@ pub(super) struct Field {
     /// The person scrolled the list with the wheel: the window stays put, the chosen row may
     /// be out of it, until the next key or click chooses a row.
     pub browsing: bool,
+    /// What the parameter refers to (`layout`, `agent`, `tab`, ...), as Core declares it.
+    pub kind: Option<String>,
 }
 
 impl Field {
@@ -97,6 +99,7 @@ impl Field {
             on: false,
             index: 0,
             unset: false,
+            kind: None,
             error: None,
             hint: None,
             must_be_on: false,
@@ -166,6 +169,8 @@ pub(super) enum FormKey {
     BackTab,
     Space,
     Enter,
+    /// ⌥⏎: run, opening beside the focused pane instead of in a new tab, where the form offers it.
+    AltEnter,
     Escape,
 }
 
@@ -174,14 +179,22 @@ pub(super) enum FormKey {
 pub(super) enum Kind {
     /// Runs the action with the field values.
     Generic,
-    /// Starts an agent: `presets` is Core's `agent.presets` answer, kept so the permission
-    /// choices follow the chosen agent.
-    StartAgent { presets: Vec<Value> },
+    /// Starts an agent on a task: `presets` is Core's `agent.presets` answer, kept so the
+    /// permission choices follow the chosen agent; `repo` is the folder when Core confirmed it is
+    /// in a git repository; `branch_edited` stops the branch name following the task.
+    StartAgent {
+        presets: Vec<Value>,
+        repo: Option<String>,
+        branch_edited: bool,
+    },
     /// Removes a worktree: its `name` choices follow the chosen repository. Each entry is a
     /// repository path and the worktrees Core reported for it.
     RemoveWorktree { by_repo: Vec<(String, Vec<Choice>)> },
     /// The result of creating a worktree; Run opens it in a tab and Cancel is "Done".
     Created,
+    /// A form of the Connections Pods view (`connections_pods.rs`): it checks its own values and
+    /// Cancel returns to the view.
+    Pods,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -213,6 +226,8 @@ pub(super) struct Form {
     pub cancel: String,
     /// Wheel distance (points) not yet worth a whole row.
     pub wheel: f32,
+    /// Run with ⌥⏎: open beside the focused pane rather than in a new tab.
+    pub split: bool,
 }
 
 /// The most a paste adds to one field.
@@ -260,6 +275,7 @@ impl Form {
             busy: false,
             cancel: "Cancel".into(),
             wheel: 0.0,
+            split: false,
         }
     }
 
@@ -328,7 +344,16 @@ impl Form {
                 self.move_focus(false);
                 return Outcome::Changed;
             }
+            FormKey::AltEnter => {
+                if !matches!(self.kind, Kind::StartAgent { .. }) || self.focus == self.cancel_stop()
+                {
+                    return Outcome::Nothing;
+                }
+                self.split = true;
+                return self.try_submit();
+            }
             FormKey::Enter => {
+                self.split = false;
                 if self.focus == self.cancel_stop() {
                     return Outcome::Cancel;
                 }
@@ -506,6 +531,9 @@ impl Form {
             match self.fields.get(at).map(|f| f.key.as_str()) {
                 Some("kind") => super::agent_form::agent_changed(self),
                 Some("permission") => super::agent_form::permission_changed(self),
+                Some("prompt") => super::agent_form::task_changed(self),
+                Some("worktree") => super::agent_form::worktree_changed(self),
+                Some("branch") => super::agent_form::branch_changed(self),
                 _ => {}
             }
         }
@@ -611,6 +639,9 @@ impl Form {
                 }
                 ok &= field.error.is_none();
             }
+        }
+        if ok && matches!(self.kind, Kind::StartAgent { .. }) {
+            ok = super::agent_form::check(self);
         }
         if ok && self.renames_to_the_same_name() {
             if let Some(to) = self.fields.iter_mut().find(|f| f.key == "to") {

@@ -19,6 +19,9 @@ pub(super) const RECENT_KEEP: usize = 8;
 pub(super) const FAVORITE_ROWS: usize = 20;
 /// `palette.favorite_key` until Core's value arrives with the first search.
 pub(super) const DEFAULT_FAVORITE_KEY: &str = "ctrl+d";
+/// `palette.actions_key` when none is set: Command+K on macOS, Ctrl+K elsewhere.
+pub(super) const DEFAULT_ACTIONS_KEY_MAC: &str = "cmd+k";
+pub(super) const DEFAULT_ACTIONS_KEY: &str = "ctrl+k";
 
 /// Key-cap labels for a chord Core reports (`ctrl+shift+t`, `ctrl+b c`).
 pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
@@ -426,6 +429,29 @@ pub(super) fn jump_row(tab: &super::tab_jump::TabEntry) -> Value {
         "process": tab.process,
         "slot": tab.quick_slot(),
     });
+    row
+}
+
+/// The palette row that opens a pane on a saved host (`remote.open_session`, split beside
+/// `pane`). Its keywords carry the group and tags (the description is the destination), so a typed query finds the
+/// host by any of them.
+pub(super) fn open_ssh_row(host: &super::connections::HostEntry, pane: &str) -> Value {
+    let mut row = local_row(
+        &format!("Open SSH: {}", host.label),
+        &host.destination,
+        "Connections",
+        json!({"action": "remote.open_session",
+            "params": {"host_id": host.id, "pane": pane, "placement": "split", "dir": "right"}}),
+    );
+    row["key"] = json!(format!("remote.open_session:{}", host.id));
+    row["keywords"] = json!(
+        host.group
+            .iter()
+            .chain(&host.tags)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(" ")
+    );
     row
 }
 

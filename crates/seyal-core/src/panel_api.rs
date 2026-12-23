@@ -18,6 +18,7 @@ use crate::{
     activity::process_snapshot,
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err, params},
+    vcs::repo_of,
 };
 
 mod attention;
@@ -52,44 +53,6 @@ pub(crate) fn handles(m: &str) -> bool {
 
 /// Longest diff text handed to the pager.
 const MAX_VIEW: usize = 1 << 20;
-
-/// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
-/// nothing the repository defines is run. A detached head shows its short commit.
-pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
-    for ancestor in dir.ancestors().take(64) {
-        let dot = ancestor.join(".git");
-        let Ok(meta) = std::fs::symlink_metadata(&dot) else {
-            continue;
-        };
-        let git_dir = if meta.is_dir() {
-            dot
-        } else if meta.is_file() {
-            let text = std::fs::read_to_string(&dot).ok()?;
-            let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
-            let target = Path::new(target);
-            if target.is_absolute() {
-                target.to_path_buf()
-            } else {
-                ancestor.join(target)
-            }
-        } else {
-            continue;
-        };
-        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
-        let head = head.trim();
-        let branch = match head.strip_prefix("ref: ") {
-            Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
-            None => head.chars().take(8).collect(),
-        };
-        let branch = branch
-            .chars()
-            .filter(|c| !c.is_control())
-            .take(80)
-            .collect();
-        return Some((ancestor.to_path_buf(), branch));
-    }
-    None
-}
 
 /// Colours a unified diff for a pager and removes every other control character: file contents
 /// are untrusted and must not be able to drive the viewing terminal.
@@ -245,13 +208,14 @@ impl Runtime {
             .iter()
             .filter_map(|t| Some((t["pane"].as_str()?, t)))
             .collect();
-        // The destination of each session opened with `remote.session`.
-        let remote_sessions: HashMap<String, String> = self
+        // Where each session runs: the destination of one opened with `remote.session`, and
+        // whether it is not known (#431). A session with no metadata is not known to be local.
+        let endpoints: HashMap<String, (&'static str, Option<String>)> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter_map(|(session, metadata)| Some((session.clone(), metadata.host.clone()?)))
+            .map(|(session, m)| (session.clone(), (m.endpoint(), m.host.clone())))
             .collect();
         let agents = self
             .call("agent.list", json!({}))
@@ -275,6 +239,7 @@ impl Runtime {
         let mut repositories = HashMap::new();
         let markers = self.setting_str("ui.project_markers");
         let remote_programs = identity::parse_programs(&self.setting_str("ui.remote_programs"));
+        let kube = self.kube_panel_view();
         let mut rows = Vec::with_capacity(pane_ids.len());
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
@@ -282,8 +247,10 @@ impl Runtime {
             };
             // What the shell reported, else (for a local program) where its process is.
             let sid = t["session"].as_str().unwrap_or("");
-            let remote_host = remote_sessions.get(sid);
-            let remote = remote_host.is_some();
+            let (endpoint, remote_host) = endpoints
+                .get(sid)
+                .map_or(("unknown", None), |(e, h)| (*e, h.as_ref()));
+            let remote = endpoint != "local";
             let session = self.session(sid);
             // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
             // what the shell reports is output, so a program could point this at any clone.
@@ -317,6 +284,12 @@ impl Runtime {
                 .and_then(|c| Path::new(c).file_name())
                 .map(|n| n.to_string_lossy().into_owned());
             let pane_agent = agents_by_location.get(&(pane.as_str(), sid)).copied();
+            // Where an agent's process is now is part of where it works (its repository list).
+            if let (Some(a), Some(dir)) =
+                (pane_agent.and_then(|a| a["agent"].as_str()), &verified_dir)
+            {
+                self.note_agent_dir(a, sid, dir);
+            }
             let agent = pane_agent.map(|a| {
                 json!({"agent": a["agent"], "state": a["state"], "source": a["source"],
                     "message": a["reported_message"], "state_secs": a["state_secs"], "wait": a["wait"]})
@@ -331,6 +304,14 @@ impl Runtime {
             if let Some(host) = remote_host {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
+            }
+            if let Some(name) = self.session_environment(sid) {
+                // CONN-004: the label the pane carries, with whether it protects the pane now.
+                row["environment"] = self.label_view(&name);
+            }
+            if endpoint == "unknown" {
+                // Not known to be this machine: a client must not show or inspect it as local.
+                row["endpoint"] = json!("unknown");
             }
             if !t["saved_host"].is_null() {
                 row["saved_host"] = t["saved_host"].clone();
@@ -388,6 +369,11 @@ impl Runtime {
                 // The shell holds the terminal: the login shell, or a pane's own command that is
                 // a shell (by its executable) not running a command (`sh -c`). Any other program
                 // started as the pane's command is the program, not a prompt.
+                let front = foreground
+                    .zip(child)
+                    .filter(|(g, c)| inspect && i64::from(*g) != i64::from(*c))
+                    .and_then(|(g, _)| u32::try_from(g).ok());
+                kube.mark(&mut row, sid, front);
                 at_prompt = foreground
                     .zip(child)
                     .is_some_and(|(g, c)| i64::from(g) == i64::from(c))
@@ -465,6 +451,17 @@ impl Runtime {
             }
         }
         let focused = rows.iter().find(|r| r["focused"] == true).cloned();
+        // The places noted above are part of this reading, not the next one.
+        let mut agents = agents;
+        for agent in &mut agents {
+            let places = self.agent_places(
+                agent["agent"].as_str().unwrap_or(""),
+                agent["session"].as_str().unwrap_or(""),
+            );
+            if let (Some(agent), Value::Object(places)) = (agent.as_object_mut(), places) {
+                agent.extend(places);
+            }
+        }
         let activity = self.activity_view_with_table(&agents, background.then_some(table));
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }

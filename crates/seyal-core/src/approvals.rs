@@ -24,7 +24,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    redact::scrub_json,
+    redact::scrub,
     requests::Status,
     runtime::{ACTIONS, CallResult, Runtime, err, params},
     security::token,
@@ -190,9 +190,18 @@ impl Runtime {
             .unwrap_or_else(|| "client".into());
         let nonce =
             token::random_hex(16).map_err(|e| err("internal", format!("no randomness: {e}")))?;
-        let detail = scrub_json(&args, &self.redactions());
-        // Keep the original approval display ceiling. Never cut: the approval binds the full
-        // parameters, so a request over this limit is refused rather than shown in part.
+        // The person approves what the request card shows, and the grant binds the full
+        // parameters. Redaction can hide text (an unterminated key marker hides everything after
+        // it), so a request whose shown text would differ from its parameters is refused.
+        let detail = args.to_string();
+        if scrub(&detail, &self.redactions()) != detail {
+            return Err(err(
+                "invalid_params",
+                "params look like they contain a secret, which the approval cannot show; use secret.job with a stored secret name instead",
+            ));
+        }
+        // Keep the original approval display ceiling, applied to the text as shown. Never cut: the
+        // approval binds the full parameters, so a request over this limit is refused.
         if detail.chars().count() > MAX_APPROVAL_DETAIL_CHARS {
             return Err(err(
                 "invalid_params",

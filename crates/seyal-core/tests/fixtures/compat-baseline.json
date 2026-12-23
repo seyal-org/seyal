@@ -13,6 +13,7 @@
   "errors": [
     "active_writer",
     "agent_replaced",
+    "already_decided",
     "already_done",
     "ambiguous",
     "approval_required",
@@ -76,6 +77,7 @@
     "migration_failed",
     "missing_chunk",
     "missing_feature",
+    "missing_scope",
     "mutated",
     "navigation_failed",
     "network",
@@ -97,21 +99,25 @@
     "not_fillable",
     "not_found",
     "not_installed",
+    "not_made_by_seyal",
     "not_pushed",
     "not_ready",
     "not_resumable",
     "nothing_to_commit",
     "nothing_to_send",
     "nothing_to_verify",
+    "orphaned",
     "outcome_uncertain",
     "panic",
     "persist_failed",
+    "person_draft",
     "plugin_failed",
     "policy",
     "port_in_use",
     "pr_failed",
     "private",
     "protected",
+    "protected_target",
     "push_failed",
     "quota",
     "ref_unresolved",
@@ -143,6 +149,7 @@
     "unavailable",
     "unknown_method",
     "unsupported",
+    "unsupported_driver",
     "unsupported_flag",
     "unsupported_option",
     "unsupported_version",
@@ -150,15 +157,19 @@
     "untrusted_repository",
     "verification",
     "version",
-    "weakens_approvals"
+    "weakens_approvals",
+    "would_deadlock"
   ],
   "events": [
     "agent.answered",
+    "agent.approval",
     "agent.attached",
     "agent.children_settled",
     "agent.closed",
     "agent.delegated",
     "agent.detected",
+    "agent.grant_revoked",
+    "agent.granted",
     "agent.handover",
     "agent.handover_delivered",
     "agent.handover_undelivered",
@@ -168,9 +179,14 @@
     "agent.removed",
     "agent.renamed",
     "agent.reply_delivered",
+    "agent.result_ignored",
     "agent.seen",
     "agent.started",
     "agent.state",
+    "agent.task",
+    "agent.task_attention",
+    "agent.task_finished",
+    "agent.waiting_for_person",
     "alert.cleared",
     "alert.new",
     "approval.used",
@@ -193,7 +209,9 @@
     "git.trust",
     "history.restored",
     "host.added",
+    "host.install_key_opened",
     "host.state",
+    "host.transfer",
     "job.cancel_report",
     "job.finished",
     "job.started",
@@ -202,8 +220,11 @@
     "pack.changed",
     "plugin.action",
     "plugin.activated",
+    "plugin.approval_needed",
     "plugin.cleaned",
+    "plugin.deactivated",
     "plugin.disabled",
+    "plugin.removed",
     "plugin.revision_changed",
     "plugin.unlinked",
     "power.keep_awake",
@@ -228,6 +249,8 @@
     "ship.committed",
     "ship.merged",
     "ship.pushed",
+    "sshkey.add_to_agent_opened",
+    "sshkey.generate_opened",
     "store.frozen_change_dropped",
     "tab.changed",
     "tape.recording_started",
@@ -236,8 +259,10 @@
     "theme.preview",
     "theme.reverted",
     "theme.saved",
+    "token.host_ended",
     "token.issued",
     "token.revoked",
+    "usage.budget",
     "verify.configured",
     "work.archived",
     "work.closed",
@@ -346,6 +371,11 @@
         "type": "[string]"
       },
       {
+        "name": "catalogued",
+        "required": false,
+        "type": "any"
+      },
+      {
         "name": "limit",
         "required": false,
         "type": "any"
@@ -357,6 +387,55 @@
       },
       {
         "name": "brief",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "row",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "activity.remote_export": [
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "caller",
+        "required": false,
+        "type": "'person'|'agent'|<grant id>"
+      },
+      {
+        "name": "since",
+        "required": false,
+        "type": "ms"
+      },
+      {
+        "name": "after",
+        "required": false,
+        "type": "seq"
+      }
+    ],
+    "activity.remote_list": [
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "caller",
+        "required": false,
+        "type": "'person'|'agent'|<grant id>"
+      },
+      {
+        "name": "since",
+        "required": false,
+        "type": "ms"
+      },
+      {
+        "name": "limit",
         "required": false,
         "type": "any"
       }
@@ -406,6 +485,11 @@
         "type": "any"
       },
       {
+        "name": "digest",
+        "required": false,
+        "type": "any"
+      },
+      {
         "name": "choice",
         "required": true,
         "type": "approve|deny"
@@ -422,6 +506,13 @@
       },
       {
         "name": "force",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.approvals": [
+      {
+        "name": "limit",
         "required": false,
         "type": "any"
       }
@@ -444,6 +535,28 @@
       }
     ],
     "agent.auto_detect": [],
+    "agent.await": [
+      {
+        "name": "tasks",
+        "required": true,
+        "type": "[task]"
+      },
+      {
+        "name": "mode",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "any"
+      }
+    ],
     "agent.blocked": [
       {
         "name": "agent",
@@ -621,12 +734,71 @@
         "name": "client",
         "required": false,
         "type": "any"
+      },
+      {
+        "name": "panel",
+        "required": false,
+        "type": "changes|files|activity"
       }
     ],
     "agent.get": [
       {
         "name": "agent",
         "required": true,
+        "type": "any"
+      }
+    ],
+    "agent.grant": [
+      {
+        "name": "agent",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "session",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rules",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "kinds",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "decision",
+        "required": false,
+        "type": "approve|deny"
+      },
+      {
+        "name": "expires_secs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "max_uses",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "scope",
+        "required": false,
+        "type": "subtree"
+      },
+      {
+        "name": "revoke",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.guide": [
+      {
+        "name": "kind",
+        "required": false,
         "type": "any"
       }
     ],
@@ -1058,6 +1230,11 @@
         "type": "any"
       },
       {
+        "name": "agent_token",
+        "required": false,
+        "type": "any"
+      },
+      {
         "name": "wait",
         "required": false,
         "type": "{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}"
@@ -1170,7 +1347,7 @@
       {
         "name": "worktree",
         "required": false,
-        "type": "name|{repo?,name?}"
+        "type": "string|object"
       },
       {
         "name": "prompt",
@@ -1216,7 +1393,7 @@
     "agent.start_preset": [
       {
         "name": "name",
-        "required": true,
+        "required": false,
         "type": "any"
       },
       {
@@ -1295,6 +1472,11 @@
         "type": "any"
       },
       {
+        "name": "worktree",
+        "required": false,
+        "type": "string|object"
+      },
+      {
         "name": "prompt",
         "required": false,
         "type": "any"
@@ -1308,6 +1490,85 @@
         "name": "from",
         "required": false,
         "type": "agent"
+      }
+    ],
+    "agent.task": [
+      {
+        "name": "to",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "new",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "thread",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "context",
+        "required": false,
+        "type": "{notes?, files?, git?, recap?, results?:[task]}"
+      },
+      {
+        "name": "after",
+        "required": false,
+        "type": "[task]"
+      },
+      {
+        "name": "reply",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "verify",
+        "required": false,
+        "type": "{command, timeout_secs?}"
+      },
+      {
+        "name": "close",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "deadline_secs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "delivery_timeout_secs",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "wake",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "from",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "agent.task_cancel": [
+      {
+        "name": "task",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "tree",
+        "required": false,
+        "type": "any"
       }
     ],
     "agent.view_delete": [
@@ -2163,7 +2424,12 @@
     "changes.get": [
       {
         "name": "path",
-        "required": true,
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "agent",
+        "required": false,
         "type": "any"
       },
       {
@@ -2489,6 +2755,7 @@
       }
     ],
     "connection.list": [],
+    "connections.environments": [],
     "context.get": [
       {
         "name": "agent",
@@ -2696,7 +2963,7 @@
       {
         "name": "grant",
         "required": false,
-        "type": "bool"
+        "type": "{id:string, ttl_secs?:u64, approved?:bool}"
       }
     ],
     "core.shutdown": [],
@@ -3063,11 +3330,21 @@
         "name": "forward_id",
         "required": true,
         "type": "any"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
       }
     ],
     "forward.list": [
       {
         "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "include_ended",
         "required": false,
         "type": "any"
       }
@@ -3080,17 +3357,17 @@
       },
       {
         "name": "direction",
-        "required": true,
-        "type": "'local'|'reverse'"
+        "required": false,
+        "type": "'local'|'reverse'|'dynamic'"
       },
       {
         "name": "listen_port",
-        "required": true,
+        "required": false,
         "type": "any"
       },
       {
         "name": "target_port",
-        "required": true,
+        "required": false,
         "type": "any"
       },
       {
@@ -3101,6 +3378,119 @@
       {
         "name": "expose",
         "required": false,
+        "type": "any"
+      },
+      {
+        "name": "rule_id",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "forward.rule_add": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": true,
+        "type": "'local'|'reverse'|'dynamic'"
+      },
+      {
+        "name": "listen_port",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "target_host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "target_port",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "label",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "auto_start",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "expose",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "forward.rule_edit": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rule_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "listen_port",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "target_host",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "target_port",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "label",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "auto_start",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "expose",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "forward.rule_list": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "forward.rule_remove": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "rule_id",
+        "required": true,
         "type": "any"
       }
     ],
@@ -3150,6 +3540,11 @@
         "type": "[string]"
       },
       {
+        "name": "commands",
+        "required": false,
+        "type": "{check:[string]}"
+      },
+      {
         "name": "allow_claimed",
         "required": false,
         "type": "any"
@@ -3168,7 +3563,7 @@
       },
       {
         "name": "argv",
-        "required": true,
+        "required": false,
         "type": "[string]"
       },
       {
@@ -3376,6 +3771,36 @@
         "name": "managed_control",
         "required": false,
         "type": "any"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "tags",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "favorite",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "environment",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "identities_only",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "upload_dir",
+        "required": false,
+        "type": "any"
       }
     ],
     "host.api": [
@@ -3444,6 +3869,18 @@
         "type": "any"
       }
     ],
+    "host.copy_cancel": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "transfer_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "host.copy_from": [
       {
         "name": "host_id",
@@ -3457,7 +3894,12 @@
       },
       {
         "name": "local_path",
-        "required": true,
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "folder",
+        "required": false,
         "type": "any"
       },
       {
@@ -3472,6 +3914,16 @@
       },
       {
         "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "transfer_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "local_confirmed",
         "required": false,
         "type": "any"
       }
@@ -3504,6 +3956,16 @@
       },
       {
         "name": "timeout_ms",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "transfer_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "local_confirmed",
         "required": false,
         "type": "any"
       }
@@ -3572,6 +4034,36 @@
         "name": "managed_control",
         "required": false,
         "type": "any"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "|null"
+      },
+      {
+        "name": "tags",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "favorite",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "environment",
+        "required": false,
+        "type": "|null"
+      },
+      {
+        "name": "identities_only",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "upload_dir",
+        "required": false,
+        "type": "|null"
       }
     ],
     "host.exec": [
@@ -3601,7 +4093,94 @@
         "type": "bool"
       }
     ],
-    "host.list": [],
+    "host.export_ssh_config": [
+      {
+        "name": "host_ids",
+        "required": false,
+        "type": "[id]"
+      },
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "host.import_ssh_config": [
+      {
+        "name": "path",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "select",
+        "required": false,
+        "type": "[alias]"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "host.install_key": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "public_key_file",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "fingerprint",
+        "required": false,
+        "type": "(required with confirm)"
+      },
+      {
+        "name": "pane",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": false,
+        "type": "'split'|'new_tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
+    "host.list": [
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "tag",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "favorite",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      }
+    ],
     "host.ports": [
       {
         "name": "host_id",
@@ -4003,7 +4582,7 @@
       {
         "name": "name",
         "required": true,
-        "type": "any"
+        "type": "standard|prefix|modal"
       },
       {
         "name": "dry_run",
@@ -4033,6 +4612,169 @@
         "name": "context",
         "required": false,
         "type": "any"
+      }
+    ],
+    "kube.contexts": [],
+    "kube.exec_pane": [
+      {
+        "name": "context",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "namespace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "pod",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "container",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "command",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "kube.logs_pane": [
+      {
+        "name": "context",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "namespace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "pod",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "selector",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "container",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "follow",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "tail",
+        "required": false,
+        "type": "int"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "kube.open_pane": [
+      {
+        "name": "context",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "namespace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "bool"
+      }
+    ],
+    "kube.pane_context": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "kube.pods": [
+      {
+        "name": "context",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "namespace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "selector",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "kube.port_forward": [
+      {
+        "name": "context",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "namespace",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "target",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "ports",
+        "required": true,
+        "type": "[string|int]"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "right|down"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "bool"
       }
     ],
     "layout.columns": [
@@ -4125,7 +4867,7 @@
       {
         "name": "scheme",
         "required": true,
-        "type": "any"
+        "type": "alternating|spiral|longest_side|aspect_sensitive"
       }
     ],
     "layout.template.cycle": [
@@ -4509,6 +5251,11 @@
         "name": "selected",
         "required": true,
         "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "bool"
       }
     ],
     "pane.neighbors": [
@@ -5116,6 +5863,13 @@
     "plugin.remove": [
       {
         "name": "name",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "plugin.resolve_link": [
+      {
+        "name": "url",
         "required": true,
         "type": "any"
       }
@@ -7147,7 +7901,22 @@
     "skill.install": [
       {
         "name": "dir",
-        "required": true,
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "mcp",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "digest",
+        "required": false,
         "type": "any"
       },
       {
@@ -7157,6 +7926,71 @@
       }
     ],
     "skill.topics": [],
+    "sshkey.add_to_agent": [
+      {
+        "name": "file",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "keychain",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": true,
+        "type": "'split'|'new_tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
+    "sshkey.generate": [
+      {
+        "name": "file",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "type",
+        "required": false,
+        "type": "'ed25519'|'ecdsa'|'rsa'"
+      },
+      {
+        "name": "bits",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "comment",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": true,
+        "type": "'split'|'new_tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
+    "sshkey.list": [],
     "state.info": [],
     "state.rollback": [
       {
@@ -7194,6 +8028,11 @@
         "name": "on",
         "required": false,
         "type": "any"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "bool"
       }
     ],
     "tab.close": [
@@ -7250,6 +8089,11 @@
         "name": "cwd",
         "required": false,
         "type": "any"
+      },
+      {
+        "name": "env",
+        "required": false,
+        "type": "object"
       }
     ],
     "tab.get": [
@@ -7871,6 +8715,21 @@
         "name": "clipboard",
         "required": false,
         "type": "[read|write]"
+      },
+      {
+        "name": "protected",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "kube_contexts",
+        "required": false,
+        "type": "[name]"
+      },
+      {
+        "name": "families",
+        "required": false,
+        "type": "[exec|open_pane|forward|copy|kube.read|kube.exec|protected]"
       }
     ],
     "token.list": [],
@@ -8010,6 +8869,147 @@
       {
         "name": "sha256",
         "required": true,
+        "type": "any"
+      }
+    ],
+    "usage.budget.check": [
+      {
+        "name": "run",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "team",
+        "required": false,
+        "type": "string"
+      }
+    ],
+    "usage.budget.get": [],
+    "usage.budget.set": [
+      {
+        "name": "level",
+        "required": true,
+        "type": "run|team|day"
+      },
+      {
+        "name": "tokens",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "enforce",
+        "required": false,
+        "type": "warn|ask|stop"
+      }
+    ],
+    "usage.export": [
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "usage.record": [
+      {
+        "name": "agent",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "source_label",
+        "required": true,
+        "type": "reported|estimated|unknown"
+      },
+      {
+        "name": "session",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "run",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "team",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "provider",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "model",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "input_tokens",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "output_tokens",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "cache_read_tokens",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "cache_write_tokens",
+        "required": false,
+        "type": "integer"
+      },
+      {
+        "name": "cost",
+        "required": false,
+        "type": "number"
+      },
+      {
+        "name": "currency",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "event_id",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "cumulative",
+        "required": false,
+        "type": "boolean"
+      },
+      {
+        "name": "ts_ms",
+        "required": false,
+        "type": "integer"
+      }
+    ],
+    "usage.summary": [
+      {
+        "name": "by",
+        "required": false,
+        "type": "day|agent|model|run|team"
+      },
+      {
+        "name": "limit",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "offset",
+        "required": false,
         "type": "any"
       }
     ],
@@ -8414,7 +9414,7 @@
     },
     "tokens": {
       "file": "ext/tokens.json",
-      "schema": 2
+      "schema": 3
     },
     "work": {
       "file": "work/work.json",

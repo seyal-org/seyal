@@ -351,7 +351,10 @@ impl App {
                 let _ = proxy.send_event(UserEvent::ActionComplete(ACTION.to_owned(), value));
             });
         if spawned.is_err() && !automatic {
-            self.toast("Could not start the update check");
+            self.failed(
+                "Couldn\u{2019}t check for updates",
+                "The check could not start",
+            );
         }
     }
 
@@ -377,7 +380,7 @@ impl App {
         }
         match (value["text"].as_str(), value["error"]["message"].as_str()) {
             (Some(text), _) => self.confirm(text),
-            (None, Some(message)) => self.toast(format!("Update check failed: {message}")),
+            (None, Some(message)) => self.failed("Couldn\u{2019}t check for updates", message),
             _ => {}
         }
     }

@@ -23,7 +23,7 @@ Press **Cmd+D** to split right, or **Cmd+Shift+D** to split down. Click the new 
 
 In release 2026.12.16, press **Cmd+Shift+P**, type `pane.split`, and press **Enter** on that row. Type the pane ID, then the direction (`right` or `down`, for example), pressing **Enter** after each. Press **Enter** at each remaining optional prompt to use its default. Find the pane ID with `seyal --ctl layout.get`. Use the shortcuts in step 2 for an immediate split, or press **Esc** to leave the palette.
 
-On the development branch, **Split Pane** and **Split Pane Down** run at once. Press **Tab** in the palette to include advanced commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
+On the development branch, **Split Pane** and **Split Pane Down** run at once. Type in the palette to find more commands. (**Not in release 2026.12.16**) See [keyboard shortcuts](/start/keyboard/).
 
 ## 4. Close the window and come back
 

@@ -1,0 +1,156 @@
+//! What the window raises for the person and what it keeps to itself: internal races go to
+//! diagnostics, lost typing says so once, a config problem is a status line, and an idle shell
+//! closes without a word.
+
+use super::*;
+use seyal_core::runtime::Runtime;
+
+fn fresh() -> App {
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.snapshot_mode = true;
+    app.viewport_size = (1300, 820);
+    app
+}
+
+fn kinds() -> Vec<String> {
+    diagnostics::recent_notes()
+        .iter()
+        .filter_map(|n| n["kind"].as_str().map(str::to_owned))
+        .collect()
+}
+
+#[test]
+fn an_internal_race_is_kept_for_diagnostics_and_never_shown() {
+    let mut app = fresh();
+    app.internal("test_race_queue_full", "terminal command queue is full");
+    assert!(kinds().contains(&"test_race_queue_full".to_owned()));
+    assert!(app.notices.latest().is_none(), "nothing reaches the screen");
+    assert_eq!(app.notices.recent().count(), 0);
+}
+
+#[test]
+fn lost_typing_says_so_once_however_often_it_happens_and_never_counts_on_the_badge() {
+    let mut app = fresh();
+    for _ in 0..4 {
+        app.input_lost("test_input_lost", "session ended");
+    }
+    let hints = app.notices.popups(notices::Mode::Important, Instant::now());
+    assert_eq!(hints.len(), 1);
+    assert_eq!(
+        hints[0].text,
+        "Some keystrokes were not delivered: session ended"
+    );
+    assert_eq!(hints[0].count, 4);
+    assert_eq!(
+        app.notices.recent().count(),
+        0,
+        "a hint is not in the bell's list"
+    );
+    assert!(kinds().contains(&"test_input_lost".to_owned()));
+}
+
+#[test]
+fn a_failed_action_is_titled_by_the_action_and_repeats_make_one_toast() {
+    let mut app = fresh();
+    app.action_titles.load(&app.rt);
+    for _ in 0..5 {
+        app.fail("pane.close", "not_found", "No such pane");
+    }
+    let shown = app.notices.popups(notices::Mode::Important, Instant::now());
+    assert_eq!(shown.len(), 1);
+    let laid = notices::layout_popups([0.0, 0.0, 1300.0, 820.0], 0.0, &shown);
+    assert_eq!(laid[0].title, "Couldn\u{2019}t run Close Pane");
+    assert!(laid[0].body.ends_with("\u{d7}5"), "{}", laid[0].body);
+}
+
+#[test]
+fn a_fixed_config_clears_the_status_line_and_reading_it_again_raises_no_toast() {
+    let mut app = fresh();
+    app.config_notice = Some("Config issue, line 3: x: bad".into());
+    app.config_note();
+    assert_eq!(app.config_notice, None);
+    assert!(app.notices.latest().is_none());
+}
+
+#[test]
+fn a_theme_problem_is_a_status_line_that_clears_when_the_theme_resolves_and_never_a_toast() {
+    let mut app = fresh();
+    app.theme_notice = Some("Theme: missing colour".into());
+    app.settings();
+    app.settings();
+    assert_eq!(app.theme_notice, None);
+    assert!(app.notices.latest().is_none());
+}
+
+#[test]
+fn a_config_problem_names_its_field_once_and_fits_the_status_line() {
+    let issue = serde_json::json!({"line": 3, "field": "term.cursor_style",
+        "message": "term.cursor_style must be one of [\"block\", \"bar\", \"underline\"]"});
+    let (line, spoken) = settings::config_issue_text(&issue, 2);
+    assert_eq!(
+        line,
+        "Config issue, line 3: term.cursor_style is not an allowed value (+1 more)"
+    );
+    assert_eq!(line.matches("term.cursor_style").count(), 1);
+    assert!(line.chars().count() <= 75, "{line}");
+    assert!(
+        spoken.contains("\"underline\"") && spoken.contains("all 2"),
+        "{spoken}"
+    );
+    // A message that does not start with its field gets the field in front.
+    let plain = serde_json::json!({"line": 9, "field": "mux.undo_close_secs", "message": "must be a whole number"});
+    assert_eq!(
+        settings::config_issue_text(&plain, 1).0,
+        "Config issue, line 9: mux.undo_close_secs: must be a whole number"
+    );
+}
+
+#[test]
+fn registry_failures_are_titled_by_the_catalogue_not_by_a_guess_at_the_verb() {
+    let mut app = fresh();
+    assert_eq!(
+        app.failure_title("power.keep_awake"),
+        "Couldn\u{2019}t run power.keep_awake",
+        "an empty cache answers with the id, without waiting for the service"
+    );
+    app.action_titles.load(&app.rt);
+    for action in [
+        "power.keep_awake",
+        "pane.focus_direction",
+        "session.prompt_jump",
+    ] {
+        let title = app.failure_title(action);
+        assert!(title.starts_with("Couldn\u{2019}t run "), "{title}");
+        for garbled in ["awake power", "directional pane", "jump session prompt"] {
+            assert!(!title.contains(garbled), "{title}");
+        }
+    }
+    assert_eq!(
+        app.failure_title("no.such_action"),
+        "Couldn\u{2019}t run no.such_action"
+    );
+    app.fail("power.keep_awake", "failed", "No power assertion.");
+    let shown = app.notices.popups(notices::Mode::Important, Instant::now());
+    assert!(
+        shown[0]
+            .title
+            .as_deref()
+            .is_some_and(|t| t.starts_with("Couldn\u{2019}t run "))
+    );
+}
+
+#[test]
+fn a_dropped_action_says_seyal_is_busy_in_one_merged_toast() {
+    let mut app = fresh();
+    for _ in 0..3 {
+        app.busy("Couldn\u{2019}t change focus", "test_busy");
+    }
+    let shown = app.notices.popups(notices::Mode::Important, Instant::now());
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].count, 3);
+    assert!(
+        shown[0].text.starts_with("Seyal is busy"),
+        "{}",
+        shown[0].text
+    );
+}
