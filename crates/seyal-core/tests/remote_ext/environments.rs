@@ -310,6 +310,10 @@ fn an_agent_needs_a_protected_grant_for_a_protected_target() {
         ),
         ("host.exec", json!({"host_id": prod, "command": "uptime"})),
         (
+            "host.install_key",
+            json!({"host_id": prod, "public_key_file": "/nonexistent/id.pub"}),
+        ),
+        (
             "remote.exec",
             json!({"host": "me@prod-web.example", "command": "uptime"}),
         ),

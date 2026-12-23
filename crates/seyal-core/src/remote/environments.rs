@@ -323,7 +323,7 @@ const AGENT_INPUT: &[(&str, &str)] = &[
 ];
 
 /// Actions that run a command on, call into or write to a saved host (`host_id`).
-const HOST_COMMANDS: &[&str] = &["host.exec", "host.api", "host.copy_to"];
+const HOST_COMMANDS: &[&str] = &["host.exec", "host.api", "host.copy_to", "host.install_key"];
 
 /// The same for an ssh destination (`host`).
 const DESTINATION_COMMANDS: &[&str] = &["remote.exec", "remote.write_file"];
