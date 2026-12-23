@@ -76,10 +76,10 @@ impl Rule {
         ]);
         // Only a declared kind is part of the digest, so a rule that never named one keeps the
         // digest an existing grant is bound to.
-        if let Some(w) = self.wait {
-            if let Some(a) = j.as_array_mut() {
-                a.push(serde_json::json!(w));
-            }
+        if let Some(w) = self.wait
+            && let Some(a) = j.as_array_mut()
+        {
+            a.push(serde_json::json!(w));
         }
         sha_hex(&[&j.to_string()])[..16].to_string()
     }

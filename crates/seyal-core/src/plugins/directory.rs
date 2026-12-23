@@ -303,14 +303,7 @@ fn clip(s: &str) -> String {
 
 impl PluginHost {
     pub fn new(dir: Option<PathBuf>) -> PluginHost {
-        // An install that was cut short leaves `src.prev`: settle every plugin before use.
-        if let Some(d) = &dir
-            && let Ok(rd) = std::fs::read_dir(d.join("plugins"))
-        {
-            for e in rd.flatten() {
-                recover_install(&e.path().join("src"), &e.path().join("src.prev"));
-            }
-        }
+        settle_interrupted_installs(dir.as_deref());
         PluginHost {
             dir,
             gates: Mutex::new(HashMap::new()),
@@ -696,6 +689,19 @@ impl PluginHost {
         crate::private::write_durable(&marker, to.to_string().as_bytes())
             .map_err(|e| e.to_string())?;
         Ok((from > 0).then_some((from, to)))
+    }
+}
+
+/// An install that was cut short leaves `src.prev`: settles every plugin under `dir`. The runtime
+/// calls it at start (before any plugin is used), so the approved copy is back before anything
+/// reads it, even though the plugin state itself is allocated lazily.
+pub(crate) fn settle_interrupted_installs(dir: Option<&Path>) {
+    if let Some(d) = dir
+        && let Ok(rd) = std::fs::read_dir(d.join("plugins"))
+    {
+        for e in rd.flatten() {
+            recover_install(&e.path().join("src"), &e.path().join("src.prev"));
+        }
     }
 }
 

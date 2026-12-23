@@ -38,6 +38,8 @@ pub(crate) struct PluginsPack {
 
 impl PluginsPack {
     pub(crate) fn new(dir: Option<PathBuf>) -> Self {
+        // The state is lazy, but an install cut short by a crash is settled at start as before.
+        crate::plugins::directory::settle_interrupted_installs(dir.as_deref());
         PluginsPack {
             dir,
             state: OnceLock::new(),

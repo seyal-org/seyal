@@ -169,14 +169,14 @@ fn stored_id(file: &Path) -> Option<String> {
 /// runtime reads for health, drop reports and rollback.
 pub(crate) trait StoreFile: Sync {
     fn name(&self) -> &'static str;
-    fn status(&self) -> &Mutex<StoreStatus>;
+    fn store_status(&self) -> &Mutex<StoreStatus>;
     fn write_lock(&self) -> &Ranked<u64>;
     fn poisoned(&self) -> bool;
     fn path(&self) -> Option<&Path>;
     fn save(&self);
     /// Writes again after a failed save (a full disk): memory holds what the disk does not.
     fn retry(&self) {
-        if self.status().locked().write_error.is_some() {
+        if self.store_status().locked().write_error.is_some() {
             self.save();
         }
     }
@@ -351,7 +351,7 @@ impl<T: Serialize + DeserializeOwned + Default + Send> StoreFile for Pack<T> {
     fn name(&self) -> &'static str {
         self.spec.name
     }
-    fn status(&self) -> &Mutex<StoreStatus> {
+    fn store_status(&self) -> &Mutex<StoreStatus> {
         &self.store
     }
     fn write_lock(&self) -> &Ranked<u64> {
