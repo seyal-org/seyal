@@ -410,6 +410,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("keys.export", "reply: metadata class"),
     ("history.policy", "control frame"),
     ("fan.start", "control frame"),
+    (
+        "token.issue",
+        "control frame (the word is `kube_contexts`, a list of context names)",
+    ),
 ];
 
 #[test]
