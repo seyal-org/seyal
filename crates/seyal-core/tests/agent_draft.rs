@@ -257,7 +257,7 @@ fn the_screen_decides_where_it_can_read_and_keys_that_do_not_type_change_nothing
     person_types(&r, "tryq", "fix it, try \"cargo test -p x\"");
     past_grace();
     assert_eq!(prompt(&r, "tryq", "AUTOMATED").unwrap_err(), "person_draft");
-    // A hidden cursor: the input line is still read from its text.
+    // A hidden cursor does not show where the input is: what the person typed here counts.
     start(&r, "hidden", "gemini", "printf '\\033[?25l> '");
     person_types(&r, "hidden", "half");
     past_grace();
@@ -625,10 +625,14 @@ fn a_key_that_answers_a_dialog_is_not_left_as_a_draft() {
         json!({"name": "dlg", "kind": "claude", "argv": ["/bin/sh", "-c",
             "printf 'Do you want to proceed? (y/n)\\n'; stty raw -echo; dd bs=1 count=1 >/dev/null 2>&1; stty sane; printf '\\033[2J\\033[H%% '; while IFS= read -r l; do echo \"got: $l\"; printf '%% '; done"]}),
     );
-    until("blocked", || {
-        (ok(&r, "agent.get", json!({"agent": "dlg"}))["state"] == "blocked").then_some(())
-    });
+    // Nothing samples the agent before the key: the dialog is only on the screen.
     let sid = session(&r, "dlg");
+    until("dialog drawn", || {
+        ok(&r, "session.read", json!({"session": sid}))["text"]
+            .as_str()?
+            .contains("proceed?")
+            .then_some(())
+    });
     ok(&r, "session.send_key", json!({"session": sid, "key": "y"}));
     until("answered", || {
         (ok(&r, "agent.get", json!({"agent": "dlg"}))["state"] != "blocked").then_some(())
@@ -669,4 +673,24 @@ fn a_short_draft_is_not_taken_for_part_of_the_dialog() {
         )
         .unwrap_err();
     assert_eq!(e.code, "person_draft", "{}", e.message);
+}
+
+#[test]
+fn a_hidden_cursor_with_quotes_and_selectors_in_the_output_is_not_a_draft() {
+    let r = Runtime::new();
+    start(
+        &r,
+        "hid",
+        "claude",
+        "printf '\\033[?25l> quoted note\\n\\342\\235\\257 Dark mode\\n\\342\\200\\272 Yes, allow\\n%% '",
+    );
+    assert_eq!(
+        ok(&r, "agent.get", json!({"agent": "hid"}))["person_draft"],
+        false
+    );
+    past_grace();
+    prompt(&r, "hid", "AUTOMATED").expect("quotes and selectors are not a draft");
+    until("delivered", || {
+        screen(&r, "hid").contains("got: AUTOMATED").then_some(())
+    });
 }

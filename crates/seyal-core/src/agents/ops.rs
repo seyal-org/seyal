@@ -75,10 +75,11 @@ pub(crate) fn parse_chord(s: &str) -> Option<KeyPress> {
 
 /// Whether a key can type into or edit an input line, or send it: decided on the parsed key, not
 /// its spelling (`C-m`, `ctrl+m`, `ctrl+Enter` send a carriage return; `shift+a` types `A`; Alt
-/// adds an Escape before its character). Only keys that move, scroll, cancel or are function keys
-/// are known not to, plus Ctrl-C and Ctrl-D; everything else counts as editing.
+/// adds an Escape before its character). Keys that move, scroll, cancel or are function keys,
+/// Shift+Tab, Ctrl-C (interrupt) and Ctrl-L (redraw) are let through; everything else counts as
+/// editing. Even those can clear or replace a draft in some programs (Escape twice, Ctrl-C, Up
+/// for history); that is documented, not prevented, because they are how automation interrupts.
 pub(crate) fn key_edits_input(press: &KeyPress) -> bool {
-    let plain = !press.mods.ctrl && !press.mods.logo;
     match press.key {
         Key::Up
         | Key::Down
@@ -90,11 +91,11 @@ pub(crate) fn key_edits_input(press: &KeyPress) -> bool {
         | Key::PageDown
         | Key::Escape
         | Key::Function(_) => false,
-        Key::Char(c) if press.mods.ctrl && !press.mods.alt => !matches!(c.to_ascii_lowercase(), 'c' | 'd'),
-        _ => {
-            let _ = plain;
-            true
+        Key::Tab => !press.mods.shift,
+        Key::Char(c) if press.mods.ctrl && !press.mods.alt => {
+            !matches!(c.to_ascii_lowercase(), 'c' | 'l')
         }
+        _ => true,
     }
 }
 

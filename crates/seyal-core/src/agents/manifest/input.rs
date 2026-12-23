@@ -32,7 +32,11 @@ impl InputProfile {
     /// Fields this profile leaves empty come from `base`.
     pub(super) fn over(&self, base: &InputProfile) -> InputProfile {
         let pick = |own: &Vec<String>, other: &Vec<String>| {
-            if own.is_empty() { other.clone() } else { own.clone() }
+            if own.is_empty() {
+                other.clone()
+            } else {
+                own.clone()
+            }
         };
         InputProfile {
             marks: pick(&self.marks, &base.marks),
@@ -52,8 +56,15 @@ impl InputProfile {
             }
         }
         // A blank or one-character placeholder would turn every draft into a hint.
-        if self.placeholders.iter().any(|p| p.trim().chars().count() < 3)
-            || self.marks.iter().chain(&self.borders).any(|s| s.trim().is_empty())
+        if self
+            .placeholders
+            .iter()
+            .any(|p| p.trim().chars().count() < 3)
+            || self
+                .marks
+                .iter()
+                .chain(&self.borders)
+                .any(|s| s.trim().is_empty())
         {
             return Err("bad input profile".into());
         }
@@ -72,9 +83,6 @@ pub enum Draft {
     Unknown,
 }
 
-/// How far from the bottom the input line is looked for when the cursor does not show it.
-const SCAN_ROWS: usize = 12;
-
 /// Reads the input line of `screen` with `profile`.
 pub fn read_draft(screen: &Screen, profile: &InputProfile) -> Draft {
     input_line(screen, profile).0
@@ -82,34 +90,12 @@ pub fn read_draft(screen: &Screen, profile: &InputProfile) -> Draft {
 
 /// The verdict and the text on the input line (the draft, or the hint, without the mark).
 ///
-/// With a visible cursor the line is the row it is on (followed upwards over soft-wrapped rows),
-/// and a cursor anywhere else means the screen shows no input line: a quoted `> note` in the
-/// output must not read as a draft. With a hidden cursor the newest row in view that starts with
-/// a mark is the input line, unless it is a numbered menu choice (`❯ 1. Yes`).
+/// The line is the row a visible cursor is on (followed upwards over soft-wrapped rows). A cursor
+/// anywhere else means the screen shows no input line: a quoted `> note` or a selector row in the
+/// output must not read as a draft. A hidden cursor says nothing about where the input is, so the
+/// screen is not read (`Unknown`) and only what the person typed here and never sent counts.
 pub fn input_line(screen: &Screen, profile: &InputProfile) -> (Draft, String) {
-    if screen.scroll.offset != 0 {
-        return (Draft::Unknown, String::new());
-    }
-    if let Some(cursor) = screen.cursor {
-        return from_row(screen, profile, cursor.y as usize, Some(cursor.x as usize))
-            .unwrap_or((Draft::Unknown, String::new()));
-    }
-    let last = screen.rows.len();
-    for row in (last.saturating_sub(SCAN_ROWS)..last).rev() {
-        if let Some((draft, text)) = from_row(screen, profile, row, None) {
-            if is_menu_choice(&text) {
-                return (Draft::Unknown, String::new());
-            }
-            return (draft, text);
-        }
-    }
-    (Draft::Unknown, String::new())
-}
-
-/// `1. Yes`, `2) No`: a selector row of a dialog, not text typed into the input.
-fn is_menu_choice(text: &str) -> bool {
-    let digits = text.chars().take_while(char::is_ascii_digit).count();
-    digits > 0 && text[digits..].starts_with(['.', ')'])
+    cursor_line(screen, profile).unwrap_or((Draft::Unknown, String::new()))
 }
 
 /// The input line only when the cursor itself is on it (a visible cursor on a row that starts
@@ -206,7 +192,11 @@ fn trim_borders<'a>(line: &'a str, borders: &[String]) -> &'a str {
 pub fn is_same_row(evidence: &str, text: &str, profile: &InputProfile) -> bool {
     let bare = |t: &str| {
         let mut s = trim_borders(t.trim(), &profile.borders).trim();
-        if let Some(r) = profile.marks.iter().find_map(|m| s.strip_prefix(m.as_str())) {
+        if let Some(r) = profile
+            .marks
+            .iter()
+            .find_map(|m| s.strip_prefix(m.as_str()))
+        {
             s = r.trim();
         }
         s.to_lowercase()

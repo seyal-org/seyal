@@ -355,7 +355,11 @@ impl Runtime {
                 if automated_caller() {
                     s.write_raw(a.text.into_bytes());
                 } else {
+                    let dialog = self.session_shows_dialog(&a.session);
                     s.type_text(a.text);
+                    if dialog {
+                        s.clear_person_unsent();
+                    }
                 }
                 Ok(Value::Null)
             }
@@ -443,7 +447,11 @@ impl Runtime {
                 if automated {
                     session.key_automated(press);
                 } else {
+                    let dialog = self.session_shows_dialog(&a.session);
                     session.key(press);
+                    if dialog {
+                        session.clear_person_unsent();
+                    }
                 }
                 Ok(Value::Null)
             }

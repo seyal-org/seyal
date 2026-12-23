@@ -231,6 +231,23 @@ impl Runtime {
         Ok(())
     }
 
+    /// Whether a session hosts an agent that shows a dialog right now. A person's key then
+    /// answers the dialog; it is not the start of a draft, whether or not anything sampled the
+    /// agent before the key.
+    pub(crate) fn session_shows_dialog(&self, session: &str) -> bool {
+        let Some(name) = self
+            .agents
+            .locked()
+            .iter()
+            .find(|(_, a)| a.session == session)
+            .map(|(n, _)| n.clone())
+        else {
+            return false;
+        };
+        self.agent_state(&name, Some(session))
+            .is_ok_and(|v| v.lifecycle.0 == State::Blocked)
+    }
+
     /// Refuses automated text while a person's unsent draft is in the agent's input line:
     /// `person_draft`, nothing typed. The screen decides where the kind's input profile can read
     /// it; where it cannot, what the person typed here and never sent counts.

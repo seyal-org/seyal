@@ -1170,7 +1170,10 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
             let (was, now) = (before.input_for(kind), after.input_for(kind));
             if was.marks.iter().any(|m| !now.marks.contains(m))
                 || was.borders.iter().any(|b| !now.borders.contains(b))
-                || now.placeholders.iter().any(|p| !was.placeholders.contains(p))
+                || now
+                    .placeholders
+                    .iter()
+                    .any(|p| !was.placeholders.contains(p))
             {
                 return true;
             }

@@ -822,8 +822,8 @@ impl Runtime {
         }
         // The screen shows a draft that is not the dialog's own row: an automatic Enter would send
         // it. Same rule as `agent.answer`; the person decides.
-        let draft = decider["type"] != "person"
-            && self.draft_beside_dialog(name, session, &det.evidence);
+        let draft =
+            decider["type"] != "person" && self.draft_beside_dialog(name, session, &det.evidence);
         if draft || self.x_human_check(session, false).is_err() {
             // A person is typing in that pane. Their own yes waits for them to stop; an automatic
             // one is never appended to what they typed: the prompt goes to the person instead.
@@ -836,7 +836,11 @@ impl Runtime {
                     None,
                     decider,
                     request,
-                    if draft { "person_draft" } else { "person_typing" },
+                    if draft {
+                        "person_draft"
+                    } else {
+                        "person_typing"
+                    },
                     &lines,
                 );
                 self.ask_person(name, session, digest, rule, &lines, ancestors)?;

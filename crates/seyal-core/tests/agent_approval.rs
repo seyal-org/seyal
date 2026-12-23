@@ -1169,3 +1169,43 @@ fn a_prompt_that_stopped_changing_is_routed_again_with_its_own_text() {
     );
     wait_text(&rt, "settles", "GOT:y");
 }
+
+/// An automatic approval types Enter; with a person's unsent line in the input box that Enter
+/// would send it. The prompt goes to the person instead and the line is untouched (#374).
+#[test]
+fn an_automatic_answer_never_submits_a_draft_in_the_input_box() {
+    let rt = Runtime::new();
+    roomy(&rt);
+    let m = json!({"version": 1, "kinds": {"generic": {"rules": [{
+        "id": "auto-draft", "state": "blocked", "contains": ["(yes/no)"],
+        "last_line": ["? for help"], "approve_keys": ["Enter"],
+        "deny_keys": ["Escape"], "auto": true}]}}});
+    ok(&rt, "agent.manifest_load", json!({"json": m.to_string()}));
+    // The input box sits above a footer; the cursor is back on the typed line.
+    const SCREEN: &str = "printf 'Allow? (yes/no)\\n> half\\n? for help\\r\\033[A\\033[6C'; while read a; do echo GOT:$a; done; sleep 60";
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name": "probe2", "kind": "pi", "argv": ["/bin/sh", "-c", SCREEN]}),
+    );
+    let digest = until("the probe blocks", || {
+        let b = ok(&rt, "agent.blocked", json!({"agent": "probe2"}));
+        (b["rule"]["id"] == "auto-draft").then(|| b["rule"]["digest"].as_str().unwrap().to_string())
+    });
+    let sock = tmp_sock(rt.clone());
+    let (_pane, mut c) = orchestrator(&rt, &sock);
+    set_rules(
+        &rt,
+        json!([{"rule": "auto-draft", "digest": digest, "decision": "approve"}]),
+    );
+    start_child(&mut c, "drafted", "pi", SCREEN);
+    until("a person is asked", || pending_for(&rt, "drafted").pop());
+    thread::sleep(Duration::from_millis(1500));
+    let s = screen(&rt, "drafted");
+    assert!(
+        s.contains("half") && !s.contains("GOT:"),
+        "nothing was sent: {s}"
+    );
+    let d = decisions(&rt, "drafted");
+    assert!(d.iter().any(|r| r["outcome"] == "person_draft"), "{d:?}");
+}
