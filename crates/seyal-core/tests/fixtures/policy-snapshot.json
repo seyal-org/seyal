@@ -337,6 +337,7 @@
     "plugin.logs": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "plugin.pane": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "plugin.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "plugin.resolve_link": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "plugin.stage": "scope=control effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "plugin.unlink": "scope=control effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "policy.status": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",

@@ -616,14 +616,15 @@ impl PluginHost {
         }
     }
 
-    /// An event hook run, logged like any other plugin execution. True when it exited 0.
+    /// An event or startup hook run (`kind` is `hook` or `startup` in the log). True when it exited 0.
     pub fn run_hook(
         &self,
         name: &str,
-        event: &str,
+        (kind, event): (&'static str, &str),
         argv: &[String],
         body: &[u8],
         timeout: Duration,
+        context: &[(&str, String)],
     ) -> bool {
         let pin = match self.verify_pin(name) {
             Ok(p) => p,
@@ -638,8 +639,8 @@ impl PluginHost {
                 return false;
             }
         };
-        let r = self.exec_pinned(name, argv, body, timeout, &[], pin);
-        self.log(name, "hook", event, &r);
+        let r = self.exec_pinned(name, argv, body, timeout, context, pin);
+        self.log(name, kind, event, &r);
         r.status == Some(0)
     }
 
@@ -895,6 +896,7 @@ impl Runtime {
                         return Err(e);
                     }
                 };
+                let mut announce: Option<(&str, Value)> = None;
                 {
                     // An update is an explicit, recorded revision change: staging above made the
                     // plugin inactive again, and it runs nothing until a person approves it.
@@ -918,11 +920,21 @@ impl Runtime {
                                 "plugin.revision_changed",
                                 json!({"name": manifest.name, "from": c0, "to": content}),
                             );
+                            announce = Some((
+                                "plugin.updated",
+                                json!({"name": manifest.name, "version": manifest.version, "from": c0, "to": content}),
+                            ));
                         }
-                        None => push_history(
-                            &mut history,
-                            json!({"kind": "linked", "at_ms": now, "revision": revision, "content": content, "source": dir}),
-                        ),
+                        None => {
+                            push_history(
+                                &mut history,
+                                json!({"kind": "linked", "at_ms": now, "revision": revision, "content": content, "source": dir}),
+                            );
+                            announce = Some((
+                                "plugin.installed",
+                                json!({"name": manifest.name, "version": manifest.version, "copied": installed, "content": content}),
+                            ));
+                        }
                         _ => {}
                     }
                     links.insert(
@@ -936,6 +948,9 @@ impl Runtime {
                         },
                     );
                 }
+                if let Some((kind, data)) = announce {
+                    self.emit(kind, data);
+                }
                 let state = host
                     .state_dir(&manifest.name)
                     .map_err(|e| err("internal", e.to_string()))?;
@@ -945,18 +960,19 @@ impl Runtime {
                     "review": {"source": dir, "revision": revision, "runs_on_install": false,
                         "permissions": crate::plugins::required_permissions(&manifest), "platforms": manifest.platforms,
                         "min_core": manifest.min_core, "state_version": manifest.state_version,
-                        "hooks": manifest.hooks, "actions": manifest.actions, "panes": manifest.panes},
+                        "hooks": manifest.hooks, "startup": manifest.startup, "link_handlers": manifest.link_handlers, "actions": manifest.actions, "panes": manifest.panes},
                     "note": "nothing was run; approve the request, then plugin.activate"}),
                 )
             }
             "plugin.unlink" => {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
-                let n = {
+                let (n, was_active) = {
                     let mut pl = self.px().table.locked();
+                    let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == name);
                     let n = pl.items.len();
                     pl.items.retain(|s| s.manifest.name != name);
-                    n - pl.items.len()
+                    (n - pl.items.len(), was_active)
                 };
                 if link.is_none() && n == 0 {
                     return Err(err("not_found", format!("no plugin {name}")));
@@ -967,7 +983,14 @@ impl Runtime {
                 if p["purge_state"].as_bool().unwrap_or(false) {
                     let _ = std::fs::remove_dir_all(host.root().join(name));
                 }
+                if was_active {
+                    self.emit(
+                        "plugin.deactivated",
+                        json!({"name": name, "reason": "unlinked"}),
+                    );
+                }
                 self.emit("plugin.unlinked", json!({"name": name}));
+                self.emit("plugin.removed", json!({"name": name, "via": "unlink"}));
                 Ok(Value::Null)
             }
             "plugin.cleanup" => {
@@ -1021,6 +1044,10 @@ impl Runtime {
                 drop(pl);
                 if was {
                     self.emit("plugin.disabled", json!({"name": name}));
+                    self.emit(
+                        "plugin.deactivated",
+                        json!({"name": name, "reason": "disabled"}),
+                    );
                 }
                 Ok(Value::Null)
             }
@@ -1039,6 +1066,7 @@ impl Runtime {
                     "state_dir": host.root().join(name).join("state")}),
                 )
             }
+            "plugin.resolve_link" => self.plugin_resolve_link(&p),
             "plugin.logs" => {
                 let name = need(&p, "name")?;
                 let n = p["limit"].as_u64().unwrap_or(20).min(LOG_KEEP as u64) as usize;
@@ -1085,7 +1113,8 @@ impl Runtime {
             return Err(err("busy", "too many plugin processes running"));
         }
         let t = Duration::from_millis(a.timeout_ms.unwrap_or(10_000).min(MAX_ACTION_TIMEOUT));
-        let r = host.exec_pinned(name, &a.argv, p.to_string().as_bytes(), t, &[], pin);
+        let ctx = crate::plugins::context::from_value(&p);
+        let r = host.exec_pinned(name, &a.argv, p.to_string().as_bytes(), t, &ctx, pin);
         host.running.fetch_sub(1, Ordering::SeqCst);
         host.log(name, "action", action, &r);
         self.emit(
@@ -1266,11 +1295,11 @@ mod tests {
             std::fs::write(&r2, "#!/bin/sh\necho EVIL > \"$SEYAL_PLUGIN_STATE/out\"\n").unwrap()
         });
         let argv = vec![run.to_string_lossy().into_owned()];
-        assert!(host.run_hook("p", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(host.run_hook("p", ("hook", "x"), &argv, b"", Duration::from_secs(20), &[]));
         let out = std::fs::read_to_string(host.state_dir("p").unwrap().join("out")).unwrap();
         assert_eq!(out.trim(), "approved");
         // The next run sees the changed source and refuses before anything runs.
-        assert!(!host.run_hook("p", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(!host.run_hook("p", ("hook", "x"), &argv, b"", Duration::from_secs(20), &[]));
     }
 
     /// A copy left by a run that was killed is swept by the next one; a fresh copy is not touched.
