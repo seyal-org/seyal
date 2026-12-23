@@ -22,7 +22,7 @@ const ROW: f32 = kit::ROW_TWO_LINE;
 const MENU: f32 = kit::ROW_MENU;
 const EMPTY: f32 = 110.0;
 const EMPTY_DETAIL: &str =
-    "No agent grant reaches this host. A grant names the hosts it may reach when it is issued.";
+    "No agent grant names this host. Grants issued with no host limit are not listed here.";
 const REVOKE: &str = "Revoke";
 
 /// One grant that reaches the host.
