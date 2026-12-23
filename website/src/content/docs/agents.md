@@ -47,7 +47,7 @@ Detection manifests describe process names and terminal patterns for particular 
 
 Agents and programs using a token do not hold the `approve` scope, so they get `denied` for those changes. Make them yourself in the app or in a terminal outside Seyal.
 
-A kind that names a `command` is listed by `integration.inventory`, and `agent.start` launches it from that command when you give no `argv`.
+A kind that names a `command` is listed by `integration.inventory`, with `source: manifest` (a built-in kind shows `source: builtin` until you override its command), and `agent.start` launches it from that command when you give no `argv`.
 
 Use a descriptive name when [starting a tracked agent](/agents/automation/). To add a display alias or labels to an existing agent, run `agent.label` with its registered name. For example, after finding an agent named `review` with `agent.list`:
 
