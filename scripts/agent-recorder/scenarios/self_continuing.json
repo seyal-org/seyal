@@ -1,0 +1,8 @@
+{"id": "self_continuing", "description": "A prompt that makes the agent carry on by itself through several steps; records every hook between prompt and final idle.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "prompt", "prompt": "self_continuing"},
+  {"verb": "wait_text", "field": "working_text", "timeout": 30, "optional": true},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "long"},
+  {"verb": "wait_quiet", "secs": 10, "max": 40},
+  {"verb": "close"}]}

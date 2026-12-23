@@ -41,3 +41,15 @@ Capability levels (#7): terminal-compatible, detected, lifecycle-integrated, orc
 Covered by `tests/agent_orchestration.rs` (concurrent tasks and result correlation, forged result refused, blocked / dead / hostile workers, input validation, worst-case reply size) and the pane-token case in `tests/agent_lifecycle.rs`. All on stand-ins, so none of it is live-agent evidence.
 
 Still designed, not built (`docs/design/agent-orchestration.md`, `docs/tasks/agents-orch.md`): `agent.task` (one call to start or reuse a worker, with `after` dependencies, `thread` follow-ups, `verify` and `deadline_secs`), persisted tasks (today they live in memory and are lost on restart), subtree cancel, budgets beyond the existing depth and fan-out ceilings, and the ACP driver.
+
+## Session recordings and known faults (#7, #88)
+
+`scripts/agent-recorder.py` records a real signed-in session per scenario (short, pasted multi-line, long-running, queued, interrupted, approval with a raw Escape, self-continuing) on the owner's machine; see [agent recording](design/agent-recording.md). `tests/agent_replay.rs` replays recordings from `crates/seyal-core/tests/fixtures/agents/<kind>/`.
+
+| Kind | Scenarios recorded live | Live status |
+|---|---|---|
+| claude | none | blocked: no signed-in session has been recorded; the 7 fixtures are SYNTHETIC |
+| codex | none | blocked: no signed-in session has been recorded; the 7 fixtures are SYNTHETIC |
+
+Whether Escape declines an approval is unproven for every kind: it is the question the approval recording answers. The stand-in fault tests in [agent architecture](design/agent-architecture.md#known-faults-and-their-tests) prove behaviour of the runtime only, never of a real CLI.
+

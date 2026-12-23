@@ -1490,3 +1490,7 @@ mod readiness_tests;
 #[cfg(test)]
 #[path = "agents_api/blocked_input_tests.rs"]
 mod blocked_input_tests;
+
+#[cfg(test)]
+#[path = "agents_api/blocked_input_faults_tests.rs"]
+mod blocked_input_faults_tests;

@@ -1,0 +1,11 @@
+{"id": "pasted_multiline", "description": "Paste a multi-line prompt (bracketing follows the program's own mode), then press Enter as a separate step.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "paste", "prompt": "multiline"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "marker", "label": "pasted, before Enter"},
+  {"verb": "keys", "keys": ["Enter"]},
+  {"verb": "wait_text", "field": "working_text", "timeout": 20, "optional": true},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "turn"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "close"}]}

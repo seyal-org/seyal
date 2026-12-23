@@ -1,0 +1,474 @@
+//! Fault tests for live updates and restarts, run against the real `seyald` with stand-in agents
+//! (plain shell programs; nothing here starts a real agent or model).
+//!
+//! These are the three faults found by reading the code (docs/design/agent-architecture.md,
+//! "What was approved, and what checking changed"). Each test sets up a real service, checks
+//! every precondition with plain assertions, then states the behaviour the design requires
+//! *after the fix* inside [`known_fault`]. A confirmed fault therefore passes CI with one
+//! `SEYAL-KNOWN-FAULT` line (run with `--nocapture` to see it), and fixing it fails the test until
+//! the wrapper and the design-doc entry are removed. A claim that checking disproved is a plain
+//! guard test with no wrapper.
+//!
+//! | Id | Claim | Verdict |
+//! | --- | --- | --- |
+//! | F-A | a live update leaves a surviving agent's pane token unknown | CONFIRMED |
+//! | F-A2 | after a handoff that fails, the old service no longer honours the token | DISPROVED (guard test) |
+//! | F-B | multi-line prompts after a live update are not bracketed | CONFIRMED |
+//! | F-C1 | task ids restart at `t1` after a service restart | CONFIRMED (reader confusion too) |
+//! | F-C2 | task ids restart at `t1` after a live update | CONFIRMED |
+//! | F-C1 stale result | an old receiver's result is accepted for a new task with the same id | DISPROVED (guard) |
+mod common;
+
+use std::{
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use common::known_fault::known_fault;
+use serde_json::{Value, json};
+use seyal_core::client::Client;
+use std::panic::AssertUnwindSafe;
+
+fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(secs);
+    while Instant::now() < end {
+        if f() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+    panic!("timed out waiting for {what}");
+}
+
+fn tmp(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!(
+        "saf{}-{name}-{:x}",
+        std::process::id(),
+        common::unique_id()
+    ));
+    std::fs::create_dir_all(&d).unwrap();
+    std::fs::set_permissions(&d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
+    d
+}
+
+fn start_daemon(sock: &Path) -> common::Daemon {
+    let child = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .arg(sock)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let d = common::Daemon {
+        child,
+        extra: vec![],
+    };
+    wait_for("daemon", 30, || Client::connect(sock).is_ok());
+    d
+}
+
+fn seyald(sock: &Path, args: &[&str]) -> (i32, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_seyald"))
+        .args(args)
+        .arg(sock)
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr),
+    )
+}
+
+/// A stand-in agent: prints its name and credentials, then echoes each line it is given.
+const STANDIN: &str = "printf 'ID=%s\\nPTOK=%s\\nTOK=%s\\n' \"$SEYAL_AGENT_NAME\" \"$SEYAL_PANE_TOKEN\" \"$SEYAL_AGENT_TOKEN\"; echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
+
+fn screen(c: &mut Client, agent: &str) -> String {
+    c.call("agent.read", json!({"agent": agent, "redact": false}))
+        .map(|v| v["text"].as_str().unwrap_or("").to_string())
+        .unwrap_or_default()
+}
+
+/// Starts a stand-in agent in its own tab and waits until it is idle. Returns (pane, session).
+fn start_standin(c: &mut Client, name: &str) -> (String, String) {
+    let a = c
+        .call(
+            "agent.start",
+            json!({"name": name, "kind": "standin", "argv": ["/bin/sh", "-c", STANDIN], "placement": "tab"}),
+        )
+        .unwrap();
+    wait_for("the stand-in to be idle", 40, || {
+        screen(c, name).contains("standin-ready")
+            && c.call("agent.get", json!({"agent": name})).unwrap()["state"] == "idle"
+    });
+    (
+        a["pane"].as_str().unwrap().to_string(),
+        a["session"].as_str().unwrap().to_string(),
+    )
+}
+
+fn printed(c: &mut Client, agent: &str, key: &str) -> String {
+    screen(c, agent)
+        .lines()
+        .find_map(|l| l.strip_prefix(key))
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .unwrap_or_else(|| panic!("{agent} did not print {key}"))
+}
+
+/// A live update with the real binary. Registers the successor and every adopted shell with the
+/// guard, waits for the old service to exit and the new one to answer.
+fn live_update(sock: &Path, d: &mut common::Daemon) {
+    let mut c = Client::connect(sock).unwrap();
+    let r = c.call("handoff.live", json!({})).unwrap();
+    d.extra.push(r["successor_pid"].as_i64().unwrap());
+    for p in r["handed_off"].as_array().unwrap() {
+        d.extra.push(p["pid"].as_i64().unwrap());
+    }
+    drop(c);
+    let _ = d.child.wait();
+    wait_for("the successor", 30, || Client::connect(sock).is_ok());
+}
+
+fn stop(sock: &Path) {
+    if let Ok(mut c) = Client::connect(sock) {
+        let _ = c.call("core.stop", json!({}));
+    }
+    wait_for("the service to stop", 20, || Client::connect(sock).is_err());
+}
+
+/// What a tool inside the pane does: `seyalctl --json session.read {session}` with the pane's
+/// token (the stock CLI presents `SEYAL_PANE_TOKEN` through `core.auth` first). Exit code, output.
+fn pane_ctl(sock: &Path, pane: &str, token: &str, session: &str) -> (i32, String) {
+    let o = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
+        .env("SEYAL_SOCKET", sock)
+        .env("SEYAL_PANE", pane)
+        .env("SEYAL_PANE_TOKEN", token)
+        .args([
+            "--json",
+            "session.read",
+            &json!({"session": session}).to_string(),
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    (
+        o.status.code().unwrap_or(-1),
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        ),
+    )
+}
+
+/// What the design requires of a surviving agent's credential: `core.auth` accepts it and the
+/// stock CLI, run with it, can read the agent's own pane.
+fn credential_works(sock: &Path, pane: &str, session: &str, token: &str) {
+    let mut c = Client::connect(sock).unwrap();
+    if let Err(e) = c.call("core.auth", json!({"token": token})) {
+        panic!("core.auth with the agent's own pane token failed: {e:?}");
+    }
+    let (code, out) = pane_ctl(sock, pane, token, session);
+    assert_eq!(code, 0, "seyalctl with the pane token exited {code}: {out}");
+}
+
+/// F-A: a live update cuts agents off.
+///
+/// Claim: `drop_stale_pane_tokens` (src/runtime/mod.rs:587) runs while `sessions` is still empty,
+/// before `daemon::run` adopts the panes, so every pane credential is retired and nothing
+/// reissues one. Verdict: CONFIRMED. Before the update `core.auth` with the agent's own
+/// `SEYAL_PANE_TOKEN` is accepted; after it the successor answers `auth_failed: unknown token`
+/// (seyalctl exits 4). The agent's process survived with the same pid.
+#[test]
+fn f_a_live_update_keeps_a_surviving_agents_pane_credential() {
+    let dir = tmp("fa");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let (pane, session) = start_standin(&mut c, "a");
+    let token = printed(&mut c, "a", "PTOK=");
+    assert!(token.starts_with("syt_"), "the pane token: {token}");
+    drop(c);
+    // Precondition: the credential works before the update.
+    credential_works(&sock, &pane, &session, &token);
+
+    live_update(&sock, &mut d);
+
+    // The agent is still there (same shell, same screen): only its credential is in question.
+    let mut c = Client::connect(&sock).unwrap();
+    let text = c.call("session.read", json!({"session": session})).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(text.contains("standin-ready"), "the adopted pane: {text}");
+    drop(c);
+
+    known_fault(
+        "F-A",
+        "live update retires every pane credential before adoption (runtime/mod.rs:587), so a surviving agent's reports are refused",
+        AssertUnwindSafe(|| credential_works(&sock, &pane, &session, &token)),
+    );
+    stop(&sock);
+}
+
+/// A successor launcher that runs `before`, then `seyald` (see fr_c.rs `successor_script`).
+fn successor_script(dir: &Path, before: &str, log: &Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let wrapper = dir.join("successor.sh");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\n{before}\nexec {} \"$@\" 2>{}\n",
+            env!("CARGO_BIN_EXE_seyald"),
+            log.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    wrapper
+}
+
+/// F-A2: the credential drop precedes adoption, so a handoff that fails *after* the successor
+/// started might leave the OLD service without its tokens (it shares the token store on disk).
+///
+/// Verdict: DISPROVED. The old service keeps its tokens in memory: after a handoff that adopted
+/// the panes and then failed to bind, `core.auth` and `seyalctl` with the pane token still work
+/// on the old service. A plain guard test (no known-fault wrapper) keeps it so.
+#[test]
+fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
+    let dir = tmp("fa2");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let (pane, session) = start_standin(&mut c, "a");
+    let token = printed(&mut c, "a", "PTOK=");
+    credential_works(&sock, &pane, &session, &token);
+    let log = dir.join("successor.log");
+    let wrapper = successor_script(&dir, "mkdir \"$3.$$\"", &log);
+    let e = c.call("handoff.live", json!({"exe": wrapper})).unwrap_err();
+    assert!(e.to_string().contains("handoff_failed"), "{e}");
+    let said = std::fs::read_to_string(&log).unwrap_or_default();
+    assert!(said.contains("handoff adopted"), "{said}");
+    drop(c);
+    // The old service still answers on the public path (precondition).
+    let mut again = Client::connect(&sock).unwrap();
+    assert!(again.call("session.list", json!({})).is_ok());
+    drop(again);
+    credential_works(&sock, &pane, &session, &token);
+    d.extra.clear();
+    stop(&sock);
+}
+
+/// F-B: multi-line prompts are unsafe after a live update.
+///
+/// Claim: terminal modes (bracketed paste) are not carried over a handoff (persistence/live.rs:6),
+/// so the successor encodes a prompt as unbracketed text and each line may submit separately.
+/// Verdict: CONFIRMED. A raw-mode stand-in (`cat -v` after enabling paste mode) receives
+/// `^[[200~l1 l2 l3^[[201~` before the update and the bare lines after it. The agent re-registers
+/// from a pane report under a new name, because agent records are not carried either.
+#[test]
+fn f_b_multi_line_prompts_stay_bracketed_after_a_live_update() {
+    let dir = tmp("fb");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    let a = c
+        .call(
+            "agent.start",
+            json!({"name": "bp", "kind": "shell", "placement": "tab",
+                "argv": ["sh", "-c", "printf '\\033[?2004h'; echo READY; cat -v"]}),
+        )
+        .unwrap();
+    let pane = a["pane"].as_str().unwrap().to_string();
+    let session = a["session"].as_str().unwrap().to_string();
+    wait_for("READY", 30, || screen(&mut c, "bp").contains("READY"));
+    c.call("agent.prompt", json!({"agent": "bp", "text": "l1\nl2\nl3"}))
+        .unwrap();
+    wait_for("the bracketed prompt", 30, || {
+        screen(&mut c, "bp").contains("^[[200~l1\nl2\nl3^[[201~")
+    });
+    drop(c);
+
+    live_update(&sock, &mut d);
+
+    // The agent record did not survive: a pane report registers the pane again. Precondition.
+    let mut c = Client::connect(&sock).unwrap();
+    let r = c
+        .call("pane.report", json!({"pane": pane, "state": "idle"}))
+        .unwrap();
+    let name = r["agent"].as_str().unwrap().to_string();
+    c.call("agent.prompt", json!({"agent": name, "text": "n1\nn2\nn3"}))
+        .unwrap();
+    wait_for("the prompt to arrive", 30, || {
+        c.call("session.read", json!({"session": session})).unwrap()["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("n3")
+    });
+    let after = c.call("session.read", json!({"session": session})).unwrap()["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    drop(c);
+
+    known_fault(
+        "F-B",
+        "bracketed-paste mode is not carried over a live handoff (persistence/live.rs:6), so a multi-line prompt is typed line by line",
+        AssertUnwindSafe(|| {
+            assert!(
+                after.contains("^[[200~n1\nn2\nn3^[[201~"),
+                "the prompt arrived unbracketed: {after:?}"
+            );
+        }),
+    );
+    stop(&sock);
+}
+
+fn hand(c: &mut Client, from: &str, to: &str, task: &str) -> String {
+    let h = c
+        .call(
+            "agent.handover",
+            json!({"from": from, "to": to, "task": task}),
+        )
+        .unwrap();
+    let id = h["task"].as_str().unwrap().to_string();
+    wait_for("delivery", 40, || {
+        c.call("agent.handovers", json!({"task": id})).unwrap()["delivery"] == "delivered"
+    });
+    id
+}
+
+/// The old id must never answer with the NEW task: not found, or the original task, passes.
+fn assert_not_new_task(row: &Result<Value, impl std::fmt::Debug>, new_summary: &str, new_to: &str) {
+    if let Ok(v) = row {
+        assert!(
+            v["to"] != new_to && !v["summary"].as_str().unwrap_or("").contains(new_summary),
+            "the old id answered with the new task: {v}"
+        );
+    }
+}
+
+/// F-C1: task ids repeat after a service restart.
+///
+/// Claim: `next_task` lives in memory (agents/mod.rs:375; handover.rs:186, orch.rs:108), so a
+/// restarted service issues `t1` again. Verdict: CONFIRMED, and so is the reader-side confusion:
+/// a lead holding the old `t1` reads, and `agent.await`s, the NEW task (`summary: beta`, other
+/// receiver) instead of getting `not_found`. NOT reproduced: a stale result accepted for the new
+/// task. `agent.result` also needs the receiver's own current token and session, and a restart
+/// ends the old receiver and its token, so that part is a plain guard below.
+#[test]
+fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
+    let dir = tmp("fc1");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    start_standin(&mut c, "lead");
+    start_standin(&mut c, "w1");
+    let old_token = printed(&mut c, "w1", "TOK=");
+    let first = hand(&mut c, "lead", "w1", "alpha job");
+    assert_eq!(first, "t1", "the first task of a fresh service");
+    drop(c);
+
+    let (code, out) = seyald(&sock, &["--stop", "--restart"]);
+    assert_eq!(code, 0, "{out}");
+    let _ = d.child.wait();
+    wait_for("the restarted service", 30, || {
+        seyald(&sock, &["--status"]).0 == 0
+            && Client::connect(&sock)
+                .ok()
+                .and_then(|mut c| c.call("agent.list", json!({})).ok())
+                .is_some()
+    });
+    let st: Value = serde_json::from_str(seyald(&sock, &["--status"]).1.trim()).unwrap();
+    d.extra.push(st["pid"].as_i64().unwrap());
+    let mut c = Client::connect(&sock).unwrap();
+    // Precondition: nothing of the old run is left, so the old id is unknown.
+    assert!(
+        c.call("agent.handovers", json!({"task": first}))
+            .unwrap_err()
+            .to_string()
+            .contains("not_found")
+    );
+
+    start_standin(&mut c, "lead");
+    start_standin(&mut c, "w2");
+    let second = hand(&mut c, "lead", "w2", "beta job");
+
+    // Guard (disproved claim): the old receiver's token cannot report the new task, even when a
+    // new agent of the same name receives it.
+    start_standin(&mut c, "w1");
+    let third = hand(&mut c, "lead", "w1", "gamma job");
+    let e = c
+        .call(
+            "agent.result",
+            json!({"task": third, "result": "stale", "token": old_token}),
+        )
+        .unwrap_err();
+    assert!(e.to_string().contains("bad_token"), "{e}");
+
+    let (second_id, first_id) = (second.clone(), first.clone());
+    known_fault(
+        "F-C1",
+        "next_task is memory only (agents/mod.rs:375), so a restarted service issues an id again",
+        AssertUnwindSafe(|| assert_ne!(second_id, first_id, "the new task reuses the old id")),
+    );
+    // The old holder asks about its task: it must not get another task's record. Not found, or
+    // the original task if a fix carries tasks over, both pass; the NEW task must never answer.
+    let row = c.call("agent.handovers", json!({"task": first}));
+    known_fault(
+        "F-C1-reader",
+        "a task id names whichever task holds it now: a lead with an old id reads and awaits a different task",
+        AssertUnwindSafe(|| assert_not_new_task(&row, "beta job", "w2")),
+    );
+    drop(c);
+    stop(&sock);
+}
+
+/// F-C2: task ids repeat after a live update.
+///
+/// Same cause as F-C1. Verdict: CONFIRMED for reuse of the id. The claim that the receiver still
+/// knows the old `t1` is DISPROVED in this build: agent and task records are not carried over a
+/// live update at all (`agent.get` says `no agent`), which the design doc lists under "Live
+/// updates" as work to do; so the old task is gone, not duplicated.
+#[test]
+fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
+    let dir = tmp("fc2");
+    let sock = dir.join("core.sock");
+    let mut d = start_daemon(&sock);
+    let mut c = Client::connect(&sock).unwrap();
+    start_standin(&mut c, "lead");
+    start_standin(&mut c, "w1");
+    let first = hand(&mut c, "lead", "w1", "alpha job");
+    assert_eq!(first, "t1");
+    drop(c);
+
+    live_update(&sock, &mut d);
+
+    let mut c = Client::connect(&sock).unwrap();
+    // Observed, not asserted: today the agents and the task do not come across. This changes
+    // when records are carried over, so it is printed and not a precondition.
+    eprintln!(
+        "SEYAL-OBSERVED F-C2: after the live update agent.get w1 is_err={}, agent.handovers {first} is_err={}",
+        c.call("agent.get", json!({"agent": "w1"})).is_err(),
+        c.call("agent.handovers", json!({"task": first})).is_err()
+    );
+    start_standin(&mut c, "lead2");
+    start_standin(&mut c, "w2");
+    let second = hand(&mut c, "lead2", "w2", "beta job");
+    let row = c.call("agent.handovers", json!({"task": first}));
+    let first_id = first.clone();
+    known_fault(
+        "F-C2",
+        "next_task restarts at t1 in the successor (agents/mod.rs:375), while a lead may still hold the old id",
+        AssertUnwindSafe(|| assert_ne!(second, first_id, "the new task reuses the old id")),
+    );
+    known_fault(
+        "F-C2-reader",
+        "after a live update the old id names the new task for any holder of it",
+        AssertUnwindSafe(|| assert_not_new_task(&row, "beta job", "w2")),
+    );
+    drop(c);
+    stop(&sock);
+}

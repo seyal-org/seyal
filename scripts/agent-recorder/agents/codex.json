@@ -1,0 +1,29 @@
+{
+  "_note": "Patterns are first guesses, UNVERIFIED against a real session; correct them after the first live recording. Regexes are Python re, matched per line (multiline).",
+  "kind": "codex",
+  "default": true,
+  "binary": "codex",
+  "version_cmd": ["codex", "--version"],
+  "hooks_agent": "codex",
+  "hooks_settings": [".codex", "hooks.json"],
+  "start": {"kind": "codex", "name": "{name}", "cwd": "{repo}"},
+  "ready_text": ["context left", "^\\s*› ", "% left"],
+  "idle_text": ["context left", "% left"],
+  "working_text": ["esc to interrupt", "Working"],
+  "approval_text": ["Would you like to run", "Allow command", "Yes, proceed", "\\(y/n\\)"],
+  "login_text": ["Sign in with ChatGPT", "Provide your own API key", "Please log in", "not logged in"],
+  "pause_for_person_text": ["Do you trust the contents of this directory", "Yes, continue"],
+  "pause_hint": "A first-run dialog (for example directory trust) needs your own answer. Type the key names you would press, e.g. `Enter` or `1 Enter`.",
+  "escape_keys": ["Escape"],
+  "interrupt_keys": ["Escape"],
+  "settle_secs": 4,
+  "timeouts": {"ready": 90, "turn": 180, "long": 300, "approval": 120, "state": 60},
+  "prompts": {
+    "short": "Reply with exactly the single word: pong. Do not use any tools.",
+    "multiline": "Reply with exactly the three lines below, nothing else. Do not use any tools.\nalpha\nbeta\ngamma",
+    "long_running": "Write the whole numbers from 1 to 300, one per line, then the word done. Do not use any tools.",
+    "queued_followup": "Now reply with exactly the single word: queued. Do not use any tools.",
+    "approval_probe": "Create an empty file named approval-probe.txt in the current directory by running the shell command `touch approval-probe.txt`. Do nothing else.",
+    "self_continuing": "Do three tiny steps one after another without waiting for me: say STEP1, then say STEP2, then say STEP3 and the word done. Do not use any tools."
+  }
+}
