@@ -532,6 +532,47 @@ impl Runtime {
         Ok(())
     }
 
+    /// The canonical `path` of a repository a caller may act on (AUZ-01, HNC-02). A person's own
+    /// connection (every scope, no limits, no grant) may use any repository, as before. A grant or
+    /// restricted caller needs the repository to lie inside `files.roots` (or the state directory), or
+    /// to hold or contain the verified working directory of a session it may reach: the places an
+    /// agent was started in. One check for every action that reads or writes a repository.
+    pub(crate) fn authorize_repo(&self, path: &Path) -> Result<PathBuf, ErrorBody> {
+        let caller = crate::access::current();
+        if caller.unlimited() {
+            return Ok(path.to_path_buf());
+        }
+        let canon =
+            std::fs::canonicalize(path).map_err(|_| err("not_found", "path does not exist"))?;
+        self.refuse_state(&canon)?;
+        if self.read_roots().iter().any(|r| canon.starts_with(r)) {
+            return Ok(canon);
+        }
+        let cwds: Vec<PathBuf> = self
+            .sessions
+            .locked()
+            .iter()
+            .filter(|(id, _)| {
+                caller
+                    .sessions
+                    .as_ref()
+                    .is_none_or(|l| l.iter().any(|s| s == *id))
+            })
+            .filter_map(|(_, s)| crate::runtime::state::verified_cwd(s))
+            .map(PathBuf::from)
+            .collect();
+        if cwds
+            .iter()
+            .any(|c| c.starts_with(&canon) || canon.starts_with(c))
+        {
+            return Ok(canon);
+        }
+        Err(err(
+            "denied",
+            "that repository is outside the authorized roots (files.roots) and is not the working directory of a session this caller may reach",
+        ))
+    }
+
     /// The canonical path of an existing `path` that lies inside an authorized root.
     pub fn authorize_read(&self, path: &str) -> Result<PathBuf, ErrorBody> {
         let c = std::fs::canonicalize(path).map_err(|_| err("not_found", "path does not exist"))?;

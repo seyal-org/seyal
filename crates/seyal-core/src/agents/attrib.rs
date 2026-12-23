@@ -90,6 +90,12 @@ pub struct Data {
     pub gates: std::collections::BTreeMap<String, Gate>,
 }
 
+/// [`canon`] for a directory the caller names: it must be a repository the caller may use.
+pub(crate) fn canon_auth(rt: &Arc<Runtime>, dir: &str) -> Result<String, crate::proto::ErrorBody> {
+    let c = canon(dir)?;
+    rt.authorize_repo(Path::new(&c)).map(|p| p.display().to_string())
+}
+
 fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
     std::fs::canonicalize(dir)
         .ok()
@@ -100,7 +106,7 @@ fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
 
 /// Gate verdict for a directory: None when no gate is set.
 pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::proto::ErrorBody> {
-    let dir = canon(dir)?;
+    let dir = canon_auth(rt, dir)?;
     let Some(g) = rt.more.review.d.locked().attrib.gates.get(&dir).cloned() else {
         return Ok(None);
     };
@@ -198,7 +204,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "attribution.changes" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let raw = git(
                 &dir,
                 &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
@@ -246,7 +252,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "attribution.lease" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let agent = str_arg(&p, "agent")?.to_string();
             if p["release"] == true {
                 let had = rt.more.live.locked().leases.remove(&dir).is_some();
@@ -264,7 +270,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(json!({"dir": dir, "agent": agent}))
         }
         "gate.require" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let checks: Vec<String> = serde_json::from_value(p["checks"].clone())
                 .map_err(|_| err("invalid_params", "checks:[string]"))?;
             if checks.is_empty()
@@ -282,7 +288,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(status(rt, &dir)?.unwrap_or(Value::Null))
         }
         "gate.run" | "gate.record" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let check = str_arg(&p, "check")?.to_string();
             if !rt.more.review.d.locked().attrib.gates.contains_key(&dir) {
                 return Err(err(

@@ -389,6 +389,27 @@ fn pid_alive(pid: i32) -> bool {
     crate::platform::sys::exists_any_owner(pid)
 }
 
+/// Reads at most `cap` bytes of a regular file inside a repository (or other tree a stranger
+/// controls): the last name is never followed (`O_NOFOLLOW`), the open does not block on a FIFO
+/// (`O_NONBLOCK`), and anything that is not a regular file (a device such as `/dev/zero`, a FIFO,
+/// a directory) is refused, so a planted entry cannot hang the daemon or fill its memory.
+/// `None` when it cannot be read that way.
+pub fn read_regular(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    if !f.metadata().ok()?.file_type().is_file() {
+        return None;
+    }
+    let mut buf = Vec::new();
+    f.take(cap).read_to_end(&mut buf).ok()?;
+    Some(buf)
+}
+
 /// Removes the copies Seyal keeps beside a store file: schema backups (`<file>.v<N>.bak`), files
 /// set aside as corrupt (`<file>.corrupt-*`) and the last-good snapshot (`<file>.prev`), for a
 /// deletion that must not leave the old content behind. Returns the first failure, after trying

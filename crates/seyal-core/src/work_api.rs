@@ -346,6 +346,9 @@ pub(crate) fn tree_state(dir: &str) -> Result<(String, String), ErrorBody> {
     h.update(head.as_bytes());
     h.update(git(dir, &["status", "--porcelain", "--untracked-files=all"])?.as_bytes());
     h.update(git(dir, &["diff", "HEAD"])?.as_bytes());
+    // The contents of untracked files count too; `diff HEAD` does not show them (HNB-01).
+    let listed = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    crate::untracked::hash_untracked(&mut h, Path::new(dir), &listed)?;
     Ok((head.clone(), work::sha256_hex(&h.finalize())))
 }
 

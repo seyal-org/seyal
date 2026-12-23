@@ -72,7 +72,12 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> 
     }
     match path {
         Some(path) => {
-            crate::private::write_durable(Path::new(path), text.as_bytes())
+            // Inside an authorized root, a new file only: never over Seyal's own stores or any
+            // existing file (HNC-05).
+            use std::io::Write;
+            let mut f = rt.open_write(Path::new(path), crate::roots::Create::New)?;
+            f.write_all(text.as_bytes())
+                .and_then(|()| f.sync_all())
                 .map_err(|e| err("io", e.to_string()))?;
             Ok(json!({"written": path, "bytes": text.len()}))
         }

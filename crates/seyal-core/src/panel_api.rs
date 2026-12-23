@@ -502,8 +502,9 @@ impl Runtime {
     }
 
     fn diff_view(self: &Arc<Self>, a: View) -> CallResult {
+        let path = self.authorize_repo(std::path::Path::new(&a.path))?;
         let changes =
-            crate::vcs::worktree::changes(&a.path, None, None).map_err(|e| err("git_failed", e))?;
+            crate::vcs::worktree::changes(&path, None, None).map_err(|e| err("git_failed", e))?;
         let diff = changes["diff"].as_str().unwrap_or("");
         let text = match &a.file {
             Some(f) => file_section(diff, f),

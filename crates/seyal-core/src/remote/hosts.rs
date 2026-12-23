@@ -241,23 +241,29 @@ impl State {
         if let Some(d) = self.ctl_live.get() {
             return Ok(d);
         }
-        let made = self.make_ctl().or_else(|first| {
-            // Fallback: our own unpredictable directory (mkdir fails if the name exists).
-            let alt = PathBuf::from(format!(
-                "/tmp/sc{}-{}",
-                current_uid(),
-                token::random_hex(6).map_err(|e| e.to_string())?
-            ));
-            make_private_dir(&alt)
-                .map(|_| alt)
-                .map_err(|e| format!("{first}; fallback {e}"))
-        })?;
+        let made = self
+            .make_ctl()
+            .map_err(|e| e.to_string())
+            .or_else(|first| {
+                // Fallback: our own unpredictable directory (mkdir fails if the name exists).
+                let alt = PathBuf::from(format!(
+                    "/tmp/sc{}-{}",
+                    current_uid(),
+                    token::random_hex(6).map_err(|e| e.to_string())?
+                ));
+                make_private_dir(&alt)
+                    .map(|_| alt)
+                    .map_err(|e| format!("{first}; fallback {e}"))
+            })?;
         reap_stale_masters(made.parent().unwrap_or(&made), &made);
         Ok(self.ctl_live.get_or_init(|| made))
     }
 
-    fn make_ctl(&self) -> R<PathBuf> {
-        let parent = self.ctl.parent().ok_or("bad control dir")?;
+    fn make_ctl(&self) -> std::io::Result<PathBuf> {
+        let parent = self
+            .ctl
+            .parent()
+            .ok_or_else(|| std::io::Error::other("bad control dir"))?;
         make_private_dir(parent)?;
         make_private_dir(&self.ctl)?;
         Ok(self.ctl.clone())
@@ -282,22 +288,25 @@ fn ctl_base(uid: u32) -> PathBuf {
 
 /// Makes `dir` (one level, mode 0700) if it is missing, then requires that it is a real
 /// directory, ours and private (`symlink_metadata`: a link is refused, not followed).
-fn make_private_dir(dir: &Path) -> R<()> {
+fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     match std::fs::DirBuilder::new().mode(0o700).create(dir) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(format!("control directory {}: {e}", dir.display())),
+        Err(e) => return Err(io_note(dir, e)),
     }
-    let m = std::fs::symlink_metadata(dir)
-        .map_err(|e| format!("control directory {}: {e}", dir.display()))?;
+    let m = std::fs::symlink_metadata(dir).map_err(|e| io_note(dir, e))?;
     if !m.file_type().is_dir() || m.uid() != current_uid() || m.permissions().mode() & 0o077 != 0 {
-        return Err(format!(
+        return Err(std::io::Error::other(format!(
             "control directory {} is not a private directory owned by this user (mode 0700, not a link)",
             dir.display()
-        ));
+        )));
     }
     Ok(())
+}
+
+fn io_note(dir: &Path, e: std::io::Error) -> std::io::Error {
+    std::io::Error::other(format!("control directory {}: {e}", dir.display()))
 }
 
 /// Ends masters a dead daemon left behind (they run detached, `ControlPersist`): every sibling
@@ -415,7 +424,7 @@ mod tests {
         let loose = r.join("loose");
         std::fs::create_dir(&loose).unwrap();
         std::fs::set_permissions(&loose, std::fs::Permissions::from_mode(0o777)).unwrap();
-        let e = make_private_dir(&loose).unwrap_err();
+        let e = make_private_dir(&loose).unwrap_err().to_string();
         assert!(e.contains(&loose.display().to_string()), "{e}");
         let target = r.join("target");
         std::fs::create_dir(&target).unwrap();

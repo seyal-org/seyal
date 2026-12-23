@@ -5,7 +5,6 @@
 //! confirmed steps (commit, push, PR), each bound to the exact digest or commit shown in the
 //! preview. No force, no merge, no hook bypass.
 
-use crate::platform::on_path;
 use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
@@ -99,7 +98,7 @@ impl Runtime {
     }
 
     fn x_review_comment(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = PathBuf::from(req_str(p, "path")?);
+        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
         let cp = req_str(p, "checkpoint")?;
         let file = req_str(p, "file")?;
         let line = p["line"]
@@ -160,7 +159,8 @@ impl Runtime {
             .into_iter()
             .map(|c| {
                 let Comment { id, rev, file, line, line_hash: hash, ctx_hash: ctx, hunk, text, author, agent, at_ms: at } = c;
-                let body = std::fs::read_to_string(path.join(&file)).ok();
+                let body = crate::private::read_regular(&path.join(&file), 8 << 20)
+                    .and_then(|b| String::from_utf8(b).ok());
                 let lines: Vec<&str> = body.as_deref().map(|b| b.lines().collect()).unwrap_or_default();
                 // The line still in place: current (and say whether its hunk changed around it).
                 // The line with its hunk found once elsewhere: it moved, follow it. Else outdated.
@@ -185,14 +185,14 @@ impl Runtime {
     }
 
     fn x_review_list(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = PathBuf::from(req_str(p, "path")?);
+        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
         let cp = req_str(p, "checkpoint")?;
         Self::cp_rev(&path, cp)?;
         Ok(json!({"checkpoint": cp, "comments": self.comments_view(&path, cp)?}))
     }
 
     fn x_review_send(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = PathBuf::from(req_str(p, "path")?);
+        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
         let cp = req_str(p, "checkpoint")?;
         let agent = req_str(p, "agent")?;
         Self::cp_rev(&path, cp)?;
@@ -242,7 +242,7 @@ impl Runtime {
     }
 
     fn x_ship_preview(self: &Arc<Self>, p: &Value) -> CallResult {
-        let path = PathBuf::from(req_str(p, "path")?);
+        let path = self.authorize_repo(&PathBuf::from(req_str(p, "path")?))?;
         let (dg, head, por) = digest(&path).map_err(ge)?;
         let branch = git_out(&path, &["rev-parse", "--abbrev-ref", "HEAD"]).map_err(ge)?;
         let remote_name = p["remote"].as_str().unwrap_or("origin");
@@ -496,13 +496,18 @@ impl Runtime {
         if p["dry_run"].as_bool().unwrap_or(false) {
             return Ok(json!({"plan": id, "dry_run": true, "command": cmd}));
         }
-        if !on_path("gh") {
+        // The same trust check as the push: the repository's config decides which host `gh`
+        // talks to (HNC-04).
+        crate::security::gittrust::require_publishable(self, &path)?;
+        let Some(gh_path) = crate::platform::find_on_path("gh") else {
             return Err(err(
                 "gh_unavailable",
                 "gh is not on PATH; open the PR manually",
             ));
-        }
-        let mut gh = crate::childenv::command("gh");
+        };
+        // An absolute program, resolved once, and no Seyal credential in its environment.
+        let mut gh = crate::childenv::command(gh_path);
+        crate::childenv::clean(&mut gh);
         gh.current_dir(&path).args([
             "pr", "create", "--head", &branch, "--title", &title, "--body", &body,
         ]);
@@ -635,7 +640,7 @@ impl Runtime {
 
     /// Report only: nothing is merged, checked out or modified.
     fn x_merge_check(self: &Arc<Self>, p: &Value) -> CallResult {
-        let repo = PathBuf::from(req_str(p, "repo")?);
+        let repo = self.authorize_repo(&PathBuf::from(req_str(p, "repo")?))?;
         let branch = req_str(p, "branch")?;
         let f = Self::merge_facts(&repo, branch, p["base"].as_str())?;
         let recovery = if f.clean {
@@ -663,7 +668,7 @@ impl Runtime {
     /// digest of the exact two commits `ship.merge_check` showed, never pushes, never skips hooks,
     /// and leaves the base exactly as it was when anything goes wrong.
     fn x_merge(self: &Arc<Self>, p: &Value) -> CallResult {
-        let repo = PathBuf::from(req_str(p, "repo")?);
+        let repo = self.authorize_repo(&PathBuf::from(req_str(p, "repo")?))?;
         let branch = req_str(p, "branch")?;
         let strategy = p["strategy"].as_str().unwrap_or("ff");
         if !matches!(strategy, "ff" | "squash" | "merge") {
