@@ -330,6 +330,7 @@ const META: &[Meta] = &[
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
     m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
     // general: Connections (CONN-004): the one human switch; labels live in the config file.
+    m("connections.revoke_close_panes", "general", "Connections", "Close panes when an agent's access ends", "When you revoke an agent's grant or it ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them; the port forwards it opened always close.").x("Panes you opened yourself are never affected."),
     m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),

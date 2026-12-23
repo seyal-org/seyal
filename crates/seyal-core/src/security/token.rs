@@ -1206,7 +1206,7 @@ mod tests {
         assert_eq!(loaded.items.last().unwrap().id, id);
         let bytes = std::fs::read(&file).unwrap();
         let (_, old_status) = crate::store_schema::open_as::<Vec<Grant>>(&file, 1, &|_, p| Some(p));
-        assert_eq!(old_status.found, Some(2));
+        assert_eq!(old_status.found, Some(STORE_SCHEMA));
         assert!(old_status.frozen.is_some());
         assert_eq!(std::fs::read(&file).unwrap(), bytes);
         drop(loaded);
