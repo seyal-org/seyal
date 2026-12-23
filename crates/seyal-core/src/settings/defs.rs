@@ -771,6 +771,12 @@ pub const DEFS: &[Def] = &[
         description: "Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it)",
     },
     Def {
+        key: "agent.draft_wait_secs",
+        kind: Kind::Int(1, 3_600),
+        default: || json!(120),
+        description: "How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person",
+    },
+    Def {
         key: "agent.human_grace_secs",
         kind: Kind::Int(0, 60),
         default: || json!(3),

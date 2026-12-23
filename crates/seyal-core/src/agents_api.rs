@@ -205,6 +205,114 @@ impl Runtime {
         }
     }
 
+    /// For input to a session by a token, a grant or a pane's own token: when the session hosts
+    /// an agent whose input line holds a person's unsent draft (and the agent shows no dialog
+    /// that the input answers), refuses with `person_draft` and sends nothing.
+    pub(crate) fn guard_session_input(&self, session: &str) -> Result<(), crate::proto::ErrorBody> {
+        let caller = crate::access::current();
+        if !(caller.is_grant() || caller.restricted() || !caller.has("approve")) {
+            return Ok(());
+        }
+        let Some(name) = self
+            .agents
+            .locked()
+            .iter()
+            .find(|(_, a)| a.session == session)
+            .map(|(n, _)| n.clone())
+        else {
+            return Ok(());
+        };
+        let blocked = self
+            .agent_state(&name, Some(session))
+            .is_ok_and(|v| v.lifecycle.0 == State::Blocked);
+        if !blocked {
+            self.draft_gate(&name, session)?;
+        }
+        Ok(())
+    }
+
+    /// Refuses automated text while a person's unsent draft is in the agent's input line:
+    /// `person_draft`, nothing typed. The screen decides where the kind's input profile can read
+    /// it; where it cannot, what the person typed here and never sent counts.
+    pub(crate) fn draft_gate(
+        &self,
+        name: &str,
+        session: &str,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let blocked = self.draft_present(name, session, true)?;
+        if blocked {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; nothing was typed or sent",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Whether a person's unsent draft is in the agent's input: what the screen shows where the
+    /// kind's profile can read it, else what the person typed here and never sent.
+    pub(crate) fn draft_present(
+        &self,
+        name: &str,
+        session: &str,
+        heal: bool,
+    ) -> Result<bool, crate::proto::ErrorBody> {
+        use crate::agents::manifest::Draft;
+        let (draft, unsent) = self.input_draft(name, session)?;
+        Ok(match draft {
+            Draft::Present => true,
+            Draft::Absent => {
+                // Only a send path settles what the keys suggested; a read leaves it alone.
+                if heal {
+                    self.get(session)?.clear_person_unsent();
+                }
+                false
+            }
+            Draft::Unknown => unsent,
+        })
+    }
+
+    /// The verdict of the agent's screen alone, with the text on its input line, when the cursor
+    /// is on that line.
+    pub(crate) fn input_line_text(
+        &self,
+        name: &str,
+        session: &str,
+    ) -> Result<Option<(crate::agents::manifest::Draft, String)>, crate::proto::ErrorBody> {
+        let kind = self
+            .agents
+            .locked()
+            .get(name)
+            .map(|a| a.kind.clone())
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        let screen = self.get(session)?.snapshot().screen;
+        Ok(self.x_inner(|i| {
+            crate::agents::manifest::cursor_line(
+                &screen,
+                &i.manifest.active.manifest.input_for(&kind),
+            )
+        }))
+    }
+
+    /// What the agent's screen says about a person's draft, and whether the person's own keys
+    /// left text unsent in the session.
+    pub(crate) fn input_draft(
+        &self,
+        name: &str,
+        session: &str,
+    ) -> Result<(crate::agents::manifest::Draft, bool), crate::proto::ErrorBody> {
+        let kind = self
+            .agents
+            .locked()
+            .get(name)
+            .map(|a| a.kind.clone())
+            .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
+        let s = self.get(session)?;
+        let screen = s.snapshot().screen;
+        let draft = self.x_inner(|i| i.manifest.active.draft(&kind, &screen));
+        Ok((draft, s.person_unsent()))
+    }
+
     /// Publish the submission record and enqueue input under the occupant lock. Report
     /// producers can read the stamp once the input has been queued.
     pub(crate) fn submit_agent_input<T>(
@@ -213,8 +321,13 @@ impl Runtime {
         session: &str,
         evidence: StateEvidence,
         typed: Option<&str>,
+        merge: bool,
         send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
+        // Before the agents lock: reading the manifest takes the locks in the other order.
+        if !merge {
+            self.draft_gate(name, session)?;
+        }
         let mut agents = self.agents.locked();
         let agent = agents
             .get_mut(name)
@@ -609,6 +722,10 @@ impl Runtime {
             evidence,
             submission_settled,
         } = self.sample_agent_state(name, expected)?;
+        // Whether a person has an unsent draft: automated text waits while one is there.
+        let person_draft = with_text
+            .then(|| self.draft_present(name, &sid, false).ok())
+            .flatten();
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -616,6 +733,7 @@ impl Runtime {
         self.check_agent_session(name, &ag.session, Some(&sid))?;
         evidence.check_agent(ag)?;
         let mut v = self.agent_view_identity(ag);
+        v["person_draft"] = json!(person_draft);
         v["state"] = json!(st);
         v["source"] = json!(src);
         if let Some(rule) = rule.filter(|_| !exited) {
@@ -747,7 +865,8 @@ impl Runtime {
         if require_ready && state != State::Idle {
             return Err(err("not_ready", "agent has no settled idle prompt"));
         }
-        if !a.force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
+        let force = Self::force_allowed(a.force)?;
+        if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
                 "human_active",
                 "a person is typing in this session; retry later or pass force",
@@ -779,7 +898,7 @@ impl Runtime {
                     "return to the live screen before submitting",
                 ));
             }
-            let result = self.submit_agent_input(&a.agent, &sid, evidence, Some(&a.text), || {
+            let result = self.submit_agent_input(&a.agent, &sid, evidence, Some(&a.text), force, || {
                 self.x_inner(|inner| {
                     let holder = inner.per.get(&a.agent).filter(|per| per.session == sid)
                         .and_then(|per| per.holder.as_deref());
@@ -789,7 +908,7 @@ impl Runtime {
                         )));
                     }
                     self.while_granted(grant, || {
-                        s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !a.force)
+                        s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !force)
                     })
                     .unwrap_or_else(|| Err(err(
                         "denied",

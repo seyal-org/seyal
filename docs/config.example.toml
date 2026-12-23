@@ -295,6 +295,8 @@ version = 1
 # settle_ms = 1500
 # Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) (true or false)
 # hook_post_tool = false
+# How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person (whole number 1 to 3600)
+# draft_wait_secs = 120
 # Automation waits this long after a person last typed (whole number 0 to 60)
 # human_grace_secs = 3
 
