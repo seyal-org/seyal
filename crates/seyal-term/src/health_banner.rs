@@ -10,9 +10,6 @@ use serde_json::Value;
 
 /// How often `core.health` is read.
 const EVERY: Duration = Duration::from_secs(5);
-/// The two lines that ask for no prompt action.
-const SET_ASIDE: &str = "A damaged state file was set aside · see Troubleshooting";
-const GENERAL: &str = "Seyal is degraded · see core.health";
 /// Stores named in the text before it says "and others".
 const NAMED: usize = 3;
 
@@ -63,7 +60,12 @@ pub(super) fn message(health: &Value) -> Option<String> {
     }
     let frozen = names(&health["frozen_stores"], "store");
     let layout = &health["restore"]["layout"];
-    if layout["outcome"] == "left_untouched" && frozen == ["layout"] {
+    // Only while that is still why nothing is saved: a rollback or a deletion since then replaced
+    // the file and froze the store for its own reason.
+    if layout["outcome"] == "left_untouched"
+        && frozen == ["layout"]
+        && health["frozen_stores"][0]["reason"] == layout["reason"]
+    {
         return Some(
             if layout["reason"] == "newer_format" {
                 "Layout is from a newer Seyal · update to use it · not saving now"
@@ -119,9 +121,9 @@ pub(super) fn message(health: &Value) -> Option<String> {
         && is_empty(&health["faults"])
         && is_empty(&health["poisoned_locks"])
     {
-        return Some(SET_ASIDE.into());
+        return Some("A damaged state file was set aside · see Troubleshooting".into());
     }
-    Some(GENERAL.to_owned())
+    Some("Seyal is degraded · see core.health".to_owned())
 }
 
 /// What the window currently shows and when to ask again.
@@ -153,12 +155,6 @@ impl Watch {
 
     pub(super) fn text(&self) -> Option<&str> {
         self.text.as_deref()
-    }
-
-    /// Whether the line tells of something lost, or being lost: it goes before the news that the
-    /// service restarted.
-    pub(super) fn is_loss(&self) -> bool {
-        self.text().is_some_and(|t| t != SET_ASIDE && t != GENERAL)
     }
 }
 
@@ -222,6 +218,9 @@ mod tests {
             h["frozen_stores"] = json!([{"store": "layout", "reason": reason}]);
             let m = message(&h).unwrap();
             assert!(m.contains(next) && m.contains("not saving"), "{m}");
+            // Rolled back since: the file it speaks of is gone.
+            h["frozen_stores"] = json!([{"store": "layout", "reason": "rolled_back"}]);
+            assert!(message(&h).unwrap().starts_with("Not saving: layout"));
             // Another store that is not saving either is not hidden behind the layout.
             h["frozen_stores"] = json!([{"store": "layout"}, {"store": "work"}]);
             assert!(message(&h).unwrap().starts_with("Not saving: layout, work"));

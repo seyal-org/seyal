@@ -52,7 +52,7 @@ Restored panes say so. Each pane whose original process ended shows a strip at i
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice". (**Not in release 2026.12.16**)
 
-If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click, unless a line about [something lost](#when-something-could-not-be-restored) is showing. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
+If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. A line about [something that could not be restored](#when-something-could-not-be-restored) follows it. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
 
 When a program that ended can be resumed, each window asks once while it is open, on one card per program (typing in the pane ends the offer in every window): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
 
@@ -70,7 +70,7 @@ A line at the bottom of the window says what was lost and what to do next. It st
 | "Saved layout damaged, no good copy · open new tabs · file kept" | Seyal started with an empty layout. (**Not in release 2026.12.16**) | Open the tabs you need. The damaged file is kept if you want to examine it. |
 | "Layout is from a newer Seyal · update to use it · not saving now" | An older Seyal does not change a newer layout file. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | Update Seyal, then restart the service. |
 | "Can't open saved layout · see Troubleshooting · not saving now" | The layout file exists but could not be read, so Seyal left it alone. Layout changes you make now are not saved. (**Not in release 2026.12.16**) | See [troubleshooting](/help/troubleshooting/). |
-| "1 pane could not start a shell · close it, open a new one" | The pane came back but its shell did not start, for example because the system had no free terminals. Nothing runs in it. (**Not in release 2026.12.16**) | Close the pane and open a new one. If that fails too, close programs you do not need, then try again. |
+| "1 pane could not start a shell · close it, open a new one" | The pane came back but its shell did not start, for example because the system had no free terminals. Nothing runs in it. (**Not in release 2026.12.16**) | To keep the pane and its place, close programs you do not need, then close and reopen the window: Seyal tries to start the shell again. Or close the pane and open a new one. |
 
 ## Recover after a crash
 

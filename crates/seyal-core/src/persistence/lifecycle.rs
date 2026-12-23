@@ -136,7 +136,7 @@ impl Runtime {
         let tabs: usize = model.workspaces.iter().map(|w| w.tabs.len()).sum();
         let mut counts = std::collections::BTreeMap::<&str, u64>::new();
         for p in &model.panes {
-            // No process at all (its shell failed, or `core.restore` is off and no window has
+            // No session at all (its shell failed, or `core.restore` is off and no window has
             // started one yet): never counted as live or as a fresh shell.
             if !running.contains(&p.session) {
                 continue;

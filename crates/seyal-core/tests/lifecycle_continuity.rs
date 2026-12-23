@@ -995,6 +995,7 @@ fn a_record_reported_after_the_restore_or_the_first_input_does_not_make_the_pane
 /// not in use. A healthy start says `ok`.
 #[test]
 fn a_layout_that_cannot_be_used_is_left_untouched_and_the_summary_says_why() {
+    use seyal_core::persistence::persist;
     let d = common::unique_dir("continuity-untouched");
     let layout = d.join("layout.json");
     {
@@ -1016,6 +1017,16 @@ fn a_layout_that_cannot_be_used_is_left_untouched_and_the_summary_says_why() {
         assert_eq!(sum["layout"]["outcome"], "left_untouched", "{sum}");
         assert_eq!(sum["layout"]["reason"], "newer_format", "{sum}");
         assert!(sum["layout"]["set_aside"].is_null(), "{sum}");
+        // A rollback replaces the file. What happened at the start stays as it was, and the
+        // store now says why it is not saving, so a client can tell the two apart.
+        std::fs::write(persist::backup_path(&layout, 2), b"{}").unwrap();
+        rt.call("state.rollback", json!({})).unwrap();
+        let sum = rt.call("restore.summary", json!({})).unwrap();
+        assert_eq!(sum["layout"]["outcome"], "left_untouched", "{sum}");
+        assert_eq!(sum["layout"]["reason"], "newer_format", "{sum}");
+        let health = rt.call("core.health", json!({})).unwrap();
+        assert_eq!(health["frozen_stores"][0]["reason"], "rolled_back");
+        std::fs::write(&layout, &newer).unwrap();
         rt.shutdown(Duration::from_secs(5));
     }
     assert_eq!(std::fs::read(&layout).unwrap(), newer);

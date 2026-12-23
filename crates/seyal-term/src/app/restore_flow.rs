@@ -70,16 +70,15 @@ impl App {
     }
 
     /// The banner line after the service ran again under an open window. It says what ended and,
-    /// only when panes really came back, that the layout did. It gives way to news of a loss,
-    /// which needs the person to act.
+    /// only when panes really came back, that the layout did. It goes first, until the
+    /// next key or click: what `core.health` says stays up, so it is still there afterwards.
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
-        (self.service_restarted && !self.health.is_loss()).then_some(
-            if self.restore_notices.any_shown() {
+        self.service_restarted
+            .then_some(if self.restore_notices.any_shown() {
                 "Service restarted · shells ended · layout restored"
             } else {
                 "Service restarted · shells ended"
-            },
-        )
+            })
     }
 
     pub(super) fn dismiss_restart_banner(&mut self) {
