@@ -754,7 +754,7 @@ fn handle_inner(
                     Response {
                         id: req.id,
                         ok: true,
-                        result: json!({"scopes": acc.caller.scopes, "sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts, "actions": acc.caller.actions, "profile": v["profile"], "token_id": v["token_id"], "expires": v["expires"]}),
+                        result: json!({"scopes": acc.caller.scopes, "sessions": acc.caller.sessions, "panes": acc.caller.panes, "hosts": acc.caller.hosts, "kube_contexts": acc.caller.kube_contexts, "families": acc.caller.families, "actions": acc.caller.actions, "profile": v["profile"], "token_id": v["token_id"], "expires": v["expires"]}),
                         error: None,
                     }
                 }

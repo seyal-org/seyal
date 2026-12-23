@@ -434,8 +434,8 @@ impl Caller {
         if ok {
             return Ok(());
         }
-        let needs =
-            crate::policy::family_of(method).unwrap_or("a family that allows changing saved hosts");
+        let needs = crate::policy::family_of(method)
+            .unwrap_or("a grant with no family list (it is not a family action)");
         Err(err(
             "missing_scope",
             format!(

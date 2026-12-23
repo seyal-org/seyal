@@ -48,7 +48,10 @@ fn every_family_is_allowed_only_its_own_actions_on_named_targets() {
         ),
         ("open_pane", &["remote.open_session", "remote.session"]),
         ("forward", &["forward.open", "forward.socket", "host.ports"]),
-        ("copy", &["host.copy_to", "host.copy_from"]),
+        (
+            "copy",
+            &["host.copy_to", "host.copy_from", "remote.fetch_open"],
+        ),
     ];
     for (family, own) in table {
         let c = grant(&["h1"], &[], &[family]);
@@ -250,5 +253,43 @@ fn a_store_from_before_families_loads_with_every_family_and_a_newer_one_is_left_
         std::fs::read_to_string(&f).unwrap(),
         newer,
         "the newer file was overwritten"
+    );
+}
+
+/// The protected leg of the matrix: a family grant reaches a protected host only with `protected`
+/// among its families, and `protected` alone allows no action.
+#[test]
+fn families_and_protected_targets_together() {
+    let (r, _d) = rt_in("scope-protected");
+    let host = add(
+        &r,
+        "prod db",
+        "prod-db.example",
+        json!({"environment": "prod"}),
+    );
+    let caller = |families: &[&str]| {
+        let t = issue(&r, json!({"hosts": [host], "families": families})).unwrap();
+        let mut c = Caller::full();
+        c.token = t["token_id"].as_str().map(String::from);
+        c.hosts = Some(vec![host.clone()]);
+        c.families = Some(families.iter().map(|s| s.to_string()).collect());
+        c
+    };
+    let run = |c: &Caller| {
+        seyal_core::access::with_caller(Some(c.clone()), || {
+            r.call("host.exec", json!({"host_id": host, "command": "true"}))
+        })
+        .err()
+        .map(|e| e.code)
+    };
+    assert_eq!(run(&caller(&["exec"])).as_deref(), Some("protected_target"));
+    assert_eq!(
+        run(&caller(&["protected"])).as_deref(),
+        Some("missing_scope")
+    );
+    let both = run(&caller(&["exec", "protected"]));
+    assert!(
+        !matches!(both.as_deref(), Some("protected_target" | "missing_scope")),
+        "{both:?}"
     );
 }

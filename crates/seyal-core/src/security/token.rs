@@ -735,6 +735,5 @@ fn numbered_id(value: &str, prefix: char) -> bool {
 }
 
 #[cfg(test)]
-#[cfg(test)]
 #[path = "token_tests.rs"]
 mod tests;

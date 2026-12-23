@@ -33,9 +33,9 @@ Status-like actions (`host.status`, `host.check`, `host.connect`, `host.disconne
 
 ## Checks and typed errors
 
-`Caller::authorize` runs the existing target check, then the family check. A refusal is
-`denied` with `data {missing: {kind, target, family}}` and a message naming the missing scope,
-for example `host.exec on host h2 needs family exec`. A grant's `protected` check (CONN-004) is
+`Caller::authorize` runs the family check, then the existing target check. A refusal is
+`missing_scope` (a new typed code) with a message naming what is missing, for example
+`host.exec: this grant's families are ["copy"]; it needs exec`, or `this grant does not include host h2`. A grant's `protected` check (CONN-004) is
 unchanged and runs after.
 
 ## Requests for missing targets
