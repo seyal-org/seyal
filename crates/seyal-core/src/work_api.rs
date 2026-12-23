@@ -515,7 +515,8 @@ impl Runtime {
         let dir = self.work().locked().verify_begin(id).map_err(we)?;
         let run = || -> Result<Verification, ErrorBody> {
             let (revision, fingerprint) = tree_state(&dir)?;
-            let job = self.call("job.start", json!({"argv": cfg.argv, "cwd": dir}))?["job"]
+            // The command is the one a person stored with `verify.configure`, not one the caller chose.
+            let job = self.call_implied("job.start", json!({"argv": cfg.argv, "cwd": dir}))?["job"]
                 .as_str()
                 .unwrap_or_default()
                 .to_string();

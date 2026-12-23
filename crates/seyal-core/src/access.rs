@@ -378,7 +378,7 @@ impl Caller {
 
     /// Scope and target check for `method` with `params` (already known to exist as `scope`).
     pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
-        if !self.allows_action(method) {
+        if !self.allows_action(method) && !implied(method) {
             return Err(err(
                 "denied",
                 format!("{method} is not among the actions this grant allows"),
@@ -413,6 +413,26 @@ impl Caller {
 
 thread_local! {
     static CALLER: RefCell<Option<Caller>> = const { RefCell::new(None) };
+    static IMPLIED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` where a grant's action allowlist also admits `method`: the one step an authorized
+/// action takes on the caller's behalf (`gate.run` starting the command its gate stored). Scope,
+/// targets and the grant that owns the work still apply; only the allowlist is lifted, for that
+/// one action name and only inside `f`. Never for a command the caller itself chose.
+pub fn with_implied_step<T>(method: &'static str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<&'static str>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            IMPLIED.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(IMPLIED.with(|c| c.replace(Some(method))));
+    f()
+}
+
+fn implied(method: &str) -> bool {
+    IMPLIED.with(|c| c.get()) == Some(method)
 }
 
 /// Runs `f` as `caller`; restores the previous ambient caller afterwards.
@@ -548,7 +568,7 @@ impl Runtime {
             ));
         }
         // A grant's allowlist comes first: the spawn gates below can only allow what it names.
-        if !caller.allows_action(method) {
+        if !caller.allows_action(method) && !implied(method) {
             return Err(err(
                 "denied",
                 format!("{method} is not among the actions this grant allows"),

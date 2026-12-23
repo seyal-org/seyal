@@ -96,6 +96,13 @@ fn parse_key(name: &str) -> Option<Key> {
 }
 
 impl Runtime {
+    /// A step an authorized action takes with a command a person stored: `call`, with the grant's
+    /// action allowlist also admitting `method` for this call only (see
+    /// [`crate::access::with_implied_step`]). Scope, targets and ownership still apply.
+    pub(crate) fn call_implied(self: &Arc<Self>, method: &'static str, p: Value) -> CallResult {
+        crate::access::with_implied_step(method, || self.call(method, p))
+    }
+
     /// The one execution boundary. Every request, from a connection, an embedded adapter, a
     /// worker, a schedule or a composed call, is authorized here against the caller it runs as (the
     /// embedding application when none) before parameters are read or anything runs, and so is every
