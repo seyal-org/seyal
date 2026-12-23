@@ -137,6 +137,8 @@ pub(super) enum Action {
     Forwards,
     /// Show the agent grants that reach the host, each with Revoke (`connections_agents.rs`).
     Agents,
+    /// Show the pods of a Kubernetes context (`connections_pods.rs`).
+    Pods,
 }
 
 impl Action {
@@ -149,6 +151,7 @@ impl Action {
             Action::Retry => "Retry",
             Action::Forwards => "Forwards",
             Action::Agents => "Agents",
+            Action::Pods => "Pods\u{2026}",
         }
     }
 }
@@ -215,7 +218,7 @@ impl Item {
     pub(super) fn actions(&self) -> Vec<Action> {
         match self.kind {
             Kind::Host => {}
-            Kind::Context => return vec![Action::OpenPane],
+            Kind::Context => return vec![Action::OpenPane, Action::Pods],
             Kind::Note | Kind::Record(_) => return Vec::new(),
         }
         let mut out = self.link_actions();
