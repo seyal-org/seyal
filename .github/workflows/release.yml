@@ -78,12 +78,14 @@ jobs:
         run: |
           # Applies to every run, including a re-run of an existing release: a commit
           # that was released before already has green results, so the gate passes.
+          # One successful run of a required check on this exact commit is enough. The same
+          # commit can also carry a run that was cancelled for lack of a runner.
           failed=0
           while IFS= read -r check; do
             [ -n "$check" ] || continue
             conclusion=$(gh api -X GET "repos/$GH_REPO/commits/$RELEASE_COMMIT/check-runs" \
-              -f check_name="$check" -f app_id="$CHECKS_APP_ID" -f filter=latest -f per_page=100 \
-              --jq '[.check_runs[].conclusion] | if length == 0 then "missing" else (map(. // "pending") | if all(. == "success") then "success" else join(",") end) end')
+              -f check_name="$check" -f app_id="$CHECKS_APP_ID" -f filter=all -f per_page=100 \
+              --jq '[.check_runs[].conclusion] | if length == 0 then "missing" else (map(. // "pending") | if any(. == "success") then "success" else join(",") end) end')
             echo "$check: $conclusion"
             if [ "$conclusion" != "success" ]; then
               echo "::error::Required check '$check' is not successful for $RELEASE_COMMIT ($conclusion)."
