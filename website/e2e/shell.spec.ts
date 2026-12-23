@@ -12,7 +12,7 @@ test.describe('csp', () => {
     test(`no violations or console errors on ${route}, through palette and toggles`, async ({ page }) => {
       const watch = await watchViolations(page, route === '/' ? undefined : route);
       await gotoReady(page, route);
-      await page.keyboard.press('Control+Shift+P');
+      await page.keyboard.press('Control+k');
       await expect(page.getByRole('dialog', { name: 'Jump to anything' })).toBeVisible();
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: 'Light theme' }).click();
@@ -104,7 +104,7 @@ test.describe('palette', () => {
 
   test('selecting a page in the palette opens it', async ({ page }) => {
     await gotoReady(page, '/');
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press('Control+k');
     await page.getByRole('combobox').fill('changelog');
     await page.keyboard.press('Enter');
     await expect(page).toHaveURL(/\/changelog\/$/);
@@ -114,7 +114,7 @@ test.describe('palette', () => {
 
   test('keeps Tab inside the dialog', async ({ page }) => {
     await gotoReady(page, '/');
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press('Control+k');
     await expect(page.getByRole('combobox')).toBeFocused();
     for (let i = 0; i < 5; i += 1) {
       await page.keyboard.press('Tab');
@@ -239,7 +239,7 @@ test.describe('axe', () => {
       await storePrefs(page, { theme });
       await gotoReady(page, '/');
       await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
-      await page.keyboard.press('Control+Shift+P');
+      await page.keyboard.press('Control+k');
       await expect(page.getByRole('combobox')).toBeFocused();
       await expect(page.getByRole('option').first()).toBeVisible();
       const result = await new AxeBuilder({ page }).analyze();

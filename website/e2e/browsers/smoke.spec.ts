@@ -3,7 +3,7 @@ import { gotoReady, watchViolations } from '../helpers';
 
 // Smoke subset for WebKit and Firefox (npm run e2e:browsers). The behaviour is covered in depth in Chromium by the
 // default suite; here the question is only whether each engine renders and drives the same page.
-// The palette opens with Control+Shift+P in every engine: the code accepts Control or Meta (see shell.spec.ts).
+// The palette opens with Control+K in every engine: the code accepts Control or Meta (see shell.spec.ts).
 
 test('home renders its headline, the hero shows the canvas or its static word, and nothing errors', async ({ page }) => {
   const watch = await watchViolations(page);
@@ -41,7 +41,7 @@ test('docs page renders with sidebar, headings and a working search palette', as
   await gotoReady(page, '/docs/start/quick-start/');
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
   await expect(page.getByRole('navigation', { name: /docs|sidebar/i }).first()).toBeVisible();
-  await page.keyboard.press('Control+Shift+P');
+  await page.keyboard.press('Control+k');
   const combo = page.getByRole('combobox');
   await expect(combo).toBeFocused();
   await combo.fill('changelog');

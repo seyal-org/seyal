@@ -19,7 +19,7 @@ describe('palette load failure', () => {
         <p>page</p>
       </PaletteProvider>,
     );
-    fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
     expect(await screen.findByRole('alert')).toHaveTextContent('Search could not load');
     expect(document.getElementById('site-root')).not.toHaveAttribute('inert');
     expect(document.documentElement).not.toHaveAttribute('data-palette-open');

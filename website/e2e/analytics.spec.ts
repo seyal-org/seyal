@@ -74,7 +74,7 @@ test.describe('analytics off (default build)', () => {
     const watch = await watchViolations(page);
     await gotoReady(page, '/');
     await page.keyboard.press('Shift');
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press('Control+k');
     await page.keyboard.press('Escape');
     await page.getByRole('link', { name: 'Privacy' }).click();
     await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();
@@ -130,7 +130,7 @@ test.describe('console adapter', () => {
     await gotoReady(page, '/');
     await page.keyboard.press('Shift');
     await expect.poll(() => lines.length).toBe(1);
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press('Control+k');
     await expect(page.getByRole('dialog', { name: 'Jump to anything' })).toBeVisible();
     await page.keyboard.type('secret words');
     await page.keyboard.press('Escape');
@@ -253,7 +253,7 @@ test.describe('plausible adapter against a mock endpoint', () => {
     await page.getByRole('switch', { name: "Don't count my visits" }).click();
     expect((await storage(page)).local).toEqual([]);
     // Counting resumes with the next event (this page's own pageview was already skipped).
-    await page.keyboard.press('Control+Shift+P');
+    await page.keyboard.press('Control+k');
     await expect.poll(() => net.posted.map((e) => e.name)).toEqual(['pageview', 'docs_search_open']);
   });
 
@@ -288,7 +288,7 @@ test.describe('plausible adapter against a mock endpoint', () => {
       await page.addInitScript(init);
       await gotoReady(page, '/');
       await page.keyboard.press('Shift');
-      await page.keyboard.press('Control+Shift+P');
+      await page.keyboard.press('Control+k');
       await page.keyboard.press('Escape');
       await page.getByRole('link', { name: 'Privacy' }).click();
       await expect(page.getByRole('heading', { level: 1, name: 'Privacy' })).toBeVisible();

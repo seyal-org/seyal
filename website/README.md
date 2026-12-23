@@ -49,7 +49,7 @@ for a production build), `BASE_PATH` (`''` or e.g. `/seyal`), `HOST_TARGET` (`ge
   live in `localStorage` (`seyal.theme`, `seyal.motion`; the mockups' `seyal.v7.motion` is read as a
   fallback). A blocking inline head script (`site/prefs-script.ts`) sets `<html data-theme data-motion>`
   before first paint; `usePrefs()` reads the same attributes.
-- The palette (Ctrl or Cmd+Shift+P, the same key as the app, or `/` outside text fields) loads on first open. It searches a list of
+- The palette (Ctrl or Cmd+K, or `/` outside text fields) loads on first open. It searches a list of
   `PaletteSource`s (`components/chrome/palette-sources.ts`); pages and the Pagefind index (docs and blog, loaded on first open).
 
 ## Home hero (slice 3)

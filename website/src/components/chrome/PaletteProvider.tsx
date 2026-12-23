@@ -52,7 +52,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Owns palette state and shortcuts: Cmd+Shift+P or Ctrl+Shift+P (the app's palette key) toggles anywhere, '/' opens outside text fields.
+ * Owns palette state and shortcuts: Cmd+K or Ctrl+K toggles anywhere, '/' opens outside text fields.
  * While open the page (`#site-root`) is inert so focus and screen readers stay in the dialog, and focus
  * returns to the opener on close.
  */
@@ -80,7 +80,7 @@ export function PaletteProvider({ children }: { children: ReactNode }) {
         // Also covers the moment the chunk is still loading and the dialog cannot handle keys yet.
         e.preventDefault();
         close();
-      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && e.shiftKey && e.key.toLowerCase() === 'p') {
+      } else if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         if (isOpen) close();
         else open();
