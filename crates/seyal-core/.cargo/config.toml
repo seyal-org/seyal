@@ -1,2 +1,3 @@
+# Root-level commands do not read this file; the scripts and the Makefile set the same default.
 [env]
-LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"
+LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseSafe"

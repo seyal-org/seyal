@@ -17,6 +17,16 @@ use seyal_protocol::screen_sync::b64_encode;
 
 const SEGMENTS: usize = 24;
 
+/// Resident memory is a property of the whole process, so the tests that measure it run one at
+/// a time.
+static MEMORY: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    MEMORY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn csi(rng: &mut Rng) -> Vec<u8> {
     const FINALS: &[u8] = b"@ABCDEFGHJKLMPSTXZ`abcdefghilmnpqrstuvwxyz{|}~";
     let mut s = b"\x1b[".to_vec();
@@ -178,8 +188,45 @@ fn chunked_load(rng: &mut Rng) -> Vec<u8> {
     s
 }
 
+/// Wide and emoji characters ending at the right margin, each followed by the text-presentation
+/// selector, with grapheme clustering (mode 2027) on; the selector is also split off by the
+/// stream's own read splits (ENG-01).
+fn selector_at_the_margin(rng: &mut Rng) -> Vec<u8> {
+    let mut s = b"\x1b[?2027h\x1b[1;1H".to_vec();
+    for _ in 0..rng.range(1, 40) {
+        s.extend(std::iter::repeat_n(b'a', rng.below(200)));
+        s.extend_from_slice(
+            rng.pick(&[
+                "\u{65e5}",
+                "\u{1f600}",
+                "\u{2764}",
+                "\u{231a}",
+                "x",
+                "\u{1f468}\u{200d}\u{1f469}",
+            ])
+            .as_bytes(),
+        );
+        for _ in 0..rng.range(1, 3) {
+            s.extend_from_slice("\u{fe0e}".as_bytes());
+        }
+        // The cursor on the wide cell itself: wraparound off, margins, a restored cursor.
+        match rng.below(8) {
+            0 => s.extend_from_slice(b"\x1b[?7l"),
+            1 => s.extend_from_slice(format!("\x1b[?69h\x1b[1;{}s", rng.range(2, 12)).as_bytes()),
+            2 => s.extend_from_slice(b"\x1b7"),
+            3 => s.extend_from_slice(b"\x1b8"),
+            4 => s.extend_from_slice(format!("\x1b[{}G", rng.range(1, 12)).as_bytes()),
+            5 => s.extend_from_slice(b"\x1b[?2027h"),
+            6 => s.extend_from_slice(b"\r\n"),
+            _ => {}
+        }
+    }
+    s
+}
+
 fn segment(rng: &mut Rng) -> Vec<u8> {
-    match rng.below(17) {
+    match rng.below(18) {
+        17 => selector_at_the_margin(rng),
         16 if rng.chance(1, 300) => chunked_load(rng),
         16 => b"\x1b_Ga=t,f=24,s=1,v=1,i=1,m=1;AAAA\x1b\\\x1b_Gm=1;AAAA\x1b\\".to_vec(),
         15 => placements(rng),
@@ -302,6 +349,7 @@ const RSS_GROWTH_BUDGET: u64 = 768 << 20;
 
 #[test]
 fn hostile_output_never_panics_and_keeps_the_screen_consistent() {
+    let _serial = one_at_a_time();
     for (name, bytes) in corpus("terminal_stream") {
         check_stream(&bytes, bytes.len() as u64);
         eprintln!("corpus {name}: ok");
@@ -328,6 +376,7 @@ fn hostile_output_never_panics_and_keeps_the_screen_consistent() {
 /// ENG-06: an OSC that never ends may not make the engine hold what it is sent.
 #[test]
 fn an_open_osc_capture_stays_bounded() {
+    let _serial = one_at_a_time();
     let chunk = vec![b'a'; 1 << 20];
     for number in ["52", "66", "72", "5522"] {
         let mut e = VtEngine::with_scrollback(80, 24, 1 << 20).expect("engine");
@@ -356,6 +405,7 @@ fn an_open_osc_capture_stays_bounded() {
 /// VTX-02: a chunked image load may not make the engine hold more than the image storage.
 #[test]
 fn a_chunked_image_load_stays_inside_the_image_storage() {
+    let _serial = one_at_a_time();
     let chunk = format!("\x1b_Gm=1;{}\x1b\\", "A".repeat(1_000_000)).into_bytes();
     for compression in ["", ",o=z"] {
         let mut e = VtEngine::with_scrollback(80, 24, 1 << 20).expect("engine");
@@ -444,6 +494,7 @@ fn clipboard_writes_decode_exactly_or_are_dropped() {
 
 #[test]
 fn fed_forever_memory_stays_bounded() {
+    let _serial = one_at_a_time();
     // A long stream of line output and images with small history limits: resident memory
     // reaches a plateau (the budget is far above the per-engine caps, far below a leak).
     let before = rss_bytes();

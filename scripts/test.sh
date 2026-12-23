@@ -8,6 +8,11 @@
 # so nothing here reads or disturbs a running app or the user's real state.
 set -eu
 cd "$(dirname "$0")/.."
+# The terminal engine runs in the daemon on untrusted output, so it is built with Zig's safety
+# checks (an out-of-bounds write aborts the daemon instead of corrupting memory; SYS-04). Set
+# LIBGHOSTTY_VT_SYS_OPTIMIZE (ReleaseFast, Debug, ...) to build it another way.
+LIBGHOSTTY_VT_SYS_OPTIMIZE=${LIBGHOSTTY_VT_SYS_OPTIMIZE:-ReleaseSafe}
+export LIBGHOSTTY_VT_SYS_OPTIMIZE
 host=$(rustc -vV | sed -n 's/^host: //p')
 var="CARGO_TARGET_$(printf %s "$host" | tr 'a-z-' 'A-Z_')_RUNNER"
 export "$var=$PWD/scripts/test-runner.sh"
