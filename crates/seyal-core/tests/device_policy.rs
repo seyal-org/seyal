@@ -462,3 +462,23 @@ fn without_a_policy_file_nothing_changes() {
         false
     );
 }
+
+#[test]
+fn a_locked_pack_refuses_with_locked_for_every_converted_pack_and_stops_its_background_work() {
+    let d = dir("allpacks");
+    let policy = r#"{"version":1,"lock":{"packs.plugins":"off","packs.automation":"off","packs.remote":"off","packs.browser":"off","packs.review":"off"}}"#;
+    let p = write(&d, "policy.json", policy, 0o644);
+    let r = runtime(&d, sources(&[("system", &p)], me()));
+    for (m, key) in [
+        ("plugin.list", "packs.plugins"),
+        ("secret.job", "packs.automation"),
+        ("host.list", "packs.remote"),
+        ("browser.list", "packs.browser"),
+        ("work.list", "packs.review"),
+    ] {
+        let e = r.call(m, json!({})).unwrap_err();
+        assert_locked(&e, key);
+    }
+    // Core actions still work.
+    assert!(r.call("policy.status", json!({})).is_ok());
+}

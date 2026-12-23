@@ -158,7 +158,7 @@ fn current() -> Value {
             "settings": {"file": "settings.json", "schema": seyal_core::settings::STORE_SCHEMA},
             "tokens": {"file": "ext/tokens.json", "schema": seyal_core::security::token::STORE_SCHEMA},
             "work": {"file": "work/work.json", "schema": seyal_core::work::STORE_SCHEMA},
-            "more": {"file": "more.json", "schema": seyal_core::runtime::families::STORE_SCHEMA},
+            "more": {"file": "more.json", "schema": seyal_core::runtime::more_store::MARKER_SCHEMA},
         },
         "markers": MARKERS.iter().map(|(m, _)| m).collect::<Vec<_>>(),
         "screen_sync_version": seyal_protocol::screen_sync::VERSION,

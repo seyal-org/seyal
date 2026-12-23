@@ -70,6 +70,7 @@
     "limit",
     "limit_depth",
     "limit_fanout",
+    "locked",
     "mailbox_full",
     "merge_failed",
     "migration_failed",
@@ -209,6 +210,7 @@
     "receipt.finished",
     "receipt.resolved",
     "receipt.started",
+    "remote.activity",
     "remote.session_opened",
     "request.created",
     "request.withdrawn",
@@ -5137,6 +5139,7 @@
         "type": "any"
       }
     ],
+    "policy.status": [],
     "port.discover": [],
     "power.keep_awake": [
       {
