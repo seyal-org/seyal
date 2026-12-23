@@ -1351,8 +1351,14 @@ impl App {
                 A11Y_HOST_CHIP,
                 match chip.forwards {
                     0 => format!("Host {}. Opens Connections", chip.label),
-                    1 => format!("Host {}, 1 forward open. Opens Connections", chip.label),
-                    n => format!("Host {}, {n} forwards open. Opens Connections", chip.label),
+                    1 => format!(
+                        "Host {}. 1 forward open on saved hosts. Opens Connections",
+                        chip.label
+                    ),
+                    n => format!(
+                        "Host {}. {n} forwards open on saved hosts. Opens Connections",
+                        chip.label
+                    ),
                 },
                 self.overlay == Overlay::Connections,
             )],

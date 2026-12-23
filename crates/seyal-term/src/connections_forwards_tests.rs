@@ -191,6 +191,6 @@ fn the_host_chip_counts_open_forwards() {
     assert!(
         app.accessible_host_chip().rows[0]
             .1
-            .contains("3 forwards open")
+            .contains("3 forwards open on saved hosts")
     );
 }

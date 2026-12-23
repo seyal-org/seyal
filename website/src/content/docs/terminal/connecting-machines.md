@@ -156,7 +156,7 @@ Close the forward with `forward.close` and its returned `forward_id`. For file t
 | SOCKS | `dynamic` | A SOCKS proxy on this machine; connections through it leave from the remote machine |
 | Remote | `reverse` | A port on the remote machine reaches `target_host:target_port` on this machine |
 
-In the Connections popover, a connected saved host, or one with rules, offers **Forwards**. Its view lists each rule and each open forward with its state: open, failed with the reason, or closed. Up and Down choose a row, Left and Right choose its action, Enter runs it and Esc goes back to the hosts. A closed rule offers **Open** while the host is connected, plus **Edit** and **Remove**. An open forward offers **Close**. A local forward also offers **Browser**, which opens `http://127.0.0.1:PORT/` in your browser only when you choose it. **Add Forward…** saves a new rule. While forwards are open, the host chip shows how many.
+In the Connections popover, a connected saved host, or one with rules, offers **Forwards**. Its view lists each rule and each open forward with its state: open, failed with the reason, or closed. Up and Down choose a row, Left and Right choose its action, Enter runs it and Esc goes back to the hosts. A closed rule offers **Open** while the host is connected, plus **Edit** and **Remove**. An open forward offers **Close**. A local forward also offers **Browser**, which opens `http://127.0.0.1:PORT/` in your browser only when you choose it. **Add Forward…** saves a new rule. While forwards are open on any saved host, the host chip shows how many in all.
 
 From a terminal:
 
@@ -169,7 +169,7 @@ seyal --ctl forward.open '{"host_id":"HOST_ID","direction":"dynamic","listen_por
 
 Point a browser or `curl --socks5-hostname 127.0.0.1:1080` at the proxy. `forward.rule_edit` changes a rule; an open forward keeps its old settings until it is opened again. `forward.rule_remove` deletes a rule and closes its forward. A host keeps at most 16 rules. They are stored in `hosts.json` with the host and hold no secrets.
 
-Rules marked `auto_start` open when `host.connect` brings up a managed connection, and the `host.connect` reply lists each one's result. A rule that cannot open stays closed and reports why, and the connection still succeeds. `host.disconnect` closes every forward on the host. Forwards listen on this machine's loopback address only; listening on every interface (`expose`) needs the `approve` scope.
+Rules marked `auto_start` open when `host.connect` brings up a managed connection, and the `host.connect` reply lists each one's result. A rule that cannot open stays closed and reports why, and the connection still succeeds. `host.disconnect` closes every forward on the host. Local and SOCKS forwards listen on this machine's loopback address, and a Remote forward on the remote machine's; listening on every interface (`expose`) needs the `approve` scope.
 
 Before asking ssh for a forward, Seyal checks the local port. If it is taken, the call fails with `port_in_use` and names the holder, either another Seyal forward or the process and its pid, and nothing opens. The same host, kind and port asked twice is `conflict`. `forward.list` lists what is open, and `"include_ended":true` adds the most recent forwards that closed or failed, with the reason.
 

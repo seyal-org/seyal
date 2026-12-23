@@ -164,6 +164,13 @@ fn default_title(kind: &str, port: Option<u16>) -> String {
 /// host) that no rule opened, rules first.
 pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
     let mut rows = Vec::new();
+    // The port an open forward really listens on (a rule edited since keeps the old one).
+    let open_port = |id: Option<&str>| {
+        open.as_array()?
+            .iter()
+            .find(|f| id.is_some() && f["forward_id"].as_str() == id)
+            .and_then(|f| port_of(f["listen"].as_str()?))
+    };
     for r in rules.as_array().into_iter().flatten().take(64) {
         let kind = text(r, "kind", 16);
         let listen = text(r, "listen", 64);
@@ -171,9 +178,11 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             (Some(h), Some(p)) => format!("{}:{p}", super::panels::plain(h, 255)),
             _ => String::new(),
         };
-        let port = r["listen_port"]
-            .as_u64()
-            .and_then(|p| u16::try_from(p).ok());
+        let port = open_port(r["forward_id"].as_str()).or_else(|| {
+            r["listen_port"]
+                .as_u64()
+                .and_then(|p| u16::try_from(p).ok())
+        });
         let state = match r["state"].as_str() {
             Some("open") => State::Open,
             Some("failed") => State::Failed,
@@ -619,7 +628,7 @@ pub(super) fn add_form(host_id: &str) -> Form {
     ];
     let mut form = Form::new("forward.rule_add", "Add Forward", "Save", fields);
     form.description = Some(
-        "Saved with the host. Listens on this machine's loopback only. Opening it uses the host's ssh connection and runs nothing on the host."
+        "Saved with the host. Local and SOCKS listen on this machine's loopback, Remote on the host's. Opening it uses the host's ssh connection and runs nothing on the host."
             .into(),
     );
     form.preset = Map::from_iter([("host_id".to_owned(), json!(host_id))]);
