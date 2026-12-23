@@ -539,7 +539,9 @@ impl PanelsState {
             })
             .min_by_key(|agent| urgency(agent))
             .map(chip_word)
-            // A live agent pane Core's capped (or not yet read) activity list does not hold.
+            // A live agent pane Core's capped (or not yet read) activity list does not hold: its
+            // reported status if the pane has one, else the row's Unknown.
+            .or_else(|| tab.status.map(|status| (status.tag(), status)))
             .or_else(|| tab.has_agent.then(|| dot_word(Dot::Unknown)))?;
         Some((status, word))
     }
