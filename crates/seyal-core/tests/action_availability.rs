@@ -529,9 +529,11 @@ fn the_scopes_filter_applies_to_plugin_actions_like_built_in_ones() {
         })
     };
     assert_eq!(codes(Value::Null), ["", "", ""]);
-    assert_eq!(codes(json!(["read"])), ["", "needs_scope", "needs_scope"]);
+    // UIX-05: a plugin action needs at least `task`, so a read or input manifest scope is judged as task.
+    assert_eq!(codes(json!(["read"])), ["needs_scope"; 3]);
+    assert_eq!(codes(json!(["task"])), ["", "", "needs_scope"]);
     let some = codes(json!(["read", "control"]));
-    assert_eq!(some, ["", "needs_scope", ""]);
+    assert_eq!(some, ["", "", ""]); // control covers task
 }
 
 /// A task, a list of agents or a receiver the search names is judged like the call would be.
