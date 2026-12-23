@@ -1088,3 +1088,66 @@ fn the_session_id_mark_is_private_like_the_rest_of_the_state() {
         .collect();
     assert!(stray.is_empty(), "{stray:?}");
 }
+
+fn control_on(sessions: &[&str], panes: &[&str]) -> Caller {
+    Caller {
+        scopes: access::ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
+        panes: Some(panes.iter().map(|s| s.to_string()).collect()),
+        ..reader(sessions)
+    }
+}
+
+#[test]
+fn history_restore_from_needs_the_second_session_too() {
+    // AUZ-02: the second id was never checked, so one session could read another's saved history.
+    let rt = Runtime::new();
+    let (mine, victim) = (sleeper(&rt), sleeper(&rt));
+    let c = control_on(&[&mine], &[]);
+    let e = access::with_caller(Some(c.clone()), || {
+        rt.call("history.restore", json!({"session": mine, "from": victim}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    // Its own session, named twice or not at all, is not denied by the gate (history is simply off).
+    let e = access::with_caller(Some(c), || {
+        rt.call("history.restore", json!({"session": mine, "from": mine}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "disabled");
+}
+
+#[test]
+fn a_restricted_caller_cannot_act_beyond_its_declared_panes() {
+    // HNA-01, HND-04: these reach other panes, focus or tabs, so a pane-limited caller is refused
+    // even when it names its own pane.
+    let rt = Runtime::new();
+    let c = control_on(&[], &["p1"]);
+    for (m, p) in [
+        ("pane.close_others", json!({"pane": "p1", "confirm": true})),
+        ("pane.cycle", json!({"pane": "p1", "direction": "next"})),
+        (
+            "pane.focus_directional",
+            json!({"pane": "p1", "direction": "left"}),
+        ),
+        ("pane.move", json!({"pane": "p1", "tab": "t2"})),
+        ("pane.reveal", json!({"pane": "p1"})),
+        ("pane.break_out", json!({"pane": "p1"})),
+    ] {
+        let e = rt.gate(&c, m, &p).unwrap_err();
+        assert_eq!(e.code, "denied", "{m}");
+    }
+    // A plain pane-targeted action on its own pane is still allowed by the gate.
+    rt.gate(&c, "pane.focus", &json!({"pane": "p1"})).unwrap();
+}
+
+#[test]
+fn an_action_with_an_effect_beyond_its_target_is_flagged() {
+    let mut specs: Vec<ActionSpec> = ACTIONS.to_vec();
+    specs.retain(|s| s.name != "pane.zoom");
+    specs.push(spec("pane.zoom", "control", "{pane, tab}"));
+    let p = policy::problems(&specs);
+    assert!(
+        p.iter().any(|m| m.contains("pane.zoom: takes a tab")),
+        "{p:?}"
+    );
+}

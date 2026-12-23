@@ -539,11 +539,27 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "history.restore" => {
+            let s = str_arg(&p, "session")?;
+            let from = p["from"].as_str().unwrap_or(s);
+            // `from` names a second session whose saved history is shown: a restricted caller
+            // needs it among its own sessions, as it would for any target (AUZ-02).
+            let caller = crate::access::current();
+            if from != s
+                && caller.restricted()
+                && !caller
+                    .sessions
+                    .as_ref()
+                    .is_some_and(|l| l.iter().any(|x| x == from))
+            {
+                return Err(err(
+                    "denied",
+                    "history.restore: from names a session this connection is not limited to",
+                ));
+            }
             if !rt.more.core.d.locked().restore.policy.enabled {
                 return Err(err("disabled", "history is off"));
             }
-            let s = str_arg(&p, "session")?;
-            show(rt, s, p["from"].as_str().unwrap_or(s))
+            show(rt, s, from)
         }
         "history.clear" => {
             if p["confirm"] != "clear" {

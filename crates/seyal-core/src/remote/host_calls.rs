@@ -557,7 +557,7 @@ impl Runtime {
         // caller holds. One that holds everything has nothing to tell, and its call also works
         // with a remote from before the option.
         let caller = access::current();
-        let limited = !caller.unlimited();
+        let limited = !crate::access::acts_for_person(&caller);
         let cmd = if limited {
             let limits = limits_there(&caller, method).to_string();
             format!("seyalctl {LIMITS} {} {request}", quote(&limits))

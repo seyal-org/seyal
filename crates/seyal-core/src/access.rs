@@ -197,6 +197,19 @@ fn widening(method: &str) -> &'static [&'static str] {
     }
 }
 
+/// Targeted actions whose effect reaches panes, tabs or focus beyond the pane they name: closing
+/// every other pane, moving focus to a neighbour, moving a pane into another tab, changing the tab
+/// shown. A target-restricted caller may not call them whatever it names (HNA-01, HND-04). A new
+/// action with such an effect is added here; `policy::problems` flags the likely ones.
+pub(crate) const BEYOND_TARGET: &[&str] = &[
+    "pane.close_others",
+    "pane.cycle",
+    "pane.focus_directional",
+    "pane.move",
+    "pane.reveal",
+    "pane.break_out",
+];
+
 /// What stands behind a caller's identity (F08). Scopes and targets say what a caller may ask for;
 /// the trust class says how far that claim can be believed.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -379,7 +392,7 @@ impl Caller {
         let Some(declared) = schema(method) else {
             return Err(self.denied(method));
         };
-        if widening(method).iter().any(|k| params[*k] == true) {
+        if widening(method).iter().any(|k| params[*k] == true) || BEYOND_TARGET.contains(&method) {
             return Err(self.denied(method));
         }
         for (key, kind) in declared {
@@ -475,8 +488,13 @@ impl Caller {
 /// refuses them, so a bridged or stored call is refused too.
 const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
 
-/// Whether `caller` acts for the person: the embedding app, or a connection holding everything
-/// with no grant (the window or the CLI). MCP (a profile), plugins, grants and pane tokens do not.
+/// The one predicate for "acts with the person's own authority": the embedding app, or a
+/// connection holding every scope with no target or action limit and no grant (the window or the
+/// CLI). MCP (a profile), plugins, grants and pane tokens do not. An approved call
+/// ([`Caller::approved`]) does not either: the person decided that one call, with one scope and
+/// the approved targets, which is not a standing authority for what else the caller asks. Every
+/// place that treats a caller as "the person" (restore offers, remote limits, the host-wide
+/// checks) asks this, never `unlimited()` directly.
 pub(crate) fn acts_for_person(caller: &Caller) -> bool {
     caller.unlimited()
 }
@@ -646,5 +664,12 @@ mod tests {
         let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
         assert_eq!(free.grant(), None);
         assert!(!free.restricted());
+        // FXR-08: an approved call is one decision, not the person's standing authority.
+        assert!(acts_for_person(&Caller::full()));
+        assert!(acts_for_person(&Caller::embedded()));
+        assert!(!acts_for_person(&free));
+        let mut granted = Caller::full();
+        granted.token = Some("t1".into());
+        assert!(!acts_for_person(&granted));
     }
 }

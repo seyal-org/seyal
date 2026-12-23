@@ -24,7 +24,7 @@ use std::time::Instant;
 
 /// Whether the current caller is admin-equivalent: every scope and no target or action limit.
 pub(crate) fn holds_every_scope() -> bool {
-    crate::access::current().unlimited()
+    crate::access::acts_for_person(&crate::access::current())
 }
 
 impl Runtime {

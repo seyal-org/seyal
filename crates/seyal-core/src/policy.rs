@@ -289,11 +289,20 @@ pub fn static_scope(scope: &str) -> Option<&'static str> {
 
 /// Parameter names that name a session, pane or host, whatever the action. An action that takes one
 /// must declare it in its target schema, or be untargeted (denied to every target-restricted caller).
-const TARGET_NAMES: &[&str] = &["session", "pane", "host", "host_id"];
+const TARGET_NAMES: &[&str] = &[
+    "session", "pane", "host", "host_id", "from", "other", "with", "source",
+];
+
+/// A second target parameter an action checks inside its handler instead of in the schema (the
+/// parameter is optional, which the schema cannot express). Reviewed, each with its test.
+const CHECKED_IN_HANDLER: &[(&str, &str)] = &[("history.restore", "from")];
 
 /// Parameters that share a target's name but are plain data: `host.edit`'s `host` is the profile's
 /// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
 const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
+
+/// Targeted actions with a tab, direction or others parameter that reach only the pane they name.
+const REACHES_ONLY_TARGET: &[&str] = &[];
 
 /// A parameter that bounds how long a call or its wait takes.
 fn is_time_limit(param: &str) -> bool {
@@ -410,6 +419,7 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
                 if TARGET_NAMES.contains(&a.name.as_str())
                     && !declared.contains(&a.name.as_str())
                     && !NOT_TARGETS.contains(&(n, a.name.as_str()))
+                    && !CHECKED_IN_HANDLER.contains(&(n, a.name.as_str()))
                 {
                     out.push(format!(
                         "{n}: parameter {} names a target but is not in the declared target schema {declared:?}",
@@ -417,6 +427,19 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
                     ));
                 }
             }
+        }
+        // An effect beyond the declared target: a targeted action that takes another tab or
+        // "others" acts on more than the pane it names.
+        if access::has_target_schema(n)
+            && args
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "tab" | "others" | "all_but"))
+            && !access::BEYOND_TARGET.contains(&n)
+            && !REACHES_ONLY_TARGET.contains(&n)
+        {
+            out.push(format!(
+                "{n}: takes a tab or others but is neither in access::BEYOND_TARGET nor reviewed in REACHES_ONLY_TARGET"
+            ));
         }
         for d in &declared {
             if !args.iter().any(|a| a.name == *d) {
