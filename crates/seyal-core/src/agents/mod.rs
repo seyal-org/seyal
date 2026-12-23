@@ -405,6 +405,9 @@ pub(crate) struct Inner {
     pub observed: HashMap<String, crate::activity::Obs>,
     /// Approval routing of child agents' prompts: grants, open routes, decisions (AGT-069).
     pub approvals: approval::Routes,
+    /// What probing an installed program printed (`--help`, `--version`), by probe: a `control`
+    /// caller runs the program and refreshes it, a read caller is served this (HND-05).
+    pub probes: HashMap<String, Option<String>>,
 }
 
 #[derive(Default)]

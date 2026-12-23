@@ -284,6 +284,27 @@ impl Runtime {
         )
     }
 
+    /// What probing an installed program printed. Running a program named in a manifest is a
+    /// `control` decision: that caller runs it and the answer is kept; a read caller only gets
+    /// the kept answer (`None` when nobody with `control` ran it yet), never a run (HND-05).
+    pub(crate) fn probe_output(
+        &self,
+        key: String,
+        run: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        if crate::access::current().has("control") {
+            let out = run();
+            self.x_inner(|i| {
+                if i.probes.len() < 256 || i.probes.contains_key(&key) {
+                    i.probes.insert(key, out.clone());
+                }
+            });
+            out
+        } else {
+            self.x_inner(|i| i.probes.get(&key).cloned().flatten())
+        }
+    }
+
     /// With `verify`, asks each installed harness for its own `--help` and checks that every
     /// flag and value a preset passes is something that build documents. `supported:null`
     /// means it could not be checked (not installed or no help text), never "assumed fine".
@@ -300,9 +321,11 @@ impl Runtime {
             let installed = on_path(&km.command[0]);
             let help = (verify && installed).then(|| {
                 let argv: Vec<&str> = km.command.iter().map(|s| s.as_str()).chain(["--help"]).collect();
-                crate::childenv::run_bounded(&argv, None, std::time::Duration::from_secs(8), 256 * 1024)
-                    .map(|r| r.out)
-                    .filter(|h| h.len() > 40)
+                self.probe_output(format!("help:{}", argv.join("\u{1f}")), || {
+                    crate::childenv::run_bounded(&argv, None, std::time::Duration::from_secs(8), 256 * 1024)
+                        .map(|r| r.out)
+                        .filter(|h| h.len() > 40)
+                })
             });
             // Every token a preset option adds must appear in the help of the installed build.
             let check = |args: &[String]| -> Value {

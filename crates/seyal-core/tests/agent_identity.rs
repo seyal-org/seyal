@@ -166,3 +166,43 @@ fn screen_text_in_get_recap_and_pack_is_masked_and_withheld_when_private() {
         .unwrap_err();
     assert_eq!(pack.code, "private");
 }
+
+#[test]
+fn a_read_caller_never_runs_an_installed_program_and_gets_the_kept_answer() {
+    use seyal_core::access::{Caller, with_caller};
+    use std::os::unix::fs::PermissionsExt;
+    let rt = Runtime::new();
+    let dir = std::env::temp_dir().join(format!("ident-probe-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let marker = dir.join("ran");
+    let prog = dir.join("probe-agent");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\ntouch '{}'\necho 'probe-agent 1.2.3 --model --effort and a help text long enough to count'\n",
+            marker.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let m = json!({"version": 1, "kinds": {"probe": {"command": [prog.to_str().unwrap()]}}});
+    rt.call("agent.manifest_load", json!({"json": m.to_string()}))
+        .unwrap();
+    let mut reader = Caller::full();
+    reader.scopes = vec!["read".to_string()];
+    let as_reader = |method: &str, p: Value| with_caller(Some(reader.clone()), || rt.call(method, p));
+    // HND-05: a read caller asking to verify runs nothing and learns nothing it was not kept.
+    let kind_of = |v: &Value| v.as_array().unwrap().iter().find(|k| k["kind"] == "probe").cloned().unwrap();
+    let cold = kind_of(&as_reader("agent.presets", json!({"verify": true})).unwrap());
+    assert!(!marker.exists(), "a read caller ran a manifest program");
+    assert_eq!(cold["verified_against"], false, "{cold}");
+    // A caller with control runs it, and what it saw is kept for the readers.
+    rt.call("agent.presets", json!({"verify": true})).unwrap();
+    assert!(marker.exists());
+    std::fs::remove_file(&marker).unwrap();
+    let kept = kind_of(&as_reader("agent.presets", json!({"verify": true})).unwrap());
+    assert!(!marker.exists(), "the reader ran it again");
+    assert_eq!(kept["verified_against"], true, "{kept}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
