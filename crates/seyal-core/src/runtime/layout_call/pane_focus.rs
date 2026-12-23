@@ -112,7 +112,7 @@ impl Runtime {
             }
             "pane.multifocus" => {
                 let a: PaneSelection = params(p)?;
-                if a.selected && !a.confirm {
+                if a.selected {
                     // CONN-004: the set of panes typing reaches would include a protected one.
                     let after = {
                         let model = self.model.locked();
@@ -133,8 +133,17 @@ impl Runtime {
                             .map(|t| probe.tab_selected_panes(&t.id))
                             .unwrap_or_default()
                     };
+                    if after.len() > 1 {
+                        // An agent without a protected grant is refused outright.
+                        let sessions: Vec<String> = after.iter().map(|(_, s)| s.clone()).collect();
+                        self.refuse_protected_sessions(
+                            &crate::access::current(),
+                            "pane.multifocus",
+                            &sessions,
+                        )?;
+                    }
                     let protected = self.protected_panes(&after);
-                    if after.len() > 1 && !protected.is_empty() {
+                    if after.len() > 1 && !protected.is_empty() && !a.confirm {
                         return Ok(Flow::Settled(Self::protected_broadcast_question(
                             protected,
                             json!({"pane": a.pane, "selected": true}),

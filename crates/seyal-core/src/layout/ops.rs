@@ -524,9 +524,6 @@ impl Model {
         Ok(())
     }
 
-    /// Turns broadcast on or off for every pane of a tab (the shown tab when `tab` is `None`);
-    /// `on: None` flips it. Returns the tab and whether broadcast is now on. Membership is the
-    /// same `selected` flag `pane.multifocus` sets, so broadcast text and typing share it.
     /// The tab `set_tab_broadcast` would change, and the panes (id, session) it would make
     /// receive the same typing (empty when it would turn broadcast off). Changes nothing.
     pub fn tab_broadcast_preview(
@@ -563,6 +560,9 @@ impl Model {
             .collect()
     }
 
+    /// Turns broadcast on or off for every pane of a tab (the shown tab when `tab` is `None`);
+    /// `on: None` flips it. Returns the tab and whether broadcast is now on. Membership is the
+    /// same `selected` flag `pane.multifocus` sets, so broadcast text and typing share it.
     pub fn set_tab_broadcast(&mut self, tab: Option<&str>, on: Option<bool>) -> R<(String, bool)> {
         let t = match tab {
             Some(id) => self

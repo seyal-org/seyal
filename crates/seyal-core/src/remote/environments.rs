@@ -304,6 +304,20 @@ const SESSION_INPUT: &[&str] = &[
     "buffer.paste",
     "tape.run",
     "resume.run",
+    "session.mouse",
+    "session.click_cursor",
+];
+
+/// Actions that send input to an agent's session, with the parameter that names the agent:
+/// the same refusal applies to the session the agent runs in.
+const AGENT_INPUT: &[(&str, &str)] = &[
+    ("agent.prompt", "agent"),
+    ("agent.keys", "agent"),
+    ("agent.answer", "agent"),
+    ("agent.interrupt", "agent"),
+    ("agent.queue_reply", "agent"),
+    ("review.send", "agent"),
+    ("agent.handover", "to"),
 ];
 
 /// Actions that run a command on, call into or write to a saved host (`host_id`).
@@ -400,6 +414,15 @@ impl crate::runtime::Runtime {
             };
             return self.refuse_protected_sessions(caller, method, &[session.to_owned()]);
         }
+        if let Some((_, key)) = AGENT_INPUT.iter().find(|(m, _)| *m == method) {
+            let session = p[*key]
+                .as_str()
+                .and_then(|name| self.agents.locked().get(name).map(|a| a.session.clone()));
+            return match session {
+                Some(session) => self.refuse_protected_sessions(caller, method, &[session]),
+                None => Ok(()),
+            };
+        }
         let label = if HOST_COMMANDS.contains(&method) {
             p["host_id"].as_str().and_then(|id| {
                 let h = self.rx.hosts.locked();
@@ -459,6 +482,126 @@ impl crate::runtime::Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The protected-target gate (#449 review): agent input, a pane's own credential, an approved
+    /// call, and a grant turning broadcast on.
+    #[test]
+    fn the_gate_covers_agents_own_pane_tokens_approved_calls_and_broadcast() {
+        use crate::access::{Caller, with_caller};
+        let rt = crate::runtime::Runtime::new();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({"name": "ops", "kind": "generic", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+            )
+            .unwrap();
+        let prod = started["session"].as_str().unwrap().to_owned();
+        // Two panes in one tab, the second protected: the broadcast part.
+        let a = rt
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
+            .unwrap();
+        let plain_s = a["session"].as_str().unwrap().to_owned();
+        let b = rt
+            .call(
+                "pane.split",
+                json!({"pane": a["pane"], "dir": "right", "argv": ["/bin/sh", "-c", "sleep 60"]}),
+            )
+            .unwrap();
+        let b_session = b["session"].as_str().unwrap().to_owned();
+        rt.st.meta.locked().get_mut(&b_session).unwrap().environment = Some("prod".into());
+        rt.st.meta.locked().get_mut(&prod).unwrap().environment = Some("prod".into());
+        let scopes = || vec!["read".to_owned(), "input".to_owned(), "control".to_owned()];
+        let caller = |id: String| {
+            let mut c = Caller::full();
+            c.scopes = scopes();
+            c.token = Some(id);
+            c
+        };
+        let issued = rt
+            .call(
+                "token.issue",
+                json!({"label": "a", "kind": "agent", "subject": "gate-test",
+                    "scopes": scopes(), "ttl_secs": 600}),
+            )
+            .unwrap();
+        let grant = caller(issued["token_id"].as_str().unwrap().to_owned());
+        // Agent input reaches the agent's session: refused like session input.
+        for (m, p) in [
+            ("agent.prompt", json!({"agent": "ops", "text": "x"})),
+            ("agent.keys", json!({"agent": "ops", "keys": ["Enter"]})),
+            ("agent.interrupt", json!({"agent": "ops"})),
+            ("agent.queue_reply", json!({"agent": "ops", "text": "x"})),
+            ("agent.handover", json!({"to": "ops", "task": "x"})),
+            ("session.mouse", json!({"session": prod})),
+        ] {
+            let e = rt.protected_gate(&grant, m, &p).unwrap_err();
+            assert_eq!(e.code, "protected_target", "{m}");
+        }
+        assert!(
+            rt.protected_gate(&grant, "agent.prompt", &json!({"agent": "nobody"}))
+                .is_ok()
+        );
+        // A pane's own credential reaches its own session only.
+        let (own, _) = rt
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:t",
+                scopes(),
+                (None, None, None),
+                600,
+                &prod,
+            )
+            .unwrap();
+        let own = caller(own);
+        let send = |s: &str| json!({"session": s, "text": "x"});
+        assert!(
+            rt.protected_gate(&own, "session.send_text", &send(&prod))
+                .is_ok()
+        );
+        let (other, _) = rt
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:u",
+                scopes(),
+                (None, None, None),
+                600,
+                &plain_s,
+            )
+            .unwrap();
+        let other = caller(other);
+        assert_eq!(
+            rt.protected_gate(&other, "session.send_text", &send(&prod))
+                .unwrap_err()
+                .code,
+            "protected_target"
+        );
+        // A call a person approved is not a grant.
+        let approved = Caller::approved(&grant, "session.send_text", "input", &send(&prod));
+        assert!(
+            rt.protected_gate(&approved, "session.send_text", &send(&prod))
+                .is_ok()
+        );
+        // A grant cannot turn broadcast on over the protected pane, even with confirm.
+        let e = with_caller(Some(grant.clone()), || {
+            rt.call("tab.broadcast", json!({"on": true, "confirm": true}))
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "protected_target");
+        let e = with_caller(Some(grant), || {
+            rt.call(
+                "pane.multifocus",
+                json!({"pane": a["pane"], "selected": true}),
+            )?;
+            rt.call(
+                "pane.multifocus",
+                json!({"pane": b["pane"], "selected": true, "confirm": true}),
+            )
+        })
+        .unwrap_err();
+        assert_eq!(e.code, "protected_target");
+    }
 
     #[test]
     fn defaults_protect_only_prod_and_tables_override_or_add() {

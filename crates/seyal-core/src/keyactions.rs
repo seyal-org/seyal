@@ -218,16 +218,18 @@ impl Runtime {
                 let a: Broadcast = params(p)?;
                 // CONN-004: typing is never intercepted, so ask before it can reach a protected
                 // pane: when broadcast is turned on in a tab that holds one.
+                // An agent without a protected grant is refused outright.
+                let (tab, panes) = self
+                    .model
+                    .locked()
+                    .tab_broadcast_preview(a.tab.as_deref(), a.on)
+                    .map_err(|e| match e {
+                        LayoutError::Invalid(m) => err("invalid_state", m),
+                        e => e.into_error(),
+                    })?;
+                let sessions: Vec<String> = panes.iter().map(|(_, s)| s.clone()).collect();
+                self.refuse_protected_sessions(&crate::access::current(), m, &sessions)?;
                 if !a.confirm {
-                    let preview = self
-                        .model
-                        .locked()
-                        .tab_broadcast_preview(a.tab.as_deref(), a.on)
-                        .map_err(|e| match e {
-                            LayoutError::Invalid(m) => err("invalid_state", m),
-                            e => e.into_error(),
-                        })?;
-                    let (tab, panes) = preview;
                     let protected = self.protected_panes(&panes);
                     if !protected.is_empty() {
                         return Ok(Self::protected_broadcast_question(

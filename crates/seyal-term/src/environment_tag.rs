@@ -68,6 +68,12 @@ impl EnvTag {
     }
 }
 
+/// The badge without the "Protected" word: what a sidebar tab row has room for.
+pub(super) fn compact_width(tag: &EnvTag) -> f32 {
+    let lead = if tag.protected { LOCK } else { SWATCH };
+    PAD + lead + 6.0 + kit::text_width(&tag.display, SIZE) + PAD
+}
+
 /// A pane's spoken description: the program, then how its identity was inferred, then its
 /// environment label.
 pub(super) fn describe(
