@@ -105,6 +105,10 @@ The first table lists each action that can touch a remote machine and exactly wh
 
 Each call of an action in the first table is kept in a local record you can read back with `activity.remote_list` or export with `activity.remote_export`. It never holds output or what you type, and stays on this computer. See [See what ran](/terminal/connecting-machines/#see-what-ran). (**Not in release 2026.12.16**)
 
+### Kubernetes
+
+Kubernetes actions are separate from the ssh table above, because they run your own `kubectl` on this computer. Listing contexts (`kubectl config view`) reads local files and never calls a cluster. Four actions do reach a cluster, each only when you or an agent you granted call it: `kube.pods` runs `kubectl get pods` once, and `kube.exec_pane`, `kube.logs_pane` and `kube.port_forward` open a pane running `kubectl exec`, `logs` or `port-forward` with an explicit context and namespace. A port forward listens on this computer only and ends when its pane closes or the grant that opened it is revoked. Each call is kept in the same local record as the ssh actions, with the kubectl command that ran. A context with a protected label needs a grant issued with `"protected":true`, like a protected host. See [Pods](/terminal/connecting-machines/#pods). (**Not in release 2026.12.16**)
+
 ## Protected targets
 
 On the development branch, panes and hosts with a protected environment label (only `prod` by default) need more than an ordinary grant. A token or agent can send input to them, or run commands on them, only when you issued its grant with `"protected":true`; otherwise the call is refused with `protected_target`. A grant of another machine never can. You are asked before a paste of several lines, broadcast input or a broadcast reaches such a pane. Only labelled panes are protected: running `ssh` yourself in a local shell does not label that pane, so open protected machines from their saved host. One switch, `connections.protection`, turns this off. See [Environment labels](/terminal/connecting-machines/#environment-labels-and-protected-targets). (**Not in release 2026.12.16**)
