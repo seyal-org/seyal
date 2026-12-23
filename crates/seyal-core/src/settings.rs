@@ -202,6 +202,9 @@ pub struct Settings {
     pub(crate) dirty: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// What a person approved for each consent key, and what they declined (`consent.rs`).
     pub(crate) consent: crate::consent::Consent,
+    /// Values an administrator's device policy forces (`device_policy`). They override what is
+    /// stored without changing it, so removing the policy restores the person's own values.
+    pub(crate) locks: BTreeMap<String, Value>,
 }
 
 /// On-disk schema of settings.json (0 was the bare map).
@@ -230,6 +233,7 @@ impl Settings {
             store: Default::default(),
             dirty: Default::default(),
             consent: Default::default(),
+            locks: BTreeMap::new(),
         };
         let mut loaded: BTreeMap<String, Value> = BTreeMap::new();
         if let Some(f) = &s.file {
@@ -281,6 +285,9 @@ impl Settings {
     /// The value a client sees and where it comes from.
     pub fn get_for(&self, key: &str, client: Option<&str>) -> Option<(Value, &'static str)> {
         let d = DEFS.iter().find(|d| d.key == key)?;
+        if let Some(v) = self.locks.get(key) {
+            return Some((v.clone(), "policy"));
+        }
         if let Some(v) = client
             .and_then(|c| self.per_client.get(c))
             .and_then(|m| m.get(key))
@@ -301,6 +308,15 @@ impl Settings {
         )
     }
 
+    /// Installs the device policy's forced values (once, at construction).
+    pub(crate) fn install_locks(&mut self, locks: BTreeMap<String, Value>) {
+        if locks.is_empty() {
+            return;
+        }
+        self.locks = locks;
+        self.renew_opt_in();
+    }
+
     /// An integer setting, kept within the range its definition allows; None for a key that is
     /// not an integer setting.
     pub(crate) fn int(&self, key: &str) -> Option<i64> {
@@ -314,6 +330,9 @@ impl Settings {
 
     pub fn get(&self, key: &str) -> Option<Value> {
         let d = DEFS.iter().find(|d| d.key == key)?;
+        if let Some(v) = self.locks.get(key) {
+            return Some(v.clone());
+        }
         Some(
             self.values
                 .get(key)
@@ -634,6 +653,9 @@ impl Runtime {
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
                 require_consent(d.key)?;
+                if let Some(e) = self.device_policy.refusal(d.key, d.key) {
+                    return Err(e);
+                }
                 if let Some(new) = a.value.as_str() {
                     self.pack_switch_allowed(d.key, new, a.confirm)?;
                 }
@@ -740,6 +762,18 @@ impl Runtime {
                 for k in &keys {
                     require_consent(k)?;
                 }
+                // A named key that the device policy locks is refused; a section or `all` leaves
+                // the locked keys alone (their stored values stay, the lock still applies).
+                let keys: Vec<&'static str> = if a.key.is_some() {
+                    if let Some(e) = keys.iter().find_map(|k| self.device_policy.refusal(k, k)) {
+                        return Err(e);
+                    }
+                    keys
+                } else {
+                    keys.into_iter()
+                        .filter(|k| self.device_policy.lock(k).is_none())
+                        .collect()
+                };
                 for k in &keys {
                     if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
                         self.pack_switch_allowed(

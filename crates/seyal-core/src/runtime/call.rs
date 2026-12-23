@@ -188,6 +188,7 @@ impl Runtime {
             }
             "actions.search" => self.actions_search(p),
             "packs.list" => self.packs_list(),
+            "policy.status" => self.policy_status(),
             "core.info" => Ok(crate::remote::version::info()),
             "session.create" => {
                 let a: Create = params(p)?;
