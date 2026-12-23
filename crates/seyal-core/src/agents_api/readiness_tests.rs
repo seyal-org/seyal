@@ -213,6 +213,7 @@ fn a_completion_uses_the_snapshot_captured_before_an_intervening_publication() {
         screen_gen: intake.generation,
         set_aside: false,
         reply: None,
+        via: "control",
     };
     agent.record_report(report, true, false, None);
     let event = rt

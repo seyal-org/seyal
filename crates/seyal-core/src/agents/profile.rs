@@ -104,6 +104,7 @@ const RULE: &[(&str, N)] = &[
     ("approve_keys", Leaf),
     ("deny_keys", Leaf),
     ("auto", Leaf),
+    ("wait", Leaf),
 ];
 const PERM: &[(&str, N)] = &[("name", Leaf), ("args", Leaf), ("weakens", Leaf)];
 const EVENT: &[(&str, N)] = &[("event", Leaf), ("report", Leaf)];
@@ -347,6 +348,7 @@ struct RuleDoc {
     deny_keys: Vec<String>,
     #[serde(default)]
     auto: bool,
+    wait: Option<super::manifest::HookWait>,
 }
 
 #[derive(Deserialize, Default)]
@@ -640,6 +642,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             approve_keys: r.approve_keys,
             deny_keys: r.deny_keys,
             auto: r.auto,
+            wait: r.wait,
         })
         .collect();
     let (mut hooks, mut legacy, mut declared) = (None, None, None);

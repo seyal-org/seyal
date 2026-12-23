@@ -240,6 +240,9 @@ pub struct Report {
     pub set_aside: bool,
     /// What the agent said ended its turn (a hook or report carried it): masked, at most 8 KiB.
     pub reply: Option<String>,
+    /// Who vouched for it: `pane` (the agent's own pane token), `token` (the agent's report token
+    /// or hook file), or `control` (another caller with control scope). A claim either way.
+    pub via: &'static str,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -434,14 +437,17 @@ pub(crate) fn lifecycle(
 }
 
 /// The wait that goes with a resolved state. A fresh report's own wait (a hook said why) wins;
-/// otherwise a blocked state that only the screen text showed is `input`, observed, low
-/// confidence: text cannot tell a question from an approval, and never shows background work.
+/// otherwise a blocked state that only the screen text showed is observed, low confidence, and of
+/// the kind the matching rule declares (`screen_wait`). A rule that declares none is an
+/// `approval`: text cannot tell a question from an approval, so an unclassified blocking prompt
+/// gets the strict kind. Screen text never shows background work.
 pub fn wait_for(
     report: Option<&Report>,
     state: State,
     source: Source,
     now: Instant,
     lim: Limits,
+    screen_wait: Option<WaitKind>,
 ) -> Option<Wait> {
     let reported = report
         .filter(|r| r.is_fresh(now, lim) && r.state == state)
@@ -451,7 +457,7 @@ pub fn wait_for(
         return reported;
     }
     (state == State::Blocked && source == Source::Observed).then_some(Wait {
-        kind: WaitKind::Input,
+        kind: screen_wait.unwrap_or(WaitKind::Approval),
         source: Source::Observed,
         confidence: Confidence::Low,
         detail: None,
@@ -1066,6 +1072,7 @@ mod tests {
             screen_gen: 0,
             set_aside: false,
             reply: None,
+            via: "control",
         };
         let ttl = limits(30);
         assert_eq!(
@@ -1183,7 +1190,9 @@ mod tests {
                 resolve_at(Some(&r(901)), State::Idle, false, lim, now),
                 (State::Idle, Source::Observed)
             );
-            assert!(wait_for(Some(&r(901)), State::Idle, Source::Observed, now, lim).is_none());
+            assert!(
+                wait_for(Some(&r(901)), State::Idle, Source::Observed, now, lim, None).is_none()
+            );
         }
         // A shorter ceiling is honoured; it never shortens below the plain TTL.
         let short = Limits {
@@ -1263,6 +1272,7 @@ mod tests {
             screen_gen: 5,
             set_aside: false,
             reply: None,
+            via: "control",
         }
     }
 
@@ -1279,7 +1289,8 @@ mod tests {
                 (State::Blocked, Source::Reported)
             );
             assert_eq!(
-                wait_for(Some(&old), State::Blocked, Source::Reported, now, ttl).map(|w| w.kind),
+                wait_for(Some(&old), State::Blocked, Source::Reported, now, ttl, None)
+                    .map(|w| w.kind),
                 Some(kind)
             );
         }
@@ -1322,21 +1333,40 @@ mod tests {
     fn a_wait_comes_from_the_report_or_is_a_low_confidence_observed_guess() {
         let (ttl, now) = (limits(120), Instant::now());
         let r = report(State::Blocked, Some(WaitKind::Approval), now);
-        let w = wait_for(Some(&r), State::Blocked, Source::Observed, now, ttl).unwrap();
+        let w = wait_for(Some(&r), State::Blocked, Source::Observed, now, ttl, None).unwrap();
         assert_eq!((w.kind, w.source), (WaitKind::Approval, Source::Reported));
-        // Only the screen says blocked: input, observed, low, never background.
-        let w = wait_for(None, State::Blocked, Source::Observed, now, ttl).unwrap();
+        // Only the screen says blocked and its rule names no kind: an approval (FXR-07),
+        // observed, low, never background. A rule that declares `input` keeps a question.
+        let w = wait_for(None, State::Blocked, Source::Observed, now, ttl, None).unwrap();
         assert_eq!(
             (w.kind, w.source, w.confidence, w.background.is_none()),
-            (WaitKind::Input, Source::Observed, Confidence::Low, true)
+            (WaitKind::Approval, Source::Observed, Confidence::Low, true)
         );
+        let w = wait_for(
+            None,
+            State::Blocked,
+            Source::Observed,
+            now,
+            ttl,
+            Some(WaitKind::Input),
+        )
+        .unwrap();
+        assert_eq!(w.kind, WaitKind::Input);
         // A report for another state does not lend its wait.
         let idle_bg = report(State::Idle, Some(WaitKind::Background), now);
-        let w = wait_for(Some(&idle_bg), State::Blocked, Source::Observed, now, ttl).unwrap();
-        assert_eq!(w.kind, WaitKind::Input);
-        assert!(wait_for(None, State::Idle, Source::Observed, now, ttl).is_none());
-        assert!(wait_for(None, State::Working, Source::Observed, now, ttl).is_none());
-        assert!(wait_for(None, State::Blocked, Source::Reported, now, ttl).is_none());
+        let w = wait_for(
+            Some(&idle_bg),
+            State::Blocked,
+            Source::Observed,
+            now,
+            ttl,
+            None,
+        )
+        .unwrap();
+        assert_eq!(w.kind, WaitKind::Approval);
+        assert!(wait_for(None, State::Idle, Source::Observed, now, ttl, None).is_none());
+        assert!(wait_for(None, State::Working, Source::Observed, now, ttl, None).is_none());
+        assert!(wait_for(None, State::Blocked, Source::Reported, now, ttl, None).is_none());
     }
 
     #[test]

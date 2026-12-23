@@ -210,6 +210,7 @@ mod tests {
             approve_keys: approve.iter().map(|s| s.to_string()).collect(),
             deny_keys: deny.iter().map(|s| s.to_string()).collect(),
             auto,
+            wait: None,
         }
     }
     fn grant(id: &str, holder: &str, rule: &ScreenRule, secs: u64) -> Grant {

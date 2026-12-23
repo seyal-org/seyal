@@ -187,6 +187,15 @@ pub(crate) fn token_matches(stored: &str, presented: &str) -> bool {
     !stored.is_empty() && crate::private::ct_eq(stored.as_bytes(), presented.as_bytes())
 }
 
+/// The furthest a caller that is neither the agent's pane nor holder of its token may move a
+/// report or metadata `seq` ahead of the last one kept (HNB-10).
+pub(crate) const SEQ_JUMP_MAX: u64 = 1 << 20;
+
+/// Whether `seq` is 0 (unsequenced) or at most [`SEQ_JUMP_MAX`] past `last`.
+pub(crate) fn seq_in_bounds(last: u64, seq: u64) -> bool {
+    seq == 0 || seq <= last.saturating_add(SEQ_JUMP_MAX)
+}
+
 // ---------------------------------------------------------------- state
 
 pub(crate) struct Meta {

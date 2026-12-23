@@ -101,6 +101,9 @@ struct Rep {
     provider_session: Option<String>,
     /// What the agent said ended its turn; only with idle, done or failed.
     reply: Option<String>,
+    /// The agent's own report token (`SEYAL_AGENT_TOKEN`): vouches for the report and lifts the
+    /// bound on how far `seq` may jump. A wrong one is refused.
+    agent_token: Option<String>,
 }
 
 /// The report as far as the pane still bears it out, and whether it was set aside. A login shell
@@ -393,9 +396,21 @@ impl Runtime {
 
     /// What the active manifest's screen rules make of `text` for `kind`, and the rule that
     /// matched. The manifest is the only list: there are no other markers.
-    fn observe_agent_screen(&self, kind: &str, text: &str) -> (State, Option<String>) {
+    fn observe_agent_screen(
+        &self,
+        kind: &str,
+        text: &str,
+    ) -> (State, Option<String>, Option<crate::agent::WaitKind>) {
         let detection = self.x_inner(|i| i.manifest.active.detect(kind, text));
-        (detection.observed(), detection.rule.map(|r| r.id))
+        let wait = detection
+            .rule
+            .as_ref()
+            .and_then(|r| r.wait)
+            .map(|w| match w {
+                crate::agents::manifest::HookWait::Approval => crate::agent::WaitKind::Approval,
+                crate::agents::manifest::HookWait::Input => crate::agent::WaitKind::Input,
+            });
+        (detection.observed(), detection.rule.map(|r| r.id), wait)
     }
 
     /// Current status and actionable lifecycle projection for the same snapshot.
@@ -456,8 +471,8 @@ impl Runtime {
         let text = screen_text(&snap.screen);
         let (now, lim) = (Instant::now(), self.report_limits());
         let input_echo = turn.is_echo(&text);
-        let (raw_observed, rule) = if input_echo {
-            (State::Unknown, None)
+        let (raw_observed, rule, screen_wait) = if input_echo {
+            (State::Unknown, None, None)
         } else {
             self.observe_agent_screen(&kind, &text)
         };
@@ -537,7 +552,7 @@ impl Runtime {
         let wait = if snap.exited {
             failed_exit
         } else {
-            wait_for(report.as_ref(), st, src, now, lim)
+            wait_for(report.as_ref(), st, src, now, lim, screen_wait)
         };
         let kind = wait.as_ref().map(|w| w.kind);
         let mut a = self.agents.locked();
@@ -781,7 +796,7 @@ impl Runtime {
         // A pending approval or question stays fresh past the TTL (see `Report::is_fresh`).
         v["report"] = match &ag.report {
             Some(r) => {
-                json!({"state": r.state, "seq": r.seq, "id": r.id, "age_secs": r.at.elapsed().as_secs(),
+                json!({"state": r.state, "seq": r.seq, "id": r.id, "via": r.via, "age_secs": r.at.elapsed().as_secs(),
                 "stale": ended || !r.is_fresh(Instant::now(), self.report_limits()), "ttl_secs": report_ttl().as_secs(),
                 "wait": r.wait.as_ref().map(|w| w.to_json(r.at.elapsed().as_millis() as u64))})
             }
@@ -841,6 +856,47 @@ impl Runtime {
         } else {
             &x.report
         };
+        // Who vouches for this report. The agent's own pane (a pane token whose session this
+        // is) and its report token are the agent speaking; any other caller is `control`, whose
+        // `seq` may not jump far ahead: a counter pushed to the top would lock the agent out.
+        let own_pane = occupant.is_some()
+            && crate::access::ambient()
+                .and_then(|c| c.sessions)
+                .is_some_and(|s| s.contains(&x.session));
+        let token_ok = match &a.agent_token {
+            Some(t) => {
+                let stored = self.x_inner(|i| {
+                    i.per
+                        .get(&a.agent)
+                        .filter(|p| p.session == x.session)
+                        .map(|p| p.token.clone())
+                        .unwrap_or_default()
+                });
+                if !crate::agents::token_matches(&stored, t) {
+                    return Err(err("denied", "wrong agent token"));
+                }
+                true
+            }
+            None => false,
+        };
+        let via = if token_ok {
+            "token"
+        } else if own_pane {
+            "pane"
+        } else {
+            "control"
+        };
+        if via == "control"
+            && !crate::agents::seq_in_bounds(previous.as_ref().map_or(0, |r| r.seq), a.seq)
+        {
+            return Err(err(
+                "invalid_params",
+                format!(
+                    "seq may move ahead by at most {} without the agent's token",
+                    crate::agents::SEQ_JUMP_MAX
+                ),
+            ));
+        }
         if previous
             .as_ref()
             .is_some_and(|r| a.seq != 0 && a.seq <= r.seq)
@@ -887,6 +943,7 @@ impl Runtime {
             screen_gen,
             set_aside: false,
             reply: reply.clone(),
+            via,
         };
         let starts_turn = submission.is_none() && x.starts_reported_turn(a.state);
         x.record_report(report, correlated, submission.is_none(), work_screen);

@@ -334,7 +334,8 @@ impl Runtime {
                     let since = *draft_since.get_or_insert_with(std::time::Instant::now);
                     // Shown before the deadline, so a short deadline still reports the wait.
                     let limit = Duration::from_secs(
-                        (rt.setting_int("agent.draft_wait_secs").max(1) as u64).min((secs / 2).max(1)),
+                        (rt.setting_int("agent.draft_wait_secs").max(1) as u64)
+                            .min((secs / 2).max(1)),
                     );
                     if !waiting && since.elapsed() >= limit {
                         waiting = true;

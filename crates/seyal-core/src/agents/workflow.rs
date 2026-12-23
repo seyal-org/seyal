@@ -251,7 +251,11 @@ impl Runtime {
             })
         });
         if let Err(e) = &sent {
-            let reason = if e.code == "person_draft" { "person_draft" } else { "not_idle" };
+            let reason = if e.code == "person_draft" {
+                "person_draft"
+            } else {
+                "not_idle"
+            };
             return json!({"mode": mode, "woken": false, "reason": reason});
         }
         json!({"mode": mode, "woken": true, "text": "fixed notice; sender text is never pasted"})

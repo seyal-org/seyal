@@ -54,12 +54,17 @@ pub struct Rule {
     /// a rule loaded with it set needs the `approve` scope like any change of what an answer types.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub auto: bool,
+    /// What a blocked screen match waits for. Unset means `approval`: a prompt the screen shows
+    /// but nobody classified is held to the strict kind, so automatic input never answers it.
+    /// Declare `input` for a question that is safe to answer with text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<HookWait>,
 }
 impl Rule {
     /// Digest of everything that decides what the rule matches and types; a user rule or grant is
     /// bound to it, so a redefined rule of the same id stops being covered.
     pub fn digest(&self) -> String {
-        let j = serde_json::json!([
+        let mut j = serde_json::json!([
             self.id,
             self.state,
             self.contains,
@@ -69,6 +74,11 @@ impl Rule {
             self.deny_keys,
             self.auto
         ]);
+        // Only a declared kind is part of the digest, so a rule that never named one keeps the
+        // digest an existing grant is bound to.
+        if let Some(w) = self.wait {
+            j.as_array_mut().map(|a| a.push(serde_json::json!(w)));
+        }
         sha_hex(&[&j.to_string()])[..16].to_string()
     }
 }
