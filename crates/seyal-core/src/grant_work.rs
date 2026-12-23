@@ -177,7 +177,7 @@ impl Runtime {
     fn thing_alive(&self, e: &Entry) -> bool {
         match e.0 {
             "session" => self.session(&e.1).is_some(),
-            "forward" => self.rx.fwd.locked().items.iter().any(|f| f.id == e.1),
+            "forward" => self.forward_exists(&e.1),
             _ => self.host_conn_up(&e.1),
         }
     }
@@ -339,7 +339,7 @@ impl Runtime {
                 "host" => {
                     // Disconnecting closes every forward on the host. Forwards the grant opened
                     // are already closed (they sort first); one that remains is someone else's.
-                    let others = self.rx.fwd.locked().items.iter().any(|f| f.host_id == e.1);
+                    let others = self.host_has_forwards(&e.1);
                     if others {
                         kept.push(e.1.clone());
                     }

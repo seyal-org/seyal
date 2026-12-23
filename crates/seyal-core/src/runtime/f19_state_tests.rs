@@ -318,14 +318,14 @@ fn poisoned_hosts_and_keys_are_never_written() {
     .unwrap();
     let keys_before = std::fs::read(d.join("keybindings.json")).unwrap();
     poison_with(|| {
-        let _g = rt.rx.hosts.locked();
+        let _g = rt.rx().hosts.locked();
         panic!("interrupted mutation");
     });
     poison_with(|| {
         let _g = rt.st.keys.locked();
         panic!("interrupted mutation");
     });
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     assert_eq!(std::fs::read(d.join("ext/hosts.json")).unwrap(), b"[ ]\n");
     rt.call(
         "keys.bind",
@@ -448,7 +448,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.rx.hosts.locked();
+        let _g = rt.rx().hosts.locked();
         panic!("x");
     });
     poison_with(|| {
@@ -457,7 +457,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
     });
     rt.repair_poisoned_locks();
     assert!(rt.settings.is_poisoned() && rt.work.is_poisoned() && rt.model.is_poisoned());
-    assert!(rt.more.d.is_poisoned() && rt.rx.hosts.is_poisoned() && rt.st.keys.is_poisoned());
+    assert!(rt.more.d.is_poisoned() && rt.rx().hosts.is_poisoned() && rt.st.keys.is_poisoned());
 }
 
 /// ARCH-F19-10: failed writes of the smaller files show in `core.health.write_failures`, and a
@@ -466,9 +466,11 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
 fn failed_writes_of_hosts_keys_and_the_capture_index_are_reported() {
     let d = dir("f19-write-failures");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
+    // The remote state loads on first use: load it before the files are blocked.
+    rt.rx();
     // Directories where the files must go make every write fail, whatever the user.
     std::fs::create_dir_all(d.join("ext").join("hosts.json")).unwrap();
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     let h = health(&rt);
     let stores: Vec<&str> = h["write_failures"]
         .as_array()
@@ -479,7 +481,7 @@ fn failed_writes_of_hosts_keys_and_the_capture_index_are_reported() {
     assert!(stores.contains(&"hosts"), "{h}");
     assert_eq!(h["status"], "degraded");
     std::fs::remove_dir(d.join("ext").join("hosts.json")).unwrap();
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     assert!(!health(&rt)["write_failures"].to_string().contains("hosts"));
 
     // The capture index and keys record through the same channel.
@@ -558,7 +560,7 @@ fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.rx.hosts.locked();
+        let _g = rt.rx().hosts.locked();
         panic!("x");
     });
     poison_with(|| {
@@ -566,7 +568,7 @@ fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
         panic!("x");
     });
     rt.more.save();
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     rt.call(
         "keys.bind",
         json!({"chord": "cmd+shift+k", "action": "pane.zoom", "replace": true}),

@@ -136,7 +136,6 @@ impl Runtime {
     /// the store keeps the change in memory, and a restart loses it. Called on the save-retry timer
     /// and at shutdown, so the event follows the first dropped change by a few seconds at most.
     pub(crate) fn report_dropped_changes(&self) {
-        use std::sync::atomic::Ordering::SeqCst;
         let mut told: Vec<(&str, String)> = vec![];
         let layout = self.st.persist.locked().take_drop_report();
         told.extend(layout.map(|w| ("layout", w)));
@@ -148,18 +147,8 @@ impl Runtime {
         told.extend(tokens.map(|w| ("tokens", w)));
         let more = self.more.store.locked().take_drop_report();
         told.extend(more.map(|w| ("more", w)));
-        let hosts = &self.rx.hosts_drop;
-        if hosts[0].load(SeqCst)
-            && !hosts[1].swap(true, SeqCst)
-            && let Some(w) = self.rx.hosts_frozen.clone().or_else(|| {
-                self.rx
-                    .hosts
-                    .is_poisoned()
-                    .then(|| crate::runtime::POISONED.to_string())
-            })
-        {
-            told.push(("hosts", w));
-        }
+        // Stores a pack owns (saved hosts) report through the pack, before the keys.
+        told.extend(self.packs.take_dropped_changes(self));
         let keys = self.st.keys.locked().take_drop_report();
         told.extend(keys.map(|w| ("keys", w)));
         for (store, why) in told {
@@ -371,6 +360,7 @@ impl Runtime {
                     .iter()
                     .map(|f| json!({"at": f.at, "where": f.place, "message": f.message, "repaired_locks": f.repaired}))
                     .collect();
+                let packs = self.packs.store_status(self);
                 let poisoned: Vec<&str> = [
                     ("sessions", self.sessions.is_poisoned()),
                     ("tokens", self.st.tokens.is_poisoned()),
@@ -379,13 +369,16 @@ impl Runtime {
                     ("settings", self.settings.is_poisoned()),
                     ("work", self.work.is_poisoned()),
                     ("more", self.more.d.is_poisoned()),
-                    ("hosts", self.rx.hosts.is_poisoned()),
+                ]
+                .into_iter()
+                // The stores packs own sit between `more` and `keys`, as they did.
+                .chain(packs.poisoned.iter().map(|n| (*n, true)))
+                .chain([
                     ("keys", self.st.keys.is_poisoned()),
                     ("plugins", self.px.table.is_poisoned()),
                     ("requests", self.requests.is_poisoned()),
                     ("agents", self.agents.is_poisoned()),
-                ]
-                .into_iter()
+                ])
                 .filter(|(_, p)| *p)
                 .map(|(n, _)| n)
                 .collect();
@@ -410,13 +403,10 @@ impl Runtime {
                     ("tokens", tokens_frozen),
                     ("work", or_poisoned(self.work.is_poisoned(), work_frozen)),
                     ("more", or_poisoned(self.more.d.is_poisoned(), more_frozen)),
-                    (
-                        "hosts",
-                        or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
-                    ),
-                    ("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen)),
                 ]
                 .into_iter()
+                .chain(packs.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
+                .chain([("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen))])
                 .filter_map(|(store, why)| {
                     why.map(|why| json!({"store": store, "reason": frozen_reason_code(&why)}))
                 })
@@ -440,8 +430,12 @@ impl Runtime {
                 .collect();
                 // The smaller files: hosts, keys, the capture index, job logs (error kind only).
                 let mut failing = failing;
-                let hosts_err = self.rx.hosts_write_error.locked().clone();
-                failing.extend(hosts_err.map(|e| json!({"store": "hosts", "error": e})));
+                failing.extend(
+                    packs
+                        .failing
+                        .iter()
+                        .map(|(store, e)| json!({"store": store, "error": e})),
+                );
                 let keys_err = self.st.keys.locked().write_error.clone();
                 failing.extend(keys_err.map(|e| json!({"store": "keys", "error": e})));
                 for (name, e) in self.st.side_writes.locked().iter() {
@@ -858,7 +852,7 @@ mod tests {
         rt.st.tokens.locked().store.frozen = Some("rolled back".into());
         rt.call("task.create", json!({"title": "a"})).unwrap();
         rt.more.save();
-        rt.rx.save_hosts(&rt.rx.hosts.locked());
+        rt.rx().save_hosts(&rt.rx().hosts.locked());
         rt.tokens().revoke(&id);
         rt.retry_failed_saves();
         rt.retry_failed_saves();

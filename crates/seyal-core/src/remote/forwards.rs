@@ -16,6 +16,18 @@ use std::time::Duration;
 use std::time::Instant;
 
 impl Runtime {
+    /// Whether forward `id` is open. Never loads the remote state: no state, no forward.
+    pub(crate) fn forward_exists(&self, id: &str) -> bool {
+        self.rx_if_started()
+            .is_some_and(|s| s.fwd.locked().items.iter().any(|f| f.id == id))
+    }
+
+    /// Whether any forward is open on host `host_id` (never loads the remote state).
+    pub(crate) fn host_has_forwards(&self, host_id: &str) -> bool {
+        self.rx_if_started()
+            .is_some_and(|s| s.fwd.locked().items.iter().any(|f| f.host_id == host_id))
+    }
+
     pub(crate) fn forward_open(self: &Arc<Self>, p: &Value) -> CallResult {
         let prof = self.host(need(p, "host_id")?)?;
         let reverse = match need(p, "direction")? {
@@ -40,7 +52,7 @@ impl Runtime {
         };
         let (spec, listen, target) = forward::spec(&req).map_err(|e| err("invalid_params", e))?;
         let ctl = self
-            .rx
+            .rx()
             .ctl_path(&prof)
             .map_err(|e| err("internal", e))?
             .ok_or_else(|| {
@@ -50,7 +62,7 @@ impl Runtime {
                 )
             })?;
         if !matches!(
-            self.rx.hosts.locked().conns.get(&prof.id),
+            self.rx().hosts.locked().conns.get(&prof.id),
             Some(Conn::Up(_))
         ) {
             return Err(err(
@@ -60,8 +72,9 @@ impl Runtime {
         }
         let kind = if reverse { "reverse" } else { "local" };
         self.grant_kind_admit("forward")?;
+        self.note_remote_activity("forward", "forward.open", &prof.id);
         {
-            let f = self.rx.fwd.locked();
+            let f = self.rx().fwd.locked();
             if f.items.len() >= forward::MAX_FORWARDS {
                 return Err(err("busy", "too many forwards"));
             }
@@ -103,7 +116,7 @@ impl Runtime {
             ));
         }
         let id = {
-            let mut f = self.rx.fwd.locked();
+            let mut f = self.rx().fwd.locked();
             f.next += 1;
             let id = format!("f{}", f.next);
             f.items.push(Fwd {
@@ -149,7 +162,7 @@ impl Runtime {
             ));
         }
         let ctl = self
-            .rx
+            .rx()
             .ctl_path(&prof)
             .map_err(|e| err("internal", e))?
             .ok_or_else(|| {
@@ -159,7 +172,7 @@ impl Runtime {
                 )
             })?;
         if !matches!(
-            self.rx.hosts.locked().conns.get(&prof.id),
+            self.rx().hosts.locked().conns.get(&prof.id),
             Some(Conn::Up(_))
         ) {
             return Err(err(
@@ -177,9 +190,10 @@ impl Runtime {
             ));
         }
         self.grant_kind_admit("forward")?;
-        let n = { self.rx.fwd.locked().next + 1 };
+        self.note_remote_activity("forward", "forward.socket", &prof.id);
+        let n = { self.rx().fwd.locked().next + 1 };
         let local = self
-            .rx
+            .rx()
             .ctl_dir()
             .map_err(|e| err("internal", e))?
             .join(format!("f{n}.sock"));
@@ -209,7 +223,7 @@ impl Runtime {
             let _ = std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o600));
         }
         let id = {
-            let mut f = self.rx.fwd.locked();
+            let mut f = self.rx().fwd.locked();
             f.next += 1;
             let id = format!("f{}", f.next);
             f.items.push(Fwd {

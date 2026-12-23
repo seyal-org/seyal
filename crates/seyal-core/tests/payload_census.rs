@@ -751,14 +751,10 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         ],
     ),
     ("requests.rs", &["request.wait"]),
+    ("runtime/call.rs", &["session.wait"]),
     (
-        "runtime/call.rs",
-        &[
-            "remote.exec",
-            "remote.read_file",
-            "remote.write_file",
-            "session.wait",
-        ],
+        "remote/exec_calls.rs",
+        &["remote.exec", "remote.read_file", "remote.write_file"],
     ),
     ("runtime/lifecycle.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.

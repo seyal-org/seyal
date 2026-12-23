@@ -41,7 +41,7 @@ pub(crate) mod lifecycle;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
-pub(crate) use sessions::SavedHostPlacement;
+pub(crate) use sessions::PanePlacement;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -121,8 +121,9 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes saved-host PTY publication against the live-handoff snapshot and transfer.
-    pub(crate) saved_host_handoff: Mutex<()>,
+    /// Serializes a pack-launched pane's PTY publication (a saved-host pane) against the live-handoff
+    /// snapshot and transfer.
+    pub(crate) origin_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
@@ -147,7 +148,6 @@ pub struct Runtime {
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
-    pub(crate) rx: crate::remote::hosts::State,
     pub(crate) sx: crate::runtime::scripting::State,
     pub(crate) more: Arc<crate::runtime::families::State>,
     next: Mutex<SessionIds>,
@@ -485,7 +485,7 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
-            saved_host_handoff: Mutex::default(),
+            origin_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
             #[cfg(test)]
@@ -515,8 +515,7 @@ impl Runtime {
             agents: Mutex::new(HashMap::new()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: Default::default(),
-            rx: crate::remote::hosts::State::new(data_dir.clone()),
-            sx: crate::runtime::scripting::State::new(data_dir),
+            sx: crate::runtime::scripting::State::new(data_dir.clone()),
             more: Arc::new(crate::runtime::families::State::new(state_dir)),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
@@ -542,7 +541,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            packs: crate::packs::hooks::builtin(),
+            packs: crate::packs::hooks::builtin(data_dir.clone()),
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
@@ -926,7 +925,7 @@ impl Runtime {
             "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
             "more_observed" => self.more.observed,
         );
-        out.extend(self.rx.repair());
+        out.extend(self.packs.repair(self));
         out.extend(self.sx.repair());
         out.extend(self.px.repair());
         out

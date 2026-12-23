@@ -223,7 +223,7 @@ impl Runtime {
         let id = (owner, host.to_string(), key.clone());
         let retry = p["retry_uncertain"].as_bool().unwrap_or(false);
         {
-            let mut ops = self.rx.ops.locked();
+            let mut ops = self.rx().ops.locked();
             let now = crate::agents::now_ms();
             if ops.get(&id).is_some_and(|o| {
                 matches!(o.state, "completed" | "uncertain")
@@ -327,7 +327,7 @@ impl Runtime {
             );
         }
         let set = |state: &'static str| {
-            if let Some(o) = self.rx.ops.locked().get_mut(&id) {
+            if let Some(o) = self.rx().ops.locked().get_mut(&id) {
                 o.state = state;
                 o.at_ms = crate::agents::now_ms();
             }
@@ -339,7 +339,7 @@ impl Runtime {
             }
             // Refused or never sent: forget it, the caller may simply try again.
             Err(KeyedErr::Forget(e)) => {
-                self.rx.ops.locked().remove(&id);
+                self.rx().ops.locked().remove(&id);
                 Err(e)
             }
             Err(KeyedErr::Uncertain(e)) => {
@@ -503,9 +503,10 @@ impl Runtime {
         // The bridged action must be one this caller could run here: a bridge never widens scope
         // or target limits (it is not a way to reach `approve` actions on another host).
         self.gate(&access::current(), method, &params)?;
+        self.note_remote_activity("call", "host.api", &prof.id);
         if let Some(fid) = p["forward_id"].as_str() {
             let sock = {
-                let f = self.rx.fwd.locked();
+                let f = self.rx().fwd.locked();
                 let x = f
                     .items
                     .iter()
@@ -654,7 +655,7 @@ mod keyed_tests {
     fn an_uncertain_record_expires() {
         let rt = Runtime::new();
         let id = ("local".to_string(), "h".to_string(), "k".to_string());
-        rt.rx.ops.locked().insert(
+        rt.rx().ops.locked().insert(
             id.clone(),
             Op {
                 state: "uncertain",
@@ -668,7 +669,7 @@ mod keyed_tests {
             .unwrap();
         assert_eq!((v, key.as_str()), (7, "k"));
         // A recent one still blocks.
-        rt.rx.ops.locked().get_mut(&id).unwrap().state = "uncertain";
+        rt.rx().ops.locked().get_mut(&id).unwrap().state = "uncertain";
         let e = rt
             .run_keyed("h", &p, op_digest("exec", "c"), || Ok(8))
             .unwrap_err();
