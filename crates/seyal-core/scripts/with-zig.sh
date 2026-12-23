@@ -6,6 +6,12 @@ set -eu
 cd "$(dirname "$0")/.."
 VERSION=0.15.2
 
+# The terminal engine runs in the daemon on untrusted output, so it is built with Zig's safety
+# checks (an out-of-bounds write aborts the daemon instead of corrupting memory; SYS-04). Set
+# LIBGHOSTTY_VT_SYS_OPTIMIZE (ReleaseFast, Debug, ...) to build it another way.
+LIBGHOSTTY_VT_SYS_OPTIMIZE=${LIBGHOSTTY_VT_SYS_OPTIMIZE:-ReleaseSafe}
+export LIBGHOSTTY_VT_SYS_OPTIMIZE
+
 # Zig 0.15.2 cannot link against the macOS SDK that ships with Xcode or the
 # Command Line Tools 26.4 and later (ziglang/zig#31658). Say so up front.
 if [ "$(uname -s)" = Darwin ]; then

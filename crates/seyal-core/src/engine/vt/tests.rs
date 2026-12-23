@@ -966,3 +966,20 @@ fn a_chunked_load_beyond_the_image_storage_is_refused_and_the_next_image_loads()
     assert_eq!((image.width, image.height), (1, 1));
     assert_eq!(image.rgba, [255, 0, 0, 255]);
 }
+
+#[test]
+fn a_text_selector_over_a_wide_cell_under_the_cursor_is_ignored() {
+    // ENG-01 as the upstream fix describes it: with the cursor on the base of a wide character
+    // (wraparound off with a right margin, or a restored pending-wrap cursor), the engine
+    // subtracted from a zero count.
+    let cases = [
+        "\x1b[?2027h\x1b[?7l\x1b[1;4H\u{2614}\x1b[?69h\x1b[1;4s\x1b[1;4H{VS}x",
+        "\x1b[?2027h\x1b[?69h\x1b[1;4s\x1b[1;4HX\x1b7\x1b[1;5s\x1b[1;4H\u{2614}\x1b8{VS}x",
+    ];
+    for case in cases {
+        let (mut plain, mut with) = (VtEngine::new(5, 3).unwrap(), VtEngine::new(5, 3).unwrap());
+        plain.feed(case.replace("{VS}", "").as_bytes());
+        with.feed(case.replace("{VS}", "\u{fe0e}").as_bytes());
+        assert_eq!(plain.screen().unwrap().rows, with.screen().unwrap().rows);
+    }
+}
