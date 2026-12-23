@@ -69,7 +69,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "dispatch.tick",
-        description: "Evaluate automatic dispatch once (the daemon does so every few seconds when mode is auto); now_ms is for tests",
+        description: "Evaluate automatic dispatch once (the daemon does so every few seconds when mode is auto). The embedding application, in process, may also pass now_ms (a clock); any other caller that passes it is refused",
         scope: "control",
         params: "{now_ms?}",
     },
@@ -362,7 +362,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 json!({"consecutive_failures": rt.more.d.locked().dispatch.policy.consecutive_failures, "tripped": tripped}),
             )
         }
-        "dispatch.tick" => Ok(tick(rt, p["now_ms"].as_u64().unwrap_or_else(now_ms))),
+        "dispatch.tick" => Ok(tick(rt, crate::access::tick_clock(&p)?)),
         "publish.status" => publish_status(rt, &p),
         "publish.confirm" => publish_confirm(rt, &p),
         "publish.commit" => publish_commit(rt, &p),

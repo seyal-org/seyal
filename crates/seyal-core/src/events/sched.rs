@@ -70,7 +70,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "schedule.tick",
-        description: "Run what is due now (the daemon does this on its own about twice a second); now_ms is for tests",
+        description: "Run what is due now (the daemon does this on its own about twice a second). The embedding application, in process, may also pass now_ms (a clock); any other caller that passes it is refused",
         scope: "control",
         params: "{now_ms?}",
     },
@@ -516,7 +516,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.tick" => {
             rt.sweep_grant_work();
-            Ok(tick(rt, p["now_ms"].as_u64().unwrap_or_else(now_ms), true))
+            let now = crate::access::tick_clock(&p)?;
+            Ok(tick(rt, now, true))
         }
         other => Err(err("unknown_method", other.to_string())),
     }
