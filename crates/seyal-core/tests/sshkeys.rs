@@ -141,7 +141,7 @@ struct Paths {
     env_sock: PathBuf,
     ssh_log: PathBuf,
     wrapper: PathBuf,
-    secret: PathBuf,
+    locked: PathBuf,
     open: PathBuf,
     cfg_key: PathBuf,
 }
@@ -154,7 +154,7 @@ impl Paths {
             env_sock: root.join("env.sock"),
             ssh_log: root.join("ssh.log"),
             wrapper: root.join("ssh"),
-            secret: keys.join("id_secret"),
+            locked: keys.join("id_secret"),
             open: keys.join("id_open"),
             cfg_key: keys.join("id_cfg"),
             keys,
@@ -232,8 +232,8 @@ fn ssh_keys_listing_agents_hosts_and_generation_run_only_local_tools() {
     std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
 
     // Keys: one with a passphrase (the canary), one without, one used by config only.
-    let secret = p.secret.clone();
-    keygen(&secret, PASSPHRASE, "canary key");
+    let locked = p.locked.clone();
+    keygen(&locked, PASSPHRASE, "canary key");
     let open = p.open.clone();
     keygen(&open, "", "open key");
     let cfg_key = p.cfg_key.clone();
@@ -266,7 +266,7 @@ fn runtime(p: &Paths, name: &str) -> (Arc<Runtime>, PathBuf, String, String) {
         &r,
         "host.add",
         json!({"label": "direct", "host": "direct.test", "user": "me",
-            "identity_file": p.secret.to_string_lossy(), "identities_only": true}),
+            "identity_file": p.locked.to_string_lossy(), "identities_only": true}),
     )["host_id"]
         .as_str()
         .unwrap()
@@ -284,7 +284,7 @@ fn runtime(p: &Paths, name: &str) -> (Arc<Runtime>, PathBuf, String, String) {
 
 fn phase_no_agent(p: &Paths) {
     let (r, _state, direct, external) = runtime(p, "no_agent");
-    let (secret, open, cfg_key) = (p.secret.clone(), p.open.clone(), p.cfg_key.clone());
+    let (locked, open, cfg_key) = (p.locked.clone(), p.open.clone(), p.cfg_key.clone());
     let (ext_sock, ssh_log) = (p.ext_sock.clone(), p.ssh_log.clone());
     // ---- No agent configured.
     let list = ok(&r, "sshkey.list", json!({}));
@@ -296,7 +296,7 @@ fn phase_no_agent(p: &Paths) {
     let env_agent = agent_named(&list, None);
     assert_eq!(env_agent["state"], "not_configured");
     assert_eq!(env_agent["source"], "environment");
-    let k = key_named(&list, &secret);
+    let k = key_named(&list, &locked);
     assert_eq!(k["passphrase"], "set");
     assert_eq!(k["type"], "ED25519");
     assert_eq!(k["bits"], 256);
@@ -361,21 +361,21 @@ fn phase_no_agent(p: &Paths) {
 
 fn phase_agents(p: &Paths) {
     let (r, state, _direct, _external) = runtime(p, "agents");
-    let (secret, open, cfg_key) = (p.secret.clone(), p.open.clone(), p.cfg_key.clone());
+    let (locked, open, cfg_key) = (p.locked.clone(), p.open.clone(), p.cfg_key.clone());
     let (ext_sock, env_sock, keys) = (p.ext_sock.clone(), p.env_sock.clone(), p.keys.clone());
-    let secret_body = std::fs::read_to_string(&secret).unwrap();
-    let secret_lines: Vec<&str> = secret_body
+    let locked_body = std::fs::read_to_string(&locked).unwrap();
+    let key_lines: Vec<&str> = locked_body
         .lines()
         .filter(|l| !l.starts_with("-----") && l.len() > 20)
         .collect();
-    assert!(!secret_lines.is_empty());
+    assert!(!key_lines.is_empty());
     // ---- A running agent in the environment, and the external agent.
     let list = ok(&r, "sshkey.list", json!({}));
     let env_agent = agent_named(&list, Some(&env_sock));
     assert_eq!(env_agent["state"], "running");
     assert_eq!(env_agent["keys"][0]["comment"], "open key");
     assert_eq!(key_named(&list, &open)["in_agent"], true);
-    assert_eq!(key_named(&list, &secret)["in_agent"], false);
+    assert_eq!(key_named(&list, &locked)["in_agent"], false);
     assert_eq!(agent_named(&list, Some(&ext_sock))["state"], "empty");
     agent_add(&ext_sock, &cfg_key);
     let list = ok(&r, "sshkey.list", json!({}));
@@ -389,7 +389,7 @@ fn phase_agents(p: &Paths) {
         json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
     );
     let anchor = anchor["pane"].as_str().unwrap().to_string();
-    for existing in [&secret, &open] {
+    for existing in [&locked, &open] {
         assert_eq!(
             code(
                 &r,
@@ -484,7 +484,7 @@ fn phase_agents(p: &Paths) {
     let added = ok(
         &r,
         "sshkey.add_to_agent",
-        json!({"file": secret.to_string_lossy(), "pane": anchor, "placement": "new_tab"}),
+        json!({"file": locked.to_string_lossy(), "pane": anchor, "placement": "new_tab"}),
     );
     let session = added["session"].as_str().unwrap().to_string();
     wait_for("the ssh-add prompt", || {
@@ -496,7 +496,7 @@ fn phase_agents(p: &Paths) {
         json!({"session": session, "text": format!("{PASSPHRASE}\r")}),
     );
     wait_for("the key in the agent", || {
-        key_named(&ok(&r, "sshkey.list", json!({})), &secret)["in_agent"] == true
+        key_named(&ok(&r, "sshkey.list", json!({})), &locked)["in_agent"] == true
     });
 
     // ---- Canary: neither the passphrase nor the private key's body appears in any reply,
@@ -514,7 +514,7 @@ fn phase_agents(p: &Paths) {
     all_text(&state, &mut seen);
     all_text(&common::root().join("h"), &mut seen);
     assert!(!seen.contains(PASSPHRASE), "the passphrase leaked");
-    for line in &secret_lines {
+    for line in &key_lines {
         assert!(!seen.contains(line), "private key material leaked");
     }
 }
