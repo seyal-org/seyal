@@ -116,7 +116,9 @@ impl Store {
         let saved: Vec<Entry> = store.persisted.entries().to_vec();
         for e in saved {
             if let Err(why) = store.load(&e.text, &e.source, None) {
-                store.problems.push(format!("saved profile {}: {why}", e.id));
+                store
+                    .problems
+                    .push(format!("saved profile {}: {why}", e.id));
             }
         }
         if let Some(dir) = config_agents {

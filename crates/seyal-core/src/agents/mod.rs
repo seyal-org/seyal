@@ -26,6 +26,7 @@ use crate::{
 
 pub mod attrib;
 pub mod discover;
+pub mod identify;
 pub mod dispatch;
 mod handover;
 pub mod integ;

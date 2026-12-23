@@ -1160,9 +1160,17 @@ impl Runtime {
                 if let Some(fg) = fg_pid
                     && let Some(comm) = self.foreground_name(&sid, fg)
                 {
-                    let proc_name = crate::agents::discover::base(&comm);
-                    for (kind, km) in &manifest.manifest.kinds {
-                        if km.process_names.contains(&proc_name) {
+                    // The one identification service: the executable, and for an interpreter or
+                    // launcher its command line.
+                    let found = crate::agents::identify::kind_of(
+                        &manifest.manifest,
+                        &comm,
+                        || crate::agents::discover::process_args(fg),
+                        None,
+                    )
+                    .map(|i| i.kind);
+                    for kind in manifest.manifest.kinds.keys() {
+                        if found.as_deref() == Some(kind.as_str()) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
                             let mut agents = self.agents.locked();
                             // One record per occupant: a session that already holds an agent (a

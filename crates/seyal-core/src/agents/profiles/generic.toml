@@ -24,6 +24,10 @@ wrappers = [
     "colima",
     "orbctl",
 ]
+# Programs that run a script: the script (or its package folder) names the agent.
+interpreters = ["node", "nodejs", "bun", "deno", "python", "python3", "ruby", "tsx"]
+# Launchers that fetch and run a package: the package names the agent.
+launchers = ["npx", "bunx", "pnpx", "uvx", "pipx run", "uv run", "pnpm dlx", "npm exec", "yarn dlx"]
 
 [[detect.rules]]
 id = "yn-prompt"

@@ -58,7 +58,10 @@ impl std::fmt::Display for ProfileError {
                 path,
                 line,
                 allowed,
-            } => write!(f, "line {line}: unknown key `{path}` (allowed here: {allowed})"),
+            } => write!(
+                f,
+                "line {line}: unknown key `{path}` (allowed here: {allowed})"
+            ),
             Self::Invalid { field, why } => write!(f, "{field}: {why}"),
             Self::Engine { need } => write!(
                 f,
@@ -149,6 +152,8 @@ const TOP: &[(&str, N)] = &[
             ("identify", Leaf),
             ("drop_rules", Leaf),
             ("wrappers", Leaf),
+            ("interpreters", Leaf),
+            ("launchers", Leaf),
             ("rules", A(RULE)),
         ]),
     ),
@@ -230,9 +235,9 @@ fn line_of(text: &str, offset: usize) -> usize {
 fn scalar(v: &DeValue<'_>) -> Result<Value, &'static str> {
     Ok(match v {
         DeValue::String(s) => Value::String(s.as_ref().to_string()),
-        DeValue::Integer(i) => {
-            Value::from(i64::from_str_radix(i.as_str(), i.radix()).map_err(|_| "integer too large")?)
-        }
+        DeValue::Integer(i) => Value::from(
+            i64::from_str_radix(i.as_str(), i.radix()).map_err(|_| "integer too large")?,
+        ),
         DeValue::Boolean(b) => Value::Bool(*b),
         DeValue::Array(a) => Value::Array(
             a.iter()
@@ -288,7 +293,9 @@ fn walk(
                     })
                     .collect::<Result<_, _>>()?,
             ),
-            (_, other) => scalar(other).map_err(|why| invalid(&path, format!("line {line}: {why}")))?,
+            (_, other) => {
+                scalar(other).map_err(|why| invalid(&path, format!("line {line}: {why}")))?
+            }
         };
         out.insert(key.to_string(), value);
     }
@@ -307,6 +314,10 @@ struct Detect {
     drop_rules: Vec<String>,
     #[serde(default)]
     wrappers: Vec<String>,
+    #[serde(default)]
+    interpreters: Vec<String>,
+    #[serde(default)]
+    launchers: Vec<String>,
     #[serde(default)]
     rules: Vec<RuleDoc>,
 }
@@ -441,6 +452,8 @@ pub struct Parsed {
     pub id: String,
     pub kind: KindManifest,
     pub wrappers: Vec<String>,
+    pub interpreters: Vec<String>,
+    pub launchers: Vec<String>,
     pub named: Named,
 }
 
@@ -520,9 +533,9 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         .transpose()?
         .unwrap_or(false);
     if let Some(r) = capabilities.as_ref().and_then(|c| c.get("reply")) {
-        let ok = r.as_str().is_some_and(|s| {
-            ["protocol", "result", "hook", "transcript", "screen"].contains(&s)
-        });
+        let ok = r
+            .as_str()
+            .is_some_and(|s| ["protocol", "result", "hook", "transcript", "screen"].contains(&s));
         if !ok {
             return Err(invalid(
                 "capabilities.reply",
@@ -543,7 +556,10 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         }
         resume.pop();
         if resume.first() != launch.command.first() {
-            return Err(invalid("launch.resume", "must start with launch.command[0]"));
+            return Err(invalid(
+                "launch.resume",
+                "must start with launch.command[0]",
+            ));
         }
     }
     let (mut mcp_add, mut mcp_list) = (vec![], vec![]);
@@ -574,7 +590,12 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         .into_iter()
         .map(|r| Rule {
             confidence: r.confidence.unwrap_or_else(|| {
-                if r.state == "blocked" { "high" } else { "medium" }.into()
+                if r.state == "blocked" {
+                    "high"
+                } else {
+                    "medium"
+                }
+                .into()
             }),
             id: r.id,
             state: r.state,
@@ -588,11 +609,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     let (mut hooks, mut legacy, mut declared) = (None, None, None);
     if let Some(i) = integration {
         one_of("integration.mechanism", &i.mechanism, MECHANISMS)?;
-        one_of(
-            "integration.shape",
-            &i.shape,
-            &["nested", "flat", "simple"],
-        )?;
+        one_of("integration.shape", &i.shape, &["nested", "flat", "simple"])?;
         one_of(
             "integration.authority",
             &i.authority,
@@ -603,7 +620,10 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             if !REPORTS.contains(&e.report.as_str()) || !seen.insert(e.event.clone()) {
                 return Err(invalid(
                     "integration.events",
-                    format!("{:?}: unique event with a report from the vocabulary", e.event),
+                    format!(
+                        "{:?}: unique event with a report from the vocabulary",
+                        e.event
+                    ),
                 ));
             }
         }
@@ -659,12 +679,16 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         version: 1,
         kinds: HashMap::from([(id.clone(), kind.clone())]),
         wrappers: detect.wrappers.clone(),
+        interpreters: detect.interpreters.clone(),
+        launchers: detect.launchers.clone(),
     };
     one.validate().map_err(|why| invalid(&id, why))?;
     Ok(Parsed {
         id,
         kind,
         wrappers: detect.wrappers,
+        interpreters: detect.interpreters,
+        launchers: detect.launchers,
         named,
     })
 }
@@ -692,10 +716,14 @@ pub fn bundled() -> Manifest {
         version: 1,
         kinds: HashMap::new(),
         wrappers: vec![],
+        interpreters: vec![],
+        launchers: vec![],
     };
     for text in BUNDLED {
         let p = parse(text).unwrap_or_else(|e| panic!("bundled profile: {e}"));
         m.wrappers.extend(p.wrappers);
+        m.interpreters.extend(p.interpreters);
+        m.launchers.extend(p.launchers);
         m.kinds.insert(p.id, p.kind);
     }
     debug_assert!(m.kinds.contains_key(GENERIC));
@@ -705,12 +733,11 @@ pub fn bundled() -> Manifest {
 /// The generic rules that ship with Seyal: a loaded `generic` entry may hold these on top of its
 /// own budget of rules.
 pub(crate) fn stock_generic_rules() -> &'static [Rule] {
-    static STOCK: std::sync::LazyLock<Vec<Rule>> = std::sync::LazyLock::new(|| {
-        match parse(BUNDLED[0]) {
+    static STOCK: std::sync::LazyLock<Vec<Rule>> =
+        std::sync::LazyLock::new(|| match parse(BUNDLED[0]) {
             Ok(p) if p.id == GENERIC => p.kind.rules,
             _ => panic!("the first bundled profile is the shared one"),
-        }
-    });
+        });
     &STOCK
 }
 

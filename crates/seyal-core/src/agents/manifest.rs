@@ -273,6 +273,13 @@ pub struct Manifest {
     pub kinds: HashMap<String, KindManifest>,
     #[serde(default)]
     pub wrappers: Vec<String>,
+    /// Program names that run a script (`node`, `python3`): the script, not the interpreter, names
+    /// the agent (`identify.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interpreters: Vec<String>,
+    /// Launchers that fetch and run a named package (`npx`, `uv run`): the package names the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launchers: Vec<String>,
 }
 
 impl Manifest {
@@ -319,8 +326,16 @@ impl Manifest {
                 Ok(())
             }
         };
-        for wrapper in &self.wrappers {
+        for wrapper in self
+            .wrappers
+            .iter()
+            .chain(&self.interpreters)
+            .chain(&self.launchers)
+        {
             s(wrapper, "wrapper")?;
+        }
+        if self.interpreters.len() > MAX_KINDS || self.launchers.len() > MAX_KINDS {
+            return Err("too many interpreters or launchers".into());
         }
         for (k, m) in &self.kinds {
             if !crate::agent::valid_name(k) {
@@ -808,10 +823,7 @@ impl Store {
     /// MCP registration is kept only for an entry that has a launch command, which it needs.
     fn parse_incoming(&self, text: &str) -> Result<Manifest, IncomingError> {
         // JSON is a manifest; anything else must be one TOML agent profile (`profile.rs`).
-        let (mut incoming, named): (Manifest, Named) = if text
-            .trim_start()
-            .starts_with('{')
-        {
+        let (mut incoming, named): (Manifest, Named) = if text.trim_start().starts_with('{') {
             let incoming: Manifest = serde_json::from_str(text).map_err(IncomingError::Json)?;
             let raw: Value = serde_json::from_str(text).map_err(IncomingError::Json)?;
             (
@@ -825,6 +837,8 @@ impl Store {
                 version: 1,
                 kinds: HashMap::from([(p.id, p.kind)]),
                 wrappers: p.wrappers,
+                interpreters: p.interpreters,
+                launchers: p.launchers,
             };
             (
                 incoming,
@@ -947,6 +961,14 @@ impl Store {
             all_wrappers.sort();
             all_wrappers.dedup();
             merged.wrappers = all_wrappers;
+        }
+        for (mine, new) in [
+            (&mut merged.interpreters, incoming.interpreters),
+            (&mut merged.launchers, incoming.launchers),
+        ] {
+            mine.extend(new);
+            mine.sort();
+            mine.dedup();
         }
         merged.validate()?;
         let old = std::mem::replace(
