@@ -20,7 +20,7 @@ export default defineConfig({
         { label: 'Home', link: '/' },
         {
           label: 'Start here',
-          items: ['start/overview', 'start/install', 'start/quick-start', 'start/concepts', 'start/keyboard'],
+          items: ['start/overview', 'start/install', 'start/quick-start', 'start/concepts', 'start/choices-and-limits', 'start/keyboard'],
         },
         {
           label: 'Use Seyal',
@@ -39,15 +39,15 @@ export default defineConfig({
         },
         {
           label: 'Agents',
-          items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/configuration', 'agents/agent-guide'],
+          items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/agent-profiles', 'agents/configuration', 'agents/agent-guide'],
         },
         {
           label: 'Configure',
-          items: ['configure/customize', 'configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace'],
+          items: ['configure/customize', 'configure/configuration', 'configure/config-reference', 'configure/security', 'configure/packs', 'configure/plugins', 'configure/marketplace'],
         },
         {
           label: 'Reference',
-          items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs'],
+          items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs', 'reference/network-and-data', 'reference/compatibility'],
         },
         { label: 'Build for Seyal', items: ['build/agent-reporting'] },
         {
