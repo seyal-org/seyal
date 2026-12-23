@@ -30,7 +30,11 @@ fn dir(name: &str) -> PathBuf {
 fn me() -> u32 {
     use std::os::unix::fs::MetadataExt;
     // A directory this test user just made is owned by this user.
-    std::fs::metadata(dir("uid")).unwrap().uid()
+    // One directory per call: tests run in parallel threads of one process, and a shared name
+    // would be removed by one test while another reads it.
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::fs::metadata(dir(&format!("uid{n}"))).unwrap().uid()
 }
 
 fn write(d: &Path, file: &str, text: &str, mode: u32) -> PathBuf {
