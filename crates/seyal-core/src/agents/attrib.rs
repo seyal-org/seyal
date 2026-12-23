@@ -169,6 +169,28 @@ pub(crate) fn agent_places(rt: &Arc<Runtime>) -> Vec<(String, Option<String>, u6
         .collect()
 }
 
+/// The (status, path) of each entry of `git status --porcelain=v1 -z`. A rename or copy is
+/// `XY new\0old\0`: the old name is a record of its own with no status, and is skipped. Nothing
+/// slices by byte offset, so a multibyte name cannot panic (HNC-07).
+fn status_records(raw: &str) -> Vec<(String, &str)> {
+    let mut out = vec![];
+    let mut recs = raw.split('\0');
+    while let Some(rec) = recs.next() {
+        let (Some(xy), Some(path), Some(b' ')) = (
+            rec.get(..2),
+            rec.get(3..).filter(|p| !p.is_empty()),
+            rec.as_bytes().get(2).copied(),
+        ) else {
+            continue;
+        };
+        if xy.contains(['R', 'C']) {
+            recs.next();
+        }
+        out.push((xy.to_string(), path));
+    }
+    out
+}
+
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
     handles(m).then(|| dispatch(rt, m, p))
 }
@@ -188,12 +210,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
             });
             let mut files = vec![];
-            for ent in raw
-                .split('\0')
-                .filter(|e| e.len() > 3)
+            for (xy, path) in status_records(&raw)
+                .into_iter()
                 .take(p["limit"].as_u64().unwrap_or(200).min(1000) as usize)
             {
-                let path = &ent[3..];
                 let mtime = std::fs::metadata(Path::new(&dir).join(path))
                     .and_then(|m| m.modified())
                     .ok()
@@ -214,7 +234,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                     _ => Value::Null,
                 };
-                files.push(json!({"path": path, "status": clip(&ent[..2], 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
+                files.push(json!({"path": path, "status": clip(&xy, 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
             }
             let human = places.iter().any(|(_, c, _, h)| {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
@@ -318,5 +338,23 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             json!({"gate": null, "ready": null, "note": "no gate is set for this directory"}),
         )),
         other => Err(err("unknown_method", other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::status_records;
+
+    #[test]
+    fn status_records_handle_renames_and_multibyte_names() {
+        let raw = "R  new name.rs\0old.rs\0?? héllo/ü.txt\0 M a.rs\0\0é\0";
+        assert_eq!(
+            status_records(raw),
+            vec![
+                ("R ".to_string(), "new name.rs"),
+                ("??".to_string(), "héllo/ü.txt"),
+                (" M".to_string(), "a.rs"),
+            ]
+        );
     }
 }
