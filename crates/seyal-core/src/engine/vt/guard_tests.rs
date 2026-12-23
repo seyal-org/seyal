@@ -1,11 +1,17 @@
 use super::*;
 
+const GRID: Geometry = Geometry {
+    cols: 80,
+    rows: 24,
+    cell: (10, 20),
+};
+
 /// Everything the engine would receive for these reads, with nothing left held.
 fn through(reads: &[&[u8]]) -> Vec<u8> {
     let mut guard = Guard::default();
     let mut out = Vec::new();
     for read in reads {
-        out.extend_from_slice(guard.filter(read));
+        out.extend_from_slice(guard.filter(read, GRID));
     }
     out
 }
@@ -53,7 +59,10 @@ fn near_misses_pass_through_unchanged() {
 fn unaffected_input_is_not_copied() {
     let mut guard = Guard::default();
     let input = b"plain text, no escapes";
-    assert!(std::ptr::eq(guard.filter(input).as_ptr(), input.as_ptr()));
+    assert!(std::ptr::eq(
+        guard.filter(input, GRID).as_ptr(),
+        input.as_ptr()
+    ));
 }
 
 fn osc_bytes(number: &str, body: usize) -> Vec<u8> {
@@ -71,7 +80,7 @@ fn an_unterminated_osc_is_ended_after_its_cap_and_the_rest_dropped() {
             let all = osc_bytes(number, 4 << 20);
             let mut out = Vec::new();
             for chunk in all.chunks(read) {
-                out.extend_from_slice(guard.filter(chunk));
+                out.extend_from_slice(guard.filter(chunk, GRID));
             }
             let st = out.windows(2).filter(|w| w == b"\x1b\\").count();
             assert_eq!(st, 1, "{number}/{read}: one injected ST");
@@ -81,7 +90,7 @@ fn an_unterminated_osc_is_ended_after_its_cap_and_the_rest_dropped() {
                 out.len()
             );
             // The real terminator ends the drop, BEL is swallowed, and text goes on.
-            let after = guard.filter(b"\x07tail \x1b[0mmore").to_vec();
+            let after = guard.filter(b"\x07tail \x1b[0mmore", GRID).to_vec();
             assert_eq!(after, b"tail \x1b[0mmore", "{number}/{read}");
         }
     }
@@ -91,12 +100,12 @@ fn an_unterminated_osc_is_ended_after_its_cap_and_the_rest_dropped() {
 fn osc_52_keeps_room_for_the_largest_clipboard_write() {
     let mut guard = Guard::default();
     let write = format!("\x1b]52;c;{}\x07x", "A".repeat(MAX_CLIPBOARD_BYTES / 3 * 4));
-    assert_eq!(guard.filter(write.as_bytes()), write.as_bytes());
+    assert_eq!(guard.filter(write.as_bytes(), GRID), write.as_bytes());
     let mut open = osc_bytes("52", 2 * OSC52_CAP);
     open.extend_from_slice(b"\x1b\\z");
     let mut out = Vec::new();
     for chunk in open.chunks(4096) {
-        out.extend_from_slice(guard.filter(chunk));
+        out.extend_from_slice(guard.filter(chunk, GRID));
     }
     assert!(out.len() < OSC52_CAP + 64);
     assert!(out.ends_with(b"\x1b\\z"));
@@ -113,11 +122,11 @@ fn other_and_closed_sequences_pass_unchanged() {
     input.extend_from_slice(b"\x1b\\\x1b[31mred\x1b]7;file:///x\x07\x1b(B\x1b");
     let mut out = Vec::new();
     for chunk in input.chunks(777) {
-        out.extend_from_slice(guard.filter(chunk));
+        out.extend_from_slice(guard.filter(chunk, GRID));
     }
     // The last ESC is held until the byte after it arrives.
     assert_eq!(out, input[..input.len() - 1]);
-    assert_eq!(guard.filter(b"c"), b"\x1bc");
+    assert_eq!(guard.filter(b"c", GRID), b"\x1bc");
 }
 
 #[test]
@@ -130,4 +139,61 @@ fn a_sequence_cut_at_any_point_gives_the_same_bytes() {
         let reads: Vec<&[u8]> = input.chunks(read).collect();
         assert_eq!(through(&reads), whole, "reads of {read}");
     }
+}
+
+/// What the engine receives for one graphics command given in one read.
+fn command(control: &str, grid: Geometry) -> String {
+    let mut guard = Guard::default();
+    let input = format!("\x1b_G{control};AAAA\x1b\\");
+    String::from_utf8(guard.filter(input.as_bytes(), grid).to_vec()).unwrap()
+}
+
+#[test]
+fn placement_geometry_is_cut_down_to_the_grid() {
+    // ENG-03: r=4294967295 kept the engine busy for billions of steps.
+    let got = command(
+        "a=T,i=1,r=4294967295,c=99999999999999,X=4294967295,Y=4294967295",
+        GRID,
+    );
+    assert_eq!(got, "\x1b_Ga=T,i=1,r=24,c=80,X=10,Y=20;AAAA\x1b\\");
+    let got = command("a=p,w=4294967295,h=4294967295,z=-5,C=1", GRID);
+    assert_eq!(got, "\x1b_Ga=p,w=800,h=480,z=-5,C=1;AAAA\x1b\\");
+    // A value inside the grid is kept as written, and so are other keys and a single character.
+    let kept = "a=T,f=100,i=7,p=3,c=80,r=24,x=5,y=6,w=100,h=100,X=3,Y=4,C=0,m=1,q=2,t=d,o=z,U=1";
+    assert_eq!(command(kept, GRID), format!("\x1b_G{kept};AAAA\x1b\\"));
+    // Without a known cell size the pixel keys have loose limits, and the cell keys the grid's.
+    let unknown = Geometry {
+        cell: (0, 0),
+        ..GRID
+    };
+    let got = command("r=4294967295,h=4294967295,Y=4294967295", unknown);
+    assert_eq!(got, "\x1b_Gr=24,h=16777216,Y=65536;AAAA\x1b\\");
+}
+
+#[test]
+fn a_graphics_command_cut_anywhere_gives_the_same_bytes() {
+    let input =
+        b"x\x1b_Ga=T,r=999999999,c=5,i=2;QUJD\x1b\\y\x1b_Gq=1\x1b\\z\x1b_Hother\x1b\\".as_slice();
+    let want = through(&[input]);
+    assert_eq!(
+        String::from_utf8_lossy(&want),
+        "x\x1b_Ga=T,r=24,c=5,i=2;QUJD\x1b\\y\x1b_Gq=1\x1b\\z\x1b_Hother\x1b\\"
+    );
+    for read in [1, 2, 3, 7, 16] {
+        let reads: Vec<&[u8]> = input.chunks(read).collect();
+        assert_eq!(through(&reads), want, "reads of {read}");
+    }
+}
+
+#[test]
+fn an_oversized_graphics_header_is_dropped_whole() {
+    let mut guard = Guard::default();
+    let mut input = b"a\x1b_Gi=1".to_vec();
+    input.extend(std::iter::repeat_n(b'q', 100_000));
+    input.extend_from_slice(b";payload\x1b\\b");
+    let mut out = Vec::new();
+    for chunk in input.chunks(999) {
+        out.extend_from_slice(guard.filter(chunk, GRID));
+    }
+    assert_eq!(out, b"a\x1b\\b");
 }

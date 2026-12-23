@@ -89,6 +89,36 @@ fn osc(rng: &mut Rng) -> Vec<u8> {
     s
 }
 
+/// A placement size, up to the largest the protocol can say (ENG-03).
+fn geometry(rng: &mut Rng) -> u64 {
+    match rng.below(5) {
+        0 => rng.below(100_000) as u64,
+        1 => u64::from(u32::MAX),
+        2 => u64::from(u32::MAX) - rng.below(3) as u64,
+        3 => 1 << rng.below(33),
+        _ => rng.below(300) as u64,
+    }
+}
+
+/// A valid one-pixel image, then placements of it with sizes, source rectangles and offsets
+/// from nothing up to `u32::MAX`, as the engine would walk them row by row (ENG-03).
+fn placements(rng: &mut Rng) -> Vec<u8> {
+    let mut s = b"\x1b_Ga=t,f=24,s=1,v=1,i=9;/wAA\x1b\\".to_vec();
+    for _ in 0..rng.range(1, 4) {
+        let mut keys = format!("a={},i=9", rng.pick(&["p", "T"]));
+        for key in ["r", "c", "w", "h", "X", "Y"] {
+            if rng.chance(2, 3) {
+                keys += &format!(",{key}={}", geometry(rng));
+            }
+        }
+        if rng.chance(1, 4) {
+            keys += &format!(",z={},U={}", rng.below(5) as i64 - 2, rng.below(2));
+        }
+        s.extend_from_slice(format!("\x1b_G{keys}\x1b\\").as_bytes());
+    }
+    s
+}
+
 fn graphics(rng: &mut Rng) -> Vec<u8> {
     let (w, h) = (
         *rng.pick(&[0u64, 1, 8, 100, 20_000, u32::MAX as u64]),
@@ -100,8 +130,8 @@ fn graphics(rng: &mut Rng) -> Vec<u8> {
         rng.pick(&["24", "32", "100", "7"]),
         rng.below(5),
         rng.below(2),
-        rng.below(100_000),
-        rng.below(100_000),
+        geometry(rng),
+        geometry(rng),
         rng.pick(&["d", "f", "t", "s"]),
     );
     let payload = b64_encode(&rng.bytes_upto(4000));
@@ -123,7 +153,8 @@ fn long_osc(rng: &mut Rng) -> Vec<u8> {
 }
 
 fn segment(rng: &mut Rng) -> Vec<u8> {
-    match rng.below(15) {
+    match rng.below(16) {
+        15 => placements(rng),
         14 if rng.chance(1, 40) => long_osc(rng),
         14 => b"\x1b]66;n=2;x\x07\x1b]5522;type=read\x07\x1b]72;a\x1b\\".to_vec(),
         0 => rng.bytes_upto(300),
@@ -192,6 +223,10 @@ fn check_stream(bytes: &[u8], split: u64) {
     let mut rng = Rng::new(split);
     let (mut cols, mut rows) = (rng.range(1, 200) as u16, rng.range(1, 60) as u16);
     let mut e = VtEngine::with_scrollback(cols, rows, 1 << 20).expect("engine");
+    if rng.chance(1, 2) {
+        e.set_cell_size(rng.range(1, 30) as u32, rng.range(1, 60) as u32)
+            .expect("cell size");
+    }
     let mut at = 0;
     while at < bytes.len() {
         let top = [1, 7, 64, 4096, 1 << 16][rng.below(5)];
