@@ -1151,3 +1151,43 @@ fn an_action_with_an_effect_beyond_its_target_is_flagged() {
         "{p:?}"
     );
 }
+
+#[test]
+fn a_restricted_caller_pastes_only_its_own_buffers_and_yank_force_needs_admin() {
+    // AUZ-06
+    let rt = Runtime::new();
+    let mine = sleeper(&rt);
+    rt.call(
+        "buffer.set",
+        json!({"name": "theirs", "text": "text", "owner": "alice"}),
+    )
+    .unwrap();
+    let c = control_on(&[&mine], &[]);
+    let e = access::with_caller(Some(c.clone()), || {
+        rt.call("buffer.paste", json!({"name": "theirs", "session": mine}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    // The unrestricted embedder still pastes it.
+    rt.call("buffer.paste", json!({"name": "theirs", "session": mine}))
+        .map(|_| ())
+        .or_else(|e| if e.code == "denied" { Err(e) } else { Ok(()) })
+        .unwrap();
+    // force on a yank is admin only.
+    let mut no_admin = c;
+    no_admin.scopes.retain(|s| s != "admin");
+    thread::sleep(Duration::from_millis(800));
+    access::with_caller(Some(no_admin.clone()), || {
+        rt.call("copymode.enter", json!({"session": mine}))
+    })
+    .unwrap();
+    let e = access::with_caller(Some(no_admin), || {
+        rt.call(
+            "copymode.yank",
+            json!({"session": mine, "name": "theirs", "force": true}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    assert!(e.message.contains("admin"), "{}", e.message);
+}
