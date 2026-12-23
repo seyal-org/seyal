@@ -225,6 +225,15 @@ test.describe('axe', () => {
           await page.setViewportSize({ width, height: 900 });
           await gotoReady(page, route);
           await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
+          // A fade-in that is under way blends text into its background and axe would read that blend: wait until every finite
+          // animation and transition has ended (looping ones never end and are left alone).
+          await page.evaluate(async () => {
+            for (let i = 0; i < 20; i++) {
+              const running = document.getAnimations().filter((a) => a.effect?.getComputedTiming().iterations !== Infinity && a.playState === 'running');
+              if (running.length === 0) return;
+              await Promise.allSettled(running.map((a) => a.finished));
+            }
+          });
           const result = await new AxeBuilder({ page })
             .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa'])
             .analyze();
