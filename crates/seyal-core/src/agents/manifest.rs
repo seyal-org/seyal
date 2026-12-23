@@ -25,8 +25,6 @@ const MAX_TAIL: usize = 200;
 /// The entry whose rules every kind shares.
 pub const GENERIC: &str = "generic";
 
-mod generic_rules;
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
     pub id: String,
@@ -262,6 +260,10 @@ pub struct KindManifest {
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
+    /// What the profile this entry came from declares and the engine only stores (`profile.rs`);
+    /// `None` for an entry written as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<super::profile::ProfileMeta>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -271,324 +273,21 @@ pub struct Manifest {
     pub kinds: HashMap<String, KindManifest>,
     #[serde(default)]
     pub wrappers: Vec<String>,
-}
-
-fn r(id: &str, state: &str, contains: &[&str], approve: &[&str], deny: &[&str]) -> Rule {
-    Rule {
-        id: id.into(),
-        state: state.into(),
-        last_line: vec![],
-        contains: contains.iter().map(|s| s.to_string()).collect(),
-        tail: 25,
-        confidence: if state == "blocked" { "high" } else { "medium" }.into(),
-        approve_keys: approve.iter().map(|s| s.to_string()).collect(),
-        deny_keys: deny.iter().map(|s| s.to_string()).collect(),
-    }
-}
-
-fn perm(name: &str, args: &[&str], weakens: bool) -> Perm {
-    Perm {
-        name: name.into(),
-        args: args.iter().map(|s| s.to_string()).collect(),
-        weakens,
-    }
-}
-
-fn he(event: &str, report: &str) -> HookEvent {
-    HookEvent {
-        event: event.into(),
-        report: report.into(),
-    }
-}
-
-fn hr(event: &str, when: Option<(&str, &[&str])>, out: HookOut) -> HookRule {
-    HookRule {
-        event: event.into(),
-        when: when.map(|(field, values)| HookWhen {
-            field: field.into(),
-            values: values.iter().map(|v| v.to_string()).collect(),
-        }),
-        out,
-    }
-}
-
-fn blocked(wait: HookWait, detail: Option<&str>) -> HookOut {
-    HookOut::Blocked {
-        wait,
-        detail: detail.map(String::from),
-    }
-}
-
-fn idle(background: Option<&str>, reply: Option<&str>) -> HookOut {
-    HookOut::Idle {
-        background: background.map(String::from),
-        reply: reply.map(String::from),
-    }
-}
-
-fn path(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|s| s.to_string()).collect()
-}
-
-/// Claude-like transcript lines: `{"message": {"role": "assistant", "content": [{"type": "text",
-/// "text": ...}]}}`; tool use, tool results and thinking are other item types and never read.
-pub(crate) fn transcript_claude() -> TranscriptProfile {
-    TranscriptProfile {
-        roots: vec!["~/.claude/projects".into()],
-        select: TranscriptSelect {
-            path: path(&["message", "role"]),
-            equals: "assistant".into(),
-        },
-        text: TranscriptText {
-            path: path(&["message", "content"]),
-            item_types: path(&["text"]),
-            field: "text".into(),
-        },
-    }
-}
-
-/// Codex-like rollout lines: `{"payload": {"role": "assistant", "content": [{"type":
-/// "output_text", "text": ...}]}}`.
-pub(crate) fn transcript_codex() -> TranscriptProfile {
-    TranscriptProfile {
-        roots: vec!["~/.codex/sessions".into()],
-        select: TranscriptSelect {
-            path: path(&["payload", "role"]),
-            equals: "assistant".into(),
-        },
-        text: TranscriptText {
-            path: path(&["payload", "content"]),
-            item_types: path(&["output_text"]),
-            field: "text".into(),
-        },
-    }
-}
-
-/// The first agent's hook data. Claude only: a turn that ends on an API error sends no `Stop` (it
-/// is a failure, with the error as its detail), an auto-mode denial means no dialog is coming, a
-/// question has its own notification types, and a stop may list background tasks.
-fn hooks_claude() -> HookProfile {
-    use HookWait::{Approval, Input};
-    let n = "Notification";
-    let ty = "notification_type";
-    HookProfile {
-        opt_in_events: None,
-        transcript_field: Some("transcript_path".into()),
-        settings: path(&[".claude", "settings.json"]),
-        events: vec![
-            he("UserPromptSubmit", "working"),
-            he(n, "hook"),
-            he("PermissionRequest", "hook"),
-            he("Stop", "hook"),
-            he("Interrupt", "hook"),
-            he("SessionEnd", "hook"),
-            he("PostToolUse", "hook"),
-            he("StopFailure", "hook"),
-            he("PermissionDenied", "hook"),
-            he("SubagentStart", "subagent start"),
-            he("SubagentStop", "subagent stop"),
-        ],
-        rules: vec![
-            hr(
-                n,
-                Some((ty, &["permission_prompt"])),
-                blocked(Approval, None),
-            ),
-            hr(
-                n,
-                Some((ty, &["elicitation_dialog", "elicitation_url_dialog"])),
-                blocked(Input, None),
-            ),
-            // A dialog was answered or dismissed: the agent carries on.
-            hr(
-                n,
-                Some((ty, &["elicitation_response", "elicitation_complete"])),
-                HookOut::Working,
-            ),
-            // The turn is over and the agent waits for the next prompt.
-            hr(n, Some((ty, &["idle_prompt"])), idle(None, None)),
-            hr(
-                "PermissionRequest",
-                None,
-                blocked(Approval, Some("tool_name")),
-            ),
-            hr(
-                "Stop",
-                None,
-                idle(Some("background_tasks"), Some("last_assistant_message")),
-            ),
-            // Opt-in: a tool ran, so any approval for it was answered and the agent works.
-            hr("PostToolUse", None, HookOut::Working),
-            hr(
-                "StopFailure",
-                None,
-                HookOut::Failed {
-                    fields: path(&["error_details", "error"]),
-                },
-            ),
-            hr("PermissionDenied", None, HookOut::Working),
-            // A user interrupt ends the turn without a Stop, and the session ending leaves the
-            // pane at its shell: either way nothing is pending any more.
-            hr("Interrupt", None, idle(None, None)),
-            hr("SessionEnd", None, idle(None, None)),
-        ],
-    }
-}
-
-/// The second agent's hook data: no question or background event, so no such rows.
-fn hooks_codex() -> HookProfile {
-    HookProfile {
-        opt_in_events: None,
-        transcript_field: Some("transcript_path".into()),
-        settings: path(&[".codex", "hooks.json"]),
-        events: vec![
-            he("UserPromptSubmit", "working"),
-            he("PermissionRequest", "hook"),
-            he("Stop", "hook"),
-            he("Interrupt", "hook"),
-            he("SessionEnd", "hook"),
-            he("PostToolUse", "hook"),
-        ],
-        rules: vec![
-            hr("PostToolUse", None, HookOut::Working),
-            hr("Interrupt", None, idle(None, None)),
-            hr("SessionEnd", None, idle(None, None)),
-            hr(
-                "PermissionRequest",
-                None,
-                blocked(HookWait::Approval, Some("tool_name")),
-            ),
-            hr("Stop", None, idle(None, None)),
-        ],
-    }
+    /// Program names that run a script (`node`, `python3`): the script, not the interpreter, names
+    /// the agent (`identify.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interpreters: Vec<String>,
+    /// Launchers that fetch and run a named package (`npx`, `uv run`): the package names the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launchers: Vec<String>,
 }
 
 impl Manifest {
+    /// The built-in manifest: the bundled agent profiles (`profile.rs`), one TOML file per kind.
     pub fn builtin() -> Manifest {
-        let generic = KindManifest {
-            rules: generic_rules::rules(),
-            ..Default::default()
-        };
-        let claude = KindManifest {
-            process_names: vec!["claude".into()],
-            identify: vec!["claude".into()],
-            queue: true,
-            // From a recorded first screen: the folder trust dialog preselects "No, exit", so
-            // Enter must never be sent for a person; no approve keys, answer it natively.
-            rules: vec![r(
-                "trust-folder",
-                "blocked",
-                &["quick safety check", "enter to confirm"],
-                &[],
-                &["Escape"],
-            )],
-            command: vec!["claude".into()],
-            resume: vec!["claude".into(), "--resume".into()],
-            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
-            mcp_add: ["mcp", "add", "--scope", "user", "{name}", "--"]
-                .map(String::from)
-                .to_vec(),
-            order: 1,
-            model_args: vec!["--model".into(), "{}".into()],
-            permissions: vec![
-                perm("default", &[], false),
-                perm("plan", &["--permission-mode", "plan"], false),
-                perm("accept-edits", &["--permission-mode", "acceptEdits"], true),
-                perm("bypass", &["--dangerously-skip-permissions"], true),
-            ],
-            default_permission: Some("default".into()),
-            hooks: Some(hooks_claude()),
-            legacy_hooks: Some(LegacyHooks {
-                mechanism: LegacyMechanism::Json,
-                events: [
-                    ("UserPromptSubmit", "working"),
-                    ("PermissionRequest", "blocked"),
-                    ("Stop", "idle"),
-                ]
-                .map(|(e, st)| (e.to_string(), st.to_string()))
-                .to_vec(),
-                remove: vec!["Notification".into()],
-            }),
-            transcript: Some(transcript_claude()),
-            ..Default::default()
-        };
-        let codex = KindManifest {
-            process_names: vec!["codex".into()],
-            identify: vec!["codex".into()],
-            queue: true,
-            rules: vec![r(
-                "composer-idle",
-                "idle",
-                &["› ask ", " to do anything", "for shortcuts"],
-                &[],
-                &[],
-            )],
-            command: vec!["codex".into()],
-            resume: vec!["codex".into(), "resume".into()],
-            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
-            mcp_add: ["mcp", "add", "{name}", "--"].map(String::from).to_vec(),
-            order: 2,
-            model_args: vec!["--model".into(), "{}".into()],
-            effort_args: vec!["-c".into(), "model_reasoning_effort={}".into()],
-            efforts: vec!["low".into(), "medium".into(), "high".into()],
-            permissions: vec![
-                perm("read-only", &["--sandbox", "read-only"], false),
-                perm("workspace-write", &["--sandbox", "workspace-write"], false),
-                perm("full-access", &["--sandbox", "danger-full-access"], true),
-            ],
-            default_permission: Some("workspace-write".into()),
-            hooks: Some(hooks_codex()),
-            legacy_hooks: Some(LegacyHooks {
-                mechanism: LegacyMechanism::TomlNotify,
-                events: vec![("agent-turn-complete".into(), "idle".into())],
-                remove: vec![],
-            }),
-            transcript: Some(transcript_codex()),
-            ..Default::default()
-        };
-        let mut kinds = HashMap::new();
-        // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
-        // no resume form, until each is exercised.
-        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot"]
-            .into_iter()
-            .enumerate()
-        {
-            kinds.insert(
-                k.to_string(),
-                KindManifest {
-                    command: vec![k.into()],
-                    hide_presets: true,
-                    order: 3 + i as u32,
-                    ..Default::default()
-                },
-            );
-        }
-        kinds.insert(GENERIC.to_string(), generic);
-        kinds.insert("claude".to_string(), claude);
-        kinds.insert("codex".to_string(), codex);
-        let wrappers = vec![
-            "docker".into(),
-            "podman".into(),
-            "ssh".into(),
-            "sandbox-exec".into(),
-            "bwrap".into(),
-            "firejail".into(),
-            "nix".into(),
-            "limactl".into(),
-            "lima".into(),
-            "multipass".into(),
-            "devcontainer".into(),
-            "kubectl".into(),
-            "nsenter".into(),
-            "chroot".into(),
-            "colima".into(),
-            "orbctl".into(),
-        ];
-        Manifest {
-            version: 1,
-            kinds,
-            wrappers,
-        }
+        static BUILTIN: std::sync::LazyLock<Manifest> =
+            std::sync::LazyLock::new(super::profile::bundled);
+        BUILTIN.clone()
     }
 
     /// The rules that read `kind`'s screen, in order, each with where it comes from: the kind's
@@ -627,8 +326,16 @@ impl Manifest {
                 Ok(())
             }
         };
-        for wrapper in &self.wrappers {
+        for wrapper in self
+            .wrappers
+            .iter()
+            .chain(&self.interpreters)
+            .chain(&self.launchers)
+        {
             s(wrapper, "wrapper")?;
+        }
+        if self.interpreters.len() > MAX_KINDS || self.launchers.len() > MAX_KINDS {
+            return Err("too many interpreters or launchers".into());
         }
         for (k, m) in &self.kinds {
             if !crate::agent::valid_name(k) {
@@ -636,7 +343,7 @@ impl Manifest {
             }
             // Keep the v1 budget for customer rules independently of the inherited defaults.
             let rule_count = if k == GENERIC && m.rules.len() > MAX_RULES {
-                let stock = generic_rules::rules();
+                let stock = super::profile::stock_generic_rules();
                 if m.rules.len() > MAX_RULES + stock.len() {
                     return Err(format!("{k}: too many rules"));
                 }
@@ -944,9 +651,32 @@ pub struct Loaded {
     pub loaded_ms: u64,
 }
 
+/// Whether an incoming kind entry names a capability field (`kind`, `field`).
+type Named = Box<dyn Fn(&str, &str) -> bool>;
+
 pub struct Store {
     pub active: Loaded,
     pub history: Vec<Loaded>,
+    /// TOML profiles loaded through the action, kept across restarts (`profile_store.rs`).
+    pub persisted: super::profile_store::Persisted,
+    /// Startup files and saved loads that were not accepted, with why.
+    pub problems: Vec<String>,
+}
+
+/// Why manifest text was not read: it is neither JSON nor an acceptable profile.
+#[derive(Debug)]
+pub enum IncomingError {
+    Json(serde_json::Error),
+    Profile(super::profile::ProfileError),
+}
+
+impl std::fmt::Display for IncomingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json(e) => e.fmt(f),
+            Self::Profile(e) => e.fmt(f),
+        }
+    }
 }
 
 impl Default for Store {
@@ -961,6 +691,8 @@ impl Default for Store {
                 loaded_ms: now_ms(),
             },
             history: vec![],
+            persisted: Default::default(),
+            problems: vec![],
         }
     }
 }
@@ -1089,9 +821,36 @@ impl Store {
     /// manifest written before they existed would otherwise replace the whole record and silently
     /// drop them after an upgrade. A field the text does name, even emptied, is taken as written.
     /// MCP registration is kept only for an entry that has a launch command, which it needs.
-    fn parse_incoming(&self, text: &str) -> Result<Manifest, serde_json::Error> {
-        let mut incoming: Manifest = serde_json::from_str(text)?;
-        let raw: Value = serde_json::from_str(text)?;
+    fn parse_incoming(&self, text: &str) -> Result<Manifest, IncomingError> {
+        // JSON is a manifest; anything else must be one TOML agent profile (`profile.rs`).
+        let (mut incoming, named): (Manifest, Named) = if text.trim_start().starts_with('{') {
+            let incoming: Manifest = serde_json::from_str(text).map_err(IncomingError::Json)?;
+            let raw: Value = serde_json::from_str(text).map_err(IncomingError::Json)?;
+            (
+                incoming,
+                Box::new(move |name, field| raw["kinds"][name].get(field).is_some()),
+            )
+        } else {
+            let p = super::profile::parse(text).map_err(IncomingError::Profile)?;
+            let n = p.named;
+            let incoming = Manifest {
+                version: 1,
+                kinds: HashMap::from([(p.id, p.kind)]),
+                wrappers: p.wrappers,
+                interpreters: p.interpreters,
+                launchers: p.launchers,
+            };
+            (
+                incoming,
+                Box::new(move |_, field| match field {
+                    "resume" => n.resume,
+                    "mcp_list" | "mcp_add" => n.mcp,
+                    "hooks" => n.hooks,
+                    "legacy_hooks" => n.legacy_hooks,
+                    _ => n.transcript,
+                }),
+            )
+        };
         let stock = Manifest::builtin();
         for (name, kind) in incoming.kinds.iter_mut() {
             let Some(active) = stock
@@ -1102,7 +861,7 @@ impl Store {
             else {
                 continue;
             };
-            let named = |field: &str| raw["kinds"][name.as_str()].get(field).is_some();
+            let named = |field: &str| named(name.as_str(), field);
             let [resume, mcp_list, mcp_add, hooks, legacy_hooks, transcript] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
@@ -1203,6 +962,14 @@ impl Store {
             all_wrappers.dedup();
             merged.wrappers = all_wrappers;
         }
+        for (mine, new) in [
+            (&mut merged.interpreters, incoming.interpreters),
+            (&mut merged.launchers, incoming.launchers),
+        ] {
+            mine.extend(new);
+            mine.sort();
+            mine.dedup();
+        }
         merged.validate()?;
         let old = std::mem::replace(
             &mut self.active,
@@ -1221,7 +988,9 @@ impl Store {
     }
 
     pub fn rollback(&mut self) -> Result<(), String> {
+        let undone = self.active.sha256.clone();
         self.active = self.history.pop().ok_or("nothing to roll back to")?;
+        self.persisted.forget(&undone);
         Ok(())
     }
 
@@ -1229,7 +998,8 @@ impl Store {
         let mut kinds: Vec<String> = self.active.manifest.kinds.keys().cloned().collect();
         kinds.sort();
         json!({"source": self.active.source, "sha256": self.active.sha256, "version": self.active.manifest.version,
-            "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len()})
+            "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len(),
+            "saved_profiles": self.persisted.entries().len(), "problems": self.problems})
     }
 }
 

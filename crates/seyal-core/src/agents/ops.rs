@@ -515,7 +515,10 @@ impl Runtime {
             }
             i.manifest
                 .load(&text, &source, expect)
-                .map_err(|e| err("invalid_manifest", e))
+                .map_err(|e| err("invalid_manifest", e))?;
+            // A TOML profile is kept across restarts; a JSON manifest stays per daemon run.
+            i.manifest.persist_profile(&text, &source);
+            Ok(())
         })?;
         self.emit("agent.manifest", json!({"loaded": source}));
         Ok(self.x_inner(|i| i.manifest.active_info()))

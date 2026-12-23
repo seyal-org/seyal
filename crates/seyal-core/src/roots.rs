@@ -161,6 +161,8 @@ const STORES: &[&str] = &[
     "hosts.json",
     "work.json",
     "more.json",
+    // Agent profiles loaded through `agent.manifest_load` (`agents/profile_store.rs`).
+    "agent-profiles.json",
     "more",
     "work",
     "jobs",

@@ -64,6 +64,7 @@ fn content_readers_and_writers_never_reach_the_state_directory_even_under_a_root
         ("privacy.json", r#"{"patterns":[]}"#),
         ("tokens.json", r#"{"tokens":[]}"#),
         ("hosts.json", r#"{"hosts":[]}"#),
+        ("agent-profiles.json", r#"{"profiles":[]}"#),
         ("layout.json", r#"{"model":{}}"#),
     ] {
         std::fs::write(state.join(name), body).unwrap();
@@ -96,6 +97,7 @@ fn content_readers_and_writers_never_reach_the_state_directory_even_under_a_root
         "privacy.json",
         "tokens.json",
         "hosts.json",
+        "agent-profiles.json",
         "layout.json",
     ] {
         for (m, params) in [

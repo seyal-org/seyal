@@ -387,6 +387,13 @@ impl Runtime {
             .map(|d| d.join("work"));
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
+        // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
+        let agent_profiles = crate::agents::manifest::Store::with_overrides(
+            state_dir.as_deref(),
+            crate::userconfig::path()
+                .and_then(|p| p.parent().map(|d| d.join("agents")))
+                .as_deref(),
+        );
         let data_dir = state_file
             .as_ref()
             .and_then(|f| f.parent())
@@ -511,7 +518,7 @@ impl Runtime {
             }),
             agents: Mutex::new(HashMap::new()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
-            ext: Default::default(),
+            ext: crate::agents::Ext::new(agent_profiles),
             rx: crate::remote::hosts::State::new(data_dir.clone()),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
             more: Arc::new(crate::runtime::families::State::new(state_dir)),
@@ -1166,9 +1173,17 @@ impl Runtime {
                 if let Some(fg) = fg_pid
                     && let Some(comm) = self.foreground_name(&sid, fg)
                 {
-                    let proc_name = crate::agents::discover::base(&comm);
-                    for (kind, km) in &manifest.manifest.kinds {
-                        if km.process_names.contains(&proc_name) {
+                    // The one identification service: the executable, and for an interpreter or
+                    // launcher its command line.
+                    let found = crate::agents::identify::kind_of(
+                        &manifest.manifest,
+                        &comm,
+                        || crate::agents::discover::process_args(fg),
+                        None,
+                    )
+                    .map(|i| i.kind);
+                    for kind in manifest.manifest.kinds.keys() {
+                        if found.as_deref() == Some(kind.as_str()) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
                             let mut agents = self.agents.locked();
                             // One record per occupant: a session that already holds an agent (a

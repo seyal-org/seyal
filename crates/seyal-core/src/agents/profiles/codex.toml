@@ -1,0 +1,114 @@
+# Built-in profile for the `codex` kind (ADR-0006). Edit a copy in <config>/agents/codex.toml to override it.
+
+id = "codex"
+version = "2026.12.23.1"
+engine = 1
+display = "Codex"
+
+order = 2
+
+[detect]
+process_names = ["codex"]
+identify = ["codex"]
+
+[[detect.rules]]
+id = "composer-idle"
+state = "idle"
+contains = ["› ask ", " to do anything", "for shortcuts"]
+
+[launch]
+command = ["codex"]
+resume = ["codex", "resume", "{session}"]
+model_args = ["--model", "{value}"]
+effort_args = ["-c", "model_reasoning_effort={value}"]
+efforts = ["low", "medium", "high"]
+default_permission = "workspace-write"
+
+[[launch.permissions]]
+name = "read-only"
+args = ["--sandbox", "read-only"]
+weakens = false
+
+[[launch.permissions]]
+name = "workspace-write"
+args = ["--sandbox", "workspace-write"]
+weakens = false
+
+[[launch.permissions]]
+name = "full-access"
+args = ["--sandbox", "danger-full-access"]
+weakens = true
+
+[mcp]
+register = ["codex", "mcp", "add", "{name}", "--", "{launch...}"]
+list = ["codex", "mcp", "list"]
+
+[capabilities]
+queue = true
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = [".codex", "hooks.json"]
+transcript_field = "transcript_path"
+
+[[integration.hooks.events]]
+event = "UserPromptSubmit"
+report = "working"
+
+[[integration.hooks.events]]
+event = "PermissionRequest"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Stop"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Interrupt"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "SessionEnd"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostToolUse"
+report = "hook"
+
+[[integration.hooks.rules]]
+event = "PostToolUse"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Interrupt"
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "SessionEnd"
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "PermissionRequest"
+out = { state = "blocked", wait = "approval", detail = "tool_name" }
+
+[[integration.hooks.rules]]
+event = "Stop"
+out = { state = "idle" }
+
+[integration.legacy]
+mechanism = "toml_notify"
+events = [["agent-turn-complete", "idle"]]
+
+[transcript]
+roots = ["~/.codex/sessions"]
+
+[transcript.select]
+path = ["payload", "role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["payload", "content"]
+item_types = ["output_text"]
+field = "text"
