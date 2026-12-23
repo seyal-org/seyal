@@ -193,6 +193,10 @@
     "forward.close": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "forward.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "forward.open": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host_id:host] approvable=true schedulable=true",
+    "forward.rule_add": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
+    "forward.rule_edit": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
+    "forward.rule_list": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
+    "forward.rule_remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "forward.socket": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "gate.record": "scope=task effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "gate.require": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -554,5 +558,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 14
+  "policy_revision": 15
 }

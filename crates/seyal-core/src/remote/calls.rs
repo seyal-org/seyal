@@ -125,7 +125,9 @@ impl Runtime {
                 let to = dur(&p, 20_000);
                 if prof.managed_control && self.master_alive(&prof) {
                     self.set_conn(&prof.id, Conn::Up(Instant::now()));
-                    return Ok(self.host_view(&prof));
+                    let mut v = self.host_view(&prof);
+                    v["forwards"] = json!(self.auto_start_forwards(&prof));
+                    return Ok(v);
                 }
                 self.grant_kind_admit("host")?;
                 let r = if prof.managed_control {
@@ -136,13 +138,9 @@ impl Runtime {
                     }
                     r
                 } else {
-                    // Unmanaged: no shared connection; this is only a link test.
-                    let t = self.transport(&prof, to.as_secs())?;
-                    match t.run("true", None, to) {
-                        Ok(o) if o.status == Some(0) => Ok(()),
-                        Ok(o) => Err((ssh::classify(&o.stderr), o.stderr)),
-                        Err(e) => Err((Fail::Timeout, e)),
-                    }
+                    // Unmanaged: no shared connection; this is only a sign-in test, and it runs
+                    // no remote command (#446).
+                    self.link_test(&prof, to)
                 };
                 match r {
                     Ok(()) => {
@@ -154,6 +152,11 @@ impl Runtime {
                         let mut v = self.host_view(&prof);
                         if prof.forward_agent {
                             v["warning"] = json!("agent forwarding is on for this host");
+                        }
+                        // CONN-005: the host's auto-start forward rules open with an explicit
+                        // connect only (over the managed connection).
+                        if prof.managed_control {
+                            v["forwards"] = json!(self.auto_start_forwards(&prof));
                         }
                         Ok(v)
                     }
@@ -197,6 +200,7 @@ impl Runtime {
             "host.ports" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+                // census: host.ports
                 let o = self.host_run(&prof, ports::DISCOVER_CMD, None, dur(&p, 15_000))?;
                 Self::ports_result(&o)
             }
@@ -207,26 +211,40 @@ impl Runtime {
                 Self::ports_result(&o)
             }
             "forward.open" => self.forward_open(&p),
+            "forward.rule_add"
+            | "forward.rule_edit"
+            | "forward.rule_remove"
+            | "forward.rule_list" => self.forward_rules_call(m, p),
             "forward.socket" => self.forward_socket(&p),
             "forward.list" => {
                 let f = self.rx.fwd.locked();
                 let want = p["host_id"].as_str();
-                Ok(json!(
-                    f.items
-                        .iter()
-                        .filter(|x| want.is_none_or(|w| x.host_id == w))
-                        .map(|x| {
-                            let mut v = x.view();
-                            // The path of a socket forward reaches the remote daemon at full scope:
-                            // only a caller that holds every scope sees it (see forward.socket).
-                            if x.socket.is_some() && !holds_every_scope() {
-                                v["socket"] = Value::Null;
-                                v["listen"] = json!("withheld: use host.api with this forward_id");
-                            }
-                            v
-                        })
-                        .collect::<Vec<_>>()
-                ))
+                let mut out: Vec<Value> = f
+                    .items
+                    .iter()
+                    .filter(|x| want.is_none_or(|w| x.host_id == w))
+                    .map(|x| {
+                        let mut v = x.view();
+                        // The path of a socket forward reaches the remote daemon at full scope:
+                        // only a caller that holds every scope sees it (see forward.socket).
+                        if x.socket.is_some() && !holds_every_scope() {
+                            v["socket"] = Value::Null;
+                            v["listen"] = json!("withheld: use host.api with this forward_id");
+                        }
+                        v
+                    })
+                    .collect();
+                // CONN-005: what ended or failed lately, newest first, only when asked.
+                if p["include_ended"].as_bool().unwrap_or(false) {
+                    out.extend(
+                        f.ended
+                            .iter()
+                            .rev()
+                            .filter(|e| want.is_none_or(|w| e.view["host_id"] == w))
+                            .map(|e| e.view.clone()),
+                    );
+                }
+                Ok(json!(out))
             }
             "forward.close" => {
                 let id = need(&p, "forward_id")?;
@@ -240,29 +258,14 @@ impl Runtime {
                     f.items.remove(i)
                 };
                 let prof = self.host(&x.host_id)?;
-                if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
-                    let mut cmd = crate::childenv::command(ssh::program());
-                    cmd.args(ssh::argv_forward(
-                        &prof,
-                        Some(&c),
-                        5,
-                        &["-O", "cancel", x.flag(), &x.spec],
-                    ));
-                    let _ = crate::remote::run(cmd, None, Duration::from_secs(8));
-                }
-                if let Some(s) = &x.socket {
-                    let _ = std::fs::remove_file(s);
-                }
-                self.emit(
-                    "forward.closed",
-                    json!({"forward_id": x.id, "host_id": x.host_id, "reason": "closed"}),
-                );
+                self.end_forward(x, Some(&prof), "closed");
                 Ok(Value::Null)
             }
             "host.copy_to" | "host.copy_from" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 120_000);
+                // census: host.copy_to, host.copy_from
                 let t = self.transport(&prof, 20)?;
                 let o = copy::Opts {
                     overwrite: p["overwrite"].as_bool().unwrap_or(false),
@@ -657,6 +660,7 @@ impl Runtime {
         let port_route = prof
             .port
             .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
+        // census: remote.open_session
         let result = self.spawn_saved_host_session(
             &session,
             &ssh::pane_argv(&prof),

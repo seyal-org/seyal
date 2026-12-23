@@ -3,11 +3,13 @@
 //! `ssh` runs non-interactively (BatchMode) so a missing key fails instead of prompting.
 
 mod calls;
+pub mod census;
 mod conn;
 pub mod copy;
 pub mod discover;
 pub mod environments;
 pub mod forward;
+pub mod forward_rules;
 mod forwards;
 pub(crate) mod host_calls;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
@@ -70,6 +72,7 @@ fn base(host: &str, timeout: Duration) -> R<Command> {
     if !valid_host(host) {
         return Err("invalid host".into());
     }
+    // census: remote.exec, remote.read_file, remote.write_file
     let mut c = crate::childenv::command(ssh_program());
     c.args(HARDEN);
     c.args([
@@ -196,6 +199,7 @@ pub fn session_argv(host: &str) -> R<Vec<String>> {
     if !valid_host(host) {
         return Err("invalid host".into());
     }
+    // census: remote.session
     let mut a = vec![ssh_program(), "-tt".to_string()];
     a.extend(HARDEN.iter().map(|s| s.to_string()));
     a.extend(

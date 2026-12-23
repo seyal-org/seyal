@@ -110,12 +110,16 @@ fn a_rejected_host_key_shows_its_reason_and_only_an_explicit_retry_forces() {
 fn rows_offer_focus_only_when_a_pane_runs_there() {
     let mut app = app();
     let alpha = |app: &App| items(app).into_iter().find(|i| i.label == "alpha").unwrap();
-    assert_eq!(alpha(&app).actions(), [Action::OpenPane]);
+    // A connected saved host also offers its Forwards view (CONN-005).
+    assert_eq!(alpha(&app).actions(), [Action::OpenPane, Action::Forwards]);
     let mut row = crate::app::panels::pane_rows(&json!({"rows":[
         {"pane":"p1","title":"t","host":"me@alpha.example"}]}));
     assert_eq!(row[0].host.as_deref(), Some("me@alpha.example"));
     app.panels.rows.append(&mut row);
-    assert_eq!(alpha(&app).actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(
+        alpha(&app).actions(),
+        [Action::Focus, Action::OpenPane, Action::Forwards]
+    );
     assert_eq!(alpha(&app).panes, ["p1"]);
 }
 
@@ -152,8 +156,14 @@ fn saved_pane_focus_uses_profile_identity_and_ad_hoc_matching_is_unambiguous() {
         .unwrap();
     assert_eq!(alpha.panes, ["saved-one"]);
     assert_eq!(alias.panes, ["saved-two"]);
-    assert_eq!(alpha.actions(), [Action::Focus, Action::OpenPane]);
-    assert_eq!(alias.actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(
+        alpha.actions(),
+        [Action::Focus, Action::OpenPane, Action::Forwards]
+    );
+    assert_eq!(
+        alias.actions(),
+        [Action::Focus, Action::OpenPane, Action::Forwards]
+    );
 }
 
 #[test]

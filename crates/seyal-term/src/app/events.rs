@@ -519,6 +519,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
                 }
+                if name.starts_with("forward.") {
+                    self.forwards_answered();
+                }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")
                     || name.starts_with("tab.")

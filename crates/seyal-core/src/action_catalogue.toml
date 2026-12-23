@@ -981,3 +981,31 @@ description = "Show which context a pane is on, when that is known."
 group = "Connections"
 visibility = "automation"
 keywords = ["kubectl", "cluster", "namespace"]
+# Saved forward rules and SOCKS forwards (#450). The Connections popover has its own Forwards section.
+["forward.rule_add"]
+title = "Save Forward Rule…"
+description = "Save a port forward or SOCKS proxy on a host to open again later."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_edit"]
+title = "Edit Forward Rule…"
+description = "Change a saved port forward."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_remove"]
+title = "Remove Forward Rule…"
+description = "Delete a saved port forward and close it if open."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_list"]
+title = "Forward Rules"
+description = "Show a host's saved port forwards and whether each is open."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]

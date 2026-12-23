@@ -104,6 +104,10 @@ const NEVER: &[&str] = &[
     "host.add",
     "host.edit",
     "host.remove",
+    // Saved forward rules are host administration too (an auto-start rule opens on connect).
+    "forward.rule_add",
+    "forward.rule_edit",
+    "forward.rule_remove",
     "host.api",
     "remote.open_session",
 ];
