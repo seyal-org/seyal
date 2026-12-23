@@ -117,6 +117,40 @@ pub struct Browsers {
     next: Mutex<u64>,
     /// Reserved while starting, so the instance cap holds under concurrent opens.
     starting: Mutex<usize>,
+    /// Profiles left by a daemon that died have been swept (once, at the first open).
+    swept: std::sync::atomic::AtomicBool,
+    /// Panes seen open while owning a browser: only one that was seen and has since gone closes
+    /// its browsers (an owner that was never in the layout is left alone).
+    seen: Mutex<std::collections::BTreeSet<String>>,
+}
+
+/// Longest `browser.open` waits for its url to load: a page that never finishes must not pin an
+/// instance for long (BRW-06).
+const MAX_OPEN_WAIT_MS: u64 = 120_000;
+
+/// Removes profile directories whose daemon is gone. A name is `<id>-<pid>-<n>`; one whose pid
+/// still runs is another daemon's live browser and is left alone.
+fn sweep_stale_profiles(dir: &std::path::Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir.join("profiles")) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let mut parts = name.rsplitn(3, '-');
+        let (_n, pid) = (
+            parts.next(),
+            parts.next().and_then(|p| p.parse::<i32>().ok()),
+        );
+        let Some(pid) = pid else { continue };
+        if pid != std::process::id() as i32
+            && !crate::platform::sys::exists_any_owner(pid)
+            && std::fs::remove_dir_all(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 impl Drop for Browsers {
@@ -178,7 +212,46 @@ fn may_use(b: &Browser, panes: &Option<Vec<String>>) -> bool {
     }
 }
 
+impl Browsers {
+    /// Closes the browsers that died (so they stop holding an instance) and those whose pane is
+    /// gone (BRW-02, BRW-07). `pane_open` says whether a pane still exists.
+    pub(crate) fn reap(&self, pane_open: impl Fn(&str) -> bool) {
+        let gone: Vec<Arc<Browser>> = {
+            let mut open = self.open.locked();
+            let mut seen = self.seen.locked();
+            for owner in open.values().filter_map(|b| b.owner()) {
+                if pane_open(owner) {
+                    seen.insert(owner.to_string());
+                }
+            }
+            let ids: Vec<String> = open
+                .iter()
+                .filter(|(_, b)| {
+                    !b.alive() || b.owner().is_some_and(|o| !pane_open(o) && seen.contains(o))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| open.remove(id)).collect()
+        };
+        for b in gone {
+            b.close();
+        }
+    }
+}
+
 impl Runtime {
+    /// The pack's timer: closes what [`Browsers::reap`] says is finished.
+    pub(crate) fn browser_reap(&self, bs: &Browsers) {
+        let panes: Vec<String> = self
+            .model
+            .locked()
+            .panes
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        bs.reap(|pane| panes.iter().any(|p| p == pane));
+    }
+
     fn browser_dir(&self) -> PathBuf {
         let base = self.st.dir.clone().unwrap_or_else(|| {
             std::env::temp_dir().join(format!("seyal-{}", crate::remote::hosts::current_uid()))
@@ -204,6 +277,10 @@ impl Runtime {
     }
 
     fn browser_open(self: &Arc<Self>, bs: &Browsers, a: &A) -> CallResult {
+        self.browser_reap(bs);
+        if !bs.swept.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            sweep_stale_profiles(&self.browser_dir());
+        }
         let max = self.setting_int("browser.max_instances").max(1) as usize;
         {
             let mut starting = bs.starting.locked();
@@ -280,17 +357,21 @@ impl Runtime {
         .map_err(e)?;
         let browser = Arc::new(browser);
         let mut out = browser.info();
+        // In the map before it navigates, so browser.close can end a load that never finishes.
+        bs.open.locked().insert(id.clone(), browser.clone());
+        self.browser_reap(bs);
         if let Some(url) = &a.url {
-            let timeout = Duration::from_millis(a.timeout_ms.unwrap_or(30_000));
+            let timeout =
+                Duration::from_millis(a.timeout_ms.unwrap_or(30_000).min(MAX_OPEN_WAIT_MS));
             match browser.navigate(url, timeout) {
                 Ok(c) => out["page"] = c,
                 Err(x) => {
+                    bs.open.locked().remove(&id);
                     browser.close();
                     return Err(e(x));
                 }
             }
         }
-        bs.open.locked().insert(id.clone(), browser);
         self.emit(
             "browser.opened",
             json!({"browser": id, "owner_pane": owner, "headed": headed}),
@@ -370,5 +451,25 @@ impl Runtime {
                 .map_err(e)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_profiles_of_dead_daemons_are_swept_and_live_ones_kept() {
+        // BRW-02: names are <id>-<pid>-<n>; pid 2^31-2 does not exist.
+        let dir = crate::test_support::unique_dir("browser-sweep");
+        let profiles = dir.join("profiles");
+        let dead = profiles.join("b1-2147483646-0");
+        let mine = profiles.join(format!("b2-{}-0", std::process::id()));
+        let odd = profiles.join("not-a-profile");
+        for d in [&dead, &mine, &odd] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        assert_eq!(sweep_stale_profiles(&dir), 1);
+        assert!(!dead.exists() && mine.exists() && odd.exists());
     }
 }

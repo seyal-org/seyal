@@ -18,8 +18,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-/// Largest message accepted from the browser (full-page screenshots are the big ones).
-pub(crate) const MAX_MESSAGE: usize = 64 << 20;
+/// Largest message accepted from the browser (full-page screenshots are the big ones). Past it
+/// the connection ends and the owner kills the browser; the parse of a message this large runs in
+/// the daemon, so the cap is no larger than the biggest screenshot needs.
+pub(crate) const MAX_MESSAGE: usize = 32 << 20;
 
 /// Called on the reader thread for each event: `(method, session id, params)`. It must not wait
 /// for a response (the reader is what delivers it); `Cdp::send` is fine.
