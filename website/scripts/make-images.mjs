@@ -62,27 +62,27 @@ const SOURCES = [
   {
     id: 'handover-idle',
     file: 'docs/screens/40-handover-idle.png',
-    commit: 'e805a7718',
+    commit: 'b17bdb78d',
   },
   {
     id: 'handover-working',
     file: 'docs/screens/41-handover-working.png',
-    commit: 'e805a7718',
+    commit: 'b17bdb78d',
   },
   {
     id: 'handover-done',
     file: 'docs/screens/42-handover-done.png',
-    commit: 'e805a7718',
+    commit: 'b17bdb78d',
   },
   {
     id: 'approval-ask',
     file: 'docs/screens/43-approval-ask.png',
-    commit: 'e805a7718',
+    commit: 'b17bdb78d',
   },
   {
     id: 'approval-allowed',
     file: 'docs/screens/44-approval-allowed.png',
-    commit: 'e805a7718',
+    commit: 'b17bdb78d',
   },
 ];
 const WIDTHS = [640, 1280, 1920];
