@@ -183,7 +183,7 @@ fn a_graphics_command_cut_anywhere_gives_the_same_bytes() {
     let want = through(&[input]);
     assert_eq!(
         String::from_utf8_lossy(&want),
-        "x\x1b_Ga=T,r=24,c=5,i=2;QUJD\x1b\\y\x1b_Gq=1\x1b\\z\x1b\\"
+        "x\x1b_Ga=T,r=24,c=5,i=2;QUJD\x1b\\y\x1b_Gq=1\x1b\\z\x1b_\x1b\\"
     );
     for read in [1, 2, 3, 7, 16] {
         let reads: Vec<&[u8]> = input.chunks(read).collect();
@@ -201,7 +201,7 @@ fn an_oversized_graphics_header_is_dropped_whole() {
     for chunk in input.chunks(999) {
         out.extend_from_slice(guard.filter(chunk, GRID));
     }
-    assert_eq!(out, b"a\x1b\\b");
+    assert_eq!(out, b"a\x1b_\x1b\\b");
 }
 
 /// One chunk of a direct raw load: `first` carries the keys that describe it.
@@ -212,12 +212,14 @@ fn load_chunk(keys: &str, base64_bytes: usize) -> Vec<u8> {
     v
 }
 
-/// Drops the `ESC \` a refused command leaves behind: a string terminator the engine ignores.
+/// Drops what a refused command leaves behind: an empty string, `ESC _` and `ESC \`, which the
+/// engine ignores.
 fn without_st(bytes: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
-        if bytes[at..].starts_with(b"\x1b\\") {
+        let empty_apc = bytes[at..].starts_with(b"\x1b_") && bytes.get(at + 2) != Some(&b'G');
+        if empty_apc || bytes[at..].starts_with(b"\x1b\\") {
             at += 2;
         } else {
             out.push(bytes[at]);
@@ -415,4 +417,15 @@ fn only_a_graphics_command_goes_through_an_apc_sos_or_pm_string() {
         let out = guard.filter(input.as_bytes(), GRID).to_vec();
         assert_eq!(out, format!("a\x1b{intro}Gi=1,X=10;AAAA\x1b\\b").as_bytes());
     }
+}
+
+#[test]
+fn a_dropped_string_still_ends_an_open_osc_in_the_engine() {
+    // fuzz_terminal case 0x246abe5c6b9686f5: an ESC inside an OSC 52 ends it for the engine, and
+    // the `X` after it starts a string the guard drops. If the engine never saw that ESC, the
+    // BEL later would end the OSC and deliver a payload that was already cut.
+    let mut guard = Guard::default();
+    let out = guard.filter(b"\x1b]52;;QUJD\x1bXjunk\x07z", GRID).to_vec();
+    let out = String::from_utf8_lossy(&out);
+    assert!(out.contains("QUJD\x1bX"), "{out:?}");
 }
