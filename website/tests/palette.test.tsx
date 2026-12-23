@@ -30,8 +30,8 @@ describe('palette', () => {
   });
 
   it.each([
-    ['Ctrl+K', { key: 'k', ctrlKey: true }],
-    ['Cmd+K', { key: 'k', metaKey: true }],
+    ['Ctrl+Shift+P', { key: 'P', ctrlKey: true, shiftKey: true }],
+    ['Cmd+Shift+P', { key: 'P', metaKey: true, shiftKey: true }],
     ['slash', { key: '/' }],
   ])('opens with %s and focuses the combobox', async (_n, init) => {
     setup();
@@ -47,13 +47,13 @@ describe('palette', () => {
     field.focus();
     fireEvent.keyDown(field, { key: '/' });
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.keyDown(field, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(field, { key: 'P', ctrlKey: true, shiftKey: true });
     await dialog();
   });
 
   it('follows the combobox pattern and lists featured pages first', async () => {
     setup();
-    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
     const combo = await screen.findByRole('combobox');
     const options = within(screen.getByRole('listbox')).getAllByRole('option');
     expect(options).toHaveLength(PAGES.filter((p) => p.featured).length);
@@ -66,7 +66,7 @@ describe('palette', () => {
   it('moves with arrows (clamped), filters, and opens the chosen page with Enter', async () => {
     const user = userEvent.setup();
     setup();
-    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
     const combo = await screen.findByRole('combobox');
     await user.keyboard('{ArrowDown}');
     const options = screen.getAllByRole('option');
@@ -85,7 +85,7 @@ describe('palette', () => {
   it('shows an empty state without an empty listbox', async () => {
     const user = userEvent.setup();
     setup();
-    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
     const combo = await screen.findByRole('combobox');
     await user.type(combo, 'zzzzqq');
     await waitFor(() => expect(screen.queryByRole('listbox')).toBeNull());
@@ -109,9 +109,9 @@ describe('palette', () => {
 
   it('toggles closed with the shortcut and closes on an outside press', async () => {
     setup();
-    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
     await dialog();
-    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
+    fireEvent.keyDown(document.body, { key: 'P', ctrlKey: true, shiftKey: true });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     fireEvent.keyDown(document.body, { key: '/' });
     await dialog();
@@ -147,9 +147,9 @@ describe('palette', () => {
     expect(push).toHaveBeenCalledWith('/security/');
   });
 
-  it('ignores Ctrl+Shift+K and slash in textareas and contenteditable', async () => {
+  it('ignores Ctrl+K and slash in textareas and contenteditable', async () => {
     setup();
-    fireEvent.keyDown(document.body, { key: 'K', ctrlKey: true, shiftKey: true });
+    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true });
     const area = document.createElement('textarea');
     const editable = document.createElement('div');
     editable.contentEditable = 'true';

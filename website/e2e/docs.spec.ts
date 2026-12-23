@@ -105,7 +105,7 @@ test.describe('search', () => {
     const requests: string[] = [];
     page.on('request', (r) => requests.push(r.url()));
     await gotoReady(page, '/docs/');
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Control+Shift+P');
     const dialog = page.getByRole('dialog', { name: 'Jump to anything' });
     await expect(dialog).toBeVisible();
     expect(requests.filter((u) => u.includes('/pagefind/'))).toEqual([]);
@@ -128,7 +128,7 @@ test.describe('search', () => {
 
   test('pages still match with no docs hit', async ({ page }) => {
     await gotoReady(page, '/');
-    await page.keyboard.press('Control+k');
+    await page.keyboard.press('Control+Shift+P');
     await page.getByRole('combobox').fill('changelog');
     await expect(page.getByRole('dialog').getByRole('option', { name: /Changelog/ })).toBeVisible();
   });

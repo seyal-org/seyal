@@ -57,7 +57,7 @@ test('interaction latency proxy: palette, theme and motion toggles respond withi
   });
   await gotoReady(page, '/');
   await page.waitForTimeout(3500);
-  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Control+Shift+P');
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Light theme' }).click();
