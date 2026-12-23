@@ -43,6 +43,7 @@ mod ship;
 pub(crate) mod spawn;
 pub(crate) mod task;
 mod task_budget;
+mod task_limits;
 mod task_store;
 mod task_table;
 pub(crate) mod transcript;
