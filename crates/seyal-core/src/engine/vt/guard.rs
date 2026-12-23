@@ -149,13 +149,19 @@ fn is_apc_end(b: u8) -> bool {
 /// value within the limit is kept as written. Other keys are copied untouched. What the engine
 /// derives from the image's own size, when only one of `r` and `c` is given, is not bounded
 /// here.
-fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) -> Keys {
+fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) -> Option<Keys> {
     let (cols, rows) = (u64::from(geometry.cols), u64::from(geometry.rows));
     let (cw, ch) = (u64::from(geometry.cell.0), u64::from(geometry.cell.1));
     let source = |cell: u64, cells: u64| if cell > 0 { cells * cell } else { 1 << 24 };
     let offset = |cell: u64| if cell > 0 { cell } else { 1 << 16 };
     let mut keys = Keys::default();
     for (n, pair) in header.split(|&b| b == b',').enumerate() {
+        if header.is_empty() {
+            break;
+        }
+        if !well_formed(pair) {
+            return None;
+        }
         if n > 0 {
             out.push(b',');
         }
@@ -191,7 +197,24 @@ fn clamp_placement(header: &[u8], geometry: Geometry, out: &mut Vec<u8>) -> Keys
     if keys.medium != b'd' {
         keys.more = false;
     }
-    keys
+    Some(keys)
+}
+
+/// `k=v` with a letter for `k` and for `v` digits, one printable character, or (for the signed
+/// keys) a minus sign and digits: the only forms the engine's own reader accepts. It reads
+/// anything else as a malformed command; one with a stray non-ASCII byte in a value was seen to
+/// make it spin and then overflow, so such a command is not passed on.
+fn well_formed(pair: &[u8]) -> bool {
+    let [key, b'=', value @ ..] = pair else {
+        return false;
+    };
+    let digits = |v: &[u8]| !v.is_empty() && v.iter().all(u8::is_ascii_digit);
+    key.is_ascii_alphabetic()
+        && (digits(value)
+            || matches!(value, [c] if (0x21..=0x7e).contains(c))
+            || (matches!(key, b'z' | b'H' | b'V')
+                && value.first() == Some(&b'-')
+                && digits(&value[1..])))
 }
 
 /// What a graphics command says about its load.
@@ -428,11 +451,18 @@ impl Seq {
         out: &mut Vec<u8>,
     ) -> Payload {
         let mut shown = Vec::with_capacity(header.len());
-        let keys = clamp_placement(header, geometry, &mut shown);
         let mut payload = Payload {
             drop: false,
             track: false,
             bytes: 0,
+        };
+        let Some(keys) = clamp_placement(header, geometry, &mut shown) else {
+            // Malformed: refused whole, and so is the rest of a load it may belong to.
+            if let Some(transfer) = self.transfer.as_mut() {
+                transfer.dropping = true;
+            }
+            payload.drop = true;
+            return payload;
         };
         if matches!(keys.action, b't' | b'T') {
             // While a load is open every transmit command continues it, as in the engine.
