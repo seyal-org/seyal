@@ -129,11 +129,13 @@ fn inventory_lists_manifest_defined_agents_and_bob_without_claiming_qualificatio
         .find(|h| h["kind"] == "customx")
         .expect("customx listed");
     assert_eq!(custom["installed"], true, "sh is on PATH: {custom}");
+    assert_eq!(custom["source"], "manifest", "{custom}");
     let bob = after
         .iter()
         .find(|h| h["kind"] == "bob")
         .expect("bob listed");
     assert!(bob["installed"].is_boolean(), "{bob}");
+    assert_eq!(bob["source"], "builtin", "{bob}");
     assert!(
         after.iter().all(|h| h["qualified"] == false),
         "no kind is qualified by an inventory"

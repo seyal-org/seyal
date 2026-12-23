@@ -24,7 +24,7 @@ use crate::work::now_ms;
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "integration.inventory",
-        description: "Known agent harnesses: installed path, optional version (versions:true runs `<exe> --version`), resume support, hook support. Nothing is marked qualified",
+        description: "Known agent harnesses (source: builtin or manifest): installed path, optional version (versions:true runs `<exe> --version`), resume support, hook support. Nothing is marked qualified",
         scope: "read",
         params: "{versions?}",
     },
@@ -546,6 +546,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             kinds.sort_by_key(|(n, k)| {
                 (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone())
             });
+            let shipped = crate::agents::manifest::Manifest::builtin();
             let items: Vec<Value> = kinds
                 .into_iter()
                 .map(|(k, km)| {
@@ -556,7 +557,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     // named only by a process-name entry is detection data, so it is never executed.
                     let launch = exe.as_ref().filter(|_| versions && !km.command.is_empty());
                     let version = launch.and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
-                    json!({"kind": k, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
+                    // "builtin" while the kind still launches what the shipped manifest says;
+                    // "manifest" for a user-defined kind or a user override of a built-in command.
+                    let source = if shipped.kinds.get(k).is_some_and(|b| b.command == km.command) { "builtin" } else { "manifest" };
+                    json!({"kind": k, "source": source, "installed": exe.is_some(), "path": exe, "version": version, "version_source": version.as_ref().map(|_| "observed: --version output"),
                         "resume": !km.resume.is_empty(), "hook_snippet": km.legacy_hooks.is_some() || km.hooks.is_some(),
                         "qualified": false, "structured_state": "only through the report channel if the harness is configured to send it (claimed)"})
                 })
