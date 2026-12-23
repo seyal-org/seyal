@@ -84,7 +84,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "update.channel",
-        description: "Show or set the update channel (stable|preview). Opt-in, local setting only; this daemon makes no network calls",
+        description: "Show or set the update channel (stable|preview). Opt-in, local setting only; this action makes no network call",
         scope: "admin",
         params: "{set?}",
     },
