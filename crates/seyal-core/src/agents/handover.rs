@@ -341,6 +341,7 @@ impl Runtime {
                         t.created_ms,
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
                             "status": t.status, "delivery": t.delivery, "depth": t.depth,
+                            "timed_out": t.delivery == "timed_out",
                             "age_ms": now_ms().saturating_sub(t.created_ms),
                             "result": t.result.as_ref().map(|(r, at)| json!({"text": r, "at_ms": at, "source": "claimed", "untrusted": true}))}),
                     )

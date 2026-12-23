@@ -27,10 +27,10 @@ pub(crate) const TERMINAL: &[&str] = &[
 ];
 const MAX_AWAIT_TASKS: usize = 16;
 const AWAIT_DEFAULT_MS: u64 = 60_000;
-const AWAIT_MAX_MS: u64 = 600_000;
 /// Longest result text kept on a task and returned by an await.
 const RESULT_MAX: usize = 16 * 1024;
-const DEFAULT_DELIVERY_SECS: u64 = 600;
+/// The setting's default: how long a task waits to be delivered, and the longest one await.
+pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
@@ -88,6 +88,13 @@ impl Runtime {
             "agent.task_cancel" => self.x_task_cancel(p),
             _ => return None,
         })
+    }
+
+    /// `agent.task_wait_secs`: how long delivery of a task or handover waits for its agent, and
+    /// the longest one `agent.await` call (both can be set per call). Nothing waits forever.
+    pub(super) fn task_wait_secs(&self) -> u64 {
+        self.setting_u64("agent.task_wait_secs", TASK_WAIT_SECS)
+            .clamp(1, 3600)
     }
 
     // ------------------------------------------------------------------ agent.task
@@ -403,7 +410,7 @@ impl Runtime {
             };
             let secs = p["delivery_timeout_secs"]
                 .as_u64()
-                .unwrap_or(DEFAULT_DELIVERY_SECS)
+                .unwrap_or_else(|| self.task_wait_secs())
                 .clamp(1, 3600);
             let deadline_ms = p["deadline_secs"]
                 .as_u64()
@@ -1130,6 +1137,7 @@ impl Runtime {
         Some(json!({
             "task": id, "status": shown, "from": parent, "to": child, "run": child,
             "summary": summary, "depth": depth, "delivery": delivery,
+            "timed_out": delivery == "timed_out" || status == "deadline",
             "result": result.map(|(text, at)| json!({"text": bounded(&text), "source": if ext.source.is_empty() { "result" } else { ext.source.as_str() }, "untrusted": true, "at_ms": at})),
             "verify": ext.verified, "verified": ext.verified.as_ref().map(|v| v["passed"] == true),
             "now": now, "changes": changes, "blocked": blocked,
@@ -1170,7 +1178,7 @@ impl Runtime {
         let timeout = p["timeout_ms"]
             .as_u64()
             .unwrap_or(AWAIT_DEFAULT_MS)
-            .min(AWAIT_MAX_MS);
+            .min(self.task_wait_secs() * 1000);
         for t in &ids {
             if !self.x_inner(|i| i.tasks.contains_key(t)) {
                 return Err(err("not_found", format!("no task {t}")));

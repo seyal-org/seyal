@@ -115,6 +115,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
 | `agent.draft_wait_secs` | `120` | Text queued for an agent waits while you have an unsent draft in its input. After this long the task shows it is waiting for you; nothing is typed meanwhile. |
+| `agent.task_wait_secs` | `600` | How long a task or handover waits for its agent to take the text, and the longest one `agent.await` call. A call can set its own. When it runs out the task shows it timed out; work already started is not stopped. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
 | `budget.run_tokens` | `0` | Token budget (input plus output) for one run. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
 | `budget.run_enforce` | `"warn"` | When the run budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |

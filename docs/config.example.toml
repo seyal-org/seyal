@@ -311,6 +311,8 @@ version = 1
 # hook_post_tool = false
 # How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person (whole number 1 to 3600)
 # draft_wait_secs = 120
+# How long a task or handover waits for its agent to take the text, and the longest one agent.await call. A call can set its own (delivery_timeout_secs, timeout_ms). On expiry the task reads timed_out; the work itself is not stopped (whole number 1 to 3600)
+# task_wait_secs = 600
 # Automation waits this long after a person last typed (whole number 0 to 60)
 # human_grace_secs = 3
 

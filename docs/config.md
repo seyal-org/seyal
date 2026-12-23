@@ -322,6 +322,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `agents.spawn_max_children` | `4` | app data | Most panes, sessions and agents a tool inside a pane may start below it; more needs a person's approval |
 | `agents.spawn_max_depth` | `2` | app data | Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval |
 | `agent.draft_wait_secs` | `120` | app data | How long a person's unsent draft in an agent's input holds queued text before the task shows `waiting_for_person` (nothing is typed meanwhile) |
+| `agent.task_wait_secs` | `600` | app data | How long a task or handover waits for its agent to take the text, and the longest one `agent.await` call; a call can set its own (`delivery_timeout_secs`, `timeout_ms`). On expiry the task reads `timed_out` (delivery `timed_out`); work already started is not stopped |
 | `agent.human_grace_secs` | `3` | app data | Automation waits this long after a person last typed |
 | `budget.run_tokens` | `0` | app data | Token budget (input plus output, reported or estimated figures only) for one run; 0 is no budget, the default. Usage an agent does not report is not counted and cannot be enforced. (**Not in release 2026.12.16**) |
 | `budget.run_enforce` | `"warn"` | app data | What happens when the run token budget is reached: `warn` (an event), `ask` (the next start asks first) or `stop` (the next start is refused and says why). Running work is never ended. (**Not in release 2026.12.16**) |

@@ -813,6 +813,12 @@ pub const DEFS: &[Def] = &[
         description: "How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person",
     },
     Def {
+        key: "agent.task_wait_secs",
+        kind: Kind::Int(1, 3_600),
+        default: || json!(600),
+        description: "How long a task or handover waits for its agent to take the text, and the longest one agent.await call. A call can set its own (delivery_timeout_secs, timeout_ms). On expiry the task reads timed_out; the work itself is not stopped",
+    },
+    Def {
         key: "agent.human_grace_secs",
         kind: Kind::Int(0, 60),
         default: || json!(3),
