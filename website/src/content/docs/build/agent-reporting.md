@@ -16,7 +16,9 @@ printf '{"token":"%s","seq":%s,"state":"%s","message":"%s"}\n' \
 
 Use a rising `seq`. Report `blocked` when you need input or approval, `done` when the work finishes, and `idle` when ready for another prompt. The token identifies your agent only, so never print or log it. A runnable example is [Run two agents side by side](/agents/side-by-side/).
 
-`SEYAL_CLI` is **not** set in this release, so an example that depends on it does nothing. Without the file channel you can still call `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'` from the same machine.
+`SEYAL_CLI` is **not** set in this release, so an example that depends on it does nothing. Without the file channel you can still call `seyal --ctl agent.report '{"agent":"NAME","state":"working"}'` from the same machine, as yourself at the terminal.
+
+Seyal accepts a state only from the agent itself or from you. A script, MCP client or scoped token that is neither the agent's own pane nor you must pass the agent's own token as `agent_token` (the value of `SEYAL_AGENT_TOKEN`), or `agent.report` is refused with `denied`. A hook written for the older behaviour, which sent no token, stops working: add `"agent_token"` to its call, or install Seyal's own hooks again with `seyal --ctl hook install <agent> --yes`.
 
 Seyal shows what it observes as well as what you report. A question still visible on screen keeps the pane marked as needing the user until the screen changes.
 

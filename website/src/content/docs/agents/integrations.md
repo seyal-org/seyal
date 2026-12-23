@@ -70,7 +70,7 @@ The first edit to an existing configuration keeps a `.before-seyal` backup. Inst
 
 Open an agent in a Seyal pane. From a second shell, use `seyal --ctl agent.list` to check the agent’s state and `source`. Release 2026.12.16 does not bundle `seyalctl`. Without a separately discoverable helper, `SEYAL_CLI` is unset and hooks that use it cannot report. Hook-based reporting by real Claude Code or Codex sessions was not tested for this release.
 
-The development macOS bundle includes `seyalctl` next to `seyal-term`. When Core finds the helper, it sets `SEYAL_CLI` in new panes. (**Not in release 2026.12.16**) Agents launched through `agent.start` can report with `SEYAL_AGENT_REPORT`. See [agent reporting](/build/agent-reporting/).
+The development macOS bundle includes `seyalctl` next to `seyal-term`. When Core finds the helper, it sets `SEYAL_CLI` in new panes. (**Not in release 2026.12.16**) Agents launched through `agent.start` can report with `SEYAL_AGENT_REPORT`. See [agent reporting](/build/agent-reporting/). Seyal takes an agent's reported state only from that agent (its own pane or token) or from you; a hook that reports through another connection must send the agent's token. To re-register a hook, run `seyal --ctl hook install <agent> --yes` again.
 
 To remove Seyal entries, preview `seyal --ctl hook uninstall claude` or `seyal --ctl hook uninstall codex`, then repeat with `--yes` after reviewing the changes.
 
