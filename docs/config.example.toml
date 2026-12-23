@@ -347,6 +347,10 @@ version = 1
 # remote_write = false
 
 [remote]
+# Largest size of the local record of remote activity; the oldest entries are dropped first (whole number 65536 to 67108864)
+# activity_max_bytes = 4194304
+# Days the local record of remote activity keeps an entry (whole number 1 to 3650)
+# activity_max_days = 90
 # A remote host not heard from for this long is reported stale (whole number 5 to 86400)
 # stale_secs = 60
 

@@ -209,6 +209,7 @@ impl Drop for State {
 }
 
 pub(crate) fn exit_master(p: &Profile, ctl: &Path) -> R<Output> {
+    // census: host.disconnect
     let mut c = crate::childenv::command(ssh::program());
     c.args(ssh::argv(p, Some(ctl), 5, &["-O", "exit"]));
     crate::remote::run(c, None, Duration::from_secs(8))

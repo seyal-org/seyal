@@ -23,6 +23,8 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "actions.describe",
             "actions.list",
             "actions.search",
+            "activity.remote_export",
+            "activity.remote_list",
             "activity.state",
             "adapter.get",
             "agent.auto_detect",

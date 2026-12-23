@@ -28,8 +28,22 @@ pub(crate) fn holds_every_scope() -> bool {
 }
 
 impl Runtime {
+    /// The host, token, port and copy actions; a remote action writes its one record of remote
+    /// activity (`remote::audit`) when it finishes.
     pub(crate) fn remote_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
+        if !super::audit::recorded(m) {
+            return self.remote_ext_dispatch(m, p);
+        }
+        let host = self.audit_host(m, &p);
+        let r = self.remote_ext_dispatch(m, p.clone());
+        self.audit_remote(m, &p, host, &r);
+        r
+    }
+
+    fn remote_ext_dispatch(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
+            "activity.remote_list" => self.activity_remote_list(&p),
+            "activity.remote_export" => self.activity_remote_export(&p),
             "remote.open_session" => self.remote_open_session(p),
             "host.add" => {
                 let mut prof = Profile {
@@ -130,13 +144,9 @@ impl Runtime {
                     }
                     r
                 } else {
-                    // Unmanaged: no shared connection; this is only a link test.
-                    let t = self.transport(&prof, to.as_secs())?;
-                    match t.run("true", None, to) {
-                        Ok(o) if o.status == Some(0) => Ok(()),
-                        Ok(o) => Err((ssh::classify(&o.stderr), o.stderr)),
-                        Err(e) => Err((Fail::Timeout, e)),
-                    }
+                    // Unmanaged: no shared connection; this is only a sign-in test, and it runs
+                    // no remote command (#446).
+                    self.link_test(&prof, to)
                 };
                 match r {
                     Ok(()) => {
@@ -191,6 +201,7 @@ impl Runtime {
             "host.ports" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
+                // census: host.ports
                 let o = self.host_run(&prof, ports::DISCOVER_CMD, None, dur(&p, 15_000))?;
                 Self::ports_result(&o)
             }
@@ -235,6 +246,7 @@ impl Runtime {
                 };
                 let prof = self.host(&x.host_id)?;
                 if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
+                    // census: forward.close
                     let mut cmd = crate::childenv::command(ssh::program());
                     cmd.args(ssh::argv_forward(
                         &prof,
@@ -257,6 +269,7 @@ impl Runtime {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 120_000);
+                // census: host.copy_to, host.copy_from
                 let t = self.transport(&prof, 20)?;
                 let o = copy::Opts {
                     overwrite: p["overwrite"].as_bool().unwrap_or(false),
@@ -644,6 +657,7 @@ impl Runtime {
         let port_route = prof
             .port
             .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
+        // census: remote.open_session
         let result = self.spawn_saved_host_session(
             &session,
             &ssh::pane_argv(&prof),

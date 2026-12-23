@@ -3,6 +3,8 @@
     "actions.describe": "scope=read effect=observe sens=normal idem=safe cancel=none class=open targets=[] approvable=true schedulable=true",
     "actions.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=open targets=[] approvable=true schedulable=true",
     "actions.search": "scope=read effect=observe sens=normal idem=safe cancel=none class=open targets=[] approvable=true schedulable=true",
+    "activity.remote_export": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "activity.remote_list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "activity.seen": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
     "activity.state": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "adapter.get": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
@@ -549,5 +551,5 @@
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 12
+  "policy_revision": 13
 }
