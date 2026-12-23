@@ -36,6 +36,8 @@ pub(in crate::app) struct TabRow {
     pub expanded: bool,
     pub pane_count: usize,
     pub status: Option<Status>,
+    /// A live pane of it runs an agent, whether or not the activity list names it.
+    pub has_agent: bool,
     pub persistent_disclosure: bool,
     /// The tilde-abbreviated path of the tab's focused pane.
     pub directory: Option<String>,
@@ -46,6 +48,8 @@ pub(in crate::app) struct TabRow {
     /// The environment label the tab shows (CONN-004): a protected pane's first, else the
     /// focused pane's.
     pub environment: Option<crate::app::environment_tag::EnvTag>,
+    /// The git branch of the tab's focused pane.
+    pub branch: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -278,6 +282,10 @@ impl Source<'_> {
                 expanded: tab_expanded,
                 pane_count: ids.len(),
                 status,
+                has_agent: ids.iter().any(|id| {
+                    live.get(id.as_str())
+                        .is_some_and(|pane| pane.agent.is_some())
+                }),
                 persistent_disclosure,
                 directory: lead
                     .and_then(|id| self.directory(id))
@@ -289,6 +297,7 @@ impl Source<'_> {
                     .filter_map(|id| live.get(id.as_str())?.environment.clone())
                     .find(|tag| tag.protected)
                     .or_else(|| lead.and_then(|id| live.get(id)?.environment.clone())),
+                branch: lead.and_then(|id| live.get(id)?.branch.clone()),
             }));
             if !tab_expanded {
                 continue;
