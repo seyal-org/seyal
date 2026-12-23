@@ -222,6 +222,7 @@
     "host.api": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "host.check": "scope=read effect=observe sens=normal idem=safe cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "host.connect": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",
+    "host.copy_cancel": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "host.copy_from": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "host.copy_to": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true",
     "host.disconnect": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true",

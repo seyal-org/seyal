@@ -13,7 +13,8 @@ use std::{
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use crate::remote::quote;
+use crate::remote::quote as shell_quote;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::remote::ssh::{R, SHA_CMD, Transport, ok};
 
@@ -24,7 +25,7 @@ pub const PART: &str = ".seyal-part";
 
 /// Remote targets are constrained: absolute, no `..`, no control characters.
 pub fn check_remote_path(p: &str) -> R<()> {
-    if !p.starts_with('/')
+    if !(p.starts_with('/') || p.starts_with("~/"))
         || p.len() > 1024
         || p.ends_with('/')
         || p.chars().any(|c| c.is_control())
@@ -33,6 +34,15 @@ pub fn check_remote_path(p: &str) -> R<()> {
         return Err("remote path must be absolute, without .. or control characters".into());
     }
     Ok(())
+}
+
+/// A remote path as one shell word. A leading `~/` is the remote user's home, which only the
+/// remote shell knows, so it is left to `$HOME` there instead of a command asking for it.
+fn quote(path: &str) -> String {
+    match path.strip_prefix("~/") {
+        Some(rest) => format!("\"$HOME\"/{}", shell_quote(rest)),
+        None => shell_quote(path),
+    }
 }
 
 /// sha256 of the first `len` bytes of `f` (all if `None`), plus the count hashed.
@@ -89,12 +99,35 @@ fn remote_hash(t: &dyn Transport, path: &str, prefix: Option<u64>, to: Duration)
     Ok(h)
 }
 
-pub struct Opts {
+pub struct Opts<'a> {
     pub overwrite: bool,
+    /// Largest file one transfer may move (the `remote.transfer_max_bytes` setting); a larger one
+    /// is refused before any byte moves.
+    pub limit: u64,
+    /// Set by `host.copy_cancel`: the transfer stops after the chunk in flight and stays resumable.
+    pub cancel: Option<&'a AtomicBool>,
+    /// Told `(bytes so far, total)` after each chunk.
+    pub progress: Option<&'a (dyn Fn(u64, u64) + Sync)>,
     /// Stop after sending this many bytes in this call (the transfer stays resumable). Lets a
     /// caller bound one call; also how interruption is exercised in tests.
     pub max_bytes: Option<u64>,
     pub timeout: Duration,
+}
+
+impl Opts<'_> {
+    fn cancelled(&self) -> bool {
+        self.cancel.is_some_and(|c| c.load(Ordering::SeqCst))
+    }
+    fn report(&self, done: u64, total: u64) {
+        if let Some(p) = self.progress {
+            p(done, total);
+        }
+    }
+}
+
+fn too_large(size: u64, limit: u64) -> String {
+    let limit = limit.min(MAX_FILE);
+    format!("too_large: the file is {size} bytes and a transfer may move at most {limit} (remote.transfer_max_bytes)")
 }
 
 /// local -> remote.
@@ -111,8 +144,8 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
         return Err("source is not a regular file".into());
     }
     let size = meta.len();
-    if size > MAX_FILE {
-        return Err(format!("file larger than {MAX_FILE} bytes"));
+    if size > o.limit.min(MAX_FILE) {
+        return Err(too_large(size, o.limit));
     }
     let part = format!("{remote}{PART}");
     if !o.overwrite && remote_size(t, remote, o.timeout)?.is_some() {
@@ -144,7 +177,7 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
     let mut sent = 0u64;
     f.seek(SeekFrom::Start(offset)).map_err(|e| e.to_string())?;
     let mut buf = vec![0u8; CHUNK];
-    while offset < size && sent < budget {
+    while offset < size && sent < budget && !o.cancelled() {
         let want = (CHUNK as u64).min(size - offset).min(budget - sent) as usize;
         f.read_exact(&mut buf[..want]).map_err(|e| e.to_string())?;
         // census: host.copy_to
@@ -158,11 +191,12 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
         )?;
         offset += want as u64;
         sent += want as u64;
+        o.report(offset, size);
     }
     if offset < size {
         return Ok(
-            json!({"complete": false, "bytes": offset, "total": size, "resumed_from": resumed_from,
-            "verified": false}),
+            json!({"complete": false, "cancelled": o.cancelled(), "bytes": offset, "total": size,
+            "resumed_from": resumed_from, "partial": part, "verified": false}),
         );
     }
     let (want, n) = hash_prefix(&mut f, None).map_err(|e| e.to_string())?;
@@ -254,8 +288,8 @@ pub(crate) fn download_with_ops(
     let size = remote_size(t, remote, o.timeout)
         .map_err(Error::other)?
         .ok_or_else(|| Error::other(format!("{remote} is not a file")))?;
-    if size > MAX_FILE {
-        return Err(Error::other(format!("file larger than {MAX_FILE} bytes")));
+    if size > o.limit.min(MAX_FILE) {
+        return Err(Error::other(too_large(size, o.limit)));
     }
     let part = part_path(local);
     let have = f.metadata()?.len();
@@ -275,7 +309,7 @@ pub(crate) fn download_with_ops(
     let resumed_from = offset;
     let budget = o.max_bytes.unwrap_or(u64::MAX);
     let mut got = 0u64;
-    while offset < size && got < budget {
+    while offset < size && got < budget && !o.cancelled() {
         let n = (CHUNK as u64).min(size - offset).min(budget - got);
         // census: host.copy_from
         let out = ok(
@@ -295,11 +329,12 @@ pub(crate) fn download_with_ops(
         f.write_all(&out.stdout)?;
         offset += n;
         got += n;
+        o.report(offset, size);
     }
     if offset < size {
         return Ok(
-            json!({"complete": false, "bytes": offset, "total": size, "resumed_from": resumed_from,
-            "verified": false}),
+            json!({"complete": false, "cancelled": o.cancelled(), "bytes": offset, "total": size,
+            "resumed_from": resumed_from, "partial": part.display().to_string(), "verified": false}),
         );
     }
     f.flush()?;
@@ -329,9 +364,12 @@ mod tests {
         std::fs::create_dir_all(&d).unwrap();
         d
     }
-    fn opts(max: Option<u64>) -> Opts {
+    fn opts(max: Option<u64>) -> Opts<'static> {
         Opts {
             overwrite: false,
+            limit: MAX_FILE,
+            cancel: None,
+            progress: None,
             max_bytes: max,
             timeout: Duration::from_secs(20),
         }

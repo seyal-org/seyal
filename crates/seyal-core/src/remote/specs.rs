@@ -21,13 +21,13 @@ pub const SPECS: &[ActionSpec] = &[
         "host.add",
         "Save a validated host profile (explicit host id afterwards; never falls back to local)",
         "control",
-        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false}",
+        "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true, group?, tags?:[string], favorite?=false, environment?, identities_only?=false, upload_dir?}",
     ),
     spec(
         "host.edit",
         "Edit a profile; a live connection is dropped if connection fields change",
         "control",
-        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?}",
+        "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?, group?|null, tags?:[string], favorite?, environment?|null, identities_only?, upload_dir?|null}",
     ),
     spec(
         "host.remove",
@@ -151,15 +151,21 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.copy_to",
-        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked",
+        "Resumable verified upload (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/ (the remote home). A file over the remote.transfer_max_bytes setting is refused (too_large). Progress arrives as host.transfer events; transfer_id lets host.copy_cancel stop it, leaving the resumable .seyal-part file",
         "control",
-        "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?}",
+        "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
     ),
     spec(
         "host.copy_from",
-        "Resumable verified download (sha256, atomic rename); never overwrites unless asked",
+        "Resumable verified download (sha256, atomic rename); never overwrites unless asked. remote_path may start with ~/. Same size limit, progress and cancel as host.copy_to. local_confirmed:true (the person's own app only; a token, approved call or limited caller is denied) treats the folder of local_path as authorized for this one call",
         "control",
-        "{host_id, remote_path, local_path, overwrite?, max_bytes?, timeout_ms?}",
+        "{host_id, remote_path, local_path, overwrite?, max_bytes?, timeout_ms?, transfer_id?, local_confirmed?}",
+    ),
+    spec(
+        "host.copy_cancel",
+        "Stop a running host.copy_to or host.copy_from by its transfer_id after the chunk in flight; the partial file stays and a repeat of the copy resumes it. Runs nothing on a remote machine",
+        "control",
+        "{host_id, transfer_id}",
     ),
     spec(
         "core.hello",

@@ -187,6 +187,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "host.remove"
         | "host.copy_to"
         | "host.copy_from"
+        | "host.copy_cancel"
         | "forward.socket"
         | "remote.fetch_open"
         | "remote.open_url" => H,

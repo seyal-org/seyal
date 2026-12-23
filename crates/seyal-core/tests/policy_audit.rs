@@ -441,6 +441,10 @@ const AUTHORITY_AT_CONTROL: Reviewed = &[
 /// Rule 3. An action that starts a process but is not `Execute` or `Authority`: reviewed.
 const SPAWN_NOT_EXECUTE: Reviewed = &[
     (
+        "host.copy_cancel: sets the stop flag of a running copy in this process; it runs no process and contacts no host (the copy call it stops is the one that does)",
+        &["host.copy_cancel"],
+    ),
+    (
         "word match: describes a start directory, a review start, ending or detaching a process, a selection mode, a recorded or planned argv; nothing is started",
         &[
             "changes.begin",

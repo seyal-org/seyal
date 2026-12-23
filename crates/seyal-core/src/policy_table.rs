@@ -294,6 +294,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "history.restore",
             "history.save",
             "host.add",
+            "host.copy_cancel",
             "host.disconnect",
             "host.edit",
             "inbox.dismiss",
