@@ -5,8 +5,8 @@ use super::{
     gpu::{Motion, UiColor, UiScene, UiShape, UiText},
     kit, motion, process_tile,
     scene::{
-        HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, POP_OUT_MIN_WIDTH, Point, Rect,
-        TITLE_HEIGHT, contains, pane_control_count,
+        HEADER_EXTRA_LINE, HEADER_HEIGHT, PANE_CONTROL_COUNT, PANE_CONTROL_SIZE, POP_OUT_MIN_WIDTH,
+        Point, Rect, TITLE_HEIGHT, contains, pane_control_count,
     },
     tab_jump, tabstrip,
     tabstrip::{CLOSE_SIZE, TAB_GAP, TAB_MAX_WIDTH, TAB_MIN_ACTIVE, TAB_MIN_WIDTH},
@@ -516,8 +516,12 @@ pub(super) struct HeaderText<'a> {
     /// What the tile stands for when that is not `process` (see `PaneRow::tile`).
     pub tile: Option<&'a str>,
     pub status: Option<Status>,
+    /// The chip's words when they are not `status`'s own (a plain pane's "Failed (exit 2)").
+    pub status_words: Option<&'a str>,
     /// Where the pane runs, when that is not this machine.
     pub location: Option<&'a super::connections::Chip>,
+    /// Core guessed from the program's name that the pane works on another machine.
+    pub likely_remote: bool,
 }
 
 /// Whether a pane's header controls are drawn: on the focused pane and on the one under the
@@ -537,18 +541,40 @@ pub(super) fn controls_visible(app: &App, view: &PaneView, card: Rect) -> bool {
 /// fit.
 /// The width of the chip [`status_pill`] draws for `status`.
 pub(super) fn status_pill_width(status: Status) -> f32 {
-    (status.label().chars().count() as f32 * 10.5 * 0.56 + 26.0).min(132.0)
+    status_pill_width_for(&status.label())
+}
+
+/// The chip's text size, and the room before its words (edge, dot, gap) and after them.
+const PILL_TEXT: f32 = 10.5;
+const PILL_LEAD: f32 = 17.0;
+const PILL_TRAIL: f32 = 7.0;
+
+/// The width of a chip that says `word`: its words as shaped in the face they are drawn in, with
+/// the same room after them as before the dot.
+pub(super) fn status_pill_width_for(word: &str) -> f32 {
+    let drawn = super::kit::text_width_w(word, PILL_TEXT, super::kit::Weight::Semibold);
+    (PILL_LEAD + drawn + PILL_TRAIL).min(132.0)
 }
 
 pub(super) fn status_pill(
     scene: &mut UiScene,
-    [x, y, w, h]: Rect,
+    rect: Rect,
     status: Status,
     colors: ChromeColors,
 ) -> f32 {
-    let word = status.label();
-    let size = 10.5;
-    let width = status_pill_width(status);
+    status_pill_words(scene, rect, status, &status.label(), colors)
+}
+
+/// [`status_pill`] in `status`'s colour with other words, such as "Failed (exit 2)".
+pub(super) fn status_pill_words(
+    scene: &mut UiScene,
+    [x, y, w, h]: Rect,
+    status: Status,
+    word: &str,
+    colors: ChromeColors,
+) -> f32 {
+    let size = PILL_TEXT;
+    let width = status_pill_width_for(word);
     if width > w {
         return 0.0;
     }
@@ -567,8 +593,13 @@ pub(super) fn status_pill(
     let text = colors.status_ink(status);
     label(
         scene,
-        [rect[0] + 17.0, rect[1], width - 20.0, 18.0],
-        &word,
+        [
+            rect[0] + PILL_LEAD,
+            rect[1],
+            width - PILL_LEAD - PILL_TRAIL,
+            18.0,
+        ],
+        word,
         size,
         text,
         true,
@@ -607,8 +638,15 @@ pub(super) fn header(
         process,
         tile,
         status,
+        status_words,
         location,
+        likely_remote,
     } = text;
+    // The pane's environment label (CONN-004), drawn just before the location.
+    let environment = app
+        .panels
+        .pane_metadata(&view.pane)
+        .and_then(|row| row.environment.as_ref());
     let [x, y, w, h] = bounds;
     if w < PANE_CONTROL_SIZE || h < 14.0 {
         return;
@@ -741,18 +779,27 @@ pub(super) fn header(
     let status = status
         .filter(|_| appearance.show_status)
         .filter(|status| *status != Status::Idle || process.is_some());
+    let words = status.map(|status| status_words.map_or_else(|| status.label(), str::to_owned));
     let cwd = cwd.filter(|_| appearance.show_cwd);
     // Every density is one header row: what it adds after the title is metadata on that row
     // (the folder, the program, or both), elided first by `allocate_header`. It never adds rows
     // or moves the terminal down.
-    let detail: Option<String> = match appearance.header {
-        HeaderDensity::Minimal => cwd.map(str::to_owned),
-        HeaderDensity::Compact => process.map(str::to_owned),
-        HeaderDensity::Detailed => match (cwd, process) {
-            (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
-            (one, other) => one.or(other).map(str::to_owned),
-        },
+    let detail = header_detail(appearance.header, cwd, process, likely_remote);
+    // With more rows (`ui.pane_header_lines`) the detail leaves the title's row: two rows put it
+    // on the second; three put the folder on the second and the program, a "likely remote"
+    // note and the status chip on the third, moving up when a row above has nothing to say.
+    // Controls and the grab handle stay on the first.
+    let lines = appearance.header_lines.clamp(1, 3);
+    let (detail, second, third) = match lines {
+        1 => (detail, None, None),
+        2 => (None, detail, None),
+        _ => (
+            None,
+            cwd.map(str::to_owned),
+            header_detail(HeaderDensity::Compact, None, process, likely_remote),
+        ),
     };
+    let chip_on_first = lines < 3;
     // Every width is measured in the face it is drawn in.
     let title_weight = if focused {
         super::kit::Weight::Semibold
@@ -763,11 +810,15 @@ pub(super) fn header(
         right - title_x,
         HeaderWant {
             title: super::kit::text_width_w(title, HEADER_TITLE_SIZE, title_weight),
-            location: location.map_or(0.0, super::connections::location_width),
+            location: location.map_or(0.0, super::connections::location_width)
+                + environment.map_or(0.0, |tag| tag.width() + 8.0),
             path: detail
                 .as_deref()
                 .map_or(0.0, |text| super::kit::text_width(text, HEADER_PATH_SIZE)),
-            chip: status.map(status_pill_width),
+            chip: words
+                .as_deref()
+                .filter(|_| chip_on_first)
+                .map(status_pill_width_for),
         },
     );
     scene.text(UiText {
@@ -785,11 +836,20 @@ pub(super) fn header(
         ..UiText::default()
     });
     let mut cursor = title_x + alloc.title + HEADER_GAP;
-    if let Some(place) = location.filter(|_| alloc.location > 0.0) {
-        // The host's name and state, right after the title.
+    // The environment label first, then the host's name and state, right after the title.
+    let mut place_room = alloc.location;
+    if let Some(tag) = environment.filter(|_| place_room > 0.0) {
+        let used =
+            super::environment_tag::draw(scene, [cursor, y, place_room, first_line], tag, colors);
+        if used > 0.0 {
+            cursor += used + 8.0;
+            place_room = (place_room - used - 8.0).max(0.0);
+        }
+    }
+    if let Some(place) = location.filter(|_| place_room > 0.0) {
         let used = super::connections::draw_location(
             scene,
-            [cursor, y, alloc.location, first_line],
+            [cursor, y, place_room, first_line],
             place,
             colors,
         );
@@ -809,13 +869,24 @@ pub(super) fn header(
         });
         cursor += alloc.path + 8.0;
     }
-    if let Some(status) = status {
+    if lines > 1 {
+        header_rows(
+            scene,
+            [title_x, mid, x + w - 14.0 - title_x, y + h - mid],
+            [second, third],
+            status.zip(words.clone()).filter(|_| !chip_on_first),
+            colors,
+        );
+    }
+    if let Some(status) = status.filter(|_| chip_on_first) {
         match alloc.chip {
             ChipForm::Full => {
-                status_pill(
+                let words = words.unwrap_or_default();
+                status_pill_words(
                     scene,
-                    [cursor, y, status_pill_width(status), first_line],
+                    [cursor, y, status_pill_width_for(&words), first_line],
                     status,
+                    &words,
                     colors,
                 );
             }
@@ -823,6 +894,89 @@ pub(super) fn header(
             ChipForm::None => {}
         }
     }
+}
+
+/// Header rows after the first, below the title's row centre `mid`, in `[x, mid, w, h]` (`h`
+/// reaches the header's bottom). Each row is one row-height below the one before, the title's
+/// included, so the spacing is even. What there is fills the rows from the top: a row with
+/// nothing to say is skipped, never left blank between the title and the text under it (the
+/// header keeps its height, so panes side by side stay level). Each text is muted, its start
+/// elided so the end stays visible; the status chip follows the last text (or has a row of its
+/// own when there is none), a dot when the row is short of room. A row that does not fit is not
+/// drawn.
+fn header_rows(
+    scene: &mut UiScene,
+    [x, mid, w, h]: Rect,
+    rows: [Option<String>; 2],
+    chip: Option<(Status, String)>,
+    colors: ChromeColors,
+) {
+    let mut rows: Vec<Option<String>> = rows.into_iter().flatten().map(Some).collect();
+    if rows.is_empty() && chip.is_some() {
+        rows.push(None);
+    }
+    let count = rows.len();
+    let pitch = HEADER_EXTRA_LINE;
+    for (i, text) in rows.into_iter().enumerate() {
+        let top = mid + (i + 1) as f32 * pitch - pitch * 0.5;
+        if w <= 0.0 || top + pitch > mid + h + 0.5 {
+            return;
+        }
+        let row_chip = chip.as_ref().filter(|_| i + 1 == count);
+        let chip_w = row_chip.map_or(0.0, |(_, words)| status_pill_width_for(words) + 8.0);
+        let room = if chip_w > 0.0 && chip_w > w * 0.5 {
+            w - STATUS_DOT - 8.0
+        } else {
+            w - chip_w
+        };
+        let mut cursor = x;
+        if let Some(text) = text.filter(|_| room > PATH_MIN) {
+            let width = super::kit::text_width(&text, HEADER_PATH_SIZE).min(room);
+            scene.text(UiText {
+                rect: [x, top, width, pitch],
+                text,
+                color: super::tokens::text_secondary(colors.dark),
+                size: HEADER_PATH_SIZE,
+                ellipsize_start: true,
+                ..UiText::default()
+            });
+            cursor += width + 8.0;
+        }
+        if let Some((status, words)) = row_chip {
+            let left = x + w - cursor;
+            let full = status_pill_width_for(words);
+            if full <= left {
+                status_pill_words(scene, [cursor, top, full, pitch], *status, words, colors);
+            } else if STATUS_DOT <= left {
+                status_dot(scene, [cursor, top + pitch * 0.5], *status, colors);
+            }
+        }
+    }
+}
+
+/// The muted text after the title: the folder, the program, or both by density, and "likely
+/// remote" in words when the pane's place is only a guess from the program's name.
+pub(super) fn header_detail(
+    density: HeaderDensity,
+    cwd: Option<&str>,
+    process: Option<&str>,
+    likely_remote: bool,
+) -> Option<String> {
+    let base: Option<String> = match density {
+        HeaderDensity::Minimal => cwd.map(str::to_owned),
+        HeaderDensity::Compact => process.map(str::to_owned),
+        HeaderDensity::Detailed => match (cwd, process) {
+            (Some(cwd), Some(process)) => Some(format!("{cwd} \u{b7} {process}")),
+            (one, other) => one.or(other).map(str::to_owned),
+        },
+    };
+    if !likely_remote {
+        return base;
+    }
+    Some(match base {
+        Some(base) => format!("{base} \u{b7} likely remote"),
+        None => "likely remote".to_owned(),
+    })
 }
 
 /// Points between the title and what follows it on the first line.
@@ -1021,6 +1175,22 @@ pub(super) fn broadcast_badge(scene: &mut UiScene, header: Rect, colors: ChromeC
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_guessed_remote_pane_says_likely_remote_in_words_at_every_density() {
+        use HeaderDensity::*;
+        for density in [Minimal, Compact, Detailed] {
+            let text = header_detail(density, Some("~/app"), Some("ssh"), true).unwrap();
+            assert!(text.ends_with("likely remote"), "{density:?}: {text}");
+            let plain = header_detail(density, Some("~/app"), Some("ssh"), false).unwrap();
+            assert!(!plain.contains("remote"), "{density:?}: {plain}");
+        }
+        assert_eq!(
+            header_detail(Compact, None, None, true).as_deref(),
+            Some("likely remote")
+        );
+        assert_eq!(header_detail(Compact, None, None, false), None);
+    }
 
     #[test]
     fn every_pane_edge_is_a_hairline_ring_and_a_state_edge_keeps_the_border_width() {

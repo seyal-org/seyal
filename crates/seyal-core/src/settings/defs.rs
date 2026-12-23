@@ -70,6 +70,12 @@ pub const DEFS: &[Def] = &[
         description: "File or folder names (comma-separated) that mark the root of a project: a tab nobody renamed is named after the nearest folder above its shell that holds one. Empty uses the default",
     },
     Def {
+        key: "ui.remote_programs",
+        kind: Kind::Text,
+        default: || json!("ssh,mosh,et,telnet,kubectl"),
+        description: "Program names (comma-separated or JSON array) that, in front of a pane's shell, mark the pane as working on another machine or cluster. The match is by name only, so panes report it with medium confidence (a listed command may still run locally); add launchers of your own",
+    },
+    Def {
         key: "ui.tabs",
         kind: Kind::Choice(&["sidebar", "titlebar"]),
         default: || json!("sidebar"),
@@ -214,6 +220,12 @@ pub const DEFS: &[Def] = &[
         description: "What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both",
     },
     Def {
+        key: "ui.pane_header_lines",
+        kind: Kind::Int(1, 3),
+        default: || json!(1),
+        description: "How many rows a pane header uses: 1 puts the folder or program after the title; 2 moves them to a second row; 3 puts the folder on the second row and the program and status on the third. The terminal starts below the last row",
+    },
+    Def {
         key: "ui.show_pane_header",
         kind: Kind::Bool,
         default: || json!(true),
@@ -230,6 +242,18 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Bool,
         default: || json!(false),
         description: "Keep advanced commands visible in the command palette between openings",
+    },
+    Def {
+        key: "palette.favorites",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Palette favorites: action ids, comma separated (at most 20)",
+    },
+    Def {
+        key: "palette.favorite_key",
+        kind: Kind::Text,
+        default: || json!("ctrl+d"),
+        description: "Chord that toggles the selected palette row as a favorite",
     },
     Def {
         key: "ui.show_process",
@@ -278,6 +302,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["all", "important", "off"]),
         default: || json!("important"),
         description: "Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count",
+    },
+    Def {
+        key: "ui.attention_snooze_minutes",
+        kind: Kind::Int(1, 1440),
+        default: || json!(60),
+        description: "How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome",
     },
     Def {
         key: "ui.pane_padding",
@@ -422,6 +452,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Bool,
         default: || json!(true),
         description: "Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program",
+    },
+    Def {
+        key: "terminal.pane_env",
+        kind: Kind::Text,
+        default: || json!(crate::pane_env::DEFAULT_PANE_ENV),
+        description: "Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells Claude Code to show images anyway and tells Codex (which goes by TERM_PROGRAM) that this is a Ghostty-compatible terminal. Empty adds nothing; applies to panes started afterwards",
     },
     Def {
         key: "terminal.click_to_move_cursor",
@@ -732,7 +768,7 @@ pub const DEFS: &[Def] = &[
         key: "term.bell",
         kind: Kind::Choice(&["visual", "audio", "both", "none"]),
         default: || json!("visual"),
-        description: "How a bell is announced; none suppresses session.bell events",
+        description: "How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events",
     },
     Def {
         key: "term.bell_min_interval_ms",
@@ -819,10 +855,70 @@ pub const DEFS: &[Def] = &[
         description: "Allow clipboard writes that come from a remote origin",
     },
     Def {
+        key: "remote.activity_max_bytes",
+        kind: Kind::Int(65_536, 67_108_864),
+        default: || json!(4_194_304),
+        description: "Largest size of the local record of remote activity; the oldest entries are dropped first",
+    },
+    Def {
+        key: "remote.activity_max_days",
+        kind: Kind::Int(1, 3650),
+        default: || json!(90),
+        description: "Days the local record of remote activity keeps an entry",
+    },
+    Def {
         key: "remote.stale_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(60),
         description: "A remote host not heard from for this long is reported stale",
+    },
+    Def {
+        key: "remote.ssh_config_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects",
+    },
+    Def {
+        key: "kube.kubectl_path",
+        kind: Kind::Text,
+        default: || json!("kubectl"),
+        description: "The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "kube.kubeconfig",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config",
+    },
+    Def {
+        key: "kube.tools",
+        kind: Kind::Text,
+        default: || json!("kubectl,k9s,helm,oc"),
+        description: "Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use",
+    },
+    Def {
+        key: "kube.context_env",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none",
+    },
+    Def {
+        key: "remote.ssh_key_dir",
+        kind: Kind::Text,
+        default: || json!("~/.ssh"),
+        description: "The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key",
+    },
+    Def {
+        key: "remote.ssh_keygen_path",
+        kind: Kind::Text,
+        default: || json!("ssh-keygen"),
+        description: "The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path",
+    },
+    Def {
+        key: "remote.ssh_add_path",
+        kind: Kind::Text,
+        default: || json!("ssh-add"),
+        description: "The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path",
     },
     Def {
         key: "jobs.retention_secs",
@@ -841,5 +937,12 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["auto", "path", "ctrl_v"]),
         default: || json!("auto"),
         description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
+    },
+    // ---- environment labels and protected targets (CONN-004)
+    Def {
+        key: "connections.protection",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
     },
 ];

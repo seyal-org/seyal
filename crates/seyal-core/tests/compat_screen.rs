@@ -151,6 +151,26 @@ fn the_cell_text_of_a_cluster_is_one_cell_and_spacers_follow_wide_cells() {
     assert_eq!(row[3][0], "x");
 }
 
+#[test]
+fn mixed_left_to_right_and_right_to_left_text_keeps_logical_order_in_cells() {
+    // Hebrew and Arabic runs between Latin ones. The grid stores characters in the order the
+    // program wrote them (one cell each); reordering for display is not the grid's job.
+    let text = "abc \u{5e9}\u{5dc}\u{5d5}\u{5dd} def \u{645}\u{631}\u{62d}\u{628}\u{627} ghi";
+    let escaped: String = text.bytes().map(|b| format!("\\{b:03o}")).collect();
+    let r = Runtime::new();
+    let sid = run(&r, &format!("printf '{escaped}'"), 40, 4);
+    let s = screen(&r, &sid);
+    let cells: Vec<String> = s["rows"][0].as_array().unwrap()[..text.chars().count()]
+        .iter()
+        .map(|c| c[0].as_str().unwrap().to_owned())
+        .collect();
+    let want: Vec<String> = text.chars().map(String::from).collect();
+    assert_eq!(cells, want, "cells in logical order");
+    assert_eq!(row_text(&s, 0), format!("{text}DONE"));
+    // `DONE` follows the text: the cursor stands after every character plus four cells.
+    assert_eq!(cursor(&r, &sid), (text.chars().count() as u64 + 4, 0));
+}
+
 // ---- malformed and oversized input ------------------------------------------------------------------
 
 /// Valid "hello", then the closing marker; invalid base64, an empty payload, the primary
@@ -259,8 +279,8 @@ fn invalid_utf8_becomes_replacement_characters_not_dropped_or_reordered_text() {
 
 #[test]
 fn unsupported_protocols_are_ignored_without_reply_effect_or_lost_text() {
-    // sixel, OSC 1337 inline image, XTGETTCAP, a notification OSC and a clipboard read: none of
-    // them may reach the program as input (a reply) or write the clipboard. A tmux passthrough is
+    // sixel, OSC 1337 inline image, XTGETTCAP, a notification OSC (it only rings the bell) and a clipboard
+    // read: none of them may reach the program as input (a reply) or write the clipboard. A tmux passthrough is
     // the exception: its doubled ESC aborts the DCS, so its OSC 52 is an ordinary one (written
     // below because writes are switched ON). The marker OSC 52 proves the stream was processed.
     let sixel = "\\033Pq\"1;1;4;4#0;2;100;0;0#0!4~\\033\\\\";

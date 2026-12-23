@@ -37,7 +37,7 @@ Filter `settings.list` by `query` or by the key's first part with `section` (`ui
 On the development branch, `offset` and `limit` page the list. A page shorter than `limit` is the last.
 Pass `presentation:true` to either action to get the window section, label, help, control kind, option labels, unit, group, `consent`, `readonly` and `file_only` from `settings_meta.rs`. The full list with presentation data fits one reply. (**Not in release 2026.12.16** applies to pagination and `presentation`.)
 
-**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `workspace.name_adjectives` and `workspace.name_nouns`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the four added keys and the Settings window.)
+**Config file only.** These settings suit direct edits in both versions: `update.release_source`, `ui.sidebar_row`, `term.title_template`, `mux.column_presets`, `term.font_fallback`, `agents.wrappers`, `activity.ignore`, `mcp.tools_allow`, `mcp.tools_deny`, `browser.extra_args`, `browser.allowed_schemes`, `term.theme_mode`, `term.theme_light` and `term.theme_dark`. The development branch adds `ui.process_icons`, `ui.project_markers`, `ui.remote_programs`, `workspace.name_adjectives`, `workspace.name_nouns`, `palette.favorites` and `remote.ssh_config_path`. Its Settings window shows these `file_only:true` entries under Advanced > **Configuration file only** with a **Copy TOML** button, except `ui.sidebar_row`. (**Not in release 2026.12.16** applies to the seven added keys and the Settings window.)
 
 The development Settings window also omits settings marked `presentation.hidden`, including `activity.min_age_secs` and several spacing and timing controls. (**Not in release 2026.12.16** applies to the Settings window and `activity.min_age_secs`.) Set them in the config file or with `settings.set`. Core also provides clients with `section_summary`, `section_cluster`, `card` and `choices_from` for discovered shells, sounds and browsers.
 
@@ -90,7 +90,7 @@ visibility = "advanced"
 ```
 
 `popular = true` in the catalogue marks the commands the empty palette suggests. With nothing typed the palette lists the open tabs of every workspace above them. The palette starts without advanced
-commands (agent-to-agent orchestration such as `agent.start` and `agent.handover` is advanced); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
+commands (agent-to-agent orchestration such as `agent.start_preset` and `agent.handover` is advanced; **Start Agent…** is a main command); Tab ("include advanced commands") lists them and turns off when the palette closes unless `palette.keep_advanced` is true. (**Not in release 2026.12.16**)
 Parameter arguments carry a `kind` (`pane`, `tab`, `workspace`, `session`, `agent`, `folder`) so a client can offer a picker; the
 action decides what `from`, `to`, `parent` and `target` refer to. An `[actions."id"]` entry may also set the form hints a
 client uses: `form` (`run` runs at once, `ask` always asks), `fields` (optional parameters to ask), `require` (parameters
@@ -116,7 +116,7 @@ engine's defaults. `auto`, `dark` and `light` are what older Settings windows wr
 they are read as `app`, so a file an older window wrote follows the theme (so do `term.theme_mode = "auto"` with the default
 names `light` and `dark`). `theme.apply` with one of those older names still pins what it asked for. While an override is
 in force, Settings › Themes says so and offers **Use theme colours**; `theme.resolve` reports `override: true`. An interface
-font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports its window appearance and reacts to changes. Set `term.theme_file` to a theme file
+font set in the file with `ui.font` is shown under Settings › Terminal with **Use system font**. (**Not in release 2026.12.16** applies to the interface font setting and the Settings window.) Term reports the operating system appearance and reacts to changes, including while a Light or Dark pin is in force. Core applies a Light or Dark `ui.appearance` pin to the app theme. Set `term.theme_file` to a theme file
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
@@ -124,8 +124,10 @@ and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
-**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`; Settings does not ask for it (it shows one theme for
-each appearance and marks the one in use). Settings > Themes shows a swatch for each theme. Use `ui.accent`,
+**Appearance**: `ui.appearance` is `system` (default), `light` or `dark`. On the development branch, Settings > Themes offers
+**System**, **Light** and **Dark**. System follows the operating system. Light or Dark pins that side, including the native
+window appearance, until you choose System again. (**Not in release 2026.12.16** applies to the Settings control.) Settings shows
+one theme for each appearance and marks the one in use. Use `ui.accent`,
 `ui.workspace_colors` and the `ui.status_*` keys to override the supplied colours.
 On the development branch, the workspace colour appears on the orb in the title bar, in its dropdown and on workspace rows in the sidebar. (**Not in release 2026.12.16**)
 See [workspace navigation](panels.md) for labels, status colours and rename shortcuts.
@@ -226,7 +228,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 
 | Key | Default | Saved by the Settings window to | What it does |
 | --- | --- | --- | --- |
-| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force |
+| `ui.appearance` | `"system"` | config file | Application appearance: system follows the operating system, or always light or dark. Chooses which of ui.light_palette and ui.dark_palette is in force. Settings > Themes offers System, Light and Dark. A Light or Dark pin also sets the native window appearance. (**Not in release 2026.12.16** applies to the Settings control.) |
 | `ui.font` | `"system"` | config file | The interface font for menus, labels and tabs: `system` (the platform interface face), or family names separated by commas; the first installed one is used, then the platform default. Changes apply live. On macOS `system` is the system's variable face, drawn at the optical size of each text (its point size, at least the face's smallest cut), so small text uses the open text cut and large headings the display cut; the other platforms use the first installed of their usual faces, then the platform sans-serif. (**Not in release 2026.12.16**) |
 | `ui.light_palette` | `"light"` | config file | The theme for light appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
 | `ui.dark_palette` | `"graphite"` | config file | The theme for dark appearance: the window chrome, pane cards and the terminal colours (unless term.theme says otherwise) |
@@ -241,6 +243,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.font_family` | `"monospace"` | config file | Font family for the terminal |
 | `term.font_size` | `14` | config file | Font size in points |
 | `ui.pane_header` | `"minimal"` | config file | Release presets are **Pane Headers: Single Line**, **Pane Headers: Two Lines** and **Pane Headers: Three Lines**. Development presets use one row and show the folder (`minimal`), program (`compact`) or both (`detailed`) after the title. (**Not in release 2026.12.16**) |
+| `ui.pane_header_lines` | `1` | config file | Rows in each pane header (1 to 3). `1` keeps the folder or program after the title. `2` moves them to a second row. `3` puts the folder on the second row and the program and status on the third, moving up a row when there is no folder to show. The terminal starts below the last row and the header buttons stay on the first. Config file only, for example `pane_header_lines = 2` under `[ui]`. (**Not in release 2026.12.16**) |
 | `term.animations` | `true` | config file | Enable pane and popover animations |
 | `term.reduced_motion` | `false` | config file | Disable animations. Seyal also honors system reduced motion and disables animations when macOS Increase Contrast is on at startup. |
 
@@ -258,6 +261,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
+| `terminal.pane_env` | `"CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"` | app data | Variables (`NAME=value`, comma separated) every new pane starts with unless the pane sets its own; `SEYAL_` names and malformed entries are ignored. The default makes Claude Code show inline image previews and tells Codex, which goes by `TERM_PROGRAM`, to use its image support (`TERM_PROGRAM=ghostty`), which it enables only for terminals it knows by name; its notification method has its own setting. Empty adds nothing; applies to panes started afterwards |
 | `terminal.image_paste` | `"auto"` | app data | In release 2026.12.16, `auto` inserts the image file path when the clipboard contains both image and text. Development `auto` pastes nonempty text first and uses the image path when there is no text. (**Not in release 2026.12.16** applies to the text preference.) `path` prefers the image path. `ctrl_v` bypasses image-path pasting |
 | `shell.program` | `""` | app data | Shell to start (empty: login shell) |
 
@@ -267,6 +271,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | --- | --- | --- | --- |
 | `ui.sidebar` | `"expanded"` | config file | Hide the sidebar, show the rail (`collapsed`, about 80 pt), or show full rows (`expanded`). It lists agents and background processes when visible. The rail shows tab tiles when `ui.tabs = "sidebar"`. Cmd+\ switches between full and rail. Drag the edge below about 210 pt to switch to rail, or out to switch back. (**Not in release 2026.12.16** applies to the rail and Agents & processes.) |
 | `ui.project_markers` | `".git,.hg,.jj,.svn"` | config file | File or folder names (comma separated, each one name, never a path; at most 16) that mark the top of a project. A tab nobody renamed is named after the nearest folder at or above its focused pane's directory that holds one; none found, the pane's own folder. Core finds it for local panes only and never counts the home folder or anything above it. (**Not in release 2026.12.16**) |
+| `ui.remote_programs` | `"ssh,mosh,et,telnet,kubectl"` | config file | Program names (comma separated or a JSON array; matched by name, any path) that mark a pane as working on another machine or cluster when one runs in front of its shell. `panel.state` reports it in the row's `identity`: `connection` is `remote` with `connection_basis` `program_name` and `confidence` `medium`. A program outside the list stays `local` with `medium` confidence; a pane whose process was not read (`processes:false`) is `unknown`; a pane opened with `remote.session` is `remote` with `high` confidence. Add launchers of your own. (**Not in release 2026.12.16**) |
 | `ui.tabs` | `"sidebar"` | config file | Where the active workspace's tabs are listed (in **Tab placement**, **Sidebar** and **Rail** set `ui.tabs` and `ui.sidebar`, while **Title bar** sets only `ui.tabs`): in the sidebar, or as capsules in a tray in the title bar (`titlebar`). With `titlebar` the sidebar stays and shows only the agents and processes section, at full height; tabs also move to the title bar whenever the sidebar is hidden or the window is too narrow for it. No row of tabs sits under the title bar in either case. (**Not in release 2026.12.16**) |
 | `ui.sidebar_mode` | `"panes"` | config file | The full sidebar lists the active workspace’s tabs (`tabs`), those tabs with any multi-pane tab expandable (`panes`), or every workspace with its tabs nested under it (`workspaces`). The rail shows the active workspace’s tab tiles when `ui.tabs = "sidebar"`. **Sidebar depth** is available in Settings with that placement. (**Not in release 2026.12.16** applies to development sidebar modes and placement.) |
 | `ui.sidebar_width` | `41` | config file | **Not in release 2026.12.16:** the development default is 41 cells (about 256 pt); release default is 32. Sidebar width is measured in cells, one cell is 174/28 pt. Double-clicking the sidebar’s edge to reset its width is also development-only. |
@@ -330,7 +335,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `notify.sound_request` | `"ping"` | app data | Sound name in Core’s blocked-agent or approval alerts. Development Term passes it to the system notifier when set. (**Not in release 2026.12.16**) |
 | `notify.subagents` | `"suppress"` | app data | Whether Core creates separate alerts for sub-agents |
 | `ui.toasts` | `"important"` | config file | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. (**Not in release 2026.12.16**) |
-| `term.bell` | `"visual"` | config file | How a bell is announced; none suppresses session.bell events |
+| `ui.attention_snooze_minutes` | `60` | config file | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly, with no new pop-up, when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
+| `term.bell` | `"visual"` | config file | How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events |
 
 ### Privacy & recording
 
@@ -353,6 +359,8 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `keys.sequence_timeout_ms` | `900` | app data | How long a started key sequence waits for its next chord before cancelling |
 | `keys.repeat_ms` | `600` | app data | How long a repeatable binding stays armed after it ran (0: never) |
 | `palette.keep_advanced` | `false` | app data | Keep advanced commands visible in the command palette between openings. (**Not in release 2026.12.16**) |
+| `palette.favorites` | `""` | app data | Commands the palette lists first under **Favorites** when nothing is typed: action ids (a variant as `id#Title`), comma separated, at most 20. An id that no longer exists is skipped. The palette's favorite key and `settings.set` change it; the file can set it too. (**Not in release 2026.12.16**) |
+| `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. (**Not in release 2026.12.16**) |
 
 ### Advanced
 
@@ -385,6 +393,47 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `core.restore` | `"on"` | app data | Recreate the saved layout with new shells when the daemon starts |
 | `core.restore_card` | `true` | app data | After a restart, ask once whether to start each program that can be resumed (nothing starts unless chosen) |
 
+### Connections
+
+Environment labels and protected targets (CONN-004). Labels themselves are the `[environments.<name>]` tables below. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `connections.protection` | `true` | app data | The one switch for protected targets (Settings > General > Connections). On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent's input or commands there need a grant issued with `protected:true` (`protected_target` otherwise). Ordinary typing is never intercepted. Off turns every protection off; labels still show (**Not in release 2026.12.16**) |
+
+**Environment labels** (`[environments.<name>]`, a file table like `[workspace_colors]`). Seyal ships `dev`, `staging` and `prod`; only `prod` is protected. A table with a shipped name changes it; any other lowercase name (letters, digits, `-`, `_`, up to 32 characters; at most 16 `[environments.*]` tables) adds one. Fields, all optional: `display` (shown text), `color` (`#RRGGBB`), `protected` (bool), `groups` (saved-host groups, matched without case) and `contexts` (Kubernetes context names, matched exactly). A table with a bad field is left out whole and reported by `config check`. A saved host's own `environment` (`host.add` / `host.edit`) wins over its group; an ssh pane opened on the same destination as a saved host takes that host's label; a pane opened with `kube.open_pane` takes the label listing its context. The pane keeps its label across attach, restart and live handoff. `connections.environments` lists the labels in force. (**Not in release 2026.12.16**)
+
+```toml
+[environments.prod]
+display = "Production"
+groups = ["Production"]
+contexts = ["prod-eu"]
+
+[environments.dr]
+color = "#225588"
+protected = true
+```
+
+### Kubernetes
+
+Used by `kube.contexts`, `kube.open_pane` and `kube.pane_context` (see [runtime](runtime.md#kubernetes-contexts)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `kube.kubectl_path` | `"kubectl"` | app data | The kubectl Seyal runs to list contexts (`kubectl config view`, which reads only local files, runs no auth plugin and never calls a cluster): a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `kube.kubeconfig` | `""` | app data | Kubeconfig files to read, separated by `:` like `KUBECONFIG` (`~/` is the home folder). Empty uses `KUBECONFIG` from Seyal's environment, else `~/.kube/config` (**Not in release 2026.12.16**) |
+| `kube.tools` | `"kubectl,k9s,helm,oc"` | app data | Program names (comma separated or a JSON array; matched by name) whose context `kube.pane_context` reads from their start environment when one runs in front of a pane's shell. Add the cluster tools you use (**Not in release 2026.12.16**) |
+| `kube.context_env` | `""` | app data | Environment variable names (comma separated) that name the context in your setup, checked before the kubeconfig's current context. Empty: none (**Not in release 2026.12.16**) |
+### SSH keys
+
+Used by `sshkey.list`, `sshkey.generate` and `sshkey.add_to_agent` (see [runtime](runtime.md#ssh-keys)). They are not shown in the Settings window. (**Not in release 2026.12.16**)
+
+| Key | Default | Saved by the Settings window to | What it does |
+| --- | --- | --- | --- |
+| `remote.ssh_key_dir` | `"~/.ssh"` | app data | The folder Seyal lists SSH keys from (`~/` is the home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (**Not in release 2026.12.16**) |
+| `remote.ssh_keygen_path` | `"ssh-keygen"` | app data | The ssh-keygen Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+| `remote.ssh_add_path` | `"ssh-add"` | app data | The ssh-add Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (**Not in release 2026.12.16**) |
+
 ### Limits
 
 Set these limits in the config file. Some also appear in Settings, such as the timeline limits under Advanced.
@@ -400,6 +449,9 @@ Set these limits in the config file. Some also appear in Settings, such as the t
 | `browser.max_instances` | `4` | app data | Most agent browsers open at once |
 | `jobs.retention_secs` | `3600` | app data | How long a finished job and its log are kept (a job may override) |
 | `mux.minimum_pane_cells` | `8` | app data | Minimum width and height for pane resize operations |
+| `remote.activity_max_bytes` | `4194304` | app data | Largest size of `remote-activity.jsonl` (64 KiB to 64 MiB); oldest entries dropped first (**Not in release 2026.12.16**) |
+| `remote.activity_max_days` | `90` | app data | Days an entry of `remote-activity.jsonl` is kept (1 to 3650) (**Not in release 2026.12.16**) |
+| `remote.ssh_config_path` | `""` | app data | OpenSSH client config that `host.import_ssh_config` reads when no path is given (empty: `~/.ssh/config`). A file other than `~/.ssh/config` is passed to ssh with `-F` when an imported host connects (**Not in release 2026.12.16**) |
 | `remote.stale_secs` | `60` | app data | A remote host not heard from for this long is reported stale |
 | `term.bell_min_interval_ms` | `1000` | app data | Minimum gap between bell announcements per session |
 | `term.scrollback_bytes` | `10000000` | app data | Scrollback limit per pane in bytes |

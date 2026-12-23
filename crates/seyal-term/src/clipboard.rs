@@ -7,6 +7,7 @@ pub(crate) struct ImageData {
 pub(crate) trait Clipboard {
     fn get_text(&mut self) -> Result<String, String>;
     fn get_image(&mut self) -> Result<ImageData, String>;
+    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error>;
 }
 
 pub(crate) struct RealClipboard;
@@ -31,6 +32,10 @@ impl Clipboard for RealClipboard {
             height: arboard_image.height,
             bytes: arboard_image.bytes.to_vec(),
         })
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error> {
+        arboard::Clipboard::new()?.set_text(text.to_owned())
     }
 }
 
@@ -100,6 +105,11 @@ impl Clipboard for FakeClipboard {
             .take()
             .ok_or_else(|| "No image in clipboard".to_string())
     }
+
+    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error> {
+        self.text = Some(text.to_owned());
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -114,6 +124,8 @@ mod tests {
         };
         assert_eq!(clipboard.get_text().unwrap(), "hello");
         assert!(clipboard.get_text().is_err());
+        clipboard.set_text("copied").unwrap();
+        assert_eq!(clipboard.get_text().unwrap(), "copied");
     }
 
     #[test]

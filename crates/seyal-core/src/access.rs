@@ -159,15 +159,34 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "pane.focus_directional"
         | "pane.move"
         | "pane.close_others"
-        | "plugin.pane" => P,
+        | "plugin.pane"
+        | "kube.pane_context"
+        | "sshkey.generate"
+        | "sshkey.add_to_agent" => P,
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" => HP,
         "pane.retile" => PT,
-        "host.status" | "host.check" | "host.ports" | "host.connect" | "host.disconnect"
-        | "host.exec" | "host.api" | "forward.list" | "forward.open" | "host.edit"
-        | "host.remove" | "host.copy_to" | "host.copy_from" | "forward.socket"
-        | "remote.fetch_open" | "remote.open_url" => H,
+        "host.status"
+        | "host.check"
+        | "host.ports"
+        | "host.connect"
+        | "host.disconnect"
+        | "host.exec"
+        | "host.api"
+        | "forward.list"
+        | "forward.open"
+        | "host.edit"
+        | "forward.rule_add"
+        | "forward.rule_edit"
+        | "forward.rule_remove"
+        | "forward.rule_list"
+        | "host.remove"
+        | "host.copy_to"
+        | "host.copy_from"
+        | "forward.socket"
+        | "remote.fetch_open"
+        | "remote.open_url" => H,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
         | "compose.attach" => HH,
         _ => return None,
@@ -474,6 +493,12 @@ impl Caller {
 /// up. A token, even one with `control`, could otherwise run actions its own limits forbid. The gate
 /// refuses them, so a bridged or stored call is refused too.
 const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
+
+/// Whether `caller` acts for the person: the embedding app, or a connection holding everything
+/// with no grant (the window or the CLI). MCP (a profile), plugins, grants and pane tokens do not.
+pub(crate) fn acts_for_person(caller: &Caller) -> bool {
+    caller.unlimited()
+}
 
 /// Whether `method` is refused to `caller` whatever it names, because only a person may do it.
 pub(crate) fn person_only(caller: &Caller, method: &str) -> bool {

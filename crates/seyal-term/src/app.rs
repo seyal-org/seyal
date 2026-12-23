@@ -95,6 +95,17 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[path = "connections_forwards.rs"]
+mod connections_forwards;
+#[path = "connections_keys.rs"]
+mod connections_keys;
+#[path = "connections_list.rs"]
+mod connections_list;
+#[cfg(test)]
+#[path = "app/decision_keys_tests.rs"]
+mod decision_keys_tests;
+#[path = "environment_tag.rs"]
+mod environment_tag;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -145,6 +156,9 @@ mod pane_close_flow;
 #[cfg(test)]
 #[path = "app/pane_close_tests.rs"]
 mod pane_close_tests;
+#[cfg(test)]
+#[path = "app/pane_menu_tests.rs"]
+mod pane_menu_tests;
 #[path = "panel_ctl.rs"]
 mod panel_ctl;
 #[cfg(test)]
@@ -216,6 +230,9 @@ mod tabstrip;
 mod text_safe;
 #[path = "tile_context.rs"]
 mod tile_context;
+#[cfg(test)]
+#[path = "app/titlebar_jump_tests.rs"]
+mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
 #[cfg(test)]
@@ -230,6 +247,8 @@ mod wake;
 mod windows;
 #[path = "workspaces.rs"]
 mod workspaces;
+#[path = "app/worktree_flow.rs"]
+mod worktree_flow;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
@@ -407,6 +426,8 @@ enum UserEvent {
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
     Health(Option<Value>),
+    /// Desktop appearance from a probe that ran off the UI thread.
+    OsAppearance(Option<bool>),
     /// `session.list`, read with the health poll, for the restored strips.
     Continuity(Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
@@ -553,7 +574,14 @@ struct App {
     /// Handovers between agents, for the cards in the workspace corner.
     handovers: Value,
     appearance: Appearance,
+    /// Operating-system appearance. A Light or Dark pin does not change this.
     os_dark: bool,
+    /// A desktop appearance probe is running off the UI thread.
+    os_probe_pending: bool,
+    /// When the last desktop appearance probe finished.
+    last_os_probe: Option<Instant>,
+    /// The native window theme last applied: `None` follows the system.
+    native_theme_applied: Option<Option<winit::window::Theme>>,
     current_theme: Theme,
     /// `term.theme = shell`: sessions get no palette of ours (the chrome still needs colours).
     shell_palette: bool,
@@ -671,6 +699,12 @@ struct App {
     /// Appearance and setting rows, built once per opening.
     palette_presets: Vec<Value>,
     palette_keep_advanced: bool,
+    /// `palette.favorites` as of the last search: keys listed first when nothing is typed.
+    palette_favorites: Vec<String>,
+    /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.
+    palette_favorite_key: String,
+    /// The row to select again when the next search arrives (after a favorite toggle).
+    palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.
     chooser_open: bool,
     panels: panels::PanelsState,
@@ -684,6 +718,9 @@ struct App {
     #[cfg(target_os = "macos")]
     keep_awake: Option<bool>,
     key_conflicts: Vec<Value>,
+    /// Key bindings the saved bindings file or the config file asked for and did not get
+    /// (`keys.conflicts` `problems`).
+    key_problems: Vec<Value>,
     user_bindings: Vec<Value>,
     pending_key_sequence: Option<(String, Instant)>,
     search_results: Vec<Value>,

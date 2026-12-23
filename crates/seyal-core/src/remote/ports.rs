@@ -101,6 +101,48 @@ pub fn parse(out: &str) -> Option<Discovery> {
     Some(Discovery::Ports(v))
 }
 
+/// Whether a local TCP port is taken: binding the exact address fails, or something already
+/// accepts connections on it (a wildcard listener can let a bind of one address through).
+pub fn local_port_taken(bind: &str, port: u16) -> bool {
+    if std::net::TcpListener::bind((bind, port)).is_err() {
+        return true;
+    }
+    std::net::TcpStream::connect_timeout(
+        &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
+        std::time::Duration::from_millis(300),
+    )
+    .is_ok()
+}
+
+/// What holds a local port, from this machine's own listener listing (`ss` or `lsof`), when
+/// that says: `node (pid 123)`. `None` when no tool is there or it does not name one.
+pub fn local_holder(port: u16) -> Option<String> {
+    use super::ssh::Transport;
+    let local = super::ssh::LocalTransport;
+    let o = local
+        .run(DISCOVER_CMD, None, std::time::Duration::from_secs(3))
+        .ok()?;
+    holder_in(&String::from_utf8_lossy(&o.stdout), port)
+}
+
+fn holder_in(out: &str, port: u16) -> Option<String> {
+    let Discovery::Ports(v) = parse(out)? else {
+        return None;
+    };
+    let l = v.iter().find(|l| l.port == port && l.process.is_some())?;
+    let name: String = l
+        .process
+        .as_deref()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(64)
+        .collect();
+    Some(match l.pid {
+        Some(pid) => format!("{name} (pid {pid})"),
+        None => name,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -128,5 +170,18 @@ mod tests {
         assert!(matches!(parse("@none\n"), Some(Discovery::Unsupported)));
         assert!(matches!(parse("@ss\n"), Some(Discovery::Ports(v)) if v.is_empty()));
         assert!(parse("garbage").is_none());
+    }
+
+    #[test]
+    fn names_the_holder_of_a_port_and_probes_it() {
+        let ss = "@ss\nLISTEN 0 4096 127.0.0.1:8080 0.0.0.0:* users:((\"node\",pid=123,fd=19))\n";
+        assert_eq!(holder_in(ss, 8080).as_deref(), Some("node (pid 123)"));
+        assert_eq!(holder_in(ss, 8081), None);
+        assert_eq!(holder_in("@none\n", 8080), None);
+        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(local_port_taken("127.0.0.1", port));
+        drop(l);
+        assert!(!local_port_taken("127.0.0.1", port));
     }
 }

@@ -21,6 +21,35 @@ pub(crate) const SUBJECT: &str = "pane-session:";
 pub(crate) const INTEGRATION_VAR: &str = "SEYAL_SHELL_INTEGRATION";
 const TOKEN_TTL_SECS: u64 = 30 * 24 * 3600;
 
+/// Default of `terminal.pane_env`. Claude Code shows an image preview only when the terminal's
+/// name is on its list; `CLAUDE_CODE_FORCE_TERMINAL_IMAGES` is its own switch for the rest, which
+/// Seyal can draw. Codex picks its image support from `TERM_PROGRAM` alone (its notification method has a
+/// setting, `auto` by default); Seyal draws Kitty graphics (including virtual placements) and raises OSC 9
+/// notifications, which is what it expects of `ghostty`.
+pub(crate) const DEFAULT_PANE_ENV: &str =
+    "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty";
+
+/// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
+/// that is not a plain identifier and any `SEYAL_` name (those carry Seyal's own context and
+/// credentials) are skipped, so a setting cannot forge them.
+fn parse_pane_env(text: &str) -> Vec<(String, String)> {
+    text.split([',', '\n'])
+        .filter_map(|entry| {
+            let (name, value) = entry.split_once('=')?;
+            let (name, value) = (name.trim(), value.trim());
+            let plain = name
+                .chars()
+                .enumerate()
+                .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
+            (plain
+                && !name.is_empty()
+                && !name.to_ascii_uppercase().starts_with("SEYAL_")
+                && !value.contains('\0'))
+            .then(|| (name.to_string(), value.to_string()))
+        })
+        .collect()
+}
+
 /// Which pane a new session belongs to.
 #[derive(Clone, Copy)]
 pub(crate) enum PaneRef<'a> {
@@ -28,6 +57,9 @@ pub(crate) enum PaneRef<'a> {
     None,
     /// A pane that is about to be created for the session: its id is reserved now.
     New,
+    /// A pane that is about to be created for the session, whose id the caller already issued
+    /// (with the rest of the action's ids, before the program starts).
+    Held(&'a str),
     /// A pane that exists and gets a new session.
     Existing(&'a str),
     /// An SSH child without Seyal runtime context or credentials.
@@ -76,6 +108,7 @@ pub(crate) fn add_pane_agent(
             lifetime: crate::agent::Lifetime::Persistent,
             report: None,
             submission_generation: 0,
+            report_generation: 0,
             submission_report: None,
             submission_seq: 0,
             awaiting_reported_idle: false,
@@ -172,11 +205,22 @@ impl Runtime {
                 env.extend(plan_env);
             }
         }
+        self.apply_pane_env(env);
         let uncredentialed = matches!(pane, PaneRef::Uncredentialed | PaneRef::Resume);
         let has_session_context = !matches!(pane, PaneRef::Uncredentialed);
         let pane_id = match pane {
             PaneRef::None => None,
-            PaneRef::New => Some(self.model.locked().reserve_pane(session)),
+            // Before the program starts: a pane id is never handed out without a durable mark.
+            PaneRef::New => Some(
+                self.model
+                    .locked()
+                    .reserve_pane(session)
+                    .map_err(crate::layout::LayoutError::into_error)?,
+            ),
+            PaneRef::Held(p) => {
+                self.model.locked().hold_pane(session, p);
+                Some(p.to_string())
+            }
             PaneRef::Existing(p) => Some(p.to_string()),
             PaneRef::Uncredentialed | PaneRef::Resume => None,
         };
@@ -218,6 +262,21 @@ impl Runtime {
             env.push(("SEYAL_PANE_TOKEN".into(), token));
         }
         Ok(argv)
+    }
+
+    /// Adds the variables of `terminal.pane_env` that the pane's own environment does not set.
+    fn apply_pane_env(&self, env: &mut Vec<(String, String)>) {
+        let setting = self
+            .settings
+            .locked()
+            .get("terminal.pane_env")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_else(|| DEFAULT_PANE_ENV.into());
+        for (name, value) in parse_pane_env(&setting) {
+            if !env.iter().any(|(k, _)| *k == name) {
+                env.push((name, value));
+            }
+        }
     }
 
     fn integration_on(&self, env: &[(String, String)]) -> bool {

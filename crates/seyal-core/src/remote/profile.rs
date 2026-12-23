@@ -6,9 +6,10 @@ use serde_json::Value;
 
 use crate::remote::valid_host;
 
-pub const MAX_PROFILES: usize = 64;
+/// Saved hosts kept at most; a large imported ssh config fits (owner default, #447).
+pub const MAX_PROFILES: usize = 256;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     /// Stable id (`h1`, `h2`, ...); labels may change, ids do not.
     pub id: String,
@@ -27,6 +28,49 @@ pub struct Profile {
     /// Use a private ssh ControlMaster for connection reuse; `false` disables managed config.
     #[serde(default = "yes")]
     pub managed_control: bool,
+    // OpenSSH config reference (#447), kept as one block.
+    /// The `Host` alias this saved host was imported from. When set, ssh is given the alias as the
+    /// destination so the user's config keeps applying; `host` is the HostName at import (display
+    /// and duplicate checks only) and the other connection fields are explicit overrides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ssh_alias: Option<String>,
+    /// Absolute path of the OpenSSH config file the alias came from (`None` when added by hand).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    // ---- organisation (CONN-003): non-secret, never part of how the connection is made.
+    /// One optional group name the Connections popover lists the host under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// Short labels to find the host by (at most [`MAX_TAGS`] of [`MAX_TAG_CHARS`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub favorite: bool,
+    /// When a pane was last opened from this profile (Unix ms); set by Core only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_opened_ms: Option<u64>,
+    // ---- environment label (CONN-004): overrides the label of the host's group.
+    /// The environment label panes opened from this host carry (`prod`, ...), by name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub environment: Option<String>,
+    // ---- saved forwards (CONN-005): non-secret; changed only by the forward.rule_* actions.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub forward_rules: Vec<super::forward_rules::ForwardRule>,
+    // ---- keys (CONN-010)
+    /// Offer only the identity files ssh is given (`-o IdentitiesOnly=yes`), not every agent key.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub identities_only: bool,
+}
+
+pub const MAX_TAGS: usize = 8;
+pub const MAX_TAG_CHARS: usize = 24;
+pub const MAX_GROUP_CHARS: usize = 48;
+
+fn tag_ok(t: &str) -> bool {
+    let n = t.chars().count();
+    (1..=MAX_TAG_CHARS).contains(&n)
+        && t.chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ':' | '/'))
 }
 
 fn yes() -> bool {
@@ -43,6 +87,17 @@ fn word(s: &str, max: usize) -> bool {
 
 fn plain_host(h: &str) -> bool {
     valid_host(h) && !h.contains('@')
+}
+
+/// An ssh config alias that ssh can be given as one argv item: printable ASCII, no space, quote,
+/// comma or pattern character, and never an option.
+pub fn valid_alias(a: &str) -> bool {
+    !a.is_empty()
+        && a.len() <= 255
+        && !a.starts_with('-')
+        && a.chars().all(|c| {
+            c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '\'' | ',' | '*' | '?' | '!')
+        })
 }
 
 impl Profile {
@@ -87,12 +142,49 @@ impl Profile {
         if self.keepalive_secs.is_some_and(|k| k > 300) {
             return Err("keepalive_secs must be 0..=300".into());
         }
+        if self.ssh_alias.as_deref().is_some_and(|a| !valid_alias(a)) {
+            return Err("invalid ssh_alias".into());
+        }
+        if self.source.is_some() && self.ssh_alias.is_none() {
+            return Err("source needs ssh_alias".into());
+        }
+        if let Some(s) = &self.source
+            && (!s.starts_with('/') || s.len() > 1024 || s.chars().any(|c| c.is_control()))
+        {
+            return Err("source must be an absolute path".into());
+        }
+        if let Some(g) = &self.group
+            && (g.trim() != g
+                || g.is_empty()
+                || g.chars().count() > MAX_GROUP_CHARS
+                || g.chars().any(char::is_control))
+        {
+            return Err(format!(
+                "group must be 1..{MAX_GROUP_CHARS} printable characters"
+            ));
+        }
+        if self
+            .environment
+            .as_deref()
+            .is_some_and(|e| !super::environments::valid_name(e))
+        {
+            return Err(
+                "environment is a label name: 1..32 lower-case letters, digits, - or _".into(),
+            );
+        }
+        if self.tags.len() > MAX_TAGS || !self.tags.iter().all(|t| tag_ok(t)) {
+            return Err(format!(
+                "tags: at most {MAX_TAGS}, each 1..{MAX_TAG_CHARS} letters, digits or - _ . : /"
+            ));
+        }
+        super::forward_rules::validate_all(&self.forward_rules).map_err(|e| e.0)?;
         Ok(())
     }
 }
 
 /// Applies the given JSON fields over `p` (unknown fields are an error, so typos do not pass).
 pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
+    let before_host = p.host.clone();
     let obj = fields.as_object().ok_or("params must be an object")?;
     for (k, v) in obj {
         let text = || v.as_str().map(str::to_string);
@@ -138,10 +230,90 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
             "managed_control" => {
                 p.managed_control = v.as_bool().ok_or("managed_control must be bool")?
             }
+            "ssh_alias" => {
+                p.ssh_alias = opt(v)?;
+                if p.ssh_alias.is_none() {
+                    p.source = None;
+                }
+            }
+            "group" => {
+                // Surrounding space is not part of the name; an empty one clears it.
+                p.group = opt(v)?
+                    .map(|g| g.trim().to_string())
+                    .filter(|g| !g.is_empty())
+            }
+            "tags" => {
+                let list = v.as_array().ok_or("tags must be a list of text")?;
+                let mut tags: Vec<String> = Vec::new();
+                for t in list {
+                    let t = t.as_str().ok_or("tags must be a list of text")?.trim();
+                    if !tags.iter().any(|x| x.to_lowercase() == t.to_lowercase()) {
+                        tags.push(t.to_string());
+                    }
+                }
+                p.tags = tags;
+            }
+            "favorite" => p.favorite = v.as_bool().ok_or("favorite must be bool")?,
+            "environment" => p.environment = opt(v)?.filter(|e| !e.is_empty()),
+            "identities_only" => {
+                p.identities_only = v.as_bool().ok_or("identities_only must be bool")?
+            }
             other => return Err(format!("unknown field {other}")),
         }
     }
+    if p.ssh_alias.is_some() && !p.id.is_empty() && p.host != before_host {
+        return Err(
+            "host comes from the ssh config alias; set ssh_alias to null first to use host directly"
+                .into(),
+        );
+    }
     p.validate()
+}
+
+/// `host.list`'s optional filters; every one given must match.
+#[derive(Debug, Default, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ListFilter {
+    group: Option<String>,
+    tag: Option<String>,
+    favorite: Option<bool>,
+    text: Option<String>,
+}
+
+impl ListFilter {
+    pub(crate) fn parse(p: Value) -> Result<Self, crate::proto::ErrorBody> {
+        if p.is_null() {
+            return Ok(Self::default());
+        }
+        crate::runtime::params(p)
+    }
+
+    /// Group and tag compare without case; text is found, without case, in the label, host,
+    /// user, group or a tag.
+    pub fn keeps(&self, p: &Profile) -> bool {
+        let same = |a: &str, b: &str| a.to_lowercase() == b.trim().to_lowercase();
+        self.group
+            .as_deref()
+            .is_none_or(|g| p.group.as_deref().is_some_and(|x| same(x, g)))
+            && self
+                .tag
+                .as_deref()
+                .is_none_or(|t| p.tags.iter().any(|x| same(x, t)))
+            && self.favorite.is_none_or(|f| p.favorite == f)
+            && self.text.as_deref().is_none_or(|t| {
+                let t = t.trim().to_lowercase();
+                [
+                    Some(&p.label),
+                    Some(&p.host),
+                    p.user.as_ref(),
+                    p.group.as_ref(),
+                ]
+                .into_iter()
+                .flatten()
+                .chain(&p.tags)
+                .any(|x| x.to_lowercase().contains(&t))
+            })
+    }
 }
 
 /// Fields that change how the connection itself is made; editing one drops a live connection.
@@ -151,6 +323,8 @@ pub fn connection_changed(a: &Profile, b: &Profile) -> bool {
         || a.forward_agent != b.forward_agent
         || a.managed_control != b.managed_control
         || a.keepalive_secs != b.keepalive_secs
+        || (&a.ssh_alias, &a.source) != (&b.ssh_alias, &b.source)
+        || a.identities_only != b.identities_only
 }
 
 #[cfg(test)]
@@ -170,6 +344,9 @@ mod tests {
             forward_agent: false,
             keepalive_secs: Some(15),
             managed_control: true,
+            ssh_alias: None,
+            source: None,
+            ..Profile::default()
         }
     }
 
@@ -200,5 +377,29 @@ mod tests {
         )
         .unwrap();
         assert!(p.forward_agent && p.port == Some(2200));
+    }
+
+    #[test]
+    fn an_alias_host_keeps_its_hostname_until_the_alias_is_cleared() {
+        let mut p = base();
+        p.ssh_alias = Some("web".into());
+        p.source = Some("/c".into());
+        assert!(patch(&mut p.clone(), &json!({"host": "b.example"})).is_err());
+        assert!(patch(&mut p.clone(), &json!({"ssh_alias": "-oX"})).is_err());
+        assert!(patch(&mut p.clone(), &json!({"ssh_alias": "a b"})).is_err());
+        patch(&mut p, &json!({"user": "ops"})).unwrap();
+        patch(&mut p, &json!({"ssh_alias": null, "host": "b.example"})).unwrap();
+        assert_eq!((p.host.as_str(), p.source.as_deref()), ("b.example", None));
+        let mut q = base();
+        q.source = Some("/c".into());
+        assert!(q.validate().is_err(), "source without an alias");
+    }
+
+    #[test]
+    fn old_hosts_files_read_and_write_unchanged() {
+        let old = r#"{"id":"h1","label":"l","host":"a.example","user":null,"port":null,"identity_file":null,"proxy_jump":null,"forward_agent":false,"keepalive_secs":15,"managed_control":true}"#;
+        let p: Profile = serde_json::from_str(old).unwrap();
+        assert_eq!(p.ssh_alias, None);
+        assert_eq!(serde_json::to_string(&p).unwrap(), old);
     }
 }

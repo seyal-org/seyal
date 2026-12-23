@@ -254,6 +254,33 @@ pub struct SessMeta {
     pub saved_host_label: Option<String>,
     /// Broadcast grouping identity: profile ID plus the saved launch route, including port.
     pub saved_host_route: Option<String>,
+    /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
+    /// pane's private kubeconfig front file, removed when the session ends.
+    pub kube: Option<crate::kube::PaneKube>,
+    /// Where the session runs is not known (a live handoff that could not say): treated as
+    /// another machine, never as this one (#431).
+    pub endpoint_unknown: bool,
+    /// The environment label the session was opened with (CONN-004), by name.
+    pub environment: Option<String>,
+}
+
+impl SessMeta {
+    /// The session may run on another machine: its host is known, or where it runs is not. Its
+    /// folder, processes and repository are then not looked up on this machine.
+    pub fn off_this_machine(&self) -> bool {
+        self.host.is_some() || self.endpoint_unknown
+    }
+
+    /// Where the session runs, in the words `panel.state` and the handoff message use.
+    pub fn endpoint(&self) -> &'static str {
+        if self.endpoint_unknown {
+            "unknown"
+        } else if self.host.is_some() {
+            "remote"
+        } else {
+            "local"
+        }
+    }
 }
 
 pub struct State {
@@ -262,6 +289,10 @@ pub struct State {
     pub persist: crate::lockrank::Ranked<persist::Status>,
     pub meta: Mutex<HashMap<String, SessMeta>>,
     pub faults: Mutex<VecDeque<Fault>>,
+    /// Restored sessions the person has not typed in yet, with the ids of the resume records they
+    /// had when they were restored. The person's first input removes the entry and drops exactly
+    /// those records (#147); records reported later are kept. Only shrinks after a restore.
+    pub restored_untouched: Mutex<HashMap<String, Vec<String>>>,
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pub restart: AtomicBool,
@@ -303,6 +334,7 @@ impl State {
             ),
             meta: Mutex::new(HashMap::new()),
             faults: Mutex::new(VecDeque::new()),
+            restored_untouched: Mutex::new(Default::default()),
             side_writes: Mutex::new(Default::default()),
             restart: AtomicBool::new(false),
             standalone: AtomicBool::new(false),
@@ -476,7 +508,7 @@ impl Runtime {
                             "origin":md.origin.unwrap_or("created"),
                             "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
                             "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,
-                            "saved_host_route":md.saved_host_route,"resize_owner":md.resize_owner,"guarded_resize_owner":true})
+                            "saved_host_route":md.saved_host_route,"endpoint":if meta.contains_key(id) { md.endpoint() } else { "unknown" },"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
                 rows.sort_by_key(|x| x["session"].as_str().map(|s| s[1..].parse::<u64>().unwrap_or(0)));
                 Ok(json!(rows))

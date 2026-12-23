@@ -657,6 +657,17 @@ impl Session {
         (state.shell_phase, state.exit)
     }
 
+    /// `process_evidence` and the shell's finished-command count from one publication, so a
+    /// pane's outcome and the occurrence it is keyed by always belong together.
+    pub(crate) fn outcome_evidence(&self) -> (ShellPhase, Option<u32>, u64) {
+        let state = self.shared.0.locked();
+        (
+            state.shell_phase,
+            state.exit,
+            state.screen.commands_finished,
+        )
+    }
+
     /// Bytes written to the program as typed input, bypassing key encoding.
     pub fn write_raw(&self, bytes: Vec<u8>) {
         self.send(Msg::Raw(bytes));

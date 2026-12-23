@@ -729,6 +729,10 @@ fn a_press_on_the_scrim_keeps_and_is_used_up() {
 #[test]
 fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let mut app = window();
+    // In the 800x480 test window the centred dialog's top edge (y=70) covers the header close
+    // buttons (the click lands at y=71), so the click is inside the dialog and correctly used
+    // up. At 800x720 the dialog's top sits at y=190, clear of the headers.
+    app.viewport_size = (800, 720);
     let (left, right) = two_panes(&mut app);
     app.strip = Some(
         match pane_close::plan(
@@ -751,7 +755,12 @@ fn a_click_on_another_panes_close_button_only_cancels_the_open_dialog() {
     let (rect, _) = chrome::header_buttons(header, false)
         .find(|(_, c)| *c == PaneControl::Close)
         .expect("button");
-    ck!(app, [rect[0] + 3.0, rect[1] + 3.0]);
+    let point = [rect[0] + 3.0, rect[1] + 3.0];
+    assert!(
+        !app.strip_layout().expect("dialog").contains(point),
+        "the close button is outside the dialog, on the scrim"
+    );
+    ck!(app, point);
     assert!(app.strip.is_none(), "the open dialog counted as Cancel");
     assert!(
         app.undo_toast.is_none(),
@@ -872,6 +881,32 @@ fn dragging_across_cells_selects_exactly_that_text() {
     release(&mut app);
     app.modifiers = ModifiersState::empty();
     expect_selection(&mut app, &session, "23456789");
+}
+
+#[test]
+fn copy_puts_exactly_the_selected_text_on_the_clipboard_and_nothing_without_a_selection() {
+    let mut app = window();
+    let pane = app.views[0].pane.clone();
+    let session = view(&app, &pane).session;
+    let mut clipboard = crate::clipboard::FakeClipboard {
+        text: Some("before".into()),
+        image: None,
+    };
+    // Nothing selected yet: Copy leaves the clipboard as it was.
+    app.copy_selection(&mut clipboard);
+    assert_eq!(clipboard.text.as_deref(), Some("before"));
+    type_line(&mut app, "echo 0123456789abcdef");
+    wait_for(&mut app, "the echoed line", |a| {
+        screen_text_of(a).matches("0123456789abcdef").count() >= 2
+    });
+    let (col, row) = find_on_screen(&app, &pane, "0123456789abcdef").expect("output row");
+    mv!(app, cell_point(&app, &pane, col + 2, row));
+    press(&mut app);
+    mv!(app, cell_point(&app, &pane, col + 6, row));
+    release(&mut app);
+    expect_selection(&mut app, &session, "23456");
+    app.copy_selection(&mut clipboard);
+    assert_eq!(clipboard.text.as_deref(), Some("23456"));
 }
 
 #[test]

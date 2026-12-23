@@ -7,6 +7,9 @@
 //! three, so a new action must be classified when it is added.
 
 pub const UNTARGETED: &[&str] = &[
+    // The record of remote activity spans hosts: a host-limited grant is denied it.
+    "activity.remote_export",
+    "activity.remote_list",
     "browser.open",
     "browser.list",
     "browser.navigate",
@@ -188,7 +191,11 @@ pub const UNTARGETED: &[&str] = &[
     "hooks.uninstall",
     "host.add",
     "host.discover",
+    "host.export_ssh_config",
+    "host.import_ssh_config",
     "host.list",
+    "connections.environments",
+    "sshkey.list",
     "inbox.dismiss",
     "inbox.list",
     "inbox.restore",
@@ -327,6 +334,8 @@ pub const UNTARGETED: &[&str] = &[
     "settings.get",
     "settings.list",
     "font.resolve",
+    "kube.contexts",
+    "kube.open_pane",
     "settings.reset",
     "settings.set",
     "ship.commit",
@@ -426,5 +435,6 @@ pub const UNTARGETED: &[&str] = &[
     "workspace.slot",
     "worktree.create",
     "worktree.list",
+    "worktree.repositories",
     "worktree.remove",
 ];

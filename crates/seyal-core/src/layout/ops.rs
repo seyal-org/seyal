@@ -10,7 +10,7 @@ impl Model {
                 "ratio must be within 0.05..0.95".into(),
             ));
         }
-        let new = self.pane_id_for(session);
+        let new = self.pane_id_for(session)?;
         let tab = self.tab_of_pane(target)?;
         let ok = tab
             .root
@@ -33,6 +33,7 @@ impl Model {
             icon: None,
             cwd: None,
             saved_host: None,
+            environment: None,
             selected: false,
         });
         Ok(new)
@@ -523,6 +524,42 @@ impl Model {
         Ok(())
     }
 
+    /// The tab `set_tab_broadcast` would change, and the panes (id, session) it would make
+    /// receive the same typing (empty when it would turn broadcast off). Changes nothing.
+    pub fn tab_broadcast_preview(
+        &self,
+        tab: Option<&str>,
+        on: Option<bool>,
+    ) -> R<(String, Vec<(String, String)>)> {
+        let mut probe = self.clone();
+        let (tab_id, now_on) = probe.set_tab_broadcast(tab, on)?;
+        let panes = if now_on {
+            probe.tab_selected_panes(&tab_id)
+        } else {
+            Vec::new()
+        };
+        Ok((tab_id, panes))
+    }
+
+    /// The selected panes (id, session) of a tab.
+    pub fn tab_selected_panes(&self, tab: &str) -> Vec<(String, String)> {
+        let mut ids = Vec::new();
+        if let Some(root) = self
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .find(|t| t.id == tab)
+            .and_then(|t| t.root.as_ref())
+        {
+            root.panes(&mut ids);
+        }
+        self.panes
+            .iter()
+            .filter(|p| p.selected && ids.contains(&p.id))
+            .map(|p| (p.id.clone(), p.session.clone()))
+            .collect()
+    }
+
     /// Turns broadcast on or off for every pane of a tab (the shown tab when `tab` is `None`);
     /// `on: None` flips it. Returns the tab and whether broadcast is now on. Membership is the
     /// same `selected` flag `pane.multifocus` sets, so broadcast text and typing share it.
@@ -602,7 +639,7 @@ impl Model {
         match self.activate_slot(slot) {
             Ok(id) => Ok((id, false)),
             Err(LayoutError::NotFound(_)) => {
-                let id = self.create_workspace(&format!("slot {slot}"));
+                let id = self.create_workspace(&format!("slot {slot}"))?;
                 self.set_slot(slot, &id)?;
                 Ok((id, true))
             }
@@ -757,7 +794,7 @@ impl Model {
         if alone {
             return Err(LayoutError::Invalid("pane is alone in its tab".into()));
         }
-        let id = self.id("t");
+        let id = self.id("t")?;
         let ws = &mut self.workspaces[wi];
         let mut tab = Tab::blank(id.clone(), title);
         tab.name_is_custom = name.is_some();

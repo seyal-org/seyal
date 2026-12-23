@@ -17,6 +17,10 @@ pub(super) enum Status {
     Completed,
     Failed,
     Idle,
+    /// The program ended; that says it is over, not that the work succeeded.
+    Exited,
+    /// The last report lapsed and nothing newer says what the program is doing.
+    Stale,
 }
 
 impl Status {
@@ -53,6 +57,8 @@ impl Status {
             Self::Completed => "Done",
             Self::Failed => "Failed",
             Self::Idle => "Idle",
+            Self::Exited => "Exited",
+            Self::Stale => "Out of date",
         }
     }
 
@@ -67,7 +73,7 @@ impl Status {
             Self::Approval | Self::AwaitingInput => 3,
             Self::Working => 2,
             Self::Running | Self::Succeeded | Self::Background(_) => 1,
-            Self::Idle | Self::Completed => 0,
+            Self::Idle | Self::Completed | Self::Exited | Self::Stale => 0,
         }
     }
 }
@@ -135,6 +141,14 @@ enum Mode {
     Dark,
 }
 
+/// Native window chrome requested by Appearance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum NativeAppearance {
+    System,
+    Light,
+    Dark,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct Appearance {
     mode: Mode,
@@ -146,6 +160,8 @@ pub(super) struct Appearance {
     statuses: [Option<UiColor>; 5],
     pub metrics: Metrics,
     pub header: HeaderDensity,
+    /// Rows a pane header uses (`ui.pane_header_lines`, 1 to 3).
+    pub header_lines: u8,
     pub show_header: bool,
     pub show_cwd: bool,
     pub show_process: bool,
@@ -167,6 +183,7 @@ impl Default for Appearance {
             statuses: [None; 5],
             metrics: Metrics::default(),
             header: HeaderDensity::Minimal,
+            header_lines: 1,
             show_header: true,
             show_cwd: true,
             show_process: true,
@@ -249,6 +266,7 @@ impl Appearance {
                 Some("detailed") => HeaderDensity::Detailed,
                 _ => HeaderDensity::Minimal,
             },
+            header_lines: number("ui.pane_header_lines", 1.0).clamp(1.0, 3.0) as u8,
             show_header: enabled("ui.show_pane_header", defaults.show_header),
             show_cwd: enabled("ui.show_pane_cwd", defaults.show_cwd),
             show_process: enabled("ui.show_process", defaults.show_process),
@@ -266,12 +284,38 @@ impl Appearance {
         }
     }
 
-    pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
-        let dark = match self.mode {
+    /// System follows the operating system. Light and Dark pin the app.
+    pub(super) fn follows_system(self) -> bool {
+        self.mode == Mode::System
+    }
+
+    /// Native window chrome for this setting. System asks the platform to follow
+    /// the operating system; Light and Dark pin that side.
+    pub(super) fn native_appearance(self) -> NativeAppearance {
+        match self.mode {
+            Mode::System => NativeAppearance::System,
+            Mode::Light => NativeAppearance::Light,
+            Mode::Dark => NativeAppearance::Dark,
+        }
+    }
+
+    /// macOS can clear a native pin with `None`. Other platforms must not: X11
+    /// writes Dark for that value.
+    pub(super) fn system_resets_native_theme() -> bool {
+        cfg!(target_os = "macos")
+    }
+
+    /// Whether chrome and the terminal should be dark: the pin, or the operating system.
+    pub(super) fn resolved_dark(self, os_dark: bool) -> bool {
+        match self.mode {
             Mode::System => os_dark,
             Mode::Light => false,
             Mode::Dark => true,
-        };
+        }
+    }
+
+    pub(super) fn colors(self, os_dark: bool, _high_contrast: bool) -> ChromeColors {
+        let dark = self.resolved_dark(os_dark);
         let palette = match (dark, self.sand, self.aurora) {
             (false, false, _) => LIGHT,
             (false, true, _) => SAND,
@@ -420,7 +464,7 @@ impl ChromeColors {
             Status::AwaitingInput | Status::Approval => 1,
             Status::Running | Status::Succeeded | Status::Completed => 2,
             Status::Failed => 3,
-            Status::Idle | Status::Background(_) => 4,
+            Status::Idle | Status::Background(_) | Status::Exited | Status::Stale => 4,
         }
     }
 
@@ -624,6 +668,15 @@ mod tests {
     }
 
     #[test]
+    fn pane_header_lines_default_to_one_and_are_clamped() {
+        assert_eq!(Appearance::from_settings(&json!({})).header_lines, 1);
+        for (value, want) in [(json!(2), 2), (json!(3), 3), (json!(7), 3), (json!(0), 1)] {
+            let s = json!([{"key": "ui.pane_header_lines", "value": value}]);
+            assert_eq!(Appearance::from_settings(&s).header_lines, want, "{value}");
+        }
+    }
+
+    #[test]
     fn pane_signals_default_to_quiet_and_classic_is_selectable() {
         assert_eq!(
             Appearance::from_settings(&json!({})).signals,
@@ -643,6 +696,14 @@ mod tests {
     #[test]
     fn appearance_follows_the_system_and_explicit_presets_and_accents_take_precedence() {
         let defaults = Appearance::default();
+        assert!(defaults.follows_system());
+        assert_eq!(defaults.native_appearance(), NativeAppearance::System);
+        assert_eq!(
+            Appearance::system_resets_native_theme(),
+            cfg!(target_os = "macos")
+        );
+        assert!(defaults.resolved_dark(true));
+        assert!(!defaults.resolved_dark(false));
         assert_eq!(defaults.colors(false, false).sidebar, color(0xf1f1f4));
         assert_eq!(defaults.colors(true, false).surface, color(0x1d1e22));
         let configured = Appearance::from_settings(&json!([
@@ -652,6 +713,12 @@ mod tests {
             {"key": "ui.workspace_colors", "value": "#112233,#223344,#334455,#445566"},
             {"key": "ui.status_failed", "value": "#cc0000"},
         ]));
+        assert!(!configured.follows_system());
+        assert_eq!(configured.native_appearance(), NativeAppearance::Light);
+        assert!(!configured.resolved_dark(true));
+        let dark = Appearance::from_settings(&json!([{"key": "ui.appearance", "value": "dark"}]));
+        assert_eq!(dark.native_appearance(), NativeAppearance::Dark);
+        assert!(dark.resolved_dark(false));
         let colors = configured.colors(true, false);
         assert!(!colors.dark);
         assert_eq!(colors.surface, color(0xfffcf6));

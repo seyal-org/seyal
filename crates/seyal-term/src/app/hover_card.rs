@@ -111,7 +111,11 @@ impl Card {
 /// pane.
 fn state_word(status: Status) -> Option<String> {
     match status {
-        Status::Idle | Status::Completed | Status::Succeeded | Status::Background(_) => None,
+        Status::Idle
+        | Status::Completed
+        | Status::Succeeded
+        | Status::Exited
+        | Status::Background(_) => None,
         other => Some(other.label().to_lowercase()),
     }
 }

@@ -535,7 +535,7 @@ visibility = "advanced"
 title = "Start Agent…"
 description = "Run a coding agent in a new pane or tab."
 group = "Agents"
-visibility = "advanced"
+visibility = "primary"
 keywords = ["launch agent", "ai", "coding agent", "assistant", "run agent"]
 
 ["agent.close"]
@@ -648,6 +648,14 @@ title = "Edit Host…"
 description = "Change a saved host."
 group = "Connections"
 visibility = "advanced"
+
+# Environment labels and protected targets (CONN-004).
+["connections.environments"]
+title = "Environment Labels"
+description = "See the environment labels, which are protected, and the host groups and contexts they cover."
+group = "Connections"
+visibility = "automation"
+keywords = ["prod", "production", "staging", "protected", "label", "environment"]
 
 ["host.remove"]
 title = "Remove Host…"
@@ -839,12 +847,14 @@ title = "New Worktree…"
 description = "Create a separate checkout for parallel work."
 group = "Files"
 visibility = "advanced"
+labels = { repo = "Repository" }
 
 ["worktree.remove"]
 title = "Remove Worktree…"
 description = "Delete a worktree you created."
 group = "Files"
 visibility = "advanced"
+labels = { repo = "Repository" }
 
 ["browser.open"]
 title = "Open Agent Browser…"
@@ -949,3 +959,103 @@ description = "Write a bridge descriptor file you name."
 group = "Advanced tools"
 visibility = "advanced"
 consequence = "A bridge descriptor is written to the file you named. The previous file is kept as a backup."
+
+# OpenSSH config import and export (#447). The Connections popover has its own import flow.
+["host.import_ssh_config"]
+title = "Import Hosts from SSH Config"
+description = "List the hosts in your OpenSSH config and save the ones you choose."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh config", "import hosts", "ssh_config"]
+
+["host.export_ssh_config"]
+title = "Export Hosts as SSH Config"
+description = "Write saved hosts as an OpenSSH config snippet."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh config", "export hosts", "ssh_config"]
+
+# Kubernetes contexts (CONN-008). The Connections section that shows them comes with the Term work.
+["kube.contexts"]
+title = "Kubernetes Contexts"
+description = "List the contexts in your kubeconfig, read locally."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
+
+["kube.open_pane"]
+title = "Open Pane on Kubernetes Context…"
+description = "Open a shell on a context without changing your kubeconfig."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "kubeconfig", "cluster", "namespace"]
+
+["kube.pane_context"]
+title = "Pane's Kubernetes Context"
+description = "Show which context a pane is on, when that is known."
+group = "Connections"
+visibility = "automation"
+keywords = ["kubectl", "cluster", "namespace"]
+# Saved forward rules and SOCKS forwards (#450). The Connections popover has its own Forwards section.
+["forward.rule_add"]
+title = "Save Forward Rule…"
+description = "Save a port forward or SOCKS proxy on a host to open again later."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_edit"]
+title = "Edit Forward Rule…"
+description = "Change a saved port forward."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_remove"]
+title = "Remove Forward Rule…"
+description = "Delete a saved port forward and close it if open."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+
+["forward.rule_list"]
+title = "Forward Rules"
+description = "Show a host's saved port forwards and whether each is open."
+group = "Connections"
+visibility = "automation"
+keywords = ["port forward", "socks", "tunnel", "forward rule"]
+# CONN-006 (#451): the local record of remote activity.
+["activity.remote_list"]
+title = "Show Remote Activity"
+description = "What Seyal and your agents ran on other machines."
+group = "Connections"
+visibility = "advanced"
+keywords = ["audit", "ssh", "remote", "history", "log"]
+
+["activity.remote_export"]
+title = "Export Remote Activity"
+description = "The record of remote activity as JSON Lines."
+group = "Connections"
+visibility = "automation"
+keywords = ["audit", "export", "ssh", "remote"]
+# ---- SSH keys (CONN-010): the Keys section of the Connections popover drives these.
+["sshkey.list"]
+title = "List SSH Keys"
+description = "See your SSH keys, which agent holds them and which saved hosts use them."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "key", "agent", "fingerprint"]
+
+["sshkey.generate"]
+title = "Create SSH Key"
+description = "Open a pane running ssh-keygen to create a new key; you type its passphrase there."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "key", "ssh-keygen", "new key"]
+
+["sshkey.add_to_agent"]
+title = "Add SSH Key to Agent"
+description = "Open a pane running ssh-add for a key; you type its passphrase there."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "key", "agent", "ssh-add", "keychain"]

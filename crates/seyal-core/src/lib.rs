@@ -59,6 +59,7 @@ runtime_modules! {
     pub mod job_spool;
     pub mod jobs;
     mod keyactions;
+    mod kube;
     mod running;
     pub mod layout;
     pub mod limits;
@@ -116,6 +117,7 @@ runtime_modules! {
     mod userconfig_edit;
     pub mod vcs;
     mod vcs_api;
+    mod worktree_repos;
     pub mod work;
     pub mod workspace;
     mod workspace_names;

@@ -86,6 +86,9 @@ pub struct Grant {
     /// pane credential; ambiguous legacy pane-shaped records require reissue at authentication.
     #[serde(default)]
     pub(crate) origin: Option<Origin>,
+    /// CONN-004: may reach protected targets; set only by `token.issue {protected:true}`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub protected: bool,
 }
 
 /// What a grant is limited to beyond scopes and targets.
@@ -94,6 +97,7 @@ pub struct Extras {
     pub profile: Option<String>,
     pub actions: Option<Vec<String>>,
     pub single_use: bool,
+    pub protected: bool,
 }
 
 impl Grant {
@@ -101,7 +105,7 @@ impl Grant {
         json!({"token_id": self.id, "label": self.label, "kind": self.kind, "subject": self.subject,
             "scopes": self.scopes, "sessions": self.sessions, "panes": self.panes, "hosts": self.hosts, "expires": self.expires,
             "profile": self.profile, "actions": self.actions, "single_use": self.single_use, "used": self.used,
-            "policy_revision": self.policy_revision,
+            "policy_revision": self.policy_revision, "protected": self.protected,
             "isolation": crate::access::isolation_status()["managed_callers"],
             "revoked": self.revoked, "active": self.authenticatable(now()),
             "usable": self.authenticatable(now()),
@@ -157,10 +161,10 @@ pub struct Tokens {
 pub const STORE_SCHEMA: u32 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-struct StoredTokens {
+pub(super) struct StoredTokens {
     #[serde(default)]
-    next: u64,
-    items: Vec<Grant>,
+    pub(super) next: u64,
+    pub(super) items: Vec<Grant>,
 }
 
 #[derive(Deserialize)]
@@ -199,35 +203,6 @@ impl Tokens {
             owned: Default::default(),
             inject: None,
         }
-    }
-
-    /// Writes the table unless the store is frozen. A failed or refused write is recorded in
-    /// `store` and returned; the table in memory is unchanged by it.
-    fn commit(&mut self) -> Result<(), (String, String)> {
-        let Some(f) = &self.file else { return Ok(()) };
-        if self.store.frozen.is_some() {
-            self.store.note_dropped();
-            return Err((
-                "store_frozen".into(),
-                "the token store is frozen (rolled back, or from a newer build) and cannot be saved until restart".into(),
-            ));
-        }
-        let v = serde_json::to_value(StoredTokens {
-            next: self.next,
-            items: self.items.clone(),
-        })
-        .map_err(|e| ("internal".to_string(), e.to_string()))?;
-        let r = self.write_table(f, &v);
-        self.store.note_write(&r);
-        r.map_err(|e| {
-            (
-                "persist_failed".into(),
-                format!(
-                    "the token store could not be saved ({:?}); nothing was changed on disk",
-                    e.kind()
-                ),
-            )
-        })
     }
 
     /// Saves after a change that only ever narrows access (revoke, use, removal): the change
@@ -484,13 +459,34 @@ impl Tokens {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin,
+            protected: extras.protected,
         });
         // A grant that cannot be stored would vanish at restart: refuse it instead of issuing a
         // secret the caller believes is durable.
-        if let Err(e) = self.commit() {
+        if let Err(((code, msg), landed)) = self.write_current() {
             self.items = original_items;
-            self.next = original_next;
-            return Err(e);
+            if !landed {
+                self.next = original_next;
+                return Err((code, msg));
+            }
+            // The file already holds the refused grant: write the previous table back over it (or,
+            // if that fails too, set the broader file aside) so a restart cannot bring it back.
+            // `next` stays advanced, so this process never gives the refused id to another grant.
+            let aside = self.store.quarantined.clone();
+            self.save();
+            let disk = if self.durable() {
+                "the previous table was restored"
+            } else if self.store.quarantined != aside {
+                "the file holding it was set aside, so a restart starts with no grants"
+            } else {
+                "restoring the previous table is not confirmed and is retried"
+            };
+            return Err((
+                code,
+                format!(
+                    "the token store could not confirm the new grant durable; it was refused and {disk} (no secret was issued, so retrying is safe)"
+                ),
+            ));
         }
         Ok((id, secret))
     }
@@ -709,6 +705,7 @@ fn legacy_pane_shape(g: &Grant) -> bool {
         && g.actions.is_none()
         && !g.single_use
         && !g.used
+        && !g.protected
 }
 
 fn numbered_id(value: &str, prefix: char) -> bool {
@@ -919,6 +916,7 @@ mod tests {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            protected: false,
         };
         assert!(!legacy_pane_shape(&arbitrary_session));
 
@@ -958,6 +956,7 @@ mod tests {
             used: false,
             policy_revision: Some(crate::policy::POLICY_REVISION),
             origin: None,
+            protected: false,
         };
         tokens.items.push(legacy.clone());
         for i in 2..=MAX_TOKENS {
@@ -1151,6 +1150,7 @@ mod tests {
                 used: false,
                 policy_revision: Some(crate::policy::POLICY_REVISION),
                 origin: None,
+                protected: false,
             });
         }
         std::fs::write(

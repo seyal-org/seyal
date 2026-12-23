@@ -1408,8 +1408,8 @@ fn worktree_list_reports_validity_ownership_and_provenance() {
                 "worktree.list",
                 json!({"repo": not_mine, "trust": ["/usr"]})
             ),
-            "git_failed",
-            "override reaches git"
+            "not_a_repository",
+            "override reaches git, which finds no repository there"
         );
         assert_eq!(
             code(

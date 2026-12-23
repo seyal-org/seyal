@@ -465,6 +465,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                 }
             }
+            UserEvent::OsAppearance(dark) => {
+                self.apply_os_appearance(dark);
+            }
             UserEvent::Continuity(data) => {
                 if let Some(data) = data {
                     if self.restore_notices.update(&data["sessions"]) {
@@ -493,6 +496,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::ChooseFolder(at) => self.run_folder_chooser(at),
             UserEvent::ActionComplete(name, value) => {
+                if self.worktree_form_complete(&name, &value) {
+                    self.force_dirty = true;
+                    return;
+                }
                 if name == "app.quit_all" && value.get("error").is_none() {
                     el.exit();
                     return;
@@ -503,6 +510,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "worktree.remove" {
                     self.worktree_removed(&value);
                 }
+                if matches!(name.as_str(), "tab.broadcast" | "pane.multifocus") {
+                    self.ask_protected_broadcast(&name, &value);
+                }
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
@@ -511,6 +521,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 if name.starts_with("host.") {
                     self.hosts_answered(&name, &value);
+                }
+                if name.starts_with("forward.") {
+                    self.forwards_answered();
+                }
+                if name == "sshkey.list" {
+                    self.keys_listed(&value);
                 }
                 self.note_action_result(&name, &value);
                 if name.starts_with("pane.")
@@ -707,6 +723,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }
+        self.poll_os_appearance();
         if self.last_announcement_at.elapsed() >= Duration::from_millis(500)
             && let Some(announcement) = self.pending_announcement.take()
         {
@@ -893,6 +910,10 @@ impl ApplicationHandler<UserEvent> for App {
                     .next_due()
                     .map_or(next, |due| next.min(due.max(now)))
             };
+            // A pin stops macOS theme-change events, so an idle window still asks the desktop.
+            let next = self
+                .os_appearance_poll_due()
+                .map_or(next, |due| next.min(due.max(now)));
             el.set_control_flow(ControlFlow::WaitUntil(next))
         }
     }

@@ -154,6 +154,22 @@ pub(super) fn draw_tab_row_with(
             right -= used + 6.0;
         }
     }
+    // CONN-004: the environment badge, compact (label and lock, no "Protected" word), only
+    // while the title keeps room.
+    if let Some(tag) = &tab.environment {
+        let compact = crate::app::environment_tag::compact_width(tag);
+        if right - compact - 6.0 - text_x >= 72.0 {
+            let used = crate::app::environment_tag::draw(
+                scene,
+                [right - compact, y, compact, h],
+                tag,
+                colors,
+            );
+            if used > 0.0 {
+                right -= used + 6.0;
+            }
+        }
+    }
     let text_w = (right - text_x).max(0.0);
     let subtitle = tab_subtitle(tab, appearance);
     let (title_rect, subtitle_rect) = match subtitle {
@@ -678,6 +694,8 @@ pub(in crate::app) fn draw_workspace_menu(
             SidebarMenuAction::CloseWorkspace => Leading::Glyph(Glyph::Trash),
             SidebarMenuAction::MoveTabsToTitleBar => Leading::Glyph(Glyph::TitleBar),
             SidebarMenuAction::NewTab => Leading::Icon(Icon::Add),
+            SidebarMenuAction::ClearStatus => Leading::Icon(Icon::Close),
+            SidebarMenuAction::SnoozeStatus | SidebarMenuAction::RestoreStatus => Leading::None,
             _ => Leading::Icon(Icon::Sidebar),
         };
         let hint = action

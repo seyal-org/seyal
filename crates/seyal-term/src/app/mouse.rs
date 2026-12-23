@@ -1017,7 +1017,43 @@ impl App {
         self.wheel_phased(delta, TouchPhase::Moved);
     }
 
+    /// The wheel over a long list of the open form moves that list's window by whole rows (a
+    /// trackpad's pixel deltas add up until they are worth one).
+    fn form_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        const ROW: f32 = 30.0;
+        if self.overlay != Overlay::Palette || self.form.is_none() {
+            return false;
+        }
+        let [_, _, width, height] = self.geometry().viewport;
+        let point = self.logical_pointer();
+        let Some((at, first, shown)) =
+            super::popover::form_wheel_target(self, width, height, point)
+        else {
+            return false;
+        };
+        let travel = self.wheel_points(delta, ROW);
+        let Some(form) = self.form.as_mut() else {
+            return true;
+        };
+        form.wheel += travel;
+        let steps = (form.wheel / ROW).trunc();
+        if steps != 0.0 {
+            form.wheel -= steps * ROW;
+            let field = &mut form.fields[at];
+            let total = field.options().len();
+            let first = super::kit::wheel_window(first, total, shown, steps as isize);
+            field.window.set(first);
+            field.browsing = true;
+            self.force_dirty = true;
+        }
+        true
+    }
+
     pub(super) fn wheel_phased(&mut self, delta: MouseScrollDelta, phase: TouchPhase) {
+        if self.form_wheel(delta) {
+            self.wheel_remainder = WheelRemainder::default();
+            return;
+        }
         if self.settings_open() {
             // The sheet scrolls by pixels: the system's own delta (already natural-scrolling,
             // speed and momentum) moves the content as far as the fingers moved.
@@ -1108,6 +1144,9 @@ impl App {
     /// Hovering a row of a list that has a selection lens (the palette, the workspace dropdown,
     /// the tab overflow) moves the selection there, so the lens follows the pointer.
     pub(super) fn hover_selects_row(&mut self) {
+        if self.overlay == Overlay::Connections && self.conn.forwards.is_some() {
+            return self.forwards_hover();
+        }
         let [_, _, width, height] = self.geometry().viewport;
         let point = self.logical_pointer();
         let picked = match self.overlay {

@@ -226,6 +226,10 @@ pub struct Report {
     pub state: State,
     pub message: Option<String>,
     pub seq: u64,
+    /// Assigned by Core when the report arrives (`next_report_id`), unlike `seq`, which the
+    /// reporter may leave at 0: tells one report from the next, so a cleared outcome comes back
+    /// when a new report states it again.
+    pub id: u64,
     pub at: Instant,
     pub wait: Option<Wait>,
     /// The screen generation when the report arrived: only later screens can show what followed.
@@ -236,6 +240,28 @@ pub struct Report {
     pub set_aside: bool,
     /// What the agent said ended its turn (a hook or report carried it): masked, at most 8 KiB.
     pub reply: Option<String>,
+}
+
+/// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
+/// stays unique across restarts (a cleared outcome is stored under it), and only grows after.
+pub fn next_report_id() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut cur = NEXT.load(Ordering::Relaxed);
+    loop {
+        let start = if cur == 0 {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_millis() as u64)
+                .max(1)
+        } else {
+            cur
+        };
+        match NEXT.compare_exchange_weak(cur, start + 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return start,
+            Err(seen) => cur = seen,
+        }
+    }
 }
 
 /// How long a hook-reported approval or question must stand before the screen may end it, and
@@ -732,6 +758,9 @@ pub struct Agent {
     pub lifetime: Lifetime,
     pub report: Option<Report>,
     pub(crate) submission_generation: u64,
+    /// The submission generation `report` was recorded in: a report of the same state in a later
+    /// turn is a new outcome.
+    pub(crate) report_generation: u64,
     pub(crate) submission_report: Option<Report>,
     /// Highest accepted agent.report sequence for this generation.
     pub(crate) submission_seq: u64,
@@ -783,11 +812,19 @@ impl Agent {
     /// Store an accepted report for lifecycle projection.
     pub(crate) fn record_report(
         &mut self,
-        report: Report,
+        mut report: Report,
         correlated: bool,
         unstamped: bool,
         work: Option<ReportedWork>,
     ) {
+        // The same state again, in the same turn (a hook that fires twice, or a report re-sent to
+        // stay fresh), is not a new outcome: it keeps the id, so a cleared outcome stays cleared.
+        let new_turn = (unstamped && self.starts_reported_turn(report.state))
+            || self.report_generation != self.submission_generation;
+        let prev = [self.report.as_ref(), self.submission_report.as_ref()][usize::from(correlated)];
+        if let Some(prev) = prev.filter(|p| p.state == report.state && !new_turn) {
+            report.id = prev.id;
+        }
         if report.state == State::Working {
             self.reported_work = work;
         } else if correlated && matches!(report.state, State::Idle | State::Done | State::Failed) {
@@ -809,6 +846,7 @@ impl Agent {
             self.submission_report = None;
         }
         self.report = Some(report);
+        self.report_generation = self.submission_generation;
     }
 
     /// Record work a live sample showed against `work`, the barrier that sample read, with the
@@ -1022,6 +1060,7 @@ mod tests {
             state: State::Working,
             message: None,
             seq: 1,
+            id: crate::agent::next_report_id(),
             at: Instant::now(),
             wait: None,
             screen_gen: 0,
@@ -1218,6 +1257,7 @@ mod tests {
             state,
             message: None,
             seq: 1,
+            id: crate::agent::next_report_id(),
             at,
             wait: wait.map(reported),
             screen_gen: 5,

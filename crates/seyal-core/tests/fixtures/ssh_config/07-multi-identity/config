@@ -1,0 +1,6 @@
+Host deploy-target
+    HostName deploy.example
+    User deploy
+    IdentityFile ~/.ssh/deploy_ed25519
+    IdentityFile "~/.ssh/old keys/deploy_rsa"
+    IdentitiesOnly yes

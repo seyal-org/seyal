@@ -100,8 +100,9 @@ pub struct Job {
     /// The daemon went away while this job ran; its process state is unknown.
     pub interrupted: bool,
     pub spool: Option<crate::job_spool::Writer>,
-    /// The log file could not be created or a write to it failed: the log on disk is incomplete
-    /// (the output in memory is not affected). Shown in `core.health.write_failures`.
+    /// The log file could not be created or a write to it failed: the log on disk is incomplete,
+    /// or a rewrite of it could not be confirmed durable (the output in memory is not affected).
+    /// Shown in `core.health.write_failures`.
     pub spool_failed: bool,
 }
 

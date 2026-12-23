@@ -1,0 +1,3 @@
+Host via-command
+    HostName hidden.example
+    ProxyCommand sh -c "touch @DIR@/connected; exec nc %h %p"

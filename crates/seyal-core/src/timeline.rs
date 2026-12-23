@@ -965,12 +965,13 @@ impl Runtime {
             .map(|p| (p.id.clone(), p.session.clone()))
             .collect();
         let approvals = self.panes_awaiting_approval();
-        let remote: HashSet<String> = self
+        // Sessions known to run here; one whose location is unknown is not (#431).
+        let local: HashSet<String> = self
             .st
             .meta
             .locked()
             .iter()
-            .filter(|(_, m)| m.host.is_some())
+            .filter(|(_, m)| !m.off_this_machine())
             .map(|(s, _)| s.clone())
             .collect();
         // Read once per check, and only when screens are kept.
@@ -990,15 +991,20 @@ impl Runtime {
                 continue;
             };
             visited.insert(sid.as_str());
-            let is_remote = remote.contains(sid);
+            let is_remote = !local.contains(sid);
             let pids = if is_remote {
                 (None, None)
             } else {
                 session.pids()
             };
             let approval = approvals.contains(&(pane.clone(), sid.clone()));
-            let header =
-                crate::panel_api::lifecycle_status(&session, is_remote, pids, agent, approval);
+            let header = crate::panel_api::lifecycle_status(
+                session.process_evidence(),
+                is_remote,
+                pids,
+                agent,
+                approval,
+            );
             let status = state_of(header, agent);
             let snap = cfg.snapshots.then(|| session.snapshot());
             let view = snap.as_ref().map(|s| View {

@@ -54,6 +54,8 @@ pane_env.rs workspace
 pane_peer.rs workspace
 pane_new.rs workspace
 pane_spawn.rs workspace
+# kube: Kubernetes contexts and the panes opened on one (it places panes, so it sits with them)
+kube workspace
 panel_api.rs workspace
 panel_api workspace
 keyactions.rs workspace
@@ -84,6 +86,7 @@ work_review.rs work
 vcs.rs work
 vcs work
 vcs_api.rs work
+worktree_repos.rs work
 gitsafe.rs work
 gitsafe_tests.rs work
 # security: callers, scopes, approvals, secrets
@@ -124,6 +127,8 @@ runtime/specs kernel
 runtime/f19_state_tests.rs kernel
 runtime/call_path_tests.rs kernel
 runtime/idle_tests.rs kernel
+runtime/layout_ids.rs kernel
+runtime/layout_id_tests.rs kernel
 schema.rs kernel
 presentation.rs kernel
 api_schema.rs kernel

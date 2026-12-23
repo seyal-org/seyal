@@ -1,0 +1,8 @@
+Host trusted
+    HostName trusted.example
+    ForwardAgent yes
+    ServerAliveInterval 60
+
+Host plain
+    HostName plain.example
+    ForwardAgent no

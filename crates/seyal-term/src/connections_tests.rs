@@ -110,12 +110,16 @@ fn a_rejected_host_key_shows_its_reason_and_only_an_explicit_retry_forces() {
 fn rows_offer_focus_only_when_a_pane_runs_there() {
     let mut app = app();
     let alpha = |app: &App| items(app).into_iter().find(|i| i.label == "alpha").unwrap();
-    assert_eq!(alpha(&app).actions(), [Action::OpenPane]);
+    // A connected saved host also offers its Forwards view (CONN-005).
+    assert_eq!(alpha(&app).actions(), [Action::OpenPane, Action::Forwards]);
     let mut row = crate::app::panels::pane_rows(&json!({"rows":[
         {"pane":"p1","title":"t","host":"me@alpha.example"}]}));
     assert_eq!(row[0].host.as_deref(), Some("me@alpha.example"));
     app.panels.rows.append(&mut row);
-    assert_eq!(alpha(&app).actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(
+        alpha(&app).actions(),
+        [Action::Focus, Action::OpenPane, Action::Forwards]
+    );
     assert_eq!(alpha(&app).panes, ["p1"]);
 }
 
@@ -129,6 +133,7 @@ fn saved_pane_focus_uses_profile_identity_and_ad_hoc_matching_is_unambiguous() {
         transport: "ssh".into(),
         link: Link::Connected,
         reason: None,
+        ..HostEntry::default()
     });
     let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
         {"pane":"saved-one","title":"t","host":"me@alpha.example",
@@ -151,8 +156,14 @@ fn saved_pane_focus_uses_profile_identity_and_ad_hoc_matching_is_unambiguous() {
         .unwrap();
     assert_eq!(alpha.panes, ["saved-one"]);
     assert_eq!(alias.panes, ["saved-two"]);
-    assert_eq!(alpha.actions(), [Action::Focus, Action::OpenPane]);
-    assert_eq!(alias.actions(), [Action::Focus, Action::OpenPane]);
+    assert_eq!(
+        alpha.actions(),
+        [Action::Focus, Action::OpenPane, Action::Forwards]
+    );
+    assert_eq!(
+        alias.actions(),
+        [Action::Focus, Action::OpenPane, Action::Forwards]
+    );
 }
 
 #[test]
@@ -185,6 +196,7 @@ fn open_pane_is_available_independently_of_every_saved_host_transport_state() {
             link,
             subtitle: String::new(),
             panes: vec![],
+            ..Item::default()
         };
         assert!(item.actions().contains(&Action::OpenPane), "{link:?}");
     }
@@ -206,6 +218,7 @@ fn saved_open_uses_the_profile_id_and_explicit_split_anchor_and_direction() {
         link: Link::Saved,
         subtitle: String::new(),
         panes: vec![],
+        ..Item::default()
     };
     assert_eq!(
         open_saved_host_call(&item, "p42"),
@@ -313,6 +326,33 @@ fn cold_restored_saved_location_is_historical_and_does_not_become_a_route() {
     assert_eq!(chip.link, None, "history makes no managed-state claim");
 }
 
+/// #431: the `panel.state` rows a live handoff leaves. A pane whose location Core does not know
+/// is neither listed under this Mac nor labelled local; a handed-off remote pane keeps its host.
+#[test]
+fn after_a_handoff_an_unknown_location_is_never_this_mac() {
+    let mut app = app();
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1","title":"local","focused":false},
+        {"pane":"p2","title":"unknown","focused":true,"endpoint":"unknown"},
+        {"pane":"p3","title":"remote","focused":false,"host":"me@alpha.example"}]}));
+    app.panels.rows.append(&mut rows);
+    assert!(app.panels.rows[1].endpoint_unknown);
+    let listed = items(&app);
+    let this_mac = listed.iter().find(|i| i.link == Link::Local).unwrap();
+    assert_eq!(
+        this_mac.panes,
+        ["p1"],
+        "the unknown pane is not grouped as local"
+    );
+    let alpha = listed.iter().find(|i| i.label == "alpha").unwrap();
+    assert_eq!(alpha.panes, ["p3"]);
+    assert!(listed.iter().all(|i| !i.panes.contains(&"p2".to_owned())));
+    let chip = app.host_chip();
+    assert_eq!(chip.label, UNKNOWN_LOCATION);
+    assert_eq!(chip.link, None, "no Local state for an unknown location");
+    assert!(!chip.historical);
+}
+
 #[test]
 fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     let mut app = App::with_runtime(None, super::super::Runtime::new());
@@ -331,7 +371,10 @@ fn the_popover_opens_selects_and_runs_with_the_keyboard() {
     app.conn.hosts = parse_hosts(&fixture());
     assert_eq!(app.overlay, Overlay::Connections);
     let count = app.connection_row_count();
-    assert_eq!(count, 8, "this Mac, five hosts, Add Host and Open SSH Pane");
+    assert_eq!(
+        count, 10,
+        "this Mac, five hosts, Add Host, Open SSH Pane, Import and SSH Keys"
+    );
     // Enter keeps the managed recovery action as the default, and Right–Enter opens a pane.
     app.selected = 2;
     assert_eq!(
@@ -497,4 +540,68 @@ fn the_screen_reader_gets_each_row_its_actions_and_add_host() {
     assert!(panel.rows.iter().any(|(_, t, _)| t == "Add Host"));
     let ids: HashSet<_> = panel.rows.iter().map(|(id, _, _)| *id).collect();
     assert_eq!(ids.len(), panel.rows.len(), "node ids are unique");
+}
+
+/// #449: a pane's environment label is drawn in its header, and a protected one says so in
+/// words and with the lock, not by colour alone. A pane without a label draws nothing new.
+#[test]
+fn a_protected_pane_header_says_its_label_and_protected_in_words() {
+    let mut app = app();
+    let mut rows = crate::app::panels::pane_rows(&json!({"rows":[
+        {"pane":"p1","title":"db","focused":true,"host":"me@alpha.example",
+         "environment":{"name":"prod","display":"prod","color":"#C8463D","protected":true}},
+        {"pane":"p2","title":"web","focused":false,
+         "environment":{"name":"staging","display":"staging","color":"#B8892A","protected":false}},
+        {"pane":"p3","title":"plain","focused":false}]}));
+    app.panels.rows.append(&mut rows);
+    let tag = app.panels.rows[0].environment.clone().unwrap();
+    assert!(tag.protected);
+    assert_eq!(
+        app.panels.rows[1].environment.as_ref().unwrap().words(),
+        "staging"
+    );
+    assert!(app.panels.rows[2].environment.is_none());
+
+    let colors = app.chrome_colors();
+    let mut scene = crate::app::gpu::UiScene::default();
+    let used = crate::app::environment_tag::draw(&mut scene, [0.0, 0.0, 300.0, 28.0], &tag, colors);
+    assert!(used > 0.0);
+    let words: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert_eq!(words, ["prod", "\u{b7} Protected"]);
+    for t in scene.texts() {
+        assert_eq!(
+            t.color, colors.text,
+            "the words keep the readable text colour"
+        );
+    }
+    // Short of room the word goes and the label and lock stay.
+    let mut narrow = crate::app::gpu::UiScene::default();
+    crate::app::environment_tag::draw(&mut narrow, [0.0, 0.0, 60.0, 28.0], &tag, colors);
+    let words: Vec<String> = narrow.texts().iter().map(|t| t.text.clone()).collect();
+    assert_eq!(words, ["prod"]);
+    assert!(narrow.shapes().len() >= 3, "tray, shackle and body");
+}
+
+/// #449: Core asks before typing broadcast reaches a protected pane; the card names it and
+/// accepting repeats Core's call with confirm.
+#[test]
+fn turning_broadcast_on_over_a_protected_pane_asks_with_the_pane_named() {
+    let mut app = app();
+    let reply = json!({"needs_confirm": true, "reasons": ["protected"],
+        "protected_panes": [{"pane": "p1", "session": "s1",
+            "environment": {"name": "prod", "display": "prod", "protected": true}}],
+        "params": {"tab": "t1", "on": true}});
+    assert!(app.ask_protected_broadcast("tab.broadcast", &reply));
+    let card = app.confirm.clone().unwrap();
+    assert_eq!(card.title, "Send typing to protected panes?");
+    assert_eq!(card.focus, 0, "Cancel is first in focus");
+    let rows = &card.rich.as_ref().unwrap().rows;
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].0.ends_with("prod, protected"), "{rows:?}");
+    assert_eq!(
+        card.accepted_params(),
+        json!({"tab": "t1", "on": true, "confirm": true})
+    );
+    let plain = json!({"broadcast": true, "tab": "t1"});
+    assert!(!app.ask_protected_broadcast("tab.broadcast", &plain));
 }

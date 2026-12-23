@@ -56,6 +56,7 @@ fn hash_prefix(f: &mut File, len: Option<u64>) -> std::io::Result<(String, u64)>
 }
 
 fn remote_size(t: &dyn Transport, path: &str, to: Duration) -> R<Option<u64>> {
+    // census: host.copy_to, host.copy_from
     let o = t.run(
         &format!(
             "if [ -f {p} ]; then wc -c < {p}; else echo -; fi",
@@ -79,6 +80,7 @@ fn remote_hash(t: &dyn Transport, path: &str, prefix: Option<u64>, to: Duration)
         Some(n) => format!("head -c {n} {}", quote(path)),
         None => format!("cat {}", quote(path)),
     };
+    // census: host.copy_to, host.copy_from
     let o = ok(t.run(&format!("{src} | {SHA_CMD}"), None, to)?, "hash")?;
     let h = String::from_utf8_lossy(&o.stdout).trim().to_string();
     if h.len() != 64 {
@@ -132,6 +134,7 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
     };
     let resumed_from = offset;
     if offset == 0 {
+        // census: host.copy_to
         ok(
             t.run(&format!(": > {}", quote(&part)), None, o.timeout)?,
             "create",
@@ -144,6 +147,7 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
     while offset < size && sent < budget {
         let want = (CHUNK as u64).min(size - offset).min(budget - sent) as usize;
         f.read_exact(&mut buf[..want]).map_err(|e| e.to_string())?;
+        // census: host.copy_to
         ok(
             t.run(
                 &format!("cat >> {}", quote(&part)),
@@ -169,9 +173,11 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
     }
     if remote_hash(t, &part, None, o.timeout)? != want {
         // Corrupt: drop the partial so the retry restarts from zero.
+        // census: host.copy_to
         let _ = t.run(&format!("rm -f {}", quote(&part)), None, o.timeout);
         return Err("checksum mismatch; partial discarded".into());
     }
+    // census: host.copy_to
     ok(
         t.run(
             &format!("mv -f {} {}", quote(&part), quote(remote)),
@@ -271,6 +277,7 @@ pub(crate) fn download_with_ops(
     let mut got = 0u64;
     while offset < size && got < budget {
         let n = (CHUNK as u64).min(size - offset).min(budget - got);
+        // census: host.copy_from
         let out = ok(
             t.run(
                 &format!("tail -c +{} {} | head -c {n}", offset + 1, quote(remote)),

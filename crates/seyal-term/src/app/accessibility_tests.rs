@@ -722,6 +722,53 @@ fn a_form_exposes_a_name_role_and_state_for_every_control() {
     assert!(run.is_disabled());
 }
 
+#[test]
+fn a_repository_field_reads_as_a_folder_box_with_a_list_and_a_result_reads_as_labelled_lines() {
+    use crate::app::form::{Choice, Control, Field, Form};
+    let mut one = Choice::new("/work/one", "one");
+    one.detail = Some("/work/one".into());
+    one.badge = Some("This pane".into());
+    let mut repo = Field::new(
+        "repo",
+        "Repository",
+        Control::Repository(vec![one, Choice::new("/work/two", "two")]),
+    );
+    repo.text = "/work/one".into();
+    let form = Form::new("worktree.create", "New Worktree", "Create", vec![repo]);
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&form));
+    let find = |role: Role, label: &str| {
+        nodes
+            .iter()
+            .map(|(_, n)| n)
+            .find(|n| n.role() == role && n.label() == Some(label))
+            .unwrap_or_else(|| panic!("no {role:?} {label}"))
+    };
+    assert_eq!(
+        find(Role::TextInput, "Repository").value(),
+        Some("/work/one")
+    );
+    let list = find(Role::ListBox, "Known repositories");
+    assert_eq!(list.children().len(), 2);
+    let first = find(Role::ListBoxOption, "one, /work/one");
+    assert_eq!(first.is_selected(), Some(true));
+    assert_eq!(first.description(), Some("This pane"));
+    // The created result: each line is a label with its value, and the buttons say what they do.
+    let mut name = Field::new("name", "Name", Control::Value);
+    name.text = "feat".into();
+    let mut result = Form::new("worktree.created", "Worktree created", "Open", vec![name]);
+    result.cancel = "Done".into();
+    result.busy = false;
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&result));
+    let line = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .find(|n| n.role() == Role::Label && n.label() == Some("Name"))
+        .expect("the Name line");
+    assert_eq!(line.value(), Some("feat"));
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some("Done")));
+    assert!(nodes.iter().any(|(_, n)| n.label() == Some("Open")));
+}
+
 /// Each id base has its own range, so no two kinds of node can share an id. Add new bases here.
 #[test]
 fn every_accessibility_id_base_is_distinct_and_leaves_room_for_its_rows() {
@@ -806,4 +853,293 @@ fn radio_and_check_controls_can_be_pressed_and_say_whether_they_are_on() {
         "a disabled one cannot be pressed"
     );
     assert!(!node(Role::TextInput)[0].supports_action(Action::Click));
+}
+
+#[test]
+fn approval_buttons_can_be_pressed_and_name_their_keyboard_shortcut() {
+    use super::request_layout::{Control, ControlKind, Target};
+    let button = |target, label: &str, enabled| Control {
+        target,
+        kind: ControlKind::Button,
+        label: label.into(),
+        value: None,
+        checked: false,
+        enabled,
+    };
+    let controls = [
+        button(Target::Allow, "Allow", true),
+        button(Target::Deny, "Deny", true),
+        button(Target::NotNow, "Not now", true),
+        button(Target::Allow, "Allow once", false),
+    ];
+    let update = accessibility_tree(
+        &mut AccessibilityIds::default(),
+        &[],
+        "",
+        1.0,
+        AccessibleOverlay::Attention {
+            approval_text: "Allow the agent to run `make`?",
+            controls: &controls,
+            focus: Target::Deny,
+            question: false,
+            focused: true,
+        },
+        "",
+        AccessibleLists {
+            panels: &[],
+            tabs: &[],
+        },
+    );
+    let buttons: Vec<_> = update
+        .nodes
+        .iter()
+        .filter(|(_, n)| n.role() == Role::Button)
+        .map(|(_, n)| n)
+        .collect();
+    assert_eq!(buttons.len(), 4);
+    let shortcuts: Vec<_> = buttons[..3]
+        .iter()
+        .map(|n| {
+            assert!(n.supports_action(Action::Click), "{:?}", n.label());
+            n.keyboard_shortcut().unwrap()
+        })
+        .collect();
+    assert_eq!(shortcuts, ["Y", "N", "Escape"]);
+    assert!(buttons[3].is_disabled() && !buttons[3].supports_action(Action::Click));
+}
+
+#[test]
+fn every_overlay_names_its_controls_and_puts_the_reader_focus_inside_it() {
+    use super::request_layout::{Control, ControlKind, Target};
+    let layout = json!({"model": {"panes": [
+        {"id": "p1", "session": "s1", "title": "terminal"}],
+        "workspaces": [{"id": "w1", "name": "W", "tabs": [
+        {"id": "t1", "name": "main", "root": {"type": "pane", "pane": "p1"}}]}]}});
+    let confirm_card = confirm::describe(
+        "pane.close",
+        &json!({"pane": "p1"}),
+        &layout,
+        &|_: &str| None,
+        &|_: &Value| None,
+    );
+    let quit_dialog = quit::describe(quit::Verb::Quit, &json!({}), &layout, &json!({}));
+    let actions = [json!({"name": "pane.split", "description": "Split the pane"})];
+    let controls = [
+        Control {
+            target: Target::Allow,
+            kind: ControlKind::Button,
+            label: "Allow".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+        Control {
+            target: Target::Deny,
+            kind: ControlKind::Button,
+            label: "Deny".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+    ];
+    // A question card with a choice and a check box, so those roles are audited too.
+    let question_controls = [
+        Control {
+            target: Target::Option(0),
+            kind: ControlKind::Radio,
+            label: "main".into(),
+            value: None,
+            checked: true,
+            enabled: true,
+        },
+        Control {
+            target: Target::Option(1),
+            kind: ControlKind::Check,
+            label: "Remember this answer".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+        Control {
+            target: Target::Send,
+            kind: ControlKind::Button,
+            label: "Send".into(),
+            value: None,
+            checked: false,
+            enabled: true,
+        },
+    ];
+    let make = |name: &str| match name {
+        "palette" => AccessibleOverlay::Palette {
+            query: "",
+            actions: &actions,
+            selected: 0,
+            advanced: false,
+        },
+        "approval" => AccessibleOverlay::Attention {
+            approval_text: "Allow the agent to run `make`?",
+            controls: &controls,
+            focus: Target::Deny,
+            question: false,
+            focused: true,
+        },
+        "question" => AccessibleOverlay::Attention {
+            approval_text: "Which branch should the agent use?",
+            controls: &question_controls,
+            focus: Target::Option(0),
+            question: true,
+            focused: true,
+        },
+        "confirm" => AccessibleOverlay::Confirm(&confirm_card),
+        "quit" => AccessibleOverlay::Quit(&quit_dialog),
+        _ => AccessibleOverlay::WorkspaceRename {
+            labels: ("Rename workspace", "Name"),
+            name: "main",
+            selected: 0,
+            action: "Rename",
+            enabled: true,
+        },
+    };
+    // The container each overlay is announced as. The palette is a search field driving a list:
+    // only its options sit inside the list, and the search field (which has the focus) and the
+    // advanced switch are its siblings.
+    let expected = [
+        ("palette", Role::ListBox),
+        ("approval", Role::AlertDialog),
+        ("question", Role::Dialog),
+        ("confirm", Role::AlertDialog),
+        ("quit", Role::AlertDialog),
+        ("rename", Role::Dialog),
+    ];
+    let interactive = |role: Role| {
+        matches!(
+            role,
+            Role::Button
+                | Role::TextInput
+                | Role::ListBoxOption
+                | Role::RadioButton
+                | Role::CheckBox
+                | Role::Switch
+                | Role::Link
+        )
+    };
+    for (name, container_role) in expected {
+        let nodes = overlay_nodes(make(name));
+        let ids: std::collections::HashSet<_> = nodes.iter().map(|(id, _)| *id).collect();
+        assert!(
+            nodes.iter().any(|(_, n)| interactive(n.role())),
+            "{name}: nothing to operate"
+        );
+        for (id, node) in &nodes {
+            if interactive(node.role()) {
+                assert!(
+                    node.label()
+                        .or_else(|| node.value())
+                        .is_some_and(|t| !t.trim().is_empty()),
+                    "{name}: {:?} {id:?} has no text name",
+                    node.role()
+                );
+            }
+        }
+        // Exactly one container of the expected role, and everything to operate is inside it.
+        let containers: Vec<_> = nodes
+            .iter()
+            .filter(|(_, n)| {
+                matches!(
+                    n.role(),
+                    Role::Dialog | Role::AlertDialog | Role::ListBox | Role::ComboBox
+                )
+            })
+            .collect();
+        assert_eq!(
+            containers.iter().map(|(_, n)| n.role()).collect::<Vec<_>>(),
+            [container_role],
+            "{name}: container role"
+        );
+        let by_id: std::collections::HashMap<_, _> = nodes.iter().map(|(id, n)| (*id, n)).collect();
+        let mut inside = std::collections::HashSet::new();
+        let mut stack = vec![containers[0].0];
+        while let Some(id) = stack.pop() {
+            let node = by_id
+                .get(&id)
+                .unwrap_or_else(|| panic!("{name}: child {id:?} is not a node"));
+            for child in node.children() {
+                assert!(inside.insert(*child), "{name}: {child:?} listed twice");
+                stack.push(*child);
+            }
+        }
+        let outside_by_design =
+            |role: Role| name == "palette" && matches!(role, Role::TextInput | Role::Switch);
+        for (id, node) in &nodes {
+            if interactive(node.role()) && !outside_by_design(node.role()) {
+                assert!(
+                    inside.contains(id),
+                    "{name}: {:?} {id:?} is outside the {container_role:?}",
+                    node.role()
+                );
+            }
+        }
+        if name == "question" {
+            let roles: Vec<_> = nodes
+                .iter()
+                .filter(|(id, _)| inside.contains(id))
+                .map(|(_, n)| n.role())
+                .collect();
+            assert!(
+                roles.contains(&Role::RadioButton) && roles.contains(&Role::CheckBox),
+                "question: {roles:?}"
+            );
+        }
+        let update = accessibility_tree(
+            &mut AccessibilityIds::default(),
+            &[],
+            "",
+            1.0,
+            make(name),
+            "",
+            AccessibleLists {
+                panels: &[],
+                tabs: &[],
+            },
+        );
+        assert!(
+            update.focus != NodeId::from(0u64) && ids.contains(&update.focus),
+            "{name}: focus {:?} is not a node of the overlay",
+            update.focus
+        );
+        let focus_role = by_id[&update.focus].role();
+        assert!(
+            inside.contains(&update.focus) || outside_by_design(focus_role),
+            "{name}: focus {:?} ({focus_role:?}) is outside the {container_role:?}",
+            update.focus
+        );
+    }
+}
+
+#[test]
+fn a_long_picker_exposes_every_option_and_the_selected_one() {
+    use crate::app::form::{Choice, Control, Field, Form};
+    let rows = (0..30)
+        .map(|i| Choice::new(format!("w{i:02}"), format!("worktree-{i:02}")))
+        .collect();
+    let mut field = Field::new("name", "Name", Control::Pick(rows));
+    field.index = 23;
+    let form = Form::new("worktree.remove", "Remove Worktree", "Run", vec![field]);
+    let nodes = overlay_nodes(AccessibleOverlay::Form(&form));
+    let options: Vec<_> = nodes
+        .iter()
+        .map(|(_, n)| n)
+        .filter(|n| n.role() == Role::ListBoxOption)
+        .collect();
+    assert_eq!(
+        options.len(),
+        30,
+        "rows outside the drawn window are exposed too"
+    );
+    let selected: Vec<_> = options
+        .iter()
+        .filter(|n| n.is_selected() == Some(true))
+        .map(|n| n.label())
+        .collect();
+    assert_eq!(selected, [Some("worktree-23")]);
 }

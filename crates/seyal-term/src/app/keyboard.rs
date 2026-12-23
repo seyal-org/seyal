@@ -107,13 +107,11 @@ impl App {
         })
     }
     /// Puts the focused pane's selected text on the clipboard (nothing when nothing is selected).
-    pub(super) fn copy_selection(&mut self) {
+    pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
         if let Some(session) = self.active_session() {
             let selection = self.call("session.selection", json!({"session":session}));
-            if let Some(text) = selection["text"].as_str()
-                && let Ok(mut clipboard) = arboard::Clipboard::new()
-            {
-                let _ = clipboard.set_text(text.to_owned());
+            if let Some(text) = selection["text"].as_str() {
+                let _ = clipboard.set_text(text);
             }
         }
     }
@@ -270,11 +268,19 @@ impl App {
                         .filter_map(|r| r.as_str().map(str::to_owned))
                         .collect();
                     let pane = self.pane_title(&self.focused.clone());
-                    let summary = super::paste_card::summarize(&text, &reasons, &pane);
-                    self.announce(format!(
-                        "Paste needs a check. {}",
-                        super::paste_card::title(&summary)
-                    ));
+                    let mut summary = super::paste_card::summarize(&text, &reasons, &pane);
+                    summary.protected =
+                        super::environment_tag::parse(&value["protected"]).map(|tag| tag.display);
+                    self.announce(match &summary.protected {
+                        Some(label) => format!(
+                            "Protected target, {label}. {}",
+                            super::paste_card::title(&summary)
+                        ),
+                        None => format!(
+                            "Paste needs a check. {}",
+                            super::paste_card::title(&summary)
+                        ),
+                    });
                     self.paste_summary = Some(summary);
                     self.paste_focus = super::request_layout::Target::NotNow;
                     self.pending_paste = Some((session, text));
@@ -441,7 +447,12 @@ impl App {
         let actions = self.call("actions.list", json!({"presentation": true}));
         super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
         self.user_bindings = self.key_bindings.clone();
-        self.key_conflicts = self.call("keys.conflicts", json!({}))["conflicts"]
+        let conflicts = self.call("keys.conflicts", json!({}));
+        self.key_conflicts = conflicts["conflicts"]
+            .as_array()
+            .cloned()
+            .unwrap_or_default();
+        self.key_problems = conflicts["problems"]
             .as_array()
             .cloned()
             .unwrap_or_default();
@@ -542,6 +553,8 @@ impl App {
         };
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("p"))
         {
+            // Saved hosts are palette rows ("Open SSH: ..."); read them as the list opens.
+            self.refresh_hosts();
             self.set_overlay(Overlay::Palette);
             self.force_dirty = true;
             self.query.clear();
@@ -614,7 +627,7 @@ impl App {
             && (shortcut_text.eq_ignore_ascii_case("c") || shortcut_text.eq_ignore_ascii_case("v"))
         {
             if shortcut_text.eq_ignore_ascii_case("c") {
-                self.copy_selection();
+                self.copy_selection(&mut crate::clipboard::RealClipboard);
             } else {
                 self.handle_paste();
             }

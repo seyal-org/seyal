@@ -18,13 +18,20 @@ term=target/release/seyal-term
 "$term" --snapshot /tmp/settings.png --size 1180x760 --scale 3 --script docs/screens/settings.json
 # Mid-transition frames of a page change (animations on; times are approximate)
 "$term" --snapshot /tmp/settings-t.png --size 1190x790 --scale 3 --script docs/screens/settings-transition.json
+# Import from SSH Config in the Connections popover (40 to 42; runs the local ssh -G on docs/screens/ssh-import.config, no connection)
+"$term" --snapshot /tmp/import.png --size 1280x720 --scale 3 --script docs/screens/ssh-import.json
+# Environment labels, a protected pane's paste and broadcast checks (writes docs/screens/connections/).
+# SEYAL_SSH names a stand-in ssh that starts a local shell, so no host is contacted.
+SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/env.png --size 1280x720 --scale 2 --script docs/screens/environments.json
 ```
 
 Each script uses a fresh in-memory runtime. Pointer coordinates are logical pixels for the 1280×720 window and are scaled with the viewport. The interaction script checks pane counts and visible views through zoom and restore.
 
 ## Golden scenes (visual regression)
 
-`crates/seyal-term/tests/golden.rs` renders eleven small scenes through the same renderer: at 1× dark empty, busy two panes, ten panes and forty panes, light empty and busy two panes, compact 420×280 and large 960×600; at 2× (a 640×400 window, 1280×800 pixels) dark empty, dark busy two panes and light empty. Gaps: no light 10 or 40 panes, and no compact, large, 10 or 40 pane scenes at 2×. The 10 and 40 pane scenes hold that many panes in the model (asserted) but a 640×400 window draws only a few of them, so they are stress renders, not evidence of a readable 40-pane window. The test compares them with the baselines in `crates/seyal-term/tests/golden/` within a tolerance. The baselines were generated on this Mac's hardware adapter (Apple M5 Pro, Metal); on another or a software adapter the scenes are skipped and counted as skipped. The same file checks that moving focus between two panes still changes brightness on the pane edge, so focus never rests on colour alone. It does not check tokens (`contrast_tests.rs` does) and runs as a regression gate only on the machine named in `ADAPTER`. How to regenerate and review baselines: `crates/seyal-term/tests/golden/README.md`. This is not GPU qualification.
+`crates/seyal-term/tests/golden.rs` renders seventeen small scenes through the same renderer. At 1×: dark and light empty, busy two panes, ten panes and forty panes, compact 420×280 and large 960×600. At 2×: dark and light empty and dark busy two panes, ten and forty panes (a 640×400 window, 1280×800 pixels), compact (840×560 pixels; both compact scenes show a "+0" overflow tile in the rail, #530) and large, capped at 800×500 points (1600×1000 pixels). The 10 and 40 pane scenes hold that many panes in the model (asserted), but a 640×400 window draws only a few of them, so they are stress renders, not evidence of a readable 40-pane window. The test compares them with the baselines in `crates/seyal-term/tests/golden/` within a tolerance. The baselines were generated on this Mac's hardware adapter (Apple M5 Pro, Metal). On another adapter, a software adapter or with no GPU the scenes are skipped; each skip names the reason and the adapter, and is counted. With `SEYAL_REQUIRE_GOLDEN=1`, meant for the reference Mac, any skip fails instead. It is not set in `make check` or CI, because hosted runners may have no GPU.
+
+Two more checks need no baseline. They place their samples from the layout the window reports through the `{"layout": "<file>"}` script step (pane card rects in points, scale, and the colours in force under design system §2 names). On a hardware adapter, the token check confirms that the sidebar's window surface, the card body and the focus ring's hue match their §2 tokens, and that the card edge matches the palette's border colour (not a §2 token), in Porcelain and Graphite, at 1× and 2×. The focus check moves focus between two panes in both directions. Every side of the focused card must change brightness along at least 80% of its straight length, so focus never rests on colour alone; this part runs on any adapter, software ones included. On a hardware adapter it also checks the ring's contrast against `surface.window`: Graphite reaches the 3:1 non-text level; Porcelain is below 3:1 (#527), and a floor stops it getting weaker. `contrast_tests.rs` checks token contrast and that Porcelain and Graphite match the §2 table and their card edge colour. Known gap: the focus halo is clipped by a hard edge where it reaches past the pane grid (visible in the compact and multi-pane scenes; #529). How to regenerate and review baselines: `crates/seyal-term/tests/golden/README.md`. This is not GPU qualification.
 
 ## Capture the live window
 
@@ -95,6 +102,28 @@ These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full 
 | Light theme; narrow window (no panels) | [light](panels/light.png), [narrow](panels/narrow.png) |
 
 Offscreen captures of a synthetic Git repository at `~/demo`.
+
+## Connections popover (captures in `connections/`, made by `connections/capture.sh`)
+
+| State | Capture |
+|---|---|
+| No saved hosts | [empty](connections/empty.png) |
+| 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
+| Search `db`: ranked matches, no captions | [search](connections/search.png) |
+| Group sections in name order | [groups](connections/groups.png) |
+| SSH Keys view: three throwaway keys made in the private home, one loaded into a private agent | [keys](connections/keys.png) |
+
+Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
+
+| State | Capture |
+|---|---|
+| Host list: a connected host offers Forwards, its subtitle and the host chip count open forwards | [forwards-hosts](connections/forwards-hosts.png) |
+| Open (local with Browser, SOCKS), failed with the reason (port held by another Seyal forward), closed | [forwards](connections/forwards.png) |
+| Host not connected: rules offer Edit and Remove, not Open | [forwards-offline](connections/forwards-offline.png) |
+| No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
+| Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
+
+Offscreen captures of synthetic `.example` hosts. (**Not in release 2026.12.16**)
 
 ## Visual findings
 

@@ -3,9 +3,75 @@
 use super::*;
 
 impl Model {
-    pub(super) fn id(&mut self, prefix: &str) -> String {
+    /// The next id, only if a durable mark covers it (refused otherwise, and nothing changes).
+    pub(super) fn id(&mut self, prefix: &str) -> R<String> {
+        self.ids_left(1)?;
         self.next += 1;
-        format!("{prefix}{}", self.next)
+        Ok(format!("{prefix}{}", self.next))
+    }
+
+    /// Makes sure the next `n` ids are covered by a durable mark, recording a higher one first if
+    /// needed. Refused before anything changes when it cannot be recorded.
+    pub(super) fn ids_left(&mut self, n: u64) -> R<()> {
+        let Some(reserve) = self.ids.reserve.clone() else {
+            return Ok(());
+        };
+        let unavailable = |why: &str| {
+            LayoutError::Unavailable(format!("no pane, tab or workspace id can be issued: {why}"))
+        };
+        let need = self
+            .next
+            .checked_add(n)
+            .ok_or_else(|| unavailable("the id space is used up"))?;
+        if need <= self.ids.ceiling {
+            return Ok(());
+        }
+        let to = reserve(need).map_err(|e| match e {
+            LayoutError::Unavailable(why) => unavailable(&why),
+            other => other,
+        })?;
+        if to < need {
+            return Err(unavailable("the id mark was not raised"));
+        }
+        self.ids.ceiling = to;
+        Ok(())
+    }
+
+    /// Makes sure the next `n` ids can be issued; with the model lock held across, the action's
+    /// ids that follow cannot be refused (taken before anything changes or starts).
+    pub fn ensure_ids(&mut self, n: u64) -> R<()> {
+        self.ids_left(n)
+    }
+
+    /// Issues a tab id and a pane id together, for an action that takes its ids before it starts
+    /// the pane's program: refused as a pair (nothing issued) when the mark cannot cover both.
+    /// The pane id is then held for the session (`hold_pane`) and the tab made with
+    /// `create_tab_held`; an id left unused is skipped, never issued again.
+    pub fn issue_tab_ids(&mut self) -> R<(String, String)> {
+        self.ids_left(2)?;
+        // The pane first, as when it was reserved at its program's start.
+        let pane = self.id("p")?;
+        Ok((self.id("t")?, pane))
+    }
+
+    /// Issues a pane id for a pane whose program starts before the pane is placed (held for its
+    /// session with `hold_pane` when it is).
+    pub fn issue_pane_id(&mut self) -> R<String> {
+        self.id("p")
+    }
+
+    /// Holds an id from `issue_tab_ids` for the pane that will be created for `session`.
+    pub(crate) fn hold_pane(&mut self, session: &str, pane: &str) {
+        self.reserved.insert(session.into(), pane.into());
+    }
+
+    /// From now on ids are issued only under a durable mark, raised through `reserve`. The ids
+    /// issued so far are taken as covered (the mark or the layout on disk already holds them).
+    pub fn limit_ids(&mut self, reserve: IdReserve) {
+        self.ids = IdLimit {
+            ceiling: self.next,
+            reserve: Some(reserve),
+        };
     }
 
     /// The highest number any pane, tab or workspace id has used.
@@ -20,10 +86,10 @@ impl Model {
     }
 
     /// Picks the id of the pane that will be created for `session`.
-    pub fn reserve_pane(&mut self, session: &str) -> String {
-        let id = self.id("p");
+    pub fn reserve_pane(&mut self, session: &str) -> R<String> {
+        let id = self.id("p")?;
         self.reserved.insert(session.into(), id.clone());
-        id
+        Ok(id)
     }
 
     /// The pane id reserved for `session`, while its pane is not created yet.
@@ -36,15 +102,21 @@ impl Model {
         self.reserved.remove(session);
     }
 
-    pub(super) fn pane_id_for(&mut self, session: &str) -> String {
+    /// Ids a pane for `session` needs: none if one was reserved for it.
+    pub(super) fn pane_ids_needed(&self, session: &str) -> u64 {
+        u64::from(!self.reserved.contains_key(session))
+    }
+
+    pub(super) fn pane_id_for(&mut self, session: &str) -> R<String> {
+        self.ids_left(self.pane_ids_needed(session))?;
         match self.reserved.remove(session) {
-            Some(id) => id,
+            Some(id) => Ok(id),
             None => self.id("p"),
         }
     }
 
-    pub fn create_workspace(&mut self, name: &str) -> String {
-        let id = self.id("w");
+    pub fn create_workspace(&mut self, name: &str) -> R<String> {
+        let id = self.id("w")?;
         // The new workspace is shown, so explicit broadcast membership does not follow.
         self.clear_selection();
         self.workspaces.push(Workspace {
@@ -60,7 +132,7 @@ impl Model {
             env: Default::default(),
         });
         self.active_workspace = self.workspaces.len() - 1;
-        id
+        Ok(id)
     }
 
     pub(crate) fn ws_mut(&mut self, id: &str) -> R<&mut Workspace> {
@@ -263,10 +335,40 @@ impl Model {
         default_name: &str,
         session: &str,
     ) -> R<(String, String)> {
+        self.create_tab_inner(workspace, name, default_name, session, None)
+    }
+
+    /// Like `create_tab_with_default`, with a tab id (and a held pane id) from `issue_tab_ids`.
+    pub(crate) fn create_tab_held(
+        &mut self,
+        workspace: &str,
+        name: Option<&str>,
+        default_name: &str,
+        session: &str,
+        tab_id: String,
+    ) -> R<(String, String)> {
+        self.create_tab_inner(workspace, name, default_name, session, Some(tab_id))
+    }
+
+    fn create_tab_inner(
+        &mut self,
+        workspace: &str,
+        name: Option<&str>,
+        default_name: &str,
+        session: &str,
+        tab_id: Option<String>,
+    ) -> R<(String, String)> {
         let label = name.unwrap_or(default_name);
         check_name(label)?;
-        let tab_id = self.id("t");
-        let pane_id = self.pane_id_for(session);
+        self.ws_mut(workspace)?;
+        // Both ids or neither: a refusal leaves the model as it was.
+        let new_ids = u64::from(tab_id.is_none()) + self.pane_ids_needed(session);
+        self.ids_left(new_ids)?;
+        let tab_id = match tab_id {
+            Some(id) => id,
+            None => self.id("t")?,
+        };
+        let pane_id = self.pane_id_for(session)?;
         self.panes.push(Pane {
             id: pane_id.clone(),
             session: session.into(),
@@ -276,6 +378,7 @@ impl Model {
             icon: None,
             cwd: None,
             saved_host: None,
+            environment: None,
             selected: false,
         });
         let ws = self.ws_mut(workspace)?;

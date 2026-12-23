@@ -29,7 +29,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
         name: "tab.broadcast",
         description: "Send typed input to every pane of a tab (the shown one by default): on:true/false, or omit on to toggle. Uses the same membership as pane.multifocus",
         scope: "control",
-        params: "{tab?, on?}",
+        params: "{tab?, on?, confirm?:bool}",
     },
     ActionSpec {
         name: "session.scroll",
@@ -78,6 +78,9 @@ struct Zoom {
 struct Broadcast {
     tab: Option<String>,
     on: Option<bool>,
+    /// Asked and answered: a broadcast that reaches a protected pane (CONN-004).
+    #[serde(default)]
+    confirm: bool,
 }
 
 #[derive(Deserialize)]
@@ -213,13 +216,36 @@ impl Runtime {
             }
             "tab.broadcast" => {
                 let a: Broadcast = params(p)?;
+                // CONN-004: typing is never intercepted, so ask before it can reach a protected
+                // pane: when broadcast is turned on in a tab that holds one.
+                // An agent without a protected grant is refused outright.
+                let (tab, panes) = self
+                    .model
+                    .locked()
+                    .tab_broadcast_preview(a.tab.as_deref(), a.on)
+                    .map_err(|e| match e {
+                        LayoutError::Invalid(m) => err("invalid_state", m),
+                        e => e.into_error(),
+                    })?;
+                let sessions: Vec<String> = panes.iter().map(|(_, s)| s.clone()).collect();
+                self.refuse_protected_sessions(&crate::access::current(), m, &sessions)?;
+                if !a.confirm {
+                    let protected = self.protected_panes(&panes);
+                    if !protected.is_empty() {
+                        return Ok(Self::protected_broadcast_question(
+                            protected,
+                            json!({"tab": tab, "on": true}),
+                        ));
+                    }
+                }
                 let (tab, on) = self
                     .model
                     .locked()
                     .set_tab_broadcast(a.tab.as_deref(), a.on)
                     .map_err(|e| match e {
-                        LayoutError::NotFound(m) => err("not_found", m),
+                        // Kept as before: `tab.broadcast` reports a refused toggle as a state error.
                         LayoutError::Invalid(m) => err("invalid_state", m),
+                        e => e.into_error(),
                     })?;
                 self.save_layout();
                 self.emit("tab.changed", json!({"action": m}));

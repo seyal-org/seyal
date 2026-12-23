@@ -142,7 +142,8 @@ const CASES: &[Case] = &[
         enter_is_safe: true,
     },
     // "Stop all" focuses its Stop button on purpose: ending everything is what was asked for. It
-    // still has Cancel (Esc), which is what this row proves.
+    // still has Cancel (Esc), which is what this row proves; what Enter does there is checked by
+    // `enter_on_stop_all_runs_what_it_asked_for`.
     Case {
         name: "stop all",
         open: |w| w.app.open_confirm("app.quit_all", json!({})),
@@ -216,4 +217,118 @@ fn enter_on_a_fresh_question_never_ends_anything_except_where_the_person_asked_t
             case.name
         );
     }
+}
+
+#[test]
+fn enter_on_stop_all_runs_what_it_asked_for() {
+    let dir = crate::test_support::unique_dir("stop-all-enter");
+    let state_file = dir.join("layout.json");
+    let pid_file = dir.join("busy.pid");
+    let rt = Runtime::with_state(Some(state_file.clone()));
+    // The window's service registers the action and stops the way the daemon does: the hook
+    // only signals, the stop itself runs after the reply.
+    super::service::quit_all_action(&rt).unwrap();
+    let (stopped, stop_asked) = std::sync::mpsc::channel();
+    rt.set_shutdown_hook(move || {
+        let _ = stopped.send(());
+    });
+    let mut app = App::with_runtime(None, rt.clone());
+    app.viewport_size = (1300, 820);
+    let first = app.call("workspace.create", json!({"name":"A"}))["workspace"].clone();
+    let other = app.call("workspace.create", json!({"name":"B"}))["workspace"].clone();
+    app.call(
+        "tab.create",
+        json!({"workspace":other,"argv":["/bin/sh","-i"]}),
+    );
+    let script = format!("echo $$ > {}; exec sleep 600", pid_file.display());
+    app.call(
+        "tab.create",
+        json!({"workspace":first,"name":"busy","argv":["/bin/sh","-c",script]}),
+    );
+    let end = Instant::now() + Duration::from_secs(10);
+    let pid = loop {
+        if let Some(p) = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<i32>().ok())
+        {
+            break p;
+        }
+        assert!(Instant::now() < end, "the program never started");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    while app.call("session.running", json!({}))["items"]
+        .as_array()
+        .is_none_or(|i| i.len() != 1)
+    {
+        assert!(Instant::now() < end, "the program never showed as running");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    let before = state(&mut app);
+    let restore_before = app.call("settings.get", json!({"key":"core.restore"}))["value"].clone();
+
+    app.open_confirm("app.quit_all", json!({}));
+    let dialog = app.quit.as_ref().expect("stop all asks first");
+    assert_eq!(
+        dialog.focus,
+        quit::Focus::Stop,
+        "Stop is what was asked for"
+    );
+    assert_eq!(dialog.programs, 1, "it names the one running program");
+    assert!(
+        dialog.rows.iter().any(|r| r.label.contains("sleep")),
+        "the running program is named"
+    );
+    named(&mut app, NamedKey::Enter);
+    assert!(app.quit.is_none(), "Enter left the question open");
+    // The proof that Enter ran Stop all: the real `app.quit_all` action called `core.stop`,
+    // which saved the layout and fired the service's stop hook. Nothing else here calls it.
+    stop_asked
+        .recv_timeout(Duration::from_secs(10))
+        .expect("Enter on Stop all did not stop the service");
+    // The hook only signals; the daemon's hook then runs the ordered stop, done here by hand.
+    // So the check below shows what that stop ends, not that Enter itself killed anything.
+    let _ = rt.shutdown(Duration::from_secs(5));
+
+    // The stop that follows the hook ends the program the dialog named.
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    };
+    let end = Instant::now() + Duration::from_secs(10);
+    while alive() {
+        assert!(
+            Instant::now() < end,
+            "the running program outlived the stop that follows Stop all"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Outside its scope nothing changed: the saved layout is the one before, and the next
+    // start still restores it.
+    let saved: Value = serde_json::from_slice(&std::fs::read(&state_file).unwrap()).unwrap();
+    let structure = |m: &Value| {
+        json!({
+            "workspaces": m["workspaces"].as_array().map(|ws| ws.iter().map(|w| json!([
+                w["id"], w["name"],
+                w["tabs"].as_array().map(|t| t.iter().map(|t| json!([t["id"], t["name"], t["root"]])).collect::<Vec<_>>())
+            ])).collect::<Vec<_>>()),
+            "panes": m["panes"].as_array().map(|p| p.iter().map(|p| json!([p["id"], p["session"]])).collect::<Vec<_>>()),
+        })
+    };
+    assert_eq!(
+        structure(&saved["model"]),
+        json!({"workspaces": before["workspaces"], "panes": before["panes"]})
+    );
+    drop(app);
+    drop(rt);
+    let reopened = Runtime::with_state(Some(state_file));
+    assert_eq!(
+        reopened
+            .call("settings.get", json!({"key":"core.restore"}))
+            .unwrap()["value"],
+        restore_before
+    );
+    let _ = reopened.shutdown(Duration::from_secs(5));
 }

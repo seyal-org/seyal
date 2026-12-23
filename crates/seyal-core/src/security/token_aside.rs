@@ -1,8 +1,57 @@
-//! Fail-closed fallback for a token-table save that could not narrow access (F11).
+//! Saving the token table, and the fail-closed fallback for a save that could not narrow access
+//! (F11).
 
 use super::token::Tokens;
 
 impl Tokens {
+    /// Writes the table unless the store is frozen. A failed or refused write is recorded in
+    /// `store` and returned; the table in memory is unchanged by it.
+    pub(super) fn commit(&mut self) -> Result<(), (String, String)> {
+        self.write_current().map_err(|(e, _)| e)
+    }
+
+    /// [`Tokens::commit`], also saying whether a failed write had already replaced the file
+    /// (the directory sync after the rename failed: the file holds this table, not confirmed
+    /// durable).
+    pub(super) fn write_current(&mut self) -> Result<(), ((String, String), bool)> {
+        let Some(f) = &self.file else { return Ok(()) };
+        if self.store.frozen.is_some() {
+            self.store.note_dropped();
+            return Err((
+                (
+                    "store_frozen".into(),
+                    "the token store is frozen (rolled back, or from a newer build) and cannot be saved until restart".into(),
+                ),
+                false,
+            ));
+        }
+        let v = serde_json::to_value(super::token::StoredTokens {
+            next: self.next,
+            items: self.items.clone(),
+        })
+        .map_err(|e| (("internal".to_string(), e.to_string()), false))?;
+        let r = self.write_table(f, &v);
+        self.store.note_write(&r);
+        r.map_err(|e| {
+            let landed = crate::private::written_not_durable(&e);
+            let disk = if landed {
+                "the new table reached the file but is not confirmed durable"
+            } else {
+                "nothing was changed on disk"
+            };
+            (
+                (
+                    "persist_failed".into(),
+                    format!(
+                        "the token store could not be saved ({:?}); {disk}",
+                        e.kind()
+                    ),
+                ),
+                landed,
+            )
+        })
+    }
+
     /// Writes the table file, through the fault seam when a test set one.
     pub(super) fn write_table(
         &self,

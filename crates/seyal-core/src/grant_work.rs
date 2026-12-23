@@ -32,6 +32,25 @@ pub(crate) const MAX_LIVE_KIND: usize = 64;
 
 type Entry = (&'static str, String, Option<String>);
 
+thread_local! {
+    /// Set while Seyal itself closes work because the grant that started it ended.
+    static GRANT_ENDED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with the grant whose end it is closing work for, so the record of remote activity
+/// (`remote::audit`) names that cause instead of anyone's request.
+fn as_grant_ended<T>(grant: &str, f: impl FnOnce() -> T) -> T {
+    let prev = GRANT_ENDED.with(|g| g.replace(Some(grant.to_string())));
+    let out = f();
+    GRANT_ENDED.with(|g| *g.borrow_mut() = prev);
+    out
+}
+
+/// The grant whose end the current call is closing work for, if any.
+pub(crate) fn grant_ended() -> Option<String> {
+    GRANT_ENDED.with(|g| g.borrow().clone())
+}
+
 impl Runtime {
     fn session_quota_limit(&self) -> usize {
         #[cfg(test)]
@@ -300,11 +319,15 @@ impl Runtime {
     /// Cancels the jobs and closes the agents started under any of `tokens`. Returns what was
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
-        let work: Vec<Entry> = {
+        // Each entry with the grant it belonged to, for the record of remote activity.
+        let work: Vec<(String, Entry)> = {
             let mut t = self.rx.tokens.locked();
             tokens
                 .iter()
-                .flat_map(|id| t.owned.remove(id).unwrap_or_default())
+                .flat_map(|id| {
+                    let owned = t.owned.remove(id).unwrap_or_default();
+                    owned.into_iter().map(|e| (id.clone(), e))
+                })
                 .collect()
         };
         let (mut jobs, mut agents) = (vec![], vec![]);
@@ -320,8 +343,8 @@ impl Runtime {
             _ => 4,
         };
         let mut work = work;
-        work.sort_by_key(|e| rank(e.0));
-        for e in work {
+        work.sort_by_key(|(_, e)| rank(e.0));
+        for (grant, e) in work {
             // The runtime stops work it was told to stop; the revoking caller's own scopes are not
             // what authorizes cancelling the revoked caller's job.
             let stopped = access::as_embedding(|| match e.0 {
@@ -332,9 +355,10 @@ impl Runtime {
                 }
                 "forward" => {
                     self.work_alive(&e)
-                        && self
-                            .call("forward.close", json!({"forward_id": e.1}))
-                            .is_ok()
+                        && as_grant_ended(&grant, || {
+                            self.call("forward.close", json!({"forward_id": e.1}))
+                        })
+                        .is_ok()
                 }
                 "host" => {
                     // Disconnecting closes every forward on the host. Forwards the grant opened
@@ -683,6 +707,7 @@ mod tests {
                 lifetime: Default::default(),
                 report: None,
                 submission_generation: 0,
+                report_generation: 0,
                 submission_report: None,
                 submission_seq: 0,
                 awaiting_reported_idle: false,

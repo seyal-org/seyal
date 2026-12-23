@@ -1009,3 +1009,147 @@ fn workspace_groups_switch_workspaces_activate_tabs_and_fold_through_core_action
     settle(&mut app);
     assert_eq!(header(&app, &second), Some((true, false)));
 }
+
+/// Refreshes the panes until `pane`'s row satisfies `ok`, then returns that row.
+fn pane_row_when(
+    app: &mut App,
+    pane: &str,
+    ok: impl Fn(&super::panels::PaneRow) -> bool,
+) -> super::panels::PaneRow {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        app.refresh_panels();
+        if let Some(row) = app.panels.pane_metadata(pane).filter(|r| ok(r)) {
+            return row.clone();
+        }
+        assert!(Instant::now() < deadline, "pane {pane} never matched");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn entry_for(app: &App, agent: &str) -> Option<(usize, super::panels::InboxEntry)> {
+    app.inbox_entries()
+        .into_iter()
+        .enumerate()
+        .find(|(_, e)| app.panels.bell[e.source]["agent"] == agent)
+}
+
+fn core_attention(app: &App, pane: &str) -> serde_json::Value {
+    app.call("panel.state", json!({"processes": false}))["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["pane"] == pane)
+        .unwrap()["attention"]
+        .clone()
+}
+
+#[test]
+fn a_finished_agent_is_snoozed_or_cleared_from_the_bell_and_new_evidence_brings_it_back() {
+    use super::panels::Act;
+    let (mut app, _) = app_with_real_tabs(1);
+    let started = app.call(
+        "agent.start",
+        json!({"name":"fin","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}),
+    );
+    let pane = started["pane"].as_str().unwrap().to_owned();
+    app.call("agent.report", json!({"agent":"fin","state":"done"}));
+    app.refresh_agent_status();
+    let first = pane_row_when(&mut app, &pane, |r| r.attention.key.is_some())
+        .attention
+        .key
+        .unwrap();
+
+    app.open_bell();
+    let (index, entry) = entry_for(&app, "fin").expect("the finished agent is listed");
+    assert_eq!(entry.acts, [Act::Show, Act::Snooze, Act::Clear]);
+    // A screen reader reaches each button.
+    let spoken: Vec<String> = app
+        .accessible_inbox()
+        .rows
+        .into_iter()
+        .map(|(_, text, _)| text)
+        .collect();
+    for label in ["Snooze: fin", "Clear: fin"] {
+        assert!(
+            spoken.iter().any(|t| t.starts_with(label)),
+            "{label} in {spoken:?}"
+        );
+    }
+
+    app.inbox_act(index, Act::Clear);
+    let core = core_attention(&app, &pane);
+    assert_eq!(core["key"], first.as_str());
+    assert!(
+        core["hidden"].is_object() && core["hidden"]["until_ms"].is_null(),
+        "{core}"
+    );
+    assert!(
+        entry_for(&app, "fin").is_none(),
+        "a cleared outcome leaves the bell"
+    );
+    assert!(
+        app.panels
+            .pane_metadata(&pane)
+            .is_some_and(|r| r.attention.hidden.is_some())
+    );
+    assert!(app.outcome_hidden(Some(&pane)), "no pop-up for it");
+
+    // The same state reported again is not news: it stays cleared.
+    app.call("agent.report", json!({"agent":"fin","state":"done"}));
+    assert!(
+        app.outcome_hidden(Some(&pane)),
+        "a repeated done is not news"
+    );
+    app.open_bell();
+    assert!(
+        entry_for(&app, "fin").is_none(),
+        "and stays out of the bell"
+    );
+    // Another turn that ends is new evidence: listed again, with its own key, even before the
+    // panes are read again (the bell asks Core, not the rows it saw before the news).
+    app.call("agent.report", json!({"agent":"fin","state":"working"}));
+    app.call("agent.report", json!({"agent":"fin","state":"done"}));
+    assert!(
+        !app.outcome_hidden(Some(&pane)),
+        "the row seen before the news is not trusted to silence it"
+    );
+    assert!(
+        app.panels
+            .pane_metadata(&pane)
+            .is_some_and(|r| r.attention.hidden.is_some()),
+        "the cached row still says cleared"
+    );
+    app.open_bell();
+    assert!(entry_for(&app, "fin").is_some(), "listed again at once");
+    app.refresh_agent_status();
+    let second = pane_row_when(&mut app, &pane, |r| {
+        r.attention.key.as_deref().is_some_and(|k| k != first) && r.attention.hidden.is_none()
+    });
+    app.open_bell();
+    let (index, _) = entry_for(&app, "fin").expect("listed again");
+
+    // Snooze uses the configured length.
+    app.call(
+        "settings.set",
+        json!({"key":"ui.attention_snooze_minutes","value":5}),
+    );
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    app.inbox_act(index, Act::Snooze);
+    let core = core_attention(&app, &pane);
+    assert_eq!(core["key"].as_str(), second.attention.key.as_deref());
+    let until = core["hidden"]["until_ms"].as_u64().expect("snoozed");
+    assert!(
+        until >= before + 5 * 60_000 && until < before + 6 * 60_000,
+        "{until} vs {before}"
+    );
+    assert!(entry_for(&app, "fin").is_none());
+    // The row says snoozed until then, not cleared.
+    assert_eq!(
+        app.panels.pane_metadata(&pane).map(|r| r.attention.hidden),
+        Some(Some(Some(until)))
+    );
+}

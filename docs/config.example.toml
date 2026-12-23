@@ -43,6 +43,8 @@ version = 1
 # sidebar = "expanded"
 # File or folder names (comma-separated) that mark the root of a project: a tab nobody renamed is named after the nearest folder above its shell that holds one. Empty uses the default (text)
 # project_markers = ".git,.hg,.jj,.svn"
+# Program names (comma-separated or JSON array) that, in front of a pane's shell, mark the pane as working on another machine or cluster. The match is by name only, so panes report it with medium confidence (a listed command may still run locally); add launchers of your own (text)
+# remote_programs = "ssh,mosh,et,telnet,kubectl"
 # Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. With the tabs in the title bar the sidebar stays and shows only agents and background processes. They are in the title bar whenever the sidebar is hidden or does not fit (one of sidebar, titlebar)
 # tabs = "sidebar"
 # The panel on the right: the focused pane's changed files and diff, its folder, or the agents and background work; hidden until opened, and auto shows it while the pane has an agent or its repository has changes (one of auto, changes, files, activity, hidden)
@@ -91,6 +93,8 @@ version = 1
 # status_idle = "#97a2b6"
 # What the one-row pane header shows after the title: minimal the folder, compact the program, detailed both (one of minimal, compact, detailed)
 # pane_header = "minimal"
+# How many rows a pane header uses: 1 puts the folder or program after the title; 2 moves them to a second row; 3 puts the folder on the second row and the program and status on the third. The terminal starts below the last row (whole number 1 to 3)
+# pane_header_lines = 1
 # Show the pane header and its controls (true or false)
 # show_pane_header = true
 # Show the working directory in pane details (true or false)
@@ -111,6 +115,8 @@ version = 1
 # status_item = true
 # Pop-up notices: important shows errors, agents that need you or fail, and brief feedback for what you just did; all also shows agents that finish; off shows none and keeps every item in the notification centre with a count (one of all, important, off)
 # toasts = "important"
+# How long Snooze hides a pane's failed, exited or finished status, in minutes. It comes back quietly when the time is up, and at once if the pane shows a new outcome (whole number 1 to 1440)
+# attention_snooze_minutes = 60
 # Padding between a pane's side edges and its terminal text in logical points; the bottom edge keeps 4 less, and under a header the text starts 4 below it (whole number 0 to 24)
 # pane_padding = 18
 # Spacing between split panes, and half of it around the pane grid, in logical points (whole number 0 to 16)
@@ -129,6 +135,10 @@ version = 1
 [palette]
 # Keep advanced commands visible in the command palette between openings (true or false)
 # keep_advanced = false
+# Palette favorites: action ids, comma separated (at most 20) (text)
+# favorites = ""
+# Chord that toggles the selected palette row as a favorite (text)
+# favorite_key = "ctrl+d"
 
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)
@@ -169,6 +179,8 @@ version = 1
 [terminal]
 # Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program (true or false)
 # shell_integration = true
+# Environment variables (NAME=value, comma separated) every new pane starts with unless the pane sets its own. Seyal draws inline images and raises OSC 9 notifications, but some programs enable them only for terminals they know by name; the default tells Claude Code to show images anyway and tells Codex (which goes by TERM_PROGRAM) that this is a Ghostty-compatible terminal. Empty adds nothing; applies to panes started afterwards (text)
+# pane_env = "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty"
 # A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) (true or false)
 # click_to_move_cursor = true
 # How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image (one of auto, path, ctrl_v)
@@ -215,7 +227,7 @@ version = 1
 # animations = true
 # Focus the pane under the pointer when it moves (true or false)
 # focus_follows_pointer = false
-# How a bell is announced; none suppresses session.bell events (one of visual, audio, both, none)
+# How a bell is announced (a program's BEL or its OSC 9 / OSC 777 notification); none suppresses session.bell events (one of visual, audio, both, none)
 # bell = "visual"
 # Minimum gap between bell announcements per session (whole number 0 to 60000)
 # bell_min_interval_ms = 1000
@@ -335,8 +347,30 @@ version = 1
 # remote_write = false
 
 [remote]
+# Largest size of the local record of remote activity; the oldest entries are dropped first (whole number 65536 to 67108864)
+# activity_max_bytes = 4194304
+# Days the local record of remote activity keeps an entry (whole number 1 to 3650)
+# activity_max_days = 90
 # A remote host not heard from for this long is reported stale (whole number 5 to 86400)
 # stale_secs = 60
+# OpenSSH client config that host.import_ssh_config reads when no path is given (empty: ~/.ssh/config). A file other than ~/.ssh/config is passed to ssh with -F when an imported host connects (text)
+# ssh_config_path = ""
+# The folder Seyal lists SSH keys from (`~/` is your home folder): each `*.pub` with its private key beside it. Seyal never opens the private key (text)
+# ssh_key_dir = "~/.ssh"
+# The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (text)
+# ssh_keygen_path = "ssh-keygen"
+# The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
+# ssh_add_path = "ssh-add"
+
+[kube]
+# The kubectl program Seyal runs to list Kubernetes contexts (`kubectl config view`, which reads only local files and never calls a cluster): a name looked up on PATH or an absolute path (text)
+# kubectl_path = "kubectl"
+# Kubeconfig files to read, separated by `:` like KUBECONFIG (`~/` is your home folder). Empty uses KUBECONFIG from Seyal's environment, else ~/.kube/config (text)
+# kubeconfig = ""
+# Program names (comma-separated or JSON array) whose Kubernetes context Seyal reads from their environment when one of them is in front of a pane's shell; add the cluster tools you use (text)
+# tools = "kubectl,k9s,helm,oc"
+# Environment variable names (comma-separated) that name the Kubernetes context in your setup, checked before the kubeconfig's current context. Empty: none (text)
+# context_env = ""
 
 [jobs]
 # How long a finished job and its log are kept (a job may override) (whole number 0 to 604800)
@@ -345,3 +379,16 @@ version = 1
 [shell]
 # Shell to start (empty: login shell) (text)
 # program = ""
+
+[connections]
+# Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)
+# protection = true
+#
+# Environment labels: one [environments.<name>] table each, over the shipped dev, staging
+# and prod (only prod protected). A saved host's own environment wins over its group.
+# [environments.prod]
+#   display = "Production"
+#   color = "#C8463D"
+#   protected = true
+#   groups = ["Production"]
+#   contexts = ["prod-eu"]

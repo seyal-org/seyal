@@ -1,10 +1,11 @@
+use super::gpu::UiColor;
 use super::*;
 use crate::lock::LockExt;
 
-/// Adds the focused pane to a `pane.*` step that left it out, when the action declares a `pane`
-/// (the argumentless ones, `pane.reopen`, refuse it).
+/// Adds the focused pane to a `pane.*` or `remote.open_session` step that left it out, when the
+/// action declares a `pane` (the argumentless ones, `pane.reopen`, refuse it).
 pub(super) fn default_pane(app: &App, action: &str, params: &mut Value) {
-    if action.starts_with("pane.")
+    if (action.starts_with("pane.") || action == "remote.open_session")
         && params.get("pane").is_none()
         && app.call("actions.describe", json!({"action": action}))["params"]
             .as_str()
@@ -589,6 +590,37 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.reload_pending(false);
                 app.open_attention(true);
                 app.attention_shown_at = Some(Instant::now() - Duration::from_secs(5));
+            } else if app.overlay == Overlay::Palette
+                && app.form.is_some()
+                && matches!(
+                    key,
+                    "Tab"
+                        | "Shift+Tab"
+                        | "Up"
+                        | "Down"
+                        | "Backspace"
+                        | "Cmd+A"
+                        | "Enter"
+                        | "Escape"
+                )
+            {
+                // A key for the open parameter form: the path a real key takes.
+                app.modifiers = match key {
+                    "Shift+Tab" => ModifiersState::SHIFT,
+                    "Cmd+A" => ModifiersState::SUPER,
+                    _ => ModifiersState::empty(),
+                };
+                let named = match key {
+                    "Tab" | "Shift+Tab" => WinitKey::Named(NamedKey::Tab),
+                    "Up" => WinitKey::Named(NamedKey::ArrowUp),
+                    "Down" => WinitKey::Named(NamedKey::ArrowDown),
+                    "Backspace" => WinitKey::Named(NamedKey::Backspace),
+                    "Enter" => WinitKey::Named(NamedKey::Enter),
+                    "Escape" => WinitKey::Named(NamedKey::Escape),
+                    _ => WinitKey::Character("a".into()),
+                };
+                app.form_key(&named);
+                app.modifiers = ModifiersState::empty();
             } else if key.eq_ignore_ascii_case("Enter") && app.overlay == Overlay::Palette {
                 app.run_palette_entry(app.selected);
             } else if key.eq_ignore_ascii_case("CopyMode") {
@@ -666,12 +698,31 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     app.views.len()
                 ));
             }
+        } else if let Some(path) = step["layout"].as_str() {
+            // Where the pane cards are and the colours in force, for checks on the pixels of
+            // the next capture (`tests/golden.rs`).
+            app.refresh_layout();
+            app.force_dirty = true;
+            app.sync();
+            let dump = serde_json::to_vec_pretty(&layout_dump(&app)).map_err(|e| e.to_string())?;
+            std::fs::write(path, dump).map_err(|e| format!("{path}: {e}"))?;
         } else if let Some(text) = step["risky_paste"].as_str() {
             // The paste prompt through the real path: Core's answer says it needs a check.
             let session = app.active_session().unwrap_or("").to_owned();
             let reply =
                 json!({"sent": false, "needs_confirm": true, "reasons": ["multiple lines"]});
             app.finish_paste(session, Some(text.to_owned()), Ok(reply));
+        } else if let Some(text) = step["paste"].as_str() {
+            // A paste through the real path: Core's own answer decides whether it asks.
+            let session = app.active_session().unwrap_or("").to_owned();
+            let rt = app.rt.clone();
+            let reply = seyal_client::bulk::paste(
+                &mut |method, params| rt.call(method, params),
+                &session,
+                text,
+                false,
+            );
+            app.finish_paste(session, Some(text.to_owned()), reply);
         } else if let Some(text) = step["notice"].as_str() {
             // A notice as the window raises it: `error` (with optional `detail`) or a confirmation.
             let message = step["text"].as_str().unwrap_or("");
@@ -734,6 +785,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "settings.set" | "theme.apply" | "theme.preview" | "theme.revert"
             ) {
                 app.settings();
+                app.settings_reload();
             }
             if let Some((message, _)) = &app.result {
                 return Err(format!("script action {action} failed: {message}"));
@@ -741,6 +793,15 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             if action == "request.create" {
                 app.replace_pending(|a| a.refresh_pending());
             }
+        } else if let Some(path) = step["ssh_import"].as_str() {
+            // "Import from SSH Config…" of the Connections popover, reading this config file
+            // (relative to the working directory) through Core's dry run.
+            let path =
+                std::fs::canonicalize(path).map_err(|e| format!("ssh_import {path}: {e}"))?;
+            if app.overlay != Overlay::Connections {
+                app.toggle_connections();
+            }
+            app.start_ssh_import(Some(path.display().to_string()));
         } else if let Some(destination) = step["open_host_pane"].as_str() {
             // The Open Pane path of the Connections popover, for a fixture host.
             app.open_host_pane(destination);
@@ -774,4 +835,139 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
         write_snapshot(&output, readback)?;
     }
     Ok(())
+}
+
+/// The pane cards (logical points), the window regions and the colours in force under the
+/// design system's names, as a `{"layout": path}` step writes them.
+pub(super) fn layout_dump(app: &App) -> Value {
+    let geometry = app.geometry();
+    let colors = app.chrome_colors();
+    let panes: Vec<Value> = app
+        .views
+        .iter()
+        .map(|view| {
+            let pane = geometry.view(view);
+            json!({
+                "pane": view.pane,
+                "focused": view.pane == app.focused,
+                "floating": view.floating,
+                "card": pane.card,
+                "header": pane.header,
+                "content": pane.content,
+            })
+        })
+        .collect();
+    json!({
+        "scale": app.scale,
+        "viewport": geometry.viewport,
+        "workspace": geometry.workspace,
+        "left_panel": geometry.left_panel,
+        "right_panel": geometry.right_panel,
+        "focused": app.focused,
+        "panes": panes,
+        "dark": colors.dark,
+        "tokens": design_tokens(colors),
+        // The plain card edge (`chrome::card`): the palette's border colour, not a §2 token.
+        "card": {
+            "edge": hex(colors.border),
+            "radius": colors.metrics.pane_radius,
+        },
+        // The focus ring round the focused card when a tab shows more than one pane
+        // (`App::draw_focus_ring`), from the same constants.
+        "focus": {
+            "ring": hex(with_alpha(colors.accent, super::tokens::FOCUS_RING_ALPHA)),
+            "ring_width": super::tokens::FOCUS_RING_WIDTH,
+        },
+    })
+}
+
+/// Design system §2 token names with the value in force for these colours.
+pub(super) fn design_tokens(c: chrome::ChromeColors) -> Value {
+    use super::appearance::Status;
+    use super::tokens;
+    let statuses = [
+        ("working", Status::Working),
+        ("needs_you", Status::AwaitingInput),
+        ("running", Status::Running),
+        ("failed", Status::Failed),
+        ("idle", Status::Idle),
+    ];
+    let mut map = serde_json::Map::new();
+    let mut put = |name: String, color: UiColor| {
+        map.insert(name, json!(hex(color)));
+    };
+    put("surface.window".into(), c.canvas);
+    put("surface.card".into(), c.surface);
+    put("surface.raised".into(), tokens::raised(c.dark).0);
+    put("line".into(), tokens::line(c.dark));
+    put("text.primary".into(), c.text);
+    put("text.secondary".into(), tokens::text_secondary(c.dark));
+    put("text.tertiary".into(), tokens::text_tertiary(c.dark));
+    put("accent".into(), c.accent);
+    put("danger.fill".into(), c.danger_fill);
+    for (name, status) in statuses {
+        put(format!("status.{name}"), c.status_color(status));
+        put(format!("status.ink.{name}"), c.status_ink(status));
+    }
+    Value::Object(map)
+}
+
+fn with_alpha(mut color: UiColor, alpha: u8) -> UiColor {
+    color[3] = alpha;
+    color
+}
+
+/// `#rrggbb`, or `#rrggbbaa` for a colour that is not opaque.
+fn hex([r, g, b, a]: UiColor) -> String {
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::appearance::Appearance;
+
+    /// The token names the layout dump uses are design system §2 names, in both finishes.
+    #[test]
+    fn layout_tokens_use_the_design_system_names_in_both_finishes() {
+        let mut wanted = vec![
+            "surface.window",
+            "surface.card",
+            "surface.raised",
+            "line",
+            "text.primary",
+            "text.secondary",
+            "text.tertiary",
+            "accent",
+            "danger.fill",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect::<Vec<_>>();
+        for name in ["working", "needs_you", "running", "failed", "idle"] {
+            wanted.push(format!("status.{name}"));
+            wanted.push(format!("status.ink.{name}"));
+        }
+        wanted.sort();
+        for dark in [false, true] {
+            // The default appearance follows the system: `dark` picks Graphite or Porcelain.
+            let dump = design_tokens(Appearance::default().colors(dark, false));
+            let mut names: Vec<String> = dump.as_object().unwrap().keys().cloned().collect();
+            names.sort();
+            assert_eq!(names, wanted, "dark={dark}");
+            for (name, value) in dump.as_object().unwrap() {
+                let value = value.as_str().unwrap();
+                assert!(
+                    value.starts_with('#') && matches!(value.len(), 7 | 9),
+                    "{name}: {value}"
+                );
+            }
+        }
+        assert_eq!(hex([0x17, 0x18, 0x1b, 255]), "#17181b");
+        assert_eq!(hex([0, 0, 0, 18]), "#00000012");
+    }
 }

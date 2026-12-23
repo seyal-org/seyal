@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell as Cell_, RefCell},
+    collections::HashMap,
     rc::Rc,
 };
 
@@ -21,11 +22,11 @@ use libghostty_vt::{
     render::{CellIterator, CursorVisualStyle, RowIterator},
     screen::{CellWide, GridRef, Screen as ActiveScreen, TrackedGridRef},
     selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection},
-    style::{Palette, PaletteIndex, PaletteMask, RgbColor, Underline},
+    style::{Palette, PaletteIndex, PaletteMask, RgbColor, StyleColor, Underline},
     terminal::{
         ConformanceLevel, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
         Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes, ScrollViewport,
-        SecondaryDeviceAttributes, TertiaryDeviceAttributes,
+        SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
     },
 };
 
@@ -86,6 +87,9 @@ pub struct VtEngine {
     /// Columns and rows, and the pixels in a cell, which images are sized by.
     grid: (u16, u16),
     cell_px: (u32, u32),
+    /// What the engine answers for window size queries (CSI 14/16/18 t); `None` while the pixel
+    /// size of a cell is unknown, so a program gets silence rather than a made-up answer.
+    size_report: Rc<Cell_<Option<SizeReportSize>>>,
     placements: PlacementIterator<'static>,
 }
 
@@ -195,6 +199,10 @@ impl VtEngine {
                 tertiary: TertiaryDeviceAttributes { unit_id: 0 },
             })
         })?;
+        // Window size queries answer from the grid and the cell size the window last reported.
+        let size_report = Rc::new(Cell_::new(None));
+        let size = Rc::clone(&size_report);
+        terminal.on_size(move |_| size.get())?;
         // The decoder and storage limit switch the kitty graphics protocol on.
         graphics::set_png_decoder(Some(Box::new(PngDecoder)))?;
         terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
@@ -210,6 +218,7 @@ impl VtEngine {
             option_as_alt: false,
             grid: (cols.max(1), rows.max(1)),
             cell_px: (0, 0),
+            size_report,
             placements: PlacementIterator::new()?,
             bell,
             clipboard,
@@ -227,6 +236,8 @@ impl VtEngine {
     fn mark(&mut self, event: Event) {
         match event {
             Event::Cwd { host, path } => self.cwd = Some((host, path)),
+            // The same alert a BEL gives; the runtime rate-limits it and honours `term.bell`.
+            Event::Notify => self.bell.set(true),
             Event::Status(body) => {
                 if self.status.len() < 32 {
                     self.status.push(body);
@@ -346,18 +357,32 @@ impl VtEngine {
 }
 
 impl VtEngine {
-    /// The images in view, lowest layer first.
-    fn placements(&mut self) -> Result<Vec<ImagePlacement>> {
+    /// The images in view, lowest layer first. `runs` are the Unicode placeholder cells on screen,
+    /// each drawn as the slice of its image they stand for, below the text.
+    fn placements(&mut self, runs: &[placeholder::Run]) -> Result<Vec<ImagePlacement>> {
         let graphics = self.terminal.kitty_graphics()?;
         if graphics.generation()? == 0 {
             return Ok(Vec::new());
         }
         let mut out = Vec::new();
+        // The grid (`c`, `r`) each virtual placement asked for, by (image, placement), and the
+        // first one seen for each image (what a run with no placement id uses). Hash maps keep
+        // this linear however many placements a program makes.
+        let mut grids: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
+        let mut first_grid: HashMap<u32, (u32, u32)> = HashMap::new();
         for layer in [Layer::BelowBg, Layer::BelowText, Layer::AboveText] {
             let mut placements = self.placements.update(&graphics)?;
             placements.set_layer(layer)?;
             while let Some(p) = placements.next() {
                 let id = p.image_id()?;
+                if p.is_virtual()? {
+                    // The binding gives the id whatever its kind, so a placement made without
+                    // `p=` (an internal id) can also be named by a run's underline colour.
+                    let grid = (p.columns()?, p.rows()?);
+                    grids.entry((id, p.placement_id()?)).or_insert(grid);
+                    first_grid.entry(id).or_insert(grid);
+                    continue;
+                }
                 let Some(image) = graphics.image(id) else {
                     continue;
                 };
@@ -385,6 +410,56 @@ impl VtEngine {
                     z: p.z()?,
                 });
             }
+        }
+        let (cell_w, cell_h) = (self.cell_px.0, self.cell_px.1);
+        if cell_w == 0 || cell_h == 0 {
+            return Ok(out);
+        }
+        for run in runs {
+            let Some(image) = graphics.image(run.image_id) else {
+                continue;
+            };
+            // A placement id picks that placement; without one, the image's first virtual one.
+            let grid = if run.placement_id == 0 {
+                first_grid.get(&run.image_id)
+            } else {
+                grids.get(&(run.image_id, run.placement_id))
+            };
+            let Some(&(cols, rows)) = grid else {
+                continue;
+            };
+            let (width, height) = (image.width()?, image.height()?);
+            let (grid_cols, grid_rows) =
+                placeholder::default_grid((cols, rows), (width, height), (cell_w, cell_h));
+            let Some(d) = placeholder::draw(
+                run,
+                placeholder::Sizes {
+                    image_width: width,
+                    image_height: height,
+                    grid_cols,
+                    grid_rows,
+                    cell_width: cell_w,
+                    cell_height: cell_h,
+                },
+            ) else {
+                continue;
+            };
+            out.push(ImagePlacement {
+                id: run.image_id,
+                generation: image.generation()?,
+                col: i32::from(run.x),
+                row: i32::from(run.y),
+                x_offset: d.x_offset,
+                y_offset: d.y_offset,
+                width: d.width,
+                height: d.height,
+                cols: run.width,
+                rows: 1,
+                source: d.source,
+                // Below the text, as the cells' own glyphs would be: a cursor or underline on a
+                // placeholder cell stays visible.
+                z: -1,
+            });
         }
         Ok(out)
     }
@@ -418,7 +493,9 @@ fn rgb(c: RgbColor) -> Rgb {
     Rgb(c.r, c.g, c.b)
 }
 
+mod diacritics;
 mod engine_impl;
 mod keys;
+mod placeholder;
 #[cfg(test)]
 mod tests;

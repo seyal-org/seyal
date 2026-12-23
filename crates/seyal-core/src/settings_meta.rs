@@ -280,7 +280,7 @@ const BYTES_TOTAL: &[(&str, &str)] = &[
     ("536870912", "512 MB"),
 ];
 
-const APPEARANCE: &[(&str, &str)] = &[("system", "Auto"), ("light", "Light"), ("dark", "Dark")];
+const APPEARANCE: &[(&str, &str)] = &[("system", "System"), ("light", "Light"), ("dark", "Dark")];
 const LIGHT_PALETTE: &[(&str, &str)] = &[("light", "Porcelain"), ("sand", "Sand")];
 const DARK_PALETTE: &[(&str, &str)] = &[("graphite", "Graphite"), ("aurora", "Aurora")];
 const SIGNALS: &[(&str, &str)] = &[("classic", "Classic"), ("quiet", "Quiet"), ("full", "Full")];
@@ -329,6 +329,8 @@ const META: &[Meta] = &[
     m("core.restore", "general", "Startup", "Restore layout on start", "Recreate the saved layout, with fresh shells, when the service starts.").o(&[("on", "On"), ("off", "Off")]),
     m("core.restore_card", "general", "Startup", "Offer to resume programs", "After a restart, ask before starting any program that can be resumed."),
     m("shell.program", "general", "Startup", "Shell", "The program new panes start. Empty uses your login shell.").c(Control::Select).src("shells"),
+    // general: Connections (CONN-004): the one human switch; labels live in the config file.
+    m("connections.protection", "general", "Connections", "Protect production targets", "Ask before a multi-line paste or broadcast into a protected pane, such as prod.").x("Labels come from the [environments.<name>] tables of the config file; only prod is protected unless you change it. Agents need a grant that includes protected targets. Typing is never interrupted. Off turns every protection off and keeps the labels."),
     // general: Closing
     m("confirm.pane", "general", "Closing", "Ask before closing a pane", "Ask before closing a pane that runs a program. An idle pane closes at once."),
     m("confirm.tab", "general", "Closing", "Ask before closing a tab", "Ask before closing an idle tab."),
@@ -362,6 +364,7 @@ const META: &[Meta] = &[
     // interface: Pane header
     m("ui.show_pane_header", "interface", "Pane header", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Segmented),
+    m("ui.pane_header_lines", "interface", "Pane header", "Pane header rows", "How many rows each pane header uses, 1 to 3.").u("rows").hidden(),
     m("ui.show_pane_cwd", "interface", "Pane header", "Show folder in pane details", "Show the working directory in pane details."),
     m("ui.show_process", "interface", "Pane header", "Show running program", "Show the name of the program running in a pane."),
     m("ui.show_process_icon", "interface", "Pane header", "Show program icon", "Show a coloured tile with a glyph for the program on sidebar rows and pane headers."),
@@ -381,9 +384,9 @@ const META: &[Meta] = &[
     m("term.focus_follows_pointer", "interface", "Pointer", "Focus follows pointer", "Focus the pane under the pointer when it moves."),
     // themes: one theme for light appearance and one for dark; the one for the appearance in
     // force is marked. A theme colours the sidebar, title bar, pane cards and the terminal.
-    m("ui.appearance", "themes", "Theme", "Appearance", "Follow the system, or always use light or dark. Settings shows one theme for each appearance instead.").o(APPEARANCE).hidden(),
-    m("ui.light_palette", "themes", "Theme", "Theme for light appearance", "Used while the system is light. Colours the whole app.").o(LIGHT_PALETTE).c(Control::Tiles),
-    m("ui.dark_palette", "themes", "Theme", "Theme for dark appearance", "Used while the system is dark. Colours the whole app.").o(DARK_PALETTE).c(Control::Tiles),
+    m("ui.appearance", "themes", "Theme", "Appearance", "Follow the system, or always use light or dark.").o(APPEARANCE),
+    m("ui.light_palette", "themes", "Theme", "Theme for light appearance", "Used while appearance is light. Colours the whole app.").o(LIGHT_PALETTE).c(Control::Tiles),
+    m("ui.dark_palette", "themes", "Theme", "Theme for dark appearance", "Used while appearance is dark. Colours the whole app.").o(DARK_PALETTE).c(Control::Tiles),
     // themes: Imported themes
     m("term.theme_file", "themes", "Imported themes", "Theme file", "Path to a colour theme file in a format Seyal can import.").c(Control::File).hidden(),
     // themes: Accent and workspace colours
@@ -413,6 +416,7 @@ const META: &[Meta] = &[
     m("term.copy_on_release", "terminal", "Selection and paste", "Copy on select", "Copy the selection to the clipboard as soon as you release the pointer."),
     m("term.paste_warning", "terminal", "Selection and paste", "Warn before risky paste", "Ask before pasting several lines or control characters.").o(&[("unsafe", "When risky"), ("never", "Never")]),
     m("terminal.image_paste", "terminal", "Selection and paste", "Paste images", "How an image on the clipboard is pasted into a pane.").c(Control::Select).hidden(),
+    m("terminal.pane_env", "terminal", "Shell integration", "Pane environment", "Variables every new pane starts with. The default makes agent tools show image previews.").hidden(),
     m("terminal.click_to_move_cursor", "terminal", "Selection and paste", "Click to move the cursor", "A plain click on the shell's command line moves the text cursor there."),
     // terminal: Shell integration
     m("terminal.shell_integration", "terminal", "Shell integration", "Shell integration", "Let zsh, bash and fish report prompts and results. Needed for command status."),
@@ -430,6 +434,7 @@ const META: &[Meta] = &[
     m("keys.repeat_ms", "shortcuts", "Sequences", "Repeat window", "How long a repeatable binding stays armed after it ran. 0 never repeats.").u("ms").hidden(),
     // shortcuts: Command palette
     m("palette.keep_advanced", "shortcuts", "Command palette", "Keep advanced commands visible", "Keep advanced commands in the command palette when you open it again."),
+    m("palette.favorite_key", "shortcuts", "Command palette", "Favorite key", "Chord that adds the selected palette command to Favorites, or takes it out.").c(Control::Record).hidden(),
     // agents: one switch. It writes the grant; the registration follows it (see integrations).
     m("mcp.grant", "agents", "Integration", "Integrate with installed agents", "Lets installed agents open panes, run commands and read output. Off stops them at their next request.").x("Agent tools on this machine can then use Seyal's actions through its tool server: observe panes, type into them, run tasks and change layout. Approvals, settings, secrets and tokens stay out of their reach, and every approval-gated action still asks you. Turning it off disconnects them at their next call and stops what they started."),
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
@@ -454,6 +459,7 @@ const META: &[Meta] = &[
     m("browser.headed", "browser", "Agent browser", "Show the browser window", "Open agent browsers as visible windows. Off runs them without a window."),
     m("browser.max_instances", "browser", "Agent browser", "Most browsers at once", "How many agent browsers may be open together. Typical: 4.").hidden(),
     // notifications: Toasts
+    m("ui.attention_snooze_minutes", "notifications", "Toasts", "Snooze length", "How long Snooze hides a pane's outcome, in minutes.").u("min").hidden(),
     m("ui.toasts", "notifications", "Toasts", "Pop-up notices", "Important: errors and agents that need you. All adds finished agents. Off: centre only.").o(&[("all", "All"), ("important", "Important only"), ("off", "Off")]),
     m("notify.position", "notifications", "Toasts", "In-app alert corner", "Corner where in-app alerts appear.").o(&[("top_right", "Top right"), ("top_left", "Top left"), ("bottom_right", "Bottom right"), ("bottom_left", "Bottom left")]).c(Control::Tiles),
     // notifications: Alert routing
@@ -478,18 +484,30 @@ const META: &[Meta] = &[
     m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
+    m("remote.activity_max_bytes", "advanced", "Remote and jobs", "Keep remote activity up to", "Largest size of the local record of what ran on other machines; the oldest entries go first. Typical: 4 MB.").u("bytes").hidden(),
+    m("remote.activity_max_days", "advanced", "Remote and jobs", "Keep remote activity for", "Days the local record of what ran on other machines keeps an entry. Typical: 90 days.").u("days").hidden(),
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s").hidden(),
+    m("remote.ssh_config_path", "advanced", "Configuration file only", "SSH config to import from", "The OpenSSH config file that Import from SSH config reads. Empty uses ~/.ssh/config.").f(),
+    m("kube.kubectl_path", "advanced", "Kubernetes", "kubectl program", "The kubectl Seyal runs to list Kubernetes contexts. It reads local files only and never calls a cluster.").hidden(),
+    m("kube.kubeconfig", "advanced", "Kubernetes", "Kubeconfig files", "Kubeconfig files to read, separated by colons. Empty uses KUBECONFIG, else ~/.kube/config.").hidden(),
+    m("kube.tools", "advanced", "Kubernetes", "Kubernetes tools", "Programs whose context Seyal reads when one runs in a pane. Separate them with commas.").hidden(),
+    m("kube.context_env", "advanced", "Kubernetes", "Context variables", "Environment variables that name the context in your setup, separated by commas.").hidden(),
+    m("remote.ssh_key_dir", "advanced", "Remote and jobs", "SSH key folder", "The folder Seyal lists SSH keys from. Seyal never opens a private key.").hidden(),
+    m("remote.ssh_keygen_path", "advanced", "Remote and jobs", "ssh-keygen program", "The ssh-keygen Seyal runs to describe keys and to create one in a pane.").hidden(),
+    m("remote.ssh_add_path", "advanced", "Remote and jobs", "ssh-add program", "The ssh-add Seyal runs to list agent keys and to add one in a pane.").hidden(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only
     m("update.release_source", "advanced", "Configuration file only", "Update address", "The https address Seyal checks for newer releases. Empty uses the project's GitHub releases.").f(),
     m("ui.process_icons", "advanced", "Configuration file only", "Program icons", "Change the glyph and colour for a program: glyph, #RRGGBB colour and names, entries split by semicolons.").f(),
     m("workspace.name_adjectives", "advanced", "Configuration file only", "Workspace name adjectives", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
     m("workspace.name_nouns", "advanced", "Configuration file only", "Workspace name nouns", "Words for generated workspace names such as quiet-harbor. Separate them with commas.").f(),
+    m("palette.favorites", "advanced", "Configuration file only", "Palette favorites", "Commands listed first in the command palette, as action ids separated by commas.").f(),
     m("ui.sidebar_row", "advanced", "Configuration file only", "Sidebar row text", "What each row of the sidebar.rows action says for other clients. Seyal's own sidebar does not use it.").f().hidden(),
     m("term.title_template", "advanced", "Configuration file only", "Pane title text", "What a pane's title says. Use {title}, {cwd}, {cwd_base}, {session}, {workspace}, {tab}, {host}.").f(),
     m("mux.column_presets", "advanced", "Configuration file only", "Column widths to cycle through", "Widths, 0.2 to 1.0 of the tab, that cycle-columns steps through. Separate them with commas.").f(),
     m("term.font_fallback", "advanced", "Configuration file only", "Extra font", "One more font to try for characters the terminal font lacks.").f(),
     m("ui.project_markers", "advanced", "Configuration file only", "Project marker names", "Names, separated by commas, that mark a project's top folder. A tab you have not renamed is named after it.").f(),
+    m("ui.remote_programs", "advanced", "Configuration file only", "Programs that open another machine", "Programs that, when running in front of a pane's shell, show the pane as remote. Separate them with commas.").f(),
     m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
     m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
     m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas.").f(),
@@ -749,8 +767,10 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 18] = [
+    const CONFIG_ONLY: [&str; 21] = [
+        "remote.ssh_config_path",
         "update.release_source",
+        "palette.favorites",
         "ui.process_icons",
         "workspace.name_adjectives",
         "workspace.name_nouns",
@@ -759,6 +779,7 @@ mod tests {
         "mux.column_presets",
         "term.font_fallback",
         "ui.project_markers",
+        "ui.remote_programs",
         "agents.wrappers",
         "activity.ignore",
         "mcp.tools_allow",

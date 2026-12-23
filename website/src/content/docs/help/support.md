@@ -17,4 +17,6 @@ Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) fo
 
 **Not in release 2026.12.16:** `app.diagnostics` applies built-in secret masking and configured `privacy.config` literals to crash records and reported GPU details. Crash records shorten home paths. Processes without a loaded privacy configuration omit panic payloads. Review the locally generated report before sharing it.
 
+**Not in release 2026.12.16:** The diagnostics report returned inline lists only the settings you changed and shortens long lists and values, marking each cut. `diagnostics.bundle` with an absolute `path` and `confirm: true` writes the full report to that file instead.
+
 **Not in release 2026.12.16:** Saved terminal history is off by default. When enabled, it keeps bounded, redacted logical lines from scrollback and screen; soft-wrapped display rows are joined before secret masking. `privacy.delete` removes saved history and suppresses automatic saves for sessions that already existed at deletion time, including across a live service handoff. A deliberate `history.save` can create a new snapshot for that session.

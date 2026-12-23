@@ -21,13 +21,14 @@ impl App {
         let change = match rt.begin_connection_change(&name) {
             Ok(change) => change,
             Err(error) => {
-                self.toast(error.message);
+                self.launch_failed(&name, "busy", error.message);
                 return;
             }
         };
         if self.action_dispatch.is_none() {
             self.action_dispatch = Dispatch::start(rt.clone(), "window-actions");
         }
+        let queued_name = name.clone();
         if !self.action_dispatch.as_ref().is_some_and(|queue| {
             queue.submit(move |worker| {
                 let reply = if let Some(change) = change {
@@ -42,7 +43,20 @@ impl App {
                 let _ = proxy.send_event(UserEvent::ActionComplete(name, result));
             })
         }) {
-            self.toast("Window action queue is full");
+            self.launch_failed(&queued_name, "busy", "Window action queue is full".into());
+        }
+    }
+
+    /// The action never started. A worktree form that was waiting for it is freed, with what was
+    /// typed, and shows the reason; otherwise the reason is a notice.
+    pub(super) fn launch_failed(&mut self, name: &str, code: &str, message: String) {
+        let reply = json!({"error": {"code": code, "message": message}});
+        if name == "sshkey.list" {
+            // The Keys view would otherwise wait on its Loading state.
+            self.keys_listed(&reply);
+        }
+        if !self.worktree_form_complete(name, &reply) {
+            self.toast(message);
         }
     }
 }

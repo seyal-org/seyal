@@ -18,6 +18,9 @@ pub(super) struct Summary {
     pub preview: Vec<String>,
     pub reasons: Vec<String>,
     pub pane: String,
+    /// The pane's environment label when it is a protected target (CONN-004): several lines
+    /// always ask there, whatever the paste warning says.
+    pub protected: Option<String>,
 }
 
 fn escaped(line: &str) -> String {
@@ -46,8 +49,13 @@ pub(super) fn summarize(text: &str, reasons: &[String], pane: &str) -> Summary {
         lines: all.len().max(1),
         bytes: text.len(),
         preview,
-        reasons: reasons.iter().map(|r| escaped(r)).collect(),
+        reasons: reasons
+            .iter()
+            .filter(|r| r.as_str() != "protected")
+            .map(|r| escaped(r))
+            .collect(),
         pane: escaped(pane),
+        protected: None,
     }
 }
 
@@ -69,6 +77,12 @@ pub(super) fn lay_out(s: &Summary, focus: Target, window: (f32, f32)) -> Laid {
         "Text with several lines or control characters can run commands as soon as it arrives. Check it first."
             .to_owned(),
     ];
+    if let Some(label) = &s.protected {
+        paragraphs.insert(
+            0,
+            format!("This pane is labelled {label}, a protected target. Every paste of several lines here is checked first."),
+        );
+    }
     if !s.reasons.is_empty() {
         paragraphs.push(format!("Why Seyal asks: {}.", s.reasons.join(", ")));
     }
@@ -78,7 +92,11 @@ pub(super) fn lay_out(s: &Summary, focus: Target, window: (f32, f32)) -> Laid {
         format!("Paste {} lines", s.lines)
     };
     lay_out_simple(&Simple {
-        kicker: "Paste needs a check",
+        kicker: if s.protected.is_some() {
+            "Protected target"
+        } else {
+            "Paste needs a check"
+        },
         title: &title(s),
         paragraphs: &paragraphs,
         preview: &s.preview,
@@ -95,6 +113,28 @@ pub(super) fn lay_out(s: &Summary, focus: Target, window: (f32, f32)) -> Laid {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_protected_pane_is_named_and_its_reason_is_said_in_words() {
+        let mut s = summarize("a\nb", &["protected".into(), "multiline".into()], "db");
+        assert_eq!(
+            s.reasons,
+            ["multiline"],
+            "the code is not repeated as a reason"
+        );
+        s.protected = Some("prod".into());
+        let laid = lay_out(&s, Target::NotNow, (900.0, 700.0))
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                crate::app::request_layout::Item::Text { text, .. } => Some(text.as_str()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(laid.contains("Protected target"), "{laid}");
+        assert!(laid.contains("labelled prod, a protected target"), "{laid}");
+    }
 
     #[test]
     fn a_preview_is_escaped_numbered_and_bounded() {
