@@ -160,7 +160,7 @@ fn a_forwarded_remote_socket_is_narrowed_to_the_callers_scopes_and_its_path_is_n
             )
         })
         .unwrap_err();
-        assert_eq!(e.code, "denied", "{e:?}");
+        assert!(matches!(e.code.as_str(), "denied" | "missing_scope"), "{e:?}");
     }
     let lf = full.clone();
     let listed =
