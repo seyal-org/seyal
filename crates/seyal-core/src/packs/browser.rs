@@ -1,16 +1,13 @@
 //! The Browser pack: the reference migration onto hooks. Nothing is allocated until the first
 //! browser action; with the pack on, the actions behave as they did before packs existed.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
+use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
 
 use super::hooks::PackHooks;
-use crate::{
-    browser::Browsers,
-    runtime::{CallResult, Runtime},
-    sync::LockExt,
-};
+use crate::{browser::Browsers, runtime::CallResult, sync::LockExt};
 
 #[derive(Default)]
 pub(crate) struct BrowserPack {
@@ -32,7 +29,8 @@ impl PackHooks for BrowserPack {
         crate::browser::handles(action)
     }
 
-    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+    fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
+        let rt = ctx.as_runtime_arc();
         rt.browser_call(self.browsers(), action, params)
     }
 
@@ -53,9 +51,9 @@ impl PackHooks for BrowserPack {
     }
 
     /// Closes browsers that died or whose pane closed (BRW-02, BRW-07).
-    fn tick(&self, rt: &Arc<Runtime>) {
+    fn tick(&self, ctx: &PackRunCtx) {
         if let Some(b) = self.state.get() {
-            rt.browser_reap(b);
+            ctx.as_runtime().browser_reap(b);
         }
     }
 

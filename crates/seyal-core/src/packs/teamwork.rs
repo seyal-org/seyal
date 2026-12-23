@@ -17,6 +17,7 @@ use std::{
     time::Duration,
 };
 
+use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
 
 use super::{
@@ -64,15 +65,16 @@ impl PackHooks for TeamworkPack {
         Some(self)
     }
 
-    fn boot(&self, rt: &Arc<Runtime>) {
-        let _ = self.rt.set(Arc::downgrade(rt));
+    fn boot(&self, ctx: &PackRunCtx) {
+        let _ = self.rt.set(Arc::downgrade(ctx.as_runtime_arc()));
     }
 
     fn handles(&self, action: &str) -> bool {
         owner_of(action) == Some(Owner::Pack("teamwork")) && routed(action)
     }
 
-    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+    fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
+        let rt = ctx.as_runtime_arc();
         // The order the actions were served in before: the ledger, the shared-store families
         // (dispatch, tasks, context), the agent extension table, then the rest of `agent.*`.
         if crate::usage::handles(action) {
@@ -92,10 +94,10 @@ impl PackHooks for TeamworkPack {
 
     /// The one place automatic dispatch is driven from. It runs under admission like every other
     /// background pass, so a runtime that is shutting down starts nothing.
-    fn tick(&self, rt: &Arc<Runtime>) {
-        if let Ok(admission) = rt.life.admit() {
+    fn tick(&self, ctx: &PackRunCtx) {
+        if let Ok(admission) = ctx.admit() {
             let _scope = admission.enter();
-            crate::agents::dispatch::auto_tick(rt);
+            crate::agents::dispatch::auto_tick(ctx.as_runtime_arc());
         }
     }
 

@@ -18,8 +18,9 @@
 //! not block a live handoff, exactly as before packs existed (`handoff_blockers` stays empty): a
 //! live saved-host pane already refuses a handoff in `persistence/live.rs`.
 
-use std::{path::PathBuf, sync::Arc, sync::OnceLock};
+use std::{path::PathBuf, sync::OnceLock};
 
+use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
 
 use super::{
@@ -104,7 +105,8 @@ impl PackHooks for RemotePack {
         matches!(owner_of(action), Some(Owner::Pack("remote")))
     }
 
-    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+    fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
+        let rt = ctx.as_runtime_arc();
         use crate::remote::{hosts, modes};
         if matches!(
             action,

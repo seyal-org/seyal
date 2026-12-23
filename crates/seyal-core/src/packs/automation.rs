@@ -11,12 +11,13 @@
 use std::{
     path::PathBuf,
     sync::{
-        Arc, Mutex, OnceLock,
+        Mutex, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
 };
 
+use super::ctx::{PackCtx, PackRunCtx};
 use serde_json::{Value, json};
 
 use super::{Owner, PackState, hooks::PackHooks, owner_of};
@@ -40,10 +41,10 @@ pub(crate) struct AutomationPack {
 
 impl AutomationPack {
     /// The job table, restoring spooled logs from an earlier run on first use.
-    fn jobs(&self, rt: &Runtime) -> &Mutex<Jobs> {
+    fn jobs(&self, ctx: &PackCtx) -> &Mutex<Jobs> {
         self.jobs.get_or_init(|| {
             let jobs = Mutex::new(Jobs::default());
-            if let Some(d) = &rt.st.dir {
+            if let Some(d) = ctx.state_dir() {
                 Runtime::restore_jobs(&jobs, d.join("jobs"));
             }
             jobs
@@ -60,15 +61,15 @@ impl PackHooks for AutomationPack {
         Some(self)
     }
 
-    fn boot(&self, rt: &Arc<Runtime>) {
-        let Some(d) = &rt.st.dir else { return };
+    fn boot(&self, ctx: &PackRunCtx) {
+        let Some(d) = ctx.state_dir() else { return };
         let dir = d.join("jobs");
         // Standing work: job logs an earlier run left are restored (and expire) while the pack is
         // on, as before. With none, nothing is allocated until the first job action.
         let left = std::fs::read_dir(&dir).is_ok_and(|mut r| r.next().is_some());
         let _ = self.spool.set(dir);
-        if left && rt.pack_state("automation") == PackState::On {
-            self.jobs(rt);
+        if left && ctx.pack_state("automation") == PackState::On {
+            self.jobs(ctx);
         }
     }
 
@@ -76,14 +77,15 @@ impl PackHooks for AutomationPack {
         owner_of(action) == Some(Owner::Pack("automation"))
     }
 
-    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+    fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
+        let rt = ctx.as_runtime_arc();
         if crate::runtime::families::handles(action) {
             // schedule.*, script.*, job.match, background.*, flow.*, tool.*, isolation.*, secret.job
             rt.more_call(action, params)
         } else if action.starts_with("tape.") || action.starts_with("capture.") {
             rt.script_call(action, params)
         } else if action.starts_with("job.") {
-            rt.job_call(self.jobs(rt), action, params)
+            rt.job_call(self.jobs(ctx), action, params)
         } else {
             Err(err("unknown_method", format!("no action {action}")))
         }
@@ -93,7 +95,7 @@ impl PackHooks for AutomationPack {
         Some(Duration::from_millis(100))
     }
 
-    fn tick(&self, rt: &Arc<Runtime>) {
+    fn tick(&self, ctx: &PackRunCtx) {
         if let Some(jobs) = self.jobs.get() {
             Runtime::sweep_jobs(jobs);
         }
@@ -102,7 +104,7 @@ impl PackHooks for AutomationPack {
             .fetch_add(1, Ordering::Relaxed)
             .is_multiple_of(DRIVER_EVERY)
         {
-            crate::events::sched::drive(rt);
+            crate::events::sched::drive(ctx.as_runtime_arc());
         }
     }
 

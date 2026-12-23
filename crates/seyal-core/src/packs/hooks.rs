@@ -27,7 +27,10 @@ use std::{
 
 use serde_json::Value;
 
-use super::PackState;
+use super::{
+    PackState,
+    ctx::{PackCtx, PackRunCtx},
+};
 use crate::{
     access::Caller,
     proto::Event,
@@ -82,25 +85,25 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     /// it needs from the runtime and, when it is on, starts the standing work it already has in its
     /// own store (jobs to restore, a persisted schedule). Nothing else starts here: an idle pack
     /// allocates and runs nothing.
-    fn boot(&self, _rt: &Arc<Runtime>) {}
+    fn boot(&self, _ctx: &PackRunCtx) {}
     /// Whether this pack serves `action` (one of its owned actions).
     fn handles(&self, _action: &str) -> bool {
         false
     }
     /// Runs one of its actions. Only called when `handles(action)` and the pack is on.
-    fn call(&self, _rt: &Arc<Runtime>, action: &str, _params: Value) -> CallResult {
+    fn call(&self, _ctx: &PackRunCtx, action: &str, _params: Value) -> CallResult {
         Err(err("unknown_method", format!("no action {action}")))
     }
     /// An event was emitted.
-    fn on_event(&self, _rt: &Runtime, _event: &Event) {}
+    fn on_event(&self, _ctx: &PackCtx, _event: &Event) {}
     /// A terminal session ended.
-    fn on_session_end(&self, _rt: &Runtime, _session: &str) {}
+    fn on_session_end(&self, _ctx: &PackCtx, _session: &str) {}
     /// How often `tick` should run; `None` registers no timer at all.
     fn tick_interval(&self) -> Option<Duration> {
         None
     }
     /// Called about every `tick_interval` (rounded to the supervisor's 100 ms) while the pack is on.
-    fn tick(&self, _rt: &Arc<Runtime>) {}
+    fn tick(&self, _ctx: &PackRunCtx) {}
     /// Store health for `packs.list`.
     fn health(&self) -> Option<Value> {
         None
@@ -228,7 +231,7 @@ impl PackRegistry {
     /// Starts each pack's standing work. Every pack is told, on or off: it checks for itself.
     pub(crate) fn boot(&self, rt: &Arc<Runtime>) {
         for h in &self.0 {
-            crate::runtime::state::contain(rt, h.id(), || h.boot(rt));
+            crate::runtime::state::contain(rt, h.id(), || h.boot(&PackRunCtx::new(rt)));
         }
     }
 
@@ -271,20 +274,22 @@ impl PackRegistry {
     /// Runs `action` in the pack that serves it.
     pub(crate) fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
         match self.handler(action) {
-            Some(h) => h.call(rt, action, params),
+            Some(h) => h.call(&PackRunCtx::new(rt), action, params),
             None => Err(err("unknown_method", format!("no action {action}"))),
         }
     }
 
     pub(crate) fn on_event(&self, rt: &Runtime, ev: &Event) {
         for h in self.on(rt) {
-            crate::runtime::state::contain(rt, h.id(), || h.on_event(rt, ev));
+            crate::runtime::state::contain(rt, h.id(), || h.on_event(&PackCtx::new(rt), ev));
         }
     }
 
     pub(crate) fn on_session_end(&self, rt: &Runtime, session: &str) {
         for h in self.on(rt) {
-            crate::runtime::state::contain(rt, h.id(), || h.on_session_end(rt, session));
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_session_end(&PackCtx::new(rt), session)
+            });
         }
     }
 
@@ -297,7 +302,7 @@ impl PackRegistry {
             };
             let every = (every.as_millis() / 100).max(1) as u32;
             if count.is_multiple_of(every) {
-                crate::runtime::state::contain(rt, h.id(), || h.tick(rt));
+                crate::runtime::state::contain(rt, h.id(), || h.tick(&PackRunCtx::new(rt)));
             }
         }
     }

@@ -16,9 +16,10 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{Mutex, OnceLock},
 };
 
+use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
 
 use super::hooks::{PackHooks, StoreStatus};
@@ -150,7 +151,8 @@ impl PackHooks for ReviewPack {
         serves(action)
     }
 
-    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+    fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
+        let rt = ctx.as_runtime_arc();
         if action.starts_with("worktree.")
             || action.starts_with("changes.")
             || action.starts_with("checkpoint.")

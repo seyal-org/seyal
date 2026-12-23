@@ -779,6 +779,73 @@ fn catch_all_directories_get_no_new_files_and_no_new_catch_all_module_appears() 
     assert!(bad.is_empty(), "{bad:?}");
 }
 
+/// Pack code reaches the raw runtime only through `PackCtx::as_runtime` / `as_runtime_arc`
+/// (`src/packs/ctx.rs`). Each file under `packs/` may call them at most as often as listed here.
+/// The list may only shrink: a file not listed has none, and an entry above the real count is
+/// stale and must be lowered. Debt per file: (file, calls). Target: empty.
+const AS_RUNTIME_DEBT: &[(&str, usize)] = &[
+    ("packs/automation.rs", 2),
+    ("packs/browser.rs", 2),
+    ("packs/plugins.rs", 2),
+    ("packs/remote.rs", 1),
+    ("packs/review.rs", 1),
+    ("packs/teamwork.rs", 3),
+];
+
+fn as_runtime_problems(debt: &[(&str, usize)], t: &Tree) -> Vec<String> {
+    let mut bad = Vec::new();
+    for (file, text) in t.iter().filter(|(f, _)| f.starts_with("packs/")) {
+        if file == "packs/ctx.rs" {
+            continue;
+        }
+        let code = tight(&shipped(text));
+        let used = code.matches(".as_runtime(").count() + code.matches(".as_runtime_arc(").count();
+        let allowed = debt.iter().find(|(f, _)| f == file).map_or(0, |(_, n)| *n);
+        if used > allowed {
+            bad.push(format!(
+                "{file}: {used} as_runtime call(s), debt allows {allowed}; use a PackCtx method"
+            ));
+        } else if used < allowed {
+            bad.push(format!(
+                "{file}: debt lists {allowed}, only {used} left; lower it"
+            ));
+        }
+    }
+    bad
+}
+
+#[test]
+fn pack_code_reaches_the_raw_runtime_only_through_counted_debt_that_only_shrinks() {
+    let bad = as_runtime_problems(AS_RUNTIME_DEBT, &disk_tree());
+    assert!(bad.is_empty(), "{bad:?}");
+}
+
+#[test]
+fn mutation_a_new_pack_file_or_a_new_call_to_as_runtime_is_caught() {
+    let t = mini(&[
+        ("packs/new.rs", "fn f(c: &PackCtx) { c.as_runtime(); }"),
+        (
+            "packs/old.rs",
+            "fn f(c: &PackCtx) { c.as_runtime_arc(); c.as_runtime(); }",
+        ),
+        ("packs/ctx.rs", "pub fn as_runtime(&self) {}"),
+        (
+            "packs/test_only.rs",
+            "#[cfg(test)]\nmod t { fn f(c: &C) { c.as_runtime(); } }",
+        ),
+    ]);
+    let bad = as_runtime_problems(&[("packs/old.rs", 1)], &t);
+    assert!(bad.iter().any(|b| b.contains("packs/new.rs")), "{bad:?}");
+    assert!(bad.iter().any(|b| b.contains("packs/old.rs")), "{bad:?}");
+    assert!(
+        !bad.iter()
+            .any(|b| b.contains("ctx.rs") || b.contains("test_only")),
+        "{bad:?}"
+    );
+    let stale = as_runtime_problems(&[("packs/old.rs", 5)], &mini(&[("packs/old.rs", "")]));
+    assert!(stale.iter().any(|b| b.contains("lower it")), "{stale:?}");
+}
+
 // ---- mutation tests: each rule must fail on a tree built to break it -------------------------
 
 fn mini(files: &[(&str, &str)]) -> Tree {

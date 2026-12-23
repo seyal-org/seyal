@@ -26,6 +26,7 @@
 
 pub(crate) mod automation;
 pub(crate) mod browser;
+pub(crate) mod ctx;
 mod gate;
 pub(crate) mod hooks;
 pub(crate) mod list;

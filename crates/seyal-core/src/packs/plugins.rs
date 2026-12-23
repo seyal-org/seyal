@@ -9,11 +9,9 @@
 //! `market.*`, `skill.*`, `bridge.*`, `compat.*`, `block.*`, `view.*` and `plugin.pane` are served
 //! by the shared families store; the pack switch still gates them (owner table).
 
-use std::{
-    path::PathBuf,
-    sync::{Arc, OnceLock},
-};
+use std::{path::PathBuf, sync::OnceLock};
 
+use super::ctx::{PackCtx, PackRunCtx};
 use serde_json::{Value, json};
 
 use super::hooks::PackHooks;
@@ -74,7 +72,8 @@ impl PackHooks for PluginsPack {
             || split(action).is_some()
     }
 
-    fn call(&self, rt: &Arc<Runtime>, action: &str, params: Value) -> CallResult {
+    fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
+        let rt = ctx.as_runtime_arc();
         if STAGING.contains(&action) {
             rt.plugin_call(action, params)
         } else {
@@ -82,10 +81,10 @@ impl PackHooks for PluginsPack {
         }
     }
 
-    fn on_event(&self, rt: &Runtime, event: &Event) {
+    fn on_event(&self, ctx: &PackCtx, event: &Event) {
         // Nothing active, nothing staged: no state to allocate for an event.
         if self.state.get().is_some() {
-            crate::plugins::dispatch(rt, event);
+            crate::plugins::dispatch(ctx.as_runtime(), event);
         }
     }
 
