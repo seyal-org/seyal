@@ -169,6 +169,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/presentation.rs", 1, "action description"),
     ("src/profiles.rs", 3, "grant profile data"),
     (
+        "src/remote/environments.rs",
+        5,
+        "protected-target gate: the actions it checks by name",
+    ),
+    (
         "src/remote/modes.rs",
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",

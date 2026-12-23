@@ -867,6 +867,12 @@ pub const DEFS: &[Def] = &[
         description: "Days the local record of remote activity keeps an entry",
     },
     Def {
+        key: "remote.transfer_max_bytes",
+        kind: Kind::Int(1_048_576, 4_294_967_296),
+        default: || json!(4_294_967_296u64),
+        description: "Largest file one upload or download may move; a larger file is refused before any byte is sent",
+    },
+    Def {
         key: "remote.stale_secs",
         kind: Kind::Int(5, 86_400),
         default: || json!(60),

@@ -51,6 +51,8 @@ pub struct State {
     pub(crate) fwd: Mutex<Forwards>,
     pub(crate) tokens: crate::lockrank::Ranked<Tokens>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
+    /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
+    pub(crate) transfers: Mutex<std::collections::HashMap<String, (String, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
     pub(crate) ops: Mutex<std::collections::HashMap<(String, String, String), Op>>,
     /// Why saved hosts are not written (the file could not be read); `None` normally.
     pub(crate) hosts_frozen: Option<String>,
@@ -134,6 +136,7 @@ impl State {
                 next,
             }),
             fwd: Mutex::new(Forwards::default()),
+            transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
             tokens: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::TOKENS,

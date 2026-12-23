@@ -220,6 +220,7 @@ Set these limits in the config file. The development Settings window exposes som
 | `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
 | `remote.ssh_config_path` | `""` | The OpenSSH config file that **Import from SSH config** reads. Empty uses `~/.ssh/config`. Hosts imported from another file connect with `ssh -F <file>`. (Not in release 2026.12.16) |
 | `remote.activity_max_bytes` | `4194304` | Largest size of the local record of what ran on other machines. The oldest entries go first. Typical: 4 MB. (Not in release 2026.12.16) |
+| `remote.transfer_max_bytes` | `4294967296` | The largest file one upload or download may move. A larger file is refused before anything is sent. Typical: 4 GB. (Not in release 2026.12.16) |
 | `remote.activity_max_days` | `90` | Days the local record of what ran on other machines keeps an entry. Typical: 90 days. (Not in release 2026.12.16) |
 | `remote.stale_secs` | `60` | A remote host not heard from for this long is shown as stale. Typical: 60 seconds. |
 | `term.bell_min_interval_ms` | `1000` | A session announces its bell at most this often. Typical: 1000 ms. |
