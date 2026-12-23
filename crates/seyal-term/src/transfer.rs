@@ -87,9 +87,12 @@ impl App {
         else {
             return false;
         };
-        if let Some(pending) = &mut self.pending_upload
-            && pending.session == session
-        {
+        if let Some(pending) = &mut self.pending_upload {
+            if pending.session != session {
+                // One card at a time: a drop elsewhere waits until this one is answered.
+                self.toast("Answer the upload card before dropping files on another pane");
+                return true;
+            }
             if path.is_file() && !pending.files.iter().any(|f| f == path) {
                 pending.files.push(path.to_path_buf());
                 self.show_upload_card();
