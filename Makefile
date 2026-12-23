@@ -61,6 +61,7 @@ check:
 	@python3 -I scripts/supply-chain.py static
 	@python3 -I scripts/check-ci-coverage.py --self-test >/dev/null && python3 -I scripts/check-ci-coverage.py
 	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py
+	@python3 -I scripts/check-network-inventory.py --self-test >/dev/null && python3 -I scripts/check-network-inventory.py
 
 docs-check:
 	@node scripts/check-site-links.mjs --self-test

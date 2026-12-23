@@ -210,7 +210,7 @@ no identifier beyond the User-Agent `seyal-update-check`, a 10 s limit and a 256
 `brew upgrade --cask seyal`: Homebrew stays the installer, nothing is downloaded or installed. A newer release stays on the
 banner line; "up to date" and failures (offline, timeout, rate limit, bad answer) are a short toast for a manual check and
 silent for the automatic one. A build without a release version (a development build) is never told to upgrade. The check
-lives in `seyal-term`, so Core and `seyalctl` still make no network calls. Linux builds link the system OpenSSL for it.
+lives in `seyal-term`, so Core and `seyalctl` have no release check of their own. Core's one download is `agent.manifest_load` with a url, which runs `curl` on request; see [what Seyal sends](network-and-data.md). Linux builds link the system OpenSSL for it.
 
 ## Every setting
 
