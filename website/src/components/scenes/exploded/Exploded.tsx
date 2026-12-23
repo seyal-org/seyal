@@ -30,6 +30,24 @@ export function Exploded() {
             <p className={styles.lede}>
               Your shells run in a background service, not in the window. Close the window and they carry on.
             </p>
+            <div className={styles.facts}>
+              <ul>
+                <li>
+                  <strong>Close the window.</strong> Shells keep running. Seyal may ask first.
+                </li>
+                <li>
+                  <strong>Close a pane.</strong> <kbd>⌘⇧T</kbd> reopens it for 10 seconds.
+                </li>
+                <li>
+                  <strong>Restart the Mac.</strong> The layout comes back with fresh shells.
+                </li>
+              </ul>
+              <p>
+                <Link className={styles.link} href="/docs/terminal/session-state/" prefetch={false}>
+                  Close, quit and restart
+                </Link>
+              </p>
+            </div>
           </div>
           <figure className={styles.fig}>
             <ExplodedPanel src={src}>
@@ -44,7 +62,7 @@ export function Exploded() {
                 </div>
                 <div className={`${styles.card} ${styles.cProgs}`}>
                   <b>Your programs</b>
-                                    <ul aria-label="Examples of programs">
+                  <ul aria-label="Examples of programs">
                     <li>build</li>
                     <li>tests</li>
                     <li>logs</li>
@@ -55,24 +73,6 @@ export function Exploded() {
             </ExplodedPanel>
           </figure>
         </div>
-      </div>
-      <div className={styles.facts}>
-        <ul>
-          <li>
-            <strong>Close the window.</strong> Shells keep running. Seyal may ask first.
-          </li>
-          <li>
-            <strong>Close a pane.</strong> <kbd>⌘⇧T</kbd> reopens it for 10 seconds.
-          </li>
-          <li>
-            <strong>Restart the Mac.</strong> The layout comes back with fresh shells.
-          </li>
-        </ul>
-        <p>
-          <Link className={styles.link} href="/docs/terminal/session-state/" prefetch={false}>
-            Close, quit and restart
-          </Link>
-        </p>
       </div>
     </section>
   );
