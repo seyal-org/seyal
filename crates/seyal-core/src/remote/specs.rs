@@ -164,9 +164,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.install_key",
-        "Install a public key on a saved host, command shown first. Without confirm it only returns the exact command, host and the key's fingerprint and runs nothing on the host. With confirm:true (and pane, placement) it opens a pane running the user's ssh-copy-id, or one POSIX sh command through ssh when ssh-copy-id is not found; the password prompt appears in that pane. The key is added only if its line is not there yet. Records the command and fingerprint in the remote activity",
+        "Install a public key on a saved host, command shown first. Without confirm it only returns the exact command, host and the key's fingerprint and runs nothing on the host. With confirm:true (and pane, placement) it opens a pane running the user's ssh-copy-id, or one POSIX sh command through ssh when ssh-copy-id is not found; the host's login prompt appears in that pane. The key is added only if its line is not there yet. Records the command and fingerprint in the remote activity",
         "control",
-        "{host_id, public_key_file, confirm?:bool, fingerprint?, pane?, placement?:'split'|'new_tab', dir?:'right'|'down'}",
+        "{host_id, public_key_file, confirm?:bool, fingerprint? (required with confirm), pane?, placement?:'split'|'new_tab', dir?:'right'|'down'}",
     ),
     spec("token.revoke", "Revoke a token", "approve", "{token_id}"),
     // ---- SSH keys (CONN-010): local tools only; Seyal never stores or reads a private key.

@@ -155,6 +155,8 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // schedule has no such connection, so it can carry neither.
     let owned_by_connection = name == "bulk.transfer";
     let special_dispatch = name == "remote.open_session";
+    // Opens a pane for a person to type a password in: nobody would be there for a schedule.
+    let person_present = name == "host.install_key";
     let approvable =
         !privileged && !name.starts_with("approval.") && !owned_by_connection && !special_dispatch;
     let schedulable = (!privileged || brokered)
@@ -163,6 +165,7 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
         && !name.starts_with("flow.")
         && !owned_by_connection
         && !special_dispatch
+        && !person_present
         && name != "core.stop";
     (approvable, schedulable)
 }

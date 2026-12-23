@@ -194,9 +194,9 @@ seyal --ctl host.install_key '{"host_id":"HOST_ID","public_key_file":"~/.ssh/id_
 - The pane runs your own `ssh-copy-id` (set `remote.ssh_copy_id_path` for another program). If it is not found, the pane runs one short `sh` command through `ssh`. The preview says which, and shows the command word for word.
 - You answer the host's password or passphrase prompt in that pane. Seyal never reads, keeps or logs it.
 - The key is added only if its line is not already there, so a second run leaves one line. The `sh` fallback creates `~/.ssh` with mode 700 and sets `authorized_keys` to mode 600.
-- `public_key_file` must be a public key (`.pub`) of one line. Pass the preview's `fingerprint` with `confirm` so a key changed in between is refused.
+- `public_key_file` must be a public key (`.pub`) of one line. `confirm` needs the preview's `fingerprint`, so a key changed in between is refused.
 - A confirmed install is written to the [local record of remote activity](#see-what-ran) with the command and the fingerprint. A preview is not.
-- An agent needs a grant for the host and for the pane. Hosts marked protected need the protected-target grant.
+- An agent needs a grant that names the host and the pane, and names `host.install_key` in its `actions`: the ready-made agent profiles do not include it. It cannot be scheduled.
 - Removing keys from a host is not part of this.
 
 ## Preview a service on that machine

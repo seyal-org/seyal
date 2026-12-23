@@ -357,10 +357,10 @@ version = 1
 # ssh_key_dir = "~/.ssh"
 # The ssh-keygen program Seyal runs to describe keys and, in a pane, to create one: a name looked up on PATH or an absolute path (text)
 # ssh_keygen_path = "ssh-keygen"
-# The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
-# ssh_add_path = "ssh-add"
 # The ssh-copy-id program `host.install_key` runs in a pane to install a public key on a saved host: a name looked up on PATH or an absolute path. When it is not found, one documented POSIX sh command through ssh is used instead (text)
 # ssh_copy_id_path = "ssh-copy-id"
+# The ssh-add program Seyal runs to list agent keys and, in a pane, to add one: a name looked up on PATH or an absolute path (text)
+# ssh_add_path = "ssh-add"
 
 [jobs]
 # How long a finished job and its log are kept (a job may override) (whole number 0 to 604800)

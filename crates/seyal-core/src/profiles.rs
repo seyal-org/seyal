@@ -106,6 +106,7 @@ const NEVER: &[&str] = &[
     "host.remove",
     "host.api",
     "remote.open_session",
+    "host.install_key",
 ];
 
 impl Profile {
