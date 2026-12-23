@@ -1147,6 +1147,9 @@ impl App {
         if self.overlay == Overlay::Connections && self.conn.forwards.is_some() {
             return self.forwards_hover();
         }
+        if self.overlay == Overlay::Connections && self.conn.pods.is_some() {
+            return self.pods_hover();
+        }
         let [_, _, width, height] = self.geometry().viewport;
         let point = self.logical_pointer();
         let picked = match self.overlay {

@@ -309,6 +309,7 @@ impl App {
         match name {
             "kube.contexts" => self.conn.kube.listed(value),
             "kube.pane_context" => self.conn.kube.resolved(value),
+            "kube.pods" => self.pods_answered(value),
             "activity.remote_list" => self.conn.activity.listed(value),
             _ => return false,
         }

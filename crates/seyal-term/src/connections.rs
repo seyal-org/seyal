@@ -104,6 +104,8 @@ pub(super) struct State {
     pub import: Option<import::ImportView>,
     /// The Forwards view of one host, when it replaces the list (`connections_forwards.rs`).
     pub forwards: Option<super::connections_forwards::View>,
+    /// The Pods view of one Kubernetes context, when it replaces the list (`connections_pods.rs`).
+    pub pods: Option<super::connections_pods::View>,
     /// The Keys view (`connections_keys.rs`), shown in place of the host list while `open`.
     pub keys: super::connections_keys::State,
     pub kube: super::connections_kube::State,
@@ -120,7 +122,7 @@ pub(super) fn host_call(item: &Item, action: Action) -> Option<(&'static str, Va
         Action::Connect | Action::Reconnect => Some(("host.connect", json!({"host_id": id}))),
         // Only an explicit Retry says the person asked again after a failure.
         Action::Retry => Some(("host.connect", json!({"host_id": id, "force": true}))),
-        Action::Focus | Action::OpenPane | Action::Forwards => None,
+        Action::Focus | Action::OpenPane | Action::Forwards | Action::Pods => None,
     }
 }
 
@@ -733,6 +735,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     if let Some(view) = &app.conn.forwards {
         return super::connections_forwards::draw(app, view, scene, width, height);
     }
+    if let Some(view) = &app.conn.pods {
+        return super::connections_pods::draw(app, view, scene, width, height);
+    }
     let colors = app.chrome_colors();
     let pop = Popover::new(app, width, height);
     kit::popover_surface(scene, pop.panel, kit::Radius::Popover, colors);
@@ -1018,6 +1023,7 @@ impl App {
         self.conn.keys = Default::default();
         self.conn.import = None;
         self.conn.forwards = None;
+        self.conn.pods = None;
         self.refresh_hosts();
         self.ask_contexts();
         self.ask_recent_activity();
@@ -1105,6 +1111,11 @@ impl App {
                     Action::Forwards => {
                         if let Some(id) = &item.id {
                             self.open_forwards(id);
+                        }
+                    }
+                    Action::Pods => {
+                        if let Some(context) = super::connections_kube::context_of(&item) {
+                            self.open_pods(context);
                         }
                     }
                     Action::Connect | Action::Reconnect | Action::Retry => {
@@ -1214,7 +1225,7 @@ impl App {
         if self.conn.keys.open {
             return self.keys_wheel(delta);
         }
-        if self.conn.forwards.is_some() {
+        if self.conn.forwards.is_some() || self.conn.pods.is_some() {
             return true;
         }
         let [_, _, width, height] = self.geometry().viewport;
@@ -1303,6 +1314,10 @@ impl App {
             self.forwards_key(key);
             return self.sync();
         }
+        if self.conn.pods.is_some() {
+            self.pods_key(key);
+            return self.sync();
+        }
         let count = self.connection_row_count();
         // ⌘ on macOS, Ctrl elsewhere: the popover's own chords.
         let primary = if cfg!(target_os = "macos") {
@@ -1380,6 +1395,11 @@ impl App {
         }
         if self.conn.forwards.is_some() {
             let took = self.forwards_click();
+            self.sync();
+            return took;
+        }
+        if self.conn.pods.is_some() {
+            let took = self.pods_click();
             self.sync();
             return took;
         }

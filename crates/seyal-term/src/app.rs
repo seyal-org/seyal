@@ -95,16 +95,18 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[path = "connections_activity.rs"]
+mod connections_activity;
 #[path = "connections_forwards.rs"]
 mod connections_forwards;
 #[path = "connections_keys.rs"]
 mod connections_keys;
-#[path = "connections_activity.rs"]
-mod connections_activity;
 #[path = "connections_kube.rs"]
 mod connections_kube;
 #[path = "connections_list.rs"]
 mod connections_list;
+#[path = "connections_pods.rs"]
+mod connections_pods;
 #[cfg(test)]
 #[path = "app/decision_keys_tests.rs"]
 mod decision_keys_tests;

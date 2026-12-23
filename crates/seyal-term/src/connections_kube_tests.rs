@@ -74,7 +74,11 @@ fn contexts_are_listed_after_the_hosts_with_cluster_namespace_and_current() {
     assert_eq!(rows[1].subtitle, "cluster c-prod");
     for row in &rows {
         assert_eq!(row.kind, Kind::Context);
-        assert_eq!(row.actions(), [Action::OpenPane], "one action, no connect");
+        assert_eq!(
+            row.actions(),
+            [Action::OpenPane, Action::Pods],
+            "open a pane or the pods, no connect"
+        );
         assert_eq!(row.link, Link::Saved, "no connection state is claimed");
         assert!(!row.live());
     }

@@ -22,6 +22,9 @@ impl App {
         if let Some(view) = &self.conn.forwards {
             return self.accessible_forwards(view);
         }
+        if let Some(view) = &self.conn.pods {
+            return self.accessible_pods(view);
+        }
         let all = items(self);
         let mut rows = Vec::new();
         for (index, item) in all.iter().enumerate() {
@@ -178,6 +181,11 @@ impl App {
         }
         if self.conn.forwards.is_some() {
             let took = self.accessible_forwards_click(node);
+            self.sync();
+            return took;
+        }
+        if self.conn.pods.is_some() {
+            let took = self.accessible_pods_click(node);
             self.sync();
             return took;
         }
