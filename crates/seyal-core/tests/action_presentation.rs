@@ -272,11 +272,11 @@ fn arguments_name_what_they_refer_to_per_action() {
 
 /// A person starts `claude` or `codex` in a shell pane and Seyal recognises it, so the agent to
 /// agent orchestration actions are for the CLI, MCP and protocol, not the default palette list.
-/// Presentation only: the registry still lists and runs them.
+/// Presentation only: the registry still lists and runs them. Starting an agent by hand is an
+/// everyday task (#145), so Start Agent is in the default list.
 #[test]
 fn agent_orchestration_is_out_of_the_default_palette_but_still_in_the_registry() {
-    const ORCHESTRATION: [&str; 10] = [
-        "agent.start",
+    const ORCHESTRATION: [&str; 9] = [
         "agent.start_preset",
         "agent.handover",
         "agent.delegate",
@@ -316,18 +316,21 @@ fn agent_orchestration_is_out_of_the_default_palette_but_still_in_the_registry()
             "{id} is not in the default palette list"
         );
     }
-    // The two a person could once pick by hand are advanced, not hidden from the palette.
-    for id in ["agent.start", "agent.handover"] {
-        let row = all
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["id"] == id)
-            .unwrap();
-        assert_eq!(row["presentation"]["visibility"], "advanced", "{id}");
-    }
+    // Handing over is advanced, not hidden from the palette.
+    let handover = all
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["id"] == "agent.handover")
+        .unwrap();
+    assert_eq!(handover["presentation"]["visibility"], "advanced");
     // What a person does by hand with an agent stays in the default list.
-    for id in ["agent.close", "agent.interrupt", "attention.jump"] {
+    for id in [
+        "agent.start",
+        "agent.close",
+        "agent.interrupt",
+        "attention.jump",
+    ] {
         let row = all
             .as_array()
             .unwrap()
@@ -404,16 +407,16 @@ fn plain_words_find_the_everyday_tasks() {
     assert!(misses.is_empty(), "{}", misses.join("\n"));
 }
 
-/// Start Agent is an advanced command (agent orchestration stays out of the default list), so
-/// its plain words find it once advanced commands are included, which Tab does in the palette.
+/// Start Agent is a primary command, so its plain words find it with the palette's default
+/// filter, without Tab first (#145).
 #[test]
-fn plain_words_find_start_agent_among_advanced_commands() {
+fn plain_words_find_start_agent_without_advanced_commands() {
     let r = Runtime::new();
     for query in ["launch agent", "ai", "coding agent"] {
         let s = ok(
             &r,
             "actions.search",
-            json!({"query": query, "limit": 8, "visibility": ["primary", "advanced"]}),
+            json!({"query": query, "limit": 8, "visibility": ["primary"]}),
         );
         let ids: Vec<&str> = s["results"]
             .as_array()
@@ -423,5 +426,58 @@ fn plain_words_find_start_agent_among_advanced_commands() {
             .take(5)
             .collect();
         assert!(ids.contains(&"agent.start"), "{query:?} got {ids:?}");
+        if query == "launch agent" {
+            assert_eq!(ids.first(), Some(&"agent.start"), "{query:?} got {ids:?}");
+        }
     }
+}
+
+const INVENTORY: &str = include_str!("../../../docs/design/palette-and-decisions.md");
+
+/// `| Title | Group | Aliases | Shortcut | \`id\` |` rows of the inventory's palette table.
+fn inventory_palette_rows() -> Vec<(String, String)> {
+    let table = INVENTORY
+        .split("## Palette entries")
+        .nth(1)
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("the inventory has a Palette entries section");
+    table
+        .lines()
+        .filter_map(|line| {
+            let cells: Vec<&str> = line.trim().trim_matches('|').split(" | ").collect();
+            let id = cells.last()?.trim().strip_prefix('`')?.strip_suffix('`')?;
+            Some((cells[0].trim().to_owned(), id.to_owned()))
+        })
+        .collect()
+}
+
+/// The written palette inventory (#145) cannot drift from the catalogue: every primary command
+/// (and each of its variants) is listed with its title, and every listed row is a primary command
+/// with that title.
+#[test]
+fn the_palette_inventory_lists_exactly_the_primary_commands_by_title() {
+    let r = Runtime::new();
+    let all = ok(&r, "actions.list", json!({"presentation": true}));
+    let mut want: Vec<(String, String)> = Vec::new();
+    for a in all.as_array().unwrap() {
+        let p = &a["presentation"];
+        if p["visibility"] != "primary" || a["plugin"].is_string() {
+            continue;
+        }
+        let id = a["id"].as_str().unwrap();
+        want.push((p["title"].as_str().unwrap().to_owned(), id.to_owned()));
+        for v in p["variants"].as_array().into_iter().flatten() {
+            let title = v["title"].as_str().unwrap();
+            want.push((title.to_owned(), format!("{id}#{title}")));
+        }
+    }
+    let mut got = inventory_palette_rows();
+    want.sort();
+    got.sort();
+    let missing: Vec<_> = want.iter().filter(|w| !got.contains(w)).collect();
+    let extra: Vec<_> = got.iter().filter(|g| !want.contains(g)).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "docs/design/palette-and-decisions.md is out of date.\nmissing: {missing:?}\nnot primary or renamed: {extra:?}"
+    );
 }

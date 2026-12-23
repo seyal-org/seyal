@@ -95,6 +95,9 @@ mod macos_menu;
 mod cancel_audit_tests;
 #[path = "connections.rs"]
 mod connections;
+#[cfg(test)]
+#[path = "app/decision_keys_tests.rs"]
+mod decision_keys_tests;
 #[cfg(target_os = "macos")]
 #[path = "macos_status.rs"]
 mod macos_status;
@@ -219,6 +222,9 @@ mod tabstrip;
 mod text_safe;
 #[path = "tile_context.rs"]
 mod tile_context;
+#[cfg(test)]
+#[path = "app/titlebar_jump_tests.rs"]
+mod titlebar_jump_tests;
 #[path = "tokens.rs"]
 mod tokens;
 #[cfg(test)]
@@ -233,6 +239,8 @@ mod wake;
 mod windows;
 #[path = "workspaces.rs"]
 mod workspaces;
+#[path = "app/worktree_flow.rs"]
+mod worktree_flow;
 use self::accessibility::*;
 use self::appearance::{Appearance, PaneSignals};
 use self::backend::Backend;
@@ -674,6 +682,12 @@ struct App {
     /// Appearance and setting rows, built once per opening.
     palette_presets: Vec<Value>,
     palette_keep_advanced: bool,
+    /// `palette.favorites` as of the last search: keys listed first when nothing is typed.
+    palette_favorites: Vec<String>,
+    /// `palette.favorite_key`: the chord that toggles the selected row as a favorite.
+    palette_favorite_key: String,
+    /// The row to select again when the next search arrives (after a favorite toggle).
+    palette_reselect: Option<String>,
     /// A folder chooser is open: no second one starts.
     chooser_open: bool,
     panels: panels::PanelsState,
@@ -687,6 +701,9 @@ struct App {
     #[cfg(target_os = "macos")]
     keep_awake: Option<bool>,
     key_conflicts: Vec<Value>,
+    /// Key bindings the saved bindings file or the config file asked for and did not get
+    /// (`keys.conflicts` `problems`).
+    key_problems: Vec<Value>,
     user_bindings: Vec<Value>,
     pending_key_sequence: Option<(String, Instant)>,
     search_results: Vec<Value>,

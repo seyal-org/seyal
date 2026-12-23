@@ -244,6 +244,18 @@ pub const DEFS: &[Def] = &[
         description: "Keep advanced commands visible in the command palette between openings",
     },
     Def {
+        key: "palette.favorites",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Palette favorites: action ids, comma separated (at most 20)",
+    },
+    Def {
+        key: "palette.favorite_key",
+        kind: Kind::Text,
+        default: || json!("ctrl+d"),
+        description: "Chord that toggles the selected palette row as a favorite",
+    },
+    Def {
         key: "ui.show_process",
         kind: Kind::Bool,
         default: || json!(true),

@@ -15,6 +15,10 @@ const POPULAR_ROWS: usize = 4;
 pub(super) const RECENT_ROWS: usize = 3;
 /// Remembered runs.
 pub(super) const RECENT_KEEP: usize = 8;
+/// Rows under "Favorites": as many as Core lets the list hold.
+pub(super) const FAVORITE_ROWS: usize = 20;
+/// `palette.favorite_key` until Core's value arrives with the first search.
+pub(super) const DEFAULT_FAVORITE_KEY: &str = "ctrl+d";
 
 /// Key-cap labels for a chord Core reports (`ctrl+shift+t`, `ctrl+b c`).
 pub(super) fn chord_labels(chord: &str, mac: bool) -> Vec<String> {
@@ -259,33 +263,83 @@ pub(super) fn shortcuts_row() -> Value {
     row
 }
 
+/// The key a row is kept under in `palette.favorites`: only a Core action row (or a variant of
+/// one) can be a favorite, never a tab, the "more commands" row or a row only this window runs.
+pub(super) fn favorite_key(row: &Value) -> Option<&str> {
+    if row["tab"].is_object() || row["more"] == true || row.get("run").is_some() {
+        return None;
+    }
+    Some(key_of(row)).filter(|k| !k.is_empty())
+}
+
+/// The ids in the `palette.favorites` setting, in order, without blanks or repeats.
+pub(super) fn parse_favorites(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in text.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+        if !out.iter().any(|o| o == id) {
+            out.push(id.to_owned());
+        }
+    }
+    out.truncate(FAVORITE_ROWS);
+    out
+}
+
+/// `favorites` with `key` taken out when it is there, else added at the end. None when the list
+/// is already full.
+pub(super) fn toggle_favorite(favorites: &[String], key: &str) -> Option<Vec<String>> {
+    if favorites.iter().any(|f| f == key) {
+        return Some(favorites.iter().filter(|f| *f != key).cloned().collect());
+    }
+    if favorites.len() >= FAVORITE_ROWS {
+        return None;
+    }
+    let mut out = favorites.to_vec();
+    out.push(key.to_owned());
+    Some(out)
+}
+
 fn same(a: &Value, b: &Value) -> bool {
     key_of(a) == key_of(b)
 }
 
-/// Orders rows for display and sets each row's `section`: Recent first (only with no query),
-/// then groups in the order Core ranked them, primary rows before advanced ones. With no query
-/// and no history the list is the popular starting points instead (`empty_state` is true).
+/// Orders rows for display and sets each row's `section`: with no query, Favorites (in the
+/// person's order, advanced ones too) and then Recent; then groups in the order Core ranked them,
+/// primary rows before advanced ones. A row is listed once. A favorite no row matches is skipped.
+/// With no query, no favorites and no history the list is the popular starting points instead
+/// (`empty_state` is true).
 pub(super) fn arrange(
     mut rows: Vec<Value>,
     query: &str,
     recents: &[String],
+    favorites: &[String],
     show_advanced: bool,
 ) -> (Vec<Value>, bool) {
+    let browsing = query.trim().is_empty();
+    let mut out: Vec<Value> = Vec::new();
+    if browsing {
+        for name in favorites.iter().take(FAVORITE_ROWS) {
+            if let Some(r) = rows.iter().find(|r| favorite_key(r) == Some(name.as_str()))
+                && !out.iter().any(|o| same(o, r))
+            {
+                let mut r = r.clone();
+                r["section"] = json!("Favorites");
+                out.push(r);
+            }
+        }
+    }
     if !show_advanced {
         rows.retain(|r| r["advanced"] != true);
     }
-    let browsing = query.trim().is_empty();
-    let mut out: Vec<Value> = Vec::new();
     let mut empty_state = false;
     if browsing {
         let recent: Vec<Value> = recents
             .iter()
             .filter_map(|name| rows.iter().find(|r| key_of(r) == name.as_str()))
+            .filter(|r| !out.iter().any(|o| same(o, r)))
             .take(RECENT_ROWS)
             .cloned()
             .collect();
-        if recent.is_empty() && !show_advanced {
+        if recent.is_empty() && out.is_empty() && !show_advanced {
             let popular: Vec<Value> = rows
                 .iter()
                 .filter(|r| r["popular"] == true && r["advanced"] != true)
@@ -327,9 +381,7 @@ pub(super) fn arrange(
             } else {
                 r["group"].as_str().unwrap_or("Other")
             };
-            if own == section
-                && !(browsing && out.iter().any(|o| same(o, r) && o["section"] == "Recent"))
-            {
+            if own == section && !(browsing && out.iter().any(|o| same(o, r))) {
                 let mut r = r.clone();
                 r["section"] = json!(section);
                 out.push(r);
@@ -484,9 +536,9 @@ mod tests {
         let mut popular = row("a", "Panes", false);
         popular["popular"] = json!(true);
         let rows = vec![popular, row("b", "Tabs", false), row("c", "Panes", true)];
-        let (shown, _) = arrange(rows.clone(), "", &[], false);
+        let (shown, _) = arrange(rows.clone(), "", &[], &[], false);
         assert_eq!(shown.len(), 1);
-        let (shown, empty) = arrange(rows, "", &[], true);
+        let (shown, empty) = arrange(rows, "", &[], &[], true);
         assert!(!empty);
         assert_eq!(shown.len(), 3, "everything, with advanced rows last");
     }
@@ -499,14 +551,14 @@ mod tests {
             row("c", "Panes", true),
             row("d", "Panes", false),
         ];
-        let (shown, _) = arrange(rows.clone(), "x", &[], false);
+        let (shown, _) = arrange(rows.clone(), "x", &[], &[], false);
         let sections: Vec<_> = shown
             .iter()
             .map(|r| r["section"].as_str().unwrap())
             .collect();
         assert_eq!(sections, ["Panes", "Panes", "Tabs"]);
         assert_eq!(shown[1]["name"], "d");
-        let (shown, _) = arrange(rows, "x", &[], true);
+        let (shown, _) = arrange(rows, "x", &[], &[], true);
         let names: Vec<_> = shown.iter().map(|r| r["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["a", "d", "b", "c"]);
         assert_eq!(shown[3]["section"], "Advanced");
@@ -516,15 +568,100 @@ mod tests {
     fn recent_comes_first_only_without_a_query_and_is_not_repeated() {
         let rows = vec![row("a", "Panes", false), row("b", "Tabs", false)];
         let recents = vec!["b".to_owned(), "gone".to_owned()];
-        let (shown, empty) = arrange(rows.clone(), "", &recents, false);
+        let (shown, empty) = arrange(rows.clone(), "", &recents, &[], false);
         assert!(!empty);
         let seen: Vec<_> = shown
             .iter()
             .map(|r| (r["section"].as_str().unwrap(), r["name"].as_str().unwrap()))
             .collect();
         assert_eq!(seen, [("Recent", "b"), ("Panes", "a")]);
-        let (shown, _) = arrange(rows, "a", &recents, false);
+        let (shown, _) = arrange(rows, "a", &recents, &[], false);
         assert!(shown.iter().all(|r| r["section"] != "Recent"));
+    }
+
+    fn sections(shown: &[Value]) -> Vec<(&str, &str)> {
+        shown
+            .iter()
+            .map(|r| (r["section"].as_str().unwrap(), r["name"].as_str().unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn favorites_come_first_in_their_order_above_recent_without_repeats() {
+        let mut popular = row("p", "Panes", false);
+        popular["popular"] = json!(true);
+        let rows = vec![
+            row("a", "Panes", false),
+            row("b", "Tabs", false),
+            row("adv", "Agents", true),
+            popular,
+        ];
+        let favorites = vec!["adv".to_owned(), "gone".to_owned(), "b".to_owned()];
+        let recents = vec!["b".to_owned(), "a".to_owned()];
+        let (shown, empty) = arrange(rows.clone(), "", &recents, &favorites, false);
+        assert!(!empty, "favorites end the popular empty state");
+        assert_eq!(
+            sections(&shown),
+            [
+                ("Favorites", "adv"),
+                ("Favorites", "b"),
+                ("Recent", "a"),
+                ("Panes", "p"),
+            ],
+            "an advanced favorite is listed, an unknown one skipped, none twice"
+        );
+        // Favorites alone (no history) still replace the popular list.
+        let (shown, empty) = arrange(rows.clone(), "", &[], &favorites[2..], false);
+        assert!(!empty);
+        assert_eq!(shown[0], {
+            let mut b = row("b", "Tabs", false);
+            b["section"] = json!("Favorites");
+            b
+        });
+        assert!(shown.iter().filter(|r| r["name"] == "b").count() == 1);
+        // A query lists matches by group, with no Favorites section.
+        let (shown, _) = arrange(rows, "a", &recents, &favorites, false);
+        assert!(shown.iter().all(|r| r["section"] != "Favorites"));
+        assert!(shown.iter().all(|r| r["name"] != "adv"));
+    }
+
+    #[test]
+    fn favorites_are_bounded_parsed_and_toggled() {
+        let many: Vec<String> = (0..30).map(|i| format!("n{i}")).collect();
+        let rows: Vec<Value> = many.iter().map(|n| row(n, "Panes", false)).collect();
+        let (shown, _) = arrange(rows, "", &[], &many, false);
+        let listed = shown.iter().filter(|r| r["section"] == "Favorites").count();
+        assert_eq!(listed, FAVORITE_ROWS);
+        assert_eq!(
+            parse_favorites(" a, ,b,a, c#Two Words "),
+            ["a", "b", "c#Two Words"]
+        );
+        assert_eq!(parse_favorites(&many.join(",")).len(), FAVORITE_ROWS);
+        let one = toggle_favorite(&[], "a").unwrap();
+        assert_eq!(one, ["a"]);
+        assert!(toggle_favorite(&one, "a").unwrap().is_empty());
+        let full = parse_favorites(&many.join(","));
+        assert!(
+            toggle_favorite(&full, "new").is_none(),
+            "a full list refuses"
+        );
+        assert_eq!(
+            toggle_favorite(&full, "n0").unwrap().len(),
+            FAVORITE_ROWS - 1
+        );
+    }
+
+    #[test]
+    fn only_core_action_rows_can_be_favorites() {
+        assert_eq!(favorite_key(&row("a", "Panes", false)), Some("a"));
+        let mut variant = row("pane.split", "Panes", false);
+        variant["key"] = json!("pane.split#Split Down");
+        assert_eq!(favorite_key(&variant), Some("pane.split#Split Down"));
+        assert_eq!(favorite_key(&settings_row()), None);
+        assert_eq!(favorite_key(&more_row(3)), None);
+        let mut tab = row("t1", "Tabs", false);
+        tab["tab"] = json!({"id": "t1"});
+        assert_eq!(favorite_key(&tab), None);
     }
 
     #[test]
@@ -532,12 +669,12 @@ mod tests {
         let mut popular = row("a", "Panes", false);
         popular["popular"] = json!(true);
         let rows = vec![row("z", "Tabs", false), popular];
-        let (shown, empty) = arrange(rows, "", &[], false);
+        let (shown, empty) = arrange(rows, "", &[], &[], false);
         assert!(empty);
         assert_eq!(shown.len(), 1);
         assert_eq!(shown[0]["section"], "Popular");
         // A query leaves the empty state at once.
-        let (shown, empty) = arrange(vec![row("a", "Panes", false)], "a", &[], false);
+        let (shown, empty) = arrange(vec![row("a", "Panes", false)], "a", &[], &[], false);
         assert!(!empty && shown[0]["section"] == "Panes");
     }
 
@@ -604,5 +741,78 @@ mod tests {
         );
         assert!(shadow_note(&conflicts, "pane.reopen").is_none());
         assert!(shadow_note(&[], "pane.close").is_none());
+    }
+
+    /// A default chord as the inventory writes it: macOS symbols, or Ctrl+Alt+Shift+Key.
+    fn written(mac: bool, (mods, key): (Mods, Key)) -> String {
+        let key = match key {
+            Key::Char(c) => c.to_ascii_uppercase().to_string(),
+            other => format!("{other:?}"),
+        };
+        if mac {
+            let mut out = String::new();
+            for (on, sym) in [
+                (mods.ctrl, "\u{2303}"),
+                (mods.alt, "\u{2325}"),
+                (mods.shift, "\u{21e7}"),
+                (mods.logo, "\u{2318}"),
+            ] {
+                if on {
+                    out.push_str(sym);
+                }
+            }
+            out + &key
+        } else {
+            let mut parts: Vec<String> = [
+                (mods.ctrl, "Ctrl"),
+                (mods.alt, "Alt"),
+                (mods.shift, "Shift"),
+                (mods.logo, "Super"),
+            ]
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, n)| (*n).to_owned())
+            .collect();
+            parts.push(key);
+            parts.join("+")
+        }
+    }
+
+    /// The inventory's "Default shortcut" column is the window's default table on both platforms
+    /// (#145), so a changed default fails here until the doc says so.
+    #[test]
+    fn the_inventory_shortcuts_are_the_default_keys() {
+        const INVENTORY: &str = include_str!("../../../docs/design/palette-and-decisions.md");
+        let table = INVENTORY
+            .split("## Palette entries")
+            .nth(1)
+            .and_then(|rest| rest.split("\n## ").next())
+            .unwrap();
+        let mut checked = 0;
+        for line in table.lines() {
+            let cells: Vec<&str> = line.trim().trim_matches('|').split(" | ").collect();
+            let Some(id) = cells
+                .last()
+                .and_then(|c| c.trim().strip_prefix('`')?.strip_suffix('`'))
+            else {
+                continue;
+            };
+            let (action, variant) = id.split_once('#').map_or((id, None), |(a, v)| (a, Some(v)));
+            // The split's two rows are told apart by their direction.
+            let dir =
+                (action == "pane.split").then(|| if variant.is_some() { "down" } else { "right" });
+            let on = |mac: bool| keys::default_chord(mac, action, dir).map(|c| written(mac, c));
+            let want = match (on(true), on(false)) {
+                (None, None) => "\u{2014}".to_owned(),
+                (m, o) => format!(
+                    "{} / {}",
+                    m.unwrap_or_else(|| "none".into()),
+                    o.unwrap_or_else(|| "none".into())
+                ),
+            };
+            assert_eq!(cells[3].trim(), want, "shortcut of {id}");
+            checked += 1;
+        }
+        assert!(checked > 40, "the table was read: {checked} rows");
     }
 }

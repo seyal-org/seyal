@@ -65,6 +65,13 @@ impl App {
         } else {
             json!(["primary"])
         };
+        let browsing = self.query.trim().is_empty() && offset == 0;
+        // An advanced favorite is not in a primary-only search: with nothing typed, the worker
+        // asks for the advanced rows too when a favorite is missing from the first page.
+        let favorites_request = (browsing && !self.palette_advanced).then(|| {
+            json!({"query": "", "visibility": ["advanced"], "context": self.palette_scope(),
+                "limit": SEARCH_LIMIT, "brief": true})
+        });
         let request = json!({"query": self.query.trim(), "visibility": visibility,
             "context": self.palette_scope(), "limit": SEARCH_LIMIT, "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
@@ -85,7 +92,31 @@ impl App {
                 }
                 let reply = match hook {
                     Some(hook) => hook(&request),
-                    None => json!({
+                    None => {
+                    let favorites = worker
+                        .call("settings.get", json!({"key": "palette.favorites"}))
+                        .unwrap_or(Value::Null);
+                    let search = worker.call("actions.search", request).unwrap_or(Value::Null);
+                    let wanted = palette_rows::parse_favorites(
+                        favorites["value"].as_str().unwrap_or(""),
+                    );
+                    let found = |id: &str| {
+                        search["results"].as_array().is_some_and(|rows| {
+                            rows.iter().any(|r| {
+                                r["id"] == id
+                                    || id
+                                        .split_once('#')
+                                        .is_some_and(|(action, _)| r["id"] == action)
+                            })
+                        })
+                    };
+                    let favorite_rows = match favorites_request {
+                        Some(ask) if wanted.iter().any(|id| !found(id)) => worker
+                            .call("actions.search", ask)
+                            .unwrap_or(Value::Null),
+                        _ => Value::Null,
+                    };
+                    json!({
                         "params": unknown.iter().map(|m| {
                             (m.clone(), worker
                                 .call("actions.search", json!({"query": m, "limit": 30}))
@@ -96,13 +127,19 @@ impl App {
                         } else {
                             Value::Null
                         },
-                        "search": worker.call("actions.search", request).unwrap_or(Value::Null),
+                        "search": search,
+                        "favorites": favorites,
+                        "favorite_rows": favorite_rows,
+                        "favorite_key": worker
+                            .call("settings.get", json!({"key": "palette.favorite_key"}))
+                            .unwrap_or(Value::Null),
                         "agents": worker.call("agent.list", json!({})).unwrap_or(Value::Null),
                         "conflicts": worker.call("keys.conflicts", json!({})).unwrap_or(Value::Null),
                         "keep": worker
                             .call("settings.get", json!({"key": "palette.keep_advanced"}))
                             .unwrap_or(Value::Null),
-                    }),
+                    })
+                    }
                 };
                 let _ = tx.send((seq, offset, reply));
                 if let Some(proxy) = proxy {
@@ -158,8 +195,17 @@ impl App {
         if let Some(conflicts) = reply["conflicts"]["conflicts"].as_array() {
             self.key_conflicts = conflicts.clone();
         }
+        if let Some(problems) = reply["conflicts"]["problems"].as_array() {
+            self.key_problems = problems.clone();
+        }
         if let Some(keep) = reply["keep"]["value"].as_bool() {
             self.palette_keep_advanced = keep;
+        }
+        if let Some(text) = reply["favorites"]["value"].as_str() {
+            self.palette_favorites = palette_rows::parse_favorites(text);
+        }
+        if let Some(chord) = reply["favorite_key"]["value"].as_str() {
+            self.palette_favorite_key = chord.to_owned();
         }
         let claimed = |chord: &str| {
             !matches!(
@@ -181,6 +227,21 @@ impl App {
             .iter()
             .flat_map(|r| palette_rows::rows_from_search(r, mac, &claimed))
             .collect();
+        // Advanced rows fetched only because they are favorites; `arrange` lists them there.
+        for extra in reply["favorite_rows"]["results"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            for row in palette_rows::rows_from_search(extra, mac, &claimed) {
+                let key = palette_rows::key_of(&row);
+                if self.palette_favorites.iter().any(|f| f == key)
+                    && !rows.iter().any(|r| palette_rows::key_of(r) == key)
+                {
+                    rows.push(row);
+                }
+            }
+        }
         for row in &mut rows {
             if let Some(note) =
                 palette_rows::shadow_note(&self.key_conflicts, row["name"].as_str().unwrap_or(""))
@@ -193,12 +254,21 @@ impl App {
         }
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
-        let (mut rows, empty_state) =
-            palette_rows::arrange(rows, &query, &self.palette_recent, self.palette_advanced);
-        // Commands share one caption; Recent and Advanced keep theirs, and a tab keeps "Tabs".
+        let (mut rows, empty_state) = palette_rows::arrange(
+            rows,
+            &query,
+            &self.palette_recent,
+            &self.palette_favorites,
+            self.palette_advanced,
+        );
+        // Commands share one caption; Favorites, Recent and Advanced keep theirs, and a tab
+        // keeps "Tabs".
         for row in &mut rows {
             let section = row["section"].as_str().unwrap_or("");
-            if !matches!(section, "Recent" | "Popular" | "Advanced" | "Tabs" | "More") {
+            if !matches!(
+                section,
+                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "More"
+            ) {
                 row["section"] = json!(palette_rows::ACTION_SECTION);
             }
         }
@@ -220,12 +290,63 @@ impl App {
         if left > 0 && !empty_state {
             rows.push(palette_rows::more_row(left));
         }
-        // A later page keeps the selection where the person was.
+        // A later page keeps the selection where the person was; so does a favorite toggle.
         let keep = offset > 0 && self.selected < rows.len();
-        if !keep {
+        let reselect = self
+            .palette_reselect
+            .take()
+            .and_then(|key| rows.iter().position(|r| palette_rows::key_of(r) == key));
+        if let Some(at) = reselect {
+            self.selected = at;
+        } else if !keep {
             self.selected = palette_rows::first_selectable(&rows);
         }
         self.filtered = rows;
+        self.force_dirty = true;
+    }
+
+    /// Adds the selected row to `palette.favorites`, or takes it out (`palette.favorite_key`).
+    /// Core keeps the list, so it survives a restart and an agent can change it with
+    /// `settings.set`.
+    pub(super) fn toggle_palette_favorite(&mut self) {
+        let Some(row) = self.filtered.get(self.selected) else {
+            return;
+        };
+        let title = row["title"].as_str().unwrap_or("").to_owned();
+        let Some(key) = palette_rows::favorite_key(row).map(str::to_owned) else {
+            self.result = Some(("Only a command can be a favorite".into(), Instant::now()));
+            self.force_dirty = true;
+            return;
+        };
+        let Some(next) = palette_rows::toggle_favorite(&self.palette_favorites, &key) else {
+            self.result = Some((
+                format!(
+                    "Favorites hold {} commands; take one out first",
+                    palette_rows::FAVORITE_ROWS
+                ),
+                Instant::now(),
+            ));
+            self.force_dirty = true;
+            return;
+        };
+        let added = next.len() > self.palette_favorites.len();
+        match self.rt.call(
+            "settings.set",
+            json!({"key": "palette.favorites", "value": next.join(",")}),
+        ) {
+            Ok(_) => {
+                self.palette_favorites = next;
+                self.palette_reselect = Some(key);
+                let message = if added {
+                    format!("Added {title} to Favorites")
+                } else {
+                    format!("Removed {title} from Favorites")
+                };
+                self.result = Some((message, Instant::now()));
+                self.refilter();
+            }
+            Err(error) => self.toast(error.message),
+        }
         self.force_dirty = true;
     }
 
@@ -405,7 +526,8 @@ impl App {
         let need_presets = name == "agent.start";
         let need_args = !need_presets && row["args"].is_null();
         let need_agents = self.palette_agents.is_empty();
-        if !(need_presets || need_args || need_agents) {
+        let need_repositories = worktree_flow::is_worktree_form(&name);
+        if !(need_presets || need_args || need_agents || need_repositories) {
             return self.finish_palette_action(name, row.clone(), from_list, Value::Null);
         }
         self.prep_seq += 1;
@@ -430,6 +552,16 @@ impl App {
             }
             if need_agents {
                 out["agents"] = worker.call("agent.list", json!({})).unwrap_or(Value::Null);
+            }
+            // Read on the worker, never on the event thread: a missing folder or a slow disk
+            // only delays this form. Remove also needs each repository's worktrees.
+            if need_repositories {
+                out["repositories"] = worker
+                    .call(
+                        "worktree.repositories",
+                        json!({"worktrees": ask == "worktree.remove"}),
+                    )
+                    .unwrap_or(Value::Null);
             }
             let _ = tx.send((id, out));
             if let Some(proxy) = proxy {
@@ -464,7 +596,8 @@ impl App {
         if let Some(agents) = fetched["agents"].as_array() {
             self.palette_agents = agents.clone();
         }
-        let ctx = self.form_context();
+        let mut ctx = self.form_context();
+        worktree_flow::add_repositories(&mut ctx, &fetched["repositories"]);
         if name == "agent.start" {
             let presets = fetched["presets"].as_array().cloned().unwrap_or_default();
             let mut form = agent_form::start_agent(presets, &ctx);
@@ -493,6 +626,9 @@ impl App {
         }
         let row = &full;
         let mut form = form_build::generic(row, &ctx);
+        if name == "worktree.remove" {
+            worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
+        }
         form.confirm = row["args"]
             .as_array()
             .into_iter()
@@ -538,6 +674,19 @@ impl App {
             }
             (name.clone(), agent_ui::shape_params(&name, values))
         };
+        if form.kind == form::Kind::Created {
+            self.open_created_worktree(&form);
+            return;
+        }
+        if worktree_flow::is_worktree_form(&name) && !form.confirm {
+            // The form stays up, with what was typed, until Core answers.
+            if let Some(open) = self.form.as_mut() {
+                open.busy = true;
+            }
+            self.launch_action(name, params);
+            self.force_dirty = true;
+            return;
+        }
         self.form = None;
         if form.confirm {
             self.open_confirm(&name, params);
@@ -549,7 +698,7 @@ impl App {
     }
 
     fn submit_form(&mut self) {
-        if let Some(form) = self.form.clone() {
+        if let Some(form) = self.form.clone().filter(|f| !f.busy) {
             self.run_form(form);
         }
     }
@@ -601,6 +750,9 @@ impl App {
         {
             field.text = path;
             field.error = None;
+            if let Some(form) = self.form.as_mut() {
+                form.field_changed(at);
+            }
         }
         self.force_dirty = true;
     }
@@ -680,6 +832,12 @@ impl App {
             if matches!(key, WinitKey::Named(NamedKey::Escape)) {
                 self.set_overlay(Overlay::None);
             }
+            return;
+        }
+        if keyboard::key_chord(key, self.modifiers).as_deref()
+            == Some(self.palette_favorite_key.as_str())
+        {
+            self.toggle_palette_favorite();
             return;
         }
         if self.chord_held() {

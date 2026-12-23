@@ -36,6 +36,9 @@ pub(super) struct Context {
     /// The agent in the focused pane, and every live agent.
     pub agent: Option<String>,
     pub agents: Vec<Choice>,
+    /// The repositories Core lists for a worktree, and the focused pane's among them.
+    pub repositories: Vec<Choice>,
+    pub repository: Option<String>,
 }
 
 impl Context {
@@ -100,6 +103,7 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
             Control::Pick(ctx.options(kind).to_vec())
         }
         (_, Some("folder")) => Control::Folder,
+        (_, Some("repository")) => Control::Repository(ctx.repositories.clone()),
         ("boolean", _) => Control::Toggle,
         ("integer", _) => Control::Number {
             min: None,
@@ -146,6 +150,13 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
     }
     if arg["kind"] == "folder" {
         field.text = ctx.cwd.clone().unwrap_or_default();
+    }
+    // The focused pane's repository is the one to use unless another is chosen.
+    if arg["kind"] == "repository" {
+        field.text = ctx.repository.clone().unwrap_or_default();
+        field.help = Some(
+            "Choose a repository below, or type or choose another folder (Up and Down move through the list).".into(),
+        );
     }
     field
 }
@@ -217,6 +228,25 @@ pub(super) fn generic(row: &Value, ctx: &Context) -> Form {
         .filter(|d| !d.is_empty())
         .map(str::to_owned);
     form.preset = preset;
+    // A repository already chosen for the person (the focused pane's) is not typed again: the
+    // form starts on the first thing still to be filled in.
+    if form
+        .fields
+        .iter()
+        .any(|f| matches!(f.control, Control::Repository(_)) && !f.text.trim().is_empty())
+        && let Some(at) = form.fields.iter().position(|f| {
+            !f.optional
+                && match &f.control {
+                    Control::Text | Control::Folder | Control::Repository(_) => {
+                        f.text.trim().is_empty()
+                    }
+                    Control::Pick(_) | Control::Choice(_) => f.picked().is_none(),
+                    _ => false,
+                }
+        })
+    {
+        form.focus = at;
+    }
     form
 }
 
