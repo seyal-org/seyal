@@ -666,7 +666,7 @@
     {
       "id": "handover-idle",
       "source": "docs/screens/40-handover-idle.png",
-      "commit": "e805a7718",
+      "commit": "b17bdb78d",
       "sourceSha256": "67aabb3d320c0859c23e7ff212fdbc2be25f836c9a913ab6e0934d348e77e351",
       "sourceWidth": 2400,
       "sourceHeight": 1500,
@@ -748,7 +748,7 @@
     {
       "id": "handover-working",
       "source": "docs/screens/41-handover-working.png",
-      "commit": "e805a7718",
+      "commit": "b17bdb78d",
       "sourceSha256": "6b6b6fbcf4aa1bfbad32855f5b459fbcee5a640b2b6687dc9f265cc8c659fac5",
       "sourceWidth": 2400,
       "sourceHeight": 1500,
@@ -830,7 +830,7 @@
     {
       "id": "handover-done",
       "source": "docs/screens/42-handover-done.png",
-      "commit": "e805a7718",
+      "commit": "b17bdb78d",
       "sourceSha256": "99592e3be99956335aa9700ce0a78cb2dfdf4b0c5f4adee73c4054b63180ed0a",
       "sourceWidth": 2400,
       "sourceHeight": 1500,
@@ -912,7 +912,7 @@
     {
       "id": "approval-ask",
       "source": "docs/screens/43-approval-ask.png",
-      "commit": "e805a7718",
+      "commit": "b17bdb78d",
       "sourceSha256": "b08fdb7d70ef215ba15e3f1bbe91f618e8568f54bfd74690ea2a5c13a842be93",
       "sourceWidth": 2400,
       "sourceHeight": 1500,
@@ -994,7 +994,7 @@
     {
       "id": "approval-allowed",
       "source": "docs/screens/44-approval-allowed.png",
-      "commit": "e805a7718",
+      "commit": "b17bdb78d",
       "sourceSha256": "55fcc22535c23e82ae312ab240f2831f4f8e45c47019311f6e48a2173413f304",
       "sourceWidth": 2400,
       "sourceHeight": 1500,
