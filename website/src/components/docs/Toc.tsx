@@ -6,7 +6,7 @@ import styles from './docs.module.css';
 export function Toc({ headings }: { readonly headings: readonly Heading[] }) {
   if (headings.length === 0) return null;
   return (
-    <aside className={`${styles.card} ${styles.toc}`} aria-label="On this page" id="toc">
+    <aside className={styles.toc} aria-label="On this page" id="toc">
       <p className={styles.gl}>On this page</p>
       <ul>
         {headings.map((h) => (

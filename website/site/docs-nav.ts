@@ -55,3 +55,23 @@ export function neighbours(slug: string): { prev: string | undefined; next: stri
   const i = DOCS_ORDER.indexOf(slug);
   return { prev: i > 0 ? DOCS_ORDER[i - 1] : undefined, next: i >= 0 ? DOCS_ORDER[i + 1] : undefined };
 }
+
+/**
+ * The sidebar's own, shorter wording for pages whose full title is too long for a 250 px rail or repeats a neighbour.
+ * The page keeps its full title everywhere else (heading, breadcrumb, search, previous and next).
+ */
+const NAV_LABEL: Readonly<Record<string, string>> = {
+  agents: 'Agents overview',
+  'agents/configuration': 'Agent settings',
+  'agents/side-by-side': 'Two agents side by side',
+  'build/agent-reporting': 'Add support to an agent',
+  'configure/customize': 'Customize',
+  'terminal/git-review': 'Diffs and checkpoints',
+  'terminal/menu-bar': 'Menu bar',
+  'terminal/notifications': 'Notifications',
+  'terminal/session-state': 'Session and restore',
+  'terminal/test-in-a-worktree': 'Test in a worktree',
+};
+
+/** The label for a docs page in the sidebar: its short wording when it has one, otherwise its title. */
+export const navLabel = (slug: string, title: string): string => NAV_LABEL[slug] ?? title;

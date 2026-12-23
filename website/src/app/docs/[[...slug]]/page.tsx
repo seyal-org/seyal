@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { JsonLd } from '@/components/JsonLd';
 import { Breadcrumbs } from '@/components/content/Breadcrumbs';
 import { Prose } from '@/components/content/Prose';
+import { CodeCopy } from '@/components/docs/CodeCopy';
 import { CopyActions } from '@/components/docs/CopyActions';
 import { Sidebar } from '@/components/docs/Sidebar';
 import { Toc } from '@/components/docs/Toc';
@@ -53,16 +54,15 @@ export default async function DocsPage({ params }: { params: Promise<Params> }) 
         ]}
       />
       <Sidebar slug={slug} title={page.title} />
-      <article className={`${styles.card} ${styles.article}`} data-pagefind-body="">
-        <div data-pagefind-ignore="">
+      <article className={styles.article} data-pagefind-body="">
+        <div className={styles.top} data-pagefind-ignore="">
           <Breadcrumbs crumbs={docsCrumbs(slug, page.title)} />
+          <CopyActions rawPath={`${env.basePath}${rawPath(slug)}`} rawUrl={`${env.siteUrl}${env.basePath}${rawPath(slug)}`} title={page.title} />
         </div>
         <h1>{page.title}</h1>
         <p className="lede">{page.description}</p>
-        <div data-pagefind-ignore="">
-          <CopyActions rawPath={`${env.basePath}${rawPath(slug)}`} rawUrl={`${env.siteUrl}${env.basePath}${rawPath(slug)}`} title={page.title} />
-        </div>
         <Prose html={html} />
+        <CodeCopy />
         <footer className={styles.foot} data-pagefind-ignore="">
           {updated && (
             <span>

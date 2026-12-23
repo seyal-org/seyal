@@ -159,6 +159,7 @@
 .prose td {
   text-align: left;
   vertical-align: top;
+  min-width: 7.5rem;
   padding: 8px 14px 8px 0;
   border-bottom: 1px solid var(--line);
   overflow-wrap: normal;
@@ -283,11 +284,45 @@
 }
 
 .prose :global(.docs-jump-grid) li {
+  position: relative;
   margin: 0;
-  padding: 14px 16px;
-  border-radius: 12px;
+  padding: 16px 18px;
+  border-radius: 14px;
   background: var(--surface-tray);
   border: 1px solid var(--line);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  font-size: 0.92rem;
+}
+
+.prose :global(.docs-jump-grid) li:hover {
+  background: var(--surface-hover);
+  border-color: var(--line2, var(--line));
+}
+
+/* The whole card is the link: its title's hit area stretches over it. */
+.prose :global(.docs-jump-grid) li > a:first-child {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+}
+
+.prose :global(.docs-jump-grid) li > a:first-child::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.prose :global(.docs-jump-grid) li > br {
+  display: none;
+}
+
+.prose :global(.docs-jump-grid) li > a:not(:first-child) {
+  position: relative; /* a second link in the card (report an issue) stays above the stretched one */
 }
 
 @media print {

@@ -68,6 +68,23 @@ test.describe('docs navigation', () => {
   });
 });
 
+test.describe('code blocks', () => {
+  test('every block has a Copy button that puts its text on the clipboard', async ({ page, context }) => {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await gotoReady(page, DOCS);
+    const blocks = page.locator('article pre');
+    const n = await blocks.count();
+    expect(n).toBeGreaterThan(0);
+    await expect(page.getByRole('button', { name: 'Copy this code' })).toHaveCount(n);
+    const first = blocks.first();
+    const expected = ((await first.locator('code').textContent()) ?? '').replace(/\n$/, '');
+    await first.hover();
+    await page.getByRole('button', { name: 'Copy this code' }).first().click();
+    await expect(page.getByRole('button', { name: 'Copy this code' }).first()).toHaveText('Copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+  });
+});
+
 test.describe('docs on a phone', () => {
   test.use({ viewport: { width: 390, height: 800 } });
   test('the sidebar starts collapsed and opens on tap, with no horizontal scroll', async ({ page }) => {
@@ -75,7 +92,11 @@ test.describe('docs on a phone', () => {
     const nav = page.getByRole('navigation', { name: 'Docs' });
     await expect(nav).toBeHidden();
     await page.getByText(/Docs pages: CLI reference/).click();
-    await expect(nav.getByRole('link', { name: 'Install Seyal' }).first()).toBeVisible();
+    // The group holding this page is open; the others open on tap.
+    await expect(nav.getByRole('link', { name: 'Socket API' })).toBeVisible();
+    await expect(nav.getByRole('link', { name: 'Install Seyal' })).toBeHidden();
+    await nav.getByText('Start here', { exact: true }).click();
+    await expect(nav.getByRole('link', { name: 'Install Seyal' })).toBeVisible();
     await page.getByText(/Docs pages: CLI reference/).click();
     await expect(nav).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
