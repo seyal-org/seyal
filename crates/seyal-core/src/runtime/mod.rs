@@ -38,10 +38,11 @@ mod layout_call;
 mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
+pub(crate) mod more_store;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
-pub(crate) use sessions::SavedHostPlacement;
+pub(crate) use sessions::PanePlacement;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -121,8 +122,9 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes saved-host PTY publication against the live-handoff snapshot and transfer.
-    pub(crate) saved_host_handoff: Mutex<()>,
+    /// Serializes a pack-launched pane's PTY publication (a saved-host pane) against the live-handoff
+    /// snapshot and transfer.
+    pub(crate) origin_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
@@ -136,8 +138,6 @@ pub struct Runtime {
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
-    pub(crate) plugins: Mutex<crate::plugins::Plugins>,
-    pub(crate) jobs: Mutex<crate::jobs::Jobs>,
     pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
     pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
     /// Off-lock writers of the two whole-file stores (`store_writer`; order: before the
@@ -147,7 +147,6 @@ pub struct Runtime {
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
-    pub(crate) rx: crate::remote::hosts::State,
     pub(crate) sx: crate::runtime::scripting::State,
     pub(crate) more: Arc<crate::runtime::families::State>,
     next: Mutex<SessionIds>,
@@ -181,7 +180,8 @@ pub struct Runtime {
     save_entered: std::sync::atomic::AtomicBool,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
-    pub(crate) browsers: crate::browser::Browsers,
+    /// Packs moved onto hooks (`packs::hooks`).
+    pub(crate) packs: crate::packs::hooks::PackRegistry,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -315,6 +315,7 @@ impl Runtime {
     /// Restoring brings back structure only; processes are never restarted silently.
     pub fn new() -> Arc<Runtime> {
         crate::policy::assert_registry_valid();
+        crate::packs::assert_valid();
         Self::with_state(None)
     }
 
@@ -386,6 +387,13 @@ impl Runtime {
             .map(|d| d.join("work"));
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
+        // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
+        let agent_profiles = crate::agents::manifest::Store::with_overrides(
+            state_dir.as_deref(),
+            crate::userconfig::path()
+                .and_then(|p| p.parent().map(|d| d.join("agents")))
+                .as_deref(),
+        );
         let data_dir = state_file
             .as_ref()
             .and_then(|f| f.parent())
@@ -483,7 +491,7 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
-            saved_host_handoff: Mutex::default(),
+            origin_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
             #[cfg(test)]
@@ -495,8 +503,6 @@ impl Runtime {
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
-            plugins: Mutex::new(Default::default()),
-            jobs: Mutex::new(Default::default()),
             work_w: crate::store_writer::Writer::new(work.dirty.clone()),
             settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
             work: crate::lockrank::Hooked::new(work, |s| {
@@ -512,9 +518,8 @@ impl Runtime {
             }),
             agents: Mutex::new(HashMap::new()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
-            ext: Default::default(),
-            rx: crate::remote::hosts::State::new(data_dir.clone()),
-            sx: crate::runtime::scripting::State::new(data_dir),
+            ext: crate::agents::Ext::new(agent_profiles),
+            sx: crate::runtime::scripting::State::new(data_dir.clone()),
             more: Arc::new(crate::runtime::families::State::new(state_dir)),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
@@ -540,7 +545,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            browsers: Default::default(),
+            packs: crate::packs::hooks::builtin(data_dir.clone()),
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
@@ -554,8 +559,9 @@ impl Runtime {
                 rt.save_layout();
             }
         }
+        // Packs start their standing work (Automation: job logs from an earlier run to restore).
+        rt.packs.boot(&rt);
         if let Some(d) = &rt.st.dir {
-            rt.restore_jobs(d.join("jobs"));
             // Only the directory's one writer may remove files an earlier run left.
             if claimed {
                 crate::agents::sweep_report_dir(d);
@@ -574,7 +580,6 @@ impl Runtime {
         }
         let _ = crate::system_theme::system_is_dark(); // probes once, outside any lock
         crate::runtime::scripting::start_watchers(&rt);
-        crate::events::sched::start(&rt);
         let weak = Arc::downgrade(&rt);
         rt.life.spawn("seyal-supervisor", move |life| {
             let mut tick = 0u32;
@@ -594,9 +599,21 @@ impl Runtime {
                 }
                 runtime.expire_closed();
                 runtime.sweep_closing_sessions();
-                runtime.sweep_jobs();
                 runtime.sweep_requests();
                 runtime.sweep_auto_detect();
+                runtime.packs.tick(&runtime, tick);
+                // Every 5 s, core's own sweep of the work a grant started, then the one place
+                // Teamwork's automatic dispatch is driven from. Both once ran inside the
+                // scheduler's thread (Automation); they are core and Teamwork's now.
+                if tick.is_multiple_of(50)
+                    && let Ok(admission) = runtime.life.admit()
+                {
+                    let _scope = admission.enter();
+                    runtime.sweep_grant_work();
+                    // TEAMWORK HOOK POINT: becomes the Teamwork pack's `tick` when that pack is
+                    // converted.
+                    crate::agents::dispatch::auto_tick(&runtime);
+                }
                 if tick.is_multiple_of(50) {
                     runtime.retry_failed_saves();
                 }
@@ -656,9 +673,7 @@ impl Runtime {
     /// Reaches plugin hooks, notification providers and alert policy with an event.
     fn dispatch_event(&self, ev: &Event) {
         crate::lockrank::assert_none_held("event dispatch");
-        crate::runtime::state::contain(self, "plugin dispatch", || {
-            crate::plugins::dispatch(self, ev)
-        });
+        self.packs.on_event(self, ev);
         crate::runtime::state::contain(self, "notify dispatch", || {
             crate::events::notify::on_event(self, ev)
         });
@@ -710,10 +725,10 @@ impl Runtime {
     /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
     /// Every use that decides access goes through here, so a poisoned table is never served as is.
     pub(crate) fn tokens(&self) -> crate::lockrank::RankGuard<'_, crate::security::token::Tokens> {
-        let mut g = self.rx.tokens.locked();
-        if self.rx.tokens.is_poisoned() {
+        let mut g = self.st.tokens.locked();
+        if self.st.tokens.is_poisoned() {
             g.revalidate();
-            self.rx.tokens.clear_poison();
+            self.st.tokens.clear_poison();
         }
         g
     }
@@ -813,6 +828,8 @@ impl Runtime {
     /// refused would otherwise come back after a restart). Called on a timer and at shutdown.
     pub(crate) fn retry_failed_saves(&self) {
         self.tokens().retry_save();
+        self.packs.retry_saves(self);
+        self.more.retry_saves();
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
         self.flush_stores();
@@ -892,7 +909,7 @@ impl Runtime {
     /// and approvals are dropped (a person approves again), so interrupted state never grants.
     pub(crate) fn repair_poisoned_locks(&self) -> Vec<&'static str> {
         let mut out = vec![];
-        if self.rx.tokens.is_poisoned() {
+        if self.st.tokens.is_poisoned() {
             drop(self.tokens());
             out.push("tokens");
         }
@@ -908,9 +925,10 @@ impl Runtime {
         // un-poisoned here: a lock a panic poisoned may guard a half-made change, and the poison
         // flag is what keeps that store frozen (every write path checks it, see `POISONED`), so
         // what the failed operation half-did is never written. Only a restart clears it.
+        // Packs repair their own locks (Automation: the job table).
+        out.extend(self.packs.locks(true));
         crate::unpoison!(out,
             "sessions" => self.sessions, "requests" => self.requests,
-            "plugins" => self.plugins, "jobs" => self.jobs,
             "agents" => self.agents, "next" => self.next,
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
@@ -921,8 +939,9 @@ impl Runtime {
             "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
             "more_observed" => self.more.observed,
         );
-        out.extend(self.rx.repair());
+        out.extend(self.packs.repair(self));
         out.extend(self.sx.repair());
+        out.extend(self.px_pack().repair());
         out
     }
 
@@ -1153,9 +1172,17 @@ impl Runtime {
                 if let Some(fg) = fg_pid
                     && let Some(comm) = self.foreground_name(&sid, fg)
                 {
-                    let proc_name = crate::agents::discover::base(&comm);
-                    for (kind, km) in &manifest.manifest.kinds {
-                        if km.process_names.contains(&proc_name) {
+                    // The one identification service: the executable, and for an interpreter or
+                    // launcher its command line.
+                    let found = crate::agents::identify::kind_of(
+                        &manifest.manifest,
+                        &comm,
+                        || crate::agents::discover::process_args(fg),
+                        None,
+                    )
+                    .map(|i| i.kind);
+                    for kind in manifest.manifest.kinds.keys() {
+                        if found.as_deref() == Some(kind.as_str()) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
                             let mut agents = self.agents.locked();
                             // One record per occupant: a session that already holds an agent (a

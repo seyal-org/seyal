@@ -2,6 +2,21 @@
 
 **Goal.** Supporting a new agent CLI is a data file plus recorded fixtures. No kind name in Rust.
 
+## Status (slice A2-1, branch core/packs-profiles)
+- Done: profile schema v1 parser with typed errors and unknown-key errors (`agents/profile.rs`); the nine built-in kinds as bundled TOML (`agents/profiles/*.toml`) that are now the only source of `Manifest::builtin()` (the Rust tables are deleted; `tests/agent_profiles.rs` compares the registry with a golden recorded from them); `agent.manifest_load` takes a TOML profile (path or inline text in the `json` field) next to JSON manifest v1; persistence of action-loaded profiles in `agent-profiles.json` and startup overrides from `<config>/agents/*.toml`; one identification service (`agents/identify.rs`) with interpreter/launcher unwrapping; made-up kind `zeta` end to end; growth guard for kind names in Rust.
+- Parsed and stored, not acted on yet: `aliases`, `[drivers.acp]`, `[instructions]`, the ADR keys of `[integration]` (`config`, `shape`, `authority`, `min_version`, `[[integration.events]]`, `[integration.fields]`), `[capabilities]` other than `queue`.
+- Engine 1 differences from the sketch below: `[[detect.rules]]` take the keys the screen engine has today (`contains`, `last_line`, `tail`, `confidence`, `approve_keys`, `deny_keys`); `region`, `any`, `not`, `line_regex` and `priority` are errors until the engine implements them. `launch.resume` and `mcp.register` must have the forms the engine can express (`{session}` last; `{launch...}` last). `{value}` is the preset placeholder. Added keys carry today's behaviour until the single `agent hook` slice: `order`, `launch.hide_presets`, `detect.drop_rules`, `detect.wrappers`, `detect.interpreters`, `detect.launchers`, `[integration.hooks]`, `[integration.legacy]`, `[transcript]`.
+- Merge rules: a file or load for an existing kind replaces the sections it names and keeps the capability sections it omits (resume, MCP, hooks, legacy hooks, transcript); `generic` rules merge with the shared ones as before. Order: bundled, saved loads, then `<config>/agents/*.toml`.
+- Not done: single `agent hook` entry point, mechanism installers rewrite, ACP driver, fixtures/qualification, environment-hint wiring (`identify::kind_of` takes the hint; no caller passes one yet).
+
+### Audit: kind names left in Rust (non-test, baseline `tests/fixtures/agents/kind-name-baseline.txt`)
+| Place | What | Later slice |
+|---|---|---|
+| `mcp_tools.rs:206,211` | tool description examples naming two kinds | generate from the active profiles (A5 catalog) |
+| `settings/defs.rs:460,597,603` | setting descriptions naming two kinds | reword neutrally with the next settings pass |
+| `agents/integ.rs:39,580` | installer description and a refusal message | mechanism installers (A2 hook slice) |
+No quoted kind-name literal remains in shipped Rust; the test fails when any file gains a line.
+
 ## Design constraints
 - Detection: one versioned TOML per agent, rules with priority, screen region, `contains`/`any`/
   `not`/`line_regex`, aliases; one engine. Detection stays data-driven.

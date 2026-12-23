@@ -646,7 +646,12 @@ impl Runtime {
             let cwd_base = cwd.rsplit('/').next().unwrap_or("").to_string();
             let host = meta
                 .get(&p.session)
-                .and_then(|m| m.saved_host_label.clone().or_else(|| m.host.clone()))
+                .and_then(|m| {
+                    m.pane_origin
+                        .as_ref()
+                        .map(|o| o.label.clone())
+                        .or_else(|| m.host.clone())
+                })
                 .or_else(|| p.saved_host.as_ref().map(|saved| saved.label.clone()))
                 .unwrap_or_else(|| "local".into());
             let (text, source) = match (&p.title_override, template.as_str()) {

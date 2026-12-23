@@ -162,7 +162,8 @@ impl Runtime {
             // Only "no such job" means it is gone; any other answer keeps it tracked.
             "job" => match access::as_embedding(|| self.call("job.get", json!({"job": e.1}))) {
                 Ok(j) => j["state"] == "running",
-                Err(e) => e.code != "not_found",
+                // A pack that is off stopped its jobs: they are gone.
+                Err(e) => e.code != "not_found" && e.code != "disabled",
             },
             "session" | "forward" | "host" => self.thing_alive(e),
             _ => self
@@ -177,7 +178,7 @@ impl Runtime {
     fn thing_alive(&self, e: &Entry) -> bool {
         match e.0 {
             "session" => self.session(&e.1).is_some(),
-            "forward" => self.rx.fwd.locked().items.iter().any(|f| f.id == e.1),
+            "forward" => self.forward_exists(&e.1),
             _ => self.host_conn_up(&e.1),
         }
     }
@@ -185,7 +186,7 @@ impl Runtime {
     /// Drops finished work from `token`'s list (entries added meanwhile are untouched).
     fn prune_grant_work(self: &Arc<Self>, token: &str) {
         let list: Vec<Entry> = self
-            .rx
+            .st
             .tokens
             .locked()
             .owned
@@ -193,7 +194,7 @@ impl Runtime {
             .cloned()
             .unwrap_or_default();
         let finished: Vec<Entry> = list.into_iter().filter(|e| !self.work_alive(e)).collect();
-        if let Some(cur) = self.rx.tokens.locked().owned.get_mut(token) {
+        if let Some(cur) = self.st.tokens.locked().owned.get_mut(token) {
             cur.retain(|e| !finished.contains(e));
         }
     }
@@ -201,7 +202,7 @@ impl Runtime {
     /// The opt-in may have been turned off (set, reset or a config reload): what adapters started
     /// under one that ended stops now rather than at the next sweep.
     pub(crate) fn opt_in_changed(self: &Arc<Self>) {
-        let mut ended: Vec<String> = self.rx.tokens.locked().owned.keys().cloned().collect();
+        let mut ended: Vec<String> = self.st.tokens.locked().owned.keys().cloned().collect();
         ended.retain(|id| is_opt_in(id) && !self.grant_alive(id));
         self.stop_work_of(&ended);
     }
@@ -215,7 +216,7 @@ impl Runtime {
         // Only jobs and agents count here: sessions, forwards and connections have their own
         // bounds (`grant_kind_admit`), so none of them uses up the room for the others.
         let live = |me: &Self| {
-            me.rx.tokens.locked().owned.get(&token).map_or(0, |l| {
+            me.st.tokens.locked().owned.get(&token).map_or(0, |l| {
                 l.iter().filter(|e| matches!(e.0, "job" | "agent")).count()
             })
         };
@@ -240,7 +241,7 @@ impl Runtime {
             return Ok(());
         };
         let count = |me: &Self| {
-            me.rx
+            me.st
                 .tokens
                 .locked()
                 .owned
@@ -254,13 +255,13 @@ impl Runtime {
         };
         if count(self) >= limit {
             let gone: Vec<Entry> = {
-                let t = self.rx.tokens.locked();
+                let t = self.st.tokens.locked();
                 t.owned.get(&token).cloned().unwrap_or_default()
             }
             .into_iter()
             .filter(|e| e.0 == kind && !self.thing_alive(e))
             .collect();
-            if let Some(cur) = self.rx.tokens.locked().owned.get_mut(&token) {
+            if let Some(cur) = self.st.tokens.locked().owned.get_mut(&token) {
                 cur.retain(|e| !gone.contains(e));
             }
         }
@@ -285,7 +286,7 @@ impl Runtime {
         let Some(token) = Self::grant_token() else {
             return;
         };
-        self.rx
+        self.st
             .tokens
             .locked()
             .owned
@@ -301,7 +302,7 @@ impl Runtime {
     /// stopped and what is deliberately left.
     pub(crate) fn stop_work_of(self: &Arc<Self>, tokens: &[String]) -> Value {
         let work: Vec<Entry> = {
-            let mut t = self.rx.tokens.locked();
+            let mut t = self.st.tokens.locked();
             tokens
                 .iter()
                 .flat_map(|id| t.owned.remove(id).unwrap_or_default())
@@ -339,7 +340,7 @@ impl Runtime {
                 "host" => {
                     // Disconnecting closes every forward on the host. Forwards the grant opened
                     // are already closed (they sort first); one that remains is someone else's.
-                    let others = self.rx.fwd.locked().items.iter().any(|f| f.host_id == e.1);
+                    let others = self.host_has_forwards(&e.1);
                     if others {
                         kept.push(e.1.clone());
                     }
@@ -370,7 +371,7 @@ impl Runtime {
     /// The periodic sweep: stops the work of grants that ended without anyone saying so (expired,
     /// or the opt-in turned off while no request arrived) and forgets finished work.
     pub(crate) fn sweep_grant_work(self: &Arc<Self>) {
-        let tokens: Vec<String> = self.rx.tokens.locked().owned.keys().cloned().collect();
+        let tokens: Vec<String> = self.st.tokens.locked().owned.keys().cloned().collect();
         let (dead, alive): (Vec<String>, Vec<String>) =
             tokens.into_iter().partition(|t| !self.grant_alive(t));
         if !dead.is_empty() {
@@ -379,7 +380,7 @@ impl Runtime {
         for t in alive {
             self.prune_grant_work(&t);
         }
-        self.rx.tokens.locked().owned.retain(|_, v| !v.is_empty());
+        self.st.tokens.locked().owned.retain(|_, v| !v.is_empty());
     }
 }
 
@@ -627,7 +628,7 @@ mod tests {
         assert_eq!(rt.sessions.locked().len(), 0);
         assert!(rt.st.meta.locked().is_empty());
         assert!(rt.model.locked().panes.is_empty());
-        assert!(rt.rx.tokens.locked().owned.is_empty());
+        assert!(rt.st.tokens.locked().owned.is_empty());
         let events = rt.events_after(cursor, std::time::Duration::ZERO);
         assert!(events.iter().any(|event| {
             event.kind == "settings.changed"
@@ -710,7 +711,7 @@ mod tests {
         let (caller, id) = token_caller(&rt);
         for i in 0..MAX_LIVE {
             fake_agent(&rt, &format!("a{i}"), &format!("s{i}"));
-            rt.rx
+            rt.st
                 .tokens
                 .locked()
                 .owned
@@ -729,7 +730,7 @@ mod tests {
         rt.agents.locked().remove("a0");
         fake_agent(&rt, "a1", "another-session");
         let j = start().unwrap();
-        assert_eq!(rt.rx.tokens.locked().owned[&id].len(), MAX_LIVE - 1);
+        assert_eq!(rt.st.tokens.locked().owned[&id].len(), MAX_LIVE - 1);
         rt.call("job.cancel", json!({"job": j["job"]})).unwrap();
         // A caller with no grant is never limited or tracked.
         assert!(
@@ -746,18 +747,18 @@ mod tests {
             rt.call("job.start", json!({"argv": ["/bin/sleep", "60"]}))
         })
         .unwrap();
-        assert!(rt.rx.tokens.locked().owned.contains_key(&id));
+        assert!(rt.st.tokens.locked().owned.contains_key(&id));
         rt.sweep_grant_work();
         assert!(
-            rt.rx.tokens.locked().owned.contains_key(&id),
+            rt.st.tokens.locked().owned.contains_key(&id),
             "a live grant keeps its work"
         );
-        for g in rt.rx.tokens.locked().items.iter_mut() {
+        for g in rt.st.tokens.locked().items.iter_mut() {
             g.expires = crate::security::token::now();
         }
         rt.sweep_grant_work();
         assert!(
-            !rt.rx.tokens.locked().owned.contains_key(&id),
+            !rt.st.tokens.locked().owned.contains_key(&id),
             "the entry leaked"
         );
         let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -814,7 +815,7 @@ mod tests {
             .unwrap_or_else(|e| panic!("agent {i}: {e:?}"));
         }
         let (jobs_agents, sessions) = {
-            let t = rt.rx.tokens.locked();
+            let t = rt.st.tokens.locked();
             let l = &t.owned[&id];
             (
                 l.iter().filter(|e| matches!(e.0, "job" | "agent")).count(),

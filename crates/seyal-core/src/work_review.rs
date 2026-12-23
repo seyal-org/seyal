@@ -7,10 +7,11 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::{
+    platform::now_ms,
     proto::ErrorBody,
     redact::scrub,
     runtime::{CallResult, Runtime, err},
-    work::{self, now_ms},
+    work::{self},
     work_api::{git, task_view, tree_state, we},
 };
 

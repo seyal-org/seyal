@@ -24,7 +24,11 @@ use super::{
     profile::Profile,
     ssh::{Fail, R},
 };
-use crate::security::token::{self, Tokens};
+use crate::security::token;
+
+/// The version of the hosts store this build writes (`hosts.meta.json`).
+const STORE_VERSION: u64 = 2;
+const META_FILE: &str = "hosts.meta.json";
 
 pub(crate) enum Conn {
     Down,
@@ -49,7 +53,6 @@ pub struct State {
     pub(crate) ctl: PathBuf,
     pub(crate) hosts: Mutex<Hosts>,
     pub(crate) fwd: Mutex<Forwards>,
-    pub(crate) tokens: crate::lockrank::Ranked<Tokens>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     pub(crate) ops: Mutex<std::collections::HashMap<(String, String, String), Op>>,
     /// Why saved hosts are not written (the file could not be read); `None` normally.
@@ -111,10 +114,30 @@ impl State {
                 }
             })
             .unwrap_or_default();
-        let profiles: Vec<Profile> = profiles
+        let mut profiles: Vec<Profile> = profiles
             .into_iter()
             .filter(|p| p.validate().is_ok())
             .collect();
+        // A store marked by a newer build is left as it is: this one cannot know what it holds.
+        if hosts_frozen.is_none()
+            && let Some(d) = &dir
+            && let Ok(b) =
+                crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
+            && serde_json::from_slice::<Value>(&b)
+                .ok()
+                .and_then(|m| m["version"].as_u64())
+                .is_some_and(|v| v > STORE_VERSION)
+        {
+            hosts_frozen = Some("hosts.json was written by a newer version; left untouched".into());
+        }
+        // Profiles from before unique ids get one now; it is saved below so it stays stable.
+        let mut assigned = false;
+        for p in profiles.iter_mut().filter(|p| p.uid.is_empty()) {
+            if let Ok(uid) = token::random_hex(8) {
+                p.uid = uid;
+                assigned = true;
+            }
+        }
         let next = profiles
             .iter()
             .filter_map(|p| p.id.strip_prefix('h')?.parse::<u64>().ok())
@@ -126,7 +149,7 @@ impl State {
             std::process::id(),
             token::random_hex(3).unwrap_or_else(|_| "x".into())
         ));
-        State {
+        let st = State {
             ctl,
             hosts: Mutex::new(Hosts {
                 conns: Default::default(),
@@ -135,16 +158,15 @@ impl State {
             }),
             fwd: Mutex::new(Forwards::default()),
             ops: Mutex::new(Default::default()),
-            tokens: crate::lockrank::Ranked::new(
-                crate::lockrank::rank::TOKENS,
-                "tokens",
-                Tokens::load(dir.as_ref().map(|d| d.join("tokens.json"))),
-            ),
             hosts_frozen,
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),
             dir,
+        };
+        if assigned {
+            st.save_hosts(&st.hosts.lock().unwrap_or_else(|e| e.into_inner()));
         }
+        st
     }
 
     pub(crate) fn save_hosts(&self, h: &Hosts) {
@@ -154,9 +176,30 @@ impl State {
             return;
         }
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
-            let r = crate::private::write(&d.join("hosts.json"), &b);
+            // Durable (synced before the rename), like the other stores. The version marker goes
+            // first: a build that cannot read it still finds `hosts.json` as it always was.
+            self.write_meta(d);
+            let r = crate::private::write_durable(&d.join("hosts.json"), &b);
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
+        }
+    }
+
+    /// Writes `hosts.meta.json` once: the store version and which profile fields a sync may carry
+    /// (`profile::SYNCABLE_FIELDS`) and which stay on this machine. Deleting it undoes nothing
+    /// else: `hosts.json` keeps the full profiles in the format older builds read.
+    fn write_meta(&self, d: &Path) {
+        let f = d.join(META_FILE);
+        if f.exists() {
+            return;
+        }
+        let meta = serde_json::json!({
+            "version": STORE_VERSION,
+            "syncable": super::profile::SYNCABLE_FIELDS,
+            "machine_local": super::profile::MACHINE_LOCAL_FIELDS,
+        });
+        if let Ok(b) = serde_json::to_vec_pretty(&meta) {
+            let _ = crate::private::write_durable(&f, &b);
         }
     }
 

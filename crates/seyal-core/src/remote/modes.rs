@@ -16,9 +16,9 @@ use serde_json::{Value, json};
 use crate::access;
 use crate::childenv::run_bounded;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 use crate::{platform::Os, proto::ErrorBody};
 
 pub const SPECS: &[ActionSpec] = &[
@@ -137,13 +137,6 @@ pub struct Item {
     pub target: String,
     pub title: String,
     pub at_ms: u64,
-}
-
-#[derive(Serialize, Deserialize, Default)]
-pub struct Data {
-    pub clipboard: Policy,
-    pub items: Vec<Item>,
-    pub next: u64,
 }
 
 #[derive(Default)]
@@ -435,7 +428,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .collect();
             let local = dir.join(format!(
                 "{}-{}",
-                &crate::work::now_ms().to_string()[6..],
+                &crate::platform::now_ms().to_string()[6..],
                 if name.is_empty() { "file".into() } else { name }
             ));
             std::fs::create_dir_all(&dir).map_err(|e| err("io", e.to_string()))?;
@@ -471,9 +464,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "clipboard.policy" => {
             if p["set"].is_object() {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.core.d.locked();
                 if !p["set"]["default"].is_null() {
-                    g.remote.clipboard.default = ok_rw(&p["set"]["default"]).ok_or_else(|| {
+                    g.clipboard.default = ok_rw(&p["set"]["default"]).ok_or_else(|| {
                         err(
                             "invalid_params",
                             "default needs read and write: deny|ask|allow",
@@ -482,7 +475,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 }
                 if let Some(h) = p["set"]["hosts"].as_object() {
                     for (k, v) in h {
-                        g.remote.clipboard.hosts.insert(
+                        g.clipboard.hosts.insert(
                             clip(k, 128),
                             ok_rw(v).ok_or_else(|| {
                                 err(
@@ -494,9 +487,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                 }
                 drop(g);
-                rt.more.save();
+                rt.more.core.save();
             }
-            Ok(json!(rt.more.d.locked().remote.clipboard))
+            Ok(json!(rt.more.core.d.locked().clipboard))
         }
         "clipboard.request" => {
             let host = str_arg(&p, "host")?.to_string();
@@ -517,13 +510,12 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let rule = {
-                let g = rt.more.d.locked();
+                let g = rt.more.core.d.locked();
                 let rw = g
-                    .remote
                     .clipboard
                     .hosts
                     .get(&host)
-                    .unwrap_or(&g.remote.clipboard.default)
+                    .unwrap_or(&g.clipboard.default)
                     .clone();
                 if dir == "read" { rw.read } else { rw.write }
             };
@@ -608,13 +600,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "kind is session|pane; host and target are short names",
                 ));
             }
-            let mut g = rt.more.d.locked();
-            if g.remote.items.len() >= MAX_COMPOSE {
+            let mut g = rt.more.remote.d.locked();
+            if g.items.len() >= MAX_COMPOSE {
                 return Err(err("limit", "too many composed items"));
             }
-            g.remote.next += 1;
+            g.next += 1;
             let it = Item {
-                id: format!("c{}", g.remote.next),
+                id: format!("c{}", g.next),
                 host: host.into(),
                 kind: kind.into(),
                 target: target.into(),
@@ -622,16 +614,16 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 at_ms: now_ms(),
             };
             let v = view(&it);
-            g.remote.items.push(it);
+            g.items.push(it);
             drop(g);
-            rt.more.save();
+            rt.more.remote.save();
             Ok(v)
         }
         "compose.list" => Ok(json!(
             rt.more
+                .remote
                 .d
                 .locked()
-                .remote
                 .items
                 .iter()
                 .map(view)
@@ -639,22 +631,22 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         )),
         "compose.detach" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.d.locked();
-            let n = g.remote.items.len();
-            g.remote.items.retain(|i| i.id != id);
-            if n == g.remote.items.len() {
+            let mut g = rt.more.remote.d.locked();
+            let n = g.items.len();
+            g.items.retain(|i| i.id != id);
+            if n == g.items.len() {
                 return Err(err("not_found", "no such item"));
             }
             drop(g);
-            rt.more.save();
+            rt.more.remote.save();
             Ok(json!({"detached": id, "remote_untouched": true}))
         }
         "compose.call" => {
             let it = rt
                 .more
+                .remote
                 .d
                 .locked()
-                .remote
                 .items
                 .iter()
                 .find(|i| i.id == str_arg(&p, "id").unwrap_or(""))

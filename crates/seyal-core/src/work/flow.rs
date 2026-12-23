@@ -15,11 +15,11 @@ use std::{
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::redact::scrub;
 use crate::runtime::call_low;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -160,10 +160,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                     roots.push(c.display().to_string());
                 }
-                rt.more.d.locked().flow.roots = roots;
-                rt.more.save();
+                rt.more.core.d.locked().flow.roots = roots;
+                rt.more.core.save();
             }
-            Ok(json!({"roots": rt.more.d.locked().flow.roots}))
+            Ok(json!({"roots": rt.more.core.d.locked().flow.roots}))
         }
         "files.list" => {
             let dir = authorize(rt, str_arg(&p, "path")?)?;
@@ -249,6 +249,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
 
 fn roots(rt: &Arc<Runtime>) -> Vec<PathBuf> {
     rt.more
+        .core
         .d
         .locked()
         .flow

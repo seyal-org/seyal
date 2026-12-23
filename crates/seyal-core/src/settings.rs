@@ -33,9 +33,10 @@ pub struct Def {
 /// Settings only a person may change: the MCP grant; the two that let Seyal contact a host on its
 /// own (the update check and where it asks); and every `timeline.*` key, because each changes
 /// what is recorded or how long it is kept (turning snapshots on exposes past screens, turning
-/// anything off or shrinking the age erases records). A caller without `approve` cannot set or
-/// reset them.
-pub(crate) const CONSENT_KEYS: [&str; 10] = [
+/// anything off or shrinking the age erases records); and every `packs.<id>` key, because a pack
+/// is a group of actions only a person may switch (on or off). A caller without `approve` cannot
+/// set or reset them.
+pub(crate) const CONSENT_KEYS: [&str; 16] = [
     "mcp.grant",
     "update.auto_check",
     "update.release_source",
@@ -46,6 +47,12 @@ pub(crate) const CONSENT_KEYS: [&str; 10] = [
     "timeline.pane_bytes",
     "timeline.total_bytes",
     "timeline.max_age_mins",
+    "packs.review",
+    "packs.remote",
+    "packs.plugins",
+    "packs.teamwork",
+    "packs.automation",
+    "packs.browser",
 ];
 
 pub(crate) fn is_consent_key(key: &str) -> bool {
@@ -381,6 +388,9 @@ struct Set {
     client: Option<String>,
     #[serde(default)]
     config: bool,
+    /// Needed to turn a pack off while it holds live objects (running jobs, open browsers).
+    #[serde(default)]
+    confirm: bool,
 }
 #[derive(Deserialize, Default)]
 struct Query {
@@ -624,6 +634,9 @@ impl Runtime {
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
                 require_consent(d.key)?;
+                if let Some(new) = a.value.as_str() {
+                    self.pack_switch_allowed(d.key, new, a.confirm)?;
+                }
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let (changed, seq) = {
                     let mut s = self.settings.locked();
@@ -684,6 +697,9 @@ impl Runtime {
                         json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
                     );
                 }
+                if changed && a.client.is_none() {
+                    self.pack_setting_changed(&a.key);
+                }
                 if is_consent_key(&a.key) {
                     self.consent_settle();
                 }
@@ -723,6 +739,15 @@ impl Runtime {
                 };
                 for k in &keys {
                     require_consent(k)?;
+                }
+                for k in &keys {
+                    if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
+                        self.pack_switch_allowed(
+                            k,
+                            (d.default)().as_str().unwrap_or(""),
+                            a.confirm,
+                        )?;
+                    }
                 }
                 if keys.len() > 1 && !a.confirm {
                     return Err(err(
@@ -780,6 +805,9 @@ impl Runtime {
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),
                     );
+                }
+                for k in &changed {
+                    self.pack_setting_changed(k);
                 }
                 if keys.iter().any(|k| is_consent_key(k)) {
                     self.consent_settle();

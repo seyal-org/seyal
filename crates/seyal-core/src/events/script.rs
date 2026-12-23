@@ -10,10 +10,10 @@ use serde_json::{Map, Value, json};
 
 use crate::events::sched::{self, New};
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::call_low;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -108,7 +108,7 @@ mod lane_tests {
     }
 
     fn sub_state(rt: &std::sync::Arc<Runtime>, id: &str) -> (u64, u64, u64) {
-        let g = rt.more.d.locked();
+        let g = rt.more.automation.d.locked();
         let s = g.sched.subs.iter().find(|s| s.id == id).unwrap();
         (s.fires, s.failures, s.after_seq)
     }
@@ -157,7 +157,7 @@ mod lane_tests {
             pool::submit_in(Class::Subscription, hold(release.clone())).unwrap();
         }
         rt.emit("session.created", json!({"session": "sx"}));
-        let fired = fire_subs(&rt, crate::work::now_ms(), false);
+        let fired = fire_subs(&rt, crate::platform::now_ms(), false);
         assert_eq!(fired[0]["skipped"], "worker pool busy", "{fired:?}");
         assert_eq!(sub_state(&rt, &id), before, "nothing recorded");
         release.store(true, Ordering::SeqCst);
@@ -169,7 +169,7 @@ mod lane_tests {
             );
             std::thread::sleep(Duration::from_millis(5));
         }
-        let fired = fire_subs(&rt, crate::work::now_ms(), true);
+        let fired = fire_subs(&rt, crate::platform::now_ms(), true);
         assert_eq!(fired[0]["ok"], true, "{fired:?}");
         assert_eq!(sub_state(&rt, &id).0, 1);
     }
@@ -421,7 +421,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             };
             let scope = sched::check_action(rt, &action, &params)?;
             let id = {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.automation.d.locked();
                 if g.sched.subs.len() >= 64 {
                     return Err(err("limit", "too many subscriptions"));
                 }
@@ -441,7 +441,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     )
                 })
                 .flatten();
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.automation.d.locked();
             if g.sched.subs.len() >= 64 {
                 drop(g);
                 sched::withdraw_request(rt, request.as_deref());
@@ -465,25 +465,25 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ..Default::default()
             });
             drop(g);
-            rt.more.save();
+            rt.more.automation.save();
             Ok(
                 json!({"subscription": id, "needs_approval": scope != "read", "approved": false, "request": request}),
             )
         }
         "script.unsubscribe" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.automation.d.locked();
             let n = g.sched.subs.len();
             g.sched.subs.retain(|s| s.id != id);
             if n == g.sched.subs.len() {
                 return Err(err("not_found", "no such subscription"));
             }
             drop(g);
-            rt.more.save();
+            rt.more.automation.save();
             Ok(json!({"removed": id}))
         }
         "script.list" => {
-            let g = rt.more.d.locked();
+            let g = rt.more.automation.d.locked();
             Ok(json!({
                 "timers": g.sched.schedules.iter().filter(|s| s.owner.starts_with("script:")).map(|s| json!({"id": s.id, "owner": s.owner, "action": s.action, "runs": s.runs, "stopped": s.stopped})).collect::<Vec<_>>(),
                 "subscriptions": g.sched.subs.iter().map(|s| json!({"id": s.id, "owner": s.owner, "kinds": s.kinds, "action": s.action, "approved": sched::approved(&s.action, &s.params, &s.approved_hash), "request": s.request, "fires": s.fires, "max_fires": s.max_fires, "expires_ms": s.expires_ms})).collect::<Vec<_>>()}))
@@ -507,7 +507,7 @@ fn matches_kind(pat: &str, kind: &str) -> bool {
 /// skipped (the cursor moves past them once the handler ends), and handler errors stop a
 /// subscription after three. With `wait` the outcomes are returned; otherwise not awaited.
 pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
-    let subs: Vec<sched::Sub> = rt.more.d.locked().sched.subs.clone();
+    let subs: Vec<sched::Sub> = rt.more.automation.d.locked().sched.subs.clone();
     if subs.is_empty() {
         return vec![];
     }
@@ -579,14 +579,20 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
                 );
             }
             if let Some(why) = gone {
-                rt2.more.d.locked().sched.subs.retain(|x| x.id != s2.id);
+                rt2.more
+                    .automation
+                    .d
+                    .locked()
+                    .sched
+                    .subs
+                    .retain(|x| x.id != s2.id);
                 rt2.emit(
                     "script.subscription_ended",
                     json!({"subscription": s2.id, "reason": why}),
                 );
             }
             crate::runtime::families::clear_inflight(&rt2, &s2.id);
-            rt2.more.save();
+            rt2.more.automation.save();
             let _ = tx.send(json!({"subscription": s2.id, "ok": ok, "event": kind}));
         });
         match submitted {
@@ -607,7 +613,7 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
         }
     }
     if !dead.is_empty() {
-        let mut g = rt.more.d.locked();
+        let mut g = rt.more.automation.d.locked();
         g.sched
             .subs
             .retain(|s| !dead.iter().any(|(id, _)| *id == s.id));
@@ -619,13 +625,14 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
             );
         }
     }
-    rt.more.save();
+    rt.more.automation.save();
     fired
 }
 
 fn set_sub(rt: &Arc<Runtime>, id: &str, f: impl FnOnce(&mut sched::Sub)) {
     if let Some(s) = rt
         .more
+        .automation
         .d
         .locked()
         .sched

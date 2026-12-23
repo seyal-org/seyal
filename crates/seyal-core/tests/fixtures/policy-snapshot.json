@@ -275,6 +275,7 @@
     "notify.config": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false",
     "notify.log": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "notify.test": "scope=admin effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false",
+    "packs.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "pane.attach": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[session:session,pane:pane] approvable=true schedulable=true",
     "pane.balance": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "pane.break_out": "scope=control effect=mutate sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=true schedulable=true",
@@ -547,7 +548,8 @@
     "workspace.slot": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.create": "scope=control effect=execute sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true",
     "worktree.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true",
-    "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true"
+    "worktree.remove": "scope=control effect=destroy sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true",
+    "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true"
   },
-  "policy_revision": 12
+  "policy_revision": 13
 }

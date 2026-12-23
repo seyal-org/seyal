@@ -285,6 +285,8 @@ pub struct PluginHost {
     logs: Mutex<HashMap<String, VecDeque<Log>>>,
     links: Mutex<HashMap<String, Link>>,
     running: AtomicUsize,
+    /// Bumped by `stop_all`: a plugin process that started under an older value is killed.
+    epoch: AtomicUsize,
 }
 
 fn clip(s: &str) -> String {
@@ -316,7 +318,19 @@ impl PluginHost {
             logs: Mutex::new(HashMap::new()),
             links: Mutex::new(HashMap::new()),
             running: AtomicUsize::new(0),
+            epoch: AtomicUsize::new(0),
         }
+    }
+
+    /// Plugin processes running now (event hooks and actions).
+    pub(crate) fn processes(&self) -> usize {
+        self.hooks_running.load(Ordering::SeqCst) + self.running.load(Ordering::SeqCst)
+    }
+
+    /// Kills every plugin process running now; each ends within one poll. Later ones are not
+    /// affected (the pack being off refuses them instead).
+    pub(crate) fn stop_all(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     fn root(&self) -> PathBuf {
@@ -414,6 +428,7 @@ impl PluginHost {
             Some(p) => argv.iter().map(|a| p.map(a)).collect(),
             None => argv.to_vec(),
         };
+        let epoch = self.epoch.load(Ordering::SeqCst);
         let mut cmd = crate::childenv::command(&argv[0]);
         cmd.args(&argv[1..])
             .current_dir(&state)
@@ -441,7 +456,11 @@ impl PluginHost {
         let (status, timed_out) = loop {
             match c.try_wait() {
                 Ok(Some(s)) => break (s.code(), false),
-                Ok(None) if Instant::now() < end && !crate::runtime::lifecycle::cancelled() => {
+                Ok(None)
+                    if Instant::now() < end
+                        && !crate::runtime::lifecycle::cancelled()
+                        && self.epoch.load(Ordering::SeqCst) == epoch =>
+                {
                     std::thread::sleep(Duration::from_millis(10))
                 }
                 Err(_) => break (None, false),
@@ -780,23 +799,9 @@ fn copy_tree(
 }
 
 impl Runtime {
-    /// Scope of a plugin action, if `method` names an active plugin's action.
-    pub(crate) fn plugin_action_scope(&self, method: &str) -> Option<String> {
-        let (n, a) = split(method)?;
-        let pl = self.plugins.locked();
-        pl.items
-            .iter()
-            .find(|s| s.active && s.manifest.name == n)?
-            .manifest
-            .actions
-            .iter()
-            .find(|x| x.name == a)
-            .map(|x| x.scope.clone())
-    }
-
     /// Active plugins' actions for `actions.list`.
     pub(crate) fn plugin_action_specs(&self) -> Vec<Value> {
-        let pl = self.plugins.locked();
+        let pl = self.px().table.locked();
         pl.items
             .iter()
             .filter(|s| s.active)
@@ -813,7 +818,7 @@ impl Runtime {
     }
 
     pub(crate) fn plugin_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-        let host = &self.sx.plugins;
+        let host = &self.px().host;
         match m {
             "plugin.link" | "plugin.install" => {
                 let src = PathBuf::from(need(&p, "dir")?);
@@ -948,7 +953,7 @@ impl Runtime {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
                 let n = {
-                    let mut pl = self.plugins.locked();
+                    let mut pl = self.px().table.locked();
                     let n = pl.items.len();
                     pl.items.retain(|s| s.manifest.name != name);
                     n - pl.items.len()
@@ -977,7 +982,8 @@ impl Runtime {
                     ));
                 }
                 let busy = self
-                    .plugins
+                    .px()
+                    .table
                     .locked()
                     .items
                     .iter()
@@ -1005,7 +1011,7 @@ impl Runtime {
             }
             "plugin.disable" => {
                 let name = need(&p, "name")?;
-                let mut pl = self.plugins.locked();
+                let mut pl = self.px().table.locked();
                 let s = pl
                     .items
                     .iter_mut()
@@ -1047,11 +1053,11 @@ impl Runtime {
 
     /// `plugin.<name>.<action>`: argv from the approved manifest, params as JSON on stdin.
     fn plugin_action_run(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        let host = &self.sx.plugins;
+        let host = &self.px().host;
         let (name, action) =
             split(method).ok_or_else(|| err("unknown_method", format!("no action {method}")))?;
         let (a, manifest_active) = {
-            let pl = self.plugins.locked();
+            let pl = self.px().table.locked();
             let s = pl
                 .items
                 .iter()

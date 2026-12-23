@@ -148,7 +148,7 @@ impl Runtime {
             // A grant's agent keeps belonging to the grant under its new name (F09): renaming
             // is not a way out of revocation. (Lock order: agents, then tokens; nothing takes
             // them the other way round.)
-            for list in self.rx.tokens.locked().owned.values_mut() {
+            for list in self.st.tokens.locked().owned.values_mut() {
                 for e in list.iter_mut().filter(|e| e.0 == "agent" && e.1 == from) {
                     e.1 = to.to_string();
                 }

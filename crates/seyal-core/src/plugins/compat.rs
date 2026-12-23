@@ -14,10 +14,10 @@ use std::{path::Path, sync::Arc};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::private::write_durable;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -605,7 +605,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 str_arg(&p, "pane")?,
             );
             let argv = {
-                let pl = rt.plugins.locked();
+                let pl = rt.px().table.locked();
                 let s = pl
                     .items
                     .iter()

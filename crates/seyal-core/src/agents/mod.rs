@@ -28,6 +28,7 @@ pub mod attrib;
 pub mod discover;
 pub mod dispatch;
 mod handover;
+pub mod identify;
 pub mod integ;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
@@ -35,6 +36,8 @@ pub mod manifest;
 mod meta;
 mod ops;
 mod orch;
+pub mod profile;
+mod profile_store;
 mod ship;
 pub(crate) mod spawn;
 pub(crate) mod transcript;
@@ -135,7 +138,7 @@ impl Drop for EnvGuard {
     }
 }
 
-pub(crate) use crate::work::now_ms;
+pub(crate) use crate::platform::now_ms;
 
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
 pub(crate) fn sanitize(s: &str, max: usize, multiline: bool) -> String {
@@ -386,6 +389,19 @@ pub(crate) struct Inner {
 pub struct Ext {
     pub(crate) inner: Mutex<Inner>,
     pump: std::sync::atomic::AtomicBool,
+}
+
+impl Ext {
+    /// Agent state that starts from `manifest` (the bundled profiles plus the person's own).
+    pub(crate) fn new(manifest: manifest::Store) -> Ext {
+        Ext {
+            inner: Mutex::new(Inner {
+                manifest,
+                ..Default::default()
+            }),
+            pump: Default::default(),
+        }
+    }
 }
 
 impl Runtime {

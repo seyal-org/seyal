@@ -730,6 +730,19 @@ impl Runtime {
                 }
             }
             if why.is_none()
+                && let Some(crate::packs::Owner::Pack(id)) = crate::packs::owner_of(spec.name)
+                && self.pack_state(id) == crate::packs::PackState::Off
+            {
+                let title = crate::packs::pack(id).map_or(id, |p| p.title);
+                why = Some((
+                    "pack_off",
+                    format!(
+                        "the {title} pack is off; a person can turn it on (setting packs.{id})"
+                    ),
+                    Some(id.to_owned()),
+                ));
+            }
+            if why.is_none()
                 && let Some((code, reason)) = self.state_unavailable(spec.name, &a.context)
             {
                 why = Some((code, reason.to_owned(), None));

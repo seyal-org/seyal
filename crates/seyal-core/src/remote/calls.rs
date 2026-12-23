@@ -43,9 +43,11 @@ impl Runtime {
                     forward_agent: false,
                     keepalive_secs: Some(15),
                     managed_control: true,
+                    uid: token::random_hex(8).map_err(|e| err("internal", e.to_string()))?,
+                    extra: Default::default(),
                 };
                 profile::patch(&mut prof, &p).map_err(|e| err("invalid_params", e))?;
-                let mut h = self.rx.hosts.locked();
+                let mut h = self.rx().hosts.locked();
                 if h.profiles.len() >= MAX_PROFILES {
                     return Err(err("busy", "too many host profiles"));
                 }
@@ -58,7 +60,7 @@ impl Runtime {
                 h.next += 1;
                 prof.id = format!("h{}", h.next);
                 h.profiles.push(prof.clone());
-                self.rx.save_hosts(&h);
+                self.rx().save_hosts(&h);
                 drop(h);
                 self.emit("host.added", json!({"host_id": prof.id}));
                 let mut v = self.host_view(&prof);
@@ -74,7 +76,7 @@ impl Runtime {
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
                 {
-                    let mut h = self.rx.hosts.locked();
+                    let mut h = self.rx().hosts.locked();
                     if h.profiles
                         .iter()
                         .any(|x| x.label == new.label && x.id != new.id)
@@ -87,10 +89,13 @@ impl Runtime {
                     if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
                         *x = new.clone();
                     }
-                    self.rx.save_hosts(&h);
+                    self.rx().save_hosts(&h);
                 }
                 let dropped = profile::connection_changed(&old, &new)
-                    && matches!(self.rx.hosts.locked().conns.get(&old.id), Some(Conn::Up(_)));
+                    && matches!(
+                        self.rx().hosts.locked().conns.get(&old.id),
+                        Some(Conn::Up(_))
+                    );
                 if dropped {
                     self.disconnect(&old);
                 }
@@ -101,14 +106,14 @@ impl Runtime {
             "host.remove" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 self.disconnect(&prof);
-                let mut h = self.rx.hosts.locked();
+                let mut h = self.rx().hosts.locked();
                 h.profiles.retain(|x| x.id != prof.id);
                 h.conns.remove(&prof.id);
-                self.rx.save_hosts(&h);
+                self.rx().save_hosts(&h);
                 Ok(Value::Null)
             }
             "host.list" => {
-                let ps = self.rx.hosts.locked().profiles.clone();
+                let ps = self.rx().hosts.locked().profiles.clone();
                 Ok(json!(
                     ps.iter().map(|x| self.host_view(x)).collect::<Vec<_>>()
                 ))
@@ -122,6 +127,7 @@ impl Runtime {
                     return Ok(self.host_view(&prof));
                 }
                 self.grant_kind_admit("host")?;
+                self.note_remote_activity("connection", m, &prof.id);
                 let r = if prof.managed_control {
                     let r = self.start_master(&prof, to);
                     // The grant that brought the connection up owns it (revoking it disconnects).
@@ -165,7 +171,7 @@ impl Runtime {
             "host.status" => {
                 let prof = self.host(need(&p, "host_id")?)?;
                 let was_up = matches!(
-                    self.rx.hosts.locked().conns.get(&prof.id),
+                    self.rx().hosts.locked().conns.get(&prof.id),
                     Some(Conn::Up(_))
                 );
                 if prof.managed_control && was_up && !self.master_alive(&prof) {
@@ -203,7 +209,7 @@ impl Runtime {
             "forward.open" => self.forward_open(&p),
             "forward.socket" => self.forward_socket(&p),
             "forward.list" => {
-                let f = self.rx.fwd.locked();
+                let f = self.rx().fwd.locked();
                 let want = p["host_id"].as_str();
                 Ok(json!(
                     f.items
@@ -225,7 +231,7 @@ impl Runtime {
             "forward.close" => {
                 let id = need(&p, "forward_id")?;
                 let x = {
-                    let mut f = self.rx.fwd.locked();
+                    let mut f = self.rx().fwd.locked();
                     let i = f
                         .items
                         .iter()
@@ -234,7 +240,7 @@ impl Runtime {
                     f.items.remove(i)
                 };
                 let prof = self.host(&x.host_id)?;
-                if let Ok(Some(c)) = self.rx.ctl_path(&prof) {
+                if let Ok(Some(c)) = self.rx().ctl_path(&prof) {
                     let mut cmd = crate::childenv::command(ssh::program());
                     cmd.args(ssh::argv_forward(
                         &prof,
@@ -267,6 +273,7 @@ impl Runtime {
                 // Local side confined to authorized roots: an upload reads, a download writes.
                 // Opened below the root without following links, so a swap after the check cannot
                 // lead outside; the transfer then works on that open file.
+                self.note_remote_activity("copy", m, &prof.id);
                 let r = if m == "host.copy_to" {
                     let f = self.open_read(local)?;
                     copy::upload_file(&t, f, need(&p, "remote_path")?, &o)
@@ -618,17 +625,14 @@ impl Runtime {
                 ));
             }
         }
-        let placement = crate::runtime::SavedHostPlacement::parse(
-            a.pane.clone(),
-            &a.placement,
-            a.dir.as_deref(),
-        )?;
+        let placement =
+            crate::runtime::PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
         let prof = self.host(&a.host_id)?;
         prof.validate().map_err(|e| err("invalid_params", e))?;
         if self.model.locked().workspace_of_pane(&a.pane).is_none() {
             return Err(err("not_found", format!("no pane {}", a.pane)));
         }
-        let _handoff = self.saved_host_handoff.try_lock().map_err(|_| {
+        let _handoff = self.origin_handoff.try_lock().map_err(|_| {
             err(
                 "busy",
                 "saved-host pane startup overlaps live handoff; retry when handoff finishes",
@@ -644,21 +648,24 @@ impl Runtime {
         let port_route = prof
             .port
             .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
-        let result = self.spawn_saved_host_session(
+        let result = self.spawn_placed_session(
             &session,
             &ssh::pane_argv(&prof),
             placement,
             crate::runtime::state::SessMeta {
                 host: Some(endpoint.clone()),
-                saved_host_id: Some(prof.id.clone()),
-                saved_host_label: Some(prof.label.clone()),
-                saved_host_route: Some(format!(
-                    "{}|{}|{}|{}",
-                    prof.id,
-                    endpoint,
-                    port_route,
-                    prof.proxy_jump.as_deref().unwrap_or("")
-                )),
+                pane_origin: Some(crate::runtime::state::PaneOrigin {
+                    pack: "remote",
+                    id: prof.id.clone(),
+                    label: prof.label.clone(),
+                    route: format!(
+                        "{}|{}|{}|{}",
+                        prof.id,
+                        endpoint,
+                        port_route,
+                        prof.proxy_jump.as_deref().unwrap_or("")
+                    ),
+                }),
                 ..Default::default()
             },
         )?;

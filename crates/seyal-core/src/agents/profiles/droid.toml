@@ -1,0 +1,14 @@
+# Built-in profile for the `droid` kind (ADR-0006). Edit a copy in <config>/agents/droid.toml to override it.
+
+id = "droid"
+version = "2026.12.23.1"
+engine = 1
+display = "Droid"
+
+order = 7
+
+[detect]
+
+[launch]
+command = ["droid"]
+hide_presets = true

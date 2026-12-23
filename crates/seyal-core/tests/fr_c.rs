@@ -472,7 +472,6 @@ fn other_stores_are_versioned_migrate_from_old_files_with_backup_and_roll_back()
         ("settings", dir.join("settings.json")),
         ("tokens", dir.join("ext/tokens.json")),
         ("work", dir.join("work/work.json")),
-        ("more", dir.join("more/more.json")),
     ];
     {
         let rt = rt_in(&dir);

@@ -21,7 +21,7 @@ use std::time::Instant;
 
 impl Runtime {
     pub(crate) fn host(&self, id: &str) -> Result<Profile, ErrorBody> {
-        self.rx
+        self.rx()
             .hosts
             .locked()
             .profiles
@@ -31,21 +31,32 @@ impl Runtime {
             .ok_or_else(|| err("not_found", format!("no host {id}")))
     }
 
-    /// Whether the host's connection is up.
+    /// The local record of what is about to leave this machine for a saved host, written to the
+    /// event log before ssh starts (so it is there even if the link hangs): `kind` is
+    /// `connection`, `call`, `copy` or `forward`. Called only after the request passed its checks.
+    pub(crate) fn note_remote_activity(&self, kind: &str, action: &str, host_id: &str) {
+        self.emit(
+            "remote.activity",
+            json!({"kind": kind, "action": action, "host_id": host_id}),
+        );
+    }
+
+    /// Whether the host's connection is up. Never loads the remote state: no state, no connection.
     pub(crate) fn host_conn_up(&self, id: &str) -> bool {
-        matches!(self.rx.hosts.locked().conns.get(id), Some(Conn::Up(_)))
+        self.rx_if_started()
+            .is_some_and(|s| matches!(s.hosts.locked().conns.get(id), Some(Conn::Up(_))))
     }
 
     pub(crate) fn set_conn(&self, id: &str, c: Conn) {
         if matches!(c, Conn::Up(_)) {
             self.touch_host(id);
         }
-        self.rx.hosts.locked().conns.insert(id.into(), c);
+        self.rx().hosts.locked().conns.insert(id.into(), c);
     }
 
     /// Records an ssh failure on the host: auth failures stop further automatic attempts.
     pub(crate) fn note_fail(&self, id: &str, f: Fail, msg: &str) {
-        let mut h = self.rx.hosts.locked();
+        let mut h = self.rx().hosts.locked();
         // The same failure again is no news: a check may be repeated without announcing it twice.
         let (attempts, known) = match h.conns.get(id) {
             Some(Conn::Failed { attempts, fail, .. }) => (attempts + 1, *fail == f),
@@ -78,7 +89,7 @@ impl Runtime {
     }
 
     pub(crate) fn host_view(&self, p: &Profile) -> Value {
-        let h = self.rx.hosts.locked();
+        let h = self.rx().hosts.locked();
         let c = h.conns.get(&p.id).unwrap_or(&Conn::Down);
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
             "identity_file": p.identity_file, "proxy_jump": p.proxy_jump, "forward_agent": p.forward_agent,
@@ -110,7 +121,7 @@ impl Runtime {
         if force {
             return Ok(());
         }
-        let h = self.rx.hosts.locked();
+        let h = self.rx().hosts.locked();
         if let Some(Conn::Failed { fail, message, .. }) = h.conns.get(id)
             && matches!(fail, Fail::Auth | Fail::HostKey)
         {
@@ -126,7 +137,7 @@ impl Runtime {
     }
 
     pub(crate) fn transport(&self, p: &Profile, secs: u64) -> Result<SshTransport, ErrorBody> {
-        let ctl = self.rx.ctl_path(p).map_err(|e| err("internal", e))?;
+        let ctl = self.rx().ctl_path(p).map_err(|e| err("internal", e))?;
         Ok(SshTransport {
             args: ssh::argv(p, ctl.as_deref(), secs, &[]),
         })
@@ -160,7 +171,7 @@ impl Runtime {
     }
 
     pub(crate) fn master_alive(&self, p: &Profile) -> bool {
-        let Ok(Some(c)) = self.rx.ctl_path(p) else {
+        let Ok(Some(c)) = self.rx().ctl_path(p) else {
             return false;
         };
         let mut cmd = crate::childenv::command(ssh::program());
@@ -170,13 +181,13 @@ impl Runtime {
 
     pub(crate) fn start_master(&self, p: &Profile, to: Duration) -> Result<(), (Fail, String)> {
         let ctl = self
-            .rx
+            .rx()
             .ctl_path(p)
             .map_err(|e| (Fail::Other, e))?
             .ok_or((Fail::Other, "no control path".into()))?;
         let _ = std::fs::remove_file(&ctl); // stale socket from a dead master
         let errf = self
-            .rx
+            .rx()
             .ctl_dir()
             .map_err(|e| (Fail::Other, e))?
             .join(format!("{}.err", p.id));
@@ -220,13 +231,14 @@ impl Runtime {
 
     pub(crate) fn drop_forwards(&self, host_id: &str, p: Option<&Profile>) {
         let gone: Vec<Fwd> = {
-            let mut f = self.rx.fwd.locked();
+            let mut f = self.rx().fwd.locked();
             let (g, keep): (Vec<_>, Vec<_>) = f.items.drain(..).partition(|x| x.host_id == host_id);
             f.items = keep;
             g
         };
         for x in gone {
-            if let (Some(p), Ok(Some(c))) = (p, p.map(|p| self.rx.ctl_path(p)).unwrap_or(Ok(None)))
+            if let (Some(p), Ok(Some(c))) =
+                (p, p.map(|p| self.rx().ctl_path(p)).unwrap_or(Ok(None)))
             {
                 let mut cmd = crate::childenv::command(ssh::program());
                 cmd.args(ssh::argv_forward(
@@ -250,7 +262,7 @@ impl Runtime {
     pub(crate) fn disconnect(&self, p: &Profile) {
         // Cancel our forwards first, then end the master (which also ends anything left).
         self.drop_forwards(&p.id, Some(p));
-        if let Ok(Some(c)) = self.rx.ctl_path(p) {
+        if let Ok(Some(c)) = self.rx().ctl_path(p) {
             let _ = exit_master(p, &c);
             let _ = std::fs::remove_file(c);
         }

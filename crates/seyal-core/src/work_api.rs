@@ -9,9 +9,10 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
 use crate::{
+    platform::now_ms,
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
-    work::{self, Item, Outcome, Stage, Store, Verification, VerifyConfig, WorkErr, now_ms},
+    work::{self, Item, Outcome, Stage, Store, Verification, VerifyConfig, WorkErr},
 };
 
 pub(crate) fn handles(m: &str) -> bool {

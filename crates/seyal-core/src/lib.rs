@@ -70,6 +70,7 @@ runtime_modules! {
     mod pane_peer;
     mod pane_new;
     mod pane_spawn;
+    pub mod packs;
     pub mod paging;
     pub mod policy;
     mod power;

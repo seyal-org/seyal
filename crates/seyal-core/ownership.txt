@@ -84,6 +84,7 @@ work_review.rs work
 vcs.rs work
 vcs work
 vcs_api.rs work
+worktree_repos.rs work
 gitsafe.rs work
 gitsafe_tests.rs work
 # security: callers, scopes, approvals, secrets
@@ -114,6 +115,7 @@ runtime/mod.rs kernel
 runtime/call.rs kernel
 runtime/actions.rs kernel
 runtime/families.rs kernel
+runtime/more_store.rs kernel
 runtime/scripting.rs kernel
 runtime/scripting_specs.rs kernel
 runtime/help.rs kernel
@@ -127,6 +129,7 @@ runtime/idle_tests.rs kernel
 runtime/layout_ids.rs kernel
 runtime/layout_id_tests.rs kernel
 schema.rs kernel
+packs kernel
 presentation.rs kernel
 api_schema.rs kernel
 # adapters: transports and clients of the runtime

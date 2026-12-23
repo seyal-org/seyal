@@ -495,7 +495,10 @@ impl Runtime {
                 self.extension_action(method)
                     .map(|a| a.spec.scope.to_string())
             })
-            .or_else(|| self.plugin_action_scope(method))
+            .or_else(|| {
+                self.packs
+                    .action_scope(self, &crate::access::current(), method)
+            })
     }
 
     /// The policy of any action this runtime serves: built-in, application extension or plugin.
@@ -507,7 +510,9 @@ impl Runtime {
         if let Some(a) = self.extension_action(method) {
             return Some(crate::policy::Policy::dynamic(a.spec.scope));
         }
-        let scope = self.plugin_action_scope(method)?;
+        let scope = self
+            .packs
+            .action_scope(self, &crate::access::current(), method)?;
         crate::policy::static_scope(&scope).map(crate::policy::Policy::dynamic)
     }
 

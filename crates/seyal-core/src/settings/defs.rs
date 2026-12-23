@@ -651,6 +651,42 @@ pub const DEFS: &[Def] = &[
         description: "Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size",
     },
     Def {
+        key: "packs.review",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Review: work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints and git helpers. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.remote",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Remote: saved hosts, remote execution and files, port forwards, compose and services. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.plugins",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Plugins: plugins, the marketplace, skills, bridges, compatibility verbs, blocks and views, and every plugin-registered action. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.teamwork",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Teamwork: agent-to-agent work (delegation, handover, results, mail, fan-out, dispatch, tasks, threads and context). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.automation",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Automation: jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools and job secrets. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.browser",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Browser: the agent browser (browser.* actions). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
         key: "mcp.profile",
         kind: Kind::Choice(&["curated", "full"]),
         default: || json!("curated"),

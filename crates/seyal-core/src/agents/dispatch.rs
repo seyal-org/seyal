@@ -17,8 +17,8 @@ use crate::childenv::run_bounded;
 use crate::gitsafe::git;
 use crate::gitsafe::tree_state;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
-use crate::work::now_ms;
 use crate::{
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err},
@@ -168,7 +168,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 }
 
 fn policy_view(rt: &Arc<Runtime>) -> Value {
-    let g = rt.more.d.locked();
+    let g = rt.more.teamwork.d.locked();
     json!({"policy": g.dispatch.policy, "launched": g.dispatch.launched.len(), "never": ["answers approvals", "restarts a task it launched before", "starts work while paused"]})
 }
 
@@ -176,7 +176,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "dispatch.policy" => {
             {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.teamwork.d.locked();
                 let pol = &mut g.dispatch.policy;
                 if let Some(mode) = p["mode"].as_str() {
                     if !matches!(mode, "manual" | "pull" | "auto") {
@@ -260,13 +260,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         .collect();
                 }
             }
-            rt.more.save();
+            rt.more.teamwork.save();
             Ok(policy_view(rt))
         }
         "dispatch.status" => Ok(policy_view(rt)),
         "dispatch.offer" => {
             let agent = str_arg(&p, "agent")?;
-            let mode = rt.more.d.locked().dispatch.policy.mode.clone();
+            let mode = rt.more.teamwork.d.locked().dispatch.policy.mode.clone();
             let no = |why: &str| Ok(json!({"offered": false, "reason": why, "task": null}));
             if mode == "manual" {
                 return no("manual mode: pick a task yourself (task.list)");
@@ -296,7 +296,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "the agent has not explicitly finished a task; a turn ending is not completion",
                 );
             }
-            let ask = rt.more.d.locked().dispatch.policy.ask_first.clone();
+            let ask = rt
+                .more
+                .teamwork
+                .d
+                .locked()
+                .dispatch
+                .policy
+                .ask_first
+                .clone();
             let next = tasks
                 .iter()
                 .filter(|t| {
@@ -311,20 +319,20 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "dispatch.pause" => {
-            rt.more.d.locked().dispatch.policy.paused = Some(clip(
+            rt.more.teamwork.d.locked().dispatch.policy.paused = Some(clip(
                 p["reason"].as_str().unwrap_or("paused by request"),
                 200,
             ));
-            rt.more.save();
+            rt.more.teamwork.save();
             Ok(policy_view(rt))
         }
         "dispatch.resume" => {
             {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.teamwork.d.locked();
                 g.dispatch.policy.paused = None;
                 g.dispatch.policy.consecutive_failures = 0;
             }
-            rt.more.save();
+            rt.more.teamwork.save();
             Ok(policy_view(rt))
         }
         "dispatch.provider_limit" => {
@@ -335,8 +343,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .map(|x| format!(" by {}", clip(x, 40)))
                     .unwrap_or_default()
             );
-            rt.more.d.locked().dispatch.policy.paused = Some(why);
-            rt.more.save();
+            rt.more.teamwork.d.locked().dispatch.policy.paused = Some(why);
+            rt.more.teamwork.save();
             Ok(policy_view(rt))
         }
         "dispatch.report_outcome" => {
@@ -344,7 +352,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .as_bool()
                 .ok_or_else(|| err("invalid_params", "ok:bool"))?;
             let tripped = {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.teamwork.d.locked();
                 let pol = &mut g.dispatch.policy;
                 pol.consecutive_failures = if ok { 0 } else { pol.consecutive_failures + 1 };
                 if pol.consecutive_failures >= pol.failure_cutoff && pol.paused.is_none() {
@@ -357,9 +365,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     false
                 }
             };
-            rt.more.save();
+            rt.more.teamwork.save();
             Ok(
-                json!({"consecutive_failures": rt.more.d.locked().dispatch.policy.consecutive_failures, "tripped": tripped}),
+                json!({"consecutive_failures": rt.more.teamwork.d.locked().dispatch.policy.consecutive_failures, "tripped": tripped}),
             )
         }
         "dispatch.tick" => Ok(tick(rt, p["now_ms"].as_u64().unwrap_or_else(now_ms))),
@@ -374,7 +382,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
 /// Runs one automatic dispatch pass on the worker pool (never on the scheduler thread), at
 /// most one at a time.
 pub fn auto_tick(rt: &Arc<Runtime>) {
-    if rt.more.d.locked().dispatch.policy.mode != "auto" {
+    if rt.more.teamwork.d.locked().dispatch.policy.mode != "auto" {
         return;
     }
     if !crate::runtime::families::mark_inflight(rt, "dispatch.auto") {
@@ -393,7 +401,7 @@ pub fn auto_tick(rt: &Arc<Runtime>) {
 
 fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     let skip = |why: &str| json!({"launched": null, "skipped": why});
-    let pol = rt.more.d.locked().dispatch.policy.clone();
+    let pol = rt.more.teamwork.d.locked().dispatch.policy.clone();
     if pol.mode != "auto" {
         return skip("mode is not auto");
     }
@@ -412,8 +420,8 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         }
     }
     if pol.consecutive_failures >= pol.failure_cutoff {
-        rt.more.d.locked().dispatch.policy.paused = Some("failure cutoff".into());
-        rt.more.save();
+        rt.more.teamwork.d.locked().dispatch.policy.paused = Some("failure cutoff".into());
+        rt.more.teamwork.save();
         return skip("failure cutoff reached; paused until resumed");
     }
     let live: Vec<String> = rt
@@ -426,6 +434,7 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         .collect();
     let active = rt
         .more
+        .teamwork
         .d
         .locked()
         .dispatch
@@ -455,6 +464,7 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         .unwrap_or_default();
     let launched_before: Vec<String> = rt
         .more
+        .teamwork
         .d
         .locked()
         .dispatch
@@ -485,13 +495,13 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     );
     let fail = |why: String| {
         {
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.teamwork.d.locked();
             g.dispatch.policy.consecutive_failures += 1;
             g.dispatch
                 .launched
                 .push(json!({"task": tid, "agent": null, "at_ms": now, "failed": why}));
         }
-        rt.more.save();
+        rt.more.teamwork.save();
         json!({"launched": null, "failed": why, "cleaned_up": true})
     };
     let mut start = json!({"name": name, "kind": preset["kind"]});
@@ -515,12 +525,13 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         return fail(format!("prompt: {}", e.code));
     }
     rt.more
+        .teamwork
         .d
         .locked()
         .dispatch
         .launched
         .push(json!({"task": tid, "agent": name, "at_ms": now}));
-    rt.more.save();
+    rt.more.teamwork.save();
     rt.emit("dispatch.launched", json!({"task": tid, "agent": name}));
     json!({"launched": {"task": tid, "agent": name}})
 }

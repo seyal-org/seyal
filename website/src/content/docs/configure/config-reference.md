@@ -129,6 +129,17 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or (**Not in release 2026.12.16**) an OSC 9 or OSC 777 notification. |
 
+### Packs
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `packs.review` | `"on"` | `on` or `off` for the Review (work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints, git helpers) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.remote` | `"on"` | `on` or `off` for the Remote (saved hosts, remote execution and files, port forwards, compose, services) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.plugins` | `"on"` | `on` or `off` for the Plugins (plugins, marketplace, skills, bridges, compatibility verbs, blocks, views and plugin actions) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.teamwork` | `"on"` | `on` or `off` for the Teamwork (delegation, handover, results, mail, fan-out, dispatch, tasks, threads, context) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.automation` | `"on"` | `on` or `off` for the Automation (jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools, job secrets) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.browser` | `"on"` | `on` or `off` for the Browser (the agent browser) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+
 ### Privacy & recording
 
 | Key | Default | Use |

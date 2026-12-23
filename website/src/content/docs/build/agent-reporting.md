@@ -20,6 +20,39 @@ Use a rising `seq`. Report `blocked` when you need input or approval, `done` whe
 
 Seyal shows what it observes as well as what you report. A question still visible on screen keeps the pane marked as needing the user until the screen changes.
 
+## Add an agent with a profile file
+
+**Not in release 2026.12.16.** On the development branch a new agent is a data file, not a code change. Save one TOML file per agent as `agents/<id>.toml` in your Seyal config folder (next to `config.toml`; it follows `$SEYAL_CONFIG` and `$XDG_CONFIG_HOME`). The file name must match `id`. Seyal reads the folder at startup.
+
+```toml
+id = "example"
+version = "1"
+engine = 1
+display = "Example Agent"
+
+[detect]
+process_names = ["example"]        # the program name; `npx example` and `node .../example/cli.js` count too
+identify = ["example agent"]       # screen text that confirms it
+
+[launch]
+command = ["example"]
+resume = ["example", "--resume", "{session}"]   # leave out when the agent cannot resume
+model_args = ["--model", "{value}"]
+models = ["small", "large"]
+default_permission = "default"
+
+[[launch.permissions]]
+name = "default"
+args = []
+weakens = false
+```
+
+An unknown key is an error that names the key and its line, so a misspelling never silently weakens a rule. A file that is not accepted is listed in `agent.manifest` under `problems`, and the rest still load. A file you write for a built-in agent replaces only the sections you name; the others keep their built-in values.
+
+You can also send a profile to a running Seyal with `agent.manifest_load` (a path, or the file's text in the `json` field). A profile that changes what runs needs the approve scope. A profile loaded that way is kept across restarts in `agent-profiles.json` in the state folder; a file in your config folder wins over it. `agent.manifest_rollback` undoes the last load.
+
+An agent is recognized by its program name, by the script an interpreter such as `node` runs, or by the package a launcher such as `npx` starts. If nothing matches, or two agents match, Seyal leaves it unidentified instead of guessing.
+
 ## Verify in the user interface
 
 Run the agent in a pane, trigger a lifecycle transition, and run `seyal --ctl agent.list` from a separate shell. Confirm that the state and source apply to the intended agent. A reported state is a claim. The user can open the pane to inspect the actual prompt or result.

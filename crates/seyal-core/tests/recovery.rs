@@ -1085,8 +1085,10 @@ fn an_unreadable_hosts_file_is_never_replaced_by_an_empty_one() {
     fs::write(&f, &body).unwrap();
     fs::set_permissions(&f, fs::Permissions::from_mode(0o000)).unwrap();
     let rt = rt_in(&d);
-    fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
+    // The Remote pack reads hosts.json when it is first used (here: core.health asks for its
+    // store), not at boot, so the file stays unreadable until that first read.
     let h = health(&rt);
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(
         h["frozen_stores"],
         json!([{"store": "hosts", "reason": "unreadable"}])

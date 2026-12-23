@@ -209,7 +209,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     // Keep this decision serialized with saved-host PTY startup through publication. The
     // handoff wire format cannot safely transfer a saved-host process's execution identity or
     // grant ownership to an older successor.
-    let _saved_host_guard = rt.saved_host_handoff.try_lock().map_err(|_| {
+    let _origin_guard = rt.origin_handoff.try_lock().map_err(|_| {
         err(
             "busy",
             "saved-host pane startup overlaps live handoff; retry when handoff finishes",
@@ -225,7 +225,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         let sessions = rt.sessions.locked();
         let meta = rt.st.meta.locked();
         sessions.iter().any(|(id, session)| {
-            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.saved_host_id.is_some())
+            !session.snapshot().exited && meta.get(id).is_some_and(|m| m.pane_origin.is_some())
         })
     };
     if has_saved_host {
@@ -271,6 +271,9 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
                 "{running} job(s) running; jobs are not handed off. Wait for them or use core.stop restart (a cold restart)"
             ),
         ));
+    }
+    if let Some(why) = rt.packs.handoff_blockers(rt).first() {
+        return Err(err("busy", why.clone()));
     }
     let mut parts = vec![];
     let mut sessions = vec![];

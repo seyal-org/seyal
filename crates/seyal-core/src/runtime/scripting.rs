@@ -60,7 +60,6 @@ type Hook = Box<dyn Fn() + Send + Sync>;
 
 pub struct State {
     pub(crate) dir: Option<PathBuf>,
-    pub(crate) plugins: Arc<PluginHost>,
     pub(crate) buffers: Mutex<paste::Buffers>,
     pub(crate) modes: Mutex<HashMap<String, copymode::CopyMode>>,
     pub(crate) recorders: Mutex<HashMap<String, Rec>>,
@@ -92,7 +91,6 @@ impl State {
 
     pub fn new(dir: Option<PathBuf>) -> State {
         State {
-            plugins: Arc::new(PluginHost::new(dir.clone())),
             dir,
             buffers: Mutex::default(),
             modes: Mutex::default(),

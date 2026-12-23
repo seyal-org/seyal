@@ -107,13 +107,13 @@ pub const SPECS: &[ActionSpec] = &[
 /// reply stays inside a screen-class frame (`docs/limits.md`).
 const MAX_SNAPSHOT_LINES: usize = 10_000;
 
-pub fn handles(m: &str) -> bool {
+pub(crate) fn handles(m: &str) -> bool {
     m.starts_with("browser.")
 }
 
 #[derive(Default)]
 pub struct Browsers {
-    open: Mutex<BTreeMap<String, Arc<Browser>>>,
+    pub(crate) open: Mutex<BTreeMap<String, Arc<Browser>>>,
     next: Mutex<u64>,
     /// Reserved while starting, so the instance cap holds under concurrent opens.
     starting: Mutex<usize>,
@@ -186,19 +186,13 @@ impl Runtime {
         base.join("browser")
     }
 
-    fn browser_get(&self, id: &str) -> Result<Arc<Browser>, ErrorBody> {
-        let b = self
-            .browsers
-            .open
-            .locked()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| {
-                err(
-                    "not_found",
-                    format!("no browser {id}; browser.list shows yours"),
-                )
-            })?;
+    fn browser_get(&self, bs: &Browsers, id: &str) -> Result<Arc<Browser>, ErrorBody> {
+        let b = bs.open.locked().get(id).cloned().ok_or_else(|| {
+            err(
+                "not_found",
+                format!("no browser {id}; browser.list shows yours"),
+            )
+        })?;
         if !may_use(&b, &caller_panes()) {
             // Same answer as a missing one: another pane's browser is not even disclosed.
             return Err(err(
@@ -209,11 +203,11 @@ impl Runtime {
         Ok(b)
     }
 
-    fn browser_open(self: &Arc<Self>, a: &A) -> CallResult {
+    fn browser_open(self: &Arc<Self>, bs: &Browsers, a: &A) -> CallResult {
         let max = self.setting_int("browser.max_instances").max(1) as usize;
         {
-            let mut starting = self.browsers.starting.locked();
-            if self.browsers.open.locked().len() + *starting >= max {
+            let mut starting = bs.starting.locked();
+            if bs.open.locked().len() + *starting >= max {
                 return Err(err(
                     "limit",
                     format!(
@@ -229,7 +223,7 @@ impl Runtime {
                 *self.0.locked() -= 1;
             }
         }
-        let _release = Release(&self.browsers.starting);
+        let _release = Release(&bs.starting);
 
         let exe = discover::find(&self.setting_str("browser.executable")).map_err(|tried| {
             err(
@@ -241,7 +235,7 @@ impl Runtime {
             )
         })?;
         let id = {
-            let mut n = self.browsers.next.locked();
+            let mut n = bs.next.locked();
             *n += 1;
             format!("b{n}")
         };
@@ -296,7 +290,7 @@ impl Runtime {
                 }
             }
         }
-        self.browsers.open.locked().insert(id.clone(), browser);
+        bs.open.locked().insert(id.clone(), browser);
         self.emit(
             "browser.opened",
             json!({"browser": id, "owner_pane": owner, "headed": headed}),
@@ -305,15 +299,19 @@ impl Runtime {
         Ok(out)
     }
 
-    pub(crate) fn browser_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+    pub(crate) fn browser_call(
+        self: &Arc<Self>,
+        bs: &Browsers,
+        method: &str,
+        p: Value,
+    ) -> CallResult {
         let a: A = params(p)?;
         let timeout = |d: u64| Duration::from_millis(a.timeout_ms.unwrap_or(d).min(600_000));
         match method {
-            "browser.open" => self.browser_open(&a),
+            "browser.open" => self.browser_open(bs, &a),
             "browser.list" => {
                 let panes = caller_panes();
-                let list: Vec<Arc<Browser>> =
-                    self.browsers.open.locked().values().cloned().collect();
+                let list: Vec<Arc<Browser>> = bs.open.locked().values().cloned().collect();
                 let infos: Vec<Value> = list
                     .iter()
                     .filter(|b| may_use(b, &panes))
@@ -323,14 +321,14 @@ impl Runtime {
             }
             "browser.close" => {
                 let id = need(&a.browser, "browser")?;
-                let b = self.browser_get(id)?;
-                self.browsers.open.locked().remove(id);
+                let b = self.browser_get(bs, id)?;
+                bs.open.locked().remove(id);
                 b.close();
                 self.emit("browser.closed", json!({"browser": id}));
                 Ok(json!({"closed": id}))
             }
             _ => {
-                let b = self.browser_get(need(&a.browser, "browser")?)?;
+                let b = self.browser_get(bs, need(&a.browser, "browser")?)?;
                 if !b.alive() && method != "browser.events" {
                     return Err(err(
                         "browser_closed",

@@ -161,6 +161,8 @@ const STORES: &[&str] = &[
     "hosts.json",
     "work.json",
     "more.json",
+    // Agent profiles loaded through `agent.manifest_load` (`agents/profile_store.rs`).
+    "agent-profiles.json",
     "more",
     "work",
     "jobs",
@@ -360,6 +362,7 @@ impl Runtime {
     pub fn read_roots(&self) -> Vec<PathBuf> {
         let mut v: Vec<PathBuf> = self
             .more
+            .core
             .d
             .lock()
             .unwrap_or_else(|e| e.into_inner())

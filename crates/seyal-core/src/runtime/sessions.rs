@@ -4,7 +4,7 @@ use super::*;
 use crate::sync::LockExt;
 
 #[derive(Debug)]
-pub(crate) enum SavedHostPlacement {
+pub(crate) enum PanePlacement {
     Split {
         anchor: String,
         dir: crate::layout::Dir,
@@ -14,7 +14,7 @@ pub(crate) enum SavedHostPlacement {
     },
 }
 
-impl SavedHostPlacement {
+impl PanePlacement {
     /// Parses saved-host pane placement in the runtime layer that owns layout directions.
     pub(crate) fn parse(
         anchor: String,
@@ -42,14 +42,14 @@ impl SavedHostPlacement {
     }
 }
 
-/// Layout ids a saved-host launch took before its program started (the tab only for a new tab).
+/// Layout ids a pack-placed launch (a saved-host pane) took before its program started (the tab only for a new tab).
 pub(crate) struct HeldIds {
     pane: String,
     tab: Option<String>,
 }
 
 #[derive(Debug)]
-pub(crate) struct SavedHostPlacementResult {
+pub(crate) struct PlacedSession {
     pub pane: String,
     pub tab: String,
 }
@@ -201,6 +201,29 @@ impl Runtime {
         )
     }
 
+    /// A session whose program talks to `host` (an ssh pane opened by `remote.session`): no pane
+    /// yet, and the host recorded in its metadata.
+    pub(crate) fn new_session_on_host(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        host: &str,
+    ) -> Result<String, ErrorBody> {
+        self.new_session_for_with_meta(
+            argv,
+            cols,
+            rows,
+            None,
+            &[],
+            PaneRef::None,
+            crate::runtime::state::SessMeta {
+                host: Some(host.to_owned()),
+                ..Default::default()
+            },
+        )
+    }
+
     #[allow(
         clippy::too_many_arguments,
         reason = "one argument per child launch field plus metadata published with the session"
@@ -312,26 +335,24 @@ impl Runtime {
         clippy::too_many_arguments,
         reason = "placement launch carries its child and layout transaction"
     )]
-    pub(crate) fn spawn_saved_host_session(
+    pub(crate) fn spawn_placed_session(
         &self,
         id: &str,
         argv: &[String],
-        placement: SavedHostPlacement,
+        placement: PanePlacement,
         metadata: crate::runtime::state::SessMeta,
-    ) -> Result<SavedHostPlacementResult, ErrorBody> {
+    ) -> Result<PlacedSession, ErrorBody> {
         // The layout ids first: a launch refused for them never starts ssh.
         let held = {
             let mut model = self.model.locked();
             match &placement {
-                SavedHostPlacement::Split { .. } => model
+                PanePlacement::Split { .. } => model
                     .issue_pane_id()
                     .map(|pane| HeldIds { pane, tab: None }),
-                SavedHostPlacement::NewTab { .. } => {
-                    model.issue_tab_ids().map(|(tab, pane)| HeldIds {
-                        pane,
-                        tab: Some(tab),
-                    })
-                }
+                PanePlacement::NewTab { .. } => model.issue_tab_ids().map(|(tab, pane)| HeldIds {
+                    pane,
+                    tab: Some(tab),
+                }),
             }
             .map_err(crate::layout::LayoutError::into_error)?
         };
@@ -365,8 +386,8 @@ impl Runtime {
         pane: PaneRef<'_>,
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
-        placement: Option<(SavedHostPlacement, HeldIds)>,
-    ) -> Result<Option<SavedHostPlacementResult>, ErrorBody> {
+        placement: Option<(PanePlacement, HeldIds)>,
+    ) -> Result<Option<PlacedSession>, ErrorBody> {
         #[cfg(test)]
         if self
             .test_rejected_cleanup_saturated
@@ -564,11 +585,19 @@ impl Runtime {
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
             (Some((target, held)), Some(model)) => {
                 let saved = crate::layout::SavedHost {
-                    id: metadata.saved_host_id.clone().unwrap_or_default(),
-                    label: metadata.saved_host_label.clone().unwrap_or_default(),
+                    id: metadata
+                        .pane_origin
+                        .as_ref()
+                        .map(|o| o.id.clone())
+                        .unwrap_or_default(),
+                    label: metadata
+                        .pane_origin
+                        .as_ref()
+                        .map(|o| o.label.clone())
+                        .unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
                 };
-                commit_saved_host_placement(model, id, target, held, saved).map(|result| {
+                commit_pane_placement(model, id, target, held, saved).map(|result| {
                     if let Some(before) = shape_before.as_ref() {
                         model.remember_active_tab();
                         model.settle_topology(before, balance.unwrap_or(true));
@@ -716,6 +745,7 @@ impl Runtime {
     }
 
     pub(crate) fn end_session(&self, id: &str) {
+        self.packs.on_session_end(self, id);
         let (ended, retired_credentials) = {
             let mut sessions = self.sessions.locked();
             let ended = sessions.remove(id);
@@ -1013,15 +1043,15 @@ impl Runtime {
     }
 }
 
-fn commit_saved_host_placement(
+fn commit_pane_placement(
     model: &mut crate::layout::Model,
     session: &str,
-    placement: &SavedHostPlacement,
+    placement: &PanePlacement,
     held: &HeldIds,
     saved_host: crate::layout::SavedHost,
-) -> Result<SavedHostPlacementResult, ErrorBody> {
+) -> Result<PlacedSession, ErrorBody> {
     let (pane, tab) = match placement {
-        SavedHostPlacement::Split { anchor, dir } => {
+        PanePlacement::Split { anchor, dir } => {
             let tab = model
                 .workspaces
                 .iter()
@@ -1042,7 +1072,7 @@ fn commit_saved_host_placement(
                 .map_err(super::layout_call::le)?;
             (pane, tab)
         }
-        SavedHostPlacement::NewTab { anchor } => {
+        PanePlacement::NewTab { anchor } => {
             let workspace = model
                 .workspace_of_pane(anchor)
                 .ok_or_else(|| err("not_found", format!("no pane {anchor}")))?;
@@ -1063,7 +1093,7 @@ fn commit_saved_host_placement(
         .find(|entry| entry.id == pane)
         .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
     record.saved_host = Some(saved_host);
-    Ok(SavedHostPlacementResult { pane, tab })
+    Ok(PlacedSession { pane, tab })
 }
 
 #[cfg(test)]
@@ -1073,31 +1103,31 @@ mod tests {
     #[test]
     fn saved_host_placement_parser_owns_layout_direction_and_validation() {
         assert!(matches!(
-            SavedHostPlacement::parse("p1".into(), "split", None),
-            Ok(SavedHostPlacement::Split {
+            PanePlacement::parse("p1".into(), "split", None),
+            Ok(PanePlacement::Split {
                 dir: crate::layout::Dir::Right,
                 ..
             })
         ));
         assert!(matches!(
-            SavedHostPlacement::parse("p1".into(), "split", Some("down")),
-            Ok(SavedHostPlacement::Split {
+            PanePlacement::parse("p1".into(), "split", Some("down")),
+            Ok(PanePlacement::Split {
                 dir: crate::layout::Dir::Down,
                 ..
             })
         ));
         assert!(matches!(
-            SavedHostPlacement::parse("p1".into(), "new_tab", None),
-            Ok(SavedHostPlacement::NewTab { .. })
+            PanePlacement::parse("p1".into(), "new_tab", None),
+            Ok(PanePlacement::NewTab { .. })
         ));
         assert_eq!(
-            SavedHostPlacement::parse("p1".into(), "new_tab", Some("right"))
+            PanePlacement::parse("p1".into(), "new_tab", Some("right"))
                 .unwrap_err()
                 .code,
             "invalid_params"
         );
         assert_eq!(
-            SavedHostPlacement::parse("p1".into(), "split", Some("left"))
+            PanePlacement::parse("p1".into(), "split", Some("left"))
                 .unwrap_err()
                 .code,
             "invalid_params"
@@ -1128,17 +1158,20 @@ mod tests {
         }));
         let cursor = rt.last_seq();
         let error = crate::access::with_caller(Some(caller), || {
-            rt.spawn_saved_host_session(
+            rt.spawn_placed_session(
                 "s900",
                 &["/bin/sh".into(), "-c".into(), "exec sleep 30".into()],
-                SavedHostPlacement::Split {
+                PanePlacement::Split {
                     anchor: "missing-pane".into(),
                     dir: crate::layout::Dir::Right,
                 },
                 crate::runtime::state::SessMeta {
-                    saved_host_id: Some("h1".into()),
-                    saved_host_label: Some("saved".into()),
-                    saved_host_route: Some("h1|host".into()),
+                    pane_origin: Some(crate::runtime::state::PaneOrigin {
+                        pack: "remote",
+                        id: "h1".into(),
+                        label: "saved".into(),
+                        route: "h1|host".into(),
+                    }),
                     host: Some("me@host".into()),
                     ..Default::default()
                 },
@@ -1292,7 +1325,7 @@ mod tests {
             serde_json::to_vec(&json!({"store_schema":1,"data":rows})).unwrap(),
         )
         .unwrap();
-        *rt.rx.tokens.locked() = crate::security::token::Tokens::load(Some(file.clone()));
+        *rt.st.tokens.locked() = crate::security::token::Tokens::load(Some(file.clone()));
 
         let restored = rt.cold_restore();
         assert!(

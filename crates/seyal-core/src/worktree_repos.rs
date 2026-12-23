@@ -39,13 +39,13 @@ pub(crate) fn remember(rt: &Runtime, repo: &Path) {
     };
     let root = root.to_string_lossy().into_owned();
     {
-        let mut d = rt.more.d.locked();
+        let mut d = rt.more.review.d.locked();
         let known = &mut d.worktree_repos;
         known.retain(|r| r != &root);
         known.insert(0, root);
         known.truncate(MAX_KNOWN);
     }
-    rt.more.save();
+    rt.more.review.save();
 }
 
 /// The folders of local panes (no remote session: its folder is not on this machine), with the
@@ -133,6 +133,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     // Only as many remembered repositories as are ever kept, whatever the file holds.
     let known: Vec<String> = rt
         .more
+        .review
         .d
         .locked()
         .worktree_repos
