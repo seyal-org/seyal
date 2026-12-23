@@ -207,7 +207,11 @@ impl Policy {
             targets.join(","),
             self.approvable,
             self.schedulable,
-            family_of(name).unwrap_or(if is_family_status(name) { "status" } else { "-" })
+            family_of(name).unwrap_or(if is_family_status(name) {
+                "status"
+            } else {
+                "-"
+            })
         )
     }
 }

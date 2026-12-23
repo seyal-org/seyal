@@ -419,8 +419,8 @@ impl Caller {
         let Some(families) = &self.families else {
             return Ok(());
         };
-        let targets_remote = schema(method)
-            .is_some_and(|d| d.iter().any(|(_, k)| matches!(k, Host | Kube)));
+        let targets_remote =
+            schema(method).is_some_and(|d| d.iter().any(|(_, k)| matches!(k, Host | Kube)));
         if !targets_remote || OPEN.contains(&method) {
             return Ok(());
         }
@@ -434,7 +434,8 @@ impl Caller {
         if ok {
             return Ok(());
         }
-        let needs = crate::policy::family_of(method).unwrap_or("a family that allows changing saved hosts");
+        let needs =
+            crate::policy::family_of(method).unwrap_or("a family that allows changing saved hosts");
         Err(err(
             "missing_scope",
             format!(
