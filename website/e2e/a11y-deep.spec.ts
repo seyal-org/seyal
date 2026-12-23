@@ -182,7 +182,18 @@ test.describe('reflow', () => {
       await gotoReady(page, route);
       // Through the CSSOM: the page's CSP (style-src 'self') rightly refuses an injected <style>.
       await page.evaluate(() => document.documentElement.style.setProperty('font-size', '200%', 'important'));
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'horizontal scroll').toBe(true);
+      // On failure the message names what sticks out, so a failure on another machine can be read from the report.
+      const wide = await page.evaluate(() => {
+        if (document.documentElement.scrollWidth <= innerWidth) return [];
+        const out = [`scrollWidth ${document.documentElement.scrollWidth} > ${innerWidth}`];
+        for (const el of document.body.querySelectorAll('*')) {
+          const r = el.getBoundingClientRect();
+          if (r.width > 0 && r.right > innerWidth + 1) out.push(`${el.tagName.toLowerCase()}.${String(el.className).slice(0, 30)} right=${Math.round(r.right)} font=${getComputedStyle(el).fontFamily.slice(0, 40)}`);
+          if (out.length > 8) break;
+        }
+        return out;
+      });
+      expect(wide, 'horizontal scroll').toEqual([]);
       expect(await clipped(page)).toEqual([]);
       await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
     });
