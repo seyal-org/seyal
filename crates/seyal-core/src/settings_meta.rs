@@ -489,6 +489,9 @@ const META: &[Meta] = &[
     m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
+    m("core.max_sessions", "advanced", "Service limits", "Most sessions", "Most terminal sessions the service holds at once. More are refused as busy. Applies to the next session started.").hidden(),
+    m("core.max_connections", "advanced", "Service limits", "Most connections", "Most client connections the service holds at once. More are refused as busy. Applies to the next connection.").hidden(),
+    m("core.max_waiting", "advanced", "Service limits", "Most waiting requests", "Most requests that wait for an event, a screen change or a timeout at once. More are refused as busy. Applies to new connections.").hidden(),
     m("remote.stale_secs", "advanced", "Remote and jobs", "Mark a remote host stale after", "A remote host not heard from for this long is shown as stale. Typical: 1 minute.").u("s").hidden(),
     m("jobs.retention_secs", "advanced", "Remote and jobs", "Keep finished jobs for", "How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour.").u("s").hidden(),
     // advanced: Configuration file only

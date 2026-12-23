@@ -194,6 +194,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `update.release_source` | `""` | HTTPS endpoint for manual and automatic window update checks. It must return JSON with a valid calendar version in `tag_name`. Empty uses the project’s GitHub releases. Pass a `source` argument to [override the CLI check](/help/updates/). Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 | `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
+| `core.max_sessions` | `256` | Most terminal sessions held at once, from 1 to 1024. A new one past it is refused as busy. |
+| `core.max_connections` | `128` | Most client connections held at once, from 1 to 1024. A new one past it is refused as busy. |
+| `core.max_waiting` | `96` | Most requests that wait for an event, a screen change or a timeout at once, from 1 to 512. One past it is refused as busy. |
 
 ### Limits
 

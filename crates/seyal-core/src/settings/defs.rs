@@ -885,6 +885,24 @@ pub const DEFS: &[Def] = &[
         description: "After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it)",
     },
     Def {
+        key: "core.max_sessions",
+        kind: Kind::Int(1, 1024),
+        default: || json!(256),
+        description: "Most terminal sessions the service holds at once; a new one past it is refused with busy (applies to the next session started)",
+    },
+    Def {
+        key: "core.max_connections",
+        kind: Kind::Int(1, 1024),
+        default: || json!(128),
+        description: "Most client connections the service holds at once, one thread each; a new one past it is refused with busy (applies to the next connection)",
+    },
+    Def {
+        key: "core.max_waiting",
+        kind: Kind::Int(1, 512),
+        default: || json!(96),
+        description: "Most requests the service serves at once that wait for an event, a screen change or a timeout; one past it is refused with busy (applies to new connections)",
+    },
+    Def {
         key: "clipboard.remote_write",
         kind: Kind::Bool,
         default: || json!(false),

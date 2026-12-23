@@ -639,7 +639,7 @@ impl Runtime {
             )
         })?;
         self.refuse_layout_if_handed_off()?;
-        if self.occupied_session_count() >= crate::runtime::MAX_SESSIONS {
+        if self.occupied_session_count() >= self.max_sessions() {
             return Err(err("busy", "too many sessions"));
         }
         self.grant_kind_admit("session")?;

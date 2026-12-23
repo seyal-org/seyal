@@ -398,6 +398,8 @@ pub fn serve_accepting<A: Accept>(rt: Arc<Runtime>, source: &A, gauges: Arc<Gaug
             continue;
         }
         // Over the cap: say so and drop the connection instead of growing threads.
+        let (conns, waits) = rt.limit_overrides();
+        gauges.set_caps(conns, waits);
         let Some(permit) = gauges.open_connection() else {
             refuse(
                 conn,
@@ -405,7 +407,7 @@ pub fn serve_accepting<A: Accept>(rt: Arc<Runtime>, source: &A, gauges: Arc<Gaug
                     "busy",
                     format!(
                         "the service holds {} connections already",
-                        gauges.cfg.max_connections
+                        gauges.max_connections()
                     ),
                 ),
             );

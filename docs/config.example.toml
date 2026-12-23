@@ -355,6 +355,12 @@ version = 1
 # restore = "on"
 # After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it) (true or false)
 # restore_card = true
+# Most terminal sessions the service holds at once; a new one past it is refused with busy (applies to the next session started) (whole number 1 to 1024)
+# max_sessions = 256
+# Most client connections the service holds at once, one thread each; a new one past it is refused with busy (applies to the next connection) (whole number 1 to 1024)
+# max_connections = 128
+# Most requests the service serves at once that wait for an event, a screen change or a timeout; one past it is refused with busy (applies to new connections) (whole number 1 to 512)
+# max_waiting = 96
 
 [clipboard]
 # Allow clipboard writes that come from a remote origin (true or false)
