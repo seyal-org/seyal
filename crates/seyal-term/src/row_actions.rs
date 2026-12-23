@@ -175,10 +175,11 @@ pub(super) fn actions_key(set: &str, mac: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seyal_core::runtime::Runtime;
 
     #[test]
     fn core_has_a_menu_for_each_kind_listed_here() {
-        let rt = seyal_core::runtime::Runtime::new();
+        let rt = Runtime::new();
         for kind in MENU_KINDS {
             let reply = rt
                 .call("actions.search", json!({"row": kind}))

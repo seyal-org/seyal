@@ -173,7 +173,7 @@ impl App {
     /// An action of the person's was dropped because Seyal could not take it now. One merged
     /// toast, so a burst of clicks does not stack.
     pub(super) fn busy(&mut self, title: &str, kind: &'static str) {
-        super::diagnostics::note(kind, title);
+        diagnostic_note(kind, title);
         self.failed(title, "Seyal is busy. Try again in a moment.");
     }
 
@@ -196,13 +196,13 @@ impl App {
     /// An internal race or back-pressure event nobody can act on: it goes to diagnostics, not the
     /// screen (see `diagnostics::note`).
     pub(super) fn internal(&mut self, kind: &'static str, detail: &str) {
-        super::diagnostics::note(kind, detail);
+        diagnostic_note(kind, detail);
     }
 
     /// Typed input was really lost (a full queue, a dropped paste, a session that ended):
     /// diagnostics, plus one hint with the reason that repeats merge into.
     pub(super) fn input_lost(&mut self, kind: &'static str, reason: &str) {
-        super::diagnostics::note(kind, reason);
+        diagnostic_note(kind, reason);
         let reason = crate::app::text_safe::clean(reason);
         let reason: String = reason
             .trim()
@@ -924,4 +924,14 @@ impl TitleCache {
             .collect();
         *self.titles.lock().unwrap_or_else(|e| e.into_inner()) = map;
     }
+}
+
+/// Keeps an internal event for a bug report. Only the embedded build has the diagnostics bundle
+/// that reads these notes; a service-only build has nowhere to put them, so it drops them (what
+/// the person sees does not depend on this).
+fn diagnostic_note(kind: &'static str, detail: &str) {
+    #[cfg(feature = "embedded")]
+    super::diagnostics::note(kind, detail);
+    #[cfg(not(feature = "embedded"))]
+    let _ = (kind, detail);
 }
