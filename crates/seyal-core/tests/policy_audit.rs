@@ -244,6 +244,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["activity.remote_export", "activity.remote_list"],
     ),
     (
+        "sshkey.list: reads the public key files in remote.ssh_key_dir and asks only local tools (ssh-keygen -l, ssh-keygen -y with its output dropped, ssh-add -l, ssh -G) about them; it contacts no host, opens no private key and writes nothing; untargeted",
+        &["sshkey.list"],
+    ),
+    (
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",
