@@ -246,6 +246,31 @@ fn portable_settings_and_named_swatches_preserve_a_symlinked_toml() {
         json!({"key":"ui.appearance","value":"light","config":true}),
     );
     assert_eq!(fs::read_link(&path).unwrap(), target);
+    // The edit lock does not outlive the edit, even beside a symlinked config.
+    let stale: Vec<_> = fs::read_dir(target.parent().unwrap())
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().ends_with(".seyal-lock"))
+        .collect();
+    assert!(stale.is_empty(), "{stale:?}");
+    // A held lock makes the edit report busy, and the loser leaves the holder's file alone.
+    let lock_path = d
+        .canonicalize()
+        .unwrap()
+        .join(".preferences.toml.seyal-lock");
+    let holder = fs::File::create(&lock_path).unwrap();
+    holder.lock().unwrap();
+    let e = r
+        .call(
+            "settings.set",
+            json!({"key":"term.font_size","value":21,"config":true}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "busy");
+    assert!(lock_path.exists());
+    holder.unlock().unwrap();
+    drop(holder);
+    fs::remove_file(&lock_path).unwrap();
     let saved = fs::read_to_string(&target).unwrap();
     assert!(saved.contains("# Dotfiles"));
     assert!(saved.contains(r#"appearance = "light" # keep this"#));
@@ -517,4 +542,44 @@ fn portable_theme_clears_other_choices(
         current(r)["source"].as_str(),
         Some("system" | "terminal-config")
     ));
+}
+
+#[test]
+fn an_oversized_config_file_is_listed_in_issues_and_changes_nothing() {
+    let (r, d) = setup("oversized");
+    let f = d.join("config.toml");
+    std::fs::write(&f, "version = 1\n[term]\nfont_size = 18\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    let big = format!("version = 1\n# {}\n", "x".repeat(64 * 1024));
+    std::fs::write(&f, big).unwrap();
+    let e = r.call("config.reload", json!({"path": f})).unwrap_err();
+    assert_eq!(e.code, "too_large");
+    let issues = ok(&r, "config.issues", json!({}));
+    assert_eq!(issues["count"], 1);
+    assert!(
+        issues["issues"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("65536"),
+        "{issues}"
+    );
+    assert_eq!(
+        ok(&r, "settings.get", json!({"key": "term.font_size"}))["value"],
+        18
+    );
+    std::fs::write(&f, "version = 1\n[term]\nfont_size = 19\n").unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    assert_eq!(ok(&r, "config.issues", json!({}))["count"], 0);
+}
+
+#[test]
+fn config_path_help_names_every_location_it_resolves() {
+    let (r, _d) = setup("pathhelp");
+    let all = ok(&r, "actions.list", json!({}));
+    let entry = all
+        .as_array()
+        .and_then(|a| a.iter().find(|a| a["id"] == "config.path"))
+        .expect("config.path listed");
+    let help = entry["description"].as_str().unwrap();
+    assert!(help.contains("XDG_CONFIG_HOME"), "{help}");
 }
