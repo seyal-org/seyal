@@ -212,7 +212,7 @@ Ask first: a network fetch from Core, and whether an unpinned branch is ever all
 
 ### C2b. Plugin kinds
 
-Design: `plugin-kinds.md` in this folder (present on `core/packs`; not on `main`). Plugin manifest schema, startup hooks and link handlers are in progress on `core/packs-plugin-gaps` and are not claimed. Three tiers, each declared in the manifest: **data** (files only: profiles, themes, skills, no code), **command** (runs a program, with today's approval), and **declarative status** (a status or panel fed by declared data and a command). Install sources: a local folder, a hash-pinned index and, after C2, a Git host at a pinned commit. Agent kinds are data plugins. Approval stays; nothing runs before it.
+Design: [plugin kinds](plugin-kinds.md); issues #635 (generic data packaging evaluation), #307 (installation/lifecycle), #172/#309 (declarative UI). Reconciled 2026-12-24 against `main` at `9ed42e9316b4e3bdcab2c8459dc911250976dc83`: the Plugins pack, command manifest schema, startup hooks, link resolver, bounded environment context, plugin lifecycle events and pane focus handling are in source following #612. Test definitions exist; not a release qualification. Dedicated workspace/tab/pane closure events, pinned Git installation and install-time builds are not built. Only `command` is accepted as a manifest kind; `data` and `status` are reserved. Native data contributions and agent profiles already exist and are reused, not rebuilt as plugins. A kind is not a grant. See the design for current limits and remaining qualification questions. C2/C2b remain post-beta; build steps are deferred evaluation, and no new Foundation or release gate is introduced.
 
 ### C3. Linux, then Windows
 
