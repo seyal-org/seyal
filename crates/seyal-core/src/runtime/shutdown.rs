@@ -437,8 +437,11 @@ mod tests {
         let started = std::time::Instant::now();
         let report = rt.shutdown(Duration::from_secs(5));
         assert_eq!(report.sessions_closed, 24);
+        // One shared 1 s grace plus the kills. The old loop paid up to 200 ms per pane in turn
+        // (about 5.8 s for 24), so 4.5 s still tells them apart; CI once took 3.53 s, which the
+        // earlier 3.5 s bound missed by 34 ms.
         assert!(
-            started.elapsed() < Duration::from_millis(3500),
+            started.elapsed() < Duration::from_millis(4500),
             "{:?}",
             started.elapsed()
         );
