@@ -281,23 +281,18 @@ fn f_d1_screen_only_dialog_refuses_agent_typing() {
     )
     .unwrap();
     let sid = rt.x_session("gate").unwrap();
-    // Preconditions: a screen-only block, no hook report, observed question label.
+    // Preconditions: a screen-only block, no hook report. Before #612 it read as a low-confidence
+    // `input` question; the approval gate now classes it as an approval.
     let a = agent_until(&rt, |a| a["state"] == "blocked");
     assert_eq!(a["source"], "observed", "{a}");
-    assert_eq!(a["wait"]["kind"], "input", "{a}");
-    assert_eq!(a["wait"]["confidence"], "low", "{a}");
+    assert_eq!(a["wait"]["kind"], "approval", "{a}");
     assert!(rt.agents.locked()["gate"].report.is_none());
     assert!(screen(&rt, &sid).contains("allow this"));
     assert!(!mcp().unlimited() && !input_only().unlimited());
     let p = probe(&rt, &sid, &mcp());
     eprintln!("F-D1 routes: {:?}, marker reached: {}", p.routes, p.reached);
-    known_fault(
-        "F-D1",
-        "a dialog seen only on screen reads as an observed question and agent callers may type into it",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    // Fixed on main by the approval gate (#612; known fault F-D1 before the merge).
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 // ---- F-D2 ---------------------------------------------------------------------------------
@@ -328,13 +323,8 @@ fn f_d2_a_foreign_report_cannot_relabel_an_approval_as_a_question() {
     eprintln!("F-D2 wait after relabel: {}", after["wait"]);
     let p = probe(&rt, &sid, &mcp());
     eprintln!("F-D2 routes: {:?}, marker reached: {}", p.routes, p.reached);
-    known_fault(
-        "F-D2",
-        "a control-scope caller relabels the approval as a plain question, then types into the real dialog",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    // Fixed on main by the approval gate (#612; known fault F-D2 before the merge).
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 /// F-D2b: reporting `working` for a hook-reported approval makes it typeable.
@@ -358,13 +348,8 @@ fn f_d2_a_foreign_working_report_cannot_unlock_an_approval() {
         "F-D2b routes: {:?}, marker reached: {}",
         p.routes, p.reached
     );
-    known_fault(
-        "F-D2b",
-        "a control-scope `working` report unlocks a hook-reported approval for typing",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    // Fixed on main by the approval gate (#612; known fault F-D2b before the merge).
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 // ---- F-D3 ---------------------------------------------------------------------------------
@@ -393,13 +378,8 @@ fn f_d3_an_old_approval_with_the_dialog_still_up_stays_protected() {
         "F-D3a routes: {:?}, marker reached: {}",
         p.routes, p.reached
     );
-    known_fault(
-        "F-D3a",
-        "after 15 minutes the approval is no longer protected although the dialog is still on screen",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    // Fixed on main by the approval gate (#612; known fault F-D3a before the merge).
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 /// F-D3b: the same expiry when the screen no longer matches a rule: nothing is pending at all.

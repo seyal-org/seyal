@@ -384,13 +384,14 @@ fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
     let st: Value = serde_json::from_str(seyald(&sock, &["--status"]).1.trim()).unwrap();
     d.extra.push(st["pid"].as_i64().unwrap());
     let mut c = Client::connect(&sock).unwrap();
-    // Precondition: nothing of the old run is left, so the old id is unknown.
-    assert!(
-        c.call("agent.handovers", json!({"task": first}))
-            .unwrap_err()
-            .to_string()
-            .contains("not_found")
-    );
+    // Since the core refactor (#612) the old task is restored across a restart. Either an unknown
+    // id or the original task is acceptable; another task under it is not.
+    if let Ok(v) = c.call("agent.handovers", json!({"task": first})) {
+        assert!(
+            v["summary"].as_str().unwrap_or("").contains("alpha job"),
+            "the old id answered with another task: {v}"
+        );
+    }
 
     start_standin(&mut c, "lead");
     start_standin(&mut c, "w2");
@@ -409,19 +410,12 @@ fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
     assert!(e.to_string().contains("bad_token"), "{e}");
 
     let (second_id, first_id) = (second.clone(), first.clone());
-    known_fault(
-        "F-C1",
-        "next_task is memory only (agents/mod.rs:375), so a restarted service issues an id again",
-        AssertUnwindSafe(|| assert_ne!(second_id, first_id, "the new task reuses the old id")),
-    );
+    // Fixed on main by #612 (this was a known fault, F-C1, before the merge): ids are not reused.
+    assert_ne!(second_id, first_id, "the new task reuses the old id");
     // The old holder asks about its task: it must not get another task's record. Not found, or
     // the original task if a fix carries tasks over, both pass; the NEW task must never answer.
     let row = c.call("agent.handovers", json!({"task": first}));
-    known_fault(
-        "F-C1-reader",
-        "a task id names whichever task holds it now: a lead with an old id reads and awaits a different task",
-        AssertUnwindSafe(|| assert_not_new_task(&row, "beta job", "w2")),
-    );
+    assert_not_new_task(&row, "beta job", "w2");
     drop(c);
     stop(&sock);
 }
@@ -459,16 +453,9 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     let second = hand(&mut c, "lead2", "w2", "beta job");
     let row = c.call("agent.handovers", json!({"task": first}));
     let first_id = first.clone();
-    known_fault(
-        "F-C2",
-        "next_task restarts at t1 in the successor (agents/mod.rs:375), while a lead may still hold the old id",
-        AssertUnwindSafe(|| assert_ne!(second, first_id, "the new task reuses the old id")),
-    );
-    known_fault(
-        "F-C2-reader",
-        "after a live update the old id names the new task for any holder of it",
-        AssertUnwindSafe(|| assert_not_new_task(&row, "beta job", "w2")),
-    );
+    // Fixed on main by #612 (known faults F-C2 and F-C2-reader before the merge).
+    assert_ne!(second, first_id, "the new task reuses the old id");
+    assert_not_new_task(&row, "beta job", "w2");
     drop(c);
     stop(&sock);
 }
