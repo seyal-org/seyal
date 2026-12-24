@@ -1018,7 +1018,8 @@ impl Store {
                 if !named(mcp_add) {
                     kind.mcp_add = active.mcp_add.clone();
                 }
-                if !named(mcp_remove) {
+                // An entry that emptied its listing opted out; a remove form needs the listing.
+                if !named(mcp_remove) && !kind.mcp_list.is_empty() {
                     kind.mcp_remove = active.mcp_remove.clone();
                 }
             }

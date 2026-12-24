@@ -150,6 +150,26 @@ fn an_override_written_before_remove_keeps_the_stock_form() {
 }
 
 #[test]
+fn an_override_that_emptied_registration_before_remove_existed_still_loads() {
+    let mut entry = serde_json::to_value(&Manifest::builtin().kinds["claude"]).unwrap();
+    let o = entry.as_object_mut().unwrap();
+    o.remove("mcp_remove");
+    o.insert("mcp_list".into(), json!([]));
+    o.insert("mcp_add".into(), json!([]));
+    let json_text = json!({"version": 1, "kinds": {"claude": entry}}).to_string();
+    let toml_text = "id = \"claude\"\nversion = \"1\"\n[launch]\ncommand = [\"claude\"]\n[mcp]\n";
+    for text in [json_text.as_str(), toml_text] {
+        let mut store = Store::default();
+        store.load(text, "inline", None).unwrap();
+        let kind = &store.active.manifest.kinds["claude"];
+        assert!(
+            kind.mcp_list.is_empty() && kind.mcp_remove.is_empty(),
+            "{text}"
+        );
+    }
+}
+
+#[test]
 fn the_action_and_setup_remove_need_consent_and_authority() {
     let z = Stand::new("remove-action");
     let rt = Runtime::new();
