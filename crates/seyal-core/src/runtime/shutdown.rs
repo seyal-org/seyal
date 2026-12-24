@@ -437,8 +437,13 @@ mod tests {
         let started = std::time::Instant::now();
         let report = rt.shutdown(Duration::from_secs(5));
         assert_eq!(report.sessions_closed, 24);
+        // Shutdown takes about 2.2 s here, even with the CPUs oversubscribed twelvefold: the
+        // shared 1 s hangup grace plus teardown of 24 panes. A loaded CI runner running the whole
+        // suite exceeded the earlier 3.5 s bound (#630). Closing the panes one after another
+        // would add at least 24 x 200 ms (the old per-session kill wait) on top of that, so 5 s
+        // still tells the two apart.
         assert!(
-            started.elapsed() < Duration::from_millis(3500),
+            started.elapsed() < Duration::from_millis(5000),
             "{:?}",
             started.elapsed()
         );
