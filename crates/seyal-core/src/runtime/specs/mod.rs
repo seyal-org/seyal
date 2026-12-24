@@ -5,6 +5,7 @@ mod core;
 mod layout;
 mod ship;
 mod tools;
+mod usage;
 mod work;
 
 use super::ActionSpec;
@@ -17,4 +18,5 @@ pub(super) fn base() -> impl Iterator<Item = &'static ActionSpec> {
         .chain(agents::SPECS.iter())
         .chain(ship::SPECS.iter())
         .chain(work::SPECS.iter())
+        .chain(usage::SPECS.iter())
 }

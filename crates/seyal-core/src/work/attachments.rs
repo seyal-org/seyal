@@ -23,8 +23,18 @@ impl Store {
             );
         }
         let h = sha256_hex(data);
-        if let Some(a) = self.attachments.iter().find(|a| a.sha256 == h) {
-            return Ok((a.clone(), false));
+        if let Some(a) = self.attachments.iter().find(|a| a.sha256 == h).cloned() {
+            // A blob that is torn or missing on disk is rewritten from these bytes, so a known
+            // hash never keeps a bad file (REL-04).
+            if let Some(p) = self.blob_path(&h)
+                && !std::fs::read(&p).is_ok_and(|b| sha256_hex(&b) == h)
+            {
+                crate::private::write_durable(&p, data).map_err(|e| WorkErr {
+                    code: "io_failed",
+                    msg: e.to_string(),
+                })?;
+            }
+            return Ok((a, false));
         }
         if self.attachments.len() >= MAX_ATTACHMENTS {
             return fail("quota", "attachment count quota reached; run attachment.gc");
@@ -39,7 +49,7 @@ impl Store {
                     code: "io_failed",
                     msg: e.to_string(),
                 };
-                crate::private::write(&p, data).map_err(io)?;
+                crate::private::write_durable(&p, data).map_err(io)?;
                 // The same content is live again: a pending removal must not delete it.
                 self.doomed.retain(|(_, d)| d != &h);
             }
@@ -74,10 +84,19 @@ impl Store {
             return fail("invalid_params", "bad hash");
         }
         match self.blob_path(hash) {
-            Some(p) => std::fs::read(p).map_err(|e| WorkErr {
-                code: "io_failed",
-                msg: e.to_string(),
-            }),
+            Some(p) => {
+                let b = std::fs::read(p).map_err(|e| WorkErr {
+                    code: "io_failed",
+                    msg: e.to_string(),
+                })?;
+                if sha256_hex(&b) != hash {
+                    return fail(
+                        "io_failed",
+                        "attachment blob does not match its hash; put the content again to repair it",
+                    );
+                }
+                Ok(b)
+            }
             None => self.mem_blobs.get(hash).cloned().ok_or(WorkErr {
                 code: "not_found",
                 msg: "blob missing".into(),
@@ -97,10 +116,16 @@ impl Store {
 
     /// Delete attachments no task references. Returns (count, bytes) freed.
     pub fn attachment_gc(&mut self) -> (usize, u64) {
+        // A draft's attachments are in use too: the card made from it still needs them (HNB-09).
         let used: std::collections::HashSet<&str> = self
             .tasks
             .iter()
             .flat_map(|t| t.attachments.iter().map(String::as_str))
+            .chain(
+                self.drafts
+                    .values()
+                    .flat_map(|d| d.attachments.iter().map(String::as_str)),
+            )
             .collect();
         let dead: Vec<Attachment> = self
             .attachments

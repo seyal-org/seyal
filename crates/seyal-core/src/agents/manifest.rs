@@ -25,7 +25,8 @@ const MAX_TAIL: usize = 200;
 /// The entry whose rules every kind shares.
 pub const GENERIC: &str = "generic";
 
-mod generic_rules;
+mod input;
+pub use input::{Draft, InputProfile, cursor_line, input_line, read_draft};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rule {
@@ -48,6 +49,40 @@ pub struct Rule {
     pub approve_keys: Vec<String>,
     #[serde(default)]
     pub deny_keys: Vec<String>,
+    /// The rule's author opts in to unattended answers by a user rule or a grant (AGT-069). Needs
+    /// `last_line`, so the prompt must be the last thing on the screen. Never defaulted on, and
+    /// a rule loaded with it set needs the `approve` scope like any change of what an answer types.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
+    /// What a blocked screen match waits for. Unset means `approval`: a prompt the screen shows
+    /// but nobody classified is held to the strict kind, so automatic input never answers it.
+    /// Declare `input` for a question that is safe to answer with text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<HookWait>,
+}
+impl Rule {
+    /// Digest of everything that decides what the rule matches and types; a user rule or grant is
+    /// bound to it, so a redefined rule of the same id stops being covered.
+    pub fn digest(&self) -> String {
+        let mut j = serde_json::json!([
+            self.id,
+            self.state,
+            self.contains,
+            self.last_line,
+            self.tail,
+            self.approve_keys,
+            self.deny_keys,
+            self.auto
+        ]);
+        // Only a declared kind is part of the digest, so a rule that never named one keeps the
+        // digest an existing grant is bound to.
+        if let Some(w) = self.wait
+            && let Some(a) = j.as_array_mut()
+        {
+            a.push(serde_json::json!(w));
+        }
+        sha_hex(&[&j.to_string()])[..16].to_string()
+    }
 }
 fn tail_default() -> usize {
     25
@@ -206,6 +241,18 @@ pub struct TranscriptProfile {
     pub text: TranscriptText,
 }
 
+/// Where a kind reads instructions: `skill_dir` (a folder holding `SKILL.md`) or `managed_block`
+/// (a marked block inside a file). `path` is relative to the user's home directory.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Instructions {
+    pub mode: String,
+    pub path: Vec<String>,
+    /// Set by whoever checked this placement against the real agent. Built-in entries leave it
+    /// unset: they are the profile's declaration, not a verified layout.
+    #[serde(default)]
+    pub verified: bool,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct KindManifest {
     /// Process basenames that identify this agent in the process tree.
@@ -265,6 +312,18 @@ pub struct KindManifest {
     /// Where this kind's transcript may be read from and which lines are assistant text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub transcript: Option<TranscriptProfile>,
+    /// Where this kind reads instructions, for placing the orchestration guide; `None` means
+    /// Seyal does not place it (`agent.guide` and `seyalctl skill --short` still print it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<Instructions>,
+    /// Where this kind's input line is and what on it is a hint, not a person's draft. Fields it
+    /// leaves empty come from the shared `generic` entry, then from the built-in defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input: Option<InputProfile>,
+    /// What the profile this entry came from declares and the engine only stores (`profile.rs`);
+    /// `None` for an entry written as JSON.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<super::profile::ProfileMeta>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -274,360 +333,36 @@ pub struct Manifest {
     pub kinds: HashMap<String, KindManifest>,
     #[serde(default)]
     pub wrappers: Vec<String>,
-}
-
-fn r(id: &str, state: &str, contains: &[&str], approve: &[&str], deny: &[&str]) -> Rule {
-    Rule {
-        id: id.into(),
-        state: state.into(),
-        last_line: vec![],
-        contains: contains.iter().map(|s| s.to_string()).collect(),
-        tail: 25,
-        confidence: if state == "blocked" { "high" } else { "medium" }.into(),
-        approve_keys: approve.iter().map(|s| s.to_string()).collect(),
-        deny_keys: deny.iter().map(|s| s.to_string()).collect(),
-    }
-}
-
-fn perm(name: &str, args: &[&str], weakens: bool, about: &str) -> Perm {
-    Perm {
-        name: name.into(),
-        args: args.iter().map(|s| s.to_string()).collect(),
-        weakens,
-        about: Some(about.into()),
-    }
-}
-
-fn he(event: &str, report: &str) -> HookEvent {
-    HookEvent {
-        event: event.into(),
-        report: report.into(),
-    }
-}
-
-fn hr(event: &str, when: Option<(&str, &[&str])>, out: HookOut) -> HookRule {
-    HookRule {
-        event: event.into(),
-        when: when.map(|(field, values)| HookWhen {
-            field: field.into(),
-            values: values.iter().map(|v| v.to_string()).collect(),
-        }),
-        out,
-    }
-}
-
-fn blocked(wait: HookWait, detail: Option<&str>) -> HookOut {
-    HookOut::Blocked {
-        wait,
-        detail: detail.map(String::from),
-    }
-}
-
-fn idle(background: Option<&str>, reply: Option<&str>) -> HookOut {
-    HookOut::Idle {
-        background: background.map(String::from),
-        reply: reply.map(String::from),
-    }
-}
-
-fn path(parts: &[&str]) -> Vec<String> {
-    parts.iter().map(|s| s.to_string()).collect()
-}
-
-/// Claude-like transcript lines: `{"message": {"role": "assistant", "content": [{"type": "text",
-/// "text": ...}]}}`; tool use, tool results and thinking are other item types and never read.
-pub(crate) fn transcript_claude() -> TranscriptProfile {
-    TranscriptProfile {
-        roots: vec!["~/.claude/projects".into()],
-        select: TranscriptSelect {
-            path: path(&["message", "role"]),
-            equals: "assistant".into(),
-        },
-        text: TranscriptText {
-            path: path(&["message", "content"]),
-            item_types: path(&["text"]),
-            field: "text".into(),
-        },
-    }
-}
-
-/// Codex-like rollout lines: `{"payload": {"role": "assistant", "content": [{"type":
-/// "output_text", "text": ...}]}}`.
-pub(crate) fn transcript_codex() -> TranscriptProfile {
-    TranscriptProfile {
-        roots: vec!["~/.codex/sessions".into()],
-        select: TranscriptSelect {
-            path: path(&["payload", "role"]),
-            equals: "assistant".into(),
-        },
-        text: TranscriptText {
-            path: path(&["payload", "content"]),
-            item_types: path(&["output_text"]),
-            field: "text".into(),
-        },
-    }
-}
-
-/// The first agent's hook data. Claude only: a turn that ends on an API error sends no `Stop` (it
-/// is a failure, with the error as its detail), an auto-mode denial means no dialog is coming, a
-/// question has its own notification types, and a stop may list background tasks.
-fn hooks_claude() -> HookProfile {
-    use HookWait::{Approval, Input};
-    let n = "Notification";
-    let ty = "notification_type";
-    HookProfile {
-        opt_in_events: None,
-        transcript_field: Some("transcript_path".into()),
-        settings: path(&[".claude", "settings.json"]),
-        events: vec![
-            he("UserPromptSubmit", "working"),
-            he(n, "hook"),
-            he("PermissionRequest", "hook"),
-            he("Stop", "hook"),
-            he("Interrupt", "hook"),
-            he("SessionEnd", "hook"),
-            he("PostToolUse", "hook"),
-            he("StopFailure", "hook"),
-            he("PermissionDenied", "hook"),
-            he("SubagentStart", "subagent start"),
-            he("SubagentStop", "subagent stop"),
-        ],
-        rules: vec![
-            hr(
-                n,
-                Some((ty, &["permission_prompt"])),
-                blocked(Approval, None),
-            ),
-            hr(
-                n,
-                Some((ty, &["elicitation_dialog", "elicitation_url_dialog"])),
-                blocked(Input, None),
-            ),
-            // A dialog was answered or dismissed: the agent carries on.
-            hr(
-                n,
-                Some((ty, &["elicitation_response", "elicitation_complete"])),
-                HookOut::Working,
-            ),
-            // The turn is over and the agent waits for the next prompt.
-            hr(n, Some((ty, &["idle_prompt"])), idle(None, None)),
-            hr(
-                "PermissionRequest",
-                None,
-                blocked(Approval, Some("tool_name")),
-            ),
-            hr(
-                "Stop",
-                None,
-                idle(Some("background_tasks"), Some("last_assistant_message")),
-            ),
-            // Opt-in: a tool ran, so any approval for it was answered and the agent works.
-            hr("PostToolUse", None, HookOut::Working),
-            hr(
-                "StopFailure",
-                None,
-                HookOut::Failed {
-                    fields: path(&["error_details", "error"]),
-                },
-            ),
-            hr("PermissionDenied", None, HookOut::Working),
-            // A user interrupt ends the turn without a Stop, and the session ending leaves the
-            // pane at its shell: either way nothing is pending any more.
-            hr("Interrupt", None, idle(None, None)),
-            hr("SessionEnd", None, idle(None, None)),
-        ],
-    }
-}
-
-/// The second agent's hook data: no question or background event, so no such rows.
-fn hooks_codex() -> HookProfile {
-    HookProfile {
-        opt_in_events: None,
-        transcript_field: Some("transcript_path".into()),
-        settings: path(&[".codex", "hooks.json"]),
-        events: vec![
-            he("UserPromptSubmit", "working"),
-            he("PermissionRequest", "hook"),
-            he("Stop", "hook"),
-            he("Interrupt", "hook"),
-            he("SessionEnd", "hook"),
-            he("PostToolUse", "hook"),
-        ],
-        rules: vec![
-            hr("PostToolUse", None, HookOut::Working),
-            hr("Interrupt", None, idle(None, None)),
-            hr("SessionEnd", None, idle(None, None)),
-            hr(
-                "PermissionRequest",
-                None,
-                blocked(HookWait::Approval, Some("tool_name")),
-            ),
-            hr("Stop", None, idle(None, None)),
-        ],
-    }
+    /// Program names that run a script (`node`, `python3`): the script, not the interpreter, names
+    /// the agent (`identify.rs`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub interpreters: Vec<String>,
+    /// Launchers that fetch and run a named package (`npx`, `uv run`): the package names the agent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub launchers: Vec<String>,
 }
 
 impl Manifest {
+    /// The built-in manifest: the bundled agent profiles (`profile.rs`), one TOML file per kind.
     pub fn builtin() -> Manifest {
-        let generic = KindManifest {
-            rules: generic_rules::rules(),
-            ..Default::default()
-        };
-        let claude = KindManifest {
-            process_names: vec!["claude".into()],
-            identify: vec!["claude".into()],
-            queue: true,
-            // From a recorded first screen: the folder trust dialog preselects "No, exit", so
-            // Enter must never be sent for a person; no approve keys, answer it natively.
-            rules: vec![r(
-                "trust-folder",
-                "blocked",
-                &["quick safety check", "enter to confirm"],
-                &[],
-                &["Escape"],
-            )],
-            command: vec!["claude".into()],
-            resume: vec!["claude".into(), "--resume".into()],
-            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
-            mcp_add: ["mcp", "add", "--scope", "user", "{name}", "--"]
-                .map(String::from)
-                .to_vec(),
-            order: 1,
-            model_args: vec!["--model".into(), "{}".into()],
-            permissions: vec![
-                perm(
-                    "default",
-                    &[],
-                    false,
-                    "Asks before editing files or running commands",
-                ),
-                perm(
-                    "plan",
-                    &["--permission-mode", "plan"],
-                    false,
-                    "Reads and plans; changes nothing until you approve",
-                ),
-                perm(
-                    "accept-edits",
-                    &["--permission-mode", "acceptEdits"],
-                    true,
-                    "Edits files without asking; still asks before commands",
-                ),
-                perm(
-                    "bypass",
-                    &["--dangerously-skip-permissions"],
-                    true,
-                    "Never asks: edits files and runs any command",
-                ),
-            ],
-            default_permission: Some("default".into()),
-            hooks: Some(hooks_claude()),
-            legacy_hooks: Some(LegacyHooks {
-                mechanism: LegacyMechanism::Json,
-                events: [
-                    ("UserPromptSubmit", "working"),
-                    ("PermissionRequest", "blocked"),
-                    ("Stop", "idle"),
-                ]
-                .map(|(e, st)| (e.to_string(), st.to_string()))
-                .to_vec(),
-                remove: vec!["Notification".into()],
-            }),
-            transcript: Some(transcript_claude()),
-            ..Default::default()
-        };
-        let codex = KindManifest {
-            process_names: vec!["codex".into()],
-            identify: vec!["codex".into()],
-            queue: true,
-            rules: vec![r(
-                "composer-idle",
-                "idle",
-                &["› ask ", " to do anything", "for shortcuts"],
-                &[],
-                &[],
-            )],
-            command: vec!["codex".into()],
-            resume: vec!["codex".into(), "resume".into()],
-            mcp_list: ["mcp", "list"].map(String::from).to_vec(),
-            mcp_add: ["mcp", "add", "{name}", "--"].map(String::from).to_vec(),
-            order: 2,
-            model_args: vec!["--model".into(), "{}".into()],
-            effort_args: vec!["-c".into(), "model_reasoning_effort={}".into()],
-            efforts: vec!["low".into(), "medium".into(), "high".into()],
-            permissions: vec![
-                perm(
-                    "read-only",
-                    &["--sandbox", "read-only"],
-                    false,
-                    "Reads files only; asks before any change",
-                ),
-                perm(
-                    "workspace-write",
-                    &["--sandbox", "workspace-write"],
-                    false,
-                    "Edits and runs commands inside this folder only",
-                ),
-                perm(
-                    "full-access",
-                    &["--sandbox", "danger-full-access"],
-                    true,
-                    "No sandbox: may change anything on this computer",
-                ),
-            ],
-            default_permission: Some("workspace-write".into()),
-            hooks: Some(hooks_codex()),
-            legacy_hooks: Some(LegacyHooks {
-                mechanism: LegacyMechanism::TomlNotify,
-                events: vec![("agent-turn-complete".into(), "idle".into())],
-                remove: vec![],
-            }),
-            transcript: Some(transcript_codex()),
-            ..Default::default()
-        };
-        let mut kinds = HashMap::new();
-        // Launch-only kinds: a command and nothing more is claimed for them. No preset options,
-        // no resume form, until each is exercised.
-        for (i, k) in ["gemini", "opencode", "amp", "pi", "droid", "copilot", "bob"]
-            .into_iter()
-            .enumerate()
-        {
-            kinds.insert(
-                k.to_string(),
-                KindManifest {
-                    command: vec![k.into()],
-                    hide_presets: true,
-                    order: 3 + i as u32,
-                    ..Default::default()
-                },
-            );
-        }
-        kinds.insert(GENERIC.to_string(), generic);
-        kinds.insert("claude".to_string(), claude);
-        kinds.insert("codex".to_string(), codex);
-        let wrappers = vec![
-            "docker".into(),
-            "podman".into(),
-            "ssh".into(),
-            "sandbox-exec".into(),
-            "bwrap".into(),
-            "firejail".into(),
-            "nix".into(),
-            "limactl".into(),
-            "lima".into(),
-            "multipass".into(),
-            "devcontainer".into(),
-            "kubectl".into(),
-            "nsenter".into(),
-            "chroot".into(),
-            "colima".into(),
-            "orbctl".into(),
-        ];
-        Manifest {
-            version: 1,
-            kinds,
-            wrappers,
-        }
+        static BUILTIN: std::sync::LazyLock<Manifest> =
+            std::sync::LazyLock::new(super::profile::bundled);
+        BUILTIN.clone()
+    }
+
+    /// The input profile for `kind`: its own over the shared one over the built-in defaults.
+    pub fn input_for(&self, kind: &str) -> InputProfile {
+        let shared = self
+            .kinds
+            .get(GENERIC)
+            .and_then(|g| g.input.as_ref())
+            .map_or_else(super::profile::stock_generic_input, |g| {
+                g.over(&super::profile::stock_generic_input())
+            });
+        self.kinds
+            .get(kind)
+            .and_then(|k| k.input.as_ref())
+            .map_or(shared.clone(), |k| k.over(&shared))
     }
 
     /// The rules that read `kind`'s screen, in order, each with where it comes from: the kind's
@@ -666,8 +401,16 @@ impl Manifest {
                 Ok(())
             }
         };
-        for wrapper in &self.wrappers {
+        for wrapper in self
+            .wrappers
+            .iter()
+            .chain(&self.interpreters)
+            .chain(&self.launchers)
+        {
             s(wrapper, "wrapper")?;
+        }
+        if self.interpreters.len() > MAX_KINDS || self.launchers.len() > MAX_KINDS {
+            return Err("too many interpreters or launchers".into());
         }
         for (k, m) in &self.kinds {
             if !crate::agent::valid_name(k) {
@@ -675,7 +418,7 @@ impl Manifest {
             }
             // Keep the v1 budget for customer rules independently of the inherited defaults.
             let rule_count = if k == GENERIC && m.rules.len() > MAX_RULES {
-                let stock = generic_rules::rules();
+                let stock = super::profile::stock_generic_rules();
                 if m.rules.len() > MAX_RULES + stock.len() {
                     return Err(format!("{k}: too many rules"));
                 }
@@ -723,6 +466,9 @@ impl Manifest {
                     "{k}: resume is a prefix; the id is appended, no {{}}"
                 ));
             }
+            if let Some(input) = &m.input {
+                input.validate().map_err(|e| format!("{k}: {e}"))?;
+            }
             for rule in &m.rules {
                 s(&rule.id, "rule id")?;
                 if !matches!(rule.state.as_str(), "blocked" | "working" | "idle") {
@@ -733,6 +479,12 @@ impl Manifest {
                 }
                 if rule.contains.is_empty() && rule.last_line.is_empty() {
                     return Err(format!("{k}/{}: give contains, last_line or both", rule.id));
+                }
+                if rule.auto && (rule.last_line.is_empty() || rule.state != "blocked") {
+                    return Err(format!(
+                        "{k}/{}: auto is for blocked rules anchored with last_line",
+                        rule.id
+                    ));
                 }
                 if rule.contains.iter().any(|c| c.is_empty()) {
                     return Err(format!("{k}/{}: contains must be non-empty", rule.id));
@@ -783,6 +535,25 @@ impl Manifest {
                 .and_then(|t| validate_transcript(k, t))
             {
                 return Err(e);
+            }
+            if let Some(i) = &m.instructions {
+                let plain_part = |x: &String| {
+                    !x.is_empty()
+                        && x.len() <= 64
+                        && x != ".."
+                        && x != "."
+                        && !x.contains(['/', '\\'])
+                        && !x.chars().any(|c| c.is_control())
+                };
+                if !matches!(i.mode.as_str(), "skill_dir" | "managed_block")
+                    || i.path.is_empty()
+                    || i.path.len() > 6
+                    || !i.path.iter().all(plain_part)
+                {
+                    return Err(format!(
+                        "bad instructions for {k}: mode skill_dir|managed_block and a path of plain names under home"
+                    ));
+                }
             }
         }
         Ok(())
@@ -983,9 +754,32 @@ pub struct Loaded {
     pub loaded_ms: u64,
 }
 
+/// Whether an incoming kind entry names a capability field (`kind`, `field`).
+type Named = Box<dyn Fn(&str, &str) -> bool>;
+
 pub struct Store {
     pub active: Loaded,
     pub history: Vec<Loaded>,
+    /// TOML profiles loaded through the action, kept across restarts (`profile_store.rs`).
+    pub persisted: super::profile_store::Persisted,
+    /// Startup files and saved loads that were not accepted, with why.
+    pub problems: Vec<String>,
+}
+
+/// Why manifest text was not read: it is neither JSON nor an acceptable profile.
+#[derive(Debug)]
+pub enum IncomingError {
+    Json(serde_json::Error),
+    Profile(super::profile::ProfileError),
+}
+
+impl std::fmt::Display for IncomingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Json(e) => e.fmt(f),
+            Self::Profile(e) => e.fmt(f),
+        }
+    }
 }
 
 impl Default for Store {
@@ -1000,6 +794,8 @@ impl Default for Store {
                 loaded_ms: now_ms(),
             },
             history: vec![],
+            persisted: Default::default(),
+            problems: vec![],
         }
     }
 }
@@ -1023,6 +819,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.hooks != b.hooks
         || a.legacy_hooks != b.legacy_hooks
         || a.transcript != b.transcript
+        || a.instructions != b.instructions
 }
 
 /// Kinds in `next` that would run, install or read differently from `current`; a kind `current`
@@ -1074,11 +871,13 @@ fn answers_differ(before: &Manifest, after: &Manifest, kind: &str) -> bool {
                 && r.tail == new.tail
                 && r.approve_keys == new.approve_keys
                 && r.deny_keys == new.deny_keys
+                && r.auto == new.auto
         })
     })
 }
 
-/// Losing an effective blocked rule can let automation type into an approval prompt. Compare both
+/// Losing an effective blocked rule can let automation type into an approval prompt, and a weaker
+/// input profile can let it type over a person's draft. Compare both
 /// manifests' kinds because removing an entry can also remove its own blocked rules. A change of
 /// what an answer types counts as well.
 fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
@@ -1089,6 +888,17 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
         .into_iter()
         .filter(|kind| {
             if answers_differ(before, after, kind) {
+                return true;
+            }
+            // Fewer marks or borders, or a new placeholder, hides a person's draft from the guard.
+            let (was, now) = (before.input_for(kind), after.input_for(kind));
+            if was.marks.iter().any(|m| !now.marks.contains(m))
+                || was.borders.iter().any(|b| !now.borders.contains(b))
+                || now
+                    .placeholders
+                    .iter()
+                    .any(|p| !was.placeholders.contains(p))
+            {
                 return true;
             }
             let next: Vec<_> = after
@@ -1128,9 +938,36 @@ impl Store {
     /// manifest written before they existed would otherwise replace the whole record and silently
     /// drop them after an upgrade. A field the text does name, even emptied, is taken as written.
     /// MCP registration is kept only for an entry that has a launch command, which it needs.
-    fn parse_incoming(&self, text: &str) -> Result<Manifest, serde_json::Error> {
-        let mut incoming: Manifest = serde_json::from_str(text)?;
-        let raw: Value = serde_json::from_str(text)?;
+    fn parse_incoming(&self, text: &str) -> Result<Manifest, IncomingError> {
+        // JSON is a manifest; anything else must be one TOML agent profile (`profile.rs`).
+        let (mut incoming, named): (Manifest, Named) = if text.trim_start().starts_with('{') {
+            let incoming: Manifest = serde_json::from_str(text).map_err(IncomingError::Json)?;
+            let raw: Value = serde_json::from_str(text).map_err(IncomingError::Json)?;
+            (
+                incoming,
+                Box::new(move |name, field| raw["kinds"][name].get(field).is_some()),
+            )
+        } else {
+            let p = super::profile::parse(text).map_err(IncomingError::Profile)?;
+            let n = p.named;
+            let incoming = Manifest {
+                version: 1,
+                kinds: HashMap::from([(p.id, p.kind)]),
+                wrappers: p.wrappers,
+                interpreters: p.interpreters,
+                launchers: p.launchers,
+            };
+            (
+                incoming,
+                Box::new(move |_, field| match field {
+                    "resume" => n.resume,
+                    "mcp_list" | "mcp_add" => n.mcp,
+                    "hooks" => n.hooks,
+                    "legacy_hooks" => n.legacy_hooks,
+                    _ => n.transcript,
+                }),
+            )
+        };
         let stock = Manifest::builtin();
         for (name, kind) in incoming.kinds.iter_mut() {
             let Some(active) = stock
@@ -1141,7 +978,7 @@ impl Store {
             else {
                 continue;
             };
-            let named = |field: &str| raw["kinds"][name.as_str()].get(field).is_some();
+            let named = |field: &str| named(name.as_str(), field);
             let [resume, mcp_list, mcp_add, hooks, legacy_hooks, transcript] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
@@ -1242,6 +1079,14 @@ impl Store {
             all_wrappers.dedup();
             merged.wrappers = all_wrappers;
         }
+        for (mine, new) in [
+            (&mut merged.interpreters, incoming.interpreters),
+            (&mut merged.launchers, incoming.launchers),
+        ] {
+            mine.extend(new);
+            mine.sort();
+            mine.dedup();
+        }
         merged.validate()?;
         let old = std::mem::replace(
             &mut self.active,
@@ -1260,7 +1105,9 @@ impl Store {
     }
 
     pub fn rollback(&mut self) -> Result<(), String> {
+        let undone = self.active.sha256.clone();
         self.active = self.history.pop().ok_or("nothing to roll back to")?;
+        self.persisted.forget(&undone);
         Ok(())
     }
 
@@ -1268,7 +1115,8 @@ impl Store {
         let mut kinds: Vec<String> = self.active.manifest.kinds.keys().cloned().collect();
         kinds.sort();
         json!({"source": self.active.source, "sha256": self.active.sha256, "version": self.active.manifest.version,
-            "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len()})
+            "loaded_ms": self.active.loaded_ms, "kinds": kinds, "rollback_depth": self.history.len(),
+            "saved_profiles": self.persisted.entries().len(), "problems": self.problems})
     }
 }
 
@@ -1347,6 +1195,46 @@ pub fn redact(s: &str) -> (String, usize) {
     (out, n)
 }
 
+/// Whether `rule` matches a screen tail: `joined` is the lower-cased last `rule.tail` lines,
+/// `glued` and `spaced` the same in screen order with each row's spaces collapsed and the rows
+/// joined with nothing and with a space (a narrow pane wraps a marker over rows), and `last` the
+/// lower-cased, trimmed last non-empty line. The one matcher for detection and for counting how
+/// many rules match (an ambiguous screen is never answered automatically).
+fn rule_hits(rule: &Rule, tail: (&str, &str, &str), last: Option<&str>) -> bool {
+    let (joined, glued, spaced) = tail;
+    rule.contains.iter().all(|c| {
+        let c = c.to_lowercase();
+        let w = collapse(&c);
+        joined.contains(&c) || glued.contains(&w) || spaced.contains(&w)
+    }) && (rule.last_line.is_empty()
+        || last.is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())))
+}
+
+/// `text` with each run of whitespace made one space: spaces inside a row stay, so a marker
+/// only matches where its words are.
+fn collapse(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The rows (indices into the newest-first `low`) that together hold `needle` wrapped over up
+/// to four rows, trying a join at the row ends with nothing and with a space.
+fn wrapped_rows(low: &[String], n: usize, needle: &str) -> Option<Vec<usize>> {
+    let order: Vec<usize> = (0..n).rev().collect(); // screen order
+    for width in 2..=4usize.min(n) {
+        for start in 0..=(n - width) {
+            let rows = &order[start..start + width];
+            let parts: Vec<String> = rows.iter().map(|&i| collapse(&low[i])).collect();
+            if [parts.join(""), parts.join(" ")]
+                .iter()
+                .any(|j| j.contains(needle))
+            {
+                return Some(rows.to_vec());
+            }
+        }
+    }
+    None
+}
+
 impl Loaded {
     /// Detects state for `kind` from `text` with `rules_for(kind)`: blocked outranks working
     /// outranks idle, and within a state the kind's rules come first. Returns the matching rule so
@@ -1355,7 +1243,9 @@ impl Loaded {
         // Newest line first, lower-cased once; each distinct tail is joined once.
         let lines: Vec<&str> = text.lines().rev().take(MAX_TAIL).collect();
         let low: Vec<String> = lines.iter().map(|l| l.to_lowercase()).collect();
-        let mut joined: Vec<(usize, String)> = Vec::new();
+        // The same tails in screen order with each row's spaces collapsed, joined at the row ends
+        // with nothing and with a space: a narrow pane wraps a marker over rows.
+        let mut joined: Vec<(usize, String, String, String)> = Vec::new();
         for want in ["blocked", "working", "idle"] {
             for (scope, rule) in self
                 .manifest
@@ -1363,33 +1253,43 @@ impl Loaded {
                 .filter(|(_, r)| r.state == want)
             {
                 let n = rule.tail.min(low.len());
-                let at = match joined.iter().position(|(t, _)| *t == n) {
+                let at = match joined.iter().position(|(t, _, _, _)| *t == n) {
                     Some(i) => i,
                     None => {
-                        joined.push((n, low[..n].join("\n")));
+                        let text = low[..n].join("\n");
+                        let rows: Vec<String> =
+                            low[..n].iter().rev().map(|l| collapse(l)).collect();
+                        joined.push((n, text, rows.join(""), rows.join(" ")));
                         joined.len() - 1
                     }
                 };
                 let last_at = low[..n].iter().position(|l| !l.trim().is_empty());
                 let last = last_at.map(|i| low[i].trim());
-                let hit = rule
-                    .contains
-                    .iter()
-                    .all(|c| joined[at].1.contains(&c.to_lowercase()))
-                    && (rule.last_line.is_empty()
-                        || last
-                            .is_some_and(|l| rule.last_line.iter().any(|w| l == w.to_lowercase())));
-                if !hit {
+                if !rule_hits(rule, (&joined[at].1, &joined[at].2, &joined[at].3), last) {
                     continue;
                 }
-                let ev: Vec<String> = (0..n)
-                    .rev()
+                // The rows the rule matched on; a marker wrapped over rows is on none alone, so
+                // its rows are the ones it spans (the fingerprint then ignores what scrolls by).
+                let mut show: Vec<usize> = (0..n)
                     .filter(|&i| {
                         rule.contains
                             .iter()
                             .any(|c| low[i].contains(&c.to_lowercase()))
                             || (!rule.last_line.is_empty() && Some(i) == last_at)
                     })
+                    .collect();
+                for c in &rule.contains {
+                    let c = c.to_lowercase();
+                    if !low[..n].iter().any(|l| l.contains(&c))
+                        && let Some(rows) = wrapped_rows(&low, n, &collapse(&c))
+                    {
+                        show.extend(rows);
+                    }
+                }
+                show.sort_unstable_by(|a, b| b.cmp(a));
+                show.dedup();
+                let ev: Vec<String> = show
+                    .into_iter()
                     .map(|i| redact(lines[i].trim()).0.chars().take(200).collect())
                     .collect();
                 let fp = sha_hex(&[&rule.id, &ev.join("\n")])[..16].to_string();
@@ -1409,6 +1309,44 @@ impl Loaded {
             evidence: vec![],
             fingerprint: String::new(),
         }
+    }
+
+    /// Whether any kind (or the shared rules) has a blocked rule with this id (and digest).
+    pub fn knows_rule(&self, id: &str, digest: Option<&str>) -> bool {
+        let mut kinds: Vec<&str> = self.manifest.kinds.keys().map(String::as_str).collect();
+        kinds.push("generic");
+        kinds.into_iter().any(|k| {
+            self.manifest
+                .rules_for(k)
+                .any(|(_, r)| r.id == id && digest.is_none_or(|d| r.digest() == d))
+        })
+    }
+
+    /// How many blocked rules of `kind` match `text`. More than one means the screen is
+    /// ambiguous: it is attention for a person, never an automated answer.
+    pub fn blocked_matches(&self, kind: &str, text: &str) -> usize {
+        let low: Vec<String> = text
+            .lines()
+            .rev()
+            .take(MAX_TAIL)
+            .map(str::to_lowercase)
+            .collect();
+        self.manifest
+            .rules_for(kind)
+            .filter(|(_, r)| r.state == "blocked")
+            .filter(|(_, rule)| {
+                let n = rule.tail.min(low.len());
+                let joined = low[..n].join("\n");
+                let last = low[..n].iter().map(|l| l.trim()).find(|l| !l.is_empty());
+                let rows: Vec<String> = low[..n].iter().rev().map(|l| collapse(l)).collect();
+                rule_hits(rule, (&joined, &rows.join(""), &rows.join(" ")), last)
+            })
+            .count()
+    }
+
+    /// Whether `screen` shows a person's unsent text on the input line of `kind`.
+    pub fn draft(&self, kind: &str, screen: &seyal_protocol::screen::Screen) -> Draft {
+        read_draft(screen, &self.manifest.input_for(kind))
     }
 
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {

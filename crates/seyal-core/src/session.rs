@@ -22,11 +22,13 @@ use crate::{
         api::{
             CursorStyle, Engine, KeyPress, MouseEvent, Screen, Scroll, Select, Theme, WheelEvent,
         },
-        vt::VtEngine,
+        vt::{MAX_SCROLLBACK, VtEngine},
     },
     pty::{self, Child, Pty},
 };
 
+use interest::Interest;
+pub(crate) use interest::internal;
 pub use reap::REAP_CHECKS;
 use reap::{bounded_signal, reap_after_eof};
 #[cfg(test)]
@@ -51,8 +53,6 @@ impl From<EngineTimeout> for crate::proto::ErrorBody {
         )
     }
 }
-/// Minimum gap between screen publications while output keeps arriving.
-const PUBLISH_GAP: std::time::Duration = std::time::Duration::from_millis(8);
 /// The longest wait between reap checks for a child that outlives its output.
 const REAP_MAX_GAP: std::time::Duration = std::time::Duration::from_millis(200);
 const READ_CHUNK: usize = 64 * 1024;
@@ -143,6 +143,8 @@ struct Shared {
     exited: bool,
     /// The PTY reached end of file.
     eof: bool,
+    /// The engine thread panicked; what it said (SYS-05). The session counts as ended.
+    fault: Option<String>,
     /// The child's exit code once it was reaped.
     exit: Option<u32>,
     /// The description of the signal that ended the child, when one did (bounded).
@@ -219,9 +221,15 @@ pub struct Session {
     tx: SyncSender<Msg>,
     tap: Arc<Mutex<Option<Tap>>>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
-    pty: Mutex<Pty>,
+    /// Whether a client reads this session: it sets how often the screen is rebuilt.
+    interest: Arc<Interest>,
+    /// Shared with the engine thread, which sets the kernel size after the grid (SYS-03).
+    pty: Arc<Mutex<Pty>>,
     /// When a human last typed or pasted (automated `write_raw` does not count).
     human: Mutex<Option<std::time::Instant>>,
+    /// A person typed here and has not sent or cleared it since (seen from their keys). Only a
+    /// fallback for a screen the input profile cannot read; the screen decides where it can.
+    person_unsent: std::sync::atomic::AtomicBool,
     child: Arc<Mutex<Box<dyn Child + Send + Sync>>>,
     /// Termination is owned once under `child`; ChildKiller may signal a cached PID after wait.
     child_termination_owned: std::sync::atomic::AtomicBool,
@@ -234,6 +242,8 @@ pub struct Session {
     threads: Vec<JoinHandle<()>>,
     /// Only rejected cleanup waits for this writer; ordinary session drop detaches it.
     writer_thread: Option<JoinHandle<()>>,
+    /// How full the PTY input queue is and how much input it refused.
+    input_gauge: Arc<crate::pty_input::InputGauge>,
     /// The child is the user's login shell (started with no argv), which sends prompt marks;
     /// any other child may print marks of its own, and that says nothing about a shell.
     login_shell: bool,
@@ -297,10 +307,10 @@ impl Session {
         env: &[(&str, &std::ffi::OsStr)],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, cwd, env, None, wake)
+        Self::spawn_configured(argv, cols, rows, cwd, env, (None, MAX_SCROLLBACK), wake)
     }
 
-    /// Like `spawn_with_env_cwd`, with the palette the terminal starts with: in place before the
+    /// Like `spawn_with_env_cwd`, with the palette and the scrollback (bytes) the terminal starts with: in place before the
     /// program's first byte is read, so its first colour query already gets the theme's answer.
     pub fn spawn_themed(
         argv: &[String],
@@ -308,10 +318,10 @@ impl Session {
         rows: u16,
         cwd: Option<&std::path::Path>,
         env: &[(&str, &std::ffi::OsStr)],
-        theme: Option<Theme>,
+        start: (Option<Theme>, usize),
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, cwd, env, theme, wake)
+        Self::spawn_configured(argv, cols, rows, cwd, env, start, wake)
     }
 
     /// Like `spawn`, with extra environment variables for the child.
@@ -322,7 +332,7 @@ impl Session {
         env: &[(&str, &std::ffi::OsStr)],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, None, env, None, wake)
+        Self::spawn_configured(argv, cols, rows, None, env, (None, MAX_SCROLLBACK), wake)
     }
 
     fn spawn_configured(
@@ -331,11 +341,18 @@ impl Session {
         rows: u16,
         cwd: Option<&std::path::Path>,
         env: &[(&str, &std::ffi::OsStr)],
-        theme: Option<Theme>,
+        (theme, scrollback): (Option<Theme>, usize),
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let spawned = pty::spawn(argv, cols, rows, cwd, env)?;
-        Self::from_spawned(spawned, argv.is_empty(), cols, rows, &[], theme, wake)
+        Self::from_spawned(
+            spawned,
+            argv.is_empty(),
+            (cols, rows),
+            &[],
+            (theme, scrollback),
+            wake,
+        )
     }
 
     /// Takes over a running child's terminal received from a predecessor daemon. `replay` is VT
@@ -351,10 +368,9 @@ impl Session {
         Self::from_spawned(
             pty::adopt(fd, pid, cols, rows)?,
             false,
-            cols,
-            rows,
+            (cols, rows),
             replay,
-            None,
+            (None, MAX_SCROLLBACK),
             wake,
         )
     }
@@ -370,10 +386,9 @@ impl Session {
     fn from_spawned(
         spawned: pty::Spawned,
         login_shell: bool,
-        cols: u16,
-        rows: u16,
+        (cols, rows): (u16, u16),
         replay: &[u8],
-        theme: Option<Theme>,
+        (theme, scrollback): (Option<Theme>, usize),
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let (tx, rx) = mpsc::sync_channel::<Msg>(OUTPUT_QUEUE);
@@ -395,6 +410,8 @@ impl Session {
         let closing = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let engine_stop = stop.clone();
+        let interest = Arc::new(Interest::new());
+        let engine_interest = interest.clone();
         let (reap_child, reap_closing) = (child.clone(), closing.clone());
         let reader_state = shared.clone();
         let reader_thread =
@@ -428,29 +445,55 @@ impl Session {
                     }
                 })?;
 
-        let (mut writer, writer_thread) = crate::pty_input::spawn_input_writer(spawned.writer)?;
+        let (mut writer, writer_thread, input_gauge) =
+            crate::pty_input::spawn_input_writer(spawned.writer)?;
         let state = shared.clone();
+        let pty = Arc::new(Mutex::new(spawned.pty));
+        let engine_pty = pty.clone();
         // The engine is not `Send`: it is created, used and dropped on its own thread.
         let (ready_tx, ready) = mpsc::channel::<Result<(), String>>();
-        let engine_thread = thread::Builder::new().name("seyal-engine".into()).spawn(
-            move || match VtEngine::new(cols, rows) {
-                Ok(mut engine) => {
-                    let _ = ready_tx.send(Ok(()));
-                    run(
-                        &mut engine,
-                        &rx,
-                        &mut writer,
-                        &state,
-                        &wake,
-                        &engine_stop,
-                        (cols.max(1), rows.max(1)),
-                    );
-                }
-                Err(e) => {
-                    let _ = ready_tx.send(Err(e.to_string()));
-                }
-            },
-        )?;
+        let engine_thread =
+            thread::Builder::new()
+                .name("seyal-engine".into())
+                .spawn(
+                    move || match VtEngine::with_scrollback(cols, rows, scrollback) {
+                        Ok(mut engine) => {
+                            let _ = ready_tx.send(Ok(()));
+                            // A panic in the loop must not leave a session that looks live and discards
+                            // its input: it ends, and says why (SYS-05).
+                            let ran =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    engine_loop::run(
+                                        &mut engine,
+                                        &rx,
+                                        &mut writer,
+                                        &state,
+                                        &wake,
+                                        (&engine_stop, &engine_interest, &engine_pty),
+                                        (cols.max(1), rows.max(1)),
+                                    );
+                                }));
+                            if let Err(payload) = ran {
+                                let what = payload
+                                    .downcast_ref::<&str>()
+                                    .map(|m| (*m).to_owned())
+                                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                                    .unwrap_or_else(|| "panic".into());
+                                let mut s = state.0.locked();
+                                s.fault = Some(what.chars().take(256).collect());
+                                s.eof = true;
+                                s.exited = true;
+                                s.exit.get_or_insert(0);
+                                drop(s);
+                                state.1.notify_all();
+                                wake();
+                            }
+                        }
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(e.to_string()));
+                        }
+                    },
+                )?;
         ready
             .recv()?
             .map_err(|e| anyhow::anyhow!("terminal engine: {e}"))?;
@@ -459,8 +502,10 @@ impl Session {
             tx,
             tap,
             shared,
-            pty: Mutex::new(spawned.pty),
+            interest,
+            pty,
             human: Mutex::new(None),
+            person_unsent: std::sync::atomic::AtomicBool::new(false),
             child,
             child_termination_owned: std::sync::atomic::AtomicBool::new(false),
             rejected_drop_disarmed: std::sync::atomic::AtomicBool::new(false),
@@ -468,6 +513,7 @@ impl Session {
             stop,
             threads: vec![reader_thread, engine_thread],
             writer_thread: Some(writer_thread),
+            input_gauge,
             login_shell,
             leftovers: std::sync::atomic::AtomicU8::new(0),
         })
@@ -563,6 +609,24 @@ impl Session {
 
     pub fn key(&self, press: KeyPress) {
         *self.human.locked() = Some(std::time::Instant::now());
+        // Enter sends the line; Ctrl-C, Ctrl-D and Ctrl-U drop it. Only printable text adds to
+        // it: Escape, arrows, Tab, modifiers and deleting leave what was known as it was.
+        use crate::engine::api::Key;
+        let sets = (!press.mods.ctrl && !press.mods.alt && !press.mods.logo)
+            && (press
+                .text
+                .as_ref()
+                .is_some_and(|t| t.chars().any(|c| !c.is_control()))
+                || matches!(press.key, Key::Char(c) if !c.is_control()));
+        let ends = matches!(press.key, Key::Enter)
+            || (press.mods.ctrl && matches!(press.key, Key::Char('c' | 'd' | 'u')));
+        if sets {
+            self.person_unsent
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        } else if ends {
+            self.person_unsent
+                .store(false, std::sync::atomic::Ordering::Relaxed);
+        }
         self.send(Msg::Key(press));
     }
     /// A key from automation: encoded like `key` but not counted as a person typing.
@@ -573,6 +637,18 @@ impl Session {
     /// writing into a draft the person is composing.
     pub fn human_idle(&self) -> Option<std::time::Duration> {
         self.human.locked().map(|t| t.elapsed())
+    }
+
+    /// Whether a person typed here and has not sent or cleared it (their keys, not the screen).
+    pub(crate) fn person_unsent(&self) -> bool {
+        self.person_unsent
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The screen shows no draft, so what the keys suggested no longer holds.
+    pub(crate) fn clear_person_unsent(&self) {
+        self.person_unsent
+            .store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// OS process ids: the child we started and the foreground process group, where known.
@@ -675,10 +751,16 @@ impl Session {
     /// Send committed human text while protecting the current draft from automation.
     pub fn type_text(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
+        self.person_unsent.store(
+            !text.ends_with(['\r', '\n']),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         self.send(Msg::Raw(text.into_bytes()));
     }
     pub fn paste(&self, text: String) {
         *self.human.locked() = Some(std::time::Instant::now());
+        self.person_unsent
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.send(Msg::Paste(text));
     }
     /// A paste that comes from automation: does not count as a person typing.
@@ -730,7 +812,11 @@ impl Session {
                 "terminal changed before input was queued",
             ));
         }
-        self.try_send_screen_update(msg, &mut shared)
+        if !self.input_gauge.has_room(1) {
+            return Err(crate::runtime::err("busy", "terminal input queue is full"));
+        }
+        let sent = self
+            .try_send_screen_update(msg, &mut shared)
             .map_err(|e| match e {
                 mpsc::TrySendError::Full(_) => {
                     crate::runtime::err("busy", "terminal input queue is full")
@@ -738,8 +824,23 @@ impl Session {
                 mpsc::TrySendError::Disconnected(_) => {
                     crate::runtime::err("not_found", "terminal session has ended")
                 }
-            })
+            });
+        if sent.is_ok() {
+            // The line was sent (a forced merge included): no draft is left to protect.
+            self.clear_person_unsent();
+        }
+        sent
     }
+    /// Why the engine thread ended, when it panicked (the session then counts as exited).
+    pub fn engine_fault(&self) -> Option<String> {
+        self.shared.0.locked().fault.clone()
+    }
+
+    /// Chunks of input the PTY queue refused because the program was not reading.
+    pub fn input_dropped(&self) -> u64 {
+        self.input_gauge.dropped()
+    }
+
     pub fn mouse(&self, event: MouseEvent) {
         self.send(Msg::Mouse(event));
     }
@@ -794,11 +895,15 @@ impl Session {
         // A PTY resize can notify the child before the emulator receives its
         // message. Revoke the old screen before either operation starts.
         self.shared.0.locked().pending_screen_updates += 1;
-        let result = self.pty.locked().resize_with_cell_size(cols, rows, cell);
-        if result.is_err() || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
+        // The engine thread sets the kernel size right after the grid, so the two never differ for
+        // long and neither overtakes the output queued before this call (SYS-03).
+        let open = self.pty.locked().size().is_some();
+        if !open || self.tx.send(Msg::Resize(cols, rows, cell)).is_err() {
             self.shared.0.locked().retire_screen_updates(1);
         }
-        result?;
+        if !open {
+            anyhow::bail!("PTY master is closed");
+        }
         Ok(())
     }
 
@@ -857,7 +962,15 @@ impl Session {
             .unwrap_or(false))
     }
 
+    /// A client read: the session is watched from now on (see `interest`).
+    fn watch(&self) {
+        if self.interest.touch() {
+            let _ = self.tx.try_send(Msg::Tick);
+        }
+    }
+
     pub fn snapshot(&self) -> Snapshot {
+        self.watch();
         let s = self.shared.0.locked();
         Snapshot {
             screen: Arc::clone(&s.screen),
@@ -874,6 +987,7 @@ impl Session {
     /// Work starting while output is pending must use the first caught-up screen.
     /// Returning no screen reserves that baseline for this work observation.
     pub(crate) fn begin_work_screen(&self) -> (u64, std::time::Instant, Option<Arc<Screen>>) {
+        self.watch();
         let mut shared = self.shared.0.locked();
         let at = std::time::Instant::now();
         let screen = if shared.pending_screen_updates == 0 {
@@ -888,6 +1002,8 @@ impl Session {
     /// Blocks until the generation exceeds `after`, the child exits, or `timeout` passes.
     /// Returns the current generation.
     pub fn wait_change(&self, after: u64, timeout: std::time::Duration) -> u64 {
+        self.watch();
+        let _waiting = self.interest.waiting();
         let (lock, cv) = &*self.shared;
         let guard = lock.locked();
         let (g, _) = cv
@@ -908,10 +1024,12 @@ impl Session {
     }
 
     pub fn generation(&self) -> u64 {
+        self.watch();
         self.shared.0.locked().generation
     }
 
     pub(crate) fn matches_screen(&self, generation: u64, exited: bool) -> bool {
+        self.watch();
         let shared = self.shared.0.locked();
         shared.generation == generation
             && shared.exited == exited
@@ -1037,6 +1155,36 @@ impl Session {
     /// Ends the child and the session's threads without waiting for them: the child is killed
     /// (a second call, or one after exit, does nothing) and the engine is told to stop. The
     /// threads are joined when the last reference is dropped.
+    /// SIGHUP to the child without waiting for it (CNC-03); `terminate` follows for survivors.
+    pub(crate) fn hangup(&self) {
+        if let Some(pid) = self
+            .child
+            .locked()
+            .process_id()
+            .and_then(|pid| i32::try_from(pid).ok())
+        {
+            let _ = crate::platform::sys::signal(pid, rustix::process::Signal::HUP);
+        }
+    }
+
+    /// Whether the child is gone (reaped or never running), without waiting.
+    pub(crate) fn child_gone(&self) -> bool {
+        self.child.locked().try_wait().ok().flatten().is_some()
+    }
+
+    /// SIGKILL to the child's group and the child at once, for survivors of a hangup.
+    pub(crate) fn kill_now(&self) {
+        if let Some(pid) = self
+            .child
+            .locked()
+            .process_id()
+            .and_then(|pid| i32::try_from(pid).ok())
+        {
+            let _ = crate::platform::sys::signal_group(pid, rustix::process::Signal::KILL);
+            let _ = crate::platform::sys::signal(pid, rustix::process::Signal::KILL);
+        }
+    }
+
     pub fn terminate(&self) {
         if !self
             .child_termination_owned
@@ -1122,333 +1270,32 @@ impl Drop for Session {
         } else {
             self.stop_engine();
         }
-        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close.
+        // Closing the PTY ends the reader; the engine thread stops on Stop or channel close. A
+        // reader that a descendant of the child keeps alive is detached after a bound, never
+        // waited for (SYS-06).
+        self.pty.locked().close_master();
+        let deadline = std::time::Instant::now() + TEARDOWN_JOIN;
         for t in self.threads.drain(..) {
-            let _ = t.join();
+            while !t.is_finished() && std::time::Instant::now() < deadline {
+                thread::sleep(std::time::Duration::from_millis(2));
+            }
+            if t.is_finished() {
+                let _ = t.join();
+            }
         }
     }
 }
 
-fn run(
-    engine: &mut VtEngine,
-    rx: &Receiver<Msg>,
-    writer: &mut Box<dyn Write + Send>,
-    shared: &(Mutex<Shared>, Condvar),
-    wake: &dyn Fn(),
-    stop: &std::sync::atomic::AtomicBool,
-    (cols, rows): (u16, u16),
-) {
-    let mut done = false;
-    let mut carried = false;
-    let mut pending: Option<Msg> = None;
-    let mut last_publish = std::time::Instant::now();
-    let mut awaiting_input_echo = false;
-    let mut output_at = None;
-    let mut viewport_changed = false;
-    let mut published_view = (cols, usize::from(rows), 0);
-    let mut processed_screen_updates = 0;
-    let mut carried_status = std::collections::VecDeque::new();
-    // Since when the program has been mid synchronized update.
-    let mut repaint_since: Option<std::time::Instant> = None;
-    while !done {
-        if stop.load(std::sync::atomic::Ordering::SeqCst) {
-            break;
-        }
-        let first = match pending.take() {
-            Some(m) => m,
-            None => match repaint_since.filter(|_| carried) {
-                // Something is held back: wake when it must be shown even if nothing arrives.
-                Some(since) => match rx.recv_timeout(SYNC_MAX.saturating_sub(since.elapsed())) {
-                    Ok(m) => m,
-                    Err(mpsc::RecvTimeoutError::Timeout) => Msg::Tick,
-                    Err(_) => break,
-                },
-                None => match rx.recv() {
-                    Ok(m) => m,
-                    Err(_) => break,
-                },
-            },
-        };
-        let mut dirty = false;
-        let mut input_echo = false;
-        let mut eof = false;
-        let mut msg = Some(first);
-        let mut batch = 0;
-        // Bound the batch so continuous output still publishes scrolling updates.
-        while let Some(m) = msg.take() {
-            batch += 1;
-            processed_screen_updates += usize::from(m.needs_screen_update());
-            viewport_changed |= m.may_move_viewport();
-            match m {
-                Msg::Output(bytes, received_at) => {
-                    output_at = Some(received_at);
-                    input_echo |= std::mem::take(&mut awaiting_input_echo);
-                    engine.feed(&bytes);
-                    let reply = engine.take_replies();
-                    if !reply.is_empty() {
-                        let _ = writer.write_all(&reply);
-                    }
-                    dirty = true;
-                }
-                Msg::Eof => {
-                    shared.0.locked().eof = true;
-                    eof = true;
-                    dirty = true;
-                }
-                Msg::ChildExited(code, signal) => {
-                    let mut s = shared.0.locked();
-                    s.exit = Some(code);
-                    s.exit_signal = signal;
-                    drop(s);
-                    eof = true; // publish now, not after a held-back repaint
-                    dirty = true;
-                }
-                Msg::Key(k) => {
-                    if let Ok(b) = engine.encode_key(&k) {
-                        awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
-                    }
-                    // Typing returns the view to the live screen.
-                    engine.scroll(Scroll::Bottom);
-                    dirty = true;
-                }
-                Msg::Raw(b) => {
-                    awaiting_input_echo |= !b.is_empty() && writer.write_all(&b).is_ok();
-                }
-                Msg::Paste(t) => {
-                    if let Ok(b) = engine.encode_paste(&t) {
-                        let _ = writer.write_all(&b);
-                    }
-                }
-                Msg::PasteAndSubmit(t) => {
-                    // Paste and submit (Enter) as one atomic PTY operation
-                    if let Ok(b) = engine.encode_paste(&t) {
-                        let _ = writer.write_all(&b);
-                    }
-                    // Then send Enter as part of the same write sequence
-                    if let Ok(b) = engine.encode_key(&KeyPress {
-                        key: crate::engine::api::Key::Enter,
-                        mods: Default::default(),
-                        text: Some("\r".into()),
-                    }) {
-                        let _ = writer.write_all(&b);
-                    }
-                    engine.scroll(Scroll::Bottom);
-                    dirty = true;
-                }
-                Msg::Mouse(e) => {
-                    if let Ok(b) = engine.encode_mouse(&e) {
-                        let _ = writer.write_all(&b);
-                    }
-                }
-                Msg::Wheel(n) => {
-                    let b = engine.wheel(n);
-                    let _ = writer.write_all(&b);
-                    dirty = true;
-                }
-                Msg::Scroll(s) => {
-                    engine.scroll(s);
-                    dirty = true;
-                }
-                Msg::Select(s) => {
-                    let _ = engine.select(s);
-                    dirty = true;
-                }
-                Msg::Resize(c, r, cell) => {
-                    if let Some((w, h)) = cell
-                        && engine.cell_size() != (w, h)
-                    {
-                        let _ = engine.set_cell_size(w, h);
-                    }
-                    let _ = engine.resize(c, r);
-                    dirty = true;
-                }
-                Msg::CellSize(w, h) => {
-                    if engine.cell_size() != (w, h) {
-                        let _ = engine.set_cell_size(w, h);
-                        dirty = true;
-                    }
-                }
-                Msg::Image(id, reply) => {
-                    let _ = reply.send(engine.image(id));
-                }
-                Msg::Theme {
-                    palette,
-                    cursor_style,
-                    cursor_blink,
-                } => {
-                    let _ = engine.set_theme(palette.as_ref());
-                    if let Some(style) = cursor_style {
-                        let _ = engine.set_default_cursor(style, cursor_blink.unwrap_or(true));
-                    } else if let Some(blink) = cursor_blink {
-                        let _ = engine.set_default_cursor_blink(blink);
-                    }
-                    dirty = true;
-                }
-                Msg::StartTheme(t) => {
-                    let _ = engine.set_theme(Some(&t));
-                }
-                Msg::Cursor(style, blink) => {
-                    let _ = engine.set_default_cursor(style, blink);
-                    dirty = true;
-                }
-                Msg::StartCursor(style, blink) => {
-                    let _ = engine.set_default_cursor(style, blink);
-                }
-                Msg::Focus(f) => {
-                    let b = engine.focus_report(f);
-                    let _ = writer.write_all(&b);
-                }
-                Msg::Copy(reply) => {
-                    let _ = reply.send(engine.selected_text().ok().flatten());
-                }
-                Msg::Search(q, case, limit, reply) => {
-                    let _ = reply.send(engine.search(&q, case, limit).unwrap_or_default());
-                }
-                Msg::JumpPrompt(dir, reply) => {
-                    let moved = engine.jump_prompt(dir);
-                    dirty |= moved;
-                    let _ = reply.send(moved);
-                }
-                Msg::ClickMove(x, y, reply, cancel) => {
-                    let steps = if cancel.swap(true, std::sync::atomic::Ordering::SeqCst) {
-                        0 // the caller gave up first
-                    } else {
-                        engine
-                            .screen()
-                            .ok()
-                            .and_then(|screen| crate::engine::clickmove::steps(&screen, x, y))
-                            .unwrap_or(0)
-                    };
-                    if steps != 0 {
-                        let arrow = KeyPress {
-                            key: if steps < 0 {
-                                crate::engine::api::Key::Left
-                            } else {
-                                crate::engine::api::Key::Right
-                            },
-                            mods: Default::default(),
-                            text: None,
-                        };
-                        if let Ok(one) = engine.encode_key(&arrow) {
-                            let _ = writer.write_all(&one.repeat(steps.unsigned_abs() as usize));
-                        }
-                    }
-                    let _ = reply.send(steps);
-                }
-                Msg::Hyperlink(x, y, reply) => {
-                    let _ = reply.send(engine.hyperlink_at(x, y).ok().flatten());
-                }
-                Msg::Tick => {}
-                Msg::History(back, count, styled, unwrap, reply) => {
-                    let _ = reply.send(engine.history_text(back, count, styled, unwrap).ok());
-                }
-                Msg::Stop => done = true,
-            }
-            if !done && !eof && batch < OUTPUT_QUEUE {
-                msg = rx.try_recv().ok();
-            }
-        }
-        let _ = writer.flush();
-        for body in engine.take_status() {
-            if carried_status.len() >= 64 {
-                carried_status.pop_front();
-            }
-            carried_status.push_back(body);
-        }
-        // A short gap between read chunks is common even under a flood. Wait on
-        // the channel until the next frame deadline instead of rebuilding the
-        // screen for each gap. Publish the first output after input immediately
-        // so interactive echo does not depend on the host's timer granularity.
-        carried |= dirty;
-        let until_publish = PUBLISH_GAP.saturating_sub(last_publish.elapsed());
-        if carried
-            && !input_echo
-            && !eof
-            && !done
-            && !until_publish.is_zero()
-            && let Ok(next) = rx.recv_timeout(until_publish)
-        {
-            pending = Some(next);
-            continue;
-        }
-        let dirty = std::mem::take(&mut carried);
-        // A program mid-repaint (synchronized output) is not shown half drawn, for a bounded time.
-        let repainting = engine.is_repainting();
-        if !repainting {
-            repaint_since = None;
-        } else if repaint_since.is_none() {
-            repaint_since = Some(std::time::Instant::now());
-        }
-        let forced = repainting && repaint_since.is_some_and(|t| t.elapsed() >= SYNC_MAX);
-        if dirty && repainting && !forced {
-            carried = true;
-        }
-        if dirty
-            && (eof || !repainting || forced)
-            && let Ok(screen) = engine.screen()
-        {
-            last_publish = std::time::Instant::now();
-            let bell = engine.take_bell();
-            let clip = engine.take_clipboard();
-            let bracketed = engine.bracketed_paste();
-            let view = (screen.cols, screen.rows.len(), screen.scroll.offset);
-            // Take the baseline after the viewport change and any output in the
-            // same publication. Only subsequent output can corroborate readiness.
-            let baseline =
-                (std::mem::take(&mut viewport_changed) && published_view != view).then(|| {
-                    (
-                        last_publish,
-                        screen_fingerprint(&crate::runtime::screen_text(&screen)),
-                    )
-                });
-            published_view = view;
-            let mut s = shared.0.locked();
-            s.screen = Arc::new(screen);
-            s.shell_phase = engine.shell_phase();
-            s.generation += 1;
-            s.changed = Some(std::time::Instant::now());
-            s.output_at = output_at;
-            // A status and the screen that accompanies it become visible together.
-            for body in carried_status.drain(..) {
-                if s.status.len() >= 64 {
-                    s.status.pop_front();
-                }
-                s.status.push_back(body);
-            }
-            if baseline.is_some() {
-                s.viewport_baseline = baseline;
-            }
-            s.retire_screen_updates(std::mem::take(&mut processed_screen_updates));
-            s.bell |= bell;
-            s.bracketed = bracketed;
-            let room = crate::engine::api::MAX_CLIPBOARD_QUEUE.saturating_sub(s.clipboard.len());
-            s.clipboard.extend(clip.into_iter().take(room));
-            s.exited = s.eof && s.exit.is_some();
-            drop(s);
-            shared.1.notify_all();
-            wake();
-        } else if eof {
-            let mut s = shared.0.locked();
-            s.exited = s.eof && s.exit.is_some();
-            drop(s);
-            shared.1.notify_all();
-        } else if !dirty && processed_screen_updates != 0 {
-            // A no-op request may finish without a frame. Retire it without
-            // replacing the viewport baseline.
-            viewport_changed = false;
-            shared
-                .0
-                .locked()
-                .retire_screen_updates(std::mem::take(&mut processed_screen_updates));
-        }
-    }
-}
+/// How long dropping a session waits for its reader and engine threads before detaching them.
+const TEARDOWN_JOIN: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub(crate) fn screen_fingerprint(text: &str) -> u64 {
     use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
     BuildHasherDefault::<DefaultHasher>::default().hash_one(text.trim_end())
 }
 
+mod engine_loop;
+mod interest;
 mod reap;
 mod rejected;
 mod report_poll;

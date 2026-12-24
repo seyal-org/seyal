@@ -1480,3 +1480,5 @@ mod appearance_tests;
 mod homes_tests;
 #[path = "tests/layout_tests.rs"]
 mod layout_tests;
+#[path = "tests/packs_tests.rs"]
+mod packs_tests;

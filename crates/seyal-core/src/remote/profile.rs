@@ -65,6 +65,45 @@ pub struct Profile {
     /// directory. Seyal never reads the remote working directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload_dir: Option<String>,
+    /// Globally unique id (random, stable across machines and edits). `id` is only the short name
+    /// on this machine; two machines that sync profiles must match on `uid`. Empty in a file
+    /// written before it existed: loading assigns one and saves it.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub uid: String,
+    /// Fields a newer build wrote that this one does not know: kept, so a save never drops them.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
+/// The profile fields that are the same wherever the profile is used, so a sync may carry them.
+/// Everything else is a fact about this machine and never leaves it: `identity_file` is a path on
+/// this machine and `managed_control` names this machine's own ssh control sockets. The split is
+/// data: `hosts.meta.json` records it beside the store.
+pub const SYNCABLE_FIELDS: &[&str] = &[
+    "uid",
+    "label",
+    "host",
+    "user",
+    "port",
+    "proxy_jump",
+    "forward_agent",
+    "keepalive_secs",
+];
+/// The fields that stay on this machine (see [`SYNCABLE_FIELDS`]).
+pub const MACHINE_LOCAL_FIELDS: &[&str] = &["id", "identity_file", "managed_control"];
+
+impl Profile {
+    /// The part of the profile a sync may carry: [`SYNCABLE_FIELDS`] only.
+    pub fn syncable(&self) -> Value {
+        let all = serde_json::to_value(self).unwrap_or(Value::Null);
+        let mut out = serde_json::Map::new();
+        for k in SYNCABLE_FIELDS {
+            if let Some(v) = all.get(*k) {
+                out.insert((*k).to_string(), v.clone());
+            }
+        }
+        Value::Object(out)
+    }
 }
 
 pub const MAX_TAGS: usize = 8;
@@ -363,6 +402,8 @@ mod tests {
             forward_agent: false,
             keepalive_secs: Some(15),
             managed_control: true,
+            uid: String::new(),
+            extra: Default::default(),
             ssh_alias: None,
             source: None,
             ..Profile::default()

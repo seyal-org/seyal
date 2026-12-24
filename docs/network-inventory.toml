@@ -1,0 +1,405 @@
+# Reviewed inventory of every network request and outside program Seyal can start (roadmap E2).
+# scripts/check-network-inventory.py scans the source and fails when a request, program, socket or
+# URL appears that no row names, or a row names something that is gone. docs/network-and-data.md
+# is generated from this file (`--write`). Plain language, no product names but ours.
+#
+# kind:    network request | program | local socket
+# trigger: user action | opt-in setting | automatic
+# default: on = active without the person doing anything; off = nothing happens until they ask
+# pack:    core, or a pack id from crates/seyal-core/src/packs/mod.rs
+# finds:   tokens the scanner reports in `where` (a file, or a directory ending in /)
+
+[[entry]]
+id = "update-check (on request)"
+kind = "network request"
+where = ["crates/seyal-term/src/update.rs"]
+finds = ["http:ureq", "url:https://api.github.com", "url:https://github.com"]
+purpose = "Ask whether a newer release exists"
+trigger = "user action"
+default = "off"
+data_sent = "One HTTPS GET of the latest-release document; no identifier, only the User-Agent `seyal-update-check`"
+data_kept = "The date of the last check, in your settings"
+turn_off = "Do not run `update: check for updates`"
+pack = "core"
+hosts = ["api.github.com"]
+
+[[entry]]
+id = "update-check (automatic)"
+kind = "network request"
+where = ["crates/seyal-term/src/update.rs"]
+finds = []
+purpose = "The same check, once a day at window start"
+trigger = "opt-in setting"
+default = "off"
+data_sent = "The same single GET as above"
+data_kept = "The date of the last check, in your settings"
+turn_off = "`update.auto_check = false` (the default)"
+pack = "core"
+hosts = ["api.github.com"]
+
+[[entry]]
+id = "agent.manifest_load (url)"
+kind = "network request"
+where = ["crates/seyal-core/src/agents/ops.rs"]
+finds = ["spawn:\"curl\"", "program:curl", "url:http://127.0.0.1", "url:http://[::1]", "url:http://localhost"]
+purpose = "Fetch an agent description from an address you give, by running `curl` (https, or http to this machine only; 256 KiB, 15 s, no redirects)"
+trigger = "user action"
+default = "off"
+data_sent = "A GET for the address you supplied; no Seyal data. Needs the approve permission, and the body is discarded unless its hash matches"
+data_kept = "The manifest, only if the hash matches"
+turn_off = "Do not call `agent.manifest_load` with a url; a file path needs no network"
+pack = "core"
+hosts = []
+
+[[entry]]
+id = "ssh"
+kind = "program"
+where = ["crates/seyal-core/src/remote.rs", "crates/seyal-core/src/remote/calls.rs", "crates/seyal-core/src/remote/conn.rs", "crates/seyal-core/src/remote/hosts.rs", "crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/ssh.rs"]
+finds = ["spawn:ssh_program()", "spawn:ssh::program()", "spawn:program()"]
+purpose = "Your system ssh client, for saved hosts, remote commands and files, and port forwards"
+trigger = "user action"
+default = "off"
+data_sent = "What you or an agent send to the host you named; Seyal adds nothing. A forward is a listener opened by ssh on this machine's loopback, on all interfaces only if `expose` is asked for (needs the approve permission)"
+data_kept = "Saved host entries and connection state, locally"
+turn_off = "Turn the Remote pack off (`packs.remote`), or do not connect"
+pack = "remote"
+
+[[entry]]
+id = "same-machine copy"
+kind = "program"
+where = ["crates/seyal-core/src/remote/ssh.rs"]
+finds = ["spawn:\"sh\""]
+purpose = "A local `sh -c` stands in for ssh when the host is this machine"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "Turn the Remote pack off (`packs.remote`)"
+pack = "remote"
+
+[[entry]]
+id = "ssh keys (generate, list, add to agent)"
+kind = "program"
+where = ["crates/seyal-core/src/remote/sshkeys.rs"]
+finds = ["spawn:program"]
+purpose = "Your system `ssh-keygen` and `ssh-add`, to list the keys you hold, check whether one has a passphrase, and open a pane where you generate a key or add it to your agent"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine; no key text is read or stored by Seyal"
+data_kept = "Nothing"
+turn_off = "Turn the Remote pack off (`packs.remote`), or do not use the keys actions"
+pack = "remote"
+
+[[entry]]
+id = "kubectl (contexts, pods, panes)"
+kind = "program"
+where = ["crates/seyal-core/src/kube/mod.rs", "crates/seyal-core/src/kube/jobs.rs", "crates/seyal-core/src/settings/defs.rs"]
+finds = ["program:kubectl", "spawn:tool"]
+purpose = "Your own `kubectl` (setting `kube.kubectl_path`), to list your contexts and pods and to open panes on a context; listing contexts reads only local files"
+trigger = "user action"
+default = "off"
+data_sent = "What `kubectl` itself sends to a cluster you chose; Seyal adds nothing and reads no credentials"
+data_kept = "Names of contexts and namespaces for the pane, locally"
+turn_off = "Turn the Remote pack off (`packs.remote`), or do not use the `kube.*` actions"
+pack = "remote"
+
+[[entry]]
+id = "forward port probe"
+kind = "local socket"
+where = ["crates/seyal-core/src/remote/forwards.rs", "crates/seyal-core/src/remote/modes.rs", "crates/seyal-core/src/remote/ports.rs"]
+finds = ["socket:TcpListener::bind", "socket:TcpStream::connect_timeout"]
+purpose = "Bind 127.0.0.1 for an instant to check or pick a free port, then connect to the forwarded loopback port to confirm it works"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing; loopback only, the probe listener is closed at once"
+data_kept = "Nothing"
+turn_off = "Turn the Remote pack off (`packs.remote`)"
+pack = "remote"
+
+[[entry]]
+id = "git (local reads)"
+kind = "program"
+where = ["crates/seyal-core/src/vcs.rs", "crates/seyal-core/src/work_api.rs", "crates/seyal-core/src/agents/mod.rs", "crates/seyal-core/src/agents/ship.rs", "crates/seyal-core/src/gitsafe.rs"]
+finds = ["spawn:git-Read", "spawn:git_bin()", "spawn:\"sh\"", "git-net:fetch", "git-net:pull", "git-net:ls-remote"]
+purpose = "Read repository state (status, diff, worktrees, checkpoints). Remote-talking subcommands are forced to the plain transport with no lazy fetching, hooks or filters from the repository"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Checkpoints and review records, locally"
+turn_off = "Turn the Review pack off (`packs.review`)"
+pack = "review"
+
+[[entry]]
+id = "git (push and remote check)"
+kind = "program"
+where = ["crates/seyal-core/src/agents/dispatch.rs", "crates/seyal-core/src/agents/ship.rs"]
+finds = ["spawn:git-Publish", "git-net:ls-remote", "git-net:push", "git-net:pull"]
+purpose = "`git push` after you confirm, and `git ls-remote` to check what a remote holds (`publish.status` with verify_remote, which needs the approve permission)"
+trigger = "user action"
+default = "off"
+data_sent = "Your commits and branch name to the remote the repository names, under your own git credentials"
+data_kept = "A receipt of the push, locally"
+turn_off = "Turn the Review pack off (`packs.review`); decline the confirmation"
+pack = "review"
+
+[[entry]]
+id = "gh (pull request)"
+kind = "program"
+where = ["crates/seyal-core/src/agents/ship.rs"]
+finds = ["spawn:gh_path"]
+purpose = "Create a pull request with the hosting tool `gh`, if installed"
+trigger = "user action"
+default = "off"
+data_sent = "The branch, title and description you confirmed, sent by `gh` under your login"
+data_kept = "A receipt, locally"
+turn_off = "Turn the Review pack off (`packs.review`); decline the confirmation"
+pack = "review"
+
+[[entry]]
+id = "agent CLI registration"
+kind = "program"
+where = ["crates/seyal-core/src/integrations.rs"]
+finds = ["spawn:program", "spawn:cmd[0]"]
+purpose = "At window start, ask each installed agent tool whether Seyal's tool server is registered (`<tool> mcp list`) and add it if not (`<tool> mcp add`)"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing over the network from Seyal; it writes Seyal's own entry into the agent tool's local configuration. The agent tool itself may use the network"
+data_kept = "The result line in your settings"
+turn_off = "`integrations.auto_register = false`, or turn off `mcp.grant` (Settings > Agents > Integrate with installed agents)"
+pack = "core"
+
+[[entry]]
+id = "start Seyal for a tool call"
+kind = "program"
+where = ["crates/seyal-core/src/integrations.rs"]
+finds = ["spawn:app", "spawn:daemon"]
+purpose = "When an agent tool calls Seyal while it is not running, start the window or the headless service next to it"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing"
+data_kept = "Nothing"
+turn_off = "Do not register the tool server (`integrations.auto_register`, `mcp.grant`)"
+pack = "core"
+
+[[entry]]
+id = "Seyal's own processes"
+kind = "program"
+where = ["crates/seyal-core/src/daemon.rs", "crates/seyal-core/src/persistence/live.rs", "crates/seyal-term/src/app/launch.rs", "crates/seyal-term/src/service.rs"]
+finds = ["spawn:exe", "spawn:std::env::current_exe().map_err(io)?"]
+purpose = "Restart the service, hand live sessions to a new copy, or start the background service"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing; the copies talk over the local socket"
+data_kept = "Session state, locally"
+turn_off = "Do not restart or upgrade; `seyalctl stop`"
+pack = "core"
+
+[[entry]]
+id = "local control socket"
+kind = "local socket"
+where = ["crates/seyal-core/src/server.rs", "crates/seyal-client/src/socket.rs", "crates/seyal-core/src/persistence/live.rs"]
+finds = ["socket:UnixListener::bind", "socket:UnixStream::connect"]
+purpose = "The service listens on a Unix socket that only your account can open; clients, the CLI and agent tools connect to it. No TCP or UDP port is opened"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing leaves the machine"
+data_kept = "Service state under your profile directory"
+turn_off = "Stop the service; there is no setting to remove the socket while it runs"
+pack = "core"
+
+[[entry]]
+id = "pane programs"
+kind = "program"
+where = ["crates/seyal-core/src/pty.rs"]
+finds = ["spawn:program"]
+purpose = "Your shell or the program you choose in a terminal pane (also reopened when a saved session is restored)"
+trigger = "user action"
+default = "off"
+data_sent = "Whatever that program does is outside Seyal's view and control"
+data_kept = "Scrollback, locally, within the limit you set"
+turn_off = "Close the pane"
+pack = "core"
+
+[[entry]]
+id = "jobs, declared tools, plugin hooks"
+kind = "program"
+where = ["crates/seyal-core/src/jobs.rs", "crates/seyal-core/src/work/tools.rs", "crates/seyal-core/src/plugins/directory.rs"]
+finds = ["spawn:a.argv[0]", "spawn:argv[0]"]
+purpose = "Programs you registered or approved: jobs, declared tools and plugin hooks. Plugin installation reads a local index file only; there is no download"
+trigger = "user action"
+default = "off"
+data_sent = "Whatever the program does; Seyal's socket and token variables are removed from its environment"
+data_kept = "Job and receipt records, locally"
+turn_off = "Turn the Automation or Plugins pack off (`packs.automation`, `packs.plugins`)"
+pack = "automation"
+
+[[entry]]
+id = "outbound notification command"
+kind = "program"
+where = ["crates/seyal-core/src/events/notify.rs"]
+finds = ["spawn:self.0[0]"]
+purpose = "Run a command you named and give it one JSON notice (approval, agent finished, job finished); there is no network provider"
+trigger = "opt-in setting"
+default = "off"
+data_sent = "The notice, to the command's standard input; where it goes next is up to the command"
+data_kept = "Nothing"
+turn_off = "`notify.config` with enabled = false (the default)"
+pack = "core"
+
+[[entry]]
+id = "process table"
+kind = "program"
+where = ["crates/seyal-core/src/agents/discover.rs", "crates/seyal-core/src/jobs.rs", "crates/seyal-core/src/keyactions.rs", "crates/seyal-core/src/pane_peer.rs"]
+finds = ["spawn:\"ps\"", "spawn:ps"]
+purpose = "Read the process list to see which program runs in a pane and which agent tool it is"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing beyond the pane's displayed state"
+turn_off = "None; it is part of showing what runs in a pane"
+pack = "core"
+
+[[entry]]
+id = "shared process runner"
+kind = "program"
+where = ["crates/seyal-core/src/childenv.rs"]
+finds = ["spawn:\"kill\"", "spawn:argv.first()?", "spawn:program"]
+purpose = "The one helper every program above is started through, and `kill` to end a process group"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing of its own"
+data_kept = "Nothing"
+turn_off = "Not applicable"
+pack = "core"
+
+[[entry]]
+id = "shell version probe"
+kind = "program"
+where = ["crates/seyal-core/src/shell_integ.rs"]
+finds = ["spawn:shell"]
+purpose = "Ask your bash for its version before enabling prompt marks for it"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing leaves the machine"
+data_kept = "The answer, in memory"
+turn_off = "`terminal.shell_integration` off"
+pack = "core"
+
+[[entry]]
+id = "keep awake"
+kind = "program"
+where = ["crates/seyal-core/src/power.rs"]
+finds = ["spawn:program", "program:caffeinate"]
+purpose = "On macOS, `caffeinate` stops idle sleep while a hold is on"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing"
+data_kept = "Nothing; off at every start"
+turn_off = "`power.keep_awake` with on = false"
+pack = "core"
+
+[[entry]]
+id = "isolation (container)"
+kind = "program"
+where = ["crates/seyal-core/src/security/secure.rs"]
+finds = ["program:docker"]
+purpose = "Run a job in a local container image with `docker`; nothing is pulled, and no network unless `network:true` is asked for"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing from Seyal; the container has no network unless you ask"
+data_kept = "Job records, locally"
+turn_off = "Turn the Automation pack off (`packs.automation`)"
+pack = "automation"
+
+[[entry]]
+id = "signature check"
+kind = "program"
+where = ["crates/seyal-core/src/security/secure.rs"]
+finds = ["spawn:\"ssh-keygen\""]
+purpose = "Verify a signature locally with `ssh-keygen -Y verify`"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "Do not install signed items"
+pack = "core"
+
+[[entry]]
+id = "browser engine"
+kind = "program"
+where = ["crates/seyal-browser/src/launch.rs"]
+finds = ["spawn:o.exe"]
+purpose = "Start a Chromium-family browser installed on this machine for the agent browser, with its own temporary profile. The browser fetches the pages you or an agent open"
+trigger = "user action"
+default = "off"
+data_sent = "Page requests made by that browser to the sites opened; launch flags switch off its background networking, component updates, sync and crash reporting"
+data_kept = "A temporary profile, removed on close"
+turn_off = "Turn the Browser pack off (`packs.browser`); close the browser"
+pack = "browser"
+
+[[entry]]
+id = "open a link or file location"
+kind = "program"
+where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-term/src/connections_forwards.rs", "crates/seyal-core/src/remote/modes.rs"]
+finds = ["spawn:program", "program:xdg-open", "program:rundll32", "program:open", "url:http://127.0.0.1", "url:https://seyal-org.github.io"]
+purpose = "Hand an http(s) link, a help page, or a folder to the system opener (`open`, `xdg-open`). Your browser then makes the request"
+trigger = "user action"
+default = "off"
+data_sent = "The link, to your operating system; Seyal makes no request itself"
+data_kept = "Nothing"
+turn_off = "Do not click links"
+pack = "core"
+
+[[entry]]
+id = "desktop notification fallback"
+kind = "program"
+where = ["crates/seyal-term/src/notify.rs"]
+finds = ["spawn:\"osascript\"", "program:osascript"]
+purpose = "On macOS, show a notification through `osascript` when the native one fails"
+trigger = "automatic"
+default = "on"
+data_sent = "The notification title and text, to the local system"
+data_kept = "Nothing"
+turn_off = "Turn notifications off in settings (`notify.*`)"
+pack = "core"
+
+[[entry]]
+id = "system appearance"
+kind = "program"
+where = ["crates/seyal-term/src/app/settings.rs"]
+finds = ["spawn:\"defaults\"", "spawn:\"gsettings\"", "spawn:program"]
+purpose = "Read the system's light or dark appearance, reduce-motion and contrast settings (`defaults`, `gsettings`)"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "None; read only"
+pack = "core"
+
+[[entry]]
+id = "latency benchmark (development)"
+kind = "program"
+where = ["crates/seyal-term/src/latency_bench/"]
+finds = ["spawn:\"/usr/sbin/ioreg\"", "spawn:program", "spawn:KILL", "spawn:PS", "spawn:self.seyal", "spawn:seyal"]
+purpose = "The optional input-latency measuring tool; compiled only with the `latency-bench` feature, not in a release build"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Measurement files you ask for"
+turn_off = "Not built into releases"
+pack = "core"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/mcp_tools.rs"]
+finds = ["url:http://localhost"]
+reason = "An example address in a tool description"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/terminal/image.rs"]
+finds = ["url:http://www.w3.org"]
+reason = "An XML namespace name inside a generated image, not an address that is fetched"
+
+[[not_a_request]]
+where = ["crates/seyal-term/src/links.rs"]
+finds = ["program:osascript"]
+reason = "A file extension that link opening refuses"

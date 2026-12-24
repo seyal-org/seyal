@@ -41,6 +41,18 @@ fn now_ms() -> u64 {
 }
 
 impl Runtime {
+    /// Whether forward `id` is open. Never loads the remote state: no state, no forward.
+    pub(crate) fn forward_exists(&self, id: &str) -> bool {
+        self.rx_if_started()
+            .is_some_and(|s| s.fwd.locked().items.iter().any(|f| f.id == id))
+    }
+
+    /// Whether any forward is open on host `host_id` (never loads the remote state).
+    pub(crate) fn host_has_forwards(&self, host_id: &str) -> bool {
+        self.rx_if_started()
+            .is_some_and(|s| s.fwd.locked().items.iter().any(|f| f.host_id == host_id))
+    }
+
     pub(crate) fn forward_open(self: &Arc<Self>, p: &Value) -> CallResult {
         if p.get("rule_id").is_some_and(|v| !v.is_null()) {
             return self.forward_open_rule(p);
@@ -75,7 +87,7 @@ impl Runtime {
     pub(crate) fn open_tcp(self: &Arc<Self>, prof: &Profile, o: &Open) -> CallResult {
         let r = self.open_tcp_inner(prof, o);
         if let Err(e) = &r {
-            let mut f = self.rx.fwd.locked();
+            let mut f = self.rx().fwd.locked();
             if let Some(rule) = o.rule_id {
                 f.rule_errors
                     .insert((prof.id.clone(), rule.into()), e.message.clone());
@@ -96,6 +108,17 @@ impl Runtime {
                 "forward.open with expose:true needs the approve scope",
             ));
         }
+        // A reverse forward hands the remote host a path to whatever this machine can reach: a
+        // target other than this machine's loopback is the caller's to approve (EXT-05).
+        if o.kind == Kind::Reverse
+            && !forward::is_loopback(o.target_host)
+            && !crate::access::current().has("approve")
+        {
+            return Err(err(
+                "denied",
+                "a reverse forward to a target other than this machine's loopback needs the approve scope",
+            ));
+        }
         let req = forward::Req {
             kind: o.kind,
             listen_port: o.listen_port,
@@ -105,7 +128,7 @@ impl Runtime {
         };
         let (spec, listen, target) = forward::spec(&req).map_err(|e| err("invalid_params", e))?;
         let ctl = self
-            .rx
+            .rx()
             .ctl_path(prof)
             .map_err(|e| err("internal", e))?
             .ok_or_else(|| {
@@ -115,7 +138,7 @@ impl Runtime {
                 )
             })?;
         if !matches!(
-            self.rx.hosts.locked().conns.get(&prof.id),
+            self.rx().hosts.locked().conns.get(&prof.id),
             Some(Conn::Up(_))
         ) {
             return Err(err(
@@ -125,8 +148,9 @@ impl Runtime {
         }
         let kind = o.kind.word();
         self.grant_kind_admit("forward")?;
+        self.note_remote_activity("forward", "forward.open", &prof.id);
         {
-            let f = self.rx.fwd.locked();
+            let f = self.rx().fwd.locked();
             if f.items.len() >= forward::MAX_FORWARDS {
                 return Err(err("busy", "too many forwards"));
             }
@@ -210,7 +234,7 @@ impl Runtime {
             ));
         }
         let id = {
-            let mut f = self.rx.fwd.locked();
+            let mut f = self.rx().fwd.locked();
             f.next += 1;
             let id = format!("f{}", f.next);
             f.items.push(Fwd {
@@ -248,7 +272,7 @@ impl Runtime {
         Ok(
             json!({"forward_id": id, "kind": kind, "listen": listen, "target": target, "exposed": o.expose,
             "rule_id": o.rule_id, "listening_observed": observed,
-            "note": if o.expose { "bound to all interfaces; anyone who can reach this machine can use it. Not verified secure." } else { "loopback only" }}),
+            "note": if o.expose { "bound to all interfaces; anyone who can reach this machine can use it. Not verified secure." } else if o.kind == Kind::Reverse { "the listener is on the remote host's loopback; connections to it reach the target from this machine" } else if o.kind == Kind::Dynamic { "a SOCKS proxy on this machine's loopback only; connections leave from the remote host" } else { "the listener is on this machine's loopback only; the target is reached from the remote host" }}),
         )
     }
 
@@ -257,7 +281,7 @@ impl Runtime {
     /// ended and reports it.
     pub(crate) fn end_forward(&self, x: Fwd, prof: Option<&Profile>, reason: &str) {
         if let Some(p) = prof
-            && let Ok(Some(c)) = self.rx.ctl_path(p)
+            && let Ok(Some(c)) = self.rx().ctl_path(p)
         {
             // census: forward.close, host.disconnect
             let mut cmd = crate::childenv::command(ssh::program());
@@ -284,7 +308,7 @@ impl Runtime {
                 v["socket"] = Value::Null;
                 v["listen"] = json!("socket");
             }
-            self.rx.fwd.locked().remember(v);
+            self.rx().fwd.locked().remember(v);
         }
         self.save_open_forwards();
         self.emit(
@@ -296,11 +320,11 @@ impl Runtime {
     /// Writes the list of open forwards (with their control path) to [`OPEN_FILE`]. Best effort:
     /// the list is only used to clean up after a crash.
     pub(crate) fn save_open_forwards(&self) {
-        let Some(d) = &self.rx.dir else { return };
+        let Some(d) = &self.rx().dir else { return };
         // One writer at a time, so an older list never lands after a newer one.
         let _order = SAVE_ORDER.lock().unwrap_or_else(|p| p.into_inner());
         let open: Vec<Value> = self
-            .rx
+            .rx()
             .fwd
             .locked()
             .items
@@ -308,7 +332,7 @@ impl Runtime {
             .map(|x| {
                 json!({"forward_id": x.id, "host_id": x.host_id, "kind": x.kind, "spec": x.spec,
                     "rule_id": x.rule_id,
-                    "ctl": self.rx.ctl.join(format!("{}.sock", x.host_id)),
+                    "ctl": self.rx().ctl.join(format!("{}.sock", x.host_id)),
                     "socket": x.socket})
             })
             .collect();
@@ -317,7 +341,7 @@ impl Runtime {
             let _ = std::fs::remove_file(path);
             return;
         }
-        let body = json!({"pid": std::process::id(), "run": self.rx.ctl, "open": open});
+        let body = json!({"pid": std::process::id(), "run": self.rx().ctl, "open": open});
         if let Ok(b) = serde_json::to_vec(&body) {
             let _ = std::fs::create_dir_all(d);
             let _ = crate::private::write(&path, &b);
@@ -329,7 +353,10 @@ impl Runtime {
     /// and runs nothing on the remote machine, and reported as ended (`stale_after_restart`). The
     /// file is only read; nothing runs when it is absent.
     pub(crate) fn reap_stale_forwards(self: &Arc<Self>) {
-        let Some(d) = self.rx.dir.clone() else { return };
+        // Reads the pack's directory without loading its state: an unused pack stays unloaded.
+        let Some(d) = self.rx_dir() else {
+            return;
+        };
         let path = d.join(OPEN_FILE);
         let Ok(b) = crate::private::read_bounded(&path, 256 * 1024) else {
             return;
@@ -338,7 +365,7 @@ impl Runtime {
             let _ = std::fs::remove_file(&path);
             return;
         };
-        if rec["run"].as_str() == self.rx.ctl.to_str() {
+        if rec["run"].as_str() == self.rx().ctl.to_str() {
             return;
         }
         let pid = rec["pid"].as_u64().unwrap_or(0) as i32;
@@ -400,7 +427,7 @@ impl Runtime {
             "rule_id": e["rule_id"], "state": "closed", "reason": "stale_after_restart",
             "cancelled": cancelled, "ended_ms": now_ms(),
             "last_error": (!cancelled).then_some("the earlier connection was already gone")});
-        self.rx.fwd.locked().remember(v);
+        self.rx().fwd.locked().remember(v);
         self.emit(
             "forward.closed",
             json!({"forward_id": e["forward_id"], "host_id": host_id, "reason": "stale_after_restart"}),
@@ -417,7 +444,7 @@ impl Runtime {
             ));
         }
         let ctl = self
-            .rx
+            .rx()
             .ctl_path(&prof)
             .map_err(|e| err("internal", e))?
             .ok_or_else(|| {
@@ -427,7 +454,7 @@ impl Runtime {
                 )
             })?;
         if !matches!(
-            self.rx.hosts.locked().conns.get(&prof.id),
+            self.rx().hosts.locked().conns.get(&prof.id),
             Some(Conn::Up(_))
         ) {
             return Err(err(
@@ -445,9 +472,10 @@ impl Runtime {
             ));
         }
         self.grant_kind_admit("forward")?;
-        let n = { self.rx.fwd.locked().next + 1 };
+        self.note_remote_activity("forward", "forward.socket", &prof.id);
+        let n = { self.rx().fwd.locked().next + 1 };
         let local = self
-            .rx
+            .rx()
             .ctl_dir()
             .map_err(|e| err("internal", e))?
             .join(format!("f{n}.sock"));
@@ -478,7 +506,7 @@ impl Runtime {
             let _ = std::fs::set_permissions(&local, std::fs::Permissions::from_mode(0o600));
         }
         let id = {
-            let mut f = self.rx.fwd.locked();
+            let mut f = self.rx().fwd.locked();
             f.next += 1;
             let id = format!("f{}", f.next);
             f.items.push(Fwd {

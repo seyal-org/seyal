@@ -766,7 +766,8 @@ fn directory_plugins_are_reviewed_pinned_namespaced_bounded_and_logged() {
             .as_array()
             .unwrap()
             .iter()
-            .any(|a| a["name"] == "plugin.demo.echo" && a["scope"] == "read")
+            // UIX-05: a plugin action is listed with at least the task scope.
+            .any(|a| a["name"] == "plugin.demo.echo" && a["scope"] == "task")
     );
     let out = ok(&r, "plugin.demo.echo", json!({"hello": "world"}));
     assert_eq!(out["result"]["saw"], true);

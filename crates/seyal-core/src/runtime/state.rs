@@ -249,11 +249,9 @@ pub struct SessMeta {
     pub resize_owner: Option<String>,
     /// The host a session runs on when it was opened with `remote.session` (absent: this machine).
     pub host: Option<String>,
-    /// Saved profile identity, retained while a session, pane or undo entry can present it.
-    pub saved_host_id: Option<String>,
-    pub saved_host_label: Option<String>,
-    /// Broadcast grouping identity: profile ID plus the saved launch route, including port.
-    pub saved_host_route: Option<String>,
+    /// Which pack launched this session, kept while a session, pane or undo entry can present it.
+    /// Core never reads inside it: the pack interprets it (see [`PaneOrigin`]).
+    pub pane_origin: Option<PaneOrigin>,
     /// A pane opened with `kube.open_pane`: the context and namespace it was started on and the
     /// pane's private kubeconfig front file, removed when the session ends.
     pub kube: Option<crate::kube::PaneKube>,
@@ -265,6 +263,22 @@ pub struct SessMeta {
     pub endpoint_unknown: bool,
     /// The environment label the session was opened with (CONN-004), by name.
     pub environment: Option<String>,
+}
+
+/// The opaque origin of a pane's program: the pack that launched it plus that pack's own identity
+/// for it. Core stores and shows `label`, persists `id` and `label`, and refuses a live handoff
+/// while one is live (its execution identity cannot cross a handoff); everything else about it,
+/// including how broadcast groups it, is the owning pack's to interpret.
+#[derive(Clone, Debug)]
+pub struct PaneOrigin {
+    /// The id of the pack that launched the session.
+    pub pack: &'static str,
+    /// The pack's identity for what the pane runs against (a saved host profile id).
+    pub id: String,
+    /// What a person calls it.
+    pub label: String,
+    /// The pack's grouping identity for broadcast confirmation (profile plus launch route).
+    pub route: String,
 }
 
 impl SessMeta {
@@ -318,6 +332,8 @@ pub struct State {
     /// The theme a client is previewing (not saved).
     pub preview: Mutex<Option<Value>>,
     pub conns: conn::ConnLog,
+    /// The scoped access tokens (`ext/tokens.json`): a core permission store, ranked `TOKENS`.
+    pub tokens: crate::lockrank::Ranked<crate::security::token::Tokens>,
     pub boot: String,
     pub dir: Option<PathBuf>,
 }
@@ -363,6 +379,13 @@ impl State {
             clipboard: Mutex::new(None),
             preview: Mutex::new(None),
             conns: conn::ConnLog::default(),
+            tokens: crate::lockrank::Ranked::new(
+                crate::lockrank::rank::TOKENS,
+                "tokens",
+                crate::security::token::Tokens::load(
+                    dir.as_ref().map(|d| d.join("ext").join("tokens.json")),
+                ),
+            ),
             boot: crate::security::token::random_hex(6).unwrap_or_else(|_| "boot".into()),
             dir,
         }
@@ -522,8 +545,8 @@ impl Runtime {
                         json!({"session":id,"previous_host":previous_host,"name":model.session_names.get(id),"generation":session.generation(),
                             "origin":md.origin.unwrap_or("created"),
                             "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
-                            "saved_host_id":md.saved_host_id,"saved_host_label":md.saved_host_label,
-                            "saved_host_route":md.saved_host_route,"endpoint":if meta.contains_key(id) { md.endpoint() } else { "unknown" },"resize_owner":md.resize_owner,"guarded_resize_owner":true})
+                            "saved_host_id":md.pane_origin.as_ref().map(|o| &o.id),"saved_host_label":md.pane_origin.as_ref().map(|o| &o.label),
+                            "saved_host_route":md.pane_origin.as_ref().map(|o| &o.route),"endpoint":if meta.contains_key(id) { md.endpoint() } else { "unknown" },"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();
                 rows.sort_by_key(|x| x["session"].as_str().map(|s| s[1..].parse::<u64>().unwrap_or(0)));
                 Ok(json!(rows))

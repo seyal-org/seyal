@@ -55,13 +55,13 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn repo(rt: &Arc<Runtime>, p: &Value) -> Result<(String, gitsafe::Findings), ErrorBody> {
     let given = str_arg(p, "path")?;
     let c = std::fs::canonicalize(given).map_err(|_| err("not_found", "path does not exist"))?;
+    let c = rt.authorize_repo(&c)?;
     if !c.join(".git").exists() {
         return Err(err(
             "invalid_params",
             "path must be the top directory of a repository (or linked worktree)",
         ));
     }
-    let _ = rt;
     let path = c.display().to_string();
     Ok((path.clone(), gitsafe::inspect(Path::new(&path))))
 }
@@ -80,7 +80,7 @@ pub(crate) fn state_of(rt: &Arc<Runtime>, dir: &Path) -> &'static str {
 }
 
 fn state(rt: &Arc<Runtime>, path: &str, f: &gitsafe::Findings) -> &'static str {
-    match rt.more.d.locked().gittrust.trusted.get(path) {
+    match rt.more.review.d.locked().gittrust.trusted.get(path) {
         Some(fp) if *fp == f.fingerprint => "trusted",
         Some(_) => "changed_since_trusted",
         None => "untrusted",
@@ -106,7 +106,7 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let (path, f) = repo(rt, p)?;
     let want = p["trusted"].as_bool().unwrap_or(true);
     let changed = {
-        let mut g = rt.more.d.locked();
+        let mut g = rt.more.review.d.locked();
         let before = g.gittrust.trusted.get(&path).cloned();
         if want {
             if !g.gittrust.trusted.contains_key(&path) && g.gittrust.trusted.len() >= MAX_TRUSTED {
@@ -120,7 +120,7 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
         g.gittrust.trusted.get(&path) != before.as_ref()
     };
-    rt.more.save();
+    rt.more.review.save();
     if changed {
         rt.emit("git.trust", json!({"path": path, "trusted": want}));
     }

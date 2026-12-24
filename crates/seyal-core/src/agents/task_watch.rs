@@ -1,0 +1,252 @@
+//! What the task driver does for a handover or a delegation, and how a turn that settled with no
+//! report becomes an inferred result.
+//!
+//! A handover's or delegation's statuses and result handling stay what they were (the receiver
+//! mails its result back; `result_ready` and `closed` are theirs), so the driver here only
+//! watches; it never completes or closes them.
+
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use super::{
+    now_ms,
+    task::{Attention, Inferred},
+};
+use crate::runtime::Runtime;
+use crate::sync::LockExt;
+
+impl Runtime {
+    /// One look at a handover or delegation. Returns true when there is nothing left to watch.
+    pub(super) fn tick_borrowed(self: &Arc<Self>, id: &str) -> bool {
+        let Some((status, child, session, ext)) = self.x_inner(|i| {
+            i.tasks.get(id).map(|t| {
+                (
+                    t.status.clone(),
+                    t.child.clone(),
+                    t.child_session.clone(),
+                    t.ext.clone().unwrap_or_default(),
+                )
+            })
+        }) else {
+            return true;
+        };
+        if super::task::is_terminal(&status)
+            || matches!(status.as_str(), "closed" | "parent_closed")
+        {
+            return true;
+        }
+        if status == "running"
+            && let Ok((view, _)) = self.x_state_in_session(&child, Some(&session))
+        {
+            self.track_attention(id, &ext, &view, false);
+            if ext.inferred.is_none() {
+                self.note_inferred(id, &child, &session, &ext, &view);
+            }
+        }
+        false
+    }
+
+    /// Records, and raises once, that the child needs a person: a question or approval (a wait of
+    /// kind input or approval) or a rate limit (a failed turn whose error wait names one). The
+    /// task row shows `needs_attention` with the kind and reason; a task of its own kind also
+    /// reads `needs_attention` for a rate limit (a question keeps its `blocked`). It clears when
+    /// the child goes on. The person is told through the events that already carry it
+    /// (`agent.state` blocked or failed raises the notification and the sidebar mark); the
+    /// task adds `agent.task_attention` and, to an idle orchestrating agent, a one-line notice.
+    pub(super) fn track_attention(
+        self: &Arc<Self>,
+        id: &str,
+        ext: &super::task::TaskExt,
+        view: &Value,
+        own_status: bool,
+    ) {
+        let now = attention_of(view);
+        match (&ext.attention, &now) {
+            (None, None) => {}
+            (Some(a), Some((kind, _))) if a.kind == *kind => {}
+            (Some(_), None) => {
+                self.x_inner(|i| {
+                    if let Some(t) = i.tasks.get_mut(id) {
+                        if let Some(e) = t.ext.as_mut() {
+                            e.attention = None;
+                        }
+                        if own_status && t.status == "needs_attention" {
+                            t.status = "running".into();
+                        }
+                    }
+                });
+                self.persist_task(id);
+            }
+            (_, Some((kind, reason))) => {
+                let (child, parent, parent_session, wake) = self.x_inner(|i| {
+                    i.tasks.get_mut(id).map_or_else(Default::default, |t| {
+                        if let Some(e) = t.ext.as_mut() {
+                            e.attention = Some(Attention {
+                                kind,
+                                reason: reason.clone(),
+                                since_ms: now_ms(),
+                            });
+                        }
+                        if own_status && *kind == "rate_limited" && t.status == "running" {
+                            t.status = "needs_attention".into();
+                        }
+                        (
+                            t.child.clone(),
+                            t.parent.clone(),
+                            t.parent_session.clone(),
+                            t.ext.as_ref().is_some_and(|e| e.wake),
+                        )
+                    })
+                });
+                self.persist_task(id);
+                self.emit(
+                    "agent.task_attention",
+                    json!({"task": id, "agent": child, "kind": kind}),
+                );
+                let live = !parent_session.is_empty()
+                    && self
+                        .agents
+                        .locked()
+                        .get(&parent)
+                        .is_some_and(|a| a.session == parent_session);
+                if wake && live {
+                    let line = format!(
+                        "Seyal: task {id} needs a person ({kind}). Read it with agent.await {{\"tasks\":[\"{id}\"]}}. This notice carries no result text."
+                    );
+                    self.deliver_when_ready(&parent, &parent_session, &line, None, 120);
+                }
+            }
+        }
+    }
+
+    /// True when the task's turn settled without a report and the system inferred a result.
+    pub(super) fn has_inferred(&self, id: &str) -> bool {
+        self.x_inner(|i| {
+            i.tasks.get(id).is_some_and(|t| {
+                t.result.is_none() && t.ext.as_ref().is_some_and(|e| e.inferred.is_some())
+            })
+        })
+    }
+
+    /// When the child's turn for this task settled and no report came, records what the system
+    /// saw as an inferred result (never the task's reported result) and returns it. The turn is
+    /// the one the task's text went in under: if another prompt was submitted since, nothing is
+    /// inferred, so a later turn's screen is never read as this task's answer.
+    pub(super) fn note_inferred(
+        self: &Arc<Self>,
+        id: &str,
+        child: &str,
+        session: &str,
+        ext: &super::task::TaskExt,
+        view: &Value,
+    ) -> Option<Inferred> {
+        if let Some(x) = &ext.inferred {
+            return Some(x.clone());
+        }
+        let generation = ext.submission?;
+        if view["submission_settled"] != true
+            || !super::ready(view)
+            || view["submission"]["generation"].as_u64() != Some(generation)
+            || self.x_inner(|i| i.tasks.get(id).is_none_or(|t| t.result.is_some()))
+        {
+            return None;
+        }
+        let (text, source) = self.settled_evidence(child, session, generation, view);
+        let found = Inferred {
+            text: super::task::bounded(&text),
+            source,
+            at_ms: now_ms(),
+        };
+        self.x_inner(|i| {
+            if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
+                e.inferred.get_or_insert_with(|| found.clone());
+            }
+        });
+        self.persist_task(id);
+        Some(found)
+    }
+
+    /// The best evidence of a settled turn, in this order: the agent's own end-of-turn reply
+    /// (hook), the transcript, the screen.
+    fn settled_evidence(
+        &self,
+        child: &str,
+        session: &str,
+        generation: u64,
+        view: &Value,
+    ) -> (String, &'static str) {
+        let (reply, named, kind) = {
+            let agents = self.agents.locked();
+            match agents
+                .get(child)
+                .filter(|a| a.session == session && a.submission_generation == generation)
+            {
+                Some(a) => (
+                    a.submission_report.as_ref().and_then(|r| r.reply.clone()),
+                    a.transcript.clone(),
+                    a.kind.clone(),
+                ),
+                None => (None, None, String::new()),
+            }
+        };
+        if let Some(r) = reply.filter(|r| !r.trim().is_empty()) {
+            return (r, "hook");
+        }
+        if let Some(named) = named
+            && let Some(profile) = self.x_inner(|i| {
+                i.manifest
+                    .active
+                    .kind(&kind)
+                    .and_then(|k| k.transcript.clone())
+            })
+        {
+            let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+            if let Ok(x) = super::transcript::read(
+                &named.path,
+                &profile,
+                home.as_deref(),
+                1,
+                &self.redactions(),
+            ) && let Some(last) = x.entries.last().filter(|t| !t.trim().is_empty())
+            {
+                return (last.clone(), "transcript");
+            }
+        }
+        let text = view["text"].as_str().unwrap_or("");
+        let tail: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+        (tail[tail.len().saturating_sub(40)..].join("\n"), "screen")
+    }
+}
+
+/// Why a person is needed, from one state view: the kind and a short reason.
+fn attention_of(view: &Value) -> Option<(&'static str, String)> {
+    let wait = &view["wait"];
+    // A failed turn reads idle in the lifecycle (the agent can take text again) but `state` keeps
+    // the failure and its error wait; a question or approval is blocked in both.
+    let state = match (view["state"].as_str()?, view["lifecycle_state"].as_str()?) {
+        ("failed", _) => "failed",
+        (_, "blocked") | ("blocked", _) => "blocked",
+        (_, other) => other,
+    };
+    match (state, wait["kind"].as_str()) {
+        ("blocked", Some("approval")) => Some(("approval", "waiting for an approval".into())),
+        ("blocked", _) => Some(("input", "waiting for an answer".into())),
+        ("failed", Some("error")) => {
+            let detail = wait["detail"].as_str().unwrap_or("");
+            let lower = detail.to_lowercase();
+            [
+                "rate_limit",
+                "rate limit",
+                "429",
+                "usage limit",
+                "quota",
+                "too many requests",
+            ]
+            .iter()
+            .any(|m| lower.contains(m))
+            .then(|| ("rate_limited", super::sanitize(detail, 120, false)))
+        }
+        _ => None,
+    }
+}

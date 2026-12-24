@@ -123,7 +123,12 @@ impl Requests {
             let mut done: Vec<_> = self
                 .items
                 .iter()
-                .filter(|(_, r)| r.status != Status::Pending)
+                // A request an approval or a schedule refers to (it carries a review) is not
+                // evicted to make room, unless the store is double its bound (HNB-07).
+                .filter(|(_, r)| {
+                    r.status != Status::Pending
+                        && (r.review.is_none() || self.items.len() > 2 * MAX_PENDING)
+                })
                 .map(|(k, r)| (k.clone(), r.created))
                 .collect();
             done.sort_by_key(|x| x.1);
@@ -136,10 +141,20 @@ impl Requests {
 }
 
 /// Text a client shows inside its own approval chrome: control characters (which could move the
-/// cursor or fake chrome) become spaces and the length is bounded.
+/// cursor or fake chrome), bidirectional and zero-width formatting characters are dropped, and
+/// the length is bounded. Newlines stay only where the text is a body (`detail`).
 fn clean(text: &str, max: usize) -> String {
     text.chars()
+        .filter(|c| !crate::approval_review::is_invisible(*c))
         .map(|c| if c.is_control() && c != '\n' { ' ' } else { c })
+        .take(max)
+        .collect()
+}
+
+/// A title or requester: one plain line, as an approval shows other people's text (AGT-06).
+fn one_line(text: &str, max: usize) -> String {
+    crate::approval_review::plain(text)
+        .chars()
         .take(max)
         .collect()
 }
@@ -389,7 +404,7 @@ impl Runtime {
             id.clone(),
             Req {
                 kind: a.kind,
-                title: clean(&a.title, MAX_TITLE),
+                title: one_line(&a.title, MAX_TITLE),
                 detail: a.detail.map(|d| clean(&d, MAX_DETAIL)),
                 items,
                 min,
@@ -397,7 +412,7 @@ impl Runtime {
                 default: a.default,
                 schema: a.schema,
                 agent: a.agent.map(|x| clean(&x, MAX_ID)),
-                requester: ctx_client(),
+                requester: ctx_client().map(|c| one_line(&c, MAX_ID)),
                 return_pane: a.pane.or(focused),
                 status: if empty {
                     Status::Cancelled
@@ -584,7 +599,7 @@ impl Runtime {
                 if method == "request.cancel" {
                     a.cancel = true;
                 }
-                let client = a.client.clone().or_else(ctx_client);
+                let client = ctx_client().or_else(|| a.client.clone());
                 // A held config change is answered, or dismissed, by a person only.
                 self.consent_guard(&a.id)?;
                 // An approval of a schedule or subscription is recorded by the same binding as
@@ -602,6 +617,30 @@ impl Runtime {
                     .items
                     .get_mut(&a.id)
                     .ok_or_else(|| err("not_found", format!("no request {}", a.id)))?;
+                // A routed agent prompt is answered by a person; an agent must not be able to
+                // dismiss it so that nobody is asked.
+                if a.cancel
+                    && r.review
+                        .as_ref()
+                        .is_some_and(|v| v["kind"] == "agent_prompt")
+                    && !crate::access::current().has("approve")
+                {
+                    return Err(err(
+                        "denied",
+                        "an agent's approval prompt is dismissed only by a person (scope approve)",
+                    ));
+                }
+                // Only the requester's own connection, or approve, cancels a request (HNB-07).
+                if a.cancel
+                    && !crate::access::current().has("approve")
+                    && !(r.requester.is_some()
+                        && r.requester == ctx_client().map(|c| one_line(&c, MAX_ID)))
+                {
+                    return Err(err(
+                        "denied",
+                        "a request is cancelled by the connection that made it or by a caller with scope approve",
+                    ));
+                }
                 if r.status != Status::Pending {
                     // The same answer repeated (a lost reply, a retry) is acknowledged, not applied twice.
                     if r.status == Status::Answered

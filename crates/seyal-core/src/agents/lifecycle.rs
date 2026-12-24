@@ -22,7 +22,13 @@ use crate::{
 };
 
 /// Delegation states that still wait on the child.
-const LIVE_TASK: &[&str] = &["running", "queued", "cancel_requested"];
+const LIVE_TASK: &[&str] = &[
+    "running",
+    "queued",
+    "cancel_requested",
+    "waiting",
+    "blocked",
+];
 
 /// Where `agent.start` puts the new agent.
 #[derive(Deserialize, Default, Clone)]
@@ -32,8 +38,9 @@ pub(crate) struct Place {
     pub placement: Option<String>,
     /// The pane the new one relates to (split target, workspace to use); default is the focused pane.
     pub anchor: Option<String>,
+    /// Working directory of the new agent: an existing absolute path (not `dir`).
     pub cwd: Option<String>,
-    /// Split direction for `split`: right (default) or down.
+    /// Split direction for `split` ONLY (not a folder): right (default) or down.
     pub dir: Option<String>,
     /// Whether the new pane or tab takes focus. Default: yes for a person, no when an agent asked.
     pub focus: Option<bool>,
@@ -126,21 +133,6 @@ impl Runtime {
         argv: &[String],
         pl: &Place,
     ) -> Result<Placed, ErrorBody> {
-        let mode = match (pl.placement.as_deref(), &pl.workspace) {
-            (Some(m @ ("tab" | "split" | "auto")), _) => m,
-            (Some(_), _) => {
-                return Err(err("invalid_params", "placement is tab, split or auto"));
-            }
-            (None, Some(_)) => "tab",
-            (None, None) => {
-                // No place asked for: a session of its own, shown nowhere until attached.
-                let session = self.new_session(argv, None, None)?;
-                return Ok(Placed {
-                    session,
-                    pane: None,
-                });
-            }
-        };
         if let Some(c) = &pl.cwd
             && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
         {
@@ -149,6 +141,31 @@ impl Runtime {
                 "cwd must be an existing absolute directory",
             ));
         }
+        // `dir` is the split direction, never a folder: a path there is a mistake for `cwd`.
+        if let Some(d) = pl.dir.as_deref()
+            && !matches!(d, "right" | "down")
+        {
+            return Err(err(
+                "invalid_params",
+                "dir is the split direction (right or down); use cwd for the working directory",
+            ));
+        }
+        let mode = match (pl.placement.as_deref(), &pl.workspace) {
+            (Some(m @ ("tab" | "split" | "auto")), _) => m,
+            (Some(_), _) => {
+                return Err(err("invalid_params", "placement is tab, split or auto"));
+            }
+            (None, Some(_)) => "tab",
+            (None, None) => {
+                // No place asked for: a session of its own, shown nowhere until attached.
+                let cwd = pl.cwd.as_deref().map(std::path::Path::new);
+                let session = self.new_session_in(argv, None, None, cwd)?;
+                return Ok(Placed {
+                    session,
+                    pane: None,
+                });
+            }
+        };
         let (before_tab, before_focus) = self.active_tab_and_focus();
         let source = crate::pane_spawn::origin();
         let anchor = if let Some(source) = &source {
@@ -183,11 +200,8 @@ impl Runtime {
                 ));
             };
             if mode == "split" {
-                let dir = match pl.dir.as_deref() {
-                    None | Some("right") => "right",
-                    Some("down") => "down",
-                    Some(_) => return Err(err("invalid_params", "dir must be right or down")),
-                };
+                // `dir` was validated to be right or down on entry.
+                let dir = pl.dir.as_deref().unwrap_or("right");
                 self.call(
                     "pane.split",
                     json!({"pane": pane, "dir": dir, "argv": argv, "cwd": pl.cwd}),
@@ -283,6 +297,24 @@ impl Runtime {
     /// Fills in what `agent.start` leaves out: a unique name, the parent and anchor from whoever
     /// asked, the placement, a worktree's directory. Never overrides what the caller gave.
     pub(crate) fn start_defaults(self: &Arc<Self>, p: &mut Value) -> Result<(), ErrorBody> {
+        // Refuse a bad `dir` or `cwd` before anything is created (a worktree, below).
+        if let Some(d) = p["dir"].as_str()
+            && !matches!(d, "right" | "down")
+        {
+            return Err(err(
+                "invalid_params",
+                "dir is the split direction (right or down); use cwd for the working directory",
+            ));
+        }
+        if p["worktree"].is_null()
+            && let Some(c) = p["cwd"].as_str()
+            && !(std::path::Path::new(c).is_absolute() && std::path::Path::new(c).is_dir())
+        {
+            return Err(err(
+                "invalid_params",
+                "cwd must be an existing absolute directory",
+            ));
+        }
         let from_caller = self.caller_agent();
         let by_agent = from_caller.is_some();
         let anchor_agent = from_caller
@@ -299,6 +331,14 @@ impl Runtime {
             && let Some(a) = &anchor_agent
         {
             p["parent"] = json!(a);
+        }
+        // The depth and fan-out limits hold for every way an agent gets a parent, not only
+        // `agent.delegate` (HNB-05).
+        // A tool in a pane is already held to children and depth by the pane-spawn gate.
+        if let Some(par) = p["parent"].as_str()
+            && crate::pane_spawn::origin().is_none()
+        {
+            self.check_spawn_limits(par)?;
         }
         if p["anchor"].is_null()
             && let Some(a) = &anchor_pane
@@ -583,7 +623,7 @@ impl Runtime {
         if !detach {
             match &ag.pane {
                 Some(p) => {
-                    self.call("pane.terminate", json!({"pane": p, "confirm": true}))?;
+                    self.call_implied("pane.terminate", json!({"pane": p, "confirm": true}))?;
                 }
                 None => self.end_session(&ag.session),
             }

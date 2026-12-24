@@ -104,8 +104,8 @@ impl Runtime {
         if restored.is_empty() {
             return Default::default();
         }
-        let now = crate::work::util::now_ms();
-        let d = self.more.d.locked();
+        let now = crate::platform::now_ms();
+        let d = self.more.core.d.locked();
         let live: std::collections::HashSet<&str> = d
             .restore
             .records
@@ -198,30 +198,27 @@ impl Runtime {
     /// the store keeps the change in memory, and a restart loses it. Called on the save-retry timer
     /// and at shutdown, so the event follows the first dropped change by a few seconds at most.
     pub(crate) fn report_dropped_changes(&self) {
-        use std::sync::atomic::Ordering::SeqCst;
         let mut told: Vec<(&str, String)> = vec![];
         let layout = self.st.persist.locked().take_drop_report();
         told.extend(layout.map(|w| ("layout", w)));
         let settings = self.settings.locked().store.take_drop_report();
         told.extend(settings.map(|w| ("settings", w)));
-        let work = self.work.locked().store.take_drop_report();
+        let work = self
+            .packs
+            .review()
+            .opened()
+            .and_then(|w| w.store.locked().store.take_drop_report());
         told.extend(work.map(|w| ("work", w)));
-        let tokens = self.rx.tokens.locked().store.take_drop_report();
+        let tokens = self.st.tokens.locked().store.take_drop_report();
         told.extend(tokens.map(|w| ("tokens", w)));
-        let more = self.more.store.locked().take_drop_report();
-        told.extend(more.map(|w| ("more", w)));
-        let hosts = &self.rx.hosts_drop;
-        if hosts[0].load(SeqCst)
-            && !hosts[1].swap(true, SeqCst)
-            && let Some(w) = self.rx.hosts_frozen.clone().or_else(|| {
-                self.rx
-                    .hosts
-                    .is_poisoned()
-                    .then(|| crate::runtime::POISONED.to_string())
-            })
-        {
-            told.push(("hosts", w));
-        }
+        told.extend(
+            self.more
+                .take_drop_reports()
+                .into_iter()
+                .map(|w| ("more", w)),
+        );
+        // Stores a pack owns (saved hosts) report through the pack, before the keys.
+        told.extend(self.packs.take_dropped_changes(self));
         let keys = self.st.keys.locked().take_drop_report();
         told.extend(keys.map(|w| ("keys", w)));
         let privacy = self.st.redact_store.locked().take_drop_report();
@@ -339,13 +336,13 @@ impl Runtime {
 
     fn busy_reasons(&self) -> Vec<String> {
         let mut why = vec![];
+        // Packs report what they run; a job is the only live object of a kind named `job`.
         let running = self
-            .jobs
-            .locked()
-            .map
+            .packs
+            .live_objects()
             .iter()
-            .filter(|(_, j)| j.0.locked().finished.is_none())
-            .map(|(k, _)| k.clone())
+            .filter(|o| o["kind"] == "job")
+            .filter_map(|o| o["id"].as_str().map(String::from))
             .collect::<Vec<_>>();
         if !running.is_empty() {
             why.push(format!("jobs running: {}", running.join(",")));
@@ -433,7 +430,7 @@ impl Runtime {
                 )
             }
             "core.health" => {
-                let faults: Vec<Value> = self
+                let mut faults: Vec<Value> = self
                     .st
                     .faults
                     .lock()
@@ -441,24 +438,37 @@ impl Runtime {
                     .iter()
                     .map(|f| json!({"at": f.at, "where": f.place, "message": f.message, "repaired_locks": f.repaired}))
                     .collect();
-                let poisoned: Vec<&str> = [
+                // A session whose engine thread panicked ended on its own: say so (SYS-05).
+                for (id, s) in self.sessions.locked().iter() {
+                    if let Some(message) = s.engine_fault() {
+                        faults.push(json!({"at": crate::security::token::now(), "where": format!("session {id} engine"), "message": self.redact_text(&message), "repaired_locks": []}));
+                    }
+                }
+                let mut packs = self.packs.store_status(self);
+                let work = packs.take("work");
+                let mut poisoned: Vec<&str> = [
                     ("sessions", self.sessions.is_poisoned()),
-                    ("tokens", self.rx.tokens.is_poisoned()),
+                    ("tokens", self.st.tokens.is_poisoned()),
                     ("model", self.model.is_poisoned()),
-                    ("jobs", self.jobs.is_poisoned()),
                     ("settings", self.settings.is_poisoned()),
-                    ("work", self.work.is_poisoned()),
-                    ("more", self.more.d.is_poisoned()),
-                    ("hosts", self.rx.hosts.is_poisoned()),
-                    ("keys", self.st.keys.is_poisoned()),
-                    ("plugins", self.plugins.is_poisoned()),
-                    ("requests", self.requests.is_poisoned()),
-                    ("agents", self.agents.is_poisoned()),
                 ]
                 .into_iter()
+                // The work store (the Review pack's) sits before `more`, as it did.
+                .chain(work.poisoned.iter().map(|n| (*n, true)))
+                .chain([("more", self.more.poisoned())])
+                // The stores packs own sit between `more` and `keys`, as they did.
+                .chain(packs.poisoned.iter().map(|n| (*n, true)))
+                .chain([
+                    ("keys", self.st.keys.is_poisoned()),
+                    ("plugins", self.px_pack().poisoned()),
+                    ("requests", self.requests.is_poisoned()),
+                    ("agents", self.agents.is_poisoned()),
+                ])
                 .filter(|(_, p)| *p)
                 .map(|(n, _)| n)
                 .collect();
+                // Packs report their own poisoned locks (Automation: the job table).
+                poisoned.extend(self.packs.locks(false));
                 // A frozen store (rolled back, discarded, deleted, or newer than this build) never
                 // writes to disk again until a restart: its later changes live in memory only.
                 // A store whose lock a panic poisoned is frozen too (see `runtime::POISONED`).
@@ -468,9 +478,6 @@ impl Runtime {
                 let layout_frozen = self.st.persist.locked().frozen.clone();
                 let settings_frozen = self.settings.locked().store.frozen.clone();
                 let tokens_frozen = self.tokens().store.frozen.clone();
-                let there_frozen = self.rx.reached.locked().store.frozen.clone();
-                let work_frozen = self.work.locked().store.frozen.clone();
-                let more_frozen = self.more.store.locked().frozen.clone();
                 let keys_frozen = self.st.keys.locked().frozen.clone();
                 let privacy_frozen = self.st.redact_store.locked().frozen.clone();
                 let frozen: Vec<Value> = [
@@ -480,45 +487,53 @@ impl Runtime {
                     ),
                     ("settings", settings_frozen),
                     ("tokens", tokens_frozen),
-                    ("grants_there", there_frozen),
-                    ("work", or_poisoned(self.work.is_poisoned(), work_frozen)),
-                    ("more", or_poisoned(self.more.d.is_poisoned(), more_frozen)),
-                    (
-                        "hosts",
-                        or_poisoned(self.rx.hosts.is_poisoned(), self.rx.hosts_frozen.clone()),
-                    ),
+                ]
+                .into_iter()
+                .chain(work.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
+                .chain(packs.frozen.iter().map(|(n, why)| (*n, Some(why.clone()))))
+                .chain([
                     ("keys", or_poisoned(self.st.keys.is_poisoned(), keys_frozen)),
                     (
                         "privacy",
                         or_poisoned(self.st.redact_store.is_poisoned(), privacy_frozen),
                     ),
-                ]
-                .into_iter()
+                ])
                 .filter_map(|(store, why)| {
                     why.map(|why| json!({"store": store, "reason": frozen_reason_code(&why)}))
                 })
+                // One entry per frozen `more/` file: a damaged file freezes that file only.
+                .chain(self.more.frozen_files().into_iter().map(|(file, why)| {
+                    json!({"store": "more", "file": file, "reason": frozen_reason_code(&why)})
+                }))
                 .collect();
                 // A save that failed: memory holds state the disk does not (it is retried by the
                 // next change). The reason is an error kind (StorageFull, PermissionDenied ...).
                 let layout_error = self.st.persist.locked().write_error.clone();
                 let settings_error = self.settings.locked().store.write_error.clone();
                 let tokens_error = self.tokens().store.write_error.clone();
-                let work_error = self.work.locked().store.write_error.clone();
-                let more_error = self.more.store.locked().write_error.clone();
                 let failing: Vec<Value> = [
                     ("layout", layout_error),
                     ("settings", settings_error),
                     ("tokens", tokens_error),
-                    ("work", work_error),
-                    ("more", more_error),
                 ]
                 .into_iter()
+                .chain(work.failing.iter().map(|(n, e)| (*n, Some(e.clone()))))
                 .filter_map(|(store, e)| e.map(|e| json!({"store": store, "error": e})))
+                .chain(
+                    self.more
+                        .write_errors()
+                        .into_iter()
+                        .map(|e| json!({"store": "more", "error": e})),
+                )
                 .collect();
                 // The smaller files: hosts, keys, the capture index, job logs (error kind only).
                 let mut failing = failing;
-                let hosts_err = self.rx.hosts_write_error.locked().clone();
-                failing.extend(hosts_err.map(|e| json!({"store": "hosts", "error": e})));
+                failing.extend(
+                    packs
+                        .failing
+                        .iter()
+                        .map(|(store, e)| json!({"store": store, "error": e})),
+                );
                 let keys_err = self.st.keys.locked().write_error.clone();
                 failing.extend(keys_err.map(|e| json!({"store": "keys", "error": e})));
                 let privacy_err = self.st.redact_store.locked().write_error.clone();
@@ -526,23 +541,30 @@ impl Runtime {
                 for (name, e) in self.st.side_writes.locked().iter() {
                     failing.push(json!({"store": name, "error": e}));
                 }
-                let logs_failed = self
-                    .jobs
-                    .locked()
-                    .map
-                    .values()
-                    // A job busy with a slow rewrite is skipped, not waited for.
-                    .filter(|j| j.0.try_lock().is_ok_and(|g| g.spool_failed))
-                    .count();
-                if logs_failed > 0 {
-                    failing.push(
-                        json!({"store": "job_log", "error": "WriteFailed", "jobs": logs_failed}),
-                    );
-                }
+                failing.extend(self.packs.write_failures());
                 // Files set aside as unusable (kept whole, never deleted by Seyal): names only, in the
                 // state directory and the stores' subdirectories. Nothing bounds how many pile up;
                 // see docs/recovery.md.
                 let aside = self.quarantined_files();
+                // Panic text and store errors can hold another session's or repository's text, so
+                // a caller that is not the person gets counts and places only (HND-01).
+                let (mut faults, mut failing) = (faults, failing);
+                if !crate::access::acts_for_person(&crate::access::current()) {
+                    for f in faults.iter_mut() {
+                        if let Some(o) = f.as_object_mut() {
+                            o.remove("message");
+                        }
+                    }
+                    for f in failing.iter_mut() {
+                        if let Some(o) = f.as_object_mut() {
+                            o.remove("error");
+                        }
+                    }
+                }
+                let descriptors = {
+                    let (limit, open) = crate::platform::sys::open_files();
+                    json!({"limit": limit, "open": open, "headroom": open.map(|n| limit.saturating_sub(n as u64))})
+                };
                 let privacy_note = self
                     .st
                     .redact_unloaded
@@ -570,6 +592,7 @@ impl Runtime {
                     "uptime_secs": self.sx.started.elapsed().as_secs(),
                     "limits": crate::limits::global().snapshot(),
                     "bulk_transfers": crate::bulk::open_count(self),
+                    "descriptors": descriptors,
                     "sessions": self.sessions.locked().len()}),
                 )
             }
@@ -578,8 +601,8 @@ impl Runtime {
                 let s = self.st.persist.locked().clone();
                 let settings_store = self.settings.locked().store.clone();
                 let tokens_store = self.tokens().store.clone();
-                let work_store = self.work.locked().store.clone();
-                let more_store = self.more.store.locked().clone();
+                let work_store = self.work().locked().store.clone();
+                let more_store = self.more.status_json();
                 let keys_store = {
                     let k = self.st.keys.locked();
                     crate::store_schema::StoreStatus {
@@ -627,16 +650,9 @@ impl Runtime {
                             .inspect_err(|_| g.store.frozen = prev)
                     }
                     "tokens" => {
-                        let mut g = self.rx.tokens.locked();
+                        let mut g = self.st.tokens.locked();
                         let prev = g.store.frozen.replace(FROZEN.into());
                         crate::store_schema::rollback(&dir.join("ext").join("tokens.json"))
-                            .inspect_err(|_| g.store.frozen = prev)
-                    }
-                    "work" => {
-                        let _writes = self.work_w.hold();
-                        let mut g = self.work.locked();
-                        let prev = g.store.frozen.replace(FROZEN.into());
-                        crate::store_schema::rollback(&dir.join("work").join("work.json"))
                             .inspect_err(|_| g.store.frozen = prev)
                     }
                     "more" => self.more.rollback(),
@@ -654,14 +670,18 @@ impl Runtime {
                         crate::store_schema::rollback(&dir.join("privacy.json"))
                             .inspect_err(|_| g.frozen = prev)
                     }
-                    other => {
-                        return Err(err(
-                            "invalid_params",
-                            format!(
-                                "unknown store {other}; layout, settings, tokens, work, more, keys or privacy"
-                            ),
-                        ));
-                    }
+                    // A pack's store (the Review pack's `work`).
+                    other => match self.packs.rollback(self, other, &dir) {
+                        Some(r) => r,
+                        None => {
+                            return Err(err(
+                                "invalid_params",
+                                format!(
+                                    "unknown store {other}; layout, settings, tokens, work, more, keys or privacy"
+                                ),
+                            ));
+                        }
+                    },
                 }
                 .map_err(|e| err("not_found", e))?;
                 Ok(json!({"store": p["store"], "restored_from": bak, "restart_required": true}))
@@ -763,6 +783,14 @@ mod tests {
     use crate::sync::LockExt;
     use serde_json::json;
 
+    /// The job table the Automation pack owns.
+    fn jobs_lock(rt: &Runtime) -> &std::sync::Mutex<crate::jobs::Jobs> {
+        rt.packs
+            .state::<crate::packs::automation::AutomationPack>("automation")
+            .and_then(|p| p.jobs_for_test())
+            .unwrap()
+    }
+
     /// A thread that panics while holding a core lock poisons it. Before repair, every later call
     /// that needs the lock would panic too; now the boundary clears the poison and says so. (The
     /// locks of persisted stores are not cleared: they stay frozen, see `f19_state_tests`.)
@@ -779,11 +807,13 @@ mod tests {
             .unwrap()
             .to_string();
         let r2 = rt.clone();
+        // The job table lives in the Automation pack; start it so there is a lock to poison.
+        rt.call("job.list", json!({})).unwrap();
         let out = std::thread::spawn(move || {
             contain(&r2, "an action holding locks", || {
                 let _a = r2.sessions.lock().unwrap();
                 let _b = r2.agents.lock().unwrap();
-                let _c = r2.jobs.lock().unwrap();
+                let _c = jobs_lock(&r2).lock().unwrap();
                 let _d = r2.st.meta.lock().unwrap();
                 panic!("died holding four locks");
             })
@@ -794,7 +824,7 @@ mod tests {
         assert!(
             !rt.sessions.is_poisoned()
                 && !rt.agents.is_poisoned()
-                && !rt.jobs.is_poisoned()
+                && !jobs_lock(&rt).is_poisoned()
                 && !rt.st.meta.is_poisoned()
         );
         // Everything that needs those locks still answers, including the untouched session.
@@ -855,7 +885,7 @@ mod tests {
             assert_eq!(h.join().unwrap().unwrap_err().code, "not_found", "{store}");
         }
         assert!(rt.st.persist.locked().frozen.is_none());
-        assert!(rt.more.store.locked().frozen.is_none());
+        assert!(rt.more.core.store.locked().frozen.is_none());
     }
 
     /// `core.stop {discard}` and `privacy.delete {layout}` freeze the layout store and remove its
@@ -921,6 +951,16 @@ mod tests {
             .collect()
     }
 
+    /// CNC-01: health shows how many descriptors are left.
+    #[test]
+    fn health_shows_descriptor_headroom() {
+        let rt = Runtime::new();
+        let h = rt.call("core.health", json!({})).unwrap();
+        let d = &h["descriptors"];
+        assert!(d["limit"].as_u64().unwrap() > 0, "{h}");
+        assert!(d["headroom"].as_u64().unwrap() > 0, "{h}");
+    }
+
     /// ARCH-F19-04: a frozen store makes the daemon degraded, and the first change it drops is
     /// announced once per store.
     #[test]
@@ -968,12 +1008,12 @@ mod tests {
             .tokens()
             .issue("a", "device", "x", vec!["read".into()], None, 600)
             .unwrap();
-        rt.work.locked().store.frozen = Some("rolled back".into());
-        rt.more.store.locked().frozen = Some("rolled back".into());
-        rt.rx.tokens.locked().store.frozen = Some("rolled back".into());
+        rt.work().locked().store.frozen = Some("rolled back".into());
+        rt.more.core.store.locked().frozen = Some("rolled back".into());
+        rt.st.tokens.locked().store.frozen = Some("rolled back".into());
         rt.call("task.create", json!({"title": "a"})).unwrap();
-        rt.more.save();
-        rt.rx.save_hosts(&rt.rx.hosts.locked());
+        rt.more.core.save();
+        rt.rx().save_hosts(&rt.rx().hosts.locked());
         rt.tokens().revoke(&id);
         rt.retry_failed_saves();
         rt.retry_failed_saves();

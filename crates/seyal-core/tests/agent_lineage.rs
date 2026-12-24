@@ -46,7 +46,7 @@ fn tmp_sock(rt: Arc<Runtime>) -> PathBuf {
 }
 fn token_of(r: &Arc<Runtime>, agent: &str) -> String {
     until("token printed", || {
-        let t = ok(r, "agent.get", json!({"agent": agent}))["text"]
+        let t = ok(r, "agent.read", json!({"agent": agent, "redact": false}))["text"]
             .as_str()
             .unwrap_or_default()
             .to_string();
@@ -107,9 +107,8 @@ fn a_child_cannot_read_its_parents_reply_and_a_parent_reads_down() {
         "agent.prompt",
         json!({"agent": "root", "text": "produce a reply"}),
     );
-    ok(
+    common::report_ok(
         &rt,
-        "agent.report",
         json!({"agent": "root", "state": "idle", "submission": sent["submission"], "seq": 1, "reply": format!("final: {secret} {}", "y".repeat(20_000))}),
     );
     ok(
@@ -214,9 +213,8 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
     root.call("agent.start", json!({"name": "kid", "kind": "standin", "argv": standin, "placement": "tab", "parent": "root", "focus": false}))
         .unwrap();
     let mut kid = connect(&sock, &token_of(&rt, "kid"));
-    ok(
+    common::report_ok(
         &rt,
-        "agent.report",
         json!({"agent": "root", "state": "idle", "reply": "one"}),
     );
     // A child never reads its parent's reply (finding 1): only its own and its descendants' results.
@@ -235,9 +233,8 @@ fn a_closed_parents_name_taken_by_another_agent_gives_no_read() {
         "agent.start",
         json!({"name": "root", "kind": "standin", "argv": standin, "placement": "tab"}),
     );
-    ok(
+    common::report_ok(
         &rt,
-        "agent.report",
         json!({"agent": "root", "state": "idle", "reply": "two"}),
     );
     denied(
@@ -300,9 +297,8 @@ fn name_transcript(rt: &Arc<Runtime>, agent: &str, path: &str) {
         .as_str()
         .unwrap()
         .to_owned();
-    ok(
+    common::report_ok(
         rt,
-        "agent.report",
         json!({"agent": agent, "state": "working", "provider_session": agent}),
     );
     ok(

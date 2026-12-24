@@ -1144,9 +1144,9 @@ fn verb_scopes_task_control_admin_are_distinct() {
     let mut t = Client::connect(&sock).unwrap();
     t.call("core.restrict", json!({"scopes":["read","task"]}))
         .unwrap();
-    let j = job_start(&mut t, json!({"argv":["/usr/bin/true"]}));
-    assert!(t.call("job.get", json!({"job": j})).is_ok());
+    // Starting a program is control scope (it runs a caller-supplied argv).
     for m in [
+        "job.start",
         "session.create",
         "workspace.create",
         "privacy.export",

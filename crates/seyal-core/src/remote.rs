@@ -9,6 +9,7 @@ mod conn;
 pub mod copy;
 pub mod discover;
 pub mod environments;
+mod exec_calls;
 pub mod forward;
 pub mod forward_rules;
 mod forwards;
@@ -105,6 +106,8 @@ const MAX_OUT: usize = MAX_READ + 1;
 
 pub(crate) fn run(mut c: Command, input: Option<&[u8]>, timeout: Duration) -> R<Output> {
     crate::lockrank::assert_none_held("an ssh run (network and subprocess wait)");
+    // The caller's socket and token variables never reach ssh or what it runs (EXT-07).
+    crate::childenv::clean(&mut c);
     c.stdin(if input.is_some() {
         Stdio::piped()
     } else {
@@ -194,8 +197,14 @@ pub fn read_file(host: &str, path: &str, timeout: Duration) -> R<Vec<u8>> {
 pub fn write_file_run(host: &str, path: &str, data: &[u8], timeout: Duration) -> R<Output> {
     let mut c = base(host, timeout)?;
     let p = quote(path);
+    // A symlink target is refused (the rename would replace the link, not its target). An
+    // existing file keeps its mode: `mktemp` makes 0600, so the mode is copied onto the new file
+    // before it takes the place (GNU `stat -c`, else BSD `stat -f`).
     c.arg(format!(
-        "t=$(mktemp {p}.XXXXXX) && cat > \"$t\" && mv -f \"$t\" {p}"
+        "p={p}; if [ -h \"$p\" ]; then echo 'refusing to replace a symlink' >&2; exit 3; fi; \
+         t=$(mktemp \"$p.XXXXXX\") && cat > \"$t\" && {{ \
+         m=$(stat -c %a \"$p\" 2>/dev/null || stat -f %Lp \"$p\" 2>/dev/null); \
+         if [ -n \"$m\" ]; then chmod \"$m\" \"$t\" || {{ rm -f \"$t\"; exit 1; }}; fi; }} && mv -f \"$t\" \"$p\""
     ));
     run(c, Some(data), timeout)
 }
@@ -257,6 +266,20 @@ mod tests {
             b"it's \"fine\"\n"
         );
         exec("localhost", &format!("rm -f {}", quote(&path)), t).unwrap();
+    }
+
+    /// EXT-07: the ssh runner never hands the caller's token or socket variables on.
+    #[test]
+    fn an_ssh_run_drops_credential_and_socket_variables() {
+        let mut c = Command::new("/bin/sh");
+        c.args([
+            "-c",
+            "printf '%s|%s' \"${SEYAL_TOKEN-gone}\" \"${SEYAL_SOCKET-gone}\"",
+        ])
+        .env("SEYAL_TOKEN", "secret")
+        .env("SEYAL_SOCKET", "/x");
+        let o = run(c, None, Duration::from_secs(5)).unwrap();
+        assert_eq!(String::from_utf8_lossy(&o.stdout), "gone|gone");
     }
 
     /// ARCH-F19-05: the ssh runner shares the bounded-wait helpers: a timeout kills the group

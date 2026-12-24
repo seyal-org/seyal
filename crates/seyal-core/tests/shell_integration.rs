@@ -324,7 +324,7 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
     let f = Fixture::new(shells()[0]);
     let probe = |extra: Value, tag: &str| {
         let mut p = json!({"pane": f.base, "dir": "down", "argv": ["/bin/sh", "-c",
-            format!("echo \"{tag} img=${{CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}} tp=${{TERM_PROGRAM-unset}} x=${{X_ONE-unset}} s=${{SEYAL_FORGED-unset}}\"; sleep 30")]});
+            format!("echo \"{tag} img=${{CLAUDE_CODE_FORCE_TERMINAL_IMAGES-unset}} tp=${{TERM_PROGRAM-unset}} x=${{X_ONE-unset}} s=${{SEYAL_FORGED-unset}} n=${{NODE_OPTIONS-unset}} z=${{ZDOTDIR-unset}} d=${{DYLD_INSERT_LIBRARIES-unset}}\"; sleep 30")]});
         if !extra.is_null() {
             p["env"] = extra;
         }
@@ -337,10 +337,17 @@ fn panes_start_with_the_pane_environment_setting_and_their_own_variables_win() {
     ok(
         &f.rt,
         "settings.set",
-        json!({"key": "terminal.pane_env", "value": "X_ONE=two words, TERM_PROGRAM=custom, bad name=1, SEYAL_FORGED=1, 9X=1, noequals"}),
+        json!({"key": "terminal.pane_env", "value": "X_ONE=two words, TERM_PROGRAM=custom, bad name=1, SEYAL_FORGED=1, 9X=1, noequals, NODE_OPTIONS=--require /x, ZDOTDIR=/x, DYLD_INSERT_LIBRARIES=/x, PATH=/x"}),
     );
     let sid = probe(Value::Null, "b");
     wait_text(&f.rt, &sid, "b img=unset tp=custom x=two words s=unset");
+    // Loader and start-up variables are on the safety floor: refused, whatever the setting says
+    // (the machine may set its own values, so only the setting's values are looked for).
+    let shown = text(&f.rt, &sid);
+    assert!(
+        !shown.contains("n=--require /x") && !shown.contains("z=/x") && !shown.contains("d=/x"),
+        "{shown}"
+    );
     // A variable the pane sets itself is never replaced.
     let sid = probe(json!({"X_ONE": "mine", "TERM_PROGRAM": "mine"}), "c");
     wait_text(&f.rt, &sid, "c img=unset tp=mine x=mine s=unset");
@@ -434,7 +441,16 @@ fn a_pane_token_cannot_reach_an_unrelated_pane_and_dies_with_its_session() {
         "token.issue",
         json!({"label":"x","kind":"agent","subject":"x","scopes":["read"],"ttl_secs":60}),
     );
-    denied(&mut c, "layout.get", json!({}));
+    // The layout is cut to the pane itself and what it started: no other pane, no full model.
+    let own = c.call("layout.get", json!({})).unwrap();
+    assert!(own.get("model").is_none(), "{own}");
+    let panes: Vec<_> = own["panes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["pane"].clone())
+        .collect();
+    assert_eq!(panes, vec![json!(pa)], "{own}");
     // The CLI does the same exchange: `agent report` for its own pane.
     let out = Command::new(env!("CARGO_BIN_EXE_seyalctl"))
         .env("SEYAL_SOCKET", &sock)

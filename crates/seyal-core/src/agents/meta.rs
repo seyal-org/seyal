@@ -148,7 +148,7 @@ impl Runtime {
             // A grant's agent keeps belonging to the grant under its new name (F09): renaming
             // is not a way out of revocation. (Lock order: agents, then tokens; nothing takes
             // them the other way round.)
-            for list in self.rx.tokens.locked().owned.values_mut() {
+            for list in self.st.tokens.locked().owned.values_mut() {
                 for e in list.iter_mut().filter(|e| e.0 == "agent" && e.1 == from) {
                     e.1 = to.to_string();
                 }
@@ -223,6 +223,13 @@ impl Runtime {
         self.x_per(name, &sid, |per| {
             if seq != 0 && seq <= per.meta_seq {
                 return Ok(json!({"applied": false, "reason": "stale seq", "source": "claimed"}));
+            }
+            // A counter pushed to the top would refuse every later patch (HNB-10).
+            if !super::seq_in_bounds(per.meta_seq, seq) {
+                return Err(err(
+                    "invalid_params",
+                    format!("seq may move ahead by at most {}", super::SEQ_JUMP_MAX),
+                ));
             }
             let now = Instant::now();
             let mut next: BTreeMap<String, Meta> = std::mem::take(&mut per.meta);
@@ -613,7 +620,9 @@ impl Runtime {
         let Some(agent) = agents.get_mut(name).filter(|a| a.session == sid) else {
             return false;
         };
-        let ok_token = v["token"].as_str() == Some(token);
+        let ok_token = v["token"]
+            .as_str()
+            .is_some_and(|t| super::token_matches(token, t));
         let seq = v["seq"].as_u64().unwrap_or(0);
         // Legacy hooks append to the occupant’s file. Its byte positions order their
         // reports independently of explicit adapter sequences and wall-clock time.
@@ -683,6 +692,7 @@ impl Runtime {
                 screen_gen,
                 set_aside: false,
                 reply,
+                via: "token",
             };
             agent.record_report(report, correlated, submission.is_none(), work_screen);
             let completion = if correlated {

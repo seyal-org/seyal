@@ -3,6 +3,8 @@
 use super::*;
 use crate::sync::LockExt;
 
+/// The hosts a broadcast reaches, one entry per group. Two groups with one label are told apart
+/// by the detail the owning pack gave (see `PackHooks::broadcast_target`).
 fn broadcast_confirmation_hosts(
     hosts: &std::collections::BTreeMap<String, (String, Option<String>)>,
 ) -> Vec<String> {
@@ -12,27 +14,38 @@ fn broadcast_confirmation_hosts(
     }
     hosts
         .values()
-        .map(|(label, route)| {
-            if counts.get(label.as_str()).copied().unwrap_or(0) > 1
-                && let Some(route) = route
-            {
-                let mut fields = route.splitn(4, '|');
-                let _id = fields.next();
-                let _endpoint = fields.next();
-                if let (Some(port), Some(jump)) = (fields.next(), fields.next()) {
-                    return format!(
-                        "{label} (port {port}, jump {})",
-                        if jump.is_empty() {
-                            "from SSH config"
-                        } else {
-                            jump
-                        }
-                    );
-                }
+        .map(|(label, detail)| match detail {
+            Some(detail) if counts.get(label.as_str()).copied().unwrap_or(0) > 1 => {
+                format!("{label} ({detail})")
             }
-            label.clone()
+            _ => label.clone(),
         })
         .collect()
+}
+
+impl Runtime {
+    /// The broadcast group of one pane's session: (group key, (what to show, detail that tells
+    /// two groups of one label apart)). A pack that launched the pane describes it through its
+    /// hook; otherwise the machine it runs on, or this one.
+    fn broadcast_host(
+        &self,
+        m: &crate::runtime::state::SessMeta,
+    ) -> (String, (String, Option<String>)) {
+        // A session whose location is not known is its own target, never this machine (#431), so
+        // a broadcast that includes it asks first.
+        if m.endpoint_unknown {
+            return ("unknown".to_owned(), ("unknown location".to_owned(), None));
+        }
+        if let Some(origin) = &m.pane_origin
+            && let Some(group) = self.packs.broadcast_target(self, origin, m.host.as_deref())
+        {
+            return group;
+        }
+        match &m.host {
+            Some(destination) => (format!("adhoc|{destination}"), (destination.clone(), None)),
+            None => ("local".to_owned(), ("local".to_owned(), None)),
+        }
+    }
 }
 
 impl Runtime {
@@ -212,7 +225,7 @@ impl Runtime {
                 let r = {
                     let mut model = self.model.locked();
                     crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_pane(&model, &a.pane))
+                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
                         .and_then(|()| {
                             model.auto_split_with(&a.pane, &sid, a.cols.zip(a.rows), a.scheme)
                         })
@@ -274,10 +287,20 @@ impl Runtime {
                     };
                 // Typing into panes of several machines at once is a mutation on each of them.
                 let hosts: std::collections::BTreeMap<String, (String, Option<String>)> = {
-                    let meta = self.st.meta.locked();
-                    sessions
+                    // Copied out first: a pack's hook runs with no runtime lock held.
+                    let metas: Vec<Option<crate::runtime::state::SessMeta>> = {
+                        let meta = self.st.meta.locked();
+                        sessions
+                            .iter()
+                            .map(|(_, sid)| meta.get(sid).cloned())
+                            .collect()
+                    };
+                    metas
                         .iter()
-                        .map(|(_, sid)| broadcast_target(meta.get(sid)))
+                        .map(|m| match m {
+                            Some(m) => self.broadcast_host(m),
+                            None => ("unknown".to_owned(), ("unknown location".to_owned(), None)),
+                        })
                         .collect()
                 };
                 let mut reasons: Vec<&str> = reasons;
@@ -396,7 +419,7 @@ impl Runtime {
                 let r = {
                     let mut model = self.model.locked();
                     crate::pane_spawn::origin()
-                        .map_or(Ok(()), |o| o.check_pane(&model, &a.pane))
+                        .map_or(Ok(()), |o| o.check_anchor(&model, &self.pane_tree, &a.pane))
                         .and_then(|()| {
                             model.split_toward(&a.pane, &a.dir, a.ratio.unwrap_or(0.5), &sid)
                         })
@@ -579,97 +602,29 @@ impl Runtime {
     }
 }
 
-/// The machine a broadcast reaches through one session: its grouping key, the name a
-/// confirmation shows and the saved route. A session whose location is not known is its own
-/// target, never this machine (#431), so a broadcast that includes it asks first.
-fn broadcast_target(
-    meta: Option<&crate::runtime::state::SessMeta>,
-) -> (String, (String, Option<String>)) {
-    let Some(m) = meta.filter(|m| !m.endpoint_unknown) else {
-        return ("unknown".to_owned(), ("unknown location".to_owned(), None));
-    };
-    if let Some(route) = &m.saved_host_route {
-        let name = format!(
-            "{} [{}]",
-            m.saved_host_label.as_deref().unwrap_or("saved host"),
-            m.host.as_deref().unwrap_or("saved route")
-        );
-        return (format!("saved|{route}"), (name, Some(route.clone())));
-    }
-    match &m.host {
-        Some(destination) => (format!("adhoc|{destination}"), (destination.clone(), None)),
-        None => ("local".to_owned(), ("local".to_owned(), None)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::broadcast_confirmation_hosts;
     use std::collections::BTreeMap;
 
     #[test]
-    fn broadcast_confirmation_distinguishes_same_label_port_and_jump_routes() {
-        let label = "builder [me@build.example]".to_owned();
+    fn broadcast_confirmation_distinguishes_same_label_groups_by_detail() {
         let hosts = BTreeMap::from([
             (
-                "saved|h1|me@build.example|ssh-config|jump-a".into(),
-                (
-                    label.clone(),
-                    Some("h1|me@build.example|ssh-config|jump-a".into()),
-                ),
+                "a".into(),
+                ("builder".to_owned(), Some("port 22".to_owned())),
             ),
             (
-                "saved|h2|me@build.example|2222|jump-a".into(),
-                (
-                    label.clone(),
-                    Some("h2|me@build.example|2222|jump-a".into()),
-                ),
+                "b".into(),
+                ("builder".to_owned(), Some("port 2222".to_owned())),
             ),
-            (
-                "saved|h3|me@build.example|2222|jump-b".into(),
-                (label, Some("h3|me@build.example|2222|jump-b".into())),
-            ),
-            (
-                "saved|h4|me@build.example|2222|".into(),
-                (
-                    "builder [me@build.example]".into(),
-                    Some("h4|me@build.example|2222|".into()),
-                ),
-            ),
-            (
-                "saved|h5|me@build.example|2222|none".into(),
-                (
-                    "builder [me@build.example]".into(),
-                    Some("h5|me@build.example|2222|none".into()),
-                ),
-            ),
+            ("c".into(), ("other".to_owned(), Some("port 22".to_owned()))),
+            ("d".into(), ("local".to_owned(), None)),
         ]);
         let shown = broadcast_confirmation_hosts(&hosts);
-        assert_eq!(shown.len(), 5);
-        assert!(
-            shown
-                .iter()
-                .any(|label| label.ends_with("port ssh-config, jump jump-a)"))
-        );
-        assert!(
-            shown
-                .iter()
-                .any(|label| label.ends_with("port 2222, jump jump-a)"))
-        );
-        assert!(
-            shown
-                .iter()
-                .any(|label| label.ends_with("port 2222, jump jump-b)"))
-        );
-        assert!(
-            shown
-                .iter()
-                .any(|label| { label.ends_with("port 2222, jump from SSH config)") })
-        );
-        assert!(
-            shown
-                .iter()
-                .any(|label| label.ends_with("port 2222, jump none)"))
+        assert_eq!(
+            shown,
+            ["builder (port 22)", "builder (port 2222)", "other", "local"]
         );
     }
 }

@@ -17,11 +17,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::private::write_durable;
 use crate::redact::scrub;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -262,7 +262,7 @@ fn sanitize(line: &str) -> String {
 
 fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let (enabled, max) = {
-        let d = rt.more.d.locked();
+        let d = rt.more.core.d.locked();
         (
             d.restore.policy.enabled,
             d.restore.policy.max_lines.clamp(1, 20_000),
@@ -371,6 +371,7 @@ pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
     // The records this pane came back with: the programs that ended with the restart.
     let ids: Vec<String> = rt
         .more
+        .core
         .d
         .locked()
         .restore
@@ -385,7 +386,7 @@ pub fn on_restored(rt: &Arc<Runtime>, session: &str) {
             .locked()
             .insert(session.to_string(), ids);
     }
-    if rt.more.d.locked().restore.policy.enabled {
+    if rt.more.core.d.locked().restore.policy.enabled {
         let _ = show(rt, session, session);
     }
 }
@@ -408,7 +409,7 @@ pub fn on_first_input(rt: &Runtime, session: &str) {
         untouched.remove(session).unwrap_or_default()
     };
     let records = {
-        let mut g = rt.more.d.locked();
+        let mut g = rt.more.core.d.locked();
         let before = g.restore.records.len();
         g.restore.records.retain(|r| !ids.contains(&r.id));
         before - g.restore.records.len()
@@ -416,7 +417,7 @@ pub fn on_first_input(rt: &Runtime, session: &str) {
     if records == 0 {
         return;
     }
-    rt.more.save();
+    rt.more.core.save();
     rt.emit(
         "resume.dropped",
         json!({"session": session, "records": records, "reason": "input"}),
@@ -425,7 +426,7 @@ pub fn on_first_input(rt: &Runtime, session: &str) {
 
 /// Called when the daemon stops: keep history of live sessions when enabled.
 pub fn save_all(rt: &Arc<Runtime>) {
-    if !rt.more.d.locked().restore.policy.enabled {
+    if !rt.more.core.d.locked().restore.policy.enabled {
         return;
     }
     let ids: Vec<String> = rt.sessions.locked().keys().cloned().collect();
@@ -491,7 +492,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "history.policy" => {
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             if let Some(e) = p["enabled"].as_bool() {
                 g.restore.policy.enabled = e;
             }
@@ -500,7 +501,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = json!({"enabled": g.restore.policy.enabled, "max_lines": g.restore.policy.max_lines, "redacted": true, "visible_screen_only": false, "scrollback": true});
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(v)
         }
         "history.save" => {
@@ -538,11 +539,27 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "history.restore" => {
-            if !rt.more.d.locked().restore.policy.enabled {
+            let s = str_arg(&p, "session")?;
+            let from = p["from"].as_str().unwrap_or(s);
+            // `from` names a second session whose saved history is shown: a restricted caller
+            // needs it among its own sessions, as it would for any target (AUZ-02).
+            let caller = crate::access::current();
+            if from != s
+                && caller.restricted()
+                && !caller
+                    .sessions
+                    .as_ref()
+                    .is_some_and(|l| l.iter().any(|x| x == from))
+            {
+                return Err(err(
+                    "denied",
+                    "history.restore: from names a session this connection is not limited to",
+                ));
+            }
+            if !rt.more.core.d.locked().restore.policy.enabled {
                 return Err(err("disabled", "history is off"));
             }
-            let s = str_arg(&p, "session")?;
-            show(rt, s, p["from"].as_str().unwrap_or(s))
+            show(rt, s, from)
         }
         "history.clear" => {
             if p["confirm"] != "clear" {
@@ -609,7 +626,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
         }
         "resume.allow" => {
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             if let Some(set) = p["set"].as_array() {
                 let mut v: Vec<AllowExe> = vec![];
                 for x in set {
@@ -631,7 +648,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = json!({"allow": g.restore.allow});
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(v)
         }
         "resume.report" => {
@@ -655,7 +672,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let cwd = canon_dir(str_arg(&p, "cwd")?)?;
             rt.get(session)?;
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             let flags = allowed(&g.restore, exe).ok_or_else(|| {
                 err(
                     "denied",
@@ -689,13 +706,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 },
             );
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(
                 json!({"record": r.id, "source": "claimed", "expires_ms": r.expires_ms, "validated": true}),
             )
         }
         "resume.rules" => {
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             if let Some(e) = p["enabled"].as_bool() {
                 g.restore.rules_enabled = e;
             }
@@ -732,14 +749,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = json!({"enabled": g.restore.rules_enabled, "rules": g.restore.rules, "default": "off; commands without a rule are never resumed"});
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(v)
         }
         "resume.plan" => {
             let argv: Vec<String> = serde_json::from_value(p["argv"].clone())
                 .map_err(|_| err("invalid_params", "argv:[string] is required"))?;
             let cwd = canon_dir(str_arg(&p, "cwd")?)?;
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.core.d.locked();
             if !g.restore.rules_enabled {
                 return Err(err(
                     "disabled",
@@ -810,14 +827,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 },
             );
             drop(g);
-            rt.more.save();
+            rt.more.core.save();
             Ok(
                 json!({"record": r.id, "argv": r.argv, "dropped": dropped, "source": "detected", "runs_nothing": true, "expires_ms": r.expires_ms}),
             )
         }
         "resume.list" => {
             let now = now_ms();
-            let g = rt.more.d.locked();
+            let g = rt.more.core.d.locked();
             Ok(json!(g.restore.records.iter().map(|r| json!({"record": r.id, "source": r.source, "session": r.session, "argv": r.argv, "cwd": r.cwd, "expires_ms": r.expires_ms, "expired": r.expires_ms <= now})).collect::<Vec<_>>()))
         }
         "resume.run" => {
@@ -826,7 +843,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let (rec, session) = (str_arg(&p, "record")?, str_arg(&p, "session")?);
             let r = {
-                let g = rt.more.d.locked();
+                let g = rt.more.core.d.locked();
                 g.restore
                     .records
                     .iter()
@@ -841,7 +858,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 return Err(err("denied", "the record was reported for another session"));
             }
             {
-                let g = rt.more.d.locked();
+                let g = rt.more.core.d.locked();
                 let ok = r.source == "detected" || allowed(&g.restore, &r.argv[0]).is_some();
                 if !ok || !exe_ok(&r.argv[0]) {
                     return Err(err(
