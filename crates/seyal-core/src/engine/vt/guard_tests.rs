@@ -130,9 +130,9 @@ fn other_and_closed_sequences_pass_unchanged() {
     for chunk in input.chunks(777) {
         out.extend_from_slice(guard.filter(chunk, GRID));
     }
-    // The last ESC is held until the byte after it arrives.
-    assert_eq!(out, input[..input.len() - 1]);
-    assert_eq!(guard.filter(b"c", GRID), b"\x1bc");
+    // An ESC goes on at once: the engine is in its escape state from then on.
+    assert_eq!(out, input);
+    assert_eq!(guard.filter(b"c", GRID), b"c");
 }
 
 #[test]
@@ -459,8 +459,8 @@ fn a_control_character_between_esc_and_an_osc_does_not_hide_it() {
                     "c0 {c0:#x} osc {number} read {read}: {} bytes",
                     out.len()
                 );
-                // The control still reaches the engine, ahead of the sequence it was inside.
-                assert!(out.starts_with(&[c0, ESC, b']']), "c0 {c0:#x} {number}");
+                // The control reaches the engine in order, inside the escape state.
+                assert!(out.starts_with(&[ESC, c0, b']']), "c0 {c0:#x} {number}");
             }
         }
     }
@@ -468,7 +468,7 @@ fn a_control_character_between_esc_and_an_osc_does_not_hide_it() {
     let all = [&[ESC, 0x00][..], b"]66;", &[b'a'; 100]].concat();
     for cut in 0..8 {
         let out = through(&[&all[..cut], &all[cut..]]);
-        assert!(out.starts_with(&[0x00, ESC, b']']), "cut {cut}: {out:?}");
+        assert!(out.starts_with(&[ESC, 0x00, b']']), "cut {cut}: {out:?}");
     }
 }
 
@@ -544,8 +544,8 @@ fn valid_text_with_c1_range_bytes_and_controls_passes_unchanged() {
     let text = "s\u{15d} \u{1f600} \x1b[31m\u{15d}\x1b[0m \u{15d}".as_bytes();
     assert_eq!(through(&[text]), text);
     assert_eq!(through(&[b"a\x9db"]), b"a\x9db");
-    // A control inside an escape sequence stays, ahead of the sequence it was inside.
-    assert_eq!(through(&[b"\x1b\nc"]), b"\n\x1bc");
+    // A control inside an escape sequence stays where it was sent.
+    assert_eq!(through(&[b"\x1b\nc"]), b"\x1b\nc");
     assert_eq!(through(&[b"\x1b[3\n1m"]), b"\x1b[3\n1m");
 }
 
@@ -771,6 +771,44 @@ fn control_bytes_the_engine_ignores_inside_an_osc_number_do_not_uncap_it() {
             let mut out = guard.filter(&all[..cut], GRID).to_vec();
             out.extend_from_slice(guard.filter(&all[cut..], GRID));
             assert!(out.len() < OSC52_CAP + 64, "{start:?} cut {cut}");
+        }
+    }
+}
+
+#[test]
+fn bytes_after_the_esc_that_ends_a_string_are_read_as_the_engine_reads_them() {
+    // An ESC inside an OSC or an APC string has not left that string in the engine until it is
+    // passed on; the engine takes 0x7F and the bytes from 0xA0 as string data until then, so the
+    // guard may not run them ahead of the ESC. `ESC ] 52 ; c ; ESC 0xA0 0xA0 ...` stays an OSC 52.
+    for skipped in [0x7fu8, 0xa0, 0xff] {
+        for head in [&b"\x1b]52;c;\x1b"[..], b"\x1b]66;\x1b", b"\x1b]5522;x\x1b"] {
+            let mut all = head.to_vec();
+            all.extend(std::iter::repeat_n(skipped, 4 << 20));
+            let out = through_chunks(&all, 4096);
+            // The engine sees the ESC ahead of those bytes, in order, so it is in its escape
+            // state, which ignores them.
+            let esc = out.iter().rposition(|&b| b == ESC).unwrap();
+            assert!(
+                out[esc..].starts_with(&[ESC, skipped]),
+                "{head:?} {skipped:#x}: {:?}",
+                &out[esc..esc + 4]
+            );
+        }
+    }
+    // The same through the model: the engine is never left inside an uncapped OSC.
+    let mut model = Model::Ground;
+    let mut guard = Guard::default();
+    let mut all = b"\x1b]52;c;\x1b".to_vec();
+    all.extend(std::iter::repeat_n(0xa0u8, 1 << 20));
+    for chunk in all.chunks(4096) {
+        for &b in guard.filter(chunk, GRID) {
+            model = model.step(b).unwrap();
+            if let Model::Osc(n, false, len) = model {
+                assert!(
+                    n != 52 || len <= OSC52_CAP + 8,
+                    "OSC 52 reached {len} bytes"
+                );
+            }
         }
     }
 }

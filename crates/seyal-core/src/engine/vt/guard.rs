@@ -61,7 +61,8 @@ const HEADER_MAX: usize = 512;
 enum State {
     #[default]
     Ground,
-    /// An ESC was read and is held back until the next byte says what it starts.
+    /// An ESC was read and has gone on: the engine is in its escape state, and the next byte says
+    /// what it starts.
     Esc,
     /// Inside a CSI, a DCS or an escape sequence with intermediates: not a string the guard
     /// limits, but a state in which the engine reads a raw C1 opener as the start of a string.
@@ -340,13 +341,14 @@ impl Seq {
                     Some(at) => {
                         out.extend_from_slice(&input[i..i + at]);
                         i += at + 1;
+                        out.push(ESC);
                         self.state = State::Esc;
                     }
                 },
                 State::Esc => match input[i] {
-                    // The engine runs these and stays in its escape state, so running them
-                    // ahead of the ESC held back changes nothing, and `ESC NUL ]` is still an OSC.
-                    // It also ignores DEL and bytes from 0xA0, and stays.
+                    // The ESC has gone on, so the engine is in its escape state: it runs these
+                    // and stays (`ESC NUL ]` is still an OSC), and ignores DEL and the bytes
+                    // from 0xA0.
                     b if runs_in_escape(b) || b == 0x7f || b >= 0xa0 => {
                         i += 1;
                         out.push(b);
@@ -356,7 +358,7 @@ impl Seq {
                         // From any state the engine goes to a DCS (0x90) or a CSI (0x9b), or
                         // runs the control and returns to the ground.
                         i += 1;
-                        out.extend_from_slice(&[ESC, b]);
+                        out.push(b);
                         self.state = after_c1(b);
                     }
                     intro @ (b'_' | b'X' | b'^') => {
@@ -365,7 +367,7 @@ impl Seq {
                     }
                     b']' => {
                         i += 1;
-                        out.extend_from_slice(&[ESC, b']']);
+                        out.push(b']');
                         self.state = State::Osc(Osc {
                             number: 0,
                             in_number: true,
@@ -375,7 +377,7 @@ impl Seq {
                     }
                     b @ (b'[' | b'P' | 0x20..=0x2f) => {
                         i += 1;
-                        out.extend_from_slice(&[ESC, b]);
+                        out.push(b);
                         self.state = State::Plain(match b {
                             b'[' => Plain::Csi,
                             b'P' => Plain::Dcs,
@@ -384,8 +386,7 @@ impl Seq {
                     }
                     _ => {
                         // A final byte, CAN, SUB or another ESC: the engine dispatches or
-                        // restarts, so the ESC goes on and this byte is read from the ground.
-                        out.push(ESC);
+                        // restarts, so this byte is read from the ground.
                         self.state = State::Ground;
                     }
                 },
@@ -403,6 +404,7 @@ impl Seq {
                     if let Some(&b) = input.get(i) {
                         i += 1;
                         if b == ESC {
+                            out.push(ESC);
                             self.state = State::Esc;
                         } else if !is_c1_opener(b) {
                             out.push(b);
@@ -419,7 +421,7 @@ impl Seq {
                         // engine would still read a `G` after non-ASCII bytes as one. The
                         // introducer still goes on, so the engine sees the string, and what ends
                         // it, as it was sent (it may have been ending an OSC).
-                        out.extend_from_slice(&[ESC, *intro]);
+                        out.push(*intro);
                         self.state = State::ApcPayload(Payload {
                             drop: true,
                             track: false,
@@ -435,7 +437,7 @@ impl Seq {
                         .unwrap_or(rest.len());
                     if header.len() + n > HEADER_MAX {
                         // Not a command anyone sends: nothing of it reaches the engine.
-                        out.extend_from_slice(&[ESC, *intro]);
+                        out.push(*intro);
                         self.state = State::ApcPayload(Payload {
                             drop: true,
                             track: false,
@@ -536,6 +538,7 @@ impl Seq {
 
     fn after_apc_end(end: u8, out: &mut Vec<u8>) -> State {
         if end == ESC {
+            out.push(ESC);
             State::Esc
         } else {
             out.push(end);
@@ -565,7 +568,7 @@ impl Seq {
                 transfer.dropping = true;
             }
             payload.drop = true;
-            out.extend_from_slice(&[ESC, intro]);
+            out.push(intro);
             return payload;
         };
         if matches!(keys.action, b't' | b'T') {
@@ -577,7 +580,10 @@ impl Seq {
             });
             transfer.dropping |= transfer.bytes >= IMAGE_STORAGE;
             if transfer.dropping && transfer.forwarded {
+                // The cancel ends in ST, which leaves the string the ESC already sent began:
+                // this command starts again from an ESC of its own.
                 out.extend_from_slice(CANCEL);
+                out.push(ESC);
                 transfer.forwarded = false;
             }
             payload.drop = transfer.dropping;
@@ -590,9 +596,9 @@ impl Seq {
             }
         }
         if payload.drop {
-            out.extend_from_slice(&[ESC, intro]);
+            out.push(intro);
         } else {
-            out.extend_from_slice(&[ESC, intro, b'G']);
+            out.extend_from_slice(&[intro, b'G']);
             out.extend_from_slice(&shown);
             if follows {
                 out.push(b';');
@@ -605,7 +611,10 @@ impl Seq {
     /// string, so the byte must reach it.
     fn after_end(end: u8, out: &mut Vec<u8>, forward: bool) -> State {
         match end {
-            ESC => State::Esc,
+            ESC => {
+                out.push(ESC);
+                State::Esc
+            }
             BEL if !forward => State::Ground,
             _ => {
                 out.push(end);
