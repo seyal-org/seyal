@@ -48,8 +48,8 @@ Still designed, not built (`docs/design/agent-orchestration.md`, `docs/tasks/age
 
 | Kind | Scenarios recorded live | Live status |
 |---|---|---|
-| claude | none | blocked: no signed-in session has been recorded; the 7 fixtures are SYNTHETIC |
-| codex | none | blocked: no signed-in session has been recorded; the 7 fixtures are SYNTHETIC |
+| claude | 7 of 7 recorded 2026-12-24 (claude 2.1.352, macOS); not reviewed, not committed | recorded, not qualified: hooks arrive; approval scenario never prompted (auto mode), so the Escape question is open; the committed fixtures are still SYNTHETIC |
+| codex | 7 of 7 recorded 2026-12-24 (codex-cli 0.179.0, macOS), after restarting the shared `codex app-server` | recorded, not qualified: hooks arrive only when the app-server starts from the recorded pane (it runs hooks with the environment of the pane that started it); approval scenario never prompted; fixtures SYNTHETIC |
 
 Whether Escape declines an approval is unproven for every kind: it is the question the approval recording answers. The stand-in fault tests in [agent architecture](design/agent-architecture.md#known-faults-and-their-tests) prove behaviour of the runtime only, never of a real CLI.
 

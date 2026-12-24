@@ -2,7 +2,7 @@
 
 Dec 23, 2026
 
-A recorder that runs your own signed-in coding agents through short scenarios and writes down, in order, what the agent's hooks, its screen and its process did. The recordings are the evidence the agent architecture ([agent-architecture.md](agent-architecture.md)) needs and that [agent-conformance.md](../agent-conformance.md) lists as blocked. **No live run has been done yet.** Until one is, every live row stays "blocked: no authenticated session run".
+A recorder that runs your own signed-in coding agents through short scenarios and writes down, in order, what the agent's hooks, its screen and its process did. The recordings are the evidence the agent architecture ([agent-architecture.md](agent-architecture.md)) needs and that [agent-conformance.md](../agent-conformance.md) lists as blocked. The first live run (Dec 24, 2026, one Mac, `claude` 2.1.352 and `codex-cli` 0.179.0) recorded all seven scenarios for both agents. The recordings are local, unreviewed and not in the repository; see [What the first live run showed](#what-the-first-live-run-showed). A recording is evidence only for the agent version and settings it was made with.
 
 ## What you run on your Mac
 
@@ -29,6 +29,8 @@ Add `--install-hooks` to `run` to let the recorder add Seyal's report hooks to t
 **Ctrl-C or SIGTERM stops the whole run**: the current recording ends as `aborted`, no further scenario or agent starts, hooks are removed, the daemon is stopped, temporary folders are removed, the summary is printed and the exit code is 130. The summary shows timeouts next to each result (`completed (2 timeouts)`).
 
 The agents also write their usual history, session and trust state in your real home directory; the recorder neither isolates nor removes that. `<agent> --version` is run before you confirm, to print the version.
+
+`--answer-first-run` lets the recorder answer an agent's known first-run dialogs itself, from the agent's `first_run_answers` data (a screen regex and the keys to press): trusting the throwaway repository, and reviewing the hooks the recorder installed. It answers at most six times per scenario, records each answer as an `input` event marked `by: recorder`, and does nothing for a dialog without a rule. The agent saves those trust decisions in its own state in your home directory (the recorder cannot undo that). Use it only where you accept that; without it, a first-run dialog pauses the scenario as below.
 
 If an agent shows a first-run dialog (folder trust, theme, login method) the scenario **pauses** and prints the screen. Type the key names you would press (`Enter`, `1 Enter`); they go to the agent's pane as typed. Type `done` to resume or `abort`. The recorder answers nothing for you, except the approval scenario's own raw Escape and `deny`. Without a terminal the scenario is recorded as blocked.
 
@@ -79,9 +81,17 @@ The approval scenario sends a **raw Escape** on the waiting request, records wha
 
 `crates/seyal-core/tests/agent_replay.rs` replays recordings from `crates/seyal-core/tests/fixtures/agents/<kind>/*.jsonl` by running the real `seyalctl` with each recorded hook's argv and stdin. Until real recordings exist the fixtures are synthetic, labelled so, and never count as live evidence. A masked real recording can be added to that folder after review.
 
+## What the first live run showed
+
+- **Core ignores `cwd` on a fresh service.** `agent.start {cwd}` started the agent in the home directory. The recorder now starts every agent through a wrapper that enters the throwaway repository and exits if it cannot.
+- **Codex runs hooks from a shared server.** Hooks are run by the long-lived `codex app-server`, not by the pane's process. That server keeps the environment of whichever pane started it: it had `SEYAL_PANE`, `SEYAL_PANE_TOKEN` and `SEYAL_SESSION` of another pane and no `SEYAL_CLI`. Seyal's hook command starts with `[ -z "$SEYAL_CLI" ] || ...`, so it silently did nothing, and a report that did arrive would carry the wrong pane's credentials. To record Codex hooks the shared server must be restarted from the recorder's pane (`codex app-server daemon stop`, then let the recorded run start it) and stopped again afterwards. The recorder does not do this itself.
+- **Hooks are skipped until trusted.** Codex runs a hook only after it is trusted, and asks on first use.
+- **Claude hooks arrive** (`UserPromptSubmit`, `Stop`, `Notification`, `SessionEnd`). With Claude in auto mode and Codex at its defaults, neither asked for permission in the approval scenario, so the raw Escape step did not run and **whether Escape declines an approval is still unanswered**.
+- **Hook payloads carry** a session ID; Codex's also carry a `turn_id`.
+
 ## Limits
 
 - The shim sees only commands run through `$SEYAL_CLI`. Hooks that an agent skips, runs after its own deadline, or does not trust are invisible; whether each agent trusts the installed hook files, or honours a settings override, is unverified.
-- Screen patterns, interrupt keys and the answer to "does Escape decline an approval" are unverified for the real agents.
+- Screen patterns and interrupt keys are first guesses that worked for the versions above; the answer to "does Escape decline an approval" is still unverified for both agents.
 - Output is timing-dependent; a wait that times out is noted in the footer and the scenario continues.
 - Real agents may ask for something the scenario did not expect (such as an approval in a long-running prompt); the recording shows it.
