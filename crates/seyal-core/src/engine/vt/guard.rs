@@ -63,6 +63,9 @@ enum State {
     Ground,
     /// An ESC was read and is held back until the next byte says what it starts.
     Esc,
+    /// Inside a CSI, a DCS or an escape sequence with intermediates: not a string the guard
+    /// limits, but a state in which the engine reads a raw C1 opener as the start of a string.
+    Plain(Plain),
     /// Inside an OSC.
     Osc(Osc),
     /// Past the cap of an OSC: bytes are dropped up to the real terminator.
@@ -74,6 +77,27 @@ enum State {
     ApcHeader(u8, Vec<u8>),
     /// The rest of an APC; `drop`: the engine is not given it.
     ApcPayload(Payload),
+}
+
+/// The sequences the guard follows only to keep a C1 opener out of them.
+#[derive(Clone, Copy, PartialEq)]
+enum Plain {
+    /// `ESC [`: parameters, then a final byte 0x40-0x7E.
+    Csi,
+    /// `ESC P`: passthrough up to ST (ESC, CAN or SUB end it here).
+    Dcs,
+    /// `ESC` and intermediate bytes 0x20-0x2F: a final byte 0x30-0x7E ends it.
+    Inter,
+}
+
+impl Plain {
+    fn ends_with(self, b: u8) -> bool {
+        match self {
+            Self::Csi => (0x40..=0x7e).contains(&b),
+            Self::Dcs => false,
+            Self::Inter => (0x30..=0x7e).contains(&b),
+        }
+    }
 }
 
 /// The payload of a graphics command on its way through.
@@ -125,18 +149,16 @@ fn is_end(b: u8) -> bool {
     matches!(b, BEL | ESC | CAN | SUB)
 }
 
-/// Whether `input` holds an ESC that may start a string the guard reads (OSC, APC, SOS, PM), or ends in
-/// an ESC whose next byte is not yet known. Anything else, colour changes and cursor movement
-/// included, passes through without being copied.
-fn starts_watched_string(input: &[u8]) -> bool {
-    let mut rest = input;
-    while let Some(at) = rest.iter().position(|&b| b == ESC) {
-        match rest.get(at + 1) {
-            None | Some(b']' | b'_' | b'X' | b'^') => return true,
-            Some(_) => rest = &rest[at + 1..],
-        }
-    }
-    false
+/// The raw C1 bytes that open a string (OSC 0x9D; APC 0x9F, SOS 0x98, PM 0x9E). The engine reads
+/// them as an opener in every state but the ground, where it decodes UTF-8 and a lone one is
+/// invalid; so they are removed wherever the guard is past an ESC, where no valid text is.
+fn is_c1_opener(b: u8) -> bool {
+    matches!(b, 0x98 | 0x9d | 0x9e | 0x9f)
+}
+
+/// The C0 controls the engine executes without leaving its escape state.
+fn runs_in_escape(b: u8) -> bool {
+    matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f)
 }
 
 fn is_apc_end(b: u8) -> bool {
@@ -287,7 +309,7 @@ fn cap_for(number: u32) -> usize {
 
 impl Seq {
     fn run<'a>(&mut self, input: &'a [u8], geometry: Geometry, out: &'a mut Vec<u8>) -> &'a [u8] {
-        if matches!(self.state, State::Ground) && !starts_watched_string(input) {
+        if matches!(self.state, State::Ground) && !input.contains(&ESC) {
             return input;
         }
         out.clear();
@@ -306,6 +328,13 @@ impl Seq {
                     }
                 },
                 State::Esc => match input[i] {
+                    // The engine runs these and stays in its escape state, so running them
+                    // ahead of the ESC held back changes nothing, and `ESC NUL ]` is still an OSC.
+                    b if runs_in_escape(b) => {
+                        i += 1;
+                        out.push(b);
+                    }
+                    b if is_c1_opener(b) => i += 1,
                     intro @ (b'_' | b'X' | b'^') => {
                         i += 1;
                         self.state = State::ApcIntro(intro);
@@ -320,13 +349,43 @@ impl Seq {
                             len: 0,
                         });
                     }
+                    b @ (b'[' | b'P' | 0x20..=0x2f) => {
+                        i += 1;
+                        out.extend_from_slice(&[ESC, b]);
+                        self.state = State::Plain(match b {
+                            b'[' => Plain::Csi,
+                            b'P' => Plain::Dcs,
+                            _ => Plain::Inter,
+                        });
+                    }
                     _ => {
-                        // Not a sequence that is watched: pass the ESC on and read this byte as
+                        // Not a sequence that is followed: pass the ESC on and read this byte as
                         // the ground state would.
                         out.push(ESC);
                         self.state = State::Ground;
                     }
                 },
+                State::Plain(kind) => {
+                    let kind = *kind;
+                    let rest = &input[i..];
+                    let n = rest
+                        .iter()
+                        .position(|&b| {
+                            matches!(b, ESC | CAN | SUB) || is_c1_opener(b) || kind.ends_with(b)
+                        })
+                        .unwrap_or(rest.len());
+                    out.extend_from_slice(&rest[..n]);
+                    i += n;
+                    if let Some(&b) = input.get(i) {
+                        i += 1;
+                        if b == ESC {
+                            self.state = State::Esc;
+                        } else if !is_c1_opener(b) {
+                            out.push(b);
+                            self.state = State::Ground;
+                        }
+                    }
+                }
                 State::ApcIntro(intro) => {
                     if input[i] == b'G' {
                         i += 1;
@@ -382,7 +441,9 @@ impl Seq {
                         .position(|&b| is_apc_end(b))
                         .unwrap_or(rest.len());
                     if !payload.drop {
-                        out.extend_from_slice(&rest[..n]);
+                        // Base64 is ASCII: a byte with the high bit set is not payload, and one
+                        // in the C1 range could open another string in the engine.
+                        out.extend(rest[..n].iter().copied().filter(u8::is_ascii));
                     }
                     payload.bytes += n as u64;
                     i += n;
@@ -440,7 +501,8 @@ impl Seq {
                 }
             }
         }
-        out
+        // Nothing was removed or moved: hand back the input itself.
+        if out.as_slice() == input { input } else { out }
     }
 
     fn after_apc_end(end: u8, out: &mut Vec<u8>) -> State {

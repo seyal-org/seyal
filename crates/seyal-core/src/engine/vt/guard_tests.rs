@@ -429,3 +429,122 @@ fn a_dropped_string_still_ends_an_open_osc_in_the_engine() {
     let out = String::from_utf8_lossy(&out);
     assert!(out.contains("QUJD\x1bX"), "{out:?}");
 }
+
+/// What the engine would receive when `all` arrives in reads of `read` bytes.
+fn through_chunks(all: &[u8], read: usize) -> Vec<u8> {
+    let mut guard = Guard::default();
+    let mut out = Vec::new();
+    for chunk in all.chunks(read) {
+        out.extend_from_slice(guard.filter(chunk, GRID));
+    }
+    out
+}
+
+/// The raw C1 bytes that open an OSC (0x9D) or an APC, SOS or PM string (0x9F, 0x98, 0x9E) from
+/// any engine state but the ground.
+const C1_OPENERS: [u8; 4] = [0x98, 0x9d, 0x9e, 0x9f];
+
+#[test]
+fn a_control_character_between_esc_and_an_osc_does_not_hide_it() {
+    // The engine executes a C0 control in its escape state and stays there, so `ESC NUL ]` opens
+    // an OSC; the cap must still apply.
+    for c0 in [0x00u8, 0x07, 0x0a, 0x0d, 0x17, 0x19, 0x1c, 0x1f] {
+        for (number, cap) in [("66", OSC_CAP), ("52", OSC52_CAP), ("5522", OSC_CAP)] {
+            let mut all = vec![ESC, c0];
+            all.extend_from_slice(&osc_bytes(number, 4 << 20)[1..]);
+            for read in [1000, 1 << 20] {
+                let out = through_chunks(&all, read);
+                assert!(
+                    out.len() < cap + 64,
+                    "c0 {c0:#x} osc {number} read {read}: {} bytes",
+                    out.len()
+                );
+                // The control still reaches the engine, ahead of the sequence it was inside.
+                assert!(out.starts_with(&[c0, ESC, b']']), "c0 {c0:#x} {number}");
+            }
+        }
+    }
+    // Cut after every byte of the start.
+    let all = [&[ESC, 0x00][..], b"]66;", &[b'a'; 100]].concat();
+    for cut in 0..8 {
+        let out = through(&[&all[..cut], &all[cut..]]);
+        assert!(out.starts_with(&[0x00, ESC, b']']), "cut {cut}: {out:?}");
+    }
+}
+
+#[test]
+fn a_c1_opener_after_an_escape_or_csi_never_reaches_the_engine() {
+    // ENG-06 / ENG-03 / VTX-02 by another road: outside its ground state the engine reads these
+    // bytes as the start of an OSC or an APC, SOS or PM string.
+    let starts: [&[u8]; 6] = [
+        b"\x1b[",
+        b"\x1b[1;2",
+        b"\x1bP1$",
+        b"\x1b(",
+        b"\x1b ",
+        b"\x1b",
+    ];
+    for start in starts {
+        for opener in C1_OPENERS {
+            let mut all = start.to_vec();
+            all.push(opener);
+            all.extend_from_slice(b"52;");
+            all.extend(std::iter::repeat_n(b'a', 4 << 20));
+            for read in [1000, 1 << 20] {
+                let out = through_chunks(&all, read);
+                assert!(
+                    !out.contains(&opener),
+                    "start {start:?} opener {opener:#x} read {read}: reached the engine"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_c1_opener_in_a_split_sequence_is_dropped_wherever_the_read_ends() {
+    for opener in C1_OPENERS {
+        let all = [b"\x1b[31".as_slice(), &[opener], b"G;x\x1b\\ok"].concat();
+        for cut in 0..=all.len() {
+            for cut2 in cut..=all.len() {
+                let out = through(&[&all[..cut], &all[cut..cut2], &all[cut2..]]);
+                assert!(
+                    !out.contains(&opener),
+                    "opener {opener:#x} cuts {cut}, {cut2}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_graphics_command_built_from_a_c1_opener_is_not_passed_on() {
+    // `ESC [ 0x9F Ga=p,i=1,r=4294967295 ESC \`: the engine would read a placement the guard
+    // never looked at.
+    let out = through(&[b"\x1b[\x9fGa=p,i=1,r=4294967295\x1b\\after"]);
+    assert!(!out.contains(&0x9f), "{out:?}");
+}
+
+#[test]
+fn a_c1_opener_inside_a_forwarded_graphics_payload_is_dropped() {
+    for opener in C1_OPENERS {
+        let mut all = b"\x1b_Ga=t,f=100;AAAA".to_vec();
+        all.push(opener);
+        all.extend_from_slice(b"66;");
+        all.extend(std::iter::repeat_n(b'a', 4 << 20));
+        let out = through_chunks(&all, 1 << 16);
+        assert!(!out.contains(&opener), "opener {opener:#x}");
+    }
+}
+
+#[test]
+fn valid_text_with_c1_range_bytes_and_controls_passes_unchanged() {
+    // U+015D and friends hold 0x9D as a UTF-8 continuation byte; in the ground state a lone
+    // byte in that range is invalid UTF-8 the engine replaces, so neither is touched.
+    let text = "s\u{15d} \u{1f600} \x1b[31m\u{15d}\x1b[0m \u{15d}".as_bytes();
+    assert_eq!(through(&[text]), text);
+    assert_eq!(through(&[b"a\x9db"]), b"a\x9db");
+    // A control inside an escape sequence stays, ahead of the sequence it was inside.
+    assert_eq!(through(&[b"\x1b\nc"]), b"\n\x1bc");
+    assert_eq!(through(&[b"\x1b[3\n1m"]), b"\x1b[3\n1m");
+}
