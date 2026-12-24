@@ -1,4 +1,4 @@
 [env]
 LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"
 # The engine source with the fixes in engine-patches/, prepared by scripts/engine-source.sh.
-GHOSTTY_SOURCE_DIR = { value = ".tools/engine-src-3bd41af8746d", relative = true }
+GHOSTTY_SOURCE_DIR = { value = ".tools/engine-src-1bd69c06afba", relative = true }

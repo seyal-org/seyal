@@ -9,7 +9,10 @@ refuses the result unless its git tree hash is the one recorded in `TREE`.
 | `0001-*` | `33d34cf5c` | cursor underflow on a text-presentation selector (VS15) under the cursor |
 | `0002-*` | `33cda4dc5` | stale cell pointers when printing grows a page |
 | `0003-*` | `e5840bb9b` | integer overflow in image placement geometry |
-| `0004-*` | `9313d580c` | stale hyperlink and style state after a scroll clear (one crash from OSC 8 output; a related reflow fault remains, see `docs/security.md`) |
+
+Not included: `9313d580c` (the OSC 8 scroll-clear crash). On the pinned commit it made
+`fuzz_terminal` abort on an input the unpatched engine handles, with or without the upstream
+follow-ups `65ff54c67` and `e257bb45e`.
 
 Each patch changes the same lines as its upstream commit. The patched code is under the upstream MIT
 license (`LICENSE` here).
