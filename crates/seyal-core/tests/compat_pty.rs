@@ -231,7 +231,11 @@ fn queries_get_the_documented_replies_and_unsupported_ones_get_none() {
         "\\033[c\\033[>c\\033[5n\\033[5;7H\\033[6n\\033[?2004$p\\033[?u\\033[>q\\033[?25$p\\033[?1049$p",
     );
     p.wait_len(60);
-    let want = "\x1b[?62;22c\x1b[>1;1;0c\x1b[0n\x1b[5;7R\x1b[?2004;2$y\x1b[?0u\x1bP>|libghostty\x1b\\\x1b[?25;1$y\x1b[?1049;2$y";
+    // XTVERSION names Seyal and its version (VTX-01), not the embedded parser library.
+    let want = format!(
+        "\x1b[?62;22c\x1b[>1;1;0c\x1b[0n\x1b[5;7R\x1b[?2004;2$y\x1b[?0u\x1bP>|seyal {}\x1b\\\x1b[?25;1$y\x1b[?1049;2$y",
+        env!("CARGO_PKG_VERSION")
+    );
     assert_eq!(show(&p.received()), show(want.as_bytes()));
     // Size reports need the pixel size of a cell, which a session without a window does not have:
     // silence is the safe fallback, and 19 t (screen size) is not answered at all. The exact

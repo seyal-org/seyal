@@ -93,6 +93,18 @@ Page content is untrusted: results mark page-derived text `untrusted:true`; no p
 into a PTY. Navigation schemes default to `http`, `https`, `about`, `data` (setting
 `browser.allowed_schemes`). Browsers are owned by the pane that opened them: a pane-token agent can
 drive only its own (gate like `spawn_gate`), so agents cannot read each other's sessions/cookies.
+The scheme check covers only the address an agent types: a page's own redirects and sub-requests
+follow the browser's rules, and there is no host policy (no blocking of local addresses, no
+rebinding protection), so give `browser.*` only to callers you would let browse. Pages, titles and
+URLs a page chooses carry `untrusted:true`; a pick counts only for a real (trusted) click, and every
+download is refused. Events from a page are rate-limited (a burst, then a steady rate, with one
+`browser.suppressed` event counting what was held back; `browser.events` keeps them). A browser that
+dies, or whose pane closes, is closed within seconds and frees its slot; profiles left by a dead
+daemon are removed at the first open. `browser.extra_args` may not move the profile, open a debugging
+port or load extensions (`--user-data-dir`, `--remote-debugging-*`, `--load-extension`,
+`--disable-web-security`, ...), and `sandbox` in a reply is read from the final flags, so
+`--no-sandbox` shows as `sandbox:false`. The browser starts without the daemon socket or any token in
+its environment.
 Profiles are throwaway; persistent signed-in profiles are a later, `control`-scope opt-in. Instances
 capped by `browser.max_instances`.
 

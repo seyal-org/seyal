@@ -16,6 +16,9 @@ use crate::{
 /// codes the source can produce.
 pub const ERROR_CODES: &[&str] = &[
     "not_ready",
+    "would_deadlock",
+    "unsupported_driver",
+    "orphaned",
     "protected_target",
     "report_changed",
     "hook_profile_changed",
@@ -63,6 +66,7 @@ pub const ERROR_CODES: &[&str] = &[
     "hash_mismatch",
     "internal",
     "incompatible",
+    "locked",
     "incompatible_protocol",
     "missing_feature",
     "policy",
@@ -124,6 +128,7 @@ pub const ERROR_CODES: &[&str] = &[
     "gate_not_satisfied",
     "gh_unavailable",
     "human_active",
+    "person_draft",
     "in_progress",
     "limit_depth",
     "limit_fanout",
@@ -151,6 +156,7 @@ pub const ERROR_CODES: &[&str] = &[
     "shutting_down",
     "stale",
     "stale_prompt",
+    "already_decided",
     "taken_over",
     "tool_error",
     "unsupported_flag",

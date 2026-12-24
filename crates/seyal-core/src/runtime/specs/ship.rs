@@ -79,7 +79,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "settings.set",
         description: "Set a validated setting for everyone or for a client. Save a shared visual override in TOML with config:true.",
         scope: "control",
-        params: "{key, value, client?, config?:bool}",
+        params: "{key, value, client?, config?:bool, confirm?:bool}",
     },
     ActionSpec {
         name: "font.resolve",

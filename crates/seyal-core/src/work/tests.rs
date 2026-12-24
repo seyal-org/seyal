@@ -424,3 +424,46 @@ fn search_finds_across_kinds() {
     assert_eq!(s.search("database", 1).len(), 1);
     assert!(s.search("zzz", 50).is_empty());
 }
+
+/// HNB-08: a full receipt table never drops a mutation that took effect; it says busy.
+#[test]
+fn a_full_receipt_table_keeps_succeeded_mutations_and_reports_busy() {
+    let mut s = store();
+    for i in 0..MAX_RECEIPTS {
+        let r = s
+            .receipt_open(
+                ROpen {
+                    actor: "a",
+                    target: &format!("t{i}"),
+                    inputs: &serde_json::json!({}),
+                    work: None,
+                    queued: false,
+                    host: None,
+                    mutation: true,
+                    retry_of: None,
+                },
+                1,
+            )
+            .unwrap();
+        s.receipt_finish(&r.id, Outcome::Succeeded, Some(0), None, None, 2)
+            .unwrap();
+    }
+    let first = s.receipts[0].id.clone();
+    let e = s
+        .receipt_open(
+            ROpen {
+                actor: "a",
+                target: "one more",
+                inputs: &serde_json::json!({}),
+                work: None,
+                queued: false,
+                host: None,
+                mutation: true,
+                retry_of: None,
+            },
+            3,
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "busy");
+    assert_eq!(s.receipts[0].id, first, "nothing was evicted");
+}

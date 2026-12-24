@@ -20,9 +20,9 @@ use seyal_protocol::limits::{
     DIAGNOSTICS_INLINE_TEXT_CHARS as INLINE_TEXT_CHARS,
 };
 
-use crate::redact::scrub;
+use crate::platform::now_ms;
+use crate::redact::scrub_json;
 use crate::runtime::{CallResult, Runtime, err};
-use crate::work::now_ms;
 
 /// Room kept below the budget for the cut markers and the note added after measuring.
 const MARKER_ROOM: usize = 512;
@@ -63,7 +63,7 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> 
         ));
     }
     let doc = collect(rt, resources, path.is_some());
-    let mut text = scrub(&doc.to_string(), &rt.redactions());
+    let mut text = scrub_json(&doc, &rt.redactions());
     if let Some(h) = std::env::var_os("HOME")
         .and_then(|h| h.into_string().ok())
         .filter(|h| h.len() > 1)
@@ -72,7 +72,12 @@ pub(super) fn bundle(rt: &Arc<Runtime>, p: &Value, resources: Option<Value>) -> 
     }
     match path {
         Some(path) => {
-            crate::private::write_durable(Path::new(path), text.as_bytes())
+            // Inside an authorized root, a new file only: never over Seyal's own stores or any
+            // existing file (HNC-05).
+            use std::io::Write;
+            let mut f = rt.open_write(Path::new(path), crate::roots::Create::New)?;
+            f.write_all(text.as_bytes())
+                .and_then(|()| f.sync_all())
                 .map_err(|e| err("io", e.to_string()))?;
             Ok(json!({"written": path, "bytes": text.len()}))
         }

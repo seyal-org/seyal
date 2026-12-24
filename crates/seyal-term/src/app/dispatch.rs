@@ -365,11 +365,14 @@ impl App {
             self.input_lost("input_discarded", "Seyal is busy");
         }
         if !keep_input {
+            // What was typed after a queued focus change is meant for the pane that change
+            // reveals, which the replay below reaches; what came before it was for the tab that
+            // did not become the active one, and is dropped.
+            let mut after_focus = false;
             self.input_transition.events.retain(|input| {
-                matches!(
-                    input,
-                    DeferredInput::OpenTerminal(..) | DeferredInput::Focus(_)
-                )
+                let focus = matches!(input, DeferredInput::Focus(_));
+                after_focus |= focus;
+                focus || matches!(input, DeferredInput::OpenTerminal(..)) || after_focus
             });
         }
         if self.layout_dirty {

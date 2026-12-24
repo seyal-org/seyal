@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://seyal.app/schemas/plugin-manifest.schema.json",
+  "title": "Seyal plugin manifest (plugin.json)",
+  "description": "Unknown properties are tolerated and ignored. A wrong type for a known property invalidates the manifest. `kind` and `schema_version` are reserved: only `command` and version 1 are understood today; anything else is refused as incompatible.",
+  "type": "object",
+  "required": ["name", "version"],
+  "additionalProperties": true,
+  "properties": {
+    "name": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,64}$"},
+    "version": {"type": "string", "minLength": 1, "maxLength": 32},
+    "kind": {"type": "string", "enum": ["command", "data", "status"], "default": "command", "description": "`data` and `status` are reserved names; this core refuses them."},
+    "schema_version": {"type": "integer", "minimum": 1, "default": 1},
+    "platforms": {"type": "array", "items": {"type": "string", "enum": ["macos", "linux", "windows", "any"]}},
+    "min_core": {"type": ["string", "null"], "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "permissions": {"type": "array", "items": {"type": "string", "enum": ["read", "input", "control", "events", "panes"]}},
+    "hooks": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/hook"}},
+    "events": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/hook"}, "description": "Alias of `hooks`."},
+    "startup": {"type": "array", "maxItems": 8, "items": {"$ref": "#/$defs/startup"}, "description": "Commands run once each time the plugin is activated, after approval. Never at boot."},
+    "link_handlers": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/link_handler"}, "description": "URL pattern to typed action, data only. Resolved by plugin.resolve_link; the caller calls the action under its own scope."},
+    "actions": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/action"}},
+    "panes": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/pane"}},
+    "entrypoints": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/pane"}, "description": "Alias of `panes`."},
+    "state_version": {"type": "integer", "minimum": 1, "maximum": 1000000, "default": 1},
+    "migrate": {"type": "array", "maxItems": 64, "items": {"type": "string"}, "description": "Absolute argv run when stored state is older than state_version."}
+  },
+  "$defs": {
+    "argv": {"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "string", "maxLength": 1024}, "description": "No shell. argv[0] must be an absolute path."},
+    "hook": {
+      "type": "object",
+      "required": ["event", "argv"],
+      "properties": {"event": {"type": "string", "minLength": 1, "maxLength": 128}, "argv": {"$ref": "#/$defs/argv"}}
+    },
+    "startup": {
+      "type": "object",
+      "required": ["argv"],
+      "properties": {"argv": {"$ref": "#/$defs/argv"}, "timeout_ms": {"type": ["integer", "null"], "minimum": 1, "description": "Clamped to 60000."}}
+    },
+    "link_handler": {
+      "type": "object",
+      "required": ["pattern", "action"],
+      "properties": {
+        "pattern": {"type": "string", "pattern": "^[a-z][a-z0-9+.-]*:", "maxLength": 256, "description": "Literal scheme, then text where * matches any run of characters."},
+        "action": {"type": "string", "pattern": "^[a-z0-9_.]{1,96}$"},
+        "params": {"type": ["object", "null"], "maxProperties": 16, "additionalProperties": {"type": "string", "maxLength": 512}, "description": "{url} in a value is replaced by the link."}
+      }
+    },
+    "action": {
+      "type": "object",
+      "required": ["name", "description", "argv"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+        "description": {"type": "string", "maxLength": 200},
+        "argv": {"$ref": "#/$defs/argv"},
+        "scope": {"type": "string", "enum": ["read", "input", "control"], "default": "control"},
+        "timeout_ms": {"type": ["integer", "null"], "minimum": 1}
+      }
+    },
+    "pane": {
+      "type": "object",
+      "required": ["name", "description", "argv"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z0-9_]{1,32}$"},
+        "description": {"type": "string", "maxLength": 200},
+        "argv": {"$ref": "#/$defs/argv"}
+      }
+    }
+  }
+}

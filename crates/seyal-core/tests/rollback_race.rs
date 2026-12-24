@@ -37,8 +37,12 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
         let files: Vec<(&str, PathBuf)> = vec![
             ("settings", dir.join("settings.json")),
             ("work", dir.join("work/work.json")),
-            ("more", dir.join("more/more.json")),
         ];
+        // The single shared file of an older build: the first start splits it and keeps a copy.
+        let more = dir.join("more/more.json");
+        std::fs::create_dir_all(more.parent().unwrap()).unwrap();
+        let more_bytes = br#"{"store_schema":1,"saved_by":"old","data":{}}"#.to_vec();
+        std::fs::write(&more, &more_bytes).unwrap();
         {
             let rt = rt_in(&dir);
             rt.call(
@@ -81,6 +85,7 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
         for (name, _) in &files {
             rt.call("state.rollback", json!({"store": name})).unwrap();
         }
+        rt.call("state.rollback", json!({"store": "more"})).unwrap();
         rt.call("state.rollback", json!({})).unwrap();
         stop.store(true, Ordering::SeqCst);
         for s in savers {
@@ -107,6 +112,11 @@ fn saves_racing_a_rollback_never_overwrite_the_restored_file() {
                 "core.health reports {want} as frozen: {frozen:?}"
             );
         }
+        assert_eq!(
+            std::fs::read(&more).unwrap(),
+            more_bytes,
+            "round {round}: more was overwritten after rollback"
+        );
         for ((name, f), bytes) in files.iter().zip(&legacy) {
             assert_eq!(
                 &std::fs::read(f).unwrap(),

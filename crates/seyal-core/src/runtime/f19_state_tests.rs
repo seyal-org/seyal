@@ -268,7 +268,7 @@ fn poisoned_work_and_layout_are_never_written() {
     let work_before = std::fs::read(d.join("work/work.json")).unwrap();
     let layout_before = std::fs::read(&layout).unwrap();
     poison_with(|| {
-        let _g = rt.work.locked();
+        let _g = rt.work().locked();
         panic!("interrupted mutation");
     });
     poison_with(|| {
@@ -292,15 +292,15 @@ fn a_poisoned_more_store_is_never_written() {
     let d = dir("f19-poison-more");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     rt.more.save();
-    let before = std::fs::read(d.join("more/more.json")).unwrap();
+    let before = std::fs::read(d.join("more/core.json")).unwrap();
     poison_with(|| {
-        let _g = rt.more.d.locked();
+        let _g = rt.more.core.d.locked();
         panic!("interrupted mutation");
     });
     rt.more.save();
-    assert_eq!(std::fs::read(d.join("more/more.json")).unwrap(), before);
+    assert_eq!(std::fs::read(d.join("more/core.json")).unwrap(), before);
     // The save itself froze the store (the data is the same here, so the flag is the evidence).
-    assert!(rt.more.store.locked().frozen.is_some());
+    assert!(rt.more.core.store.locked().frozen.is_some());
     assert!(frozen_stores(&rt).contains(&("more".into(), "poisoned_lock".into())));
 }
 
@@ -318,14 +318,14 @@ fn poisoned_hosts_and_keys_are_never_written() {
     .unwrap();
     let keys_before = std::fs::read(d.join("keybindings.json")).unwrap();
     poison_with(|| {
-        let _g = rt.rx.hosts.locked();
+        let _g = rt.rx().hosts.locked();
         panic!("interrupted mutation");
     });
     poison_with(|| {
         let _g = rt.st.keys.locked();
         panic!("interrupted mutation");
     });
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     assert_eq!(std::fs::read(d.join("ext/hosts.json")).unwrap(), b"[ ]\n");
     rt.call(
         "keys.bind",
@@ -355,13 +355,13 @@ fn a_save_racing_a_panicking_change_to_more_writes_nothing() {
     let d = dir("f19-more-race");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     rt.more.save();
-    let before = std::fs::read(d.join("more/more.json")).unwrap();
+    let before = std::fs::read(d.join("more/core.json")).unwrap();
     let (held_tx, held_rx) = channel::<()>();
     let (go_tx, go_rx) = channel::<()>();
     std::thread::scope(|sc| {
         let more = &rt.more;
         let a = sc.spawn(move || {
-            let mut g = more.d.locked();
+            let mut g = more.core.d.locked();
             let _ = held_tx.send(());
             let _ = go_rx.recv_timeout(std::time::Duration::from_secs(10));
             g.restore.next_record = 987_654_321;
@@ -377,8 +377,8 @@ fn a_save_racing_a_panicking_change_to_more_writes_nothing() {
         let _ = a.join();
         b.join().unwrap();
     });
-    assert_eq!(std::fs::read(d.join("more/more.json")).unwrap(), before);
-    assert!(rt.more.store.locked().frozen.is_some());
+    assert_eq!(std::fs::read(d.join("more/core.json")).unwrap(), before);
+    assert!(rt.more.core.store.locked().frozen.is_some());
 }
 
 /// A save that failed earlier is retried by the timer; a store poisoned in between must not be
@@ -392,9 +392,9 @@ fn the_retry_does_not_write_a_work_store_poisoned_after_its_save_failed() {
     std::fs::remove_file(&wf).unwrap();
     std::fs::create_dir(&wf).unwrap();
     rt.call("task.create", json!({"title": "b"})).unwrap(); // the save fails: memory is ahead
-    assert!(rt.work.locked().store.write_error.is_some());
+    assert!(rt.work().locked().store.write_error.is_some());
     poison_with(|| {
-        let mut g = rt.work.locked();
+        let mut g = rt.work().locked();
         g.id("halfprefix");
         panic!("interrupted mutation");
     });
@@ -414,7 +414,7 @@ fn privacy_delete_does_not_write_a_poisoned_work_store() {
     let wf = d.join("work").join("work.json");
     let before = std::fs::read(&wf).unwrap();
     poison_with(|| {
-        let mut g = rt.work.locked();
+        let mut g = rt.work().locked();
         g.id("halfprefix");
         panic!("interrupted mutation");
     });
@@ -436,7 +436,7 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.work.locked();
+        let _g = rt.work().locked();
         panic!("x");
     });
     poison_with(|| {
@@ -444,11 +444,11 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.more.d.locked();
+        let _g = rt.more.core.d.locked();
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.rx.hosts.locked();
+        let _g = rt.rx().hosts.locked();
         panic!("x");
     });
     poison_with(|| {
@@ -456,8 +456,10 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
         panic!("x");
     });
     rt.repair_poisoned_locks();
-    assert!(rt.settings.is_poisoned() && rt.work.is_poisoned() && rt.model.is_poisoned());
-    assert!(rt.more.d.is_poisoned() && rt.rx.hosts.is_poisoned() && rt.st.keys.is_poisoned());
+    assert!(rt.settings.is_poisoned() && rt.work().is_poisoned() && rt.model.is_poisoned());
+    assert!(
+        rt.more.core.d.is_poisoned() && rt.rx().hosts.is_poisoned() && rt.st.keys.is_poisoned()
+    );
 }
 
 /// ARCH-F19-10: failed writes of the smaller files show in `core.health.write_failures`, and a
@@ -466,9 +468,11 @@ fn repair_leaves_the_poison_of_every_persisted_store() {
 fn failed_writes_of_hosts_keys_and_the_capture_index_are_reported() {
     let d = dir("f19-write-failures");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
+    // The remote state loads on first use: load it before the files are blocked.
+    rt.rx();
     // Directories where the files must go make every write fail, whatever the user.
     std::fs::create_dir_all(d.join("ext").join("hosts.json")).unwrap();
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     let h = health(&rt);
     let stores: Vec<&str> = h["write_failures"]
         .as_array()
@@ -479,7 +483,7 @@ fn failed_writes_of_hosts_keys_and_the_capture_index_are_reported() {
     assert!(stores.contains(&"hosts"), "{h}");
     assert_eq!(h["status"], "degraded");
     std::fs::remove_dir(d.join("ext").join("hosts.json")).unwrap();
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     assert!(!health(&rt)["write_failures"].to_string().contains("hosts"));
 
     // The capture index and keys record through the same channel.
@@ -554,11 +558,11 @@ fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
     let d = dir("f19-poison-events");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
     poison_with(|| {
-        let _g = rt.more.d.locked();
+        let _g = rt.more.core.d.locked();
         panic!("x");
     });
     poison_with(|| {
-        let _g = rt.rx.hosts.locked();
+        let _g = rt.rx().hosts.locked();
         panic!("x");
     });
     poison_with(|| {
@@ -566,7 +570,7 @@ fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
         panic!("x");
     });
     rt.more.save();
-    rt.rx.save_hosts(&rt.rx.hosts.locked());
+    rt.rx().save_hosts(&rt.rx().hosts.locked());
     rt.call(
         "keys.bind",
         json!({"chord": "cmd+shift+k", "action": "pane.zoom", "replace": true}),
@@ -620,7 +624,7 @@ fn privacy_delete_reports_frozen_stores_as_failed() {
     .unwrap();
     let wf = d.join("work").join("work.json");
     poison_with(|| {
-        let _g = rt.work.locked();
+        let _g = rt.work().locked();
         panic!("x");
     });
     poison_with(|| {
@@ -717,6 +721,198 @@ fn a_session_create_waiting_for_the_id_lock_does_not_write_a_mark_after_a_handof
     assert_eq!(e.code, "unavailable", "{e:?}");
     assert_eq!(std::fs::read(d.join(super::SESSION_HWM)).ok(), before);
     assert!(rt.sessions.locked().is_empty());
+}
+
+/// A write the disk refuses (here a directory that cannot take a new file; a full disk fails the
+/// same way) is not reported as saved: the reply says `persisted:false`, `core.health` lists the
+/// failure, and the retry writes it once the disk takes it again.
+#[cfg(unix)]
+#[test]
+fn a_refused_more_write_is_reported_and_retried() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = dir("f19-more-refused");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.more.save();
+    let more = d.join("more");
+    let set = |p: &str| {
+        rt.call(
+            "clipboard.policy",
+            json!({"set": {"default": {"read": p, "write": "deny"}}}),
+        )
+        .unwrap()
+    };
+    std::fs::set_permissions(&more, std::fs::Permissions::from_mode(0o500)).unwrap();
+    if std::fs::File::create(more.join("probe")).is_ok() {
+        // Running as a user the mode does not bind (root): nothing to provoke.
+        std::fs::set_permissions(&more, std::fs::Permissions::from_mode(0o700)).unwrap();
+        return;
+    }
+    let r = set("allow");
+    assert_eq!(r["persisted"], false, "{r}");
+    let h = health(&rt);
+    assert!(
+        h["write_failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["store"] == "more"),
+        "{h}"
+    );
+    std::fs::set_permissions(&more, std::fs::Permissions::from_mode(0o700)).unwrap();
+    rt.retry_failed_saves();
+    let on_disk: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(more.join("core.json")).unwrap()).unwrap();
+    assert_eq!(
+        on_disk["data"]["shared"]["clipboard"]["default"]["read"],
+        "allow"
+    );
+    assert!(set("allow").get("persisted").is_none());
+}
+
+/// A change to the key bindings, the redaction patterns or an attachment that the disk refuses
+/// (a full disk is simulated by a directory where the file must go) is reported as not saved, and
+/// a good write afterwards clears the report.
+#[test]
+fn a_refused_write_of_keys_privacy_or_an_attachment_is_not_acknowledged() {
+    let d = dir("f19-unsaved");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    // Key bindings: the reply says so and `core.health` shows it.
+    std::fs::create_dir_all(d.join("keybindings.json")).unwrap();
+    let r = rt
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+alt+9", "action": "pane.zoom"}),
+        )
+        .unwrap();
+    assert_eq!(r["persisted"], false, "{r}");
+    assert!(health(&rt)["write_failures"].to_string().contains("keys"));
+    std::fs::remove_dir(d.join("keybindings.json")).unwrap();
+    let r = rt
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+alt+8", "action": "pane.zoom"}),
+        )
+        .unwrap();
+    assert!(r.get("persisted").is_none(), "{r}");
+    assert!(!health(&rt)["write_failures"].to_string().contains("keys"));
+    // Redaction patterns: refused, nothing applied, shown in the health report.
+    std::fs::create_dir_all(d.join("privacy.json")).unwrap();
+    let e = rt
+        .call("privacy.config", json!({"redact": ["hunter2-secret"]}))
+        .unwrap_err();
+    assert_eq!(e.code, "internal", "{}", e.message);
+    assert!(
+        health(&rt)["write_failures"]
+            .to_string()
+            .contains("privacy")
+    );
+    std::fs::remove_dir(d.join("privacy.json")).unwrap();
+    rt.call("privacy.config", json!({"redact": ["hunter2-secret"]}))
+        .unwrap();
+    assert!(
+        !health(&rt)["write_failures"]
+            .to_string()
+            .contains("privacy")
+    );
+    assert!(
+        std::fs::read_to_string(d.join("privacy.json"))
+            .unwrap()
+            .contains("hunter2-secret")
+    );
+    // An attachment blob: refused, no record.
+    let hash = "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"; // "hello"
+    let blobs = d.join("work").join("blobs");
+    std::fs::create_dir_all(blobs.join(hash)).unwrap();
+    let e = rt
+        .call(
+            "attachment.put",
+            json!({"name": "n.txt", "media_type": "text/plain", "data": "aGVsbG8="}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "io_failed", "{}", e.message);
+    assert!(
+        !rt.call("attachment.list", json!({}))
+            .unwrap()
+            .to_string()
+            .contains(hash)
+    );
+}
+
+/// FLT-01: a layout, saved-host or key-binding change the disk refused says `persisted:false`
+/// and is written again by the retry, without another change.
+#[test]
+fn layout_hosts_and_keys_changes_the_disk_refused_are_reported_and_retried() {
+    let d = dir("flt01-retry");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.call("workspace.create", json!({"name": "first"}))
+        .unwrap();
+    rt.rx(); // load the remote state before its file is blocked
+    let (lf, hf, kf) = (
+        d.join("layout.json"),
+        d.join("ext").join("hosts.json"),
+        d.join("keybindings.json"),
+    );
+    for f in [&lf, &hf, &kf] {
+        let _ = std::fs::remove_file(f);
+        std::fs::create_dir_all(f).unwrap();
+    }
+    let w = rt
+        .call("workspace.create", json!({"name": "second"}))
+        .unwrap();
+    assert_eq!(w["persisted"], false, "layout: {w}");
+    let h = rt
+        .call("host.add", json!({"label": "a", "host": "a.example"}))
+        .unwrap();
+    assert_eq!(h["persisted"], false, "hosts: {h}");
+    let k = rt
+        .call(
+            "keys.bind",
+            json!({"chord": "ctrl+alt+7", "action": "pane.zoom"}),
+        )
+        .unwrap();
+    assert_eq!(k["persisted"], false, "keys: {k}");
+    for f in [&lf, &hf, &kf] {
+        std::fs::remove_dir(f).unwrap();
+    }
+    rt.retry_failed_saves();
+    assert!(
+        std::fs::read_to_string(&lf).unwrap().contains("second"),
+        "layout not rewritten"
+    );
+    assert!(std::fs::read_to_string(&hf).unwrap().contains("a.example"));
+    assert!(std::fs::read_to_string(&kf).unwrap().contains("ctrl+alt+7"));
+    assert_eq!(health(&rt)["write_failures"], json!([]));
+}
+
+/// FXR-04: `privacy.delete` also removes the backups, set-aside files and the last-good snapshot
+/// kept beside a store, and leaves unrelated files alone.
+#[test]
+fn privacy_delete_removes_backups_and_set_aside_copies() {
+    let d = dir("fxr04-delete");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    let copies = [
+        "settings.json.v0.bak",
+        "settings.json.corrupt-1-0",
+        "keybindings.json.v0.bak",
+        "layout.json.v1.bak",
+        "layout.json.prev",
+        "layout.json.corrupt-2-0",
+    ];
+    for c in copies {
+        std::fs::write(d.join(c), "old secret").unwrap();
+    }
+    std::fs::write(d.join("layout.json.vx.bak"), "not ours").unwrap();
+    let r = rt
+        .call(
+            "privacy.delete",
+            json!({"what": ["settings", "layout", "keybindings"], "confirm": "delete"}),
+        )
+        .unwrap();
+    assert_eq!(r["complete"], true, "{r}");
+    for c in copies {
+        assert!(!d.join(c).exists(), "{c} was left behind");
+    }
+    assert!(d.join("layout.json.vx.bak").exists());
 }
 
 fn aside_names(d: &std::path::Path, stem: &str) -> Vec<String> {

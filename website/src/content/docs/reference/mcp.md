@@ -57,7 +57,7 @@ Use the following command to enable the shared profile on the running service.
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
 ```
 
-The shared profile permits reading, terminal input, task actions, and session control. It does not grant approval authority, secret access, clipboard access, or remote-host targets. Terminal execution runs under your local user account. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
+The shared profile permits reading, terminal input, task actions, and session control. It does not start arbitrary programs as jobs (`job.start`, `script.exec`, `isolation.run`) or grant approval authority, secret access, clipboard access, or remote-host targets. Terminal execution runs under your local user account. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
 
 ## Discover tools and verify
 

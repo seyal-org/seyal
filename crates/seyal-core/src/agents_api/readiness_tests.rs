@@ -38,7 +38,7 @@ fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
         panic!("stale readiness allowed automatic input");
     };
     let denied = rt
-        .submit_agent_input("review", &ready.session, ready.evidence, None, send)
+        .submit_agent_input("review", &ready.session, ready.evidence, None, false, send)
         .unwrap_err();
     assert_eq!(denied.code, "not_ready");
     let current = rt.agent_state("review", Some(&ready.session)).unwrap();
@@ -213,6 +213,7 @@ fn a_completion_uses_the_snapshot_captured_before_an_intervening_publication() {
         screen_gen: intake.generation,
         set_aside: false,
         reply: None,
+        via: "control",
     };
     agent.record_report(report, true, false, None);
     let event = rt

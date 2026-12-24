@@ -258,10 +258,7 @@ fn reported_waits_are_validated_masked_and_bounded() {
     let (rt, _) = start();
     ok_start(&rt);
     let report = |state: &str, wait: Value| {
-        rt.call(
-            "agent.report",
-            json!({"agent": "w", "state": state, "wait": wait}),
-        )
+        common::report_as(&rt, json!({"agent": "w", "state": state, "wait": wait}))
     };
     // Background belongs to idle; approvals and questions to blocked; nothing to other states.
     assert_eq!(
@@ -326,7 +323,7 @@ fn reported_waits_are_validated_masked_and_bounded() {
 }
 
 #[test]
-fn screen_text_alone_is_a_low_confidence_observed_question_never_background() {
+fn screen_text_alone_is_a_low_confidence_observed_approval_never_background() {
     let (rt, _) = start();
     rt.call(
         "agent.start",
@@ -346,7 +343,7 @@ fn screen_text_alone_is_a_low_confidence_observed_question_never_background() {
                     w["source"].as_str(),
                     w["confidence"].as_str()
                 ),
-                (Some("input"), Some("observed"), Some("low"))
+                (Some("approval"), Some("observed"), Some("low"))
             );
             assert!(w.get("background").is_none() && w.get("detail").is_none());
             return;
@@ -425,8 +422,8 @@ fn start_waiting(rt: &Arc<Runtime>, name: &str, script: &str) {
         json!({"name": name, "kind": "standin", "placement": "tab", "argv": ["/bin/sh", "-c", script]}),
     )
     .unwrap();
-    rt.call(
-        "agent.report",
+    common::report_as(
+        rt,
         json!({"agent": name, "state": "blocked", "wait": {"kind": "approval", "detail": "Bash"}}),
     )
     .unwrap();
@@ -648,8 +645,8 @@ fn a_quick_answer_seen_on_the_screen_ends_the_wait_for_good_and_drops_the_alert_
         .count();
     assert_eq!(blocked, 1, "announced blocked again");
     // A report that arrives later is not wiped by the earlier clearing.
-    rt.call(
-        "agent.report",
+    common::report_as(
+        &rt,
         json!({"agent": "quick", "state": "blocked", "wait": {"kind": "approval"}}),
     )
     .unwrap();
@@ -802,8 +799,7 @@ fn the_ceiling_is_a_validated_setting_and_a_zero_background_count_is_refused() {
     )
     .unwrap();
     ok_start(&rt);
-    let e = rt
-        .call("agent.report", json!({"agent": "w", "state": "idle", "wait": {"kind": "background", "background": {"count": 0, "types": []}}}))
+    let e = common::report_as(&rt, json!({"agent": "w", "state": "idle", "wait": {"kind": "background", "background": {"count": 0, "types": []}}}))
         .unwrap_err();
     assert_eq!(e.code, "invalid_params");
 }
@@ -917,8 +913,8 @@ fn wait_entries_say_whether_the_state_was_reported_or_observed() {
     let submitted = rt
         .call("agent.prompt", json!({"agent": "w", "text": "work"}))
         .unwrap();
-    rt.call(
-        "agent.report",
+    common::report_as(
+        &rt,
         json!({"agent": "w", "state": "idle", "seq": 1, "submission": submitted["submission"]}),
     )
     .unwrap();
@@ -936,23 +932,19 @@ fn wait_entries_say_whether_the_state_was_reported_or_observed() {
 fn an_agent_may_report_failed_with_an_error_wait_and_nothing_else_fits() {
     let (rt, _) = start();
     ok_start(&rt);
-    let e = rt
-        .call(
-            "agent.report",
-            json!({"agent": "w", "state": "failed", "wait": {"kind": "approval"}}),
-        )
-        .unwrap_err();
+    let e = common::report_as(
+        &rt,
+        json!({"agent": "w", "state": "failed", "wait": {"kind": "approval"}}),
+    )
+    .unwrap_err();
     assert_eq!(e.code, "invalid_params");
-    let e = rt
-        .call(
-            "agent.report",
-            json!({"agent": "w", "state": "idle", "wait": {"kind": "error"}}),
-        )
-        .unwrap_err();
+    let e = common::report_as(
+        &rt,
+        json!({"agent": "w", "state": "idle", "wait": {"kind": "error"}}),
+    )
+    .unwrap_err();
     assert_eq!(e.code, "invalid_params");
-    rt.call(
-        "agent.report",
-        json!({"agent": "w", "state": "failed", "wait": {"kind": "error", "detail": "tests did not run"}}),
+    common::report_as(&rt, json!({"agent": "w", "state": "failed", "wait": {"kind": "error", "detail": "tests did not run"}}),
     )
     .unwrap();
     let g = rt.call("agent.get", json!({"agent": "w"})).unwrap();
@@ -972,8 +964,7 @@ fn an_agent_that_exits_non_zero_while_working_failed_and_zero_or_idle_is_done() 
         )
         .unwrap();
         if let Some(state) = report {
-            rt.call("agent.report", json!({"agent": name, "state": state}))
-                .unwrap();
+            common::report_as(&rt, json!({"agent": name, "state": state})).unwrap();
         }
         // The state is seen while the program runs, as the supervisor does.
         rt.call("agent.get", json!({"agent": name})).unwrap();
@@ -1038,8 +1029,7 @@ fn a_signalled_agent_is_failed_unless_a_person_stopped_it() {
         ("skill", "KILL", "failed"),
     ] {
         start_claude(&rt, name, &format!("sleep 1; kill -{signal} $$"));
-        rt.call("agent.report", json!({"agent": name, "state": "working"}))
-            .unwrap();
+        common::report_as(&rt, json!({"agent": name, "state": "working"})).unwrap();
         let g = wait_exited(&rt, name);
         assert_eq!(g["state"], state, "{name}: {g}");
         // The wording of a signal differs by system (`Killed: 9`, `Killed`): only its form is fixed.
@@ -1059,11 +1049,7 @@ fn a_signalled_agent_is_failed_unless_a_person_stopped_it() {
 fn a_crash_right_after_a_working_report_is_failed_without_anyone_looking_in_between() {
     let (rt, _) = start();
     start_claude(&rt, "quick", "exit 3");
-    rt.call(
-        "agent.report",
-        json!({"agent": "quick", "state": "working"}),
-    )
-    .unwrap();
+    common::report_as(&rt, json!({"agent": "quick", "state": "working"})).unwrap();
     // The first look at the agent is after the process is gone.
     thread::sleep(std::time::Duration::from_millis(1500));
     let g = wait_exited(&rt, "quick");
@@ -1077,8 +1063,7 @@ fn a_crash_right_after_a_working_report_is_failed_without_anyone_looking_in_betw
 /// An agent that was working and then exited with code 3, left with a prompt on its screen.
 fn crashed_with_prompt(rt: &Arc<Runtime>, name: &str) -> Value {
     start_claude(rt, name, "printf 'Allow this? (y/n) '; sleep 2; exit 3");
-    rt.call("agent.report", json!({"agent": name, "state": "working"}))
-        .unwrap();
+    common::report_as(rt, json!({"agent": name, "state": "working"})).unwrap();
     wait_exited(rt, name)
 }
 
@@ -1107,11 +1092,7 @@ fn queued_replies_to_an_agent_that_then_exits_failed_are_dropped() {
         "later",
         "printf 'thinking (esc to interrupt)\\n'; sleep 2; exit 3",
     );
-    rt.call(
-        "agent.report",
-        json!({"agent": "later", "state": "working"}),
-    )
-    .unwrap();
+    common::report_as(&rt, json!({"agent": "later", "state": "working"})).unwrap();
     rt.call("agent.queue_reply", json!({"agent": "later", "text": "x"}))
         .unwrap();
     wait_exited(&rt, "later");
@@ -1148,8 +1129,7 @@ fn a_delegated_child_that_crashed_is_finished_without_a_result() {
             json!({"parent": "boss", "name": "kid", "kind": "claude", "argv": ["sh", "-c", "sleep 1; exit 3"]}),
         )
         .unwrap();
-    rt.call("agent.report", json!({"agent": "kid", "state": "working"}))
-        .unwrap();
+    common::report_as(&rt, json!({"agent": "kid", "state": "working"})).unwrap();
     wait_exited(&rt, "kid");
     let t = rt
         .call("agent.delegation", json!({"task": d["task"]}))
@@ -1165,9 +1145,7 @@ fn a_failed_agent_that_is_still_running_is_ready_for_a_queued_reply() {
         "api",
         "printf '> \\n'; while read l; do echo GOT:$l; done",
     );
-    rt.call(
-        "agent.report",
-        json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
+    common::report_as(&rt, json!({"agent": "api", "state": "failed", "wait": {"kind": "error", "detail": "rate limit"}}),
     )
     .unwrap();
     assert_eq!(get(&rt, "api")["state"], "failed");
@@ -1199,8 +1177,8 @@ fn a_failed_claim_does_not_make_an_agent_that_shows_work_ready() {
         "busy",
         "printf 'thinking (esc to interrupt)\\n'; while read l; do echo GOT:$l; done",
     );
-    rt.call(
-        "agent.report",
+    common::report_as(
+        &rt,
         json!({"agent": "busy", "state": "failed", "wait": {"kind": "error"}}),
     )
     .unwrap();
@@ -1231,8 +1209,8 @@ fn a_failed_claim_does_not_make_an_agent_that_shows_a_dialog_ready() {
         "ask",
         "printf 'Allow this? (y/n) '; while read l; do echo GOT:$l; done",
     );
-    rt.call(
-        "agent.report",
+    common::report_as(
+        &rt,
         json!({"agent": "ask", "state": "failed", "wait": {"kind": "error"}}),
     )
     .unwrap();

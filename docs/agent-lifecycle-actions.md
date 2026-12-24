@@ -16,7 +16,7 @@ Every Seyal verb is a registry action (CLI `seyalctl`, MCP tool, in-window palet
 | `agent.wait {agents, until, mode, timeout_ms}` |  |
 | `agent.attach` / `agent.release` |  |
 | `agent.explain` |  |
-| `agent.start {kind\|argv, name?, placement: tab\|split\|auto, anchor?, cwd?, worktree?, prompt?, parent?}` |  |
+| `agent.start {kind\|argv, name?, placement: tab\|split\|auto, anchor?, dir?, cwd?, worktree?, prompt?, parent?}` | `cwd` is the absolute directory the agent starts in, on every placement (including a headless start with no pane); `dir` is only the split direction (`right` or `down`) and a path there is refused; `worktree` creates one and starts there, its path overriding `cwd` (which then names the repo) |
 | Start inside an *existing* pane at a shell prompt | Not offered: Seyal starts the program as the pane's own process (no typing into a shell, no prompt detection race); `placement: split` + `anchor` gives the same result |
 | Default name | kind, made unique (`claude`, `claude-2`) |
 | Started from a running agent | default placement is a new tab named after the agent; `parent` is the calling agent; focus is not stolen |

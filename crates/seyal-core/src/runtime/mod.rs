@@ -38,12 +38,13 @@ mod layout_call;
 mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
+pub mod more_store;
 #[cfg(test)]
 mod restore_no_shell_tests;
 pub mod scripting;
 mod scripting_specs;
 mod sessions;
-pub(crate) use sessions::SavedHostPlacement;
+pub(crate) use sessions::PanePlacement;
 mod shutdown;
 mod specs;
 pub mod state;
@@ -123,14 +124,19 @@ pub struct Runtime {
     pub(crate) requests: Mutex<crate::requests::Requests>,
     pub(crate) pane_tree: crate::lockrank::Ranked<crate::pane_spawn::Tree>,
     pub(crate) pane_spawn_serial: Mutex<()>,
-    /// Serializes saved-host and `kube.open_pane` PTY publication against the live-handoff snapshot
-    /// and transfer.
-    pub(crate) saved_host_handoff: Mutex<()>,
+    /// Serializes a pack-launched pane's PTY publication (a saved-host pane, `kube.open_pane`, an
+    /// ssh-key pane) against the live-handoff snapshot and transfer.
+    pub(crate) origin_handoff: Mutex<()>,
     /// Serializes replacements of an existing session id while its next process is prepared.
     #[cfg(test)]
     pub(crate) session_start_checkpoint: Mutex<Option<SessionStartHook>>,
     #[cfg(test)]
     pub(crate) session_end_checkpoint: Mutex<Option<SessionEndHook>>,
+    /// Test hook: the name of a supervisor pass that panics, and the passes that ran.
+    #[cfg(test)]
+    pub(crate) supervisor_panic: Mutex<Option<String>>,
+    #[cfg(test)]
+    pub(crate) supervisor_ran: Mutex<Vec<String>>,
     #[cfg(test)]
     pub(crate) test_session_quota: std::sync::atomic::AtomicUsize,
     #[cfg(test)]
@@ -139,18 +145,13 @@ pub struct Runtime {
     pub(crate) starting: crate::pane_peer::Starting,
     pub(crate) approvals: Mutex<crate::approvals::Approvals>,
     pub(crate) request_cv: std::sync::Condvar,
-    pub(crate) plugins: Mutex<crate::plugins::Plugins>,
-    pub(crate) jobs: Mutex<crate::jobs::Jobs>,
-    pub(crate) work: crate::lockrank::Hooked<crate::work::Store>,
     pub(crate) settings: crate::lockrank::Ranked<crate::settings::Settings>,
-    /// Off-lock writers of the two whole-file stores (`store_writer`; order: before the
-    /// store's own lock).
-    pub(crate) work_w: crate::store_writer::Writer,
+    /// Off-lock writer of the settings file (`store_writer`; order: before the store's own lock).
+    /// The work store's writer is owned by the Review pack (`packs::review`).
     pub(crate) settings_w: crate::store_writer::Writer,
     pub(crate) agents: Mutex<HashMap<String, crate::agent::Agent>>,
     pub(crate) alerts: crate::lockrank::Ranked<crate::events::alerts::Store>,
     pub(crate) ext: crate::agents::Ext,
-    pub(crate) rx: crate::remote::hosts::State,
     pub(crate) sx: crate::runtime::scripting::State,
     pub(crate) more: Arc<crate::runtime::families::State>,
     next: Mutex<SessionIds>,
@@ -184,7 +185,12 @@ pub struct Runtime {
     save_entered: std::sync::atomic::AtomicBool,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
-    pub(crate) browsers: crate::browser::Browsers,
+    /// Packs moved onto hooks (`packs::hooks`).
+    pub(crate) packs: crate::packs::hooks::PackRegistry,
+    /// The administrator device policy, read once at construction (`device_policy`).
+    pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
+    /// The usage ledger (`usage/`), loaded on first use.
+    pub(crate) usage: crate::usage::Usage,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -324,6 +330,9 @@ pub fn screen_text(s: &Screen) -> String {
     out
 }
 
+/// What `core.health.state_lock` says after another process took the directory during a failed handoff.
+const STATE_LOST: &str = "lost: another process took the state directory during a handoff";
+
 impl Runtime {
     /// Highest session id issued in this process. Used to define the privacy-delete boundary.
     pub(crate) fn last_assigned_session_id(&self) -> u64 {
@@ -338,6 +347,7 @@ impl Runtime {
     /// Restoring brings back structure only; processes are never restarted silently.
     pub fn new() -> Arc<Runtime> {
         crate::policy::assert_registry_valid();
+        crate::packs::assert_valid();
         Self::with_state(None)
     }
 
@@ -367,7 +377,7 @@ impl Runtime {
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
     /// lock on it (see [`Runtime::with_state`]); a program that can meet another owner of the
-    /// default state must use [`Runtime::try_with_default_state`].
+    /// default state must use [`Runtime::try_with_default_state`]. Keeps no task file either.
     pub fn with_default_state() -> Arc<Runtime> {
         Self::with_state(Some(Self::default_state_file()))
     }
@@ -381,9 +391,25 @@ impl Runtime {
     /// A runtime on `state_file`'s directory with NO claim on it: embedders and tests that open
     /// the same files twice (to model a restart) keep working. The daemon, the term service and
     /// `--local` use [`Runtime::try_with_state`], which is what keeps two processes off one
-    /// directory.
+    /// directory. Because it claims nothing it also keeps no task file: `agent.task` records are
+    /// neither read back nor written (`runs/tasks.jsonl` belongs to the runtime that holds the
+    /// claim).
     pub fn with_state(state_file: Option<std::path::PathBuf>) -> Arc<Runtime> {
-        Self::build_with_state(state_file, None)
+        Self::build_with_state(
+            state_file,
+            None,
+            crate::device_policy::PolicySources::system(),
+        )
+    }
+
+    /// Like [`Runtime::with_state`] with the device policy read from `policy` instead of the
+    /// system location. For an embedder that owns the process and for tests: nothing a user
+    /// controls reaches this.
+    pub fn with_state_and_policy(
+        state_file: Option<std::path::PathBuf>,
+        policy: crate::device_policy::PolicySources,
+    ) -> Arc<Runtime> {
+        Self::build_with_state(state_file, None, policy)
     }
 
     /// A runtime on `state_file`'s directory. One writer per directory: if another live Seyal
@@ -396,19 +422,27 @@ impl Runtime {
             Some(dir) => Some(crate::statelock::acquire(dir)?),
             None => None,
         };
-        Ok(Self::build_with_state(state_file, claim))
+        Ok(Self::build_with_state(
+            state_file,
+            claim,
+            crate::device_policy::PolicySources::system(),
+        ))
     }
 
     fn build_with_state(
         state_file: Option<std::path::PathBuf>,
         claim: Option<crate::statelock::Claim>,
+        policy: crate::device_policy::PolicySources,
     ) -> Arc<Runtime> {
-        let work_dir = state_file
-            .as_ref()
-            .and_then(|f| f.parent())
-            .map(|d| d.join("work"));
         let state_dir: Option<std::path::PathBuf> =
             state_file.as_ref().and_then(|f| f.parent()).map(Into::into);
+        // The bundled agent profiles, then the person's own: saved loads and `<config>/agents/*.toml`.
+        let agent_profiles = crate::agents::manifest::Store::with_overrides(
+            state_dir.as_deref(),
+            crate::userconfig::path()
+                .and_then(|p| p.parent().map(|d| d.join("agents")))
+                .as_deref(),
+        );
         let data_dir = state_file
             .as_ref()
             .and_then(|f| f.parent())
@@ -479,8 +513,10 @@ impl Runtime {
             // A session id is never issued twice, across restarts too: a token or stored creator
             // limited to s5 must not reach a later, different s5.
             .max(hwm);
-        let work = crate::work::Store::load(work_dir);
-        let settings = crate::settings::Settings::load_for_install(settings_file, existing_install);
+        let device_policy = Arc::new(crate::device_policy::DevicePolicy::load(&policy));
+        let mut settings =
+            crate::settings::Settings::load_for_install(settings_file, existing_install);
+        settings.install_locks(device_policy.values());
         let claimed = claim.is_some();
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
@@ -506,11 +542,15 @@ impl Runtime {
                 "pane_tree",
             ),
             pane_spawn_serial: Mutex::default(),
-            saved_host_handoff: Mutex::default(),
+            origin_handoff: Mutex::default(),
             #[cfg(test)]
             session_start_checkpoint: Mutex::new(None),
             #[cfg(test)]
             session_end_checkpoint: Mutex::new(None),
+            #[cfg(test)]
+            supervisor_panic: Mutex::new(None),
+            #[cfg(test)]
+            supervisor_ran: Mutex::new(Vec::new()),
             #[cfg(test)]
             test_session_quota: std::sync::atomic::AtomicUsize::new(0),
             #[cfg(test)]
@@ -518,13 +558,7 @@ impl Runtime {
             starting: Default::default(),
             approvals: Mutex::new(Default::default()),
             request_cv: std::sync::Condvar::new(),
-            plugins: Mutex::new(Default::default()),
-            jobs: Mutex::new(Default::default()),
-            work_w: crate::store_writer::Writer::new(work.dirty.clone()),
             settings_w: crate::store_writer::Writer::new(settings.dirty.clone()),
-            work: crate::lockrank::Hooked::new(work, |s| {
-                s.store.frozen.get_or_insert_with(|| POISONED.into());
-            }),
             settings: crate::lockrank::Ranked::new(
                 crate::lockrank::rank::SETTINGS,
                 "settings",
@@ -535,10 +569,10 @@ impl Runtime {
             }),
             agents: Mutex::new(HashMap::new()),
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
-            ext: Default::default(),
-            rx: crate::remote::hosts::State::new(data_dir.clone()),
-            sx: crate::runtime::scripting::State::new(data_dir),
-            more: Arc::new(crate::runtime::families::State::new(state_dir)),
+            ext: crate::agents::Ext::new(agent_profiles),
+            sx: crate::runtime::scripting::State::new(data_dir.clone()),
+            usage: crate::usage::Usage::new(state_dir.clone()),
+            more: Arc::new(crate::runtime::families::State::new(state_dir.clone())),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
                 reserved: hwm,
@@ -563,7 +597,8 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            browsers: Default::default(),
+            packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone()),
+            device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
@@ -577,11 +612,19 @@ impl Runtime {
                 rt.save_layout();
             }
         }
+        // Packs start their standing work (Automation: job logs from an earlier run to restore).
+        rt.packs.boot(&rt);
         if let Some(d) = &rt.st.dir {
-            rt.restore_jobs(d.join("jobs"));
             // Only the directory's one writer may remove files an earlier run left.
             if claimed {
                 crate::agents::sweep_report_dir(d);
+            }
+            rt.sweep_expired_copies();
+            // Before any task id is handed out, so a new task never reuses a finished one's. Only
+            // the owner of the directory reads it back as its own (and later writes it).
+            if claimed {
+                rt.restore_tasks();
+                rt.restore_approvals();
             }
         }
         rt.drop_stale_pane_tokens();
@@ -598,35 +641,76 @@ impl Runtime {
         }
         let _ = crate::system_theme::system_is_dark(); // probes once, outside any lock
         crate::runtime::scripting::start_watchers(&rt);
-        crate::events::sched::start(&rt);
         let weak = Arc::downgrade(&rt);
         rt.life.spawn("seyal-supervisor", move |life| {
             let mut tick = 0u32;
             while life.sleep(Duration::from_millis(100)) {
                 let Some(runtime) = weak.upgrade() else { break };
                 tick = tick.wrapping_add(1);
-                if tick.is_multiple_of(5) {
-                    runtime.track_agent_states();
-                    crate::events::alerts::release_due(&runtime);
-                    crate::runtime::state::contain(&runtime, "pane timeline", || {
-                        runtime.track_timeline()
-                    });
-                }
-                // Probed here, with no lock held, so session creation never starts the process.
-                if tick.is_multiple_of(100) {
-                    crate::system_theme::refresh_system_is_dark();
-                }
-                runtime.expire_closed();
-                runtime.sweep_closing_sessions();
-                runtime.sweep_jobs();
-                runtime.sweep_requests();
-                runtime.sweep_auto_detect();
-                if tick.is_multiple_of(50) {
-                    runtime.retry_failed_saves();
-                }
+                runtime.supervisor_tick(tick);
             }
         });
         rt
+    }
+
+    /// One supervisor tick. Every pass runs under its own panic guard: a panic in one is
+    /// recorded as a fault (`core.health`) and the others still run, now and on later ticks.
+    pub(crate) fn supervisor_tick(self: &Arc<Self>, tick: u32) {
+        let runtime = self;
+        if tick.is_multiple_of(5) {
+            runtime.supervisor_pass("agent states", || runtime.track_agent_states());
+            runtime.supervisor_pass("approval routing", || runtime.route_child_blocks());
+            runtime.supervisor_pass("alert release", || {
+                crate::events::alerts::release_due(runtime)
+            });
+            runtime.supervisor_pass("pane timeline", || runtime.track_timeline());
+        }
+        // Probed here, with no lock held, so session creation never starts the process.
+        if tick.is_multiple_of(100) {
+            runtime.supervisor_pass("system theme", || {
+                crate::system_theme::refresh_system_is_dark();
+            });
+        }
+        runtime.supervisor_pass("expire closed", || runtime.expire_closed());
+        runtime.supervisor_pass("sweep closing sessions", || {
+            runtime.sweep_closing_sessions()
+        });
+        runtime.supervisor_pass("sweep requests", || runtime.sweep_requests());
+        runtime.supervisor_pass("sweep auto-detect", || runtime.sweep_auto_detect());
+        runtime.supervisor_pass("pack tick", || runtime.packs.tick(runtime, tick));
+        // Every 5 s, core's own sweep of the work a grant started. Teamwork's automatic dispatch
+        // is the Teamwork pack's tick.
+        if tick.is_multiple_of(50) {
+            runtime.supervisor_pass("grant work", || {
+                if let Ok(admission) = runtime.life.admit() {
+                    let _scope = admission.enter();
+                    runtime.sweep_grant_work();
+                }
+            });
+            runtime.supervisor_pass("retry failed saves", || runtime.retry_failed_saves());
+        }
+        // Hourly: older copies of the store files past `state.backup_days`.
+        if tick.is_multiple_of(36_000) {
+            runtime.supervisor_pass("expire store copies", || {
+                runtime.sweep_expired_copies();
+            });
+        }
+    }
+
+    fn supervisor_pass(&self, place: &str, f: impl FnOnce()) {
+        #[cfg(test)]
+        self.supervisor_ran.locked().push(place.to_string());
+        let guarded = || {
+            // The supervisor's own looks at sessions are not a client watching them.
+            crate::session::internal(|| {
+                #[cfg(test)]
+                if self.supervisor_panic.locked().as_deref() == Some(place) {
+                    panic!("injected supervisor panic");
+                }
+                f()
+            })
+        };
+        crate::runtime::state::contain(self, place, guarded);
     }
 
     pub fn emit(&self, kind: &str, data: Value) {
@@ -680,9 +764,7 @@ impl Runtime {
     /// Reaches plugin hooks, notification providers and alert policy with an event.
     fn dispatch_event(&self, ev: &Event) {
         crate::lockrank::assert_none_held("event dispatch");
-        crate::runtime::state::contain(self, "plugin dispatch", || {
-            crate::plugins::dispatch(self, ev)
-        });
+        self.packs.on_event(self, ev);
         crate::runtime::state::contain(self, "notify dispatch", || {
             crate::events::notify::on_event(self, ev)
         });
@@ -734,10 +816,10 @@ impl Runtime {
     /// The token table, validated first if a panic poisoned its lock (see `Tokens::revalidate`).
     /// Every use that decides access goes through here, so a poisoned table is never served as is.
     pub(crate) fn tokens(&self) -> crate::lockrank::RankGuard<'_, crate::security::token::Tokens> {
-        let mut g = self.rx.tokens.locked();
-        if self.rx.tokens.is_poisoned() {
+        let mut g = self.st.tokens.locked();
+        if self.st.tokens.is_poisoned() {
             g.revalidate();
-            self.rx.tokens.clear_poison();
+            self.st.tokens.clear_poison();
         }
         g
     }
@@ -756,15 +838,17 @@ impl Runtime {
         // From here the successor owns the files: a change this runtime still accepts is kept in
         // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
         // lifts it if the handoff does not happen.
-        let w = self.work_w.hold();
-        let s = self.settings_w.hold();
-        for frozen in [
-            &mut self.work.locked().store.frozen,
-            &mut self.settings.locked().store.frozen,
-        ] {
-            frozen.get_or_insert_with(|| HANDED_OFF.into());
+        // Each pack's stores freeze themselves (a store not opened yet is frozen when it opens).
+        self.packs.freeze(self, HANDED_OFF);
+        {
+            let s = self.settings_w.hold();
+            self.settings
+                .locked()
+                .store
+                .frozen
+                .get_or_insert_with(|| HANDED_OFF.into());
+            drop(s);
         }
-        drop((w, s));
         {
             // The layout file and its id marks are the successor's too (a layout change is still
             // acknowledged, in memory only, until this process exits).
@@ -776,7 +860,33 @@ impl Runtime {
                 .get_or_insert_with(|| HANDED_OFF.into());
             self.set_layout_mark_handed_off(true);
         }
-        *self.state_lock.locked() = None;
+        // A task record that passed its ownership check is written before ownership ends.
+        Self::with_tasks_io(|| *self.state_lock.locked() = None);
+    }
+
+    /// True while this runtime may write the files of its state directory that hold one owner's
+    /// records (`runs/tasks.jsonl`): it holds the claim, or it started unprotected because no lock
+    /// could be made at all. Never after a handoff (no claim) or after the directory was lost to
+    /// another process during one: those files are the successor's. A runtime built with
+    /// `with_state` or `with_default_state` claims nothing and so writes no tasks.
+    pub(crate) fn owns_state_dir(&self) -> bool {
+        match &*self.state_lock.locked() {
+            Some(crate::statelock::Claim::Held(_)) => true,
+            Some(crate::statelock::Claim::Unavailable(_)) => true,
+            Some(crate::statelock::Claim::Lost) => false,
+            None => false,
+        }
+    }
+
+    /// Removes the older store copies past `state.backup_days` (0: never) from the state
+    /// directory, if this runtime owns it. Run at start and hourly; `privacy.delete` removes the
+    /// copies at once instead.
+    pub(crate) fn sweep_expired_copies(&self) -> usize {
+        let Some(dir) = self.st.dir.as_deref().filter(|_| self.owns_state_dir()) else {
+            return 0;
+        };
+        let days = self.setting_u64("state.backup_days", 90);
+        crate::private::sweep_expired_copies(dir, days, std::time::SystemTime::now())
     }
 
     /// For `core.health`: whether this runtime holds its state directory.
@@ -784,6 +894,7 @@ impl Runtime {
         match &*self.state_lock.locked() {
             Some(crate::statelock::Claim::Held(_)) => "held".into(),
             Some(crate::statelock::Claim::Unavailable(why)) => why.clone(),
+            Some(crate::statelock::Claim::Lost) => STATE_LOST.into(),
             None => "not claimed".into(),
         }
     }
@@ -798,19 +909,15 @@ impl Runtime {
                 *self.state_lock.locked() = Some(c);
                 // Ours again: lift the freeze and write what memory holds (a change that was
                 // refused or dropped while handed off may have reached memory first).
+                self.packs.thaw(self, HANDED_OFF);
                 {
-                    let w = self.work_w.hold();
                     let s = self.settings_w.hold();
-                    for (frozen, dirty) in [
-                        (&mut self.work.locked().store.frozen, &self.work_w),
-                        (&mut self.settings.locked().store.frozen, &self.settings_w),
-                    ] {
-                        if frozen.as_deref() == Some(HANDED_OFF) {
-                            *frozen = None;
-                            dirty.mark();
-                        }
+                    let mut st = self.settings.locked();
+                    if st.store.frozen.as_deref() == Some(HANDED_OFF) {
+                        st.store.frozen = None;
+                        self.settings_w.mark();
                     }
-                    drop((w, s));
+                    drop((st, s));
                 }
                 {
                     let _writes = self.save_written.locked();
@@ -823,12 +930,11 @@ impl Runtime {
                 }
                 self.save_layout();
                 self.flush_stores();
+                // Tasks and approvals changed meanwhile are written by the Teamwork pack's thaw.
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);
-                *self.state_lock.locked() = Some(crate::statelock::Claim::Unavailable(
-                    "lost: another process took the state directory during a handoff".into(),
-                ));
+                *self.state_lock.locked() = Some(crate::statelock::Claim::Lost);
             }
         }
     }
@@ -837,6 +943,14 @@ impl Runtime {
     /// refused would otherwise come back after a restart). Called on a timer and at shutdown.
     pub(crate) fn retry_failed_saves(&self) {
         self.tokens().retry_save();
+        self.packs.retry_saves(self);
+        self.more.retry_saves();
+        // The layout and the key bindings: a refused write (full disk) left memory ahead of the
+        // disk, and nothing else would write them until the next change (FLT-01).
+        if self.st.persist.locked().write_error.is_some() {
+            self.save_layout();
+        }
+        self.st.keys.locked().retry_save();
         self.retry_save_there();
         // A failed settings or work save left newer state in memory than on disk; write it again
         // (a frozen store never writes, so it is left alone).
@@ -847,7 +961,7 @@ impl Runtime {
     /// Writes the settings and work files if they are behind memory (a failed earlier write), with
     /// no data lock held across the I/O (`store_writer`).
     pub(crate) fn flush_stores(&self) {
-        self.flush_work(self.work_w.upto_now());
+        self.packs.flush(self);
         self.flush_settings(self.settings_w.upto_now());
     }
 
@@ -891,19 +1005,6 @@ impl Runtime {
         )
     }
 
-    /// Returns when the work file covers change `upto` (see `store_writer`); then removes the
-    /// blobs of records that write removed (never before: a blob is deleted only once the
-    /// record that named it is gone from disk).
-    pub(crate) fn flush_work(&self, upto: u64) {
-        self.work_w.flush(
-            upto,
-            || self.work.locked().snapshot(),
-            |r| self.work.locked().commit_write(r),
-        );
-        let covered = self.work_w.covered();
-        self.work.locked().reap_blobs(covered);
-    }
-
     pub(crate) fn flush_settings(&self, upto: u64) {
         self.settings_w.flush(
             upto,
@@ -917,7 +1018,7 @@ impl Runtime {
     /// and approvals are dropped (a person approves again), so interrupted state never grants.
     pub(crate) fn repair_poisoned_locks(&self) -> Vec<&'static str> {
         let mut out = vec![];
-        if self.rx.tokens.is_poisoned() {
+        if self.st.tokens.is_poisoned() {
             drop(self.tokens());
             out.push("tokens");
         }
@@ -933,9 +1034,10 @@ impl Runtime {
         // un-poisoned here: a lock a panic poisoned may guard a half-made change, and the poison
         // flag is what keeps that store frozen (every write path checks it, see `POISONED`), so
         // what the failed operation half-did is never written. Only a restart clears it.
+        // Packs repair their own locks (Automation: the job table).
+        out.extend(self.packs.locks(true));
         crate::unpoison!(out,
             "sessions" => self.sessions, "requests" => self.requests,
-            "plugins" => self.plugins, "jobs" => self.jobs,
             "agents" => self.agents, "next" => self.next,
             "undo_closed" => self.undo_closed, "log" => self.log, "session_wake" => self.session_wake,
             "ext" => self.ext.inner,
@@ -946,8 +1048,9 @@ impl Runtime {
             "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
             "more_observed" => self.more.observed,
         );
-        out.extend(self.rx.repair());
+        out.extend(self.packs.repair(self));
         out.extend(self.sx.repair());
+        out.extend(self.px_pack().repair());
         out
     }
 
@@ -1178,9 +1281,17 @@ impl Runtime {
                 if let Some(fg) = fg_pid
                     && let Some(comm) = self.foreground_name(&sid, fg)
                 {
-                    let proc_name = crate::agents::discover::base(&comm);
-                    for (kind, km) in &manifest.manifest.kinds {
-                        if km.process_names.contains(&proc_name) {
+                    // The one identification service: the executable, and for an interpreter or
+                    // launcher its command line.
+                    let found = crate::agents::identify::kind_of(
+                        &manifest.manifest,
+                        &comm,
+                        || crate::agents::discover::process_args(fg),
+                        None,
+                    )
+                    .map(|i| i.kind);
+                    for kind in manifest.manifest.kinds.keys() {
+                        if found.as_deref() == Some(kind.as_str()) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
                             let mut agents = self.agents.locked();
                             // One record per occupant: a session that already holds an agent (a

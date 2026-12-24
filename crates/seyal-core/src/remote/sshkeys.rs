@@ -304,7 +304,7 @@ impl Runtime {
         let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
         let ssh_add = self.tool("remote.ssh_add_path", "ssh-add");
         let dir = self.key_dir()?;
-        let profiles: Vec<Profile> = self.rx.hosts.locked().profiles.clone();
+        let profiles: Vec<Profile> = self.rx().hosts.locked().profiles.clone();
 
         // Hosts: what the local ssh config makes of each profile (no connection is made).
         let mut hosts: Vec<(Profile, Option<HostAuth>)> = Vec::with_capacity(profiles.len());
@@ -599,12 +599,11 @@ impl Runtime {
         if anchor.is_empty() {
             return Err(err("invalid_params", "pane is required"));
         }
-        let placement =
-            crate::runtime::SavedHostPlacement::parse(anchor.to_string(), placement, dir)?;
+        let placement = crate::runtime::PanePlacement::parse(anchor.to_string(), placement, dir)?;
         if self.model.locked().workspace_of_pane(anchor).is_none() {
             return Err(err("not_found", format!("no pane {anchor}")));
         }
-        let _handoff = self.saved_host_handoff.try_lock().map_err(|_| {
+        let _handoff = self.origin_handoff.try_lock().map_err(|_| {
             err(
                 "busy",
                 "pane startup overlaps live handoff; retry when handoff finishes",
@@ -616,7 +615,7 @@ impl Runtime {
         }
         self.grant_kind_admit("session")?;
         let session = self.reserve_session_id()?;
-        let placed = self.spawn_saved_host_session(
+        let placed = self.spawn_placed_session(
             &session,
             argv,
             placement,

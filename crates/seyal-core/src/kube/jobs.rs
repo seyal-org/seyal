@@ -696,7 +696,7 @@ impl Runtime {
             .ok_or_else(|| err("invalid_params", "kubeconfig paths must be UTF-8"))?;
         // Held until the pane's record is set, like `kube.open_pane`: a live handoff checks for
         // these panes under the same guard.
-        let _handoff = self.saved_host_handoff.try_lock().map_err(|_| {
+        let _handoff = self.origin_handoff.try_lock().map_err(|_| {
             err(
                 "busy",
                 "a Kubernetes pane cannot start during a live handoff; retry when it finishes",

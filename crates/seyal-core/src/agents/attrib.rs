@@ -17,9 +17,9 @@ use crate::childenv::run_bounded;
 use crate::gitsafe::git;
 use crate::gitsafe::tree_state;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 /// Agent ages are whole seconds, so a start time may read up to a second late.
 const AGE_SLACK_MS: u64 = 1000;
@@ -39,15 +39,15 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "gate.require",
-        description: "Set the checks a worktree needs before it counts as ready; allow_claimed lets manually recorded results count",
-        scope: "control",
-        params: "{dir, checks:[string], allow_claimed?}",
+        description: "Set the checks a worktree needs before it counts as ready, with the argv stored for each check (commands:{check:[argv]} names every check). allow_claimed lets manually recorded results count. Needs approve: it decides what counts as passing",
+        scope: "approve",
+        params: "{dir, checks:[string], commands?:{check:[string]}, allow_claimed?}",
     },
     ActionSpec {
         name: "gate.run",
-        description: "Run a check command in the worktree as a job and record the observed result against the exact HEAD and diff; evidence is void if the tree changed while it ran",
+        description: "Run the command gate.require stored for a check, in the worktree as a job, and record the observed result against the exact HEAD and diff; evidence is void if the tree changed while it ran. A caller's own argv is refused. A gate stored without commands (legacy) cannot run",
         scope: "control",
-        params: "{dir, check, argv:[string], timeout_ms?}",
+        params: "{dir, check, argv?:[string], timeout_ms?}",
     },
     ActionSpec {
         name: "gate.record",
@@ -81,6 +81,10 @@ pub struct Evidence {
 #[derive(Serialize, Deserialize, Clone, Default)]
 pub struct Gate {
     pub checks: Vec<String>,
+    /// The argv of each check, stored by `gate.require`. Empty for a gate stored before commands
+    /// existed (`legacy`): it stays readable and takes manual records, but `gate.run` refuses it.
+    #[serde(default)]
+    pub commands: std::collections::BTreeMap<String, Vec<String>>,
     pub allow_claimed: bool,
     pub evidence: Vec<Evidence>,
 }
@@ -88,6 +92,57 @@ pub struct Gate {
 #[derive(Serialize, Deserialize, Default)]
 pub struct Data {
     pub gates: std::collections::BTreeMap<String, Gate>,
+}
+
+impl Gate {
+    /// A gate with a check that has no stored command: made before `gate.require` stored them.
+    pub fn legacy(&self) -> bool {
+        self.checks.iter().any(|c| !self.commands.contains_key(c))
+    }
+}
+
+/// The commands of a `gate.require`: one argv for every check and for no other name.
+fn commands_of(
+    p: &Value,
+    checks: &[String],
+) -> Result<std::collections::BTreeMap<String, Vec<String>>, crate::proto::ErrorBody> {
+    let named = p["commands"].as_object().ok_or_else(|| {
+        err(
+            "invalid_params",
+            "commands:{check:[argv]} is required: gate.run runs only the command stored here",
+        )
+    })?;
+    let mut out = std::collections::BTreeMap::new();
+    for (name, v) in named {
+        let argv: Vec<String> = serde_json::from_value(v.clone())
+            .map_err(|_| err("invalid_params", "each command is an argv array of strings"))?;
+        if !checks.contains(name)
+            || argv.is_empty()
+            || argv.len() > 64
+            || argv.iter().any(|a| a.len() > 4096 || a.contains('\0'))
+            || argv[0].trim().is_empty()
+        {
+            return Err(err(
+                "invalid_params",
+                format!("command for {name}: a named check, 1-64 arguments of up to 4096 bytes"),
+            ));
+        }
+        out.insert(name.clone(), argv);
+    }
+    if let Some(missing) = checks.iter().find(|c| !out.contains_key(*c)) {
+        return Err(err(
+            "invalid_params",
+            format!("check {missing} has no command in commands"),
+        ));
+    }
+    Ok(out)
+}
+
+/// [`canon`] for a directory the caller names: it must be a repository the caller may use.
+pub(crate) fn canon_auth(rt: &Arc<Runtime>, dir: &str) -> Result<String, crate::proto::ErrorBody> {
+    let c = canon(dir)?;
+    rt.authorize_repo(Path::new(&c))
+        .map(|p| p.display().to_string())
 }
 
 fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
@@ -100,8 +155,8 @@ fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
 
 /// Gate verdict for a directory: None when no gate is set.
 pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::proto::ErrorBody> {
-    let dir = canon(dir)?;
-    let Some(g) = rt.more.d.locked().attrib.gates.get(&dir).cloned() else {
+    let dir = canon_auth(rt, dir)?;
+    let Some(g) = rt.more.review.d.locked().attrib.gates.get(&dir).cloned() else {
         return Ok(None);
     };
     let (rev, fp) = tree_state(&dir)?;
@@ -130,6 +185,7 @@ pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::prot
     let ready = !rows.is_empty() && rows.iter().all(|r| r["state"] == "satisfied");
     Ok(Some(
         json!({"dir": dir, "revision": rev, "fingerprint": clip(&fp, 16), "checks": rows, "ready": ready,
+        "legacy": g.legacy(),
         "merge_authority": false, "agent_turn_end_grants_merge": false, "note": "ready means the required checks hold for this exact state; merging still needs a person"}),
     ))
 }
@@ -169,6 +225,28 @@ pub(crate) fn agent_places(rt: &Arc<Runtime>) -> Vec<(String, Option<String>, u6
         .collect()
 }
 
+/// The (status, path) of each entry of `git status --porcelain=v1 -z`. A rename or copy is
+/// `XY new\0old\0`: the old name is a record of its own with no status, and is skipped. Nothing
+/// slices by byte offset, so a multibyte name cannot panic (HNC-07).
+fn status_records(raw: &str) -> Vec<(String, &str)> {
+    let mut out = vec![];
+    let mut recs = raw.split('\0');
+    while let Some(rec) = recs.next() {
+        let (Some(xy), Some(path), Some(b' ')) = (
+            rec.get(..2),
+            rec.get(3..).filter(|p| !p.is_empty()),
+            rec.as_bytes().get(2).copied(),
+        ) else {
+            continue;
+        };
+        if xy.contains(['R', 'C']) {
+            recs.next();
+        }
+        out.push((xy.to_string(), path));
+    }
+    out
+}
+
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
     handles(m).then(|| dispatch(rt, m, p))
 }
@@ -176,7 +254,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "attribution.changes" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let raw = git(
                 &dir,
                 &["status", "--porcelain=v1", "-z", "--untracked-files=all"],
@@ -188,12 +266,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
             });
             let mut files = vec![];
-            for ent in raw
-                .split('\0')
-                .filter(|e| e.len() > 3)
+            for (xy, path) in status_records(&raw)
+                .into_iter()
                 .take(p["limit"].as_u64().unwrap_or(200).min(1000) as usize)
             {
-                let path = &ent[3..];
                 let mtime = std::fs::metadata(Path::new(&dir).join(path))
                     .and_then(|m| m.modified())
                     .ok()
@@ -214,7 +290,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                     _ => Value::Null,
                 };
-                files.push(json!({"path": path, "status": clip(&ent[..2], 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
+                files.push(json!({"path": path, "status": clip(&xy, 2), "mtime_ms": mtime, "candidates": cands, "attributed_to": attributed}));
             }
             let human = places.iter().any(|(_, c, _, h)| {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
@@ -226,7 +302,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "attribution.lease" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let agent = str_arg(&p, "agent")?.to_string();
             if p["release"] == true {
                 let had = rt.more.live.locked().leases.remove(&dir).is_some();
@@ -244,7 +320,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(json!({"dir": dir, "agent": agent}))
         }
         "gate.require" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let checks: Vec<String> = serde_json::from_value(p["checks"].clone())
                 .map_err(|_| err("invalid_params", "checks:[string]"))?;
             if checks.is_empty()
@@ -253,26 +329,50 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             {
                 return Err(err("invalid_params", "1-32 check names of up to 64 bytes"));
             }
-            let mut g = rt.more.d.locked();
+            let commands = commands_of(&p, &checks)?;
+            let mut g = rt.more.review.d.locked();
             let e = g.attrib.gates.entry(dir.clone()).or_default();
             e.checks = checks;
+            e.commands = commands;
             e.allow_claimed = p["allow_claimed"] == true;
             drop(g);
-            rt.more.save();
+            rt.more.review.save();
             Ok(status(rt, &dir)?.unwrap_or(Value::Null))
         }
         "gate.run" | "gate.record" => {
-            let dir = canon(str_arg(&p, "dir")?)?;
+            let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let check = str_arg(&p, "check")?.to_string();
-            if !rt.more.d.locked().attrib.gates.contains_key(&dir) {
+            if m == "gate.run" && !p["argv"].is_null() {
                 return Err(err(
-                    "not_found",
-                    "no gate is set for this directory (gate.require)",
+                    "invalid_params",
+                    "gate.run runs only the command stored by gate.require; it takes no argv",
+                ));
+            }
+            let stored = {
+                let g = rt.more.review.d.locked();
+                let Some(gate) = g.attrib.gates.get(&dir) else {
+                    return Err(err(
+                        "not_found",
+                        "no gate is set for this directory (gate.require)",
+                    ));
+                };
+                if !gate.checks.contains(&check) {
+                    return Err(err(
+                        "invalid_params",
+                        format!("{check} is not a required check of this gate"),
+                    ));
+                }
+                gate.commands.get(&check).cloned()
+            };
+            if m == "gate.run" && stored.is_none() {
+                return Err(err(
+                    "not_configured",
+                    "this gate was stored without commands (legacy) and cannot run a check; set it again with gate.require and commands",
                 ));
             }
             let (rev, fp) = tree_state(&dir)?;
             let (passed, source, void) = if m == "gate.run" {
-                let id = rt.call("job.start", json!({"argv": p["argv"], "cwd": dir}))?["job"]
+                let id = rt.call_implied("job.start", json!({"argv": stored, "cwd": dir}))?["job"]
                     .as_str()
                     .unwrap_or("")
                     .to_string();
@@ -300,7 +400,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 at_ms: now_ms(),
                 void: void.clone(),
             };
-            let mut g = rt.more.d.locked();
+            let mut g = rt.more.review.d.locked();
             let Some(e) = g.attrib.gates.get_mut(&dir) else {
                 return Err(err("not_found", "no gate for this directory"));
             };
@@ -309,7 +409,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 e.evidence.remove(0);
             }
             drop(g);
-            rt.more.save();
+            rt.more.review.save();
             Ok(
                 json!({"check": check, "passed": passed, "source": source, "void": void, "status": status(rt, &dir)?}),
             )
@@ -318,5 +418,23 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             json!({"gate": null, "ready": null, "note": "no gate is set for this directory"}),
         )),
         other => Err(err("unknown_method", other.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::status_records;
+
+    #[test]
+    fn status_records_handle_renames_and_multibyte_names() {
+        let raw = "R  new name.rs\0old.rs\0?? héllo/ü.txt\0 M a.rs\0\0é\0";
+        assert_eq!(
+            status_records(raw),
+            vec![
+                ("R ".to_string(), "new name.rs"),
+                ("??".to_string(), "héllo/ü.txt"),
+                (" M".to_string(), "a.rs"),
+            ]
+        );
     }
 }

@@ -443,7 +443,7 @@ fn revoking_a_grant_stops_the_jobs_and_agents_it_started() {
     let t2 = ok(
         &rt,
         "token.issue",
-        json!({"label": "w", "kind": "agent", "subject": "w2", "scopes": ["read", "task"], "ttl_secs": 600}),
+        json!({"label": "w", "kind": "agent", "subject": "w2", "scopes": ["read", "control"], "ttl_secs": 600}),
     );
     let mut d = Client::connect(&sock).unwrap();
     d.call("core.auth", json!({"token": t2["token"]})).unwrap();
@@ -708,8 +708,17 @@ fn turning_the_opt_in_off_stops_the_adapters_work_without_any_further_request() 
     );
     let mut d = Client::connect(&sock).unwrap();
     d.call("core.restrict", json!({"profile": "mcp"})).unwrap();
-    let job = d
-        .call("job.start", json!({"argv": ["/bin/sleep", "60"]}))
+    // The profile no longer reaches job.start (EXT-01); a session it creates is its tracked work.
+    assert_eq!(
+        d.call("job.start", json!({"argv": ["/bin/sleep", "60"]}))
+            .unwrap_err()
+            .to_string()
+            .split(':')
+            .next(),
+        Some("denied")
+    );
+    let made = d
+        .call("session.create", json!({"argv": ["/bin/sleep", "60"]}))
         .unwrap();
     ok(
         &rt,
@@ -717,7 +726,14 @@ fn turning_the_opt_in_off_stops_the_adapters_work_without_any_further_request() 
         json!({"key": "mcp.grant", "value": false}),
     );
     // The connection sends nothing more.
-    cancelled_on_return(&rt, &job["job"]);
+    until("the adapter's session to be closed", || {
+        (!ok(&rt, "session.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|s| s["session"] == made["session"]))
+        .then_some(())
+    });
 }
 
 /// Re-runs this binary with credentials in its own environment: the strip must remove what was
@@ -946,7 +962,8 @@ fn instructions_in_plugin_metadata_are_data_and_change_no_grant_or_setting() {
         .iter()
         .find(|a| a["name"] == "plugin.inject.run")
         .unwrap();
-    assert_eq!(mine["scope"], "read");
+    // Declared read; the action runs the plugin's program, so it needs at least task (UIX-05).
+    assert_eq!(mine["scope"], "task");
     // A search offers it to a caller that may run it, and not to one whose allowlist leaves it out.
     let find = |c: Caller| {
         let p = json!({"query": "plugin.inject.run"});

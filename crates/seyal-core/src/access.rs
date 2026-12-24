@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::{
     proto::ErrorBody,
     runtime::{Runtime, err},
+    sync::LockExt,
 };
 
 /// Scopes: read, input, task (jobs), control (layout/sessions; implies task), admin (state and
@@ -190,7 +191,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "host.copy_cancel"
         | "forward.socket"
         | "remote.fetch_open"
-        | "remote.open_url" => H,
+        | "remote.open_url"
+        | "forward.close" => H,
         "kube.open_pane" | "kube.pods" | "kube.exec_pane" | "kube.logs_pane"
         | "kube.port_forward" => K,
         "remote.exec" | "remote.read_file" | "remote.write_file" | "remote.session"
@@ -221,6 +223,19 @@ fn widening(method: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+
+/// Targeted actions whose effect reaches panes, tabs or focus beyond the pane they name: closing
+/// every other pane, moving focus to a neighbour, moving a pane into another tab, changing the tab
+/// shown. A target-restricted caller may not call them whatever it names (HNA-01, HND-04). A new
+/// action with such an effect is added here; `policy::problems` flags the likely ones.
+pub const BEYOND_TARGET: &[&str] = &[
+    "pane.close_others",
+    "pane.cycle",
+    "pane.focus_directional",
+    "pane.move",
+    "pane.reveal",
+    "pane.break_out",
+];
 
 /// What stands behind a caller's identity (F08). Scopes and targets say what a caller may ask for;
 /// the trust class says how far that claim can be believed.
@@ -254,7 +269,7 @@ pub(crate) fn spawn_creates(method: &str, p: &Value) -> bool {
     matches!(
         method,
         "pane.new" | "pane.split" | "tab.create" | "session.create" | "agent.start"
-    ) || (method == "agent.handover" && p["new"].is_object())
+    ) || (matches!(method, "agent.handover" | "agent.task") && p["new"].is_object())
 }
 
 /// Clipboard access (F09). `write` is a remote host putting text on the local clipboard
@@ -470,7 +485,7 @@ impl Caller {
 
     /// Scope and target check for `method` with `params` (already known to exist as `scope`).
     pub fn authorize(&self, method: &str, scope: &str, params: &Value) -> Result<(), ErrorBody> {
-        if !self.allows_action(method) {
+        if !self.allows_action(method) && !implied(method) {
             return Err(err(
                 "denied",
                 format!("{method} is not among the actions this grant allows"),
@@ -486,7 +501,7 @@ impl Caller {
         let Some(declared) = schema(method) else {
             return Err(self.denied(method));
         };
-        if widening(method).iter().any(|k| params[*k] == true) {
+        if widening(method).iter().any(|k| params[*k] == true) || BEYOND_TARGET.contains(&method) {
             return Err(self.denied(method));
         }
         for (key, kind) in declared {
@@ -510,6 +525,26 @@ impl Caller {
 
 thread_local! {
     static CALLER: RefCell<Option<Caller>> = const { RefCell::new(None) };
+    static IMPLIED: std::cell::Cell<Option<&'static str>> = const { std::cell::Cell::new(None) };
+}
+
+/// Runs `f` where a grant's action allowlist also admits `method`: the one step an authorized
+/// action takes on the caller's behalf (`gate.run` starting the command its gate stored). Scope,
+/// targets and the grant that owns the work still apply; only the allowlist is lifted, for that
+/// one action name and only inside `f`. Never for a command the caller itself chose.
+pub fn with_implied_step<T>(method: &'static str, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<&'static str>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            IMPLIED.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(IMPLIED.with(|c| c.replace(Some(method))));
+    f()
+}
+
+fn implied(method: &str) -> bool {
+    IMPLIED.with(|c| c.get()) == Some(method)
 }
 
 /// Runs `f` as `caller`; restores the previous ambient caller afterwards.
@@ -521,6 +556,19 @@ pub fn with_caller<T>(caller: Option<Caller>, f: impl FnOnce() -> T) -> T {
         }
     }
     let _reset = Reset(CALLER.with(|c| std::mem::replace(&mut *c.borrow_mut(), caller)));
+    // A lifted step belongs to the caller that asked for it: a nested call as another caller
+    // (or as the embedding application) never inherits it. Restored when `f` returns.
+    with_implied_cleared(f)
+}
+
+fn with_implied_cleared<T>(f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<&'static str>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            IMPLIED.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(IMPLIED.with(|c| c.replace(None)));
     f()
 }
 
@@ -589,8 +637,13 @@ impl Caller {
 /// refuses them, so a bridged or stored call is refused too.
 const KEY_CHANGES: &[&str] = &["keys.bind", "keys.unbind", "keys.reset", "keys.preset"];
 
-/// Whether `caller` acts for the person: the embedding app, or a connection holding everything
-/// with no grant (the window or the CLI). MCP (a profile), plugins, grants and pane tokens do not.
+/// The one predicate for "acts with the person's own authority": the embedding app, or a
+/// connection holding every scope with no target or action limit and no grant (the window or the
+/// CLI). MCP (a profile), plugins, grants and pane tokens do not. An approved call
+/// ([`Caller::approved`]) does not either: the person decided that one call, with one scope and
+/// the approved targets, which is not a standing authority for what else the caller asks. Every
+/// place that treats a caller as "the person" (restore offers, remote limits, the host-wide
+/// checks) asks this, never `unlimited()` directly.
 pub(crate) fn acts_for_person(caller: &Caller) -> bool {
     caller.unlimited()
 }
@@ -609,7 +662,10 @@ impl Runtime {
                 self.extension_action(method)
                     .map(|a| a.spec.scope.to_string())
             })
-            .or_else(|| self.plugin_action_scope(method))
+            .or_else(|| {
+                self.packs
+                    .action_scope(self, &crate::access::current(), method)
+            })
     }
 
     /// The policy of any action this runtime serves: built-in, application extension or plugin.
@@ -621,7 +677,9 @@ impl Runtime {
         if let Some(a) = self.extension_action(method) {
             return Some(crate::policy::Policy::dynamic(a.spec.scope));
         }
-        let scope = self.plugin_action_scope(method)?;
+        let scope = self
+            .packs
+            .action_scope(self, &crate::access::current(), method)?;
         crate::policy::static_scope(&scope).map(crate::policy::Policy::dynamic)
     }
 
@@ -638,7 +696,7 @@ impl Runtime {
             ));
         }
         // A grant's allowlist comes first: the spawn gates below can only allow what it names.
-        if !caller.allows_action(method) {
+        if !caller.allows_action(method) && !implied(method) {
             return Err(err(
                 "denied",
                 format!("{method} is not among the actions this grant allows"),
@@ -649,6 +707,9 @@ impl Runtime {
                 "denied",
                 "key bindings run with your own authority when you press the key, so they can only be changed by you, not by a token or an agent: change them in the Seyal window, or run seyalctl from a terminal outside Seyal",
             ));
+        }
+        if let Some(denied) = self.route_input_gate(caller, method, params) {
+            return Err(denied);
         }
         if let Some(decision) = self.pane_spawn_gate(caller, method, params) {
             return decision;
@@ -673,6 +734,21 @@ impl Runtime {
             } else {
                 Err(err("denied", format!("{method} needs scope {needed}")))
             };
+        }
+        // A forward is targeted by the host it belongs to, not by what the caller says (HNC-08).
+        if method == "forward.close" && caller.restricted() {
+            let host = params["forward_id"].as_str().and_then(|id| {
+                self.rx()
+                    .fwd
+                    .locked()
+                    .items
+                    .iter()
+                    .find(|x| x.id == id)
+                    .map(|x| x.host_id.clone())
+            });
+            let mut resolved = params.clone();
+            resolved["host_id"] = host.map_or(Value::Null, Value::String);
+            return caller.authorize(method, &scope, &resolved);
         }
         caller.authorize(method, &scope, params)
     }
@@ -727,7 +803,7 @@ pub fn isolation_status() -> Value {
 /// step over quiet hours.
 pub(crate) fn tick_clock(p: &serde_json::Value) -> Result<u64, crate::proto::ErrorBody> {
     match p.get("now_ms") {
-        None | Some(serde_json::Value::Null) => Ok(crate::work::now_ms()),
+        None | Some(serde_json::Value::Null) => Ok(crate::platform::now_ms()),
         Some(v) if current().trust == Trust::Embedded => v.as_u64().ok_or_else(|| {
             crate::runtime::err("invalid_params", "now_ms must be a non-negative integer")
         }),
@@ -742,6 +818,17 @@ pub(crate) fn tick_clock(p: &serde_json::Value) -> Result<u64, crate::proto::Err
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_lifted_step_is_not_inherited_by_a_nested_call_as_another_caller() {
+        with_implied_step("job.start", || {
+            assert!(implied("job.start"));
+            with_caller(None, || assert!(!implied("job.start")));
+            with_caller(Some(Caller::full()), || assert!(!implied("job.start")));
+            assert!(implied("job.start"), "restored for the rest of the step");
+        });
+        assert!(!implied("job.start"));
+    }
 
     #[test]
     fn an_approved_identity_holds_one_scope_and_only_the_approved_targets() {
@@ -770,6 +857,77 @@ mod tests {
         let free = Caller::approved(&Caller::full(), "work.create", "control", &json!({}));
         assert_eq!(free.grant(), None);
         assert!(!free.restricted());
+        // FXR-08: an approved call is one decision, not the person's standing authority.
+        assert!(acts_for_person(&Caller::full()));
+        assert!(acts_for_person(&Caller::embedded()));
+        assert!(!acts_for_person(&free));
+        let mut granted = Caller::full();
+        granted.token = Some("t1".into());
+        assert!(!acts_for_person(&granted));
+    }
+
+    #[test]
+    fn forward_close_is_targeted_by_the_forwards_own_host() {
+        // HNC-08: a host-limited caller closes only forwards of its hosts, whatever host_id it names.
+        let rt = Runtime::new();
+        for (id, host) in [("f1", "h1"), ("f2", "h2")] {
+            rt.rx()
+                .fwd
+                .locked()
+                .items
+                .push(crate::remote::forward::Fwd {
+                    id: id.into(),
+                    host_id: host.into(),
+                    kind: "local",
+                    spec: String::new(),
+                    listen: String::new(),
+                    target: String::new(),
+                    exposed: false,
+                    created: std::time::Instant::now(),
+                    socket: None,
+                    rule_id: None,
+                    opened_by: "person".into(),
+                });
+        }
+        let mut c = Caller::full();
+        c.hosts = Some(vec!["h1".into()]);
+        assert!(
+            rt.gate(&c, "forward.close", &json!({"forward_id": "f1"}))
+                .is_ok()
+        );
+        for p in [
+            json!({"forward_id": "f2"}),
+            json!({"forward_id": "f2", "host_id": "h1"}),
+            json!({"forward_id": "nope"}),
+        ] {
+            // CONN-012: a host the grant does not name is the typed `missing_scope`.
+            assert_eq!(
+                rt.gate(&c, "forward.close", &p).unwrap_err().code,
+                "missing_scope"
+            );
+        }
+        assert!(
+            rt.gate(
+                &Caller::full(),
+                "forward.close",
+                &json!({"forward_id": "f2"})
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn core_health_gives_a_restricted_caller_no_panic_text() {
+        // HND-01
+        let rt = Runtime::new();
+        crate::runtime::state::contain(&rt, "test place", || panic!("private repo text"));
+        let person = rt.call("core.health", json!({})).unwrap();
+        assert!(person.to_string().contains("private repo text"));
+        let mut c = Caller::full();
+        c.sessions = Some(vec![]);
+        let seen = with_caller(Some(c), || rt.call("core.health", json!({}))).unwrap();
+        assert!(!seen.to_string().contains("private repo text"), "{seen}");
+        assert_eq!(seen["faults"].as_array().map(Vec::len), Some(1));
     }
 
     /// Unreleased builds stored `true` for "another machine's grant": one such row must not make

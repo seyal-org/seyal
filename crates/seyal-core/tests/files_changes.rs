@@ -218,3 +218,26 @@ fn changes_get_includes_diff() {
         "diff should contain changes"
     );
 }
+
+/// AUZ-01 / HNC-02: a grant or restricted caller reads a repository only inside `files.roots`
+/// (or a session's working directory); a person's own connection is unchanged.
+#[test]
+fn a_restricted_caller_needs_the_repository_inside_the_roots() {
+    use seyal_core::access::{self, Caller};
+    let r = rt();
+    let d = repo("authz");
+    let mut c = Caller::full();
+    c.scopes = vec!["read".into()];
+    c.token = Some("tok".into());
+    let p = json!({"path": d});
+    let denied = access::with_caller(Some(c.clone()), || r.call("changes.get", p.clone()));
+    assert_eq!(denied.expect_err("outside roots").code, "denied");
+    let denied = access::with_caller(Some(c.clone()), || {
+        r.call("checkpoint.diff", json!({"path": d, "a": "x"}))
+    });
+    assert_eq!(denied.expect_err("outside roots").code, "denied");
+    ok(&r, "changes.get", p.clone()); // the person's own connection
+    ok(&r, "files.roots", json!({"set": [d.to_str().unwrap()]}));
+    let allowed = access::with_caller(Some(c), || r.call("changes.get", p));
+    assert!(allowed.is_ok(), "{:?}", allowed.err());
+}

@@ -192,11 +192,7 @@ fn pane_status_uses_agent_reports_instead_of_terminal_screen_keywords() {
         ("blocked", "awaiting_input"),
         ("done", "completed"),
     ] {
-        rt.call(
-            "agent.report",
-            json!({"agent": "worker", "state": reported}),
-        )
-        .unwrap();
+        common::report_as(&rt, json!({"agent": "worker", "state": reported})).unwrap();
         let row = wait_for_row(&rt, pane, |r| r["process_status"] == expected);
         assert_eq!(row["process_status_source"], "agent_report");
     }

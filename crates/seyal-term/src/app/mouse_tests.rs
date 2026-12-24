@@ -176,7 +176,12 @@ fn expect_selection(app: &mut App, session: &str, want: &str) {
         }
         std::thread::sleep(Duration::from_millis(25));
     }
-    assert_eq!(selection_text(app, session), want);
+    assert_eq!(
+        selection_text(app, session),
+        want,
+        "screen when the wait ended:\n{}",
+        screen_text_of(app)
+    );
 }
 
 /// Whether some screen row is exactly `line`.
@@ -207,6 +212,33 @@ fn cell_point(app: &App, pane: &str, col: usize, row: usize) -> Point {
         content[0] + (col as f32 + 0.5) * app.cell.0 / app.scale,
         content[1] + (row as f32 + 0.5) * app.cell.1 / app.scale,
     ]
+}
+
+/// Waits until the shell has finished running `echo <line>`, and returns the cell where the
+/// output line starts. The echoed command alone (the terminal's own echo, the shell redrawing it)
+/// is not the output, and the output is not final while the new prompt is still to come or
+/// anything else is still arriving: a row read earlier can sit one row off by the time the
+/// pointer acts on it. So the output must be a row of its own, followed by the next prompt, and
+/// the whole screen must have stayed the same over several syncs.
+fn settled_output(app: &mut App, pane: &str, line: &str) -> (usize, usize) {
+    let mut previous = String::new();
+    let mut steady = 0;
+    wait_for(app, &format!("the finished output {line:?}"), |a| {
+        let text = screen_text_of(a);
+        let rows: Vec<&str> = text.lines().map(str::trim_end).collect();
+        let prompt_follows = rows
+            .iter()
+            .rposition(|row| *row == line)
+            .is_some_and(|at| rows.iter().skip(at + 1).any(|row| !row.is_empty()));
+        steady = if prompt_follows && text == previous {
+            steady + 1
+        } else {
+            0
+        };
+        previous = text;
+        steady >= 4
+    });
+    find_on_screen(app, pane, line).expect("output row")
 }
 
 /// The pane cell (column, row) of the last occurrence of `needle` in the window's screen, which
@@ -820,10 +852,11 @@ fn a_triple_click_selects_the_line() {
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
     type_line(&mut app, "echo alpha-beta gamma_delta");
-    wait_for(&mut app, "the echoed line", |a| {
-        screen_text_of(a).matches("alpha-beta gamma_delta").count() >= 2
-    });
-    let (col, row) = find_on_screen(&app, &pane, "gamma_delta").expect("output row");
+    let (line_col, row) = settled_output(&mut app, &pane, "alpha-beta gamma_delta");
+    let col = line_col
+        + "alpha-beta gamma_delta"
+            .find("gamma_delta")
+            .expect("needle in line");
     let point = cell_point(&app, &pane, col + 2, row);
     mv!(app, point);
     press(&mut app);
@@ -845,10 +878,11 @@ fn a_double_click_selects_the_word_under_the_pointer() {
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
     type_line(&mut app, "echo alpha-beta gamma_delta");
-    wait_for(&mut app, "the echoed line", |a| {
-        screen_text_of(a).matches("alpha-beta gamma_delta").count() >= 2
-    });
-    let (col, row) = find_on_screen(&app, &pane, "gamma_delta").expect("output row");
+    let (line_col, row) = settled_output(&mut app, &pane, "alpha-beta gamma_delta");
+    let col = line_col
+        + "alpha-beta gamma_delta"
+            .find("gamma_delta")
+            .expect("needle in line");
     mv!(app, cell_point(&app, &pane, col + 2, row));
     press(&mut app);
     release(&mut app);
@@ -864,10 +898,7 @@ fn dragging_across_cells_selects_exactly_that_text() {
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
     type_line(&mut app, "echo 0123456789abcdef");
-    wait_for(&mut app, "the echoed line", |a| {
-        screen_text_of(a).matches("0123456789abcdef").count() >= 2
-    });
-    let (col, row) = find_on_screen(&app, &pane, "0123456789abcdef").expect("output row");
+    let (col, row) = settled_output(&mut app, &pane, "0123456789abcdef");
     mv!(app, cell_point(&app, &pane, col + 2, row));
     press(&mut app);
     assert_eq!(app.selecting.as_deref(), Some(session.as_str()));
@@ -896,10 +927,7 @@ fn copy_puts_exactly_the_selected_text_on_the_clipboard_and_nothing_without_a_se
     app.copy_selection(&mut clipboard);
     assert_eq!(clipboard.text.as_deref(), Some("before"));
     type_line(&mut app, "echo 0123456789abcdef");
-    wait_for(&mut app, "the echoed line", |a| {
-        screen_text_of(a).matches("0123456789abcdef").count() >= 2
-    });
-    let (col, row) = find_on_screen(&app, &pane, "0123456789abcdef").expect("output row");
+    let (col, row) = settled_output(&mut app, &pane, "0123456789abcdef");
     mv!(app, cell_point(&app, &pane, col + 2, row));
     press(&mut app);
     mv!(app, cell_point(&app, &pane, col + 6, row));
@@ -915,10 +943,7 @@ fn a_click_with_pointer_jitter_inside_its_cell_selects_nothing() {
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
     type_line(&mut app, "echo jitter-check");
-    wait_for(&mut app, "the echoed line", |a| {
-        screen_text_of(a).matches("jitter-check").count() >= 2
-    });
-    let (col, row) = find_on_screen(&app, &pane, "jitter-check").expect("output row");
+    let (col, row) = settled_output(&mut app, &pane, "jitter-check");
     let point = cell_point(&app, &pane, col + 2, row);
     mv!(app, point);
     press(&mut app);
@@ -941,10 +966,7 @@ fn clicks_on_different_cells_start_fresh_selections() {
     let pane = app.views[0].pane.clone();
     let session = view(&app, &pane).session;
     type_line(&mut app, "echo one two");
-    wait_for(&mut app, "the echoed line", |a| {
-        screen_text_of(a).matches("one two").count() >= 2
-    });
-    let (col, row) = find_on_screen(&app, &pane, "one two").expect("output row");
+    let (col, row) = settled_output(&mut app, &pane, "one two");
     ck!(app, cell_point(&app, &pane, col, row));
     ck!(app, cell_point(&app, &pane, col + 4, row));
     assert_eq!(app.last_mouse_click.as_ref().map(|c| c.4), Some(1));
