@@ -5,6 +5,9 @@ runs:
   steps:
     - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
       with: { version: 0.15.2 }
+    - name: Terminal engine source (pinned commit plus crates/seyal-core/engine-patches)
+      shell: bash
+      run: sh crates/seyal-core/scripts/engine-source.sh
     - name: System packages (Linux)
       if: runner.os == 'Linux'
       shell: bash

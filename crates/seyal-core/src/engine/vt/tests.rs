@@ -1032,3 +1032,18 @@ fn a_graphics_command_hidden_behind_another_string_introducer_is_limited_like_an
         assert!((0..24).any(|y| text(&s, y).contains("after")), "{intro:?}");
     }
 }
+
+#[test]
+fn a_long_run_inside_an_open_hyperlink_does_not_corrupt_the_engine() {
+    // Upstream 9313d580c (engine-patches/0004): printing far past one page with a hyperlink open
+    // left the cursor holding a link id the page no longer had. ReleaseFast may not show it;
+    // `scripts/fuzz.sh` builds the engine with Zig's safety checks, where it crashes.
+    let mut e = VtEngine::new(80, 24).unwrap();
+    e.feed(b"\x1b]8;;https://example.com/a\x1b\\");
+    for _ in 0..75 {
+        e.feed(&[b'a'; 4096]);
+    }
+    e.feed(b"\x1b]8;;\x1b\\\r\ndone");
+    let s = e.screen().unwrap();
+    assert!((0..24).any(|y| text(&s, y) == "done"));
+}
