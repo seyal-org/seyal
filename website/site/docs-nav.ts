@@ -30,7 +30,7 @@ export const DOCS_SIDEBAR: readonly DocsGroup[] = [
   },
   {
     label: 'Configure',
-    items: ['configure/customize', 'configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace'],
+    items: ['configure/customize', 'configure/configuration', 'configure/config-reference', 'configure/security', 'configure/plugins', 'configure/marketplace', 'configure/packs'],
   },
   { label: 'Reference', items: ['reference/cli', 'reference/socket-api', 'reference/mcp', 'reference/headless', 'reference/jobs'] },
   { label: 'Build for Seyal', items: ['build/agent-reporting'] },

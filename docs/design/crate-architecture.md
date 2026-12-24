@@ -206,7 +206,7 @@ All new crates nest under `crates/seyal-core/crates/`, as ADR-0005 already speci
 
 - **Consolidate.** Replace 148 `tests/*.rs` binaries with about 10 grouped binaries (`tests/<group>/main.rs` declaring the existing files as modules): security, agents, layout, persistence, protocol, packs, terminal, faults, fuzz, slow. Test names and assertions are unchanged. Expected: 157 executables to about 15; 7.4 GB [M] to under 1 GB [E]; 674 incremental directories [M] to under 60 [E].
 - **Run each test in its own process.** Tests today rely on one private root (HOME, state, socket, `TMPDIR`) per binary, set by `scripts/test-runner.sh`. Merging binaries would share that root. `cargo-nextest` runs one process per test and honours the cargo target runner, so the wrapper then gives every test its own root, which is stricter than today. It is a development tool, not a linked dependency (licence check still applies). **Unverified:** that the skip-summary and `common::remove_own` logic work unchanged per test.
-- **Smaller debug info.** `debug = "line-tables-only"` for the dev and test profiles. Expected 30 to 50 percent smaller binaries [E].
+- **Smaller debug info.** Proposed `debug = "line-tables-only"` for the dev and test profiles (expected 30 to 50 percent smaller binaries [E]). **Dropped; not adopted.**
 - **Split the loop from qualification.** Keep `--release` for `make test-full` and CI. Give the edit loop a dev-profile target. Run the second clippy pass only in `make check`, not in the loop.
 - **Shared fixtures.** 145 runtime constructions in lib tests and 131 integration files that build one [M]. A lazily built template state directory copied per test would cut setup; measure before doing it.
 - **Sleeps.** 363 `thread::sleep` occurrences across `src` and `tests` [M]. The durable log (3.5) turns many into subscriptions.
@@ -316,7 +316,7 @@ Phase 5 touches `server.rs`, the protocol and term; it can run beside phases 3 a
 Checked against the branch scan: none of these files is edited by the open branches, except where noted.
 
 1. **Phase 0 measurements.** No code change.
-2. **Runner and profile.** Add the per-test-process runner configuration and `debug = "line-tables-only"`. Touches root `Cargo.toml` and `scripts/test.sh` (0 branches each) and `Makefile` (8 branches, a one-line addition).
+2. **Runner and profile.** Add the per-test-process runner configuration (the `debug = "line-tables-only"` part was dropped). Touches root `Cargo.toml` and `scripts/test.sh` (0 branches each) and `Makefile` (8 branches, a one-line addition).
 3. **Context type on `PackHooks`**, done on the integration branch itself by whoever owns `packs/hooks.rs` (15 branches touch it, so it must be the integrator's change, not a side branch).
 
 Consolidating the test files themselves waits for a quieter point: only 4 test files are touched by 10 or more branches, but moving files makes every open test edit a rename conflict.
