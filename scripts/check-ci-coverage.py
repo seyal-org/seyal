@@ -87,7 +87,9 @@ def ci_commands(ci, workflows=None, visited=None):
         body = lines[start + 1 : end]
         job_keys = {m.group(1): m.group(2).strip().strip("'\"") for ln in body if (m := re.match(r"    ([A-Za-z-]+):\s*(.*)$", ln))}
         # A job that skips pull requests still runs in the merge queue and on main, so it counts.
-        queue_job = job_keys.get("if", "").startswith("github.event_name != 'pull_request'")
+        # Only the bare expression, or that expression widened with `|| ...`, qualifies: `&& false` never runs.
+        cond_job = job_keys.get("if", "")
+        queue_job = cond_job == "github.event_name != 'pull_request'" or cond_job.startswith("github.event_name != 'pull_request' || ")
         if job_keys.get("continue-on-error", "").lower() == "true" or ("if" in job_keys and not queue_job):
             continue
         follow(job_keys.get("uses", ""))
@@ -225,6 +227,8 @@ def self_test():
         "job continue-on-error": ok.replace("    runs-on: x\n", "    runs-on: x\n    continue-on-error: true\n"),
     }
     bad["job if on pull requests only"] = ok.replace("    runs-on: x\n", "    if: github.event_name == 'pull_request'\n    runs-on: x\n")
+    for suffix, name in (("&& false", "job if never true"), ("&& github.event_name == 'schedule'", "job if only on schedule")):
+        bad[name] = ok.replace("    runs-on: x\n", f"    if: github.event_name != 'pull_request' {suffix}\n    runs-on: x\n")
     for name, text in bad.items():
         assert f(text), f"{name} must be rejected"
     # Legal forms that must still pass.
