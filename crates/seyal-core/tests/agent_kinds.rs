@@ -140,11 +140,23 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         .unwrap()
         .to_path_buf();
     let (mcp, term) = (exe_dir.join("seyal-mcp"), exe_dir.join("seyal-term"));
-    let made: Vec<_> = [&mcp, &term]
-        .into_iter()
-        .filter(|f| !f.exists())
-        .inspect(|f| std::fs::write(f, "").unwrap())
-        .collect();
+    // Removed when the test ends, also when an assertion fails.
+    struct Made(Vec<std::path::PathBuf>);
+    impl Drop for Made {
+        fn drop(&mut self) {
+            for f in &self.0 {
+                std::fs::remove_file(f).ok();
+            }
+        }
+    }
+    let _made = Made(
+        [&mcp, &term]
+            .into_iter()
+            .filter(|f| !f.exists())
+            .inspect(|f| std::fs::write(f, "").unwrap())
+            .cloned()
+            .collect(),
+    );
     let set = |text: String| std::fs::write(&state, text).unwrap();
     let setup = || register_in(&m, "zeta", false, launch.clone()).0;
     set(format!("seyal -- {}\n", mcp.display()));
@@ -154,6 +166,12 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         setup(),
         Outcome::AlreadyRegistered,
         "seyal-term --mcp is current"
+    );
+    set(format!("seyal  {}  --mcp  -  enabled\n", term.display()));
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "a listing that aligns columns with runs of spaces still names this install"
     );
     set("seyal -- /bin/sh\n".into());
     assert_eq!(
@@ -174,9 +192,6 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     );
     set("seyal -- /nonexistent-seyal-dir/seyal-mcp\n".into());
     assert!(matches!(setup(), Outcome::Failed(ref t) if t.contains("no longer exists")));
-    for f in made {
-        std::fs::remove_file(f).ok();
-    }
     // A kind with no registration form fails plainly instead of guessing one.
     assert!(matches!(
         register_in(&m, "gemini", true, None).0,

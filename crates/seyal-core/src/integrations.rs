@@ -91,8 +91,12 @@ fn current_launch_forms(launch: &[String]) -> Vec<String> {
 /// [`missing_registered_program`].
 fn other_install_program(line: &str, forms: &[String]) -> Option<String> {
     let rest = &line[line.find('/')?..];
-    let rest = rest.split(" - ").next().unwrap_or(rest).trim();
+    let rest = rest.split(" - ").next().unwrap_or(rest);
+    // A listing may align its columns with runs of spaces; compare on single spaces.
+    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = rest.as_str();
     let is_form = |f: &String| {
+        let f = f.split_whitespace().collect::<Vec<_>>().join(" ");
         rest == f
             || rest
                 .strip_prefix(f.as_str())
