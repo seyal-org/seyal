@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::json;
 use seyal_core::agents::manifest::{Manifest, Store};
-use seyal_core::integrations::{Outcome, register_in, registrable};
+use seyal_core::integrations::{Outcome, ensure_registered_in, register_in, registrable};
 
 /// Lines naming a built-in kind as a string literal.
 fn kind_lines(text: &str) -> usize {
@@ -131,6 +131,67 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         matches!(&stale, Outcome::Failed(m) if m.contains("no longer exists")),
         "{stale:?}"
     );
+    // BIN-04: setup reports a registration naming another program that still exists; start-up
+    // does not. This install's forms are the explicit launch, `seyal-mcp` and `seyal-term --mcp`
+    // beside the running executable (the test binary's directory gets stand-ins for both).
+    let exe_dir = std::fs::canonicalize(std::env::current_exe().unwrap())
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let (mcp, term) = (exe_dir.join("seyal-mcp"), exe_dir.join("seyal-term"));
+    // Removed when the test ends, also when an assertion fails.
+    struct Made(Vec<std::path::PathBuf>);
+    impl Drop for Made {
+        fn drop(&mut self) {
+            for f in &self.0 {
+                std::fs::remove_file(f).ok();
+            }
+        }
+    }
+    let _made = Made(
+        [&mcp, &term]
+            .into_iter()
+            .filter(|f| !f.exists())
+            .inspect(|f| std::fs::write(f, "").unwrap())
+            .cloned()
+            .collect(),
+    );
+    let set = |text: String| std::fs::write(&state, text).unwrap();
+    let setup = || register_in(&m, "zeta", false, launch.clone()).0;
+    set(format!("seyal -- {}\n", mcp.display()));
+    assert_eq!(setup(), Outcome::AlreadyRegistered, "seyal-mcp is current");
+    set(format!("seyal -- {} --mcp\n", term.display()));
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "seyal-term --mcp is current"
+    );
+    set(format!("seyal  {}  --mcp  -  enabled\n", term.display()));
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "a listing that aligns columns with runs of spaces still names this install"
+    );
+    set("seyal -- /bin/sh\n".into());
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "the explicit launch is current"
+    );
+    set("seyal -- /bin/echo\n".into());
+    assert!(
+        matches!(setup(), Outcome::Failed(ref t) if t.contains("/bin/echo")),
+        "another existing program is reported by setup"
+    );
+    let startup = ensure_registered_in(&m, false, launch.clone());
+    assert_eq!(
+        startup.iter().find(|(k, _)| k == "zeta").map(|(_, o)| o),
+        Some(&Outcome::AlreadyRegistered),
+        "start-up stays silent about it"
+    );
+    set("seyal -- /nonexistent-seyal-dir/seyal-mcp\n".into());
+    assert!(matches!(setup(), Outcome::Failed(ref t) if t.contains("no longer exists")));
     // A kind with no registration form fails plainly instead of guessing one.
     assert!(matches!(
         register_in(&m, "gemini", true, None).0,

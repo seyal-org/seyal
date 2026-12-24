@@ -69,6 +69,49 @@ fn missing_registered_program(line: &str, current: Option<&str>) -> Option<Strin
     (!exists).then(|| words[0].to_string())
 }
 
+/// The registration texts (program and arguments, joined by spaces) that start this install's
+/// MCP server: the explicit launch, the canonical `seyal-mcp`, and the canonical `seyal-term --mcp`
+/// (what the app registers, see [`app_launch`]).
+fn current_launch_forms(launch: &[String]) -> Vec<String> {
+    let mut forms = vec![launch.join(" ")];
+    if let Some(p) = mcp_binary() {
+        forms.push(p.to_string_lossy().into_owned());
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Ok(real) = std::fs::canonicalize(exe)
+        && let Ok(l) = app_launch(&real.with_file_name("seyal-term"))
+    {
+        forms.push(l.join(" "));
+    }
+    forms
+}
+
+/// The program a registration listing line names, in full with its arguments, when it still
+/// exists but is none of `forms`: an older or other install. Same text rules as
+/// [`missing_registered_program`].
+fn other_install_program(line: &str, forms: &[String]) -> Option<String> {
+    let rest = &line[line.find('/')?..];
+    let rest = rest.split(" - ").next().unwrap_or(rest);
+    // A listing may align its columns with runs of spaces; compare on single spaces.
+    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
+    let rest = rest.as_str();
+    let is_form = |f: &String| {
+        let f = f.split_whitespace().collect::<Vec<_>>().join(" ");
+        rest == f
+            || rest
+                .strip_prefix(f.as_str())
+                .is_some_and(|t| t.starts_with(' '))
+    };
+    if forms.iter().any(is_form) {
+        return None;
+    }
+    let words: Vec<&str> = rest.split(' ').collect();
+    let exists = (1..=words.len())
+        .rev()
+        .any(|n| std::path::Path::new(&words[..n].join(" ")).exists());
+    exists.then(|| rest.to_string())
+}
+
 /// Why registering `program` would leave a registration that breaks later: it sits in a build
 /// output directory or in a linked git worktree, both of which are deleted while the registration
 /// stays.
@@ -112,11 +155,27 @@ pub fn register(agent: &str, dry_run: bool, launch: Option<Vec<String>>) -> (Out
 }
 
 /// [`register`] against a given manifest.
+///
+/// An explicit setup also reports a registration that names another program that still exists
+/// (an older or other install) and is none of this install's launch forms (BIN-04).
 pub fn register_in(
     manifest: &Manifest,
     agent: &str,
     dry_run: bool,
     launch: Option<Vec<String>>,
+) -> (Outcome, Vec<String>) {
+    register_with(manifest, agent, dry_run, launch, true)
+}
+
+/// [`register_in`]; `report_other` says whether a registration naming another existing program is
+/// a failure. App start-up passes false: it runs on every start and must not nag people who keep
+/// two installs.
+fn register_with(
+    manifest: &Manifest,
+    agent: &str,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+    report_other: bool,
 ) -> (Outcome, Vec<String>) {
     let Some(km) = manifest
         .kinds
@@ -159,6 +218,11 @@ pub fn register_in(
         .chain(km.mcp_add.iter().map(|a| a.replace("{name}", NAME)))
         .collect();
     let launched = launch.first().cloned();
+    let forms = if report_other {
+        current_launch_forms(&launch)
+    } else {
+        vec![]
+    };
     cmd.extend(launch);
     if dry_run {
         return (Outcome::Registered, cmd);
@@ -200,6 +264,15 @@ pub fn register_in(
                 vec![],
             );
         }
+        if report_other && let Some(other) = other_install_program(line, &forms) {
+            return (
+                Outcome::Failed(format!(
+                    "{NAME} is registered with {program} using {other}, which is not this install's {}. Remove the entry (see `{program} mcp --help`) and run setup again",
+                    forms[0]
+                )),
+                vec![],
+            );
+        }
         return (Outcome::AlreadyRegistered, vec![]);
     }
     let mut reg = crate::childenv::command(&cmd[0]);
@@ -231,11 +304,20 @@ pub fn register_in(
 
 /// Registers with every installed agent CLI. Safe to call at every app start.
 pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(String, Outcome)> {
-    let manifest = Manifest::builtin();
-    registrable(&manifest)
+    ensure_registered_in(&Manifest::builtin(), dry_run, launch)
+}
+
+/// [`ensure_registered`] against a given manifest. Silent about a registration that names
+/// another existing program (see [`register_in`]).
+pub fn ensure_registered_in(
+    manifest: &Manifest,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+) -> Vec<(String, Outcome)> {
+    registrable(manifest)
         .into_iter()
         .map(|a| {
-            let outcome = register_in(&manifest, &a, dry_run, launch.clone()).0;
+            let outcome = register_with(manifest, &a, dry_run, launch.clone(), false).0;
             (a, outcome)
         })
         .collect()
