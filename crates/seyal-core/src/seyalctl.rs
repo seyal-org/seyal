@@ -5,12 +5,17 @@
 use crate::{client::Client, runtime::scripting, server};
 use serde_json::Value;
 
-const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall <kind> [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found";
+const USAGE: &str = "usage: seyalctl [--json] [--standalone] <action> [json-params]\n       seyalctl work <create|list|get|link|decide|close|archive|search> ...   (work records)\n       seyalctl config init|check|print|path|reload   |   seyalctl hook install|uninstall <kind> [--yes]\n       --standalone (or SEYAL_STANDALONE=1) runs the action in this process with no daemon: nothing persists, no detach/attach\n       seyalctl help [action] [--json]   describe actions (works without a daemon)\n       seyalctl completion bash|zsh|fish | events [after-seq] | skill | compat-pane <verb...> | compat-mux <verb...> | --version\nexit codes: 0 ok, 1 action error, 2 usage, 3 daemon unreachable, 4 denied, 5 not found, 6 incompatible service (upgrade seyalctl or seyald)";
+
+/// Exit code when the running service and this `seyalctl` share no protocol major (or the service
+/// lacks a required feature). Documented in docs/cli.md; stable.
+const INCOMPATIBLE: i32 = 6;
 
 fn code_for(msg: &str) -> i32 {
     match msg.split(':').next().unwrap_or("") {
         "denied" | "missing_scope" => 4,
         "not_found" | "unknown_method" => 5,
+        "incompatible_protocol" | "missing_feature" => INCOMPATIBLE,
         "invalid_params" => 2,
         _ => 1,
     }
@@ -113,18 +118,19 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         }
         "help" => {
             let which = args.next();
-            let help = if !standalone && let Ok(mut client) = Client::connect(&socket) {
-                client
-                    .call("help", serde_json::json!({"action": which}))
-                    .map_err(|e| {
-                        let message = e.to_string();
-                        let (code, detail) =
-                            message.split_once(": ").unwrap_or(("error", &message));
-                        (code.to_string(), detail.to_string())
-                    })
-            } else {
-                scripting::help_json(which.as_deref())
-            };
+            let help =
+                if !standalone && let Ok(mut client) = crate::client::connect_negotiated(&socket) {
+                    client
+                        .call("help", serde_json::json!({"action": which}))
+                        .map_err(|e| {
+                            let message = e.to_string();
+                            let (code, detail) =
+                                message.split_once(": ").unwrap_or(("error", &message));
+                            (code.to_string(), detail.to_string())
+                        })
+                } else {
+                    scripting::help_json(which.as_deref())
+                };
             return match help {
                 Ok(v) if json => {
                     println!("{v}");
@@ -153,7 +159,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                             serde_json::json!({"error": {"code": c, "message": m}})
                         );
                     } else {
-                        eprintln!("{c}: {m}");
+                        eprintln!("{}: {}", printable(&c), printable(&m));
                     }
                     std::process::exit(code_for(&c))
                 }
@@ -168,7 +174,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     Ok(())
                 }
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("{}", printable(&e.to_string()));
                     std::process::exit(2)
                 }
             };
@@ -179,8 +185,15 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             let rest: Vec<String> = args.collect();
             let dry = rest.iter().any(|a| a == "--dry-run");
             let only = rest.iter().find(|a| !a.starts_with("--")).cloned();
-            let mut client = match Client::connect(&socket) {
+            let mut client = match crate::client::connect_negotiated(&socket) {
                 Ok(client) => Some(client),
+                Err(e) if crate::client::incompatible_message("seyalctl", &e).is_some() => {
+                    eprintln!(
+                        "{}",
+                        crate::client::incompatible_message("seyalctl", &e).unwrap_or_default()
+                    );
+                    std::process::exit(INCOMPATIBLE)
+                }
                 Err(crate::client::ClientError::Connect(e))
                     if e.kind() == std::io::ErrorKind::NotFound =>
                 {
@@ -297,11 +310,22 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             if let Some(t) = text {
                 p["text"] = t.into();
             }
-            let mut c =
-                crate::integrations::ensure_running(std::time::Duration::from_secs(15), None)
-                    .ok()
-                    .and_then(|_| Client::connect(&socket).ok())
-                    .ok_or_else(|| anyhow::anyhow!("cannot reach Seyal"))?;
+            let started =
+                crate::integrations::ensure_running(std::time::Duration::from_secs(15), None);
+            let mut c = match started
+                .ok()
+                .map(|_| crate::client::connect_negotiated(&socket))
+            {
+                Some(Ok(c)) => c,
+                Some(Err(e)) => match crate::client::incompatible_message("seyalctl", &e) {
+                    Some(message) => {
+                        eprintln!("{}", printable(&message));
+                        std::process::exit(INCOMPATIBLE)
+                    }
+                    None => anyhow::bail!("cannot reach Seyal"),
+                },
+                None => anyhow::bail!("cannot reach Seyal"),
+            };
             let made = c.call("pane.new", p)?;
             let session = made["session"].as_str().unwrap_or_default().to_string();
             if json {
@@ -323,6 +347,10 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 std::process::exit(w["exit_code"].as_i64().unwrap_or(0) as i32);
             }
+            return Ok(());
+        }
+        "skill" if args.clone().any(|a| a == "--short") => {
+            print!("{}", crate::orch_skill::guide());
             return Ok(());
         }
         "skill" => {
@@ -368,7 +396,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             }
@@ -383,7 +411,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 std::process::exit(2);
             };
             let message = (rest.len() > 1).then(|| rest[1..].join(" "));
-            let mut c = connect(&socket);
+            let mut c = connect_with(&socket, None, false);
             return match c.call(
                 "pane.report",
                 serde_json::json!({"pane": pane, "state": state, "message": message}),
@@ -394,7 +422,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             };
@@ -418,12 +446,16 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // The daemon maps every kind, built in or not, with the `hooks` profile of the manifest
             // in effect (the one the installer wrote the hook from, overrides included), which this
             // short-lived process does not have: it forwards bounded fields of the payload.
+            // No `core.hello` here (nor in `agent report` and `agent subagent`, which agents fire
+            // from hooks too): it would be a second round trip inside the deadline, and these
+            // never block an agent. They fail open as before; a service that does not agree
+            // refuses or ignores the report, and the next `seyalctl` command says why.
             // The hook runs before the agent's dialog and agents give their hooks a second or two:
             // connecting, authenticating and reporting share one deadline, so a stuck daemon
             // cannot hold the agent up. Nothing is printed (some agents put a hook's output in
             // front of the model).
             let begun = std::time::Instant::now();
-            let mut c = connect_with(&socket, Some(HOOK_DEADLINE));
+            let mut c = connect_with(&socket, Some(HOOK_DEADLINE), false);
             let left = || {
                 HOOK_DEADLINE
                     .saturating_sub(begun.elapsed())
@@ -453,7 +485,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(crate::hooks::SendFailure::Call(e)) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             };
@@ -480,7 +512,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     std::process::exit(2);
                 }
             };
-            let mut c = connect(&socket);
+            let mut c = connect_with(&socket, None, false);
             return match c.call(
                 "pane.subagent",
                 serde_json::json!({"pane": pane, "event": event, "id": hook.agent_id, "kind": hook.agent_type}),
@@ -491,7 +523,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 }
                 Err(e) => {
                     let msg = e.to_string();
-                    eprintln!("{msg}");
+                    eprintln!("{}", printable(&msg));
                     std::process::exit(code_for(&msg));
                 }
             };
@@ -561,7 +593,7 @@ fn run_action(
     if let Some(limits) = limits {
         use crate::remote::host_calls::{LIMITS_HELD, NOT_CALLED, narrow};
         if let Err(e) = narrow(&mut c, limits) {
-            eprintln!("{}: {}", e.code, e.message);
+            eprintln!("{}: {}", printable(&e.code), printable(&e.message));
             std::process::exit(NOT_CALLED);
         }
         eprintln!("{LIMITS_HELD}");
@@ -588,7 +620,7 @@ fn run_action(
                     serde_json::json!({"error": {"code": code, "message": m}})
                 );
             } else {
-                eprintln!("{msg}");
+                eprintln!("{}", printable(&msg));
             }
             std::process::exit(code_for(&msg));
         }
@@ -599,12 +631,27 @@ fn run_action(
 const HOOK_DEADLINE: std::time::Duration = std::time::Duration::from_secs(2);
 
 fn connect(socket: &std::path::Path) -> Client {
-    connect_with(socket, None)
+    connect_with(socket, None, true)
 }
 
-/// `connect`, with a fixed reply timeout for the first call (`None`: the client's default).
-fn connect_with(socket: &std::path::Path, reply: Option<std::time::Duration>) -> Client {
-    let mut c = Client::connect(socket).unwrap_or_else(|e| {
+/// Connects. `negotiate` sends `core.hello` first (once; it is the first request on the
+/// connection). An incompatible service exits with [`INCOMPATIBLE`] and a plain message.
+/// `reply` is a fixed reply timeout for the first call (`None`: the client's default).
+fn connect_with(
+    socket: &std::path::Path,
+    reply: Option<std::time::Duration>,
+    negotiate: bool,
+) -> Client {
+    let opened = if negotiate {
+        crate::client::connect_negotiated(socket)
+    } else {
+        Client::connect(socket)
+    };
+    let mut c = opened.unwrap_or_else(|e| {
+        if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
+            eprintln!("{}", printable(&message));
+            std::process::exit(INCOMPATIBLE)
+        }
         eprintln!(
             "cannot reach seyald at {}: {e} (start it with `seyald`)",
             socket.display()
@@ -649,7 +696,7 @@ fn run_standalone(method: &str, params: Option<String>, json: bool) -> anyhow::R
         }
         Err(e) => {
             let msg = format!("{}: {}", e.code, e.message);
-            eprintln!("{msg}");
+            eprintln!("{}", printable(&msg));
             std::process::exit(code_for(&msg));
         }
     }
@@ -670,7 +717,16 @@ fn run_sugar(
     let live = if standalone {
         None
     } else {
-        Client::connect(socket).ok()
+        match crate::client::connect_negotiated(socket) {
+            Ok(c) => Some(c),
+            Err(e) => {
+                if let Some(message) = crate::client::incompatible_message("seyalctl", &e) {
+                    eprintln!("{}", printable(&message));
+                    std::process::exit(INCOMPATIBLE);
+                }
+                None
+            }
+        }
     };
     let result = match live {
         Some(mut c) => c.call(method, params).map_err(|e| e.to_string()),
@@ -696,8 +752,31 @@ fn run_sugar(
             Ok(())
         }
         Err(msg) => {
-            eprintln!("{msg}");
+            eprintln!("{}", printable(&msg));
             std::process::exit(code_for(&msg));
         }
+    }
+}
+
+/// An error text with every control character (an escape sequence a child process or a remote
+/// printed) shown as `\u{..}`, so it cannot move the cursor or fake output on the person's
+/// terminal. Newlines and tabs stay.
+pub(crate) fn printable(text: &str) -> String {
+    text.chars()
+        .map(|c| {
+            if c.is_control() && c != '\n' && c != '\t' {
+                format!("\\u{{{:x}}}", c as u32)
+            } else {
+                c.to_string()
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod printable_tests {
+    #[test]
+    fn escapes_leave_no_control_character() {
+        assert_eq!(super::printable("a\u{1b}[2Jb\n"), "a\\u{1b}[2Jb\n");
     }
 }

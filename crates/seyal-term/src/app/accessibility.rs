@@ -1000,7 +1000,7 @@ impl AccessibilityIds {
                         if w.waiting > 0 {
                             name.push_str(&format!(", {} need you", w.waiting));
                         } else if let Some(status) = w.status.filter(|s| s.priority() >= 2) {
-                            name.push_str(&format!(", {}", status.tag()));
+                            name.push_str(&format!(", {}", status.label()));
                         }
                     }
                     (row.target(), name, w.active)
@@ -1031,9 +1031,7 @@ impl AccessibilityIds {
                         name.push_str(&format!(", {}", tag.words()));
                     }
                     if appearance.show_status
-                        && let Some((_, word)) = state
-                            .tab_word(tab)
-                            .or_else(|| tab.status.map(|status| (status, status.tag())))
+                        && let Some(word) = state.tab_spoken_word(tab)
                     {
                         name.push_str(&format!(", {word}"));
                     }
@@ -1070,8 +1068,9 @@ impl AccessibilityIds {
             self.navigation.insert(target, id);
         }
         // The pinned section: agents, then the processes that run.
+        let labels = state.agent_labels();
         for (key, item) in state.activity_items() {
-            let Some(text) = state.item_description(item) else {
+            let Some(text) = state.item_description_with(item, &labels) else {
                 continue;
             };
             let target = NavigationTarget::Activity(key);

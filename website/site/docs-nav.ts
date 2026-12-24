@@ -26,7 +26,7 @@ export const DOCS_SIDEBAR: readonly DocsGroup[] = [
   },
   {
     label: 'Agents',
-    items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/integrations', 'agents/configuration', 'agents/agent-guide'],
+    items: ['agents', 'agents/coordination', 'agents/side-by-side', 'agents/automation', 'agents/usage', 'agents/integrations', 'agents/configuration', 'agents/agent-guide'],
   },
   {
     label: 'Configure',

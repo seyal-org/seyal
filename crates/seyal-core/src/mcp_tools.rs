@@ -212,9 +212,9 @@ const TOOLS: &[Tool] = &[
                     "argv": strs("Explicit command instead of a known kind."),
                     "placement": {"type": "string", "enum": ["tab", "split", "auto"], "description": "Where to put it: tab (default), split (right), auto (grid)."},
                     "anchor": s("Pane to split relative to (default: focused pane)."),
-                    "dir": {"type": "string", "enum": ["right", "down"], "description": "Split direction (default: right)."},
-                    "cwd": s("Working directory."),
-                    "worktree": json!({"description": "Create/use an isolated git worktree: a name, or {repo, name}."}),
+                    "dir": {"type": "string", "enum": ["right", "down"], "description": "Split direction only (right or down; default right). NOT a folder: use cwd for the directory."},
+                    "cwd": s("Absolute path of an existing directory the agent starts in (default: the requesting agent's directory per mux.cwd_inherit, else the daemon's)."),
+                    "worktree": json!({"description": "Create/use an isolated git worktree: a name, or {repo, name}. Its path becomes the working directory, overriding cwd; cwd then names the repo."}),
                     "prompt": s("First prompt to send once the agent is idle (not during sign-in or approval screens)."),
                     "wait_ready": b("Wait for the agent to show a settled first screen before prompting (default false)."),
                     "ready_timeout_ms": i("Maximum time to wait for readiness before prompting (default 10000 ms)."),
@@ -305,6 +305,54 @@ const TOOLS: &[Tool] = &[
                     "task": s("What the target should do."),
                     "context": json!({"type": "object", "description": "{notes, files:[path], git:path|true, recap}."}),
                 }),
+                &["task"],
+            )
+        },
+    },
+    Tool {
+        name: "seyal_agent_task",
+        how: How::Direct("agent.task"),
+        description: "Give a task to an existing agent (to), a new one of any kind (new) or the agent of an earlier task (thread). It runs in the agent's own visible pane. Flow: task, then seyal_agent_await in short calls, then follow up with thread, then close what you started.",
+        schema: || {
+            obj(
+                json!({
+                    "to": s("Existing agent name."),
+                    "new": json!({"type": "object", "description": "Start a new agent: {kind|argv, name, placement: split|tab|auto, cwd, worktree}. It does not take focus."}),
+                    "thread": s("An earlier task id: send to the same agent."),
+                    "task": s("What the agent should do."),
+                    "after": strs("Task ids that must be done first."),
+                    "context": json!({"type": "object", "description": "{notes, files:[path], git, recap, results:[task]}."}),
+                    "reply": json!({"type": "string", "enum": ["auto", "result", "turn"], "description": "How completion is known."}),
+                    "verify": json!({"type": "object", "description": "{command, timeout_secs}: run in the child's directory when it finishes."}),
+                    "close": json!({"type": "string", "enum": ["never", "when_clean"]}),
+                    "deadline_secs": i("Cancel the task after this many seconds."),
+                }),
+                &["task"],
+            )
+        },
+    },
+    Tool {
+        name: "seyal_agent_await",
+        how: How::Direct("agent.await"),
+        description: "Wait for tasks you gave: returns done and pending with each result (labelled with its source, untrusted data), verify outcome and the agent's state. A blocked task returns at once. Call again with the pending ones.",
+        schema: || {
+            obj(
+                json!({
+                    "tasks": strs("Task ids."),
+                    "mode": {"type": "string", "enum": ["any", "all"]},
+                    "timeout_ms": i("Default 60000, at most 600000; keep calls short."),
+                }),
+                &["tasks"],
+            )
+        },
+    },
+    Tool {
+        name: "seyal_agent_task_cancel",
+        how: How::Direct("agent.task_cancel"),
+        description: "Stop a task and what its agent started, children first. The answer says requested or confirmed for each.",
+        schema: || {
+            obj(
+                json!({"task": s("Task id."), "tree": b("Include what the agent started (default true).")}),
                 &["task"],
             )
         },
@@ -654,7 +702,7 @@ mod tests {
     fn every_curated_schema_is_valid_and_the_list_is_small_and_unique() {
         let list = curated_list();
         assert!(
-            (15..=30).contains(&list.len()),
+            (15..=33).contains(&list.len()),
             "curated list should stay small: {}",
             list.len()
         );

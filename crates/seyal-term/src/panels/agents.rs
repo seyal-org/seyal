@@ -108,75 +108,81 @@ impl PanelsState {
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }
 
-    /// How many agents share each base label.
-    fn base_counts(&self) -> std::collections::HashMap<String, usize> {
-        let mut counts = std::collections::HashMap::new();
-        for agent in &self.activity.agents {
-            *counts.entry(self.agent_base_label(agent)).or_insert(0) += 1;
+    /// Every agent's row label, in `activity.agents` order: the sidebar and the accessibility
+    /// tree work these out once per frame and pass them on, instead of asking per row. Agents
+    /// are grouped by base label, so a label that is shared is told apart inside its group.
+    pub(in crate::app) fn agent_labels(&self) -> Vec<String> {
+        use std::collections::HashMap;
+        let agents = &self.activity.agents;
+        let bases: Vec<String> = agents.iter().map(|a| self.agent_base_label(a)).collect();
+        let mut groups: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (at, base) in bases.iter().enumerate() {
+            groups.entry(base).or_default().push(at);
         }
-        counts
+        // The tab titles, looked up once.
+        let tabs: HashMap<&str, &str> = self
+            .navigator
+            .iter()
+            .filter_map(|row| match row {
+                NavigatorRow::Tab(tab) if !tab.title.is_empty() => {
+                    Some((tab.id.as_str(), tab.title.as_str()))
+                }
+                _ => None,
+            })
+            .rev() // the first row with an id wins
+            .collect();
+        let mut labels = bases.clone();
+        for (base, members) in groups {
+            if members.len() <= 1 {
+                continue;
+            }
+            // Two agents that would read the same (two Claude sessions whose program sets one
+            // constant title) get their tab, then their folder, added so they differ.
+            let with_tab: Vec<String> = members
+                .iter()
+                .map(|&at| {
+                    let tab = agents[at]
+                        .place
+                        .as_ref()
+                        .and_then(|place| tabs.get(place.tab.as_str()));
+                    [Some(base), tab.copied()]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(super::SEPARATOR)
+                })
+                .collect();
+            let mut seen: HashMap<&str, usize> = HashMap::new();
+            for label in &with_tab {
+                *seen.entry(label).or_insert(0) += 1;
+            }
+            for (&at, label) in members.iter().zip(&with_tab) {
+                let folder = agents[at]
+                    .place
+                    .as_ref()
+                    .and_then(|place| self.pane_metadata(&place.pane))
+                    .map(|row| row.folder.clone())
+                    .filter(|folder| !folder.is_empty())
+                    .filter(|_| seen[label.as_str()] > 1);
+                labels[at] = match folder {
+                    Some(folder) => format!("{label}{}{folder}", super::SEPARATOR),
+                    None => label.clone(),
+                };
+            }
+        }
+        labels
     }
 
-    /// Every agent's row label, in `activity.agents` order, in one pass: the sidebar draws from
-    /// this instead of asking per row.
-    pub(in crate::app) fn agent_labels(&self) -> Vec<String> {
-        let counts = self.base_counts();
-        self.activity
+    /// The row's label (see `agent_labels`). For one-off use; a loop asks `agent_labels` once.
+    #[cfg(test)]
+    pub(in crate::app) fn agent_label(&self, agent: &AgentNode) -> String {
+        let at = self
+            .activity
             .agents
             .iter()
-            .map(|agent| self.label_with(agent, &counts))
-            .collect()
-    }
-
-    /// The row's label. Two agents that would read the same (two Claude sessions whose program
-    /// sets one constant title) get their tab, then their folder, added so they differ.
-    pub(in crate::app) fn agent_label(&self, agent: &AgentNode) -> String {
-        self.label_with(agent, &self.base_counts())
-    }
-
-    fn label_with(
-        &self,
-        agent: &AgentNode,
-        counts: &std::collections::HashMap<String, usize>,
-    ) -> String {
-        let base = self.agent_base_label(agent);
-        if counts.get(&base).copied().unwrap_or(0) <= 1 {
-            return base;
-        }
-        let tab = |a: &AgentNode| {
-            a.place.as_ref().and_then(|place| {
-                self.navigator.iter().find_map(|row| match row {
-                    NavigatorRow::Tab(tab) if tab.id == place.tab && !tab.title.is_empty() => {
-                        Some(tab.title.clone())
-                    }
-                    _ => None,
-                })
-            })
-        };
-        let folder = |a: &AgentNode| {
-            a.place
-                .as_ref()
-                .and_then(|place| self.pane_metadata(&place.pane))
-                .map(|row| row.folder.clone())
-                .filter(|folder| !folder.is_empty())
-        };
-        let with_tab = |a: &AgentNode| {
-            [Some(self.agent_base_label(a)), tab(a)]
-                .into_iter()
-                .flatten()
-                .collect::<Vec<_>>()
-                .join(super::SEPARATOR)
-        };
-        let label = with_tab(agent);
-        let still_same = self.activity.agents.iter().any(|other| {
-            !std::ptr::eq(other, agent)
-                && self.agent_base_label(other) == base
-                && with_tab(other) == label
-        });
-        match folder(agent).filter(|_| still_same) {
-            Some(folder) => format!("{label}{}{folder}", super::SEPARATOR),
-            None => label,
-        }
+            .position(|other| std::ptr::eq(other, agent))
+            .expect("an agent of this state");
+        self.agent_labels().swap_remove(at)
     }
 
     fn entries(&self) -> Vec<Entry> {
@@ -494,6 +500,7 @@ impl PanelsState {
         .join(" \u{203a} ")
     }
 
+    #[cfg(test)]
     pub(in crate::app) fn process_detail(&self, item: &BgItem) -> String {
         self.process_detail_with(item, &self.agent_labels())
     }
@@ -546,6 +553,18 @@ impl PanelsState {
         Some((status, word))
     }
 
+    /// The word a screen reader gets for a tab: its row's word, but in the full wording the short
+    /// tag drops, as a workspace is spoken: an approval is "Approval" and a background wait keeps
+    /// its count ("Waiting on background (3)").
+    pub(in crate::app) fn tab_spoken_word(&self, tab: &super::navigator::TabRow) -> Option<String> {
+        let (status, word) = self.tab_word(tab)?;
+        Some(match (status, tab.status) {
+            (Status::Background(_), Some(reported @ Status::Background(_))) => reported.label(),
+            (Status::Background(_) | Status::Approval, _) => status.label(),
+            _ => word,
+        })
+    }
+
     /// What the agent says its state is: the chip's word and status.
     pub(in crate::app) fn agent_status(agent: &AgentNode) -> Option<Status> {
         Self::dot_status(agent.dot)
@@ -566,7 +585,21 @@ impl PanelsState {
     }
 
     /// The row a screen reader or the keyboard gets for an item.
+    #[cfg(test)]
     pub(in crate::app) fn item_description(&self, item: Item) -> Option<String> {
+        self.item_description_with(item, &self.agent_labels())
+    }
+
+    /// `item_description` with the agents' row labels already worked out (`agent_labels`).
+    pub(in crate::app) fn item_description_with(
+        &self,
+        item: Item,
+        labels: &[String],
+    ) -> Option<String> {
+        let label_of = |name: &str| {
+            let at = self.activity.agents.iter().position(|a| a.name == name)?;
+            labels.get(at).cloned()
+        };
         match item {
             Item::Agent(index) => {
                 let agent = self.activity.agents.get(index)?;
@@ -576,12 +609,12 @@ impl PanelsState {
                 let parent = agent
                     .parent
                     .as_deref()
-                    .and_then(|name| self.activity.agents.iter().find(|a| a.name == name))
-                    .map(|p| format!("started by {}", self.agent_label(p)))
+                    .and_then(label_of)
+                    .map(|label| format!("started by {label}"))
                     .unwrap_or_default();
                 Some(
                     [
-                        format!("Agent {}", self.agent_label(agent)).as_str(),
+                        format!("Agent {}", labels.get(index).map_or("", String::as_str)).as_str(),
                         parent.as_str(),
                         state.as_str(),
                         detail.as_str(),
@@ -599,7 +632,7 @@ impl PanelsState {
                     "Process {}, {}, {}",
                     item.label,
                     Status::Running.tag(),
-                    self.process_detail(item)
+                    self.process_detail_with(item, labels)
                 ))
             }
         }

@@ -1,0 +1,14 @@
+# Optional test runner (docs/engineering.md, "Faster test loop"). Not used by CI or scripts/test.sh.
+# Run it through scripts/test-nextest.sh, which points the cargo target runner at
+# scripts/test-runner.sh: nextest starts one process per test, so every test gets its own private
+# HOME, state directory and socket, as each test binary does today. Calling `cargo nextest` directly
+# skips that isolation and can touch real state; do not.
+
+[profile.default]
+fail-fast = false
+# Long tests are flagged after 60 s and stopped after 5 minutes (terminate-after periods).
+slow-timeout = { period = "60s", terminate-after = 5 }
+
+[profile.ci]
+fail-fast = false
+retries = 0

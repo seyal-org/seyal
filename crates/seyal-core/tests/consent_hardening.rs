@@ -283,9 +283,10 @@ fn a_no_keeps_the_value_and_the_same_file_does_not_ask_again() {
 #[test]
 fn every_consent_key_is_held() {
     let (r, _d, f) = adopted("every");
-    let text = "version = 1\n[mcp]\ngrant = true\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n";
+    let text = "version = 1\n[mcp]\ngrant = true\n[update]\nauto_check = true\nrelease_source = \"https://example.invalid/r\"\n[timeline]\nstates = false\nsnapshots = true\nscope = \"all\"\nsnapshot_interval_secs = 7\npane_bytes = 70000\ntotal_bytes = 300000\nmax_age_mins = 5\n[agents]\napproval_rules = '[{\"decision\":\"deny\"}]'\n";
     let keys = [
         "mcp.grant",
+        "agents.approval_rules",
         "update.auto_check",
         "update.release_source",
         "timeline.states",
@@ -301,12 +302,12 @@ fn every_consent_key_is_held() {
     for (k, v) in keys.iter().zip(&before) {
         assert_eq!(&value(&r, k), v, "{k} changed without approval");
     }
-    assert_eq!(pending(&r).len(), 10);
+    assert_eq!(pending(&r).len(), 11);
     // Reloading the file as an agent changes nothing either, and does not ask twice.
     access::with_caller(Some(agent()), || {
         ok(&r, "config.reload", json!({"path": f}));
     });
-    assert_eq!(pending(&r).len(), 10);
+    assert_eq!(pending(&r).len(), 11);
 }
 
 #[test]
@@ -1299,4 +1300,49 @@ fn the_config_file_cannot_bind_settings_approval_or_access_actions() {
         assert!(!listed.contains(chord), "{chord} is bound: {listed}");
     }
     assert!(listed.contains("ctrl+alt+t"), "an ordinary key still binds");
+}
+
+#[test]
+fn a_pane_cannot_present_another_panes_token() {
+    // ARC-03: before the fix any valid token replaced the cap, so a sibling's spawn token worked.
+    let d = dir("foreign_token");
+    let r = runtime(&d);
+    let sock = serve(r.clone());
+    let ctl = env!("CARGO_BIN_EXE_seyalctl");
+    let out = d.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let b_tok = out.join("b.tok");
+    ok(
+        &r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", format!("printenv SEYAL_PANE_TOKEN > {}; sleep 90", b_tok.display())]}),
+    );
+    let token_b = until("b token", || {
+        Some(read(&b_tok).trim().to_owned()).filter(|t| !t.is_empty())
+    });
+    let spawn = |name: &str, prefix: &str| {
+        attempt(
+            ctl,
+            &out,
+            name,
+            prefix,
+            "pane.new",
+            r#"{"argv":["/bin/sh","-c","exit 0"]}"#,
+        )
+    };
+    let script = format!(
+        "export SEYAL_SOCKET={sock}; {own} {foreign} sleep 60",
+        sock = sock.display(),
+        own = spawn("own", "env"),
+        foreign = spawn("foreign", &format!("env SEYAL_PANE_TOKEN={token_b}")),
+    );
+    ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
+    for n in ["own", "foreign"] {
+        until(n, || {
+            Some(read(&out.join(format!("{n}.rc")))).filter(|t| !t.is_empty())
+        });
+    }
+    let rc = |n: &str| read(&out.join(format!("{n}.rc"))).trim().to_owned();
+    assert_eq!(rc("own"), "0", "{}", read(&out.join("own.out")));
+    assert_ne!(rc("foreign"), "0", "{}", read(&out.join("foreign.out")));
 }

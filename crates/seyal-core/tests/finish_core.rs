@@ -1997,11 +1997,7 @@ fn agent(r: &Arc<Runtime>, name: &str, parent: Option<&str>) {
     );
 }
 fn say(r: &Arc<Runtime>, name: &str, state: &str, seq: u64) {
-    ok(
-        r,
-        "agent.report",
-        json!({"agent": name, "state": state, "seq": seq}),
-    );
+    common::report_ok(r, json!({"agent": name, "state": state, "seq": seq}));
     ok(r, "agent.get", json!({"agent": name})); // state changes are announced when read
 }
 fn alerts(r: &Arc<Runtime>) -> Vec<Value> {
@@ -2397,7 +2393,7 @@ fn reveal_lists_and_workspace_defaults_work_without_stealing_focus() {
     let w2 = s(&ok(
         &r,
         "workspace.create",
-        json!({"name": "two", "cwd": dir.to_str().unwrap(), "env": {"SEYAL_TEST_X": "hello"}}),
+        json!({"name": "two", "cwd": dir.to_str().unwrap(), "env": {"WSD_TEST_X": "hello"}}),
     )["workspace"]);
     let l = ok(&r, "workspace.list", json!({}));
     assert_eq!(
@@ -2405,7 +2401,7 @@ fn reveal_lists_and_workspace_defaults_work_without_stealing_focus() {
         "creating a second workspace leaves focus alone"
     );
     assert_eq!(l[1]["cwd"], dir.to_str().unwrap());
-    assert_eq!(l[1]["env_keys"], json!(["SEYAL_TEST_X"]));
+    assert_eq!(l[1]["env_keys"], json!(["WSD_TEST_X"]));
     let third = ok(
         &r,
         "workspace.create",
@@ -2437,7 +2433,7 @@ fn reveal_lists_and_workspace_defaults_work_without_stealing_focus() {
     let t = ok(
         &r,
         "tab.create",
-        json!({"workspace": w2, "argv": ["/bin/sh", "-c", "pwd; echo x=$SEYAL_TEST_X; sleep 30"]}),
+        json!({"workspace": w2, "argv": ["/bin/sh", "-c", "pwd; echo x=$WSD_TEST_X; sleep 30"]}),
     );
     wait_text(&r, &s(&t["session"]), "x=hello");
     assert!(
@@ -2450,6 +2446,13 @@ fn reveal_lists_and_workspace_defaults_work_without_stealing_focus() {
         json!({"PATH": "/x"}),
         json!({"LD_PRELOAD": "/x"}),
         json!({"SEYAL_SOCKET": "/x"}),
+        json!({"SEYAL_AGENT_REPORT": "/x"}),
+        json!({"seyal_cli": "/x"}),
+        json!({"NODE_OPTIONS": "--require /x"}),
+        json!({"ZDOTDIR": "/x"}),
+        json!({"PROMPT_COMMAND": "id"}),
+        json!({"GIT_SSH_COMMAND": "id"}),
+        json!({"DYLD_INSERT_LIBRARIES": "/x"}),
         json!({"A B": "x"}),
         json!({"A": "x\0y"}),
     ] {

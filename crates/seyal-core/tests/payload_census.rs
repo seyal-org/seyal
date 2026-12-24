@@ -316,6 +316,15 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("agent.start_preset", "control frame"),
     ("agent.delegate", "control frame"),
     ("agent.handover", "control frame"),
+    ("agent.task", "control frame; task text 8 KiB"),
+    (
+        "agent.await",
+        "at most 16 tasks, each result bounded to 16 KiB (2 KiB for a handover or delegation; measured at that worst case in tests/agent_orchestration.rs)",
+    ),
+    (
+        "agent.guide",
+        "fixed guide text under 8 KiB plus a path and one command",
+    ),
     ("request.create", "control frame"),
     ("task.draft_save", "control frame"),
     ("task.create", "control frame"),
@@ -411,6 +420,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("history.policy", "control frame"),
     ("fan.start", "control frame"),
     (
+        "usage.record",
+        "control frame; every text field at most 128 characters",
+    ),
+    (
         "token.issue",
         "control frame (the word is `kube_contexts`, a list of context names)",
     ),
@@ -480,6 +493,7 @@ fn every_action_that_moves_content_has_a_reviewed_bound() {
 /// fit the 64 KiB control class by their shape. Every other read action is in `CONTENT_ACTIONS`
 /// (reviewed bound) or is a listing/metadata/screen-class reply by `reply_class`.
 const FITS_CONTROL: &[&str] = &[
+    "agent.approvals",
     "browser.screenshot",
     "core.restrict",
     "core.info",
@@ -487,6 +501,12 @@ const FITS_CONTROL: &[&str] = &[
     "core.hello",
     "core.auth",
     "core.status",
+    "packs.list",
+    "policy.status",
+    "usage.summary",
+    "usage.export",
+    "usage.budget.get",
+    "usage.budget.check",
     "kube.pane_context",
     "power.status",
     "session.selection",
@@ -499,7 +519,6 @@ const FITS_CONTROL: &[&str] = &[
     "agent.get",
     "agent.wait",
     "agent.close_impact",
-    "agent.await",
     "agent.handovers",
     "agent.describe",
     "agent.blocked",
@@ -544,6 +563,7 @@ const FITS_CONTROL: &[&str] = &[
     "config.origin",
     "copymode.state",
     "plugin.info",
+    "plugin.resolve_link",
     "script.args",
     "integration.inventory",
     "integration.hook_snippet",
@@ -758,6 +778,9 @@ fn every_action_that_can_block_on_a_timeout_is_a_waiting_method_or_a_reviewed_ex
 /// `wait`), with the actions it can hold a caller in. A new file with such a site fails the test
 /// until someone lists it and says which actions block; each listed action must then be a waiting
 /// method or a reviewed exclusion. Internal sites (a child reaped, a lifecycle join) list none.
+// `agent.task_cancel` waits up to 5 s with a `thread::sleep` poll in agents/task.rs (plus 1.5 s for
+// each `agent.cancel` it sends, which itself waits to see the agent stop), which no needle below
+// matches; it is in WAITING_METHODS (the waiting pool) for that reason, so it is not listed here.
 const WAIT_SITES: &[(&str, &[&str])] = &[
     // The browser actions wait inside the seyal-browser crate (a DevTools reply, the event feed);
     // browser.open, navigate, wait, events and pick are waiting methods for that reason.
@@ -765,9 +788,18 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         "agents_api.rs",
         &["agent.prompt", "agent.wait", "agent.cancel"],
     ),
+    // The prompt path split out of agents_api.rs: waits for the answer to settle (`pool::wait`).
+    ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
+    ("agents_api/prompt.rs", &["agent.prompt"]),
     ("childenv.rs", &[]),
+    // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
+    // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
+    // it (agent.start, agent.task with `new`, pane.new); it is an accepted exception to the
+    // waiting pool, bounded and rare, because the lookup happens once and is then cached.
+    ("agent_path.rs", &[]),
     // A wait queued behind an earlier core.restrict waits (in 50 ms slices, cancellable) for that
     // routine request to finish before it takes its own connection.
     ("mcp.rs", &["agent.wait"]),
@@ -795,14 +827,10 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         ],
     ),
     ("requests.rs", &["request.wait"]),
+    ("runtime/call.rs", &["session.wait"]),
     (
-        "runtime/call.rs",
-        &[
-            "remote.exec",
-            "remote.read_file",
-            "remote.write_file",
-            "session.wait",
-        ],
+        "remote/exec_calls.rs",
+        &["remote.exec", "remote.read_file", "remote.write_file"],
     ),
     ("runtime/lifecycle.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.
@@ -813,6 +841,9 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // Plugin actions run an executable with a timeout: they are not registry actions, so they
     // take a control slot (docs/limits.md).
     ("session.rs", &[]),
+    // The engine thread's loop, split out of session.rs: waits on its own queue with a timeout; no
+    // action runs on it.
+    ("session/engine_loop.rs", &[]),
     // The cleanup thread polls rejected sessions on a short timeout; no action waits on it.
     ("session/rejected.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): waits on its own sessions' threads.
@@ -945,6 +976,7 @@ const UNMEASURED: &[&str] = &[
     "plugin.info",
     "script.args",
     "repo.identity",
+    "worktree.repositories",
     "view.validate",
     "copymode.state",
 ];
@@ -1181,6 +1213,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("agent.handovers", json!({})),
         ("agent.describe", json!({"agent": a0})),
         ("agent.blocked", json!({"agent": a0})),
+        ("agent.approvals", json!({"limit": 16})),
         ("agent.explain", json!({"agent": a0})),
         ("agent.discover", json!({"agent": a0})),
         ("agent.auto_detect", json!({})),
@@ -1219,6 +1252,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("config.origin", json!({"key": "term.paste_warning"})),
         ("copymode.state", json!({"session": big})),
         ("plugin.info", json!({"name": "none"})),
+        ("plugin.resolve_link", json!({"url": "https://example.com"})),
         ("script.args", json!({"name": "none"})),
         ("integration.inventory", json!({})),
         ("integration.hook_snippet", json!({"kind": "claude"})),
@@ -1233,6 +1267,12 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("isolation.capabilities", json!({})),
         ("resource.host", json!({})),
         ("power.report", json!({})),
+        ("packs.list", json!({})),
+        ("policy.status", json!({})),
+        ("usage.summary", json!({})),
+        ("usage.export", json!({})),
+        ("usage.budget.get", json!({})),
+        ("usage.budget.check", json!({})),
         ("power.status", json!({})),
         ("skill.topics", json!({})),
         ("compat.verbs", json!({"shim": "compat-mux"})),

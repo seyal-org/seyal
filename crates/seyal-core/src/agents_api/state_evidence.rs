@@ -110,7 +110,7 @@ impl Runtime {
             return None;
         }
         let wait = failed_exit
-            .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits))
+            .or_else(|| wait_for(Some(report), state, source, Instant::now(), limits, None))
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
         Some(json!({

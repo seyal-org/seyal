@@ -53,10 +53,10 @@ so CI does not run it. Regenerate on macOS and review the diff when the pin chan
 | `docs/screens/03-split-right.png` | `856da632992f0fc06469f692b5cd518848b5be22b243bc419b1971921f954bf9` | `public/images/app/split-right-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
 | `docs/screens/05-palette-pane.png` | `4ebb421252203fcce5a9703995ad7063bf5122c1c281de5db4ce6c3b885899b4` | `public/images/app/palette-pane-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
 | `docs/screens/21-zoomed.png` | `1d58922b253216e78cbc9f630406552690ab34d2f6db80c6a462e14a568445f2` | `public/images/app/zoomed-{640,1280,1920}.{avif,webp,jpg}` | 5495162dd |
-| `docs/screens/40-handover-idle.png` | `67aabb3d320c0859c23e7ff212fdbc2be25f836c9a913ab6e0934d348e77e351` | `public/images/app/handover-idle-{640,1280,1920}.{avif,webp,jpg}` | e805a7718 |
-| `docs/screens/41-handover-working.png` | `6b6b6fbcf4aa1bfbad32855f5b459fbcee5a640b2b6687dc9f265cc8c659fac5` | `public/images/app/handover-working-{640,1280,1920}.{avif,webp,jpg}` | e805a7718 |
-| `docs/screens/42-handover-done.png` | `99592e3be99956335aa9700ce0a78cb2dfdf4b0c5f4adee73c4054b63180ed0a` | `public/images/app/handover-done-{640,1280,1920}.{avif,webp,jpg}` | e805a7718 |
-| `docs/screens/43-approval-ask.png` | `b08fdb7d70ef215ba15e3f1bbe91f618e8568f54bfd74690ea2a5c13a842be93` | `public/images/app/approval-ask-{640,1280,1920}.{avif,webp,jpg}` | e805a7718 |
-| `docs/screens/44-approval-allowed.png` | `55fcc22535c23e82ae312ab240f2831f4f8e45c47019311f6e48a2173413f304` | `public/images/app/approval-allowed-{640,1280,1920}.{avif,webp,jpg}` | e805a7718 |
+| `docs/screens/40-handover-idle.png` | `67aabb3d320c0859c23e7ff212fdbc2be25f836c9a913ab6e0934d348e77e351` | `public/images/app/handover-idle-{640,1280,1920}.{avif,webp,jpg}` | b17bdb78d |
+| `docs/screens/41-handover-working.png` | `6b6b6fbcf4aa1bfbad32855f5b459fbcee5a640b2b6687dc9f265cc8c659fac5` | `public/images/app/handover-working-{640,1280,1920}.{avif,webp,jpg}` | b17bdb78d |
+| `docs/screens/42-handover-done.png` | `99592e3be99956335aa9700ce0a78cb2dfdf4b0c5f4adee73c4054b63180ed0a` | `public/images/app/handover-done-{640,1280,1920}.{avif,webp,jpg}` | b17bdb78d |
+| `docs/screens/43-approval-ask.png` | `b08fdb7d70ef215ba15e3f1bbe91f618e8568f54bfd74690ea2a5c13a842be93` | `public/images/app/approval-ask-{640,1280,1920}.{avif,webp,jpg}` | b17bdb78d |
+| `docs/screens/44-approval-allowed.png` | `55fcc22535c23e82ae312ab240f2831f4f8e45c47019311f6e48a2173413f304` | `public/images/app/approval-allowed-{640,1280,1920}.{avif,webp,jpg}` | b17bdb78d |
 
 The tests (`tests/images.test.ts`) check every source hash, every output hash and this table.

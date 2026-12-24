@@ -863,3 +863,43 @@ fn size_queries_answer_from_the_grid_and_cell_size_and_stay_silent_without_one()
     e.feed(b"\x1b[14t\x1b[18t");
     assert_eq!(e.take_replies(), b"\x1b[4;720;900t\x1b[8;40;100t".to_vec());
 }
+
+#[test]
+fn title_report_is_never_answered_into_the_pty() {
+    // VTX-01: CSI 21 t would type the program's own title (a command line) into the PTY.
+    let mut e = VtEngine::new(20, 3).unwrap();
+    e.feed(b"\x1b]2;run-me x\x07\x1b[21t\x1b[c");
+    let r = String::from_utf8(e.take_replies()).unwrap();
+    assert!(!r.contains("run-me"), "title typed back: {r:?}");
+    assert!(r.contains("\x1b[?"), "other replies still arrive: {r:?}");
+}
+
+#[test]
+fn xtversion_names_seyal() {
+    // VTX-07
+    let mut e = VtEngine::new(20, 3).unwrap();
+    e.feed(b"\x1b[>q");
+    let r = String::from_utf8(e.take_replies()).unwrap();
+    assert!(r.contains("seyal"), "{r:?}");
+}
+
+#[test]
+fn glyph_protocol_is_off_and_apc_is_bounded() {
+    // ENG-04: a glyph registration (APC 25a1) leaves no state or reply, and a huge APC is dropped.
+    let mut e = VtEngine::new(20, 3).unwrap();
+    let junk = "A".repeat(3 * 1024 * 1024);
+    e.feed(format!("\x1b_25a1;q\x1b\\\x1b_{junk}\x1b\\ok").as_bytes());
+    assert!(e.take_replies().is_empty());
+    assert_eq!(e.screen().unwrap().rows[0][0].text, "o");
+}
+
+#[test]
+fn scrollback_setting_reaches_the_engine() {
+    // VTX-04: a tiny limit keeps fewer lines than the default.
+    let mut small = VtEngine::with_scrollback(20, 3, 100_000).unwrap();
+    let mut big = VtEngine::new(20, 3).unwrap();
+    let text: String = (0..20_000).map(|i| format!("line {i}\r\n")).collect();
+    small.feed(text.as_bytes());
+    big.feed(text.as_bytes());
+    assert!(small.screen().unwrap().scroll.history < big.screen().unwrap().scroll.history);
+}

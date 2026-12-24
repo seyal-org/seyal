@@ -94,7 +94,7 @@ impl ConnLog {
 impl crate::runtime::Runtime {
     /// Who a token was issued to, for the connection log.
     pub(crate) fn token_subject(&self, id: &str) -> Option<String> {
-        self.rx
+        self.st
             .tokens
             .lock()
             .unwrap_or_else(|e| e.into_inner())

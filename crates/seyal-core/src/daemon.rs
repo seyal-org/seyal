@@ -18,6 +18,8 @@ pub fn run(
     adopt: Option<PathBuf>,
     others: &[PathBuf],
 ) -> Result<()> {
+    // Panes and their helpers hold many descriptors: ask for more than the 256 a service starts with.
+    crate::platform::sys::raise_open_files_limit();
     crate::persistence::live::set_socket(&socket);
     let weak = Arc::downgrade(&rt);
     let sock = socket.clone();
@@ -70,12 +72,16 @@ pub fn run(
             }
         };
         eprintln!("handoff adopted");
+        let shown = socket.clone();
         // Said once the socket is ours; the restore then runs while clients wait in the queue, so
         // a slow restore cannot outlast the predecessor's wait after the swap.
         let served = server::serve_takeover(
             rt.clone(),
             &socket,
-            || crate::persistence::live::serving(&mut conn),
+            || {
+                eprintln!("seyald listening on {}", shown.display());
+                crate::persistence::live::serving(&mut conn)
+            },
             |rt| {
                 // A panic is recorded (core.health) and the service keeps serving: this process
                 // now owns the handed-over terminals, so it must not die here.
@@ -93,7 +99,9 @@ pub fn run(
         return Ok(());
     }
     // Bind first: restoring starts shells, which must not happen in a second, losing service.
-    server::serve_after_bind(rt, &socket, others, |rt| {
+    let shown = socket.clone();
+    server::serve_after_bind(rt, &socket, others, move |rt| {
+        eprintln!("seyald listening on {}", shown.display());
         let restored = rt.cold_restore();
         eprintln!("restore: {restored}");
     })

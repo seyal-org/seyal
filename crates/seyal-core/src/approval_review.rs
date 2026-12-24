@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use crate::{
     access,
     policy::{self, Effect, Idempotency, Sensitivity},
-    redact::scrub,
+    redact::scrub_json,
     runtime::{ACTIONS, Runtime},
 };
 
@@ -25,13 +25,15 @@ pub(crate) const MAX_PARAMS_CHARS: usize = 2_000;
 /// control, zero-width and bidirectional formatting characters are dropped, the length is bounded.
 pub(crate) fn plain(text: &str) -> String {
     text.chars()
-        .filter(|c| {
-            !c.is_control()
-                && !matches!(*c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
-                    | '\u{2060}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}')
-        })
+        .filter(|c| !c.is_control() && !is_invisible(*c))
         .take(120)
         .collect()
+}
+
+/// Zero-width and bidirectional formatting characters: invisible, and able to disguise text.
+pub(crate) fn is_invisible(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}')
 }
 
 /// Risk from the registry row alone. Lower is quieter.
@@ -151,7 +153,7 @@ impl Runtime {
         params: &Value,
         approve_via: Option<Value>,
     ) -> Value {
-        let full = scrub(&params.to_string(), &self.redactions());
+        let full = scrub_json(params, &self.redactions());
         let truncated = full.chars().count() > MAX_PARAMS_CHARS;
         let exact = full.chars().take(MAX_PARAMS_CHARS).collect::<String>();
         let (asked_by, asker_label) = self.review_asker();

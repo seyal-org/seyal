@@ -886,7 +886,7 @@ fn discovery_never_trusts_names_and_keeps_identity_when_suspended() {
     );
     assert!(v["stopped_since_ms"].is_u64());
     // A reported completion does not change the suspended process's identity.
-    ok(&r, "agent.report", json!({"agent": "sp", "state": "done"}));
+    common::report_ok(&r, json!({"agent": "sp", "state": "done"}));
     let stopped = ok(&r, "agent.discover", json!({"agent": "sp"}));
     assert_eq!(stopped["process_lifecycle"], "stopped");
     assert_eq!(stopped["identity"]["retained"], true);

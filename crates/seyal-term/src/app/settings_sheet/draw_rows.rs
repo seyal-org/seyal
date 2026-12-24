@@ -169,6 +169,28 @@ pub(super) fn draw_row(
             layout.help.len() as f32 * 14.0,
         ],
     ));
+    // What Core says about this switch: accent text, like the Reset word, so it reads as news
+    // about the row and not as more help.
+    for (i, line) in layout.status.iter().enumerate() {
+        out.text(
+            [tx, y + layout.status_y + i as f32 * 14.0, text_w, 14.0],
+            line,
+            readable(c.accent, c.surface, c.text),
+            11.0,
+            false,
+        );
+    }
+    #[cfg(test)]
+    out.parts.push((
+        n,
+        "status_note",
+        [
+            tx,
+            y + layout.status_y,
+            text_w,
+            layout.status.len() as f32 * 14.0,
+        ],
+    ));
     let members: Vec<&super::super::model::Setting> = row
         .members
         .iter()
@@ -203,7 +225,7 @@ pub(super) fn draw_row(
         super::super::rows::draw_control(out, sheet, s, rect, members.len() > 1, base);
     }
     let mut description = row.help.clone();
-    if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
+    if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && !first.is_on() {
         description = format!("{description} If you turn it on: {}", first.consequence);
     }
     for hit in &mut out.hits[described_from..] {
@@ -299,7 +321,7 @@ pub(super) fn draw_row(
     }
     let _ = env;
     // The consequence of turning a consent setting on.
-    if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && first.value == false {
+    if !first.consequence.is_empty() && first.ctl == Ctl::Toggle && !first.is_on() {
         let lines = super::super::rows::consequence_lines(&first.consequence, w);
         let bh = 22.0 + lines.len() as f32 * 18.0;
         consent_box(

@@ -472,9 +472,11 @@ fn terminate_tree(
 }
 
 impl Runtime {
-    fn job(&self, id: &str) -> Result<Arc<(Mutex<Job>, Condvar)>, crate::proto::ErrorBody> {
-        self.jobs
-            .locked()
+    fn job(
+        js: &Mutex<Jobs>,
+        id: &str,
+    ) -> Result<Arc<(Mutex<Job>, Condvar)>, crate::proto::ErrorBody> {
+        js.locked()
             .map
             .get(id)
             .cloned()
@@ -485,9 +487,8 @@ impl Runtime {
     /// returns once they are gone or `grace` plus the settle time has passed. Returns how many
     /// jobs were stopped. Jobs already cancelled or finished are left alone. No lock is held while
     /// waiting on the processes.
-    pub(crate) fn stop_jobs(&self, grace: Duration) -> usize {
-        let running: Vec<_> = self
-            .jobs
+    pub(crate) fn stop_jobs(js: &Mutex<Jobs>, grace: Duration) -> usize {
+        let running: Vec<_> = js
             .locked()
             .map
             .values()
@@ -525,11 +526,11 @@ impl Runtime {
     }
 
     /// Drops finished jobs whose retention has passed.
-    pub(crate) fn sweep_jobs(&self) {
+    pub(crate) fn sweep_jobs(js: &Mutex<Jobs>) {
         // The map lock is not held while a job's own lock is waited for: a job busy rewriting its
         // log (or any other long hold) is skipped and looked at again on the next sweep.
         let (slots, dir) = {
-            let js = self.jobs.locked();
+            let js = js.locked();
             (
                 js.map
                     .iter()
@@ -553,7 +554,7 @@ impl Runtime {
             })
             .map(|(id, _)| id)
             .collect();
-        let mut js = self.jobs.locked();
+        let mut js = js.locked();
         for id in expired {
             js.map.remove(&id);
             if let Some(d) = &dir {
@@ -563,8 +564,8 @@ impl Runtime {
     }
 
     /// Loads spooled logs from before a restart (STATE-015) and keeps spooling new ones.
-    pub(crate) fn restore_jobs(&self, dir: std::path::PathBuf) {
-        let mut js = self.jobs.locked();
+    pub(crate) fn restore_jobs(js: &Mutex<Jobs>, dir: std::path::PathBuf) {
+        let mut js = js.locked();
         for (id, mut job) in crate::job_spool::load(&dir, unix_ms()) {
             if let Some(n) = id.strip_prefix('j').and_then(|n| n.parse::<u64>().ok()) {
                 // A counter from a file is not trusted to be small: `j<u64::MAX>` would make the
@@ -581,7 +582,12 @@ impl Runtime {
         js.spool_dir = Some(dir);
     }
 
-    pub(crate) fn job_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+    pub(crate) fn job_call(
+        self: &Arc<Self>,
+        jobs: &Mutex<Jobs>,
+        method: &str,
+        p: Value,
+    ) -> CallResult {
         match method {
             "job.start" => {
                 // A grant's work is bounded and tracked (F09): refuse before starting anything.
@@ -611,7 +617,7 @@ impl Runtime {
                         .unwrap_or(3600)
                 });
                 let (id, slot) = {
-                    let mut js = self.jobs.locked();
+                    let mut js = jobs.locked();
                     if js.map.len() >= MAX_JOBS {
                         let done: Vec<String> = js
                             .map
@@ -680,7 +686,7 @@ impl Runtime {
                 let mut child = match c.spawn() {
                     Ok(c) => c,
                     Err(e) => {
-                        self.jobs.locked().map.remove(&id);
+                        jobs.locked().map.remove(&id);
                         return Err(err("spawn_failed", format!("{}: {e}", a.argv[0])));
                     }
                 };
@@ -754,8 +760,7 @@ impl Runtime {
             "job.list" => {
                 // Slots are copied out so the map lock is not held while a (possibly busy) job's own
                 // lock is waited for: one job rewriting its log cannot stall `job.start` or the sweep.
-                let slots: Vec<_> = self
-                    .jobs
+                let slots: Vec<_> = jobs
                     .locked()
                     .map
                     .iter()
@@ -771,13 +776,13 @@ impl Runtime {
             }
             "job.get" => {
                 let a: Id = params(p)?;
-                let j = self.job(&a.job)?;
+                let j = Self::job(jobs, &a.job)?;
                 let v = summary(&a.job, &j.0.locked());
                 Ok(self.redact_value(&v))
             }
             "job.output" => {
                 let a: Output = params(p)?;
-                let j = self.job(&a.job)?;
+                let j = Self::job(jobs, &a.job)?;
                 let g = j.0.locked();
                 // At most 512 KiB: escaped as JSON that stays inside one screen-class reply.
                 let asked = a.tail_bytes.unwrap_or(16 * 1024);
@@ -790,7 +795,7 @@ impl Runtime {
             }
             "job.log" => {
                 let a: Log = params(p)?;
-                let j = self.job(&a.job)?;
+                let j = Self::job(jobs, &a.job)?;
                 let g = j.0.locked();
                 let after = a.after_seq.unwrap_or(0);
                 let limit = a.limit.unwrap_or(200).clamp(1, 1000);
@@ -822,7 +827,7 @@ impl Runtime {
             }
             "job.purge" => {
                 let a: Id = params(p)?;
-                let mut js = self.jobs.locked();
+                let mut js = jobs.locked();
                 let done = js
                     .map
                     .get(&a.job)
@@ -842,7 +847,7 @@ impl Runtime {
             }
             "job.wait" => {
                 let a: Wait = params(p)?;
-                let j = self.job(&a.job)?;
+                let j = Self::job(jobs, &a.job)?;
                 let end = Instant::now() + crate::pool::wait(a.timeout_ms, 60_000);
                 let mut g = j.0.locked();
                 let mut gone = false;
@@ -871,7 +876,7 @@ impl Runtime {
             }
             "job.cancel" => {
                 let a: Cancelling = params(p)?;
-                let j = self.job(&a.job)?;
+                let j = Self::job(jobs, &a.job)?;
                 let grace =
                     Duration::from_millis(a.grace_ms.unwrap_or(DEFAULT_GRACE_MS).min(MAX_GRACE_MS));
                 let pid = {

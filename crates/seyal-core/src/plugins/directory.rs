@@ -285,6 +285,8 @@ pub struct PluginHost {
     logs: Mutex<HashMap<String, VecDeque<Log>>>,
     links: Mutex<HashMap<String, Link>>,
     running: AtomicUsize,
+    /// Bumped by `stop_all`: a plugin process that started under an older value is killed.
+    epoch: AtomicUsize,
 }
 
 fn clip(s: &str) -> String {
@@ -301,14 +303,7 @@ fn clip(s: &str) -> String {
 
 impl PluginHost {
     pub fn new(dir: Option<PathBuf>) -> PluginHost {
-        // An install that was cut short leaves `src.prev`: settle every plugin before use.
-        if let Some(d) = &dir
-            && let Ok(rd) = std::fs::read_dir(d.join("plugins"))
-        {
-            for e in rd.flatten() {
-                recover_install(&e.path().join("src"), &e.path().join("src.prev"));
-            }
-        }
+        settle_interrupted_installs(dir.as_deref());
         PluginHost {
             dir,
             gates: Mutex::new(HashMap::new()),
@@ -316,7 +311,19 @@ impl PluginHost {
             logs: Mutex::new(HashMap::new()),
             links: Mutex::new(HashMap::new()),
             running: AtomicUsize::new(0),
+            epoch: AtomicUsize::new(0),
         }
+    }
+
+    /// Plugin processes running now (event hooks and actions).
+    pub(crate) fn processes(&self) -> usize {
+        self.hooks_running.load(Ordering::SeqCst) + self.running.load(Ordering::SeqCst)
+    }
+
+    /// Kills every plugin process running now; each ends within one poll. Later ones are not
+    /// affected (the pack being off refuses them instead).
+    pub(crate) fn stop_all(&self) {
+        self.epoch.fetch_add(1, Ordering::SeqCst);
     }
 
     fn root(&self) -> PathBuf {
@@ -414,6 +421,7 @@ impl PluginHost {
             Some(p) => argv.iter().map(|a| p.map(a)).collect(),
             None => argv.to_vec(),
         };
+        let epoch = self.epoch.load(Ordering::SeqCst);
         let mut cmd = crate::childenv::command(&argv[0]);
         cmd.args(&argv[1..])
             .current_dir(&state)
@@ -441,7 +449,11 @@ impl PluginHost {
         let (status, timed_out) = loop {
             match c.try_wait() {
                 Ok(Some(s)) => break (s.code(), false),
-                Ok(None) if Instant::now() < end && !crate::runtime::lifecycle::cancelled() => {
+                Ok(None)
+                    if Instant::now() < end
+                        && !crate::runtime::lifecycle::cancelled()
+                        && self.epoch.load(Ordering::SeqCst) == epoch =>
+                {
                     std::thread::sleep(Duration::from_millis(10))
                 }
                 Err(_) => break (None, false),
@@ -597,14 +609,15 @@ impl PluginHost {
         }
     }
 
-    /// An event hook run, logged like any other plugin execution. True when it exited 0.
+    /// An event or startup hook run (`kind` is `hook` or `startup` in the log). True when it exited 0.
     pub fn run_hook(
         &self,
         name: &str,
-        event: &str,
+        (kind, event): (&'static str, &str),
         argv: &[String],
         body: &[u8],
         timeout: Duration,
+        context: &[(&str, String)],
     ) -> bool {
         let pin = match self.verify_pin(name) {
             Ok(p) => p,
@@ -619,8 +632,8 @@ impl PluginHost {
                 return false;
             }
         };
-        let r = self.exec_pinned(name, argv, body, timeout, &[], pin);
-        self.log(name, "hook", event, &r);
+        let r = self.exec_pinned(name, argv, body, timeout, context, pin);
+        self.log(name, kind, event, &r);
         r.status == Some(0)
     }
 
@@ -676,6 +689,19 @@ impl PluginHost {
         crate::private::write_durable(&marker, to.to_string().as_bytes())
             .map_err(|e| e.to_string())?;
         Ok((from > 0).then_some((from, to)))
+    }
+}
+
+/// An install that was cut short leaves `src.prev`: settles every plugin under `dir`. The runtime
+/// calls it at start (before any plugin is used), so the approved copy is back before anything
+/// reads it, even though the plugin state itself is allocated lazily.
+pub(crate) fn settle_interrupted_installs(dir: Option<&Path>) {
+    if let Some(d) = dir
+        && let Ok(rd) = std::fs::read_dir(d.join("plugins"))
+    {
+        for e in rd.flatten() {
+            recover_install(&e.path().join("src"), &e.path().join("src.prev"));
+        }
     }
 }
 
@@ -780,23 +806,9 @@ fn copy_tree(
 }
 
 impl Runtime {
-    /// Scope of a plugin action, if `method` names an active plugin's action.
-    pub(crate) fn plugin_action_scope(&self, method: &str) -> Option<String> {
-        let (n, a) = split(method)?;
-        let pl = self.plugins.locked();
-        pl.items
-            .iter()
-            .find(|s| s.active && s.manifest.name == n)?
-            .manifest
-            .actions
-            .iter()
-            .find(|x| x.name == a)
-            .map(|x| x.scope.clone())
-    }
-
     /// Active plugins' actions for `actions.list`.
     pub(crate) fn plugin_action_specs(&self) -> Vec<Value> {
-        let pl = self.plugins.locked();
+        let pl = self.px().table.locked();
         pl.items
             .iter()
             .filter(|s| s.active)
@@ -805,7 +817,7 @@ impl Runtime {
                     let name = format!("plugin.{}.{}", s.manifest.name, a.name);
                     json!({"name": name, "id": name, "title": crate::schema::title(&name),
                         "category": "plugin", "keywords": [s.manifest.name, a.name], "description": a.description,
-                        "scope": a.scope, "permissions": [a.scope], "origin": format!("plugin:{}", s.manifest.name),
+                        "scope": super::state::effective_scope(&a.scope), "permissions": [a.scope], "origin": format!("plugin:{}", s.manifest.name),
                         "params": "{...} passed to the plugin as JSON on stdin", "args": [], "plugin": s.manifest.name})
                 })
             })
@@ -813,7 +825,7 @@ impl Runtime {
     }
 
     pub(crate) fn plugin_ext_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
-        let host = &self.sx.plugins;
+        let host = &self.px().host;
         match m {
             "plugin.link" | "plugin.install" => {
                 let src = PathBuf::from(need(&p, "dir")?);
@@ -890,6 +902,7 @@ impl Runtime {
                         return Err(e);
                     }
                 };
+                let mut announce: Option<(&str, Value)> = None;
                 {
                     // An update is an explicit, recorded revision change: staging above made the
                     // plugin inactive again, and it runs nothing until a person approves it.
@@ -913,11 +926,21 @@ impl Runtime {
                                 "plugin.revision_changed",
                                 json!({"name": manifest.name, "from": c0, "to": content}),
                             );
+                            announce = Some((
+                                "plugin.updated",
+                                json!({"name": manifest.name, "version": manifest.version, "from": c0, "to": content}),
+                            ));
                         }
-                        None => push_history(
-                            &mut history,
-                            json!({"kind": "linked", "at_ms": now, "revision": revision, "content": content, "source": dir}),
-                        ),
+                        None => {
+                            push_history(
+                                &mut history,
+                                json!({"kind": "linked", "at_ms": now, "revision": revision, "content": content, "source": dir}),
+                            );
+                            announce = Some((
+                                "plugin.installed",
+                                json!({"name": manifest.name, "version": manifest.version, "copied": installed, "content": content}),
+                            ));
+                        }
                         _ => {}
                     }
                     links.insert(
@@ -931,6 +954,9 @@ impl Runtime {
                         },
                     );
                 }
+                if let Some((kind, data)) = announce {
+                    self.emit(kind, data);
+                }
                 let state = host
                     .state_dir(&manifest.name)
                     .map_err(|e| err("internal", e.to_string()))?;
@@ -940,18 +966,19 @@ impl Runtime {
                     "review": {"source": dir, "revision": revision, "runs_on_install": false,
                         "permissions": crate::plugins::required_permissions(&manifest), "platforms": manifest.platforms,
                         "min_core": manifest.min_core, "state_version": manifest.state_version,
-                        "hooks": manifest.hooks, "actions": manifest.actions, "panes": manifest.panes},
+                        "hooks": manifest.hooks, "startup": manifest.startup, "link_handlers": manifest.link_handlers, "actions": manifest.actions, "panes": manifest.panes},
                     "note": "nothing was run; approve the request, then plugin.activate"}),
                 )
             }
             "plugin.unlink" => {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
-                let n = {
-                    let mut pl = self.plugins.locked();
+                let (n, was_active) = {
+                    let mut pl = self.px().table.locked();
+                    let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == name);
                     let n = pl.items.len();
                     pl.items.retain(|s| s.manifest.name != name);
-                    n - pl.items.len()
+                    (n - pl.items.len(), was_active)
                 };
                 if link.is_none() && n == 0 {
                     return Err(err("not_found", format!("no plugin {name}")));
@@ -962,7 +989,14 @@ impl Runtime {
                 if p["purge_state"].as_bool().unwrap_or(false) {
                     let _ = std::fs::remove_dir_all(host.root().join(name));
                 }
+                if was_active {
+                    self.emit(
+                        "plugin.deactivated",
+                        json!({"name": name, "reason": "unlinked"}),
+                    );
+                }
                 self.emit("plugin.unlinked", json!({"name": name}));
+                self.emit("plugin.removed", json!({"name": name, "via": "unlink"}));
                 Ok(Value::Null)
             }
             "plugin.cleanup" => {
@@ -977,7 +1011,8 @@ impl Runtime {
                     ));
                 }
                 let busy = self
-                    .plugins
+                    .px()
+                    .table
                     .locked()
                     .items
                     .iter()
@@ -1005,7 +1040,7 @@ impl Runtime {
             }
             "plugin.disable" => {
                 let name = need(&p, "name")?;
-                let mut pl = self.plugins.locked();
+                let mut pl = self.px().table.locked();
                 let s = pl
                     .items
                     .iter_mut()
@@ -1015,6 +1050,10 @@ impl Runtime {
                 drop(pl);
                 if was {
                     self.emit("plugin.disabled", json!({"name": name}));
+                    self.emit(
+                        "plugin.deactivated",
+                        json!({"name": name, "reason": "disabled"}),
+                    );
                 }
                 Ok(Value::Null)
             }
@@ -1033,6 +1072,7 @@ impl Runtime {
                     "state_dir": host.root().join(name).join("state")}),
                 )
             }
+            "plugin.resolve_link" => self.plugin_resolve_link(&p),
             "plugin.logs" => {
                 let name = need(&p, "name")?;
                 let n = p["limit"].as_u64().unwrap_or(20).min(LOG_KEEP as u64) as usize;
@@ -1047,11 +1087,11 @@ impl Runtime {
 
     /// `plugin.<name>.<action>`: argv from the approved manifest, params as JSON on stdin.
     fn plugin_action_run(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        let host = &self.sx.plugins;
+        let host = &self.px().host;
         let (name, action) =
             split(method).ok_or_else(|| err("unknown_method", format!("no action {method}")))?;
         let (a, manifest_active) = {
-            let pl = self.plugins.locked();
+            let pl = self.px().table.locked();
             let s = pl
                 .items
                 .iter()
@@ -1079,7 +1119,8 @@ impl Runtime {
             return Err(err("busy", "too many plugin processes running"));
         }
         let t = Duration::from_millis(a.timeout_ms.unwrap_or(10_000).min(MAX_ACTION_TIMEOUT));
-        let r = host.exec_pinned(name, &a.argv, p.to_string().as_bytes(), t, &[], pin);
+        let ctx = crate::plugins::context::from_value(&p);
+        let r = host.exec_pinned(name, &a.argv, p.to_string().as_bytes(), t, &ctx, pin);
         host.running.fetch_sub(1, Ordering::SeqCst);
         host.log(name, "action", action, &r);
         self.emit(
@@ -1087,7 +1128,8 @@ impl Runtime {
             json!({"plugin": name, "action": action, "status": r.status}),
         );
         let parsed: Option<Value> = serde_json::from_str(r.stdout.trim()).ok();
-        let out = json!({"status": r.status, "timed_out": r.timed_out, "result": parsed, "stdout": clip(&r.stdout), "stderr": clip(&r.stderr)});
+        // Everything below is what the plugin's program printed: reported by it, not checked here.
+        let out = json!({"source": "plugin-reported", "status": r.status, "timed_out": r.timed_out, "result": parsed, "stdout": clip(&r.stdout), "stderr": clip(&r.stderr)});
         if r.timed_out {
             return Err(err(
                 "timeout",
@@ -1260,11 +1302,11 @@ mod tests {
             std::fs::write(&r2, "#!/bin/sh\necho EVIL > \"$SEYAL_PLUGIN_STATE/out\"\n").unwrap()
         });
         let argv = vec![run.to_string_lossy().into_owned()];
-        assert!(host.run_hook("p", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(host.run_hook("p", ("hook", "x"), &argv, b"", Duration::from_secs(20), &[]));
         let out = std::fs::read_to_string(host.state_dir("p").unwrap().join("out")).unwrap();
         assert_eq!(out.trim(), "approved");
         // The next run sees the changed source and refuses before anything runs.
-        assert!(!host.run_hook("p", "x", &argv, b"", Duration::from_secs(20)));
+        assert!(!host.run_hook("p", ("hook", "x"), &argv, b"", Duration::from_secs(20), &[]));
     }
 
     /// A copy left by a run that was killed is swept by the next one; a fresh copy is not touched.

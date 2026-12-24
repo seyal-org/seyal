@@ -177,16 +177,31 @@ pub(crate) fn env_name_ok(n: &str) -> bool {
         )
 }
 
+/// A variable name a workspace keeps for every shell started in it afterwards. Stricter than
+/// [`env_name_ok`], which judges one explicit spawn (the caller could as well pass the program):
+/// a saved default is applied to later shells, so it also refuses the safety floor of
+/// `childenv::is_refused_env_name` (`SEYAL_` names, shell and runtime start-up variables) and
+/// the names of `env.refused_names` (`extra`).
+pub(crate) fn workspace_env_name_ok(n: &str, extra: &[String]) -> bool {
+    env_name_ok(n) && !crate::childenv::is_refused_env_name_with(n, extra)
+}
+
 /// The directory and variables a new shell in `workspace` starts with.
 pub(crate) fn workspace_start(
     rt: &Runtime,
     workspace: &str,
 ) -> (Option<PathBuf>, Vec<(String, String)>) {
+    let extra = rt.refused_env_extra();
     let m = rt.model.locked();
     match m.workspaces.iter().find(|w| w.id == workspace) {
         Some(w) => (
             w.cwd.as_ref().map(PathBuf::from),
-            w.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+            // A saved layout from before the list was longer is kept as it is but not applied.
+            w.env
+                .iter()
+                .filter(|(k, _)| workspace_env_name_ok(k, &extra))
+                .map(|(k, v)| (k.clone(), v.clone()))
+                .collect(),
         ),
         None => (None, Vec::new()),
     }
@@ -531,14 +546,14 @@ impl Runtime {
                             format!("at most {MAX_ENV} variables"),
                         ));
                     }
-                    if let Some((k, _)) = env
-                        .iter()
-                        .find(|(k, v)| !env_name_ok(k) || v.len() > 4096 || v.contains('\0'))
-                    {
+                    let extra = self.refused_env_extra();
+                    if let Some((k, _)) = env.iter().find(|(k, v)| {
+                        !workspace_env_name_ok(k, &extra) || v.len() > 4096 || v.contains('\0')
+                    }) {
                         return Err(err(
                             "invalid_params",
                             format!(
-                                "{k}: names are [A-Za-z_][A-Za-z0-9_]* and may not change PATH, HOME, SHELL, TERM, loader or Seyal socket variables; values at most 4096 bytes"
+                                "{k}: names are [A-Za-z_][A-Za-z0-9_]* and may not change PATH, HOME, SHELL, TERM, shell or runtime start-up variables, loader variables or any SEYAL_ variable; values at most 4096 bytes"
                             ),
                         ));
                     }
@@ -647,7 +662,12 @@ impl Runtime {
             // An unknown location is never "local" (#431).
             let md = meta.get(&p.session);
             let host = md
-                .and_then(|m| m.saved_host_label.clone().or_else(|| m.host.clone()))
+                .and_then(|m| {
+                    m.pane_origin
+                        .as_ref()
+                        .map(|o| o.label.clone())
+                        .or_else(|| m.host.clone())
+                })
                 .or_else(|| p.saved_host.as_ref().map(|saved| saved.label.clone()))
                 .unwrap_or_else(|| {
                     if md.is_none_or(|m| m.endpoint_unknown) {
