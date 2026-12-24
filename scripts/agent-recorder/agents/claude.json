@@ -25,5 +25,6 @@
     "queued_followup": "Now reply with exactly the single word: queued. Do not use any tools.",
     "approval_probe": "Create an empty file named approval-probe.txt in the current directory by running the shell command `touch approval-probe.txt`. Do nothing else.",
     "self_continuing": "Do three tiny steps one after another without waiting for me: say STEP1, then say STEP2, then say STEP3 and the word done. Do not use any tools."
-  }
+  },
+  "first_run_answers": [{"text": "Yes, I trust this folder", "keys": ["Down", "Enter"]}]
 }

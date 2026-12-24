@@ -829,6 +829,17 @@ class Runner:
         sys.stderr.write(self.a.get("pause_hint", "Type the key names you would press (e.g. `Enter`), `done` when finished, `abort` to stop this scenario.") + "\n")
         sys.stderr.write("Keys go to the agent's pane exactly as typed; the recorder answers nothing for you. `done` resumes, `abort` stops.\n")
         self.rec.emit("marker", "step", {"step": f"paused for person: {why}", "scenario_step": -1})
+        if self.a.get("_answer_first_run"):
+            # Opt-in (--answer-first-run): the person authorised answering the agent's known first-run
+            # dialogs (folder trust for the throwaway repository, hook review) from agent data.
+            self._first_run_count = getattr(self, "_first_run_count", 0)
+            for rule in self.a.get("first_run_answers", []):
+                if self._first_run_count < 6 and re.search(rule["text"], self.screen):
+                    self._first_run_count += 1
+                    self.d.ctl("agent.keys", {"agent": self.name, "keys": rule["keys"], "force": True})
+                    self.rec.emit("input", "keys", {"keys": rule["keys"], "by": "recorder (--answer-first-run)", "dialog": rule["text"]})
+                    time.sleep(1.5)
+                    return
         if not self.interactive:
             raise Blocked(f"needs a person ({why}) but no terminal is attached")
         while True:
@@ -869,6 +880,10 @@ class Runner:
                     self.pause("first-run dialog")
                     continue
                 if self.matches("ready_text"):
+                    # A banner can show before a first-run dialog renders: settle, then look again.
+                    time.sleep(3.0)
+                    if self.matches("pause_for_person_text") or self.matches("login_text"):
+                        continue
                     return
                 time.sleep(0.25)
             raise Blocked("agent never showed its ready screen (not installed correctly, not signed in, or patterns need updating)")
@@ -1121,6 +1136,7 @@ def run_matrix(d, agents, scenarios, kinds, ids, run_dir, repo, commit, args, in
             else:
                 print(f"== {s} / {k}")
                 notes.append("hooks " + ("present" if hp else "absent: no hook events were recorded; screen and process only"))
+                a["_answer_first_run"] = bool(getattr(args, "answer_first_run", False))
                 r = make_runner(d, a, sc, rec, repo, f"rec-{s}-{k}"[:40], interactive)
                 try:
                     result, why = r.run()
@@ -1572,6 +1588,7 @@ def build_parser():
         p.add_argument("--scenario", action="append")
         p.add_argument("--seyal-bin")
         p.add_argument("--install-hooks", action="store_true")
+        p.add_argument("--answer-first-run", action="store_true", help="answer the agents' known first-run dialogs from their data (folder trust of the throwaway repository, hook review)")
         if name == "run":
             p.add_argument("--out")
             p.add_argument("--yes", action="store_true", help="skip typing the confirmation; the plan is still printed")
