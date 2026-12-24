@@ -11,6 +11,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 5,
@@ -31,6 +32,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 9,
@@ -249,6 +251,13 @@
     "mcp",
     "list"
    ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "--scope",
+    "user",
+    "{name}"
+   ],
    "model_args": [
     "--model",
     "{}"
@@ -460,6 +469,11 @@
     "mcp",
     "list"
    ],
+   "mcp_remove": [
+    "mcp",
+    "remove",
+    "{name}"
+   ],
    "model_args": [
     "--model",
     "{}"
@@ -552,6 +566,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 8,
@@ -572,6 +587,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 7,
@@ -592,6 +608,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 3,
@@ -625,6 +642,7 @@
    },
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 0,
@@ -1243,6 +1261,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 4,
@@ -1287,6 +1306,7 @@
    "identify": [],
    "mcp_add": [],
    "mcp_list": [],
+   "mcp_remove": [],
    "model_args": [],
    "models": [],
    "order": 6,

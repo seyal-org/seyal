@@ -57,6 +57,7 @@ about = "Never asks: edits files and runs any command"
 [mcp]
 register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]
 list = ["claude", "mcp", "list"]
+remove = ["claude", "mcp", "remove", "--scope", "user", "{name}"]
 
 [capabilities]
 queue = true

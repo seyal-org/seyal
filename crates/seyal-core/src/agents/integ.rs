@@ -15,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::agents::manifest::{LegacyHooks, LegacyMechanism};
 use crate::childenv::run_bounded;
+use crate::integrations::Removal;
 use crate::platform::clip;
 use crate::platform::now_ms;
 use crate::redact::scrub;
@@ -39,6 +40,12 @@ pub const SPECS: &[ActionSpec] = &[
         description: "Merge (or remove) the report hooks in a JSON settings file (claude) or a managed notify block in a TOML config (codex) you name. Idempotent; leaves other keys; backs up first. Without confirm:true it only shows the change",
         scope: "approve",
         params: "{kind, path, op?:'install'|'uninstall', confirm?}",
+    },
+    ActionSpec {
+        name: "integration.unregister",
+        description: "Remove Seyal's MCP server from an agent CLI with the mcp_remove form of its manifest entry. Without confirm:true it only shows the command. Removing needs mcp.grant on; an entry that starts another existing install is kept unless any_install:true",
+        scope: "approve",
+        params: "{kind, any_install?, confirm?}",
     },
     ActionSpec {
         name: "agent.view_save",
@@ -524,6 +531,30 @@ fn merge_hooks(
     )
 }
 
+fn unregister(rt: &Arc<Runtime>, p: &Value) -> CallResult {
+    let kind = str_arg(p, "kind")?;
+    let confirm = p["confirm"] == true;
+    let manifest = rt.x_inner(|i| i.manifest.active.manifest.clone());
+    // The same consent registration needs (`mcp.grant`); a preview runs nothing and needs none.
+    if confirm && !rt.mcp_grant_enabled() {
+        return Err(err(
+            "denied",
+            "removing an MCP registration needs consent (mcp.grant). While it is off the shared mcp profile grants nothing; `seyalctl setup <kind> --remove --dry-run` shows the command to run yourself",
+        ));
+    }
+    let (removal, command) =
+        crate::integrations::unregister_in(&manifest, kind, p["any_install"] == true, !confirm);
+    let mut out = json!({"kind": kind, "outcome": removal.name(), "command": command,
+        "removable": removal != Removal::NotRemovable});
+    if let Removal::Failed(why) = &removal {
+        out["why"] = json!(scrub(why, &[]));
+    }
+    // The app registers again at its next start while this stays on; nothing is changed here.
+    let auto = rt.call("settings.get", json!({"key": "integrations.auto_register"}))?;
+    out["returns_at_start"] = json!(auto["value"] == true && rt.mcp_grant_enabled());
+    Ok(out)
+}
+
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
     handles(m).then(|| dispatch(rt, m, p))
 }
@@ -576,6 +607,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .or_else(|| profile_snippet(rt, kind))
                 .ok_or_else(|| err("unsupported", "no snippet for that kind"))
         }
+        "integration.unregister" => unregister(rt, &p),
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
             let Some(legacy) = legacy_hooks(rt, kind) else {

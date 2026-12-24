@@ -212,6 +212,7 @@ pub const UNTARGETED: &[&str] = &[
     "inbox.restore",
     "inbox.snooze",
     "integration.hook_install",
+    "integration.unregister",
     "integration.hook_snippet",
     "integration.inventory",
     "isolation.capabilities",

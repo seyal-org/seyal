@@ -599,6 +599,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "hooks.install",
             "hooks.uninstall",
             "integration.hook_install",
+            "integration.unregister",
             "market.install",
             "plugin.activate",
             "plugin.disable",
