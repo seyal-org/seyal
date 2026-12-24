@@ -40,7 +40,7 @@ Use `actions.list` for action names and scopes and `api.schema` for the machine-
 
 ## Limit the caller
 
-The socket is local to the operating-system account. To bind a connection to an issued grant, call `core.auth` with the token in `params.token`. Use one grant per connection and stop on authentication failure. `core.restrict` can further narrow a connection to scopes, actions, or targets. Its optional `grant`, which Seyal sends when a call comes from a grant on another machine, is an object `{id, ttl_secs?, approved?}`; any other value is refused and leaves the connection with no permissions. (**Not in release 2026.12.16**) These controls govern Seyal access within the same OS user account.
+The socket is local to the operating-system account. To bind a connection to an issued grant, call `core.auth` with the token in `params.token`. Use one grant per connection and stop on authentication failure. `core.restrict` can further narrow a connection to scopes, actions, or targets. Its optional `grant`, which Seyal sends when a call comes from a grant on another machine, is an object `{id, ttl_secs?, approved?}`; any other non-null value is refused and leaves the connection with no permissions. (**Not in release 2026.12.16**) These controls govern Seyal access within the same OS user account.
 
 ## Follow changes
 
