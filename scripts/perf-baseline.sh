@@ -32,6 +32,15 @@ for pair in runs:$runs timeout-secs:$timeout max-busy:$busy; do
     case ${pair#*:} in '' | *[!0-9]*) echo "perf-baseline: --${pair%%:*} must be a non-negative integer" >&2; exit 2 ;; esac
 done
 [ "$runs" -ge 1 ] || { echo "perf-baseline: --runs must be a positive integer" >&2; exit 2; }
+# An older revision checked out inside this repository would inherit this checkout's cargo config,
+# and with it the patched engine, while being recorded as the old commit. Refuse that.
+case $tree/ in
+    "$here"/?*)
+        [ -f "$tree/.cargo/config.toml" ] || [ ! -f "$here/.cargo/config.toml" ] || {
+            echo "perf-baseline: $tree predates the engine patches and sits inside $here, so it would be built with this checkout's patched engine. Check it out outside the repository." >&2
+            exit 2
+        } ;;
+esac
 
 fail=0
 die() { echo "perf-baseline: $*" >&2; exit 1; }
