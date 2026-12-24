@@ -702,6 +702,14 @@ impl Runtime {
                 format!("{method} is not among the actions this grant allows"),
             ));
         }
+        if crate::profiles::programs_withheld(caller, method, params) {
+            return Err(err(
+                "denied",
+                format!(
+                    "{method}: this grant may start a registered agent kind by name, not a program of its own (argv or command); that needs a person or a grant that names the action pane.new"
+                ),
+            ));
+        }
         if person_only(caller, method) {
             return Err(err(
                 "denied",

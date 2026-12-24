@@ -25,7 +25,7 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`. The terminal engine is built `ReleaseFast` by default (`LIBGHOSTTY_VT_SYS_OPTIMIZE`, set in `crates/seyal-core/.cargo/config.toml`); `scripts/fuzz.sh` builds it `ReleaseSafe` (Zig's safety checks) unless the variable is already set, and any build can set `ReleaseSafe` or `Debug` the same way.
 
 | CI step | Local command |
 | --- | --- |

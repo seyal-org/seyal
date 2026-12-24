@@ -7,6 +7,7 @@
 //! directory (unique per run, named by pid, time and counter) and removes exactly that directory again at exit. Child processes inherit the same environment.
 #![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
 
+pub mod known_fault;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 

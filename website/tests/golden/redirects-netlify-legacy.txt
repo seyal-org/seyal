@@ -12,6 +12,7 @@
 /seyal/configure/configuration/ /seyal/docs/configure/configuration/ 301!
 /seyal/configure/customize/ /seyal/docs/configure/customize/ 301!
 /seyal/configure/marketplace/ /seyal/docs/configure/marketplace/ 301!
+/seyal/configure/packs/ /seyal/docs/configure/packs/ 301!
 /seyal/configure/plugins/ /seyal/docs/configure/plugins/ 301!
 /seyal/configure/security/ /seyal/docs/configure/security/ 301!
 /seyal/help/platforms/ /seyal/docs/help/platforms/ 301!

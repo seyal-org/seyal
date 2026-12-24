@@ -891,3 +891,24 @@ fn input_a_child_does_not_read_is_counted_when_dropped() {
         "nothing was counted as dropped"
     );
 }
+
+#[test]
+fn a_panic_in_the_engine_loop_ends_the_session_and_records_why() {
+    // SYS-05: the loop runs under containment. The wake callback runs inside it, so a callback
+    // that panics once stands in for any fault in the loop.
+    let argv = ["/bin/sh".into(), "-c".into(), "echo hello; sleep 60".into()];
+    let armed = std::sync::atomic::AtomicBool::new(true);
+    let session = Session::spawn(&argv, 40, 5, move || {
+        if armed.swap(false, Ordering::SeqCst) {
+            panic!("engine fault for the test");
+        }
+    })
+    .unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !session.has_exited() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(session.has_exited(), "a dead engine must not look live");
+    let why = session.engine_fault().expect("the fault is recorded");
+    assert!(why.contains("engine fault for the test"), "{why}");
+}

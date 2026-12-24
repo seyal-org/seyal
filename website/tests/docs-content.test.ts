@@ -75,7 +75,7 @@ describe('legacy redirects', () => {
   it('has one 301 for every docs page except the old home (which is the marketing home now)', () => {
     const expected = docsPages().filter((p) => p.slug !== DOCS_HOME).map((p) => `/${p.slug}/`).sort();
     expect(LEGACY_DOCS_REDIRECTS.map((r) => r.from).sort()).toEqual(expected);
-    expect(LEGACY_DOCS_REDIRECTS.length).toBe(40);
+    expect(LEGACY_DOCS_REDIRECTS.length).toBe(41);
     for (const r of LEGACY_DOCS_REDIRECTS) {
       expect(r.to).toBe(`/docs${r.from}`);
       expect(r.status).toBe(301);

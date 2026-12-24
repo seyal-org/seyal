@@ -1,0 +1,8 @@
+{"id": "short", "description": "One short prompt, wait for the turn to settle.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "prompt", "prompt": "short"},
+  {"verb": "wait_text", "field": "working_text", "timeout": 20, "optional": true},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "turn"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "close"}]}

@@ -165,6 +165,11 @@
       "permanent": true
     },
     {
+      "source": "/seyal/configure/packs/",
+      "destination": "/seyal/docs/configure/packs/",
+      "permanent": true
+    },
+    {
       "source": "/seyal/configure/plugins/",
       "destination": "/seyal/docs/configure/plugins/",
       "permanent": true

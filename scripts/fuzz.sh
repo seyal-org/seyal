@@ -11,6 +11,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 export FUZZ_SCALE=${FUZZ_SCALE:-40}
+# The engine is built with safety checks here too (an out-of-bounds write is a panic, not silent
+# corruption); LIBGHOSTTY_VT_SYS_OPTIMIZE=Debug fuzzes it unoptimised.
+LIBGHOSTTY_VT_SYS_OPTIMIZE=${LIBGHOSTTY_VT_SYS_OPTIMIZE:-ReleaseSafe}
+export LIBGHOSTTY_VT_SYS_OPTIMIZE
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
 if [ "$#" -gt 0 ]; then bins="$*"; else
     bins="fuzz_protocol fuzz_terminal fuzz_stores fuzz_text fuzz_paths fuzz_runtime fuzz_agents"

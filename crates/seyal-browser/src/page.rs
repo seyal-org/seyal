@@ -467,14 +467,7 @@ impl Browser {
             .ok_or_else(|| CdpError::Protocol("attach returned no session".into()))?
             .to_string();
         let _ = self.shared.page_session.set(self.session.clone());
-        // A page may not write files into the person's folders (BRW-04). The browser keeps no
-        // download directory of its own, so every download is refused.
-        let _ = self.cdp.call(
-            None,
-            "Browser.setDownloadBehavior",
-            json!({"behavior": "deny"}),
-            CALL,
-        );
+        deny_downloads(&self.cdp);
         for (m, p) in [
             ("Page.enable", json!({})),
             ("Runtime.enable", json!({})),
@@ -934,6 +927,17 @@ impl Browser {
     }
 }
 
+/// A page may not write files into the person's folders (BRW-04). The browser keeps no download
+/// directory of its own, so every download is refused.
+fn deny_downloads(cdp: &Cdp) {
+    let _ = cdp.call(
+        None,
+        "Browser.setDownloadBehavior",
+        json!({"behavior": "deny"}),
+        CALL,
+    );
+}
+
 impl Drop for Browser {
     fn drop(&mut self) {
         self.close();
@@ -998,6 +1002,49 @@ const FOCUS_FOR_FILL: &str = r#"function(text) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fake browser on the other end of the pipes: answers each call with an empty result and
+    /// hands the requests to the test.
+    fn fake_browser() -> (Arc<Cdp>, std::sync::mpsc::Receiver<Value>) {
+        use std::{fs::File, io::Read, os::fd::OwnedFd};
+        let (to_fake, we_write) = std::io::pipe().unwrap();
+        let (we_read, fake_writes) = std::io::pipe().unwrap();
+        let cdp = Cdp::start(
+            File::from(OwnedFd::from(we_read)),
+            File::from(OwnedFd::from(we_write)),
+            Box::new(|_, _, _| {}),
+        )
+        .unwrap();
+        let (seen_tx, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let (mut from_us, mut to_us) = (to_fake, fake_writes);
+            let mut buf = Vec::new();
+            let mut b = [0u8; 1];
+            while from_us.read(&mut b).is_ok_and(|n| n == 1) {
+                if b[0] != 0 {
+                    buf.push(b[0]);
+                    continue;
+                }
+                let m: Value = serde_json::from_slice(&buf).unwrap();
+                buf.clear();
+                let reply = json!({"id": m["id"], "result": {}});
+                let _ = to_us.write_all(&[serde_json::to_vec(&reply).unwrap(), vec![0]].concat());
+                let _ = seen_tx.send(m);
+            }
+        });
+        (cdp, seen)
+    }
+
+    #[test]
+    fn a_page_is_told_to_refuse_every_download() {
+        // BRW-04
+        let (cdp, seen) = fake_browser();
+        deny_downloads(&cdp);
+        let m = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(m["method"], "Browser.setDownloadBehavior");
+        assert_eq!(m["params"]["behavior"], "deny");
+    }
 
     /// `browser.snapshot` may be taken again at will because it never takes a ref back.
     #[test]

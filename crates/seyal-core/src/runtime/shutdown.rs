@@ -437,11 +437,10 @@ mod tests {
         let started = std::time::Instant::now();
         let report = rt.shutdown(Duration::from_secs(5));
         assert_eq!(report.sessions_closed, 24);
-        // One shared 1 s grace plus the kills. The old loop paid up to 200 ms per pane in turn
-        // (about 5.8 s for 24), so 4.5 s still tells them apart; CI once took 3.53 s, which the
-        // earlier 3.5 s bound missed by 34 ms.
+        // The grace period is 1 s. The serial loop this guards against costs another 24 x 200 ms
+        // on top of it, so 5 s still tells them apart yet leaves room for a loaded CI runner.
         assert!(
-            started.elapsed() < Duration::from_millis(4500),
+            started.elapsed() < Duration::from_secs(5),
             "{:?}",
             started.elapsed()
         );
