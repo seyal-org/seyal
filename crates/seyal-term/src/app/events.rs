@@ -696,6 +696,10 @@ impl ApplicationHandler<UserEvent> for App {
                 self.window_focused = focused;
                 self.hints_modifiers_changed();
                 if focused {
+                    // X11 leaves the urgency hint set until the client clears it.
+                    if let Some(window) = &self.window {
+                        window.request_user_attention(None);
+                    }
                     self.panels.seen_pane = None;
                     self.mark_focused_seen();
                     self.take_over_sizing();
