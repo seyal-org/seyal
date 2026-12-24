@@ -1,0 +1,63 @@
+# Throwaway experiment: does the workspace build on the macos-26 runner label? Never merge.
+name: trial-macos-26
+on:
+  pull_request:
+    types: [labeled]
+
+concurrency:
+  group: trial-macos-26-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  trial-macos-26:
+    if: github.event.label.name == 'macos-26-trial'
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Versions
+        id: versions
+        shell: bash
+        run: |
+          sw_vers
+          xcodebuild -version
+          echo "sdk $(xcrun --show-sdk-version)"
+          uname -m
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-native
+      - name: Zig version
+        id: zig
+        continue-on-error: true
+        run: zig version
+      - name: Clippy workspace
+        id: clippy1
+        continue-on-error: true
+        run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
+      - name: Clippy latency-bench all targets
+        id: clippy2
+        continue-on-error: true
+        run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
+      - name: Clippy latency-bench bins
+        id: clippy3
+        continue-on-error: true
+        run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
+      - name: Tests
+        id: tests
+        continue-on-error: true
+        run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
+      - name: Summary
+        if: always()
+        shell: bash
+        env:
+          R_ZIG: ${{ steps.zig.outcome }}
+          R_C1: ${{ steps.clippy1.outcome }}
+          R_C2: ${{ steps.clippy2.outcome }}
+          R_C3: ${{ steps.clippy3.outcome }}
+          R_T: ${{ steps.tests.outcome }}
+        run: echo "SUMMARY zig=$R_ZIG clippy1=$R_C1 clippy2=$R_C2 clippy3=$R_C3 tests=$R_T"
