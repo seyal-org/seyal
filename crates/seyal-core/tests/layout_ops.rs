@@ -1158,8 +1158,13 @@ fn type_exit(rt: &std::sync::Arc<Runtime>, session: &str, code: u32) {
 }
 
 #[test]
-fn typing_exit_closes_the_pane_whatever_the_exit_code() {
+fn typing_exit_closes_the_pane_whatever_the_exit_code_when_set_to_always() {
     let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.close_on_exit","value":"always"}),
+    )
+    .unwrap();
     let (keep, gone, session) = shell_fixture(&rt);
     type_exit(&rt, &session, 0);
     wait_until("the exited pane closes", || !pane_ids(&rt).contains(&gone));
@@ -1175,19 +1180,23 @@ fn typing_exit_closes_the_pane_whatever_the_exit_code() {
 }
 
 #[test]
-fn clean_mode_keeps_a_failed_pane_until_close_on_exit_is_always() {
+fn the_default_closes_on_a_clean_exit_and_keeps_a_failed_pane_until_always() {
     let rt = Runtime::new();
-    let (_keep, failed, session) = shell_fixture(&rt);
-    rt.call(
-        "settings.set",
-        json!({"key":"mux.close_on_exit","value":"clean"}),
-    )
-    .unwrap();
+    let (keep, gone, clean_session) = shell_fixture(&rt);
+    type_exit(&rt, &clean_session, 0);
+    wait_until("a clean exit closes", || !pane_ids(&rt).contains(&gone));
+    let split = rt
+        .call("pane.split", json!({"pane":keep,"dir":"right"}))
+        .unwrap();
+    let (failed, session) = (
+        split["pane"].as_str().unwrap().to_owned(),
+        split["session"].as_str().unwrap().to_owned(),
+    );
     type_exit(&rt, &session, 3);
     std::thread::sleep(std::time::Duration::from_millis(1500));
     assert!(
         pane_ids(&rt).contains(&failed),
-        "clean mode keeps a failure"
+        "the default keeps a failure"
     );
     rt.call(
         "settings.set",

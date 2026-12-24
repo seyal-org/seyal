@@ -425,6 +425,7 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             "access.rs",
             // Only skips a refusal for the embedding application, which already holds every scope.
             "agents_api/blocked_input.rs",
+            "agents_api/blocked_input_faults_tests.rs",
             "agents_api/blocked_input_tests.rs",
             "runtime/call.rs"
         ],
