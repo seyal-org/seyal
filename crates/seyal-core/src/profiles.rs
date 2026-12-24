@@ -130,6 +130,8 @@ pub const ARBITRARY_PROGRAM: &[&str] = &[
     "pane.split",
     "pane.split_auto",
     "pane.restore",
+    // Replaces a restored session with the caller's own argv (`resume.run` re-gates through it).
+    "session.resume",
     "tab.create",
     // A fan starts one agent per attempt, each with an optional caller argv, and `fan.verify`
     // runs a caller argv in every attempt's worktree.
