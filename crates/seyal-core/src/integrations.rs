@@ -154,6 +154,15 @@ fn register_with(
                 vec![],
             );
         }
+        if report_other && let Some(other) = other_install_program(line, &forms) {
+            return (
+                Outcome::Failed(format!(
+                    "{NAME} is registered with {program} using {other}, which is not this install's {}. Remove the entry (see `{program} mcp --help`) and run setup again",
+                    forms[0]
+                )),
+                vec![],
+            );
+        }
         return (Outcome::AlreadyRegistered, vec![]);
     }
     let mut reg = crate::childenv::command(&cmd[0]);
