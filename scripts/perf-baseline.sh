@@ -64,6 +64,10 @@ if [ "$build" = 1 ]; then
         copied="$core_dir/examples/pty_flood.rs copied untracked from $(git -C "$here" rev-parse --short=12 HEAD)"
         echo "perf-baseline: copied $core_dir/examples/pty_flood.rs into $tree (untracked; the revision is unchanged)"
     fi
+    # A revision with engine patches needs its own patched source (its cargo config names it).
+    if [ -f "$tree/$core_dir/scripts/engine-source.sh" ]; then
+        sh "$tree/$core_dir/scripts/engine-source.sh" || die "cannot prepare the engine source in $tree"
+    fi
     echo "perf-baseline: building $sha with rustc $chan (log: $out/build.log)"
     # with-zig.sh re-enters its own directory, so pass the tree explicitly.
     withzig sh -c 'cd "$1" && cargo build --release --locked --workspace && cargo build --release --locked -p seyal-core --example pty_flood' _ "$tree" >"$out/build.log" 2>&1 \
