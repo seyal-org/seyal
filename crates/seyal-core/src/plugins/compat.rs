@@ -14,10 +14,10 @@ use std::{path::Path, sync::Arc};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::private::write_durable;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -40,9 +40,9 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "skill.install",
-        description: "Write the guide as SKILL.md into a directory you name (confirm:true). Refuses to overwrite a SKILL.md it did not generate",
+        description: "Write the guide as SKILL.md into a directory you name, or the short orchestration guide where a kind's manifest `instructions` says (kind). Without confirm:true it only shows the diff, path and a digest; confirm:true must repeat that digest and fails if the file changed. Refuses to overwrite a SKILL.md it did not generate",
         scope: "approve",
-        params: "{dir, confirm?}",
+        params: "{dir?, kind?, mcp?, digest?, confirm?}",
     },
     ActionSpec {
         name: "compat.verbs",
@@ -596,6 +596,34 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
     handles(m).then(|| dispatch(rt, m, p))
 }
 
+/// The context a plugin pane program receives: the pane it opens beside, its tab and workspace
+/// (only for a caller that is not limited to particular targets). `plugin.pane` takes no agent or
+/// selection, so those two are omitted, never filled in. See `plugins::context`.
+fn pane_context(rt: &Runtime, pane: &str) -> Vec<(&'static str, String)> {
+    use crate::plugins::context;
+    let mut env = Vec::new();
+    context::set(&mut env, "pane", pane);
+    if !crate::access::current().restricted() {
+        let m = rt.model.locked();
+        let found = m.workspaces.iter().find_map(|w| {
+            w.tabs.iter().find_map(|t| {
+                let mut ids = vec![];
+                if let Some(root) = &t.root {
+                    root.panes(&mut ids);
+                }
+                ids.iter()
+                    .any(|i| i == pane)
+                    .then(|| (w.id.clone(), t.id.clone()))
+            })
+        });
+        if let Some((w, t)) = found {
+            context::set(&mut env, "workspace", &w);
+            context::set(&mut env, "tab", &t);
+        }
+    }
+    env
+}
+
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "plugin.pane" => {
@@ -605,7 +633,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 str_arg(&p, "pane")?,
             );
             let argv = {
-                let pl = rt.plugins.locked();
+                let pl = rt.px().table.locked();
                 let s = pl
                     .items
                     .iter()
@@ -622,15 +650,23 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .argv
                     .clone()
             };
+            let ctx = pane_context(rt, pane);
+            let held = crate::plugins::focus::mark(rt, pane);
             let placement = p["placement"]
                 .as_str()
                 .or(p["dir"].as_str())
                 .unwrap_or("right");
             let r = match placement {
-                "right" | "down" => rt.call(
-                    "pane.split",
-                    json!({"pane": pane, "dir": placement, "argv": argv}),
-                )?,
+                "right" | "down" => {
+                    let env: serde_json::Map<String, Value> = ctx
+                        .iter()
+                        .map(|(k, v)| ((*k).to_string(), json!(v)))
+                        .collect();
+                    rt.call(
+                        "pane.split",
+                        json!({"pane": pane, "dir": placement, "argv": argv, "env": env}),
+                    )?
+                }
                 "tab" => {
                     let workspace = {
                         let m = rt.model.locked();
@@ -648,9 +684,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                             .map(|w| w.id.clone())
                             .ok_or_else(|| err("not_found", format!("no pane {pane}")))?
                     };
+                    // `tab.create` takes no environment, so the context goes by `env`, which runs
+                    // the same program with the same argv.
+                    let mut wrapped = vec!["/usr/bin/env".to_string()];
+                    wrapped.extend(ctx.iter().map(|(k, v)| format!("{k}={v}")));
+                    wrapped.extend(argv.iter().cloned());
                     rt.call(
                         "tab.create",
-                        json!({"workspace": workspace, "name": format!("{plugin}:{entry}"), "argv": argv}),
+                        json!({"workspace": workspace, "name": format!("{plugin}:{entry}"), "argv": if ctx.is_empty() { argv.clone() } else { wrapped }}),
                     )?
                 }
                 o => {
@@ -660,6 +701,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     ));
                 }
             };
+            // A plugin pane never takes the focus of a person who may be typing elsewhere.
+            if let Some(h) = &held {
+                let new_pane = r["pane"].as_str().unwrap_or_default();
+                crate::plugins::focus::restore(rt, h, new_pane, r["tab"].as_str());
+            }
             Ok(
                 json!({"opened": r, "plugin": plugin, "entry": entry, "placement": placement, "cleanup": "the process runs in the pane's PTY and ends when the pane closes"}),
             )
@@ -671,6 +717,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let topic = p["topic"].as_str().unwrap_or("overview");
             let text = if topic == "overview" {
                 overview()
+            } else if topic == "orchestrate" {
+                crate::orch_skill::guide()
             } else if topic == "errors" {
                 errors_text()
             } else {
@@ -685,6 +733,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 json!({"version": env!("CARGO_PKG_VERSION"), "topic": topic, "text": text, "generated": true, "external_instructions": false}),
             )
         }
+        "skill.install" if !p["kind"].is_null() => rt.install_orchestration_guide(&p),
         "skill.install" => {
             let dir = str_arg(&p, "dir")?;
             if !Path::new(dir).is_absolute() || !Path::new(dir).is_dir() {

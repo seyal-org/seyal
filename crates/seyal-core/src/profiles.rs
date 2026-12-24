@@ -33,7 +33,7 @@ pub struct Profile {
 pub const PROFILES: &[Profile] = &[
     Profile {
         name: "mcp",
-        description: "An MCP adapter driving the user's terminals: look at sessions, type, run jobs, manage panes and agents. No remote hosts unless the token names them; settings, config, keys, plugins and power are observe-only; no tokens, secrets or approvals.",
+        description: "An MCP adapter driving the user's terminals: look at sessions, type, manage panes and agents. It cannot run an arbitrary program as a job (`job.start`, `script.exec`): that needs a token whose scopes name control without this profile. No remote hosts unless the token names them; settings, config, keys, plugins and power are observe-only; no tokens, secrets or approvals.",
         scopes: &["read", "input", "task", "control"],
         only: None,
         max_ttl_secs: 7 * 24 * 3600,
@@ -114,6 +114,12 @@ const NEVER: &[&str] = &[
     "host.install_key",
 ];
 
+/// Never reached through a profile: they run any program (argv, cwd and env) of the person's
+/// account from the caller's own parameters. They need scope `control`, and a profile that
+/// grants `control` for managing panes and agents still leaves these out; only a token that
+/// names the scope itself, without a profile, holds them.
+pub const ARBITRARY_PROGRAM: &[&str] = &["job.start", "script.exec", "isolation.run"];
+
 impl Profile {
     fn covers(&self, scope: &str) -> bool {
         self.scopes.contains(&scope) || (scope == "task" && self.scopes.contains(&"control"))
@@ -139,7 +145,7 @@ impl Profile {
                             || !OBSERVE_ONLY.iter().any(|f| a.name.starts_with(f)))
                 })
             })
-            .filter(|a| !NEVER.contains(&a.name))
+            .filter(|a| !NEVER.contains(&a.name) && !ARBITRARY_PROGRAM.contains(&a.name))
             .filter(|a| hosts || !has_host_target(a.name))
             .map(|a| a.name.to_string())
             .collect();
@@ -157,7 +163,15 @@ impl Profile {
             "name": self.name, "description": self.description, "scopes": self.scopes,
             "action_count": actions.len(), "targets": self.targets,
             "max_ttl_secs": self.max_ttl_secs,
-            "opt_in": "none of this is held until a person issues a grant from the profile (token.issue, confirm:true)",
+            "opt_in": if self.name == "mcp" {
+                "held by an adapter without a token while mcp.grant is on (it is on by default for a fresh install), and by any grant made from the profile (token.issue, confirm:true)"
+            } else {
+                "none of this is held until a person issues a grant from the profile (token.issue, confirm:true)"
+            },
+            "excluded_programs": ARBITRARY_PROGRAM,
+            "runs_programs": actions.iter().filter(|a| crate::policy::of_name(a).is_some_and(|p| p.effect == Effect::Execute)).collect::<Vec<_>>(),
+            "dynamic_actions": self.dynamic.then_some("also every action an application or an approved plugin registers at run time, up to this profile's scopes (@dynamic); a plugin action needs at least task"),
+            "tool_list": "the mcp.profile, mcp.tools_allow and mcp.tools_deny settings change which tools the MCP server lists, not what this profile may call",
             "isolation": access::isolation_status()["managed_callers"],
             "isolation_note": "same OS user: scopes and actions limit a well-behaved client, not a hostile process of this user",
         });

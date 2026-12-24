@@ -28,6 +28,9 @@ pub mod proto;
 pub mod screen_client;
 pub mod socket;
 pub mod sync;
+// Lets `tests/common` name this crate the way the integration tests do, when unit tests include it.
+#[cfg(test)]
+extern crate self as seyal_core;
 /// Private roots and exact-path cleanup for unit tests (the same code as `tests/common`).
 #[cfg(all(test, feature = "runtime"))]
 #[path = "../tests/common/mod.rs"]
@@ -67,10 +70,16 @@ runtime_modules! {
     pub mod mcp;
     mod mcp_tools;
     mod consent;
+    pub mod device_policy;
     mod pane_env;
     mod pane_peer;
     mod pane_new;
+    mod agent_path;
+    mod cli_link;
+    mod orch_skill;
+    mod orch_view;
     mod pane_spawn;
+    pub mod packs;
     pub mod paging;
     pub mod policy;
     mod power;
@@ -113,6 +122,8 @@ runtime_modules! {
     pub mod terminal;
     pub mod themes;
     pub mod untargeted;
+    pub(crate) mod untracked;
+    pub(crate) mod usage;
     pub mod userconfig;
     mod userconfig_edit;
     pub mod vcs;

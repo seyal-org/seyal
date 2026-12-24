@@ -109,9 +109,20 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `agents.autodetect` | `true` | Notice agents you start in a pane by the program's name. |
 | `agents.auto_tab_cap` | `4` | New agents split the pane until the tab holds this many, then open a tab. 0 never opens one for that reason. |
 | `agents.auto_scheme` | `"longest_side"` | Split the longer side of the focused pane, or follow the tab's own scheme. |
+| `agents.max_parallel_turns` | `4` | Most tasks one orchestrating agent may have running at once. More needs your approval. |
+| `agents.approval_rules` | `""` | Rules that answer an approval prompt of an agent started below another one, without asking you. A JSON list such as `[{"rule":"my-rule","digest":"…","decision":"approve"}]`. It applies only to a prompt rule whose author marked it `auto` and anchored to the last screen line; `agent.blocked` shows the rule id and its digest. Everything else asks you. Only you can change it; a change in the config file is held until you approve it. |
+| `agents.command_path` | `""` | Folders searched first for the program of an agent you start. Seyal also uses this app's folders and the ones your login shell reports. Separate them with commas. |
 | `agents.spawn_max_children` | `4` | Most panes a tool inside a pane may start below it. More needs your approval. |
 | `agents.spawn_max_depth` | `2` | Deepest spawn tree a tool may create. Deeper needs your approval. |
+| `agent.draft_wait_secs` | `120` | Text queued for an agent waits while you have an unsent draft in its input. After this long the task shows it is waiting for you; nothing is typed meanwhile. |
+| `agent.task_wait_secs` | `600` | How long a task or handover waits for its agent to take the text, and the longest one `agent.await` call. A call can set its own. When it runs out the task shows it timed out; work already started is not stopped. |
 | `agent.human_grace_secs` | `3` | Automation waits this long after you last typed. |
+| `budget.run_tokens` | `0` | Token budget (input plus output) for one run. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
+| `budget.run_enforce` | `"warn"` | When the run budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
+| `budget.team_tokens` | `0` | Token budget (input plus output) for one team. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
+| `budget.team_enforce` | `"warn"` | When the team budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
+| `budget.day_tokens` | `0` | Token budget (input plus output) for one day. 0 is no budget, the default. Usage an agent does not report is not counted. (Not in release 2026.12.16) |
+| `budget.day_enforce` | `"warn"` | When the day budget is reached: `warn`, `ask` before the next start, or `stop` the next start. Running work is never ended. (Not in release 2026.12.16) |
 | `integrations.auto_register` | `true` | Attempt to register Seyal’s tool server with installed agent tools at startup. The development branch also requires `mcp.grant` to be on. (**Not in release 2026.12.16**) |
 | `integrations.auto_register_status` | `"Not run"` | The outcome Seyal recorded for the latest automatic registration. |
 
@@ -128,6 +139,17 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `ui.toasts` | `"important"` | Important shows errors, agents that need you or fail, and brief feedback. All adds finished-agent pop-ups. Off hides these pop-ups and prevents the background service from scheduling further agent notifications. Already scheduled notifications can still arrive. An agent that needs input and an approval card still appear. Requests remain in the inbox. (**Not in release 2026.12.16**) |
 | `ui.attention_snooze_minutes` | `60` | How long **Snooze** hides a pane's failed, exited or finished status, in minutes (1 to 1440). Set it in the config file only, for example `attention_snooze_minutes = 15` under `[ui]`. The status comes back quietly when the time is up, and at once if the pane shows a new outcome. (**Not in release 2026.12.16**) |
 | `term.bell` | `"visual"` | How a bell from a program is announced: its BEL, or (**Not in release 2026.12.16**) an OSC 9 or OSC 777 notification. |
+
+### Packs
+
+| Key | Default | Use |
+| --- | --- | --- |
+| `packs.review` | `"on"` | `on` or `off` for the Review (work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints, git helpers) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.remote` | `"on"` | `on` or `off` for the Remote (saved hosts, remote execution and files, port forwards, compose, services) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.plugins` | `"on"` | `on` or `off` for the Plugins (plugins, marketplace, skills, bridges, compatibility verbs, blocks, views and plugin actions) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.teamwork` | `"on"` | `on` or `off` for the Teamwork (delegation, handover, results, mail, fan-out, dispatch, tasks, threads, context) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.automation` | `"on"` | `on` or `off` for the Automation (jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools, job secrets) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
+| `packs.browser` | `"on"` | `on` or `off` for the Browser (the agent browser) feature group. Off refuses its actions, keeps its data, and cannot be set while another group that is on needs it. Only you can change it: a program needs your approval. (Not in release 2026.12.16) |
 
 ### Privacy & recording
 
@@ -183,6 +205,9 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `update.release_source` | `""` | HTTPS endpoint for manual and automatic window update checks. It must return JSON with a valid calendar version in `tag_name`. Empty uses the project’s GitHub releases. Pass a `source` argument to [override the CLI check](/help/updates/). Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `core.restore` | `"on"` | When Seyal's background service starts, recreate the saved layout with fresh shells. |
 | `core.restore_card` | `true` | After a restart, ask once whether to start each program that can be resumed. Nothing starts unless you choose it. |
+| `core.max_sessions` | `256` | Most terminal sessions held at once, from 1 to 1024. A new one past it is refused as busy. |
+| `core.max_connections` | `128` | Most client connections held at once, from 1 to 1024. A new one past it is refused as busy. |
+| `core.max_waiting` | `96` | Most requests that wait for an event, a screen change or a timeout at once, from 1 to 512. One past it is refused as busy. |
 
 ### Connections
 
@@ -229,6 +254,8 @@ Set these limits in the config file. The development Settings window exposes som
 | `agents.detect_interval_ms` | `1000` | How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms. |
 | `browser.max_instances` | `4` | How many agent browsers may be open together. Typical: 4. |
 | `jobs.retention_secs` | `3600` | How long a finished job and its log are kept. A job can set its own time. Typical: 1 hour. |
+| `state.backup_days` | `90` | Seyal leaves older copies beside its saved files (for example after an upgrade or when a damaged file is set aside). They are removed after this many days, checked at start and every hour. 0 keeps them for ever. Your saved files are never removed, and Delete my data still removes the copies at once. Once a copy is gone, rolling that file back to it is no longer possible. (Not in release 2026.12.16) |
+| `env.refused_names` | `""` | Variable names a workspace or pane may not set, in addition to the names Seyal always refuses (such as `PATH`, `SEYAL_` names and loader variables). Separate names with commas; end a name with `*` to refuse every name starting with it. It can only add to Seyal's list. An entry that is not a variable name is reported by the config check. (Not in release 2026.12.16) |
 | `mux.minimum_pane_cells` | `8` | A pane cannot be resized below this many columns and rows. Typical: 8. |
 | `remote.activity_max_bytes` | `4194304` | Largest size of the local record of what ran on other machines. The oldest entries go first. Typical: 4 MB. (Not in release 2026.12.16) |
 | `remote.transfer_max_bytes` | `4294967296` | The largest file one upload or download may move. A larger file is refused before anything is sent. Typical: 4 GB. (Not in release 2026.12.16) |

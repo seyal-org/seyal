@@ -6,6 +6,7 @@
 /seyal/agents/coordination/ /seyal/docs/agents/coordination/ 301!
 /seyal/agents/integrations/ /seyal/docs/agents/integrations/ 301!
 /seyal/agents/side-by-side/ /seyal/docs/agents/side-by-side/ 301!
+/seyal/agents/usage/ /seyal/docs/agents/usage/ 301!
 /seyal/build/agent-reporting/ /seyal/docs/build/agent-reporting/ 301!
 /seyal/configure/config-reference/ /seyal/docs/configure/config-reference/ 301!
 /seyal/configure/configuration/ /seyal/docs/configure/configuration/ 301!

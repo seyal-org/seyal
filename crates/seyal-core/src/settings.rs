@@ -33,10 +33,12 @@ pub struct Def {
 /// Settings only a person may change: the MCP grant; the two that let Seyal contact a host on its
 /// own (the update check and where it asks); and every `timeline.*` key, because each changes
 /// what is recorded or how long it is kept (turning snapshots on exposes past screens, turning
-/// anything off or shrinking the age erases records). A caller without `approve` cannot set or
-/// reset them.
-pub(crate) const CONSENT_KEYS: [&str; 10] = [
+/// anything off or shrinking the age erases records); and every `packs.<id>` key, because a pack
+/// is a group of actions only a person may switch (on or off). A caller without `approve` cannot
+/// set or reset them.
+pub(crate) const CONSENT_KEYS: [&str; 17] = [
     "mcp.grant",
+    "agents.approval_rules",
     "update.auto_check",
     "update.release_source",
     "timeline.states",
@@ -46,6 +48,12 @@ pub(crate) const CONSENT_KEYS: [&str; 10] = [
     "timeline.pane_bytes",
     "timeline.total_bytes",
     "timeline.max_age_mins",
+    "packs.review",
+    "packs.remote",
+    "packs.plugins",
+    "packs.teamwork",
+    "packs.automation",
+    "packs.browser",
 ];
 
 pub(crate) fn is_consent_key(key: &str) -> bool {
@@ -112,6 +120,22 @@ pub(crate) fn validate(d: &Def, v: &Value) -> Result<(), String> {
         let (ok, bad) = crate::workspace::keys::parse_prefixes(text);
         if !bad.is_empty() || (ok.len() == 1 && text.trim().is_empty()) {
             return Err(format!("keys.prefix: {}", bad.join("; ")));
+        }
+    }
+    if d.key == "env.refused_names"
+        && let Some(text) = v.as_str()
+    {
+        let (ok, bad) = crate::childenv::parse_refused_extra(text);
+        if let Some(b) = bad.first() {
+            return Err(format!(
+                "env.refused_names: {b:?} is not a variable name (letters, digits and _, not starting with a digit, optionally ending in *)"
+            ));
+        }
+        if ok.len() > crate::childenv::MAX_EXTRA_REFUSED {
+            return Err(format!(
+                "env.refused_names: at most {} entries",
+                crate::childenv::MAX_EXTRA_REFUSED
+            ));
         }
     }
     if d.key == "palette.favorites"
@@ -202,6 +226,9 @@ pub struct Settings {
     pub(crate) dirty: std::sync::Arc<std::sync::atomic::AtomicU64>,
     /// What a person approved for each consent key, and what they declined (`consent.rs`).
     pub(crate) consent: crate::consent::Consent,
+    /// Values an administrator's device policy forces (`device_policy`). They override what is
+    /// stored without changing it, so removing the policy restores the person's own values.
+    pub(crate) locks: BTreeMap<String, Value>,
 }
 
 /// On-disk schema of settings.json (0 was the bare map).
@@ -230,6 +257,7 @@ impl Settings {
             store: Default::default(),
             dirty: Default::default(),
             consent: Default::default(),
+            locks: BTreeMap::new(),
         };
         let mut loaded: BTreeMap<String, Value> = BTreeMap::new();
         if let Some(f) = &s.file {
@@ -281,6 +309,9 @@ impl Settings {
     /// The value a client sees and where it comes from.
     pub fn get_for(&self, key: &str, client: Option<&str>) -> Option<(Value, &'static str)> {
         let d = DEFS.iter().find(|d| d.key == key)?;
+        if let Some(v) = self.locks.get(key) {
+            return Some((v.clone(), "policy"));
+        }
         if let Some(v) = client
             .and_then(|c| self.per_client.get(c))
             .and_then(|m| m.get(key))
@@ -301,6 +332,15 @@ impl Settings {
         )
     }
 
+    /// Installs the device policy's forced values (once, at construction).
+    pub(crate) fn install_locks(&mut self, locks: BTreeMap<String, Value>) {
+        if locks.is_empty() {
+            return;
+        }
+        self.locks = locks;
+        self.renew_opt_in();
+    }
+
     /// An integer setting, kept within the range its definition allows; None for a key that is
     /// not an integer setting.
     pub(crate) fn int(&self, key: &str) -> Option<i64> {
@@ -314,6 +354,9 @@ impl Settings {
 
     pub fn get(&self, key: &str) -> Option<Value> {
         let d = DEFS.iter().find(|d| d.key == key)?;
+        if let Some(v) = self.locks.get(key) {
+            return Some(v.clone());
+        }
         Some(
             self.values
                 .get(key)
@@ -388,6 +431,9 @@ struct Set {
     client: Option<String>,
     #[serde(default)]
     config: bool,
+    /// Needed to turn a pack off while it holds live objects (running jobs, open browsers).
+    #[serde(default)]
+    confirm: bool,
 }
 #[derive(Deserialize, Default)]
 struct Query {
@@ -472,6 +518,19 @@ fn example_toml(d: &Def) -> String {
 /// is added after the settings lock is released and only for the rows a reply returns.
 fn bare_row(d: &Def, s: &Settings, client: Option<&str>) -> Value {
     row(d, s, client, false)
+}
+
+/// A setting's value as a read shows it: a string that matches a secret rule (the key names a
+/// secret, or the text looks like a credential) is masked. No setting is meant to hold one; this
+/// keeps a pasted credential from being read back through `settings.get` or `config.print`.
+pub(crate) fn shown_value(key: &str, v: Value) -> Value {
+    match v {
+        Value::String(s) if !s.is_empty() && crate::redact::is_secret_key(key) => {
+            Value::String("[redacted]".into())
+        }
+        Value::String(s) => Value::String(crate::redact::scrub(&s, &[])),
+        other => other,
+    }
 }
 
 fn self_get(st: &Settings, key: &str) -> Value {
@@ -619,6 +678,7 @@ impl Runtime {
                     v["presentation"] = crate::settings_meta::presentation(d);
                 }
                 v["key"] = json!(a.key);
+                v["value"] = shown_value(&a.key, v["value"].take());
                 Ok(v)
             }
             "settings.set" => {
@@ -631,6 +691,12 @@ impl Runtime {
                 // Consent switches are a person's: a caller without `approve` (every profile and
                 // token) cannot turn one on, whatever else it may do to settings.
                 require_consent(d.key)?;
+                if let Some(e) = self.device_policy.refusal(d.key, d.key) {
+                    return Err(e);
+                }
+                if let Some(new) = a.value.as_str() {
+                    self.pack_switch_allowed(d.key, new, a.confirm)?;
+                }
                 let _config_gate = a.config.then(crate::userconfig_edit::gate);
                 let (changed, seq) = {
                     let mut s = self.settings.locked();
@@ -691,6 +757,9 @@ impl Runtime {
                         json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
                     );
                 }
+                if changed && a.client.is_none() {
+                    self.pack_setting_changed(&a.key);
+                }
                 if is_consent_key(&a.key) {
                     self.consent_settle();
                 }
@@ -730,6 +799,27 @@ impl Runtime {
                 };
                 for k in &keys {
                     require_consent(k)?;
+                }
+                // A named key that the device policy locks is refused; a section or `all` leaves
+                // the locked keys alone (their stored values stay, the lock still applies).
+                let keys: Vec<&'static str> = if a.key.is_some() {
+                    if let Some(e) = keys.iter().find_map(|k| self.device_policy.refusal(k, k)) {
+                        return Err(e);
+                    }
+                    keys
+                } else {
+                    keys.into_iter()
+                        .filter(|k| self.device_policy.lock(k).is_none())
+                        .collect()
+                };
+                for k in &keys {
+                    if let Some(d) = DEFS.iter().find(|d| d.key == *k) {
+                        self.pack_switch_allowed(
+                            k,
+                            (d.default)().as_str().unwrap_or(""),
+                            a.confirm,
+                        )?;
+                    }
                 }
                 if keys.len() > 1 && !a.confirm {
                     return Err(err(
@@ -787,6 +877,9 @@ impl Runtime {
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),
                     );
+                }
+                for k in &changed {
+                    self.pack_setting_changed(k);
                 }
                 if keys.iter().any(|k| is_consent_key(k)) {
                     self.consent_settle();

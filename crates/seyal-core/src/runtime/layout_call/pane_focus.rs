@@ -69,12 +69,11 @@ impl Runtime {
                     .and_then(|m| m.environment.clone());
                 let saved_host = self.st.meta.locked().get(&a.session).and_then(|metadata| {
                     metadata
-                        .saved_host_id
+                        .pane_origin
                         .as_ref()
-                        .zip(metadata.saved_host_label.as_ref())
-                        .map(|(id, label)| crate::layout::SavedHost {
-                            id: id.clone(),
-                            label: label.clone(),
+                        .map(|origin| crate::layout::SavedHost {
+                            id: origin.id.clone(),
+                            label: origin.label.clone(),
                             endpoint: metadata.host.clone().unwrap_or_default(),
                         })
                 });

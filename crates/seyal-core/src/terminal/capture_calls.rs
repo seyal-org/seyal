@@ -56,12 +56,7 @@ impl Runtime {
             let timed_out = !finished && Instant::now() >= end;
             if finished || timed_out {
                 let mut out = screen_text(&snap.screen);
-                if out.len() > 64 * 1024 {
-                    out = out[out.len() - 64 * 1024..].to_string();
-                    while !out.is_char_boundary(0) {
-                        out.remove(0);
-                    }
-                }
+                out = tail_at_boundary(out, 64 * 1024);
                 return Ok(json!({"mode": "submit", "submitted": true, "command": cmd,
                     "completion": if timed_out { "timeout" } else { completion }, "timed_out": timed_out,
                     "exit": if completion == "mark" { json!(snap.screen.last_exit) } else { Value::Null },
@@ -427,4 +422,31 @@ impl Runtime {
     }
 
     // ---- tape --------------------------------------------------------------------------------
+}
+
+/// The last `max` bytes of `text`, starting on a character boundary (HNA-05).
+fn tail_at_boundary(text: String, max: usize) -> String {
+    if text.len() <= max {
+        return text;
+    }
+    let mut cut = text.len() - max;
+    while !text.is_char_boundary(cut) {
+        cut += 1;
+    }
+    text[cut..].to_string()
+}
+
+#[cfg(test)]
+mod tail_tests {
+    use super::tail_at_boundary;
+
+    #[test]
+    fn the_cut_never_splits_a_character() {
+        let text = "é".repeat(40_000); // 2 bytes each: the 64 KiB cut can land mid-character
+        for extra in 0..3 {
+            let t = format!("{}{}", "a".repeat(extra), text);
+            let cut = tail_at_boundary(t, 64 * 1024 + 1);
+            assert!(cut.len() <= 64 * 1024 + 1 && cut.chars().all(|c| c == 'é' || c == 'a'));
+        }
+    }
 }

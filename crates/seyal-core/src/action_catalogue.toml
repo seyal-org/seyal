@@ -750,6 +750,18 @@ description = "Hold off idle sleep while Seyal runs; off at every start."
 group = "Settings"
 visibility = "primary"
 
+["packs.list"]
+title = "Show Feature Packs"
+description = "List the feature packs and whether each is on, idle or off."
+group = "Settings"
+visibility = "automation"
+
+["policy.status"]
+title = "Show Device Policy"
+description = "Show the administrator's device policy: its sources, what it locks and why."
+group = "Settings"
+visibility = "automation"
+
 ["power.status"]
 title = "Show Keep Mac Awake"
 description = "Show whether the Mac is being kept awake."
@@ -947,6 +959,30 @@ visibility = "automation"
 ["bulk.transfer"]
 title = "Transfer Large Data"
 description = "Send or fetch data too big for one message."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.guide"]
+title = "Orchestration Guide"
+description = "How an agent drives other agents and panes here."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.task"]
+title = "Give a Task to an Agent"
+description = "Send work to an agent and follow it."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.await"]
+title = "Wait for Tasks"
+description = "Wait for the tasks you gave to finish."
+group = "Advanced tools"
+visibility = "automation"
+
+["agent.task_cancel"]
+title = "Cancel a Task"
+description = "Stop a task and what its agent started."
 group = "Advanced tools"
 visibility = "automation"
 

@@ -375,6 +375,9 @@ pub(super) fn failure_title(catalogue_title: Option<&str>, action: &str) -> Stri
 /// A failed call as plain words plus technical detail. The words are Core's own message; the
 /// action name and code go in the detail, never in the headline.
 pub(super) fn failure(action: &str, code: &str, message: &str) -> (String, Option<String>) {
+    // A pack refusal carries its machine-readable detail at the end of the message: the person
+    // reads the words, the detail goes behind the disclosure.
+    let (message, pack) = split_pack_refusal(code, message.trim());
     let message = message.trim();
     let mut text = crate::app::text_safe::clean(message);
     if let Some(first) = text.get(..1) {
@@ -387,14 +390,35 @@ pub(super) fn failure(action: &str, code: &str, message: &str) -> (String, Optio
     if !text.ends_with(['.', '!', '?']) {
         text.push('.');
     }
-    (
-        text,
-        Some(if action.is_empty() {
-            format!("Error code: {code}")
-        } else {
-            format!("{action} failed with code {code}")
-        }),
-    )
+    let mut detail = if action.is_empty() {
+        format!("Error code: {code}")
+    } else {
+        format!("{action} failed with code {code}")
+    };
+    if let Some(pack) = pack {
+        detail.push_str(&format!(" (pack {pack}, off)"));
+    }
+    (text, Some(detail))
+}
+
+/// Core's refusal of an action whose pack is off ends its message with one JSON object
+/// (`{"pack":..,"reason":"pack_off",..}`, the wire format Core documents for `disabled`). Returns
+/// the words before it and the pack id; any other message comes back unchanged.
+pub(super) fn split_pack_refusal<'a>(code: &str, message: &'a str) -> (&'a str, Option<String>) {
+    if code != "disabled" {
+        return (message, None);
+    }
+    let Some(at) = message.rfind(" {") else {
+        return (message, None);
+    };
+    let detail: Option<serde_json::Value> = serde_json::from_str(&message[at + 1..]).ok();
+    match detail {
+        Some(d) if d["reason"] == "pack_off" => (
+            &message[..at],
+            Some(d["pack"].as_str().unwrap_or("").to_owned()),
+        ),
+        _ => (message, None),
+    }
 }
 
 pub(super) type Rect = [f32; 4];
@@ -584,6 +608,25 @@ mod tests {
 
     fn now() -> Instant {
         Instant::now()
+    }
+
+    #[test]
+    fn a_pack_refusal_shows_its_words_and_keeps_the_machine_detail_behind_the_disclosure() {
+        let message = "the Remote pack is off; a person can turn it on (setting packs.remote) {\"pack\":\"remote\",\"reason\":\"pack_off\",\"can_enable_by\":\"person\"}";
+        let (text, detail) = failure("host.add", "disabled", message);
+        assert_eq!(
+            text,
+            "The Remote pack is off; a person can turn it on (setting packs.remote)."
+        );
+        assert_eq!(
+            detail.as_deref(),
+            Some("host.add failed with code disabled (pack remote, off)")
+        );
+        // Another `disabled` (no pack detail) and other codes keep their message as it is.
+        let (text, _) = failure("x", "disabled", "agent mode is off {not json}");
+        assert_eq!(text, "Agent mode is off {not json}.");
+        let (text, _) = failure("x", "denied", "no {\"reason\":\"pack_off\"}");
+        assert!(text.contains('{'));
     }
 
     #[test]

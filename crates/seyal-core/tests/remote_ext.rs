@@ -1372,6 +1372,108 @@ fn a_remote_pane_row_names_its_host_and_a_local_one_does_not() {
 #[path = "remote_ext/saved_host_panes.rs"]
 mod saved_host_panes;
 
+/// EXT-04: only the connect step asks for a master; every other run says `ControlMaster=no`
+/// (a user's `ControlMaster auto` cannot make one that outlives us).
+#[test]
+fn only_the_connect_step_may_become_a_control_master() {
+    let (r, _d) = rt_in("master-no");
+    let h = add(&r, "m", "mno.ok", json!({}));
+    ok(&r, "host.connect", json!({"host_id": h}));
+    ok(&r, "host.exec", json!({"host_id": h, "command": "true"}));
+    let lines = log_lines("mno.ok");
+    assert!(!lines.is_empty());
+    for l in &lines {
+        if l.contains("ControlMaster=yes") {
+            let (yes, no) = (l.find("ControlMaster=yes"), l.find("ControlMaster=no"));
+            assert!(yes < no || no.is_none(), "yes must come first: {l}");
+        } else {
+            assert!(l.contains("ControlMaster=no"), "{l}");
+        }
+    }
+    assert!(lines.iter().any(|l| l.contains("ControlMaster=yes")));
+}
+
+/// EXT-05: a reverse forward to anything but this machine's loopback needs approve.
+#[test]
+fn a_reverse_forward_beyond_loopback_needs_approve() {
+    let (r, _d) = rt_in("rev-approve");
+    let h = add(&r, "f", "revap.ok", json!({}));
+    ok(&r, "host.connect", json!({"host_id": h}));
+    let req = |target: &str, port: u16| json!({"host_id": h, "direction": "reverse", "listen_port": port, "target_host": target, "target_port": 22});
+    let mut c = Caller::full();
+    c.scopes = vec!["read".into(), "control".into()];
+    let denied = access::with_caller(Some(c.clone()), || {
+        r.call("forward.open", req("10.9.8.7", 9200))
+    });
+    assert_eq!(denied.expect_err("lan target").code, "denied");
+    let own = access::with_caller(Some(c), || r.call("forward.open", req("127.0.0.1", 9201)));
+    assert_eq!(own.unwrap()["kind"], "reverse");
+    // A caller with approve (the person) may.
+    let lan = ok(&r, "forward.open", req("10.9.8.7", 9202));
+    assert!(
+        lan["note"]
+            .as_str()
+            .unwrap()
+            .contains("remote host's loopback")
+    );
+}
+
+/// EXT-06: probes (host.check, host.ports) never pass -A, even for a profile that opts in.
+#[test]
+fn probes_never_forward_the_agent() {
+    let (r, _d) = rt_in("probe-a");
+    let h = add(&r, "a", "probea.ok", json!({"forward_agent": true}));
+    ok(&r, "host.connect", json!({"host_id": h}));
+    let _ = r.call("host.check", json!({"host_id": h}));
+    let _ = r.call("host.ports", json!({"host_id": h}));
+    let probes: Vec<String> = log_lines("probea.ok")
+        .into_iter()
+        .filter(|l| !l.contains("-O ") && !l.contains("ControlMaster=yes"))
+        .collect();
+    assert!(!probes.is_empty());
+    for l in probes {
+        assert!(!l.split_whitespace().any(|w| w == "-A"), "{l}");
+    }
+}
+
+/// EXT-08: remote.write_file keeps an existing file's mode and refuses to replace a symlink.
+#[test]
+fn remote_write_file_keeps_the_mode_and_refuses_a_symlink() {
+    let (r, d) = rt_in("write-mode");
+    let f = d.join("target.sh");
+    std::fs::write(&f, "old").unwrap();
+    std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ok(
+        &r,
+        "remote.write_file",
+        json!({"host": "wm.ok", "path": f, "text": "new"}),
+    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+    assert_eq!(
+        std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
+    let link = d.join("link");
+    std::os::unix::fs::symlink(&f, &link).unwrap();
+    let e = r
+        .call(
+            "remote.write_file",
+            json!({"host": "wm.ok", "path": link, "text": "x"}),
+        )
+        .expect_err("symlink target");
+    assert!(
+        e.message.contains("symlink") || e.code != "ok",
+        "{}",
+        e.message
+    );
+    assert!(
+        std::fs::symlink_metadata(&link)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
+    assert_eq!(std::fs::read_to_string(&f).unwrap(), "new");
+}
 #[path = "remote_ext/install_key.rs"]
 mod install_key;
 

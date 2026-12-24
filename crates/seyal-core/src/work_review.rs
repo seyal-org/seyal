@@ -7,10 +7,11 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use crate::{
+    platform::now_ms,
     proto::ErrorBody,
     redact::scrub,
     runtime::{CallResult, Runtime, err},
-    work::{self, now_ms},
+    work::{self},
     work_api::{git, task_view, tree_state, we},
 };
 
@@ -35,7 +36,7 @@ fn snippet(text: &str, q: &str) -> Option<String> {
 
 impl Runtime {
     pub(crate) fn task_worktree(&self, id: &str) -> Result<String, ErrorBody> {
-        self.work
+        self.work()
             .locked()
             .task(id)
             .map_err(we)?
@@ -47,12 +48,12 @@ impl Runtime {
     /// When policy demands a review, `shipped` and `finish` need an approved one made on the
     /// exact tree that is there now.
     pub(crate) fn review_gate(&self, id: &str) -> Result<(), ErrorBody> {
-        if !self.work.locked().policy.require_review {
+        if !self.work().locked().policy.require_review {
             return Ok(());
         }
         let dir = self.task_worktree(id)?;
         let (_, fp) = tree_state(&dir)?;
-        if self.work.locked().review_fresh(id, &fp) {
+        if self.work().locked().review_fresh(id, &fp) {
             Ok(())
         } else {
             Err(err(
@@ -65,7 +66,7 @@ impl Runtime {
     /// What a reviewer needs on one page: observed changes with the agents that could have
     /// written them, verification and review freshness, links. Observed vs claimed is kept apart.
     pub(crate) fn review_summary(self: &Arc<Self>, id: &str) -> CallResult {
-        let task = self.work.locked().task(id).map_err(we)?.clone();
+        let task = self.work().locked().task(id).map_err(we)?.clone();
         let mut out = json!({"task": task_view(&task, now_ms()), "merge": "never automatic: a review decision is a record only"});
         let Some(dir) = task.worktree.clone() else {
             out["changes"] = Value::Null;
@@ -93,7 +94,7 @@ impl Runtime {
             .call("gate.status", json!({"dir": dir}))
             .unwrap_or(Value::Null);
         out["review_needed"] =
-            json!(task.stage == work::Stage::Review && !self.work.locked().review_fresh(id, &fp));
+            json!(task.stage == work::Stage::Review && !self.work().locked().review_fresh(id, &fp));
         Ok(out)
     }
 
@@ -195,7 +196,7 @@ impl Runtime {
         }
         let has = |s: &str| scopes.iter().any(|x| x == s);
         let mut out: Vec<Value> = self
-            .work
+            .work()
             .locked()
             .search(&a.q, 200)
             .into_iter()

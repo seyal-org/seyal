@@ -13,7 +13,7 @@ cd "$(dirname "$0")/.."
 export FUZZ_SCALE=${FUZZ_SCALE:-40}
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
 if [ "$#" -gt 0 ]; then bins="$*"; else
-    bins="fuzz_protocol fuzz_terminal fuzz_stores fuzz_text fuzz_paths fuzz_runtime"
+    bins="fuzz_protocol fuzz_terminal fuzz_stores fuzz_text fuzz_paths fuzz_runtime fuzz_agents"
 fi
 args=
 for b in $bins; do args="$args --test $b"; done

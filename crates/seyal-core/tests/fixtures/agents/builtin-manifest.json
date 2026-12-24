@@ -1,0 +1,1319 @@
+{
+ "kinds": {
+  "amp": {
+   "command": [
+    "amp"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 5,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  },
+  "bob": {
+   "command": [
+    "bob"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 9,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  },
+  "claude": {
+   "command": [
+    "claude"
+   ],
+   "default_permission": "default",
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "UserPromptSubmit",
+      "report": "working"
+     },
+     {
+      "event": "Notification",
+      "report": "hook"
+     },
+     {
+      "event": "PermissionRequest",
+      "report": "hook"
+     },
+     {
+      "event": "Stop",
+      "report": "hook"
+     },
+     {
+      "event": "Interrupt",
+      "report": "hook"
+     },
+     {
+      "event": "SessionEnd",
+      "report": "hook"
+     },
+     {
+      "event": "PostToolUse",
+      "report": "hook"
+     },
+     {
+      "event": "StopFailure",
+      "report": "hook"
+     },
+     {
+      "event": "PermissionDenied",
+      "report": "hook"
+     },
+     {
+      "event": "SubagentStart",
+      "report": "subagent start"
+     },
+     {
+      "event": "SubagentStop",
+      "report": "subagent stop"
+     }
+    ],
+    "rules": [
+     {
+      "event": "Notification",
+      "out": {
+       "state": "blocked",
+       "wait": "approval"
+      },
+      "when": {
+       "field": "notification_type",
+       "values": [
+        "permission_prompt"
+       ]
+      }
+     },
+     {
+      "event": "Notification",
+      "out": {
+       "state": "blocked",
+       "wait": "input"
+      },
+      "when": {
+       "field": "notification_type",
+       "values": [
+        "elicitation_dialog",
+        "elicitation_url_dialog"
+       ]
+      }
+     },
+     {
+      "event": "Notification",
+      "out": {
+       "state": "working"
+      },
+      "when": {
+       "field": "notification_type",
+       "values": [
+        "elicitation_response",
+        "elicitation_complete"
+       ]
+      }
+     },
+     {
+      "event": "Notification",
+      "out": {
+       "state": "idle"
+      },
+      "when": {
+       "field": "notification_type",
+       "values": [
+        "idle_prompt"
+       ]
+      }
+     },
+     {
+      "event": "PermissionRequest",
+      "out": {
+       "detail": "tool_name",
+       "state": "blocked",
+       "wait": "approval"
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "background": "background_tasks",
+       "reply": "last_assistant_message",
+       "state": "idle"
+      }
+     },
+     {
+      "event": "PostToolUse",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "StopFailure",
+      "out": {
+       "fields": [
+        "error_details",
+        "error"
+       ],
+       "state": "failed"
+      }
+     },
+     {
+      "event": "PermissionDenied",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "Interrupt",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "SessionEnd",
+      "out": {
+       "state": "idle"
+      }
+     }
+    ],
+    "settings": [
+     ".claude",
+     "settings.json"
+    ],
+    "transcript_field": "transcript_path"
+   },
+   "identify": [
+    "claude"
+   ],
+   "instructions": {
+    "mode": "skill_dir",
+    "path": [
+     ".claude",
+     "skills",
+     "seyal-orchestrator"
+    ],
+    "verified": false
+   },
+   "legacy_hooks": {
+    "events": [
+     [
+      "UserPromptSubmit",
+      "working"
+     ],
+     [
+      "PermissionRequest",
+      "blocked"
+     ],
+     [
+      "Stop",
+      "idle"
+     ]
+    ],
+    "mechanism": "json",
+    "remove": [
+     "Notification"
+    ]
+   },
+   "mcp_add": [
+    "mcp",
+    "add",
+    "--scope",
+    "user",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "model_args": [
+    "--model",
+    "{}"
+   ],
+   "models": [],
+   "order": 1,
+   "permissions": [
+    {
+     "about": "Asks before editing files or running commands",
+     "args": [],
+     "name": "default",
+     "weakens": false
+    },
+    {
+     "about": "Reads and plans; changes nothing until you approve",
+     "args": [
+      "--permission-mode",
+      "plan"
+     ],
+     "name": "plan",
+     "weakens": false
+    },
+    {
+     "about": "Edits files without asking; still asks before commands",
+     "args": [
+      "--permission-mode",
+      "acceptEdits"
+     ],
+     "name": "accept-edits",
+     "weakens": true
+    },
+    {
+     "about": "Never asks: edits files and runs any command",
+     "args": [
+      "--dangerously-skip-permissions"
+     ],
+     "name": "bypass",
+     "weakens": true
+    }
+   ],
+   "process_names": [
+    "claude"
+   ],
+   "queue": true,
+   "resume": [
+    "claude",
+    "--resume"
+   ],
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "quick safety check",
+      "enter to confirm"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "trust-folder",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "❯",
+      "────────"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
+     "tail": 25
+    }
+   ],
+   "transcript": {
+    "roots": [
+     "~/.claude/projects"
+    ],
+    "select": {
+     "equals": "assistant",
+     "path": [
+      "message",
+      "role"
+     ]
+    },
+    "text": {
+     "field": "text",
+     "item_types": [
+      "text"
+     ],
+     "path": [
+      "message",
+      "content"
+     ]
+    }
+   }
+  },
+  "codex": {
+   "command": [
+    "codex"
+   ],
+   "default_permission": "workspace-write",
+   "effort_args": [
+    "-c",
+    "model_reasoning_effort={}"
+   ],
+   "efforts": [
+    "low",
+    "medium",
+    "high"
+   ],
+   "hide_presets": false,
+   "hooks": {
+    "events": [
+     {
+      "event": "UserPromptSubmit",
+      "report": "working"
+     },
+     {
+      "event": "PermissionRequest",
+      "report": "hook"
+     },
+     {
+      "event": "Stop",
+      "report": "hook"
+     },
+     {
+      "event": "Interrupt",
+      "report": "hook"
+     },
+     {
+      "event": "SessionEnd",
+      "report": "hook"
+     },
+     {
+      "event": "PostToolUse",
+      "report": "hook"
+     }
+    ],
+    "rules": [
+     {
+      "event": "PostToolUse",
+      "out": {
+       "state": "working"
+      }
+     },
+     {
+      "event": "Interrupt",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "SessionEnd",
+      "out": {
+       "state": "idle"
+      }
+     },
+     {
+      "event": "PermissionRequest",
+      "out": {
+       "detail": "tool_name",
+       "state": "blocked",
+       "wait": "approval"
+      }
+     },
+     {
+      "event": "Stop",
+      "out": {
+       "state": "idle"
+      }
+     }
+    ],
+    "settings": [
+     ".codex",
+     "hooks.json"
+    ],
+    "transcript_field": "transcript_path"
+   },
+   "identify": [
+    "codex"
+   ],
+   "instructions": {
+    "mode": "managed_block",
+    "path": [
+     ".codex",
+     "AGENTS.md"
+    ],
+    "verified": false
+   },
+   "legacy_hooks": {
+    "events": [
+     [
+      "agent-turn-complete",
+      "idle"
+     ]
+    ],
+    "mechanism": "toml_notify"
+   },
+   "mcp_add": [
+    "mcp",
+    "add",
+    "{name}",
+    "--"
+   ],
+   "mcp_list": [
+    "mcp",
+    "list"
+   ],
+   "model_args": [
+    "--model",
+    "{}"
+   ],
+   "models": [],
+   "order": 2,
+   "permissions": [
+    {
+     "about": "Reads files only; asks before any change",
+     "args": [
+      "--sandbox",
+      "read-only"
+     ],
+     "name": "read-only",
+     "weakens": false
+    },
+    {
+     "about": "Edits and runs commands inside this folder only",
+     "args": [
+      "--sandbox",
+      "workspace-write"
+     ],
+     "name": "workspace-write",
+     "weakens": false
+    },
+    {
+     "about": "No sandbox: may change anything on this computer",
+     "args": [
+      "--sandbox",
+      "danger-full-access"
+     ],
+     "name": "full-access",
+     "weakens": true
+    }
+   ],
+   "process_names": [
+    "codex"
+   ],
+   "queue": true,
+   "resume": [
+    "codex",
+    "resume"
+   ],
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "› ask ",
+      " to do anything",
+      "for shortcuts"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
+     "tail": 25
+    }
+   ],
+   "transcript": {
+    "roots": [
+     "~/.codex/sessions"
+    ],
+    "select": {
+     "equals": "assistant",
+     "path": [
+      "payload",
+      "role"
+     ]
+    },
+    "text": {
+     "field": "text",
+     "item_types": [
+      "output_text"
+     ],
+     "path": [
+      "payload",
+      "content"
+     ]
+    }
+   }
+  },
+  "copilot": {
+   "command": [
+    "copilot"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 8,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  },
+  "droid": {
+   "command": [
+    "droid"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 7,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  },
+  "gemini": {
+   "command": [
+    "gemini"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 3,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  },
+  "generic": {
+   "command": [],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": false,
+   "identify": [],
+   "input": {
+    "borders": [
+     "│",
+     "┃",
+     "|"
+    ],
+    "marks": [
+     ">",
+     "❯",
+     "›"
+    ],
+    "placeholders": [
+     "try \""
+    ]
+   },
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 0,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": [
+    {
+     "approve_keys": [
+      "y",
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "(y/n)"
+     ],
+     "deny_keys": [
+      "n",
+      "Enter"
+     ],
+     "id": "yn-prompt",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "y",
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "[y/n]"
+     ],
+     "deny_keys": [
+      "n",
+      "Enter"
+     ],
+     "id": "yn-prompt-brackets",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "do you want to"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "do-you-want",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "allow this"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "allow-this",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "approve?"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "approve",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "approve this exact command"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "approve-exact-command",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "allow command?"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "allow-command",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "press enter to confirm"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "confirm",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "yes, and don't ask again"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "dont-ask-again",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "permission to"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "permission",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [
+      "Enter"
+     ],
+     "confidence": "high",
+     "contains": [
+      "requires permission"
+     ],
+     "deny_keys": [
+      "Escape"
+     ],
+     "id": "requires-permission",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc to interrupt"
+     ],
+     "deny_keys": [],
+     "id": "esc-interrupt",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "ctrl+c to interrupt"
+     ],
+     "deny_keys": [],
+     "id": "ctrlc-interrupt",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "ctrl-c to interrupt"
+     ],
+     "deny_keys": [],
+     "id": "ctrlc-interrupt-dash",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "press esc to cancel"
+     ],
+     "deny_keys": [],
+     "id": "esc-cancel",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "working ("
+     ],
+     "deny_keys": [],
+     "id": "working-paren",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "thinking"
+     ],
+     "deny_keys": [],
+     "id": "thinking",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "password:"
+     ],
+     "deny_keys": [],
+     "id": "password-colon",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your password"
+     ],
+     "deny_keys": [],
+     "id": "enter-password",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "please authenticate"
+     ],
+     "deny_keys": [],
+     "id": "please-authenticate",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "authentication required"
+     ],
+     "deny_keys": [],
+     "id": "authentication-required",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "sign in to"
+     ],
+     "deny_keys": [],
+     "id": "sign-in-to",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "sign in with"
+     ],
+     "deny_keys": [],
+     "id": "sign-in-with",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "sign-in required"
+     ],
+     "deny_keys": [],
+     "id": "sign-in-required",
+     "state": "blocked",
+     "tail": 25,
+     "wait": "input"
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "log in to"
+     ],
+     "deny_keys": [],
+     "id": "log-in-to",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "log in with"
+     ],
+     "deny_keys": [],
+     "id": "log-in-with",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "login required"
+     ],
+     "deny_keys": [],
+     "id": "login-required",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "login:"
+     ],
+     "deny_keys": [],
+     "id": "login-colon",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "api key:"
+     ],
+     "deny_keys": [],
+     "id": "api-key-colon",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your api key"
+     ],
+     "deny_keys": [],
+     "id": "enter-api-key",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your api_key"
+     ],
+     "deny_keys": [],
+     "id": "enter-api-key-underscore",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your code"
+     ],
+     "deny_keys": [],
+     "id": "enter-code",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your 2fa"
+     ],
+     "deny_keys": [],
+     "id": "enter-2fa",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your two-factor"
+     ],
+     "deny_keys": [],
+     "id": "enter-two-factor",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "enter your verification code"
+     ],
+     "deny_keys": [],
+     "id": "enter-verification-code",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "verification code:"
+     ],
+     "deny_keys": [],
+     "id": "verification-code-colon",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "code required"
+     ],
+     "deny_keys": [],
+     "id": "code-required",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "choose theme"
+     ],
+     "deny_keys": [],
+     "id": "choose-theme",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "select theme"
+     ],
+     "deny_keys": [],
+     "id": "select-theme",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "choose a theme"
+     ],
+     "deny_keys": [],
+     "id": "choose-a-theme",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "select a theme"
+     ],
+     "deny_keys": [],
+     "id": "select-a-theme",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "select a color scheme"
+     ],
+     "deny_keys": [],
+     "id": "select-a-color-scheme",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "select language"
+     ],
+     "deny_keys": [],
+     "id": "select-language",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "choose a language"
+     ],
+     "deny_keys": [],
+     "id": "choose-a-language",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "press enter"
+     ],
+     "deny_keys": [],
+     "id": "press-enter",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "press any key"
+     ],
+     "deny_keys": [],
+     "id": "press-any-key",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "[enter]"
+     ],
+     "deny_keys": [],
+     "id": "enter-bracket",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "high",
+     "contains": [
+      "[y/n"
+     ],
+     "deny_keys": [],
+     "id": "yn-prompt-open",
+     "state": "blocked",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [],
+     "deny_keys": [],
+     "id": "prompt-mark",
+     "last_line": [
+      ">",
+      "❯",
+      "›"
+     ],
+     "state": "idle",
+     "tail": 25
+    }
+   ]
+  },
+  "opencode": {
+   "command": [
+    "opencode"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 4,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": [
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "esc interrupt"
+     ],
+     "deny_keys": [],
+     "id": "working-esc-interrupt",
+     "state": "working",
+     "tail": 25
+    },
+    {
+     "approve_keys": [],
+     "confidence": "medium",
+     "contains": [
+      "ctrl+p commands",
+      "╹▀▀▀"
+     ],
+     "deny_keys": [],
+     "id": "composer-idle",
+     "state": "idle",
+     "tail": 25
+    }
+   ]
+  },
+  "pi": {
+   "command": [
+    "pi"
+   ],
+   "default_permission": null,
+   "effort_args": [],
+   "efforts": [],
+   "hide_presets": true,
+   "identify": [],
+   "mcp_add": [],
+   "mcp_list": [],
+   "model_args": [],
+   "models": [],
+   "order": 6,
+   "permissions": [],
+   "process_names": [],
+   "queue": false,
+   "resume": [],
+   "rules": []
+  }
+ },
+ "version": 1,
+ "wrappers": [
+  "docker",
+  "podman",
+  "ssh",
+  "sandbox-exec",
+  "bwrap",
+  "firejail",
+  "nix",
+  "limactl",
+  "lima",
+  "multipass",
+  "devcontainer",
+  "kubectl",
+  "nsenter",
+  "chroot",
+  "colima",
+  "orbctl"
+ ]
+}

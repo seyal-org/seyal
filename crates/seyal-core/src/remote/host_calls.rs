@@ -235,7 +235,7 @@ impl Runtime {
         let id = (owner, host.to_string(), key.clone());
         let retry = p["retry_uncertain"].as_bool().unwrap_or(false);
         {
-            let mut ops = self.rx.ops.locked();
+            let mut ops = self.rx().ops.locked();
             let now = crate::agents::now_ms();
             if ops.get(&id).is_some_and(|o| {
                 matches!(o.state, "completed" | "uncertain")
@@ -339,7 +339,7 @@ impl Runtime {
             );
         }
         let set = |state: &'static str| {
-            if let Some(o) = self.rx.ops.locked().get_mut(&id) {
+            if let Some(o) = self.rx().ops.locked().get_mut(&id) {
                 o.state = state;
                 o.at_ms = crate::agents::now_ms();
             }
@@ -351,7 +351,7 @@ impl Runtime {
             }
             // Refused or never sent: forget it, the caller may simply try again.
             Err(KeyedErr::Forget(e)) => {
-                self.rx.ops.locked().remove(&id);
+                self.rx().ops.locked().remove(&id);
                 Err(e)
             }
             Err(KeyedErr::Uncertain(e)) => {
@@ -372,7 +372,11 @@ impl Runtime {
     }
 
     pub(crate) fn host_check(self: &Arc<Self>, p: &Value) -> CallResult {
-        let prof = self.host(need(p, "host_id")?)?;
+        // A probe never asks to forward the user's agent, whatever the profile says (EXT-06).
+        let prof = Profile {
+            forward_agent: false,
+            ..self.host(need(p, "host_id")?)?
+        };
         self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
         let to = dur(p, 20_000);
         let mut checks = vec![];
@@ -516,12 +520,13 @@ impl Runtime {
         // The bridged action must be one this caller could run here: a bridge never widens scope
         // or target limits (it is not a way to reach `approve` actions on another host).
         self.gate(&access::current(), method, &params)?;
+        self.note_remote_activity("call", "host.api", &prof.id);
         let changing = self
             .policy_of(method)
             .is_some_and(|po| po.idempotency != crate::policy::Idempotency::Safe);
         if let Some(fid) = p["forward_id"].as_str() {
             let (sock, there) = {
-                let f = self.rx.fwd.locked();
+                let f = self.rx().fwd.locked();
                 let x = f
                     .items
                     .iter()
@@ -574,7 +579,7 @@ impl Runtime {
         // caller holds. One that holds everything has nothing to tell, and its call also works
         // with a remote from before the option.
         let caller = access::current();
-        let limited = !caller.unlimited();
+        let limited = !crate::access::acts_for_person(&caller);
         // census: host.api
         let cmd = if limited {
             let grant = self.grant_there(&caller, &prof, None, changing)?;
@@ -643,6 +648,7 @@ impl Runtime {
 /// through: any other `word: ` prefix of remote text (`sh: seyalctl: not found`) is part of the
 /// message of a generic `remote_failed`, never a made-up code.
 pub(crate) fn remote_error(text: &str) -> ErrorBody {
+    let text = &crate::redact::sanitize_text(text, 2000, true);
     match text.split_once(": ") {
         Some((code, msg)) if crate::api_schema::ERROR_CODES.contains(&code) => err(code, msg),
         _ => err("remote_failed", text),
@@ -652,6 +658,16 @@ pub(crate) fn remote_error(text: &str) -> ErrorBody {
 #[cfg(test)]
 mod remote_error_tests {
     use super::remote_error;
+
+    #[test]
+    fn remote_text_carries_no_control_characters() {
+        // BIN-01
+        let e = remote_error("boom \u{1b}[2J https://user:tok@host/x");
+        assert!(!e.message.chars().any(char::is_control), "{}", e.message);
+        assert!(!e.message.contains("tok@"), "{}", e.message);
+        let f = super::super::hosts::fail_err(super::super::ssh::classify("x"), "a\u{1b}[31m");
+        assert!(!f.message.chars().any(char::is_control));
+    }
 
     #[test]
     fn only_a_registered_code_is_passed_through() {
@@ -676,7 +692,7 @@ mod keyed_tests {
     fn an_uncertain_record_expires() {
         let rt = Runtime::new();
         let id = ("local".to_string(), "h".to_string(), "k".to_string());
-        rt.rx.ops.locked().insert(
+        rt.rx().ops.locked().insert(
             id.clone(),
             Op {
                 state: "uncertain",
@@ -690,7 +706,7 @@ mod keyed_tests {
             .unwrap();
         assert_eq!((v, key.as_str()), (7, "k"));
         // A recent one still blocks.
-        rt.rx.ops.locked().get_mut(&id).unwrap().state = "uncertain";
+        rt.rx().ops.locked().get_mut(&id).unwrap().state = "uncertain";
         let e = rt
             .run_keyed("h", &p, op_digest("exec", "c"), || Ok(8))
             .unwrap_err();

@@ -304,3 +304,10 @@ fn a_misbehaving_image_service_is_refused_not_trusted() {
         .contains("chunk size")
     );
 }
+
+#[test]
+fn the_diagnostics_bundle_is_read_under_the_metadata_class() {
+    use seyal_protocol::limits::{FrameClass, reply_class};
+    assert_eq!(reply_class("diagnostics.bundle"), FrameClass::Metadata);
+    assert_eq!(reply_class("app.diagnostics"), FrameClass::Metadata);
+}

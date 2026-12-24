@@ -290,7 +290,7 @@ impl Runtime {
                                 None if v == (d.default)() => ("default", None),
                                 None => ("runtime", None),
                             };
-                            Some(json!({"key": d.key, "value": v, "source": source, "line": line}))
+                            Some(json!({"key": d.key, "value": crate::settings::shown_value(d.key, v), "source": source, "line": line}))
                         })
                         .collect()
                 };

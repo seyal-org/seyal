@@ -438,8 +438,8 @@ impl Runtime {
         // Which keyed attentions a person cleared or snoozed (`inbox.dismiss`/`inbox.snooze`).
         // A snooze that ran out simply stops hiding: nothing is recorded or announced.
         if rows.iter().any(|r| r["attention"]["key"].is_string()) {
-            let now = crate::work::now_ms();
-            let work = self.work.locked();
+            let now = crate::platform::now_ms();
+            let work = self.work().locked();
             for row in &mut rows {
                 if let Some(h) = row["attention"]["key"]
                     .as_str()
@@ -499,8 +499,9 @@ impl Runtime {
     }
 
     fn diff_view(self: &Arc<Self>, a: View) -> CallResult {
+        let path = self.authorize_repo(std::path::Path::new(&a.path))?;
         let changes =
-            crate::vcs::worktree::changes(&a.path, None, None).map_err(|e| err("git_failed", e))?;
+            crate::vcs::worktree::changes(&path, None, None).map_err(|e| err("git_failed", e))?;
         let diff = changes["diff"].as_str().unwrap_or("");
         let text = match &a.file {
             Some(f) => file_section(diff, f),

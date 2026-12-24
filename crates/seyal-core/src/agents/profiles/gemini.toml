@@ -1,0 +1,14 @@
+# Built-in profile for the `gemini` kind (ADR-0006). Edit a copy in <config>/agents/gemini.toml to override it.
+
+id = "gemini"
+version = "2026.12.23.1"
+engine = 1
+display = "Gemini"
+
+order = 3
+
+[detect]
+
+[launch]
+command = ["gemini"]
+hide_presets = true

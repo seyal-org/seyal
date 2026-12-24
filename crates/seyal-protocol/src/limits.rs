@@ -66,6 +66,8 @@ pub const WAITING_METHODS: &[&str] = &[
     "request.wait",
     "agent.wait",
     "agent.await",
+    // Waits up to 5 s for a delivery that is writing its text before it stops the agent.
+    "agent.task_cancel",
     "agent.prompt",
     "agent.cancel",
     "agent.wait_regex",
@@ -203,6 +205,10 @@ const METADATA_METHODS: &[&str] = &[
     "pane.timeline",
     "resource.sessions",
     "job.log",
+    // A document of bounded sections (settings, origins, detections, connections), each cut at a
+    // byte budget with a visible `truncated` marker; far above a control frame by design.
+    "diagnostics.bundle",
+    "app.diagnostics",
     "kube.contexts",
     "kube.pods",
     "connections.environments",

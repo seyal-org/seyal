@@ -53,3 +53,55 @@ pub(crate) fn exists_any_owner(pid: i32) -> bool {
 pub(crate) fn group_exists(pgid: i32) -> bool {
     pid_of(pgid).is_ok_and(|p| rustix::process::test_kill_process_group(p).is_ok())
 }
+
+/// The most descriptors the service asks for: macOS refuses more than `OPEN_MAX` per process
+/// whatever the hard limit says.
+const NOFILE_TARGET: u64 = 10_240;
+
+/// Raises the soft open-files limit towards `NOFILE_TARGET`, never past the hard limit (CNC-01):
+/// the 256 a macOS service starts with runs out at about 60 to 80 panes. Returns the soft limit
+/// now in force.
+pub(crate) fn raise_open_files_limit() -> u64 {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let now = getrlimit(Resource::Nofile);
+    let hard = now.maximum.unwrap_or(u64::MAX);
+    let want = NOFILE_TARGET.min(hard);
+    if now.current.is_none_or(|c| c < want)
+        && setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(want),
+                maximum: now.maximum,
+            },
+        )
+        .is_ok()
+    {
+        return want;
+    }
+    now.current.unwrap_or(u64::MAX)
+}
+
+/// The soft open-files limit and how many descriptors this process holds.
+pub(crate) fn open_files() -> (u64, Option<usize>) {
+    let limit = rustix::process::getrlimit(rustix::process::Resource::Nofile)
+        .current
+        .unwrap_or(u64::MAX);
+    // One of them is the directory handle being read.
+    let open = std::fs::read_dir("/dev/fd")
+        .ok()
+        .map(|d| d.count().saturating_sub(1));
+    (limit, open)
+}
+
+#[cfg(test)]
+mod nofile_tests {
+    #[test]
+    fn raising_the_limit_never_lowers_it_and_the_count_is_plausible() {
+        let (before, _) = super::open_files();
+        let after = super::raise_open_files_limit();
+        assert!(after >= before.min(super::NOFILE_TARGET));
+        let (limit, open) = super::open_files();
+        assert!(limit >= after.min(limit));
+        assert!(open.is_some_and(|n| n > 2 && (n as u64) < limit));
+    }
+}

@@ -45,6 +45,20 @@ pub fn process_comm(pid: i32) -> Option<String> {
     (!comm.is_empty()).then_some(comm)
 }
 
+/// The command line of one process, program first (whitespace-split, as `ps` prints it), or
+/// `None` when it is gone or `ps` stalls. Asked only for interpreters and launchers.
+pub fn process_args(pid: i32) -> Option<Vec<String>> {
+    let mut c = crate::childenv::command("ps");
+    c.args(["-o", "args=", "-p", &pid.to_string()]);
+    let o = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 64 << 10).ok()?;
+    if !o.success() || !o.complete {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&o.stdout);
+    let words: Vec<String> = line.split_whitespace().map(String::from).collect();
+    (!words.is_empty()).then_some(words)
+}
+
 pub fn process_table() -> Vec<Proc> {
     let mut c = crate::childenv::command("ps");
     c.args(["-A", "-o", "pid=,ppid=,stat=,comm="]);
@@ -76,10 +90,8 @@ pub fn process_table() -> Vec<Proc> {
 pub fn base_pid_matches_kind(kind: &str, pid: i32, manifest: &super::manifest::Manifest) -> bool {
     let table = process_table();
     if let Some(proc) = table.iter().find(|p| p.pid == pid) {
-        let proc_name = base(&proc.comm);
-        if let Some(km) = manifest.kinds.get(kind) {
-            return km.process_names.contains(&proc_name);
-        }
+        return super::identify::kind_of(manifest, &proc.comm, || process_args(pid), None)
+            .is_some_and(|i| i.kind == kind);
     }
     false
 }
@@ -108,14 +120,14 @@ impl Runtime {
                 let (_, fg_pid) = s.pids();
                 if let Some(fg) = fg_pid
                     && let Some(proc) = table.iter().find(|p| p.pid == fg)
+                    && let Some(found) = super::identify::kind_of(
+                        &manifest.manifest,
+                        &proc.comm,
+                        || process_args(fg),
+                        None,
+                    )
                 {
-                    let proc_name = base(&proc.comm);
-                    for (kind, km) in &manifest.manifest.kinds {
-                        if km.process_names.contains(&proc_name) {
-                            detected.push((sid, kind.clone(), proc_name));
-                            break;
-                        }
-                    }
+                    detected.push((sid, found.kind, base(&proc.comm)));
                 }
             }
         }
@@ -174,11 +186,13 @@ impl Runtime {
         // Match process names against every kind, but remember which kind is declared.
         let mut candidates: HashMap<String, Vec<i32>> = HashMap::new();
         for pr in &procs {
-            let b = base(&pr.comm);
-            for (k, km) in &manifest.manifest.kinds {
-                if km.process_names.contains(&b) {
-                    candidates.entry(k.clone()).or_default().push(pr.pid);
-                }
+            if let Some(found) = super::identify::kind_of(
+                &manifest.manifest,
+                &pr.comm,
+                || process_args(pr.pid),
+                None,
+            ) {
+                candidates.entry(found.kind).or_default().push(pr.pid);
             }
         }
         let wrapper_names = self.get_wrappers();
@@ -270,6 +284,27 @@ impl Runtime {
         )
     }
 
+    /// What probing an installed program printed. Running a program named in a manifest is a
+    /// `control` decision: that caller runs it and the answer is kept; a read caller only gets
+    /// the kept answer (`None` when nobody with `control` ran it yet), never a run (HND-05).
+    pub(crate) fn probe_output(
+        &self,
+        key: String,
+        run: impl FnOnce() -> Option<String>,
+    ) -> Option<String> {
+        if crate::access::current().has("control") {
+            let out = run();
+            self.x_inner(|i| {
+                if i.probes.len() < 256 || i.probes.contains_key(&key) {
+                    i.probes.insert(key, out.clone());
+                }
+            });
+            out
+        } else {
+            self.x_inner(|i| i.probes.get(&key).cloned().flatten())
+        }
+    }
+
     /// With `verify`, asks each installed harness for its own `--help` and checks that every
     /// flag and value a preset passes is something that build documents. `supported:null`
     /// means it could not be checked (not installed or no help text), never "assumed fine".
@@ -286,9 +321,11 @@ impl Runtime {
             let installed = on_path(&km.command[0]);
             let help = (verify && installed).then(|| {
                 let argv: Vec<&str> = km.command.iter().map(|s| s.as_str()).chain(["--help"]).collect();
-                crate::childenv::run_bounded(&argv, None, std::time::Duration::from_secs(8), 256 * 1024)
-                    .map(|r| r.out)
-                    .filter(|h| h.len() > 40)
+                self.probe_output(format!("help:{}", argv.join("\u{1f}")), || {
+                    crate::childenv::run_bounded(&argv, None, std::time::Duration::from_secs(8), 256 * 1024)
+                        .map(|r| r.out)
+                        .filter(|h| h.len() > 40)
+                })
             });
             // Every token a preset option adds must appear in the help of the installed build.
             let check = |args: &[String]| -> Value {

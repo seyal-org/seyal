@@ -21,9 +21,8 @@ fn new_agent(r: &Arc<Runtime>, name: &str, kind: &str, provider_session: &str) -
         json!({"name": name, "kind": kind, "placement": "tab",
             "argv": ["/bin/sh", "-c", "sleep 337"]}),
     );
-    ok(
+    common::report_ok(
         r,
-        "agent.report",
         json!({"agent": name, "state": "working", "provider_session": provider_session}),
     );
     started["pane"].as_str().unwrap().to_owned()
@@ -143,8 +142,8 @@ fn only_the_agents_own_hook_can_name_a_transcript() {
     };
     none(&r);
     // `agent.report` takes no path, whatever it is sent (an unknown field is ignored or refused).
-    let _ = r.call(
-        "agent.report",
+    let _ = common::report_as(
+        &r,
         json!({"agent": agent, "state": "idle", "transcript_path": path, "transcript": path}),
     );
     none(&r);

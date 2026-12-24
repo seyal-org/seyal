@@ -39,6 +39,9 @@ impl Default for ServerLimits {
 #[derive(Default)]
 pub struct Gauges {
     pub cfg: ServerLimits,
+    /// Caps a person set (`core.max_connections`, `core.max_waiting`); 0 means `cfg` applies.
+    conns_cap: AtomicUsize,
+    waiting_cap: AtomicUsize,
     conns: AtomicUsize,
     inflight: AtomicUsize,
     waiting: AtomicUsize,
@@ -121,8 +124,30 @@ impl Gauges {
         }
     }
 
+    /// The connection cap now in force.
+    pub fn max_connections(&self) -> usize {
+        match self.conns_cap.load(Relaxed) {
+            0 => self.cfg.max_connections,
+            n => n,
+        }
+    }
+
+    /// The waiting-request cap now in force.
+    pub fn max_waiting(&self) -> usize {
+        match self.waiting_cap.load(Relaxed) {
+            0 => self.cfg.max_waiting,
+            n => n,
+        }
+    }
+
+    /// Applies the caps a person set; `None` leaves what the listener was built with.
+    pub fn set_caps(&self, connections: Option<usize>, waiting: Option<usize>) {
+        self.conns_cap.store(connections.unwrap_or(0), Relaxed);
+        self.waiting_cap.store(waiting.unwrap_or(0), Relaxed);
+    }
+
     pub fn open_connection(self: &Arc<Self>) -> Option<ConnPermit> {
-        if take(&self.conns, self.cfg.max_connections, 1) {
+        if take(&self.conns, self.max_connections(), 1) {
             Some(ConnPermit(self.clone()))
         } else {
             self.refused_connections.fetch_add(1, Relaxed);
@@ -133,7 +158,7 @@ impl Gauges {
     /// A slot to serve one request; `waiting` requests have their own pool.
     pub fn slot(self: &Arc<Self>, waiting: bool) -> Option<Slot> {
         let (c, cap) = if waiting {
-            (&self.waiting, self.cfg.max_waiting)
+            (&self.waiting, self.max_waiting())
         } else {
             (&self.inflight, self.cfg.max_inflight)
         };
@@ -176,9 +201,9 @@ impl Gauges {
     pub fn snapshot(&self) -> Value {
         let c = |a: &AtomicU64| a.load(Relaxed);
         json!({
-            "connections": {"open": self.connections(), "max": self.cfg.max_connections, "refused": c(&self.refused_connections), "accept_errors": c(&self.accept_errors)},
+            "connections": {"open": self.connections(), "max": self.max_connections(), "refused": c(&self.refused_connections), "accept_errors": c(&self.accept_errors)},
             "in_flight": {"now": self.in_flight().0, "max": self.cfg.max_inflight,
-                "waiting_now": self.in_flight().1, "waiting_max": self.cfg.max_waiting, "refused_busy": c(&self.refused_busy)},
+                "waiting_now": self.in_flight().1, "waiting_max": self.max_waiting(), "refused_busy": c(&self.refused_busy)},
             "bytes": {"in_use": self.bytes_in_use(), "high_water": self.bytes_high_water(), "budget": self.cfg.byte_budget, "refused": c(&self.refused_bytes)},
             "frames": {"too_large": c(&self.frames_too_large), "malformed": c(&self.frames_malformed),
                 "truncated": c(&self.frames_truncated), "read_timeouts": c(&self.frame_timeouts),
@@ -232,6 +257,20 @@ mod tests {
             max_waiting: 1,
             byte_budget: 100,
         }))
+    }
+
+    #[test]
+    fn caps_a_person_set_replace_the_built_in_ones_and_none_restores_them() {
+        let g = small();
+        g.set_caps(Some(1), Some(2));
+        let first = g.open_connection().expect("first");
+        assert!(g.open_connection().is_none(), "cap of 1");
+        let w = (g.slot(true).unwrap(), g.slot(true).unwrap());
+        assert!(g.slot(true).is_none(), "waiting cap of 2");
+        drop((first, w));
+        g.set_caps(None, None);
+        assert_eq!((g.max_connections(), g.max_waiting()), (2, 1));
+        assert_eq!(g.snapshot()["connections"]["max"], 2);
     }
 
     #[test]

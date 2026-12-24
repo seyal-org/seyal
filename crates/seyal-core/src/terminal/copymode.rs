@@ -199,6 +199,15 @@ impl CopyMode {
         Ok(Moved { scroll })
     }
 
+    /// Keeps the cursor and the anchor inside a screen that may have shrunk; an anchor whose row
+    /// is gone is dropped.
+    pub(crate) fn clamp_to(&mut self, g: &[Vec<String>]) {
+        self.row = self.row.min(g.len().saturating_sub(1));
+        if self.anchor.is_some_and(|(r, _)| r >= g.len()) {
+            self.anchor = None;
+        }
+    }
+
     pub(crate) fn swap_ends(&mut self) {
         if let Some(a) = self.anchor {
             self.anchor = Some((self.row, self.col));
@@ -275,16 +284,20 @@ impl CopyMode {
     /// The selected text, or from the cursor to end of line when `to_eol`.
     pub(crate) fn text(&self, g: &[Vec<String>], to_eol: bool) -> String {
         let join = |r: usize, a: usize, b: usize| -> String {
-            let b = b.min(g[r].len().saturating_sub(1));
+            // The screen may have shrunk since the cursor or anchor were set (HNA-05).
+            let Some(line) = g.get(r) else {
+                return String::new();
+            };
+            let b = b.min(line.len().saturating_sub(1));
             let s: String = if a > b {
                 String::new()
             } else {
-                g[r][a..=b].concat()
+                line[a..=b].concat()
             };
             s.trim_end().to_string()
         };
         if to_eol {
-            return join(self.row, self.col, g[self.row].len());
+            return join(self.row, self.col, g.get(self.row).map_or(0, Vec::len));
         }
         let Some(a) = self.anchor else {
             return join(self.row, self.col, self.col);
@@ -369,5 +382,29 @@ mod tests {
         assert_eq!((m.row, m.col), (1, 6));
         assert!(m.search(&gr, "alpha", false), "wraps");
         assert!(!m.search(&gr, "zzz", true));
+    }
+}
+
+#[cfg(test)]
+mod shrink_tests {
+    use super::*;
+
+    #[test]
+    fn a_shrunk_screen_drops_the_anchor_and_never_panics() {
+        // HNA-05
+        let wide: Vec<Vec<String>> = (0..5)
+            .map(|_| "abcdef".chars().map(|c| c.to_string()).collect())
+            .collect();
+        let mut m = CopyMode::new(4, 5);
+        m.anchor = Some((4, 0));
+        let small = &wide[..2];
+        m.clamp_to(small);
+        assert_eq!(m.anchor, None);
+        assert!(m.text(small, false).len() <= 6);
+        // Even unclamped, a row past the end yields no text instead of a panic.
+        let mut m = CopyMode::new(4, 5);
+        m.anchor = Some((3, 0));
+        let _ = m.text(small, false);
+        let _ = m.text(small, true);
     }
 }

@@ -583,7 +583,11 @@ fn ship_push_and_merge_obey_the_evidence_gate() {
     git(&bare, &["init", "-q", "--bare", "-b", "main"]);
     git(&d, &["remote", "add", "origin", bare.to_str().unwrap()]);
     git(&d, &["checkout", "-q", "-b", "feature"]);
-    ok(&r, "gate.require", json!({"dir": d, "checks": ["test"]}));
+    ok(
+        &r,
+        "gate.require",
+        json!({"dir": d, "checks": ["test"], "commands": {"test": ["true"]}}),
+    );
     std::fs::write(d.join("f.txt"), "two\n").unwrap();
     let p = ok(&r, "ship.preview", json!({"path": d}));
     let plan = p["plan"].clone();
@@ -625,11 +629,7 @@ fn ship_push_and_merge_obey_the_evidence_gate() {
         ),
         "gate_not_satisfied"
     );
-    ok(
-        &r,
-        "gate.run",
-        json!({"dir": d, "check": "test", "argv": ["true"]}),
-    );
+    ok(&r, "gate.run", json!({"dir": d, "check": "test"}));
     let pu = ok(
         &r,
         "ship.push",
@@ -638,7 +638,11 @@ fn ship_push_and_merge_obey_the_evidence_gate() {
     assert_eq!(pu["verified"], true);
     // the merge into a gated checkout needs the gate too (stale after the base changed)
     git(&d, &["checkout", "-q", "main"]);
-    ok(&r, "gate.require", json!({"dir": d, "checks": ["test"]}));
+    ok(
+        &r,
+        "gate.require",
+        json!({"dir": d, "checks": ["test"], "commands": {"test": ["true"]}}),
+    );
     let mc = ok(
         &r,
         "ship.merge_check",
@@ -652,11 +656,7 @@ fn ship_push_and_merge_obey_the_evidence_gate() {
         ),
         "gate_not_satisfied"
     );
-    ok(
-        &r,
-        "gate.run",
-        json!({"dir": d, "check": "test", "argv": ["true"]}),
-    );
+    ok(&r, "gate.run", json!({"dir": d, "check": "test"}));
     ok(
         &r,
         "ship.merge",
@@ -1936,17 +1936,15 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
     let agent = fan["attempts"][0]["agent"].clone();
     let stamp = ok(&r, "agent.get", json!({"agent":agent}))["submission"].clone();
     assert!(!stamp.is_null());
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent":agent,"state":"working","submission":stamp}),
     );
-    ok(&r, "agent.report", json!({"agent":agent,"state":"done"}));
+    common::report_ok(&r, json!({"agent":agent,"state":"done"}));
     let status = || ok(&r, "fan.compare", json!({"id":"stamps"}))["attempts"][1]["status"].clone();
     assert_eq!(status(), "pending");
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent":agent,"state":"idle","submission":stamp,"seq":1}),
     );
     assert_eq!(status(), "started");

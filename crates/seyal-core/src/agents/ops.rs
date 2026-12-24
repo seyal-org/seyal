@@ -138,7 +138,25 @@ impl Runtime {
         })
     }
 
-    fn send_chords(&self, sid: &str, chords: &[KeyPress]) -> Result<bool, crate::proto::ErrorBody> {
+    pub(super) fn send_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<bool, crate::proto::ErrorBody> {
+        let gen_before = self.queue_chords(sid, chords)?;
+        // Queued is not executed: report whether the program visibly reacted.
+        let after = self
+            .get(sid)?
+            .wait_change(gen_before, Duration::from_millis(400));
+        Ok(after > gen_before)
+    }
+
+    /// Queues the keys and returns at once, with the session's generation before them.
+    pub(super) fn queue_chords(
+        &self,
+        sid: &str,
+        chords: &[KeyPress],
+    ) -> Result<u64, crate::proto::ErrorBody> {
         let s = self.get(sid)?;
         let gen_before = s.generation();
         for k in chords {
@@ -158,21 +176,32 @@ impl Runtime {
                 _ => s.key_automated(k.clone()),
             }
         }
-        // Queued is not executed: report whether the program visibly reacted.
-        let after = s.wait_change(gen_before, Duration::from_millis(400));
-        Ok(after > gen_before)
+        Ok(gen_before)
     }
 
     fn x_keys(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
         let holder = p["holder"].as_str();
-        let (_, sid) = self.x_guard(name, holder)?;
-        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let (v, sid) = self.x_guard(name, holder)?;
+        let force = p["force"].as_bool().unwrap_or(false);
+        self.x_human_check(&sid, force)?;
         let keys = p["keys"]
             .as_array()
             .ok_or_else(|| err("invalid_params", "keys must be a list"))?;
         if keys.is_empty() || keys.len() > MAX_KEYS {
             return Err(err("invalid_params", format!("1..={MAX_KEYS} keys")));
+        }
+        // Keys that type or submit would merge with, or send, a person's unsent draft. Keys that
+        // answer a dialog (the agent is blocked) or only move are not held.
+        let types = keys.iter().filter_map(|k| k.as_str()).any(|k| {
+            let k = k.to_lowercase();
+            k == "enter" || k == "return" || k == "space" || k.chars().count() == 1
+        });
+        if types && !force && v["state"] != "blocked" && self.draft_present(name, &sid, true)? {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
         }
         let mut chords = vec![];
         for k in keys {
@@ -191,7 +220,7 @@ impl Runtime {
         )
     }
 
-    fn blocked_info(
+    pub(super) fn blocked_info(
         self: &Arc<Self>,
         name: &str,
     ) -> Result<(Value, String, super::manifest::Detection), crate::proto::ErrorBody> {
@@ -216,12 +245,15 @@ impl Runtime {
         Ok(
             json!({"agent": name, "blocked": blocked, "prompt_detected": detected,
             "fingerprint": if detected { json!(det.fingerprint) } else { Value::Null },
-            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence})),
+            "rule": det.rule.as_ref().map(|r| json!({"id": r.id, "confidence": r.confidence,
+                "digest": r.digest(), "auto": r.auto})),
             "evidence": det.evidence,
             "can_approve": det.rule.as_ref().is_some_and(|r| !r.approve_keys.is_empty()),
             "can_deny": det.rule.as_ref().is_some_and(|r| !r.deny_keys.is_empty()),
             "source": "observed", "inferred": true, "native_screen": native,
-            "how_to_answer": "agent.answer {agent, fingerprint, choice:approve|deny}; never answered automatically"}),
+            "prompt_digest": det.rule.as_ref().map(|r| self.prompt_digest_of(r, v["text"].as_str().unwrap_or("")))
+                .map_or(Value::Null, |d| json!(d)),
+            "how_to_answer": "agent.answer {agent, fingerprint, digest?, choice:approve|deny}; never answered automatically"}),
         )
     }
 
@@ -233,7 +265,7 @@ impl Runtime {
             return Err(err("invalid_params", "choice must be approve or deny"));
         }
         let (v, sid) = self.x_guard(name, p["holder"].as_str())?;
-        let (_, _, det) = self.blocked_info(name)?;
+        let (bv, _, det) = self.blocked_info(name)?;
         if v["state"] != "blocked" || det.state != "blocked" {
             return Err(err("not_blocked", "no approval prompt is showing"));
         }
@@ -243,7 +275,21 @@ impl Runtime {
                 "the prompt on screen is not the one you saw; call agent.blocked again",
             ));
         }
-        self.x_human_check(&sid, p["force"].as_bool().unwrap_or(false))?;
+        let force = p["force"].as_bool().unwrap_or(false);
+        self.x_human_check(&sid, force)?;
+        // The screen, not the keystroke fallback: with the cursor showing, an input line with text
+        // that the prompt on screen is not itself showing is a person's draft, and Enter would
+        // send it. (A hidden cursor leaves menu rows that start with a mark indistinguishable.)
+        if !force
+            && let Ok(Some((crate::agents::manifest::Draft::Present, row))) =
+                self.input_line_text(name, &sid)
+            && !det.evidence.iter().any(|e| e.contains(row.as_str()))
+        {
+            return Err(err(
+                "person_draft",
+                "a person has an unsent draft in this agent's input; no key was sent",
+            ));
+        }
         let rule = det.rule.ok_or_else(|| err("no_rule", "no rule matched"))?;
         let keys = if choice == "approve" {
             &rule.approve_keys
@@ -257,8 +303,25 @@ impl Runtime {
             ));
         }
         let chords: Vec<_> = keys.iter().filter_map(|k| parse_chord(k)).collect();
+        // Claims a routed prompt (one answer only) and binds the answer to the full shown text.
+        let (digest, lines, request) = self.route_claim_manual(
+            &sid,
+            bv["text"].as_str().unwrap_or(""),
+            &rule,
+            p["digest"].as_str(),
+        )?;
         let changed = self.send_chords(&sid, &chords)?;
-        let by = p["by"].as_str().unwrap_or("client");
+        let by = &super::approval::who(p["by"].as_str());
+        self.route_note_answer(
+            name,
+            &sid,
+            &digest,
+            &rule.id,
+            &lines,
+            request.as_deref(),
+            choice,
+            Some(by),
+        );
         self.emit(
             "agent.answered",
             json!({"agent": name, "choice": choice, "rule": rule.id, "by": by}),
@@ -278,9 +341,15 @@ impl Runtime {
         let sid = self.x_session(name)?;
         let takeover = p["takeover"].as_bool().unwrap_or(false);
         let r = self.x_per(name, &sid, |per| match &per.holder {
+            Some(_) if takeover && !crate::access::current().has("approve") => Err(err(
+                "denied",
+                "taking over from another holder needs approval",
+            )),
             Some(h) if h != holder && !takeover => Err(err(
                 "conflict",
-                format!("{name} is already controlled by {h}; pass takeover to replace it"),
+                format!(
+                    "{name} is already controlled by another holder; pass takeover to replace it"
+                ),
             )),
             _ => {
                 let prev = per.holder.replace(holder.to_string());
@@ -299,8 +368,15 @@ impl Runtime {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
         let holder = p["holder"].as_str();
+        // Releasing someone else's hold, or one with no holder named, is a person's call (HNB-06).
+        let person = crate::access::current().has("approve");
         let freed = self.x_per(name, &sid, |per| match (&per.holder, holder) {
-            (Some(h), Some(x)) if h != x => Err(err("denied", format!("held by {h}"))),
+            (Some(h), Some(x)) if h == x => Ok(per.holder.take()),
+            (Some(_), Some(_)) => Err(err("denied", "held by another holder")),
+            (Some(_), None) if !person => Err(err(
+                "denied",
+                "this agent is held by another holder; releasing it needs approval",
+            )),
             _ => Ok(per.holder.take()),
         })?;
         if freed.is_some() {
@@ -328,8 +404,12 @@ impl Runtime {
                 json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
             );
         };
-        // The agent was named by an authorized agent.focus; focusing its pane is that action.
-        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
+        // The agent was named by an authorized agent.focus; showing its pane is that action. A
+        // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
+        // one that is showing is only focused, which a repeat does not announce again.
+        let shown = self.model.locked().pane_is_shown(pane);
+        let method = if shown { "pane.focus" } else { "pane.reveal" };
+        crate::access::as_embedding(|| self.call(method, json!({"pane": pane})))?;
         // The right panel follows the focused pane, so the view shown is the agent's own.
         if let Some(panel) = panel {
             crate::access::as_embedding(|| {
@@ -420,6 +500,7 @@ impl Runtime {
             self.x_inner(|i| {
                 if let Some(t) = i.tasks.get_mut(t)
                     && t.child_session == sid
+                    && !super::task::is_terminal(&t.status)
                 {
                     t.status = if confirmed {
                         "cancelled"
@@ -531,7 +612,10 @@ impl Runtime {
             }
             i.manifest
                 .load(&text, &source, expect)
-                .map_err(|e| err("invalid_manifest", e))
+                .map_err(|e| err("invalid_manifest", e))?;
+            // A TOML profile is kept across restarts; a JSON manifest stays per daemon run.
+            i.manifest.persist_profile(&text, &source);
+            Ok(())
         })?;
         self.emit("agent.manifest", json!({"loaded": source}));
         Ok(self.x_inner(|i| i.manifest.active_info()))

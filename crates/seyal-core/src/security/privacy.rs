@@ -183,7 +183,14 @@ impl Runtime {
                             &list,
                         );
                         status.note_write(&r);
-                        r.map_err(|e| err("internal", e.to_string()))?;
+                        // A write that landed but is not confirmed durable is in place: apply it
+                        // (`core.health.write_failures` still shows it). Any other failure
+                        // changes nothing and is reported.
+                        if let Err(e) = r
+                            && !crate::private::written_not_durable(&e)
+                        {
+                            return Err(err("internal", e.to_string()));
+                        }
                     }
                     self.st
                         .redact_unloaded
@@ -197,20 +204,15 @@ impl Runtime {
             }
             "privacy.export" => {
                 let settings = self.settings.locked().values.clone();
-                let jobs: Vec<Value> = self
-                    .jobs
-                    .locked()
-                    .map
-                    .iter()
-                    .map(|(k, j)| {
-                        let g = j.0.locked();
-                        json!({"job": k, "command": crate::jobs::command_line(&g.argv), "exit": g.exit, "signal": g.signal})
-                    })
-                    .collect();
+                // The jobs section belongs to the pack that runs jobs.
+                let jobs = self
+                    .packs
+                    .privacy_export("jobs")
+                    .unwrap_or_else(|| json!([]));
                 let tokens = self.call("token.list", json!({})).unwrap_or(Value::Null);
                 let out = json!({"schema": 1, "telemetry": false,
                     "settings": settings, "layout": *self.model.locked(),
-                    "jobs": jobs, "tokens": tokens, "work": self.work.locked().export(),
+                    "jobs": jobs, "tokens": tokens, "work": self.work().locked().export(),
                     "keybindings": self.st.keys.lock().unwrap_or_else(|e| e.into_inner()).export(&self.key_prefixes())});
                 Ok(self.redact_value(&out))
             }
@@ -246,6 +248,14 @@ impl Runtime {
                             let mut s = self.settings.locked();
                             s.values.clear();
                             s.save();
+                            if let Some(f) = s.file.clone()
+                                && let Err(e) = crate::private::remove_copies(&f)
+                            {
+                                problems.push(format!(
+                                    "settings: a backup copy could not be removed ({:?})",
+                                    e.kind()
+                                ));
+                            }
                             if let Some(why) = &s.store.frozen {
                                 problems.push(format!(
                                     "settings: store frozen ({}); the file is unchanged until restart",
@@ -259,18 +269,13 @@ impl Runtime {
                             self.st.persist.locked().frozen = Some("deleted".into());
                             if let Some(f) = &self.state_file {
                                 let _ = std::fs::remove_file(f);
-                            }
-                        }
-                        "jobs" => {
-                            let mut j = self.jobs.locked();
-                            j.map.retain(|_, v| v.0.locked().finished.is_none());
-                            // The on-disk logs go with the jobs (F09): deleting is not just
-                            // forgetting. Every spool file but a running job's, including files set
-                            // aside as corrupt (they may hold output from before masking).
-                            if let Some(d) = j.spool_dir.clone() {
-                                let running: std::collections::HashSet<String> =
-                                    j.map.keys().cloned().collect();
-                                problems.extend(crate::job_spool::purge(&d, &running));
+                                // Its backups, set-aside copies and last-good snapshot too.
+                                if let Err(e) = crate::private::remove_copies(f) {
+                                    problems.push(format!(
+                                        "layout: a backup copy could not be removed ({:?})",
+                                        e.kind()
+                                    ));
+                                }
                             }
                         }
                         "history" => {
@@ -284,6 +289,15 @@ impl Runtime {
                         }
                         "keybindings" => {
                             self.keys_call("keys.reset", json!({}))?;
+                            if let Some(d) = &self.st.dir
+                                && let Err(e) =
+                                    crate::private::remove_copies(&d.join("keybindings.json"))
+                            {
+                                problems.push(format!(
+                                    "keybindings: a backup copy could not be removed ({:?})",
+                                    e.kind()
+                                ));
+                            }
                             if let Some(why) = &self.st.keys.locked().frozen {
                                 problems.push(format!(
                                     "keybindings: store frozen ({}); the file is unchanged until restart",
@@ -291,25 +305,17 @@ impl Runtime {
                                 ));
                             }
                         }
-                        "work_records" | "receipts" | "tasks" | "artifacts" | "attachments" => {
-                            let mut s = self.work.locked();
-                            s.purge(w).map_err(crate::work_api::we)?;
-                            s.save();
-                            if let Some(why) = &s.store.frozen {
-                                problems.push(format!(
-                                    "{w}: store frozen ({}); the file is unchanged until restart",
-                                    crate::store_schema::frozen_reason_code(why)
+                        other => match self.packs.privacy_delete(self, other) {
+                            Some(more) => problems.extend(more),
+                            None => {
+                                return Err(err(
+                                    "invalid_params",
+                                    format!(
+                                        "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
+                                    ),
                                 ));
                             }
-                        }
-                        other => {
-                            return Err(err(
-                                "invalid_params",
-                                format!(
-                                    "cannot delete {other:?}; use settings, layout, jobs, history, timeline, tokens, keybindings, work_records, receipts, tasks, artifacts or attachments"
-                                ),
-                            ));
-                        }
+                        },
                     }
                     // Deleted data is gone from disk before the reply (these two stores saved
                     // under their locks above; the writer is called here, with none held).
@@ -317,9 +323,6 @@ impl Runtime {
                     // A write the disk refused leaves the data on disk: the reply says so.
                     let refused = match w.as_str() {
                         "settings" => self.settings.locked().store.write_error.clone(),
-                        "work_records" | "receipts" | "tasks" | "artifacts" | "attachments" => {
-                            self.work.locked().store.write_error.clone()
-                        }
                         _ => None,
                     };
                     if let Some(kind) = refused {

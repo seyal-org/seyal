@@ -158,6 +158,36 @@ fn hello_accepts_only_a_selection_inside_the_clients_range() {
 }
 
 #[test]
+fn connect_negotiated_refuses_an_older_or_newer_service_before_any_request() {
+    // A stand-in older service (speaks 1..=1), a newer one (2..=3) and a matching one.
+    for (min, max, ok) in [(1, 1, true), (2, 3, false), (0, 0, false)] {
+        let path = service(move |_, m, p| {
+            assert_eq!(m, "core.hello", "a request other than hello was sent");
+            let offer = seyal_protocol::version::Offer {
+                min,
+                max,
+                features: &[],
+            };
+            Some(
+                Hello::from_params(p)
+                    .and_then(|h| {
+                        seyal_protocol::version::negotiate(&offer, &h).map_err(ErrorBody::from)
+                    })
+                    .map(|v| json!({"negotiated": v})),
+            )
+        });
+        let got = Client::connect_negotiated(&path, &Hello::new(1, 1));
+        if ok {
+            assert!(got.is_ok());
+        } else {
+            let e = got.err().unwrap();
+            assert_eq!(e.kind(), Some(ErrorCode::IncompatibleProtocol), "{e}");
+            assert!(e.to_string().contains("upgrade"), "{e}");
+        }
+    }
+}
+
+#[test]
 fn a_subscription_resumes_from_the_acknowledged_sequence_after_a_drop() {
     let seen = Arc::new(Mutex::new(Vec::<(usize, Value)>::new()));
     let log = seen.clone();
@@ -475,6 +505,8 @@ fn a_reply_over_its_class_limit_is_refused_by_header_and_the_connection_is_not_r
     for (method, limit) in [
         ("core.info", CONTROL_FRAME_BYTES),
         ("layout.get", METADATA_FRAME_BYTES),
+        ("diagnostics.bundle", METADATA_FRAME_BYTES),
+        ("app.diagnostics", METADATA_FRAME_BYTES),
         ("screen.sync", SCREEN_FRAME_BYTES),
     ] {
         let path = big_header_service(limit as u32 + 1);

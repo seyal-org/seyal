@@ -339,3 +339,58 @@ fn pane_agents_use_only_their_own_browsers() {
         .unwrap();
     assert_eq!(ok(&rt, "browser.list", json!({}))["browsers"], json!([]));
 }
+
+#[test]
+fn a_page_cannot_forge_the_click_that_picks_an_element() {
+    // BRW-03: a click the page dispatches itself has isTrusted false and is not the person's pick;
+    // a real one still is, and the pick is labelled untrusted (BRW-05).
+    if !browser_available() {
+        return;
+    }
+    let rt = Runtime::new();
+    let b = ok(
+        &rt,
+        "browser.open",
+        json!({"url": data_url("<button id=x>Real</button>")}),
+    )["browser"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let target = ref_of(
+        ok(&rt, "browser.snapshot", json!({"browser": b}))["snapshot"]
+            .as_str()
+            .unwrap(),
+        "button",
+    );
+    let picker = {
+        let (rt, b) = (rt.clone(), b.clone());
+        std::thread::spawn(move || {
+            rt.call("browser.pick", json!({"browser": b, "timeout_ms": 20000}))
+        })
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    while ok(
+        &rt,
+        "browser.eval",
+        json!({"browser": b, "expression": "!!window.__seyalPickCleanup || [...document.querySelectorAll('div')].length > 0"}),
+    )["value"]
+        != true
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "picker never appeared"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    ok(
+        &rt,
+        "browser.eval",
+        json!({"browser": b, "expression": "document.getElementById('x').dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true})); 1"}),
+    );
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(!picker.is_finished(), "a forged click ended the pick");
+    let _ = rt.call("browser.click", json!({"browser": b, "ref": target}));
+    let picked = picker.join().unwrap().unwrap();
+    assert_eq!(picked["tag"], "button", "{picked}");
+    assert_eq!(picked["untrusted"], true);
+}

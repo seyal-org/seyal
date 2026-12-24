@@ -40,6 +40,8 @@ const FORWARD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// On-disk schema of grants-there.json.
 const SCHEMA: u32 = 1;
+/// The file (in the remote state directory) that remembers which machines grants reached.
+pub(crate) const FILE: &str = "grants-there.json";
 
 /// A grant of this machine that called another one.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
@@ -153,7 +155,7 @@ impl Runtime {
         let fresh = random_hex(ID_BYTES)
             .map_err(|e| err("internal", format!("no randomness for a grant id: {e}")))?;
         let id = {
-            let mut there = self.rx.reached.locked();
+            let mut there = self.rx().reached.locked();
             let known = there.rows.iter().position(|r| {
                 r.end.is_none() && r.grant == grant && r.at(host) && r.socket.as_deref() == socket
             });
@@ -238,7 +240,10 @@ impl Runtime {
     }
 
     pub(crate) fn retry_save_there(&self) {
-        let mut t = self.rx.reached.locked();
+        let Some(rx) = self.rx_if_started() else {
+            return;
+        };
+        let mut t = rx.reached.locked();
         if t.unsaved {
             let _ = self.save_there(&mut t);
         }
@@ -246,14 +251,14 @@ impl Runtime {
 
     /// How many ends of a grant `host` is still to be told.
     pub(crate) fn grants_ending_on(&self, host: &Profile) -> usize {
-        let t = self.rx.reached.locked();
+        let t = self.rx().reached.locked();
         let pending = |r: &&Reached| r.end.is_some() && r.at(host);
         t.rows.iter().filter(pending).count()
     }
 
     /// The hosts still to be told that `grant` ended, also ones removed since.
     pub(crate) fn hosts_ending(&self, grant: &str) -> Vec<String> {
-        let t = self.rx.reached.locked();
+        let t = self.rx().reached.locked();
         let pending = t
             .rows
             .iter()
@@ -267,7 +272,7 @@ impl Runtime {
     /// Done with `r`: forgets it and says how it went.
     fn told(&self, r: &Reached, outcome: &str) {
         {
-            let mut there = self.rx.reached.locked();
+            let mut there = self.rx().reached.locked();
             let before = there.rows.len();
             there.rows.retain(|x| x.id != r.id);
             if there.rows.len() == before {
@@ -286,6 +291,10 @@ impl Runtime {
     /// The `grants` ended: marks the machines where they started work as to be told (`tell_due`
     /// does it). Returns those hosts, with any a sweep has marked already.
     pub(crate) fn end_grants_there(&self, grants: &[String]) -> Vec<String> {
+        // No machine remembered (and nothing started) means nothing to tell: no state is loaded.
+        let Some(rx) = self.rx_for_grants() else {
+            return vec![];
+        };
         let at = now();
         let until: HashMap<&str, u64> = grants
             .iter()
@@ -297,7 +306,7 @@ impl Runtime {
             })
             .collect();
         let mut hosts = vec![];
-        let mut there = self.rx.reached.locked();
+        let mut there = rx.reached.locked();
         let mut changed = false;
         there.rows.retain_mut(|r| {
             let Some(until) = until.get(r.grant.as_str()) else {
@@ -331,8 +340,11 @@ impl Runtime {
 
     /// The periodic part: grants that ended unnoticed, and machines to try again.
     pub(crate) fn sweep_grants_there(self: &Arc<Self>) {
+        let Some(rx) = self.rx_for_grants() else {
+            return;
+        };
         let mut grants: Vec<String> = {
-            let there = self.rx.reached.locked();
+            let there = rx.reached.locked();
             let open = there.rows.iter().filter(|r| r.end.is_none());
             open.map(|r| r.grant.clone()).collect()
         };
@@ -346,7 +358,7 @@ impl Runtime {
     /// `host` can be reached again: tells it now what it could not be told before.
     pub(crate) fn tell_host(self: &Arc<Self>, host: &str) {
         let at = now();
-        for r in &mut self.rx.reached.locked().rows {
+        for r in &mut self.rx().reached.locked().rows {
             if let Some(e) = r.end.as_mut().filter(|_| r.host.id == host) {
                 e.due = at;
             }
@@ -357,7 +369,7 @@ impl Runtime {
     fn next_due(&self) -> Option<Reached> {
         let at = now();
         let (over, next) = {
-            let there = self.rx.reached.locked();
+            let there = self.rx().reached.locked();
             let past = |r: &&Reached| r.end.as_ref().is_some_and(|e| e.until <= at);
             let over: Vec<Reached> = there.rows.iter().filter(past).cloned().collect();
             // The one that has waited longest, so no machine holds up the others for good.
@@ -377,7 +389,10 @@ impl Runtime {
     /// Tells every machine that is due, one after the other on one thread of its own: a machine
     /// that does not answer holds up neither the caller nor the scheduler.
     pub(crate) fn tell_due(self: &Arc<Self>) {
-        if self.next_due().is_none() || self.rx.telling.swap(true, Ordering::SeqCst) {
+        let Some(rx) = self.rx_for_grants() else {
+            return;
+        };
+        if self.next_due().is_none() || rx.telling.swap(true, Ordering::SeqCst) {
             return;
         }
         let rt = self.clone();
@@ -391,7 +406,7 @@ impl Runtime {
                         rt.told(&r, outcome);
                         continue;
                     }
-                    let mut there = rt.rx.reached.locked();
+                    let mut there = rt.rx().reached.locked();
                     // What else that daemon is to be told would fail the same way now. Not what
                     // another one there is: this one may be gone for good.
                     let same = |x: &&mut Reached| x.at(&r.host) && x.socket == r.socket;
@@ -407,7 +422,7 @@ impl Runtime {
                     }
                 }
             }
-            rt.rx.telling.store(false, Ordering::SeqCst);
+            rt.rx().telling.store(false, Ordering::SeqCst);
         });
     }
 
@@ -419,7 +434,7 @@ impl Runtime {
         if let Some(p) = &current {
             // Over a forward to that very daemon when one is open: that needs no `seyalctl` there.
             let sock = r.socket.as_ref().and_then(|there| {
-                let f = self.rx.fwd.locked();
+                let f = self.rx().fwd.locked();
                 let to = |x: &&super::forward::Fwd| x.host_id == p.id && x.target == *there;
                 f.items.iter().filter(to).find_map(|x| x.socket.clone())
             });

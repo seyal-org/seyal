@@ -349,6 +349,13 @@ impl Registry {
         None
     }
 
+    /// Writes again what a failed save left only in memory (the 5 s retry).
+    pub(crate) fn retry_save(&mut self) {
+        if self.write_error.is_some() {
+            self.save();
+        }
+    }
+
     pub(super) fn save(&mut self) {
         let Some(f) = &self.file else { return };
         if self.frozen.is_some() {
@@ -737,9 +744,16 @@ impl Runtime {
         let changed = reg.own() != before;
         reg.freeze_if_poisoned(self.st.keys.is_poisoned());
         reg.save();
+        // A change the disk refused (full disk) stays in memory and is not reported as saved.
+        let unsaved = reg.write_error.clone();
         drop(reg);
         if changed {
             self.emit("keys.changed", json!({"action": m}));
+        }
+        let mut out = out;
+        if let (Some(why), Some(o)) = (unsaved, out.as_object_mut()) {
+            o.insert("persisted".into(), false.into());
+            o.insert("persist_error".into(), why.into());
         }
         Ok(out)
     }

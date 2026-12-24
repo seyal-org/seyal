@@ -122,6 +122,13 @@ pub struct Req {
     pub expose: bool,
 }
 
+/// Whether `h` names this machine's own loopback (an address or `localhost`).
+pub fn is_loopback(h: &str) -> bool {
+    let h = h.trim_start_matches('[').trim_end_matches(']');
+    h.eq_ignore_ascii_case("localhost")
+        || h.parse::<std::net::IpAddr>().is_ok_and(|a| a.is_loopback())
+}
+
 /// Builds the ssh forward spec. Loopback unless exposure was explicitly requested. Returns the
 /// spec, the listen address and the target (`socks` for a dynamic forward).
 pub fn spec(r: &Req) -> Result<(String, String, String), String> {
@@ -160,6 +167,22 @@ pub fn socket_ok(p: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn loopback_targets_are_recognised() {
+        for h in ["127.0.0.1", "127.1.2.3", "localhost", "[::1]", "::1"] {
+            assert!(super::is_loopback(h), "{h}");
+        }
+        for h in [
+            "10.0.0.5",
+            "192.168.1.1",
+            "example.com",
+            "0.0.0.0",
+            "[fe80::1]",
+        ] {
+            assert!(!super::is_loopback(h), "{h}");
+        }
+    }
+
     use super::*;
 
     #[test]

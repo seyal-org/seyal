@@ -1,0 +1,14 @@
+# Built-in profile for the `pi` kind (ADR-0006). Edit a copy in <config>/agents/pi.toml to override it.
+
+id = "pi"
+version = "2026.12.23.1"
+engine = 1
+display = "Pi"
+
+order = 6
+
+[detect]
+
+[launch]
+command = ["pi"]
+hide_presets = true
