@@ -176,7 +176,7 @@ fn credential_works(sock: &Path, pane: &str, session: &str, token: &str) {
 
 /// F-A: a live update cuts agents off.
 ///
-/// Claim: `drop_stale_pane_tokens` (src/runtime/mod.rs:587) runs while `sessions` is still empty,
+/// Claim: `drop_stale_pane_tokens` (src/runtime/mod.rs:630) runs while `sessions` is still empty,
 /// before `daemon::run` adopts the panes, so every pane credential is retired and nothing
 /// reissues one. Verdict: CONFIRMED. Before the update `core.auth` with the agent's own
 /// `SEYAL_PANE_TOKEN` is accepted; after it the successor answers `auth_failed: unknown token`
@@ -207,7 +207,7 @@ fn f_a_live_update_keeps_a_surviving_agents_pane_credential() {
 
     known_fault(
         "F-A",
-        "live update retires every pane credential before adoption (runtime/mod.rs:587), so a surviving agent's reports are refused",
+        "live update retires every pane credential before adoption (runtime/mod.rs:630), so a surviving agent's reports are refused",
         AssertUnwindSafe(|| credential_works(&sock, &pane, &session, &token)),
     );
     stop(&sock);
@@ -352,12 +352,12 @@ fn assert_not_new_task(row: &Result<Value, impl std::fmt::Debug>, new_summary: &
 
 /// F-C1: task ids repeat after a service restart.
 ///
-/// Claim: `next_task` lives in memory (agents/mod.rs:375; handover.rs:186, orch.rs:108), so a
-/// restarted service issues `t1` again. Verdict: CONFIRMED, and so is the reader-side confusion:
-/// a lead holding the old `t1` reads, and `agent.await`s, the NEW task (`summary: beta`, other
-/// receiver) instead of getting `not_found`. NOT reproduced: a stale result accepted for the new
-/// task. `agent.result` also needs the receiver's own current token and session, and a restart
-/// ends the old receiver and its token, so that part is a plain guard below.
+/// FIXED by #612 (now a plain guard). Before the merge `next_task` lived in memory, so a restarted
+/// service issued `t1` again and a lead holding the old `t1` read the NEW task. Main persists
+/// tasks (agents/task_store.rs:149-212, restored at runtime/mod.rs:626 before any id is issued):
+/// the old id still resolves, to the original task as `orphaned`, and new ids continue after it.
+/// Also guarded: a stale result is not accepted for the new task. `agent.result` needs the
+/// receiver's own current token and session, and a restart ends the old receiver and its token.
 #[test]
 fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
     let dir = tmp("fc1");
@@ -384,13 +384,21 @@ fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
     let st: Value = serde_json::from_str(seyald(&sock, &["--status"]).1.trim()).unwrap();
     d.extra.push(st["pid"].as_i64().unwrap());
     let mut c = Client::connect(&sock).unwrap();
-    // Precondition: nothing of the old run is left, so the old id is unknown.
-    assert!(
-        c.call("agent.handovers", json!({"task": first}))
-            .unwrap_err()
-            .to_string()
-            .contains("not_found")
-    );
+    // Precondition: the old id is unknown, or (main persists tasks, #612) names the ORIGINAL task
+    // and not a live one: its agent session is gone, so it reads `orphaned`.
+    match c.call("agent.handovers", json!({"task": first})) {
+        Err(e) => assert!(e.to_string().contains("not_found"), "{e}"),
+        Ok(v) => {
+            assert_eq!(
+                v["summary"], "alpha job",
+                "the old id names the original task: {v}"
+            );
+            assert_eq!(
+                v["status"], "orphaned",
+                "an in-flight task cannot survive a restart: {v}"
+            );
+        }
+    }
 
     start_standin(&mut c, "lead");
     start_standin(&mut c, "w2");
@@ -408,30 +416,25 @@ fn f_c1_a_task_id_that_was_issued_is_not_issued_again_after_a_restart() {
         .unwrap_err();
     assert!(e.to_string().contains("bad_token"), "{e}");
 
-    let (second_id, first_id) = (second.clone(), first.clone());
-    known_fault(
-        "F-C1",
-        "next_task is memory only (agents/mod.rs:375), so a restarted service issues an id again",
-        AssertUnwindSafe(|| assert_ne!(second_id, first_id, "the new task reuses the old id")),
-    );
+    // FIXED by #612: tasks and the id counter persist (agents/task_store.rs:149 restore_tasks,
+    // `next_task` raised past every stored id at :162, called before any id is issued at
+    // runtime/mod.rs:626), so a restarted service never issues an id again.
+    assert_ne!(second, first, "the new task reuses the old id");
     // The old holder asks about its task: it must not get another task's record. Not found, or
-    // the original task if a fix carries tasks over, both pass; the NEW task must never answer.
+    // the original task, both pass; the NEW task must never answer.
     let row = c.call("agent.handovers", json!({"task": first}));
-    known_fault(
-        "F-C1-reader",
-        "a task id names whichever task holds it now: a lead with an old id reads and awaits a different task",
-        AssertUnwindSafe(|| assert_not_new_task(&row, "beta job", "w2")),
-    );
+    assert_not_new_task(&row, "beta job", "w2");
     drop(c);
     stop(&sock);
 }
 
 /// F-C2: task ids repeat after a live update.
 ///
-/// Same cause as F-C1. Verdict: CONFIRMED for reuse of the id. The claim that the receiver still
-/// knows the old `t1` is DISPROVED in this build: agent and task records are not carried over a
-/// live update at all (`agent.get` says `no agent`), which the design doc lists under "Live
-/// updates" as work to do; so the old task is gone, not duplicated.
+/// FIXED by #612 (now a plain guard). The successor reads the persisted tasks before it issues
+/// an id (agents/task_store.rs:149-212, runtime/mod.rs:626), so the new task is not `t1` and the
+/// old id names the original task (`orphaned`: its agent session did not come across), never the
+/// new one. Agent records are still not carried over a live update (`agent.get` says `no agent`);
+/// that is F-B's second half and is observed, not asserted.
 #[test]
 fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     let dir = tmp("fc2");
@@ -458,17 +461,8 @@ fn f_c2_a_task_id_that_was_issued_is_not_issued_again_after_a_live_update() {
     start_standin(&mut c, "w2");
     let second = hand(&mut c, "lead2", "w2", "beta job");
     let row = c.call("agent.handovers", json!({"task": first}));
-    let first_id = first.clone();
-    known_fault(
-        "F-C2",
-        "next_task restarts at t1 in the successor (agents/mod.rs:375), while a lead may still hold the old id",
-        AssertUnwindSafe(|| assert_ne!(second, first_id, "the new task reuses the old id")),
-    );
-    known_fault(
-        "F-C2-reader",
-        "after a live update the old id names the new task for any holder of it",
-        AssertUnwindSafe(|| assert_not_new_task(&row, "beta job", "w2")),
-    );
+    assert_ne!(second, first, "the new task reuses the old id");
+    assert_not_new_task(&row, "beta job", "w2");
     drop(c);
     stop(&sock);
 }

@@ -2,8 +2,9 @@
 //! an agent caller may type into a waiting pane only when that pane's own hook reported a plain
 //! question; everything else goes to a person; protection ends on evidence, not time.
 //!
-//! These tests PIN the faults, they do not fix them. A confirmed fault runs its desired-behaviour
-//! assertion inside [`known_fault`]: while the fault exists the assertion fails and the test
+//! These tests PIN the faults, they do not fix them. F-D1, F-D2 and F-D3a were fixed on main by
+//! #612 (the strict markers caught it when main was merged) and are now plain guard tests. A
+//! confirmed fault (F-D3b) runs its desired-behaviour assertion inside [`known_fault`]: while the fault exists the assertion fails and the test
 //! passes (printing `SEYAL-KNOWN-FAULT <id>`); once a fix lands the wrapper panics so it is
 //! removed together with its entry in the architecture doc. Setup and preconditions (the agent
 //! really awaits approval, the caller really is an agent-scope caller, the dialog is really on
@@ -266,11 +267,12 @@ fn baseline_hook_reported_question_is_allowed_and_reaches_the_pane() {
 
 // ---- F-D1 ---------------------------------------------------------------------------------
 
-/// F-D1: an approval seen only on screen (no hook) is labelled `input`, observed, low confidence
-/// (agent.rs `wait_for`; pinned as the "observed question" by tests/agent_wait.rs), and
-/// blocked_input.rs:75-90 refuses only a blocked agent whose kind is not `input`, so an agent
-/// caller can type into it. Architecture: "prompts seen only on screen ... go to a person".
-/// VERDICT: CONFIRMED when run: every route accepted the call and the marker reached the pane.
+/// F-D1: an approval seen only on screen (no hook) must refuse agent typing.
+/// FIXED by #612 (now a plain guard). Before, a screen-only block was labelled `input` (an
+/// observed question) and blocked_input.rs let an agent caller type into it. Now `wait_for`
+/// gives a screen-only block the rule's own kind, and a rule that declares none is an
+/// `approval` (agent.rs:441-462, `screen_wait.unwrap_or(WaitKind::Approval)`), which
+/// `approval_pending` (blocked_input.rs:71-83) refuses on every route. Low confidence, observed.
 #[test]
 fn f_d1_screen_only_dialog_refuses_agent_typing() {
     let rt = Runtime::new();
@@ -281,23 +283,16 @@ fn f_d1_screen_only_dialog_refuses_agent_typing() {
     )
     .unwrap();
     let sid = rt.x_session("gate").unwrap();
-    // Preconditions: a screen-only block, no hook report, observed question label.
+    // Preconditions: a screen-only block, no hook report, observed approval label, low confidence.
     let a = agent_until(&rt, |a| a["state"] == "blocked");
     assert_eq!(a["source"], "observed", "{a}");
-    assert_eq!(a["wait"]["kind"], "input", "{a}");
+    assert_eq!(a["wait"]["kind"], "approval", "{a}");
     assert_eq!(a["wait"]["confidence"], "low", "{a}");
     assert!(rt.agents.locked()["gate"].report.is_none());
     assert!(screen(&rt, &sid).contains("allow this"));
     assert!(!mcp().unlimited() && !input_only().unlimited());
     let p = probe(&rt, &sid, &mcp());
-    eprintln!("F-D1 routes: {:?}, marker reached: {}", p.routes, p.reached);
-    known_fault(
-        "F-D1",
-        "a dialog seen only on screen reads as an observed question and agent callers may type into it",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 // ---- F-D2 ---------------------------------------------------------------------------------
@@ -306,7 +301,9 @@ fn f_d1_screen_only_dialog_refuses_agent_typing() {
 /// `agent.report` (scope `control`, any agent name and wait kind, seq 0 skips the stale check;
 /// agents_api.rs `apply_agent_report`), because `wait_for` prefers a fresh report even with the
 /// dialog still on screen. Architecture: "reports from any other caller" go to a person.
-/// VERDICT: recorded below from the run (see the assertion messages and the report).
+/// FIXED by #612 (now a plain guard): `agent.report` accepts a state only from the agent's own
+/// token or pane, or a person at the window; any other caller is refused `denied`, `seq` 0
+/// included (agents_api.rs:907-919, FXR-06).
 #[test]
 fn f_d2_a_foreign_report_cannot_relabel_an_approval_as_a_question() {
     let rt = Runtime::new();
@@ -323,22 +320,15 @@ fn f_d2_a_foreign_report_cannot_relabel_an_approval_as_a_question() {
             json!({"agent":"gate","state":"blocked","seq":0,"wait":{"kind":"input"}}),
         )
     });
-    eprintln!("F-D2 relabel call: {relabel:?}");
+    assert_eq!(relabel.unwrap_err().code, "denied");
     let after = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
-    eprintln!("F-D2 wait after relabel: {}", after["wait"]);
+    assert_eq!(after["wait"]["kind"], "approval", "{after}");
     let p = probe(&rt, &sid, &mcp());
-    eprintln!("F-D2 routes: {:?}, marker reached: {}", p.routes, p.reached);
-    known_fault(
-        "F-D2",
-        "a control-scope caller relabels the approval as a plain question, then types into the real dialog",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 /// F-D2b: reporting `working` for a hook-reported approval makes it typeable.
-/// Same evidence as F-D2a. VERDICT: see the report.
+/// FIXED by #612 like F-D2a (agents_api.rs:907-919): the foreign `working` report is `denied`.
 #[test]
 fn f_d2_a_foreign_working_report_cannot_unlock_an_approval() {
     let rt = Runtime::new();
@@ -352,28 +342,22 @@ fn f_d2_a_foreign_working_report_cannot_unlock_an_approval() {
             json!({"agent":"gate","state":"working","seq":0}),
         )
     });
-    eprintln!("F-D2b working report: {r:?}");
+    assert_eq!(r.unwrap_err().code, "denied");
     let p = probe(&rt, &sid, &mcp());
-    eprintln!(
-        "F-D2b routes: {:?}, marker reached: {}",
-        p.routes, p.reached
-    );
-    known_fault(
-        "F-D2b",
-        "a control-scope `working` report unlocks a hook-reported approval for typing",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 // ---- F-D3 ---------------------------------------------------------------------------------
 
 /// F-D3a: protection is time-bound. `agent.wait_max_secs` defaults to 900 s (settings/defs.rs;
 /// agent.rs `is_fresh`): once the approval report is older, it stops counting and, with the dialog
-/// still on screen, the wait is the screen-only observed `input`. Architecture: protection ends
+/// still on screen, the wait is the screen-only observed one. Architecture: protection ends
 /// on evidence, not time. The report is backdated 901 s instead of waiting.
-/// VERDICT: see the report.
+/// FIXED by #612 for a dialog that is still up (now a plain guard). The report's own expiry is
+/// unchanged and still time-bound (agent.rs:287-300 `is_fresh`); what changed is that the screen
+/// now reads the dialog as an observed `approval` (agent.rs:460, see F-D1), so the protection
+/// continues for as long as the dialog is visible. It is not a general evidence-based expiry:
+/// F-D3b shows the case with no visible dialog.
 #[test]
 fn f_d3_an_old_approval_with_the_dialog_still_up_stays_protected() {
     let rt = Runtime::new();
@@ -384,27 +368,18 @@ fn f_d3_an_old_approval_with_the_dialog_still_up_stays_protected() {
     backdate(&rt, 901);
     assert!(screen(&rt, &sid).contains("allow this"), "dialog still up");
     let a = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
-    eprintln!(
-        "F-D3a after expiry: state {} wait {}",
-        a["state"], a["wait"]
-    );
+    assert_eq!(a["state"], "blocked", "{a}");
+    assert_eq!(a["wait"]["kind"], "approval", "{a}");
+    assert_eq!(a["wait"]["source"], "observed", "{a}");
     let p = probe(&rt, &sid, &mcp());
-    eprintln!(
-        "F-D3a routes: {:?}, marker reached: {}",
-        p.routes, p.reached
-    );
-    known_fault(
-        "F-D3a",
-        "after 15 minutes the approval is no longer protected although the dialog is still on screen",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
 /// F-D3b: the same expiry when the screen no longer matches a rule: nothing is pending at all.
 /// The stand-in draws no recognisable dialog (the screen shows only the prompt echo).
-/// VERDICT: see the report.
+/// VERDICT: still CONFIRMED on main after #612: `is_fresh` (agent.rs:287-300) still drops the
+/// hook's approval after `agent.wait_max_secs`, and with nothing recognisable on screen no wait
+/// is left (state `unknown`).
 #[test]
 fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
     let rt = Runtime::new();
