@@ -173,7 +173,13 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "host.copy_to",
         Command,
         "if [ -f '<path>' ]; then wc -c < '<path>'; else echo -; fi",
-        "size of the target (unless overwrite) and of the partial `<part>`",
+        "size of the partial `<part>`",
+    ),
+    row(
+        "host.copy_to",
+        Command,
+        "if [ -d '<path>' ]; then echo dir; elif [ -e '<path>' ] || [ -L '<path>' ]; then echo other; else echo none; fi",
+        "what is at the target: a folder is refused, and so is anything else unless overwrite; checked again before the rename",
     ),
     row(
         "host.copy_to",

@@ -420,7 +420,13 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
     );
     assert_eq!(
         ident,
-        ["access.rs", "runtime/call.rs"],
+        [
+            "access.rs",
+            // #609: it only exempts an embedded caller from the refusal; it grants nothing.
+            "agents_api/blocked_input.rs",
+            "agents_api/blocked_input_tests.rs",
+            "runtime/call.rs"
+        ],
         "new embedder identity needs review"
     );
 }
