@@ -548,3 +548,200 @@ fn valid_text_with_c1_range_bytes_and_controls_passes_unchanged() {
     assert_eq!(through(&[b"\x1b\nc"]), b"\n\x1bc");
     assert_eq!(through(&[b"\x1b[3\n1m"]), b"\x1b[3\n1m");
 }
+
+#[test]
+fn bytes_the_engine_ignores_in_its_escape_state_do_not_hide_an_osc() {
+    // DEL and bytes from 0xA0 are ignored by the engine after an ESC, which stays in the escape
+    // state, so the `]` that follows still opens an OSC.
+    for skipped in [0x7fu8, 0xa0, 0xc5, 0xff] {
+        let mut all = vec![ESC, skipped];
+        all.extend_from_slice(&osc_bytes("66", 4 << 20)[1..]);
+        let out = through_chunks(&all, 1000);
+        assert!(
+            out.len() < OSC_CAP + 64,
+            "skipped {skipped:#x}: {}",
+            out.len()
+        );
+    }
+}
+
+#[test]
+fn a_c1_csi_or_dcs_opener_does_not_end_the_guards_view_of_the_sequence() {
+    // `ESC 0x9B` and `ESC [ 0x90 q` leave the engine inside a CSI or a DCS, where a C1 opener
+    // still starts a string.
+    let cases: [&[u8]; 3] = [b"\x1b\x9b", b"\x1b[\x90q", b"\x1b[1;2\x9b3"];
+    for start in cases {
+        for opener in C1_OPENERS {
+            let mut all = start.to_vec();
+            all.push(opener);
+            all.extend_from_slice(b"66;");
+            all.extend(std::iter::repeat_n(b'a', 1 << 20));
+            let out = through_chunks(&all, 4096);
+            assert!(!out.contains(&opener), "{start:?} {opener:#x}");
+        }
+    }
+}
+
+#[test]
+fn a_title_with_utf8_in_the_c1_range_passes_unchanged() {
+    // In an OSC string the engine takes every byte from 0x20 as data (its table overrides the
+    // "anywhere" rules there), so these continuation bytes are part of the title.
+    let titles = [
+        "\x1b]0;s\u{15d} \u{416} \u{15e}\x07ok",
+        "\x1b]2;\u{1f600}\u{15f}\x1b\\ok",
+    ];
+    for title in titles {
+        assert_eq!(through(&[title.as_bytes()]), title.as_bytes());
+        for read in [1, 2, 3] {
+            assert_eq!(through_chunks(title.as_bytes(), read), title.as_bytes());
+        }
+    }
+}
+
+#[test]
+fn the_ground_state_returns_after_a_c1_control_ends_a_sequence() {
+    // 0x9C ends a DCS in the engine, which then reads UTF-8 again: text after it is untouched.
+    let text = "\u{15d}\u{1f600} caf\u{e9} \u{416}".as_bytes();
+    for end in [
+        &b"\x1bPq\x9c"[..],
+        b"\x1b[1\x85",
+        b"\x1b\x84",
+        b"\x1b[31m",
+        b"\x1bP1\x18",
+    ] {
+        let all = [end, text].concat();
+        assert_eq!(through(&[&all]), all, "{end:?}");
+    }
+}
+
+/// Where a reference model of the engine's input state table is. Written from the table of the
+/// pinned engine (`parse_table.zig`), not from the guard.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Model {
+    Ground,
+    Esc,
+    Inter,
+    Csi,
+    Dcs,
+    Apc,
+    /// An OSC: the number so far, whether it is still being read, the bytes after it.
+    Osc(u32, bool, usize),
+}
+
+impl Model {
+    /// The engine's next state for `b`, or the name of a rule `b` breaks.
+    fn step(self, b: u8) -> Result<Self, &'static str> {
+        use Model::*;
+        // The table's "anywhere" rules; its OSC state overrides them for every byte from 0x20.
+        let in_osc = matches!(self, Osc(..));
+        if self != Ground {
+            match b {
+                0x18 | 0x1a => return Ok(Ground),
+                ESC => return Ok(Esc),
+                _ if in_osc => {}
+                0x80..=0x8f | 0x91..=0x97 | 0x99 | 0x9a | 0x9c => return Ok(Ground),
+                0x90 => return Ok(Dcs),
+                0x9b => return Ok(Csi),
+                0x98 | 0x9e | 0x9f => return Err("a C1 string opener outside the ground"),
+                0x9d => return Err("a C1 OSC opener outside the ground"),
+                _ => {}
+            }
+        }
+        Ok(match (self, b) {
+            (Ground, ESC) => Esc,
+            (Ground, _) => Ground,
+            (Esc, 0x00..=0x17 | 0x19 | 0x1c..=0x1f | 0x7f | 0xa0..=0xff) => Esc,
+            (Esc, 0x20..=0x2f) => Inter,
+            (Esc, b'[') => Csi,
+            (Esc, b'P') => Dcs,
+            (Esc, b']') => Osc(0, true, 0),
+            (Esc, b'_' | b'X' | b'^') => Apc,
+            (Esc, _) => Ground,
+            (Inter, 0x30..=0x7e) => Ground,
+            (Csi, 0x40..=0x7e) => Ground,
+            (Osc(..), BEL) => Ground,
+            (Osc(n, true, l), b'0'..=b'9') => {
+                Osc((n * 10 + u32::from(b - b'0')).min(99_999), true, l)
+            }
+            (Osc(n, true, l), _) => Osc(n, false, l + usize::from(b != b';')),
+            (Osc(n, false, l), _) => Osc(n, false, l + 1),
+            (state, _) => state,
+        })
+    }
+}
+
+#[test]
+fn what_the_guard_passes_never_breaks_the_engines_rules_whatever_the_bytes() {
+    // The guard and the table are written apart; random reads of the bytes that matter must keep
+    // the table from ever seeing a C1 opener outside its ground or an OSC 52, 66, 72 or 5522
+    // grow past its cap.
+    let pieces: [&[u8]; 28] = [
+        b"\x1b",
+        b"\x1b",
+        b"]",
+        b"[",
+        b"P",
+        b"_",
+        b"X",
+        b"^",
+        b"G",
+        b"a=t,m=1;",
+        b"a=p,r=999999;",
+        b"52;",
+        b"66;",
+        b"5522;",
+        b"0;",
+        b"q",
+        b"m",
+        b"\\",
+        &[0x07],
+        &[0x00],
+        &[0x7f],
+        &[0x90],
+        &[0x9b],
+        &[0x9c],
+        &[0x9d],
+        &[0x9f],
+        &[0xa0],
+        &[0xc5, 0x9d],
+    ];
+    let mut seed = 0x2545_f491_4f6c_dd1du64;
+    let mut next = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    let cap_of = |n: u32| match n {
+        52 => OSC52_CAP,
+        66 | 72 | 5522 => OSC_CAP,
+        _ => usize::MAX,
+    };
+    for case in 0..4000 {
+        let mut all = Vec::new();
+        for _ in 0..1 + next(14) {
+            all.extend_from_slice(pieces[next(pieces.len())]);
+            if next(12) == 0 {
+                all.extend(std::iter::repeat_n(b'a', OSC52_CAP + 200));
+            }
+        }
+        let mut guard = Guard::default();
+        let (mut model, mut rest) = (Model::Ground, &all[..]);
+        while !rest.is_empty() {
+            let take = (1 + next(rest.len().min(70_000))).min(rest.len());
+            let (read, tail) = rest.split_at(take);
+            rest = tail;
+            for &b in guard.filter(read, GRID) {
+                model = model
+                    .step(b)
+                    .unwrap_or_else(|rule| panic!("case {case}: {rule} (byte {b:#x}) in {all:?}"));
+                if let Model::Osc(n, false, len) = model {
+                    assert!(
+                        len <= cap_of(n).saturating_add(8),
+                        "case {case}: OSC {n} reached {len} bytes"
+                    );
+                }
+            }
+        }
+    }
+}

@@ -161,6 +161,17 @@ fn runs_in_escape(b: u8) -> bool {
     matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f)
 }
 
+/// Where the engine is after `b`, read in one of the sequences the guard follows: a C1 byte from
+/// 0x90 or 0x9B starts a DCS or a CSI; the other C1 controls, CAN, SUB and a final byte return it
+/// to the ground.
+fn after_c1(b: u8) -> State {
+    match b {
+        0x90 => State::Plain(Plain::Dcs),
+        0x9b => State::Plain(Plain::Csi),
+        _ => State::Ground,
+    }
+}
+
 fn is_apc_end(b: u8) -> bool {
     matches!(b, ESC | CAN | SUB)
 }
@@ -330,11 +341,19 @@ impl Seq {
                 State::Esc => match input[i] {
                     // The engine runs these and stays in its escape state, so running them
                     // ahead of the ESC held back changes nothing, and `ESC NUL ]` is still an OSC.
-                    b if runs_in_escape(b) => {
+                    // It also ignores DEL and bytes from 0xA0, and stays.
+                    b if runs_in_escape(b) || b == 0x7f || b >= 0xa0 => {
                         i += 1;
                         out.push(b);
                     }
                     b if is_c1_opener(b) => i += 1,
+                    b @ 0x80..=0x9f => {
+                        // From any state the engine goes to a DCS (0x90) or a CSI (0x9b), or
+                        // runs the control and returns to the ground.
+                        i += 1;
+                        out.extend_from_slice(&[ESC, b]);
+                        self.state = after_c1(b);
+                    }
                     intro @ (b'_' | b'X' | b'^') => {
                         i += 1;
                         self.state = State::ApcIntro(intro);
@@ -359,8 +378,8 @@ impl Seq {
                         });
                     }
                     _ => {
-                        // Not a sequence that is followed: pass the ESC on and read this byte as
-                        // the ground state would.
+                        // A final byte, CAN, SUB or another ESC: the engine dispatches or
+                        // restarts, so the ESC goes on and this byte is read from the ground.
                         out.push(ESC);
                         self.state = State::Ground;
                     }
@@ -371,7 +390,7 @@ impl Seq {
                     let n = rest
                         .iter()
                         .position(|&b| {
-                            matches!(b, ESC | CAN | SUB) || is_c1_opener(b) || kind.ends_with(b)
+                            matches!(b, ESC | CAN | SUB | 0x80..=0x9f) || kind.ends_with(b)
                         })
                         .unwrap_or(rest.len());
                     out.extend_from_slice(&rest[..n]);
@@ -382,7 +401,7 @@ impl Seq {
                             self.state = State::Esc;
                         } else if !is_c1_opener(b) {
                             out.push(b);
-                            self.state = State::Ground;
+                            self.state = after_c1(b);
                         }
                     }
                 }
