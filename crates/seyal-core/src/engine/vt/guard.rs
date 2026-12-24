@@ -156,6 +156,11 @@ fn is_c1_opener(b: u8) -> bool {
     matches!(b, 0x98 | 0x9d | 0x9e | 0x9f)
 }
 
+/// The C0 controls the engine ignores inside an OSC string: its OSC parser never sees them.
+fn ignored_in_osc(b: u8) -> bool {
+    matches!(b, 0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1c..=0x1f)
+}
+
 /// The C0 controls the engine executes without leaving its escape state.
 fn runs_in_escape(b: u8) -> bool {
     matches!(b, 0x00..=0x17 | 0x19 | 0x1c..=0x1f)
@@ -478,6 +483,11 @@ impl Seq {
                     let b = input[i];
                     if b.is_ascii_digit() {
                         osc.number = (osc.number * 10 + u32::from(b - b'0')).min(99_999);
+                        out.push(b);
+                        i += 1;
+                    } else if ignored_in_osc(b) {
+                        // The engine drops these before its OSC parser sees them, so they
+                        // neither end the number nor count in it.
                         out.push(b);
                         i += 1;
                     } else {

@@ -660,6 +660,7 @@ impl Model {
             (Inter, 0x30..=0x7e) => Ground,
             (Csi, 0x40..=0x7e) => Ground,
             (Osc(..), BEL) => Ground,
+            (Osc(n, true, l), 0x00..=0x06 | 0x08..=0x17 | 0x19 | 0x1c..=0x1f) => Osc(n, true, l),
             (Osc(n, true, l), b'0'..=b'9') => {
                 Osc((n * 10 + u32::from(b - b'0')).min(99_999), true, l)
             }
@@ -675,7 +676,7 @@ fn what_the_guard_passes_never_breaks_the_engines_rules_whatever_the_bytes() {
     // The guard and the table are written apart; random reads of the bytes that matter must keep
     // the table from ever seeing a C1 opener outside its ground or an OSC 52, 66, 72 or 5522
     // grow past its cap.
-    let pieces: [&[u8]; 28] = [
+    let pieces: [&[u8]; 30] = [
         b"\x1b",
         b"\x1b",
         b"]",
@@ -704,6 +705,8 @@ fn what_the_guard_passes_never_breaks_the_engines_rules_whatever_the_bytes() {
         &[0x9f],
         &[0xa0],
         &[0xc5, 0x9d],
+        &[0x01],
+        &[0x19],
     ];
     let mut seed = 0x2545_f491_4f6c_dd1du64;
     let mut next = move |bound: usize| {
@@ -742,6 +745,32 @@ fn what_the_guard_passes_never_breaks_the_engines_rules_whatever_the_bytes() {
                     );
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn control_bytes_the_engine_ignores_inside_an_osc_number_do_not_uncap_it() {
+    // The engine skips 0x00-0x06, 0x08-0x17, 0x19 and 0x1C-0x1F inside an OSC string, so
+    // `ESC ] 5 SOH 2 ;` is an OSC 52 to it.
+    let starts: [&[u8]; 5] = [
+        b"\x1b]5\x012;",
+        b"\x1b]\x0166;",
+        b"\x1b]52\x00;",
+        b"\x1b]\x19\x1f5522\x02;",
+        b"\x1b]6\x176;",
+    ];
+    for start in starts {
+        let mut all = start.to_vec();
+        all.extend(std::iter::repeat_n(b'a', 4 << 20));
+        let out = through_chunks(&all, 4096);
+        assert!(out.len() < OSC52_CAP + 64, "{start:?}: {} bytes", out.len());
+        // Cut after every byte of the start.
+        for cut in 0..start.len() {
+            let mut guard = Guard::default();
+            let mut out = guard.filter(&all[..cut], GRID).to_vec();
+            out.extend_from_slice(guard.filter(&all[cut..], GRID));
+            assert!(out.len() < OSC52_CAP + 64, "{start:?} cut {cut}");
         }
     }
 }
