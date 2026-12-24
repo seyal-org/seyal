@@ -75,6 +75,7 @@ pub struct VtEngine {
     /// Option plus a letter sends Escape and the letter, not what Option types.
     option_as_alt: bool,
     scanner: Scanner,
+    guard: guard::Guard,
     /// xterm modifyOtherKeys level the program asked for.
     other_keys: super::keymodes::ModifyOtherKeys,
     prompts: Vec<Prompt>,
@@ -257,6 +258,7 @@ impl VtEngine {
             bell,
             clipboard,
             scanner: Scanner::default(),
+            guard: Default::default(),
             other_keys: Default::default(),
             prompts: Vec::new(),
             cwd: None,
@@ -529,6 +531,7 @@ fn rgb(c: RgbColor) -> Rgb {
 
 mod diacritics;
 mod engine_impl;
+mod guard;
 mod keys;
 mod placeholder;
 #[cfg(test)]
