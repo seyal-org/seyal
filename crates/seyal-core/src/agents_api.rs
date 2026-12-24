@@ -1060,8 +1060,10 @@ impl Runtime {
                     drop(agents);
                     match &pane {
                         Some(p) => {
-                            let _ =
-                                self.call("pane.terminate", json!({"pane": p, "confirm": true}));
+                            let _ = self.call_implied(
+                                "pane.terminate",
+                                json!({"pane": p, "confirm": true}),
+                            );
                         }
                         None => self.end_session(&sid),
                     }
@@ -1232,7 +1234,7 @@ impl Runtime {
                 let (ag, _) = self.finish_agent(&a.agent, &sid, "closed")?;
                 match ag.pane {
                     Some(p) => {
-                        self.call("pane.terminate", json!({"pane": p, "confirm": true}))?;
+                        self.call_implied("pane.terminate", json!({"pane": p, "confirm": true}))?;
                     }
                     None => self.end_session(&ag.session),
                 }

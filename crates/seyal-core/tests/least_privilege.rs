@@ -717,8 +717,23 @@ fn turning_the_opt_in_off_stops_the_adapters_work_without_any_further_request() 
             .next(),
         Some("denied")
     );
+    // `session.create` is out of the profile too (program of the caller's choosing); an agent of a
+    // registered kind, started by name, is the adapter's own tracked work.
+    assert_eq!(
+        d.call("session.create", json!({"argv": ["/bin/sleep", "60"]}))
+            .unwrap_err()
+            .to_string()
+            .split(':')
+            .next(),
+        Some("denied")
+    );
+    ok(
+        &rt,
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {"command": ["/bin/sleep", "60"]}}}).to_string()}),
+    );
     let made = d
-        .call("session.create", json!({"argv": ["/bin/sleep", "60"]}))
+        .call("agent.start", json!({"name": "w", "kind": "zeta"}))
         .unwrap();
     ok(
         &rt,
