@@ -131,6 +131,19 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         matches!(&stale, Outcome::Failed(m) if m.contains("no longer exists")),
         "{stale:?}"
     );
+    // BIN-04: a registration naming another program that still exists is not a current one.
+    std::fs::write(&state, "seyal -- /bin/echo\n").unwrap();
+    let (other, _) = register_in(&m, "zeta", false, launch.clone());
+    assert!(
+        matches!(&other, Outcome::Failed(m) if m.contains("/bin/echo") && m.contains("/bin/sh")),
+        "a registration pointing at an older program must be reported: {other:?}"
+    );
+    // A longer path that only starts with the current one is another program too.
+    std::fs::write(&state, "seyal -- /bin/sh-old\n").unwrap();
+    assert!(matches!(
+        register_in(&m, "zeta", false, launch.clone()).0,
+        Outcome::Failed(_)
+    ));
     // A kind with no registration form fails plainly instead of guessing one.
     assert!(matches!(
         register_in(&m, "gemini", true, None).0,

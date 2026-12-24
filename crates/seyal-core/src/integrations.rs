@@ -69,6 +69,18 @@ fn missing_registered_program(line: &str, current: Option<&str>) -> Option<Strin
     (!exists).then(|| words[0].to_string())
 }
 
+/// The program path a registration listing line names when it is not `current` (the path this
+/// setup would register): the text must be `current` itself, followed by nothing or a space.
+fn registered_elsewhere(line: &str, current: Option<&str>) -> Option<String> {
+    let current = current?;
+    let rest = &line[line.find('/')?..];
+    let rest = rest.split(" - ").next().unwrap_or(rest).trim();
+    let same = rest
+        .strip_prefix(current)
+        .is_some_and(|t| t.is_empty() || t.starts_with(' '));
+    (!same).then(|| rest.split(' ').next().unwrap_or(rest).to_string())
+}
+
 /// Why registering `program` would leave a registration that breaks later: it sits in a build
 /// output directory or in a linked git worktree, both of which are deleted while the registration
 /// stays.
@@ -196,6 +208,17 @@ pub fn register_in(
             return (
                 Outcome::Failed(format!(
                     "{NAME} is registered with {program}, but its program {gone} no longer exists. Remove the entry (see `{program} mcp --help`) and run setup again from the installed app or a checkout that still exists"
+                )),
+                vec![],
+            );
+        }
+        // A registration naming another program that still exists (an older install) is not the
+        // current one; report it like a missing one rather than call it fine (BIN-04).
+        if let Some(other) = registered_elsewhere(line, launched.as_deref()) {
+            return (
+                Outcome::Failed(format!(
+                    "{NAME} is registered with {program} using {other}, not the current {}. Remove the entry (see `{program} mcp --help`) and run setup again",
+                    launched.as_deref().unwrap_or_default()
                 )),
                 vec![],
             );

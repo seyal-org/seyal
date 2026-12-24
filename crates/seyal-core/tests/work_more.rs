@@ -1392,4 +1392,16 @@ fn gc_keeps_draft_attachments_and_a_torn_blob_is_repaired_on_put() {
         json!({"name":"spec.txt","media_type":"text/plain","data":"aGVsbG8="}),
     );
     assert_eq!(std::fs::read(&blob).unwrap(), b"hello");
+    // The durable write (temp file, fsync, rename, directory fsync) leaves only the blob itself.
+    // A real crash between those steps cannot be provoked here; the shared helper's fault
+    // injection covers each step.
+    let names: Vec<_> = std::fs::read_dir(blob.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [att["sha256"].as_str().unwrap()],
+        "no temp file left"
+    );
 }
