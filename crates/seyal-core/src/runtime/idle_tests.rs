@@ -29,10 +29,21 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
 /// binary refuses to run under the link's name. The shell keeps a `sleep` child in front of the
 /// terminal for 30 seconds and stays the foreground program itself.
 fn link_target() -> (std::path::PathBuf, Vec<&'static str>) {
+    static OWN_PROGRAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let sleep = std::path::Path::new("/bin/sleep");
-    let own_program = std::fs::canonicalize(sleep)
-        .ok()
-        .is_some_and(|real| real.file_name().is_some_and(|name| name == "sleep"));
+    // Asked by running it: its path (`/usr/lib/cargo/bin/coreutils/sleep`) does not say.
+    let own_program = *OWN_PROGRAM.get_or_init(|| {
+        let dir = crate::test_support::unique_dir("autodetect-probe");
+        let probe = dir.join("claude");
+        let ran = std::fs::create_dir_all(&dir).is_ok()
+            && std::os::unix::fs::symlink(sleep, &probe).is_ok()
+            && std::process::Command::new(&probe)
+                .arg("0")
+                .output()
+                .is_ok_and(|out| out.status.success());
+        let _ = crate::test_support::remove_own(&dir);
+        ran
+    });
     if own_program {
         (sleep.to_path_buf(), vec!["30"])
     } else {
