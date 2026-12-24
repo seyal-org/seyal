@@ -1192,7 +1192,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             Ok(
                 json!({"at_ms": now_ms(), "window_ms": w, "daemon_cpu_seconds": used, "daemon_cpu_percent_of_one_core": used.map(|u| (u * 1000.0 / w as f64 * 100.0).round() / 100.0),
                 "source": "ps cputime of this daemon over the window, resolution about 10 ms",
-                "background": {"threads": ["bell watcher 150ms", "expiry/job sweeper 100ms", "more driver 500ms"], "driver_runs_work_only_when": "schedules, subscriptions or auto dispatch exist", "driver_has_work": busy},
+                "background": {"threads": ["bell watcher 150ms", "supervisor 100ms (expiry and job sweep; runs the scheduler driver every 500ms)"], "driver_runs_work_only_when": "schedules, subscriptions or auto dispatch exist", "driver_has_work": busy},
                 "clients": "sleeping clients hold no timers here; redraw throttling and reduced motion belong to the terminal client",
                 "note": "a measurement of this moment on this host, not a guarantee"}),
             )
