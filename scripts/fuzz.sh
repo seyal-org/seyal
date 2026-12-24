@@ -17,7 +17,7 @@ LIBGHOSTTY_VT_SYS_OPTIMIZE=${LIBGHOSTTY_VT_SYS_OPTIMIZE:-ReleaseSafe}
 export LIBGHOSTTY_VT_SYS_OPTIMIZE
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
 if [ "$#" -gt 0 ]; then bins="$*"; else
-    bins="fuzz_protocol fuzz_terminal fuzz_stores fuzz_text fuzz_paths fuzz_runtime fuzz_agents"
+    bins="fuzz_protocol fuzz_terminal fuzz_stores fuzz_text fuzz_paths fuzz_runtime fuzz_agents fuzz_browser"
 fi
 args=
 for b in $bins; do args="$args --test $b"; done
