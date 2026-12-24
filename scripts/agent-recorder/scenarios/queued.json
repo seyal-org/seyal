@@ -1,0 +1,13 @@
+{"id": "queued", "description": "Queue a reply while the agent is working; it should be delivered only once the agent is idle.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "prompt", "prompt": "long_running"},
+  {"verb": "wait_text", "field": "working_text", "timeout": 30, "optional": true},
+  {"verb": "queue_reply", "prompt": "queued_followup"},
+  {"verb": "probe", "action": "agent.queue_list"},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "long"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "probe", "action": "agent.queue_list"},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "turn"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "close"}]}
