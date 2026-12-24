@@ -64,11 +64,12 @@ fn core_works_with_every_pack_off_and_the_choice_survives_a_restart() {
         "session.send_text",
         json!({"session": session, "text": "echo core-$((40+2))\n"}),
     );
-    ok(
+    let waited = ok(
         &r,
         "session.wait",
         json!({"session": session, "contains": "core-42", "timeout_ms": 10000}),
     );
+    assert_eq!(waited["matched"], true, "{waited}");
     ok(&r, "session.screen", json!({"session": session}));
 
     // Layout: split a pane and close it again.

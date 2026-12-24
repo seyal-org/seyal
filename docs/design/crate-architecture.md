@@ -290,7 +290,7 @@ Migration: a script generates the declarations from today's lists and a test pro
 | Exit condition | State |
 |---|---|
 | Six packs on hooks | Met |
-| No pack field on `Runtime` | Not met: `ext` (agent state) and `more` (shared store) remain, both shared with core under one lock each. `tests/architecture.rs` lists them; the list may only shrink |
+| No pack field on `Runtime` | Not met: `ext` (agent state), `more` (shared store) and `sx` (core configuration and buffers, mixed with Automation and Remote state) remain. `tests/architecture.rs` lists them; the list may only shrink |
 | Core suite passes with every pack off | Not met for the whole suite. `tests/packs_core_only.rs` checks the core functions with all six off |
 
 Phase 5 touches `server.rs`, the protocol and term; it can run beside phases 3 and 4. Phase 2's test work can run beside phase 1. Phases 3 and 4 are strictly ordered.

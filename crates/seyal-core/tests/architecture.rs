@@ -846,16 +846,17 @@ fn mutation_a_new_pack_file_or_a_new_call_to_as_runtime_is_caught() {
     assert!(stale.iter().any(|b| b.contains("lower it")), "{stale:?}");
 }
 
-/// `Runtime` fields that hold one pack's state and have not moved into that pack yet. The list may
+/// `Runtime` fields that hold pack state (some mixed with core state) not yet moved to a pack. The list may
 /// only shrink: a moved field is taken off it, and no new pack state goes on `Runtime`.
-const PACK_STATE_ON_RUNTIME: &[&str] = &["ext", "more"];
+const PACK_STATE_ON_RUNTIME: &[&str] = &["ext", "more", "sx"];
 
 /// Field names of `struct Runtime` whose type comes from a pack's own module.
 fn pack_fields_on_runtime(text: &str) -> BTreeSet<String> {
-    const PACK_MODULES: [&str; 4] = [
+    const PACK_MODULES: [&str; 5] = [
         "crate::agents::Ext",
         "crate::usage::",
         "crate::runtime::families::",
+        "crate::runtime::scripting::",
         "crate::packs::",
     ];
     // `blank`, not `shipped`: a `#[cfg(test)]` field has no body for `shipped` to stop at.

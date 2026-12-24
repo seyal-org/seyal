@@ -4,7 +4,7 @@
 
 **Baseline:** `main` at `1603c5005`; built state read on `core/packs` at `8d4285b0c`, 2026-12-23. Findings are from reading code and docs. Nothing was run or measured for this note. Sections 1 to 13 describe the design as written against `main`.
 
-**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).**
+**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).** The table is as read on 2026-12-23, before the merge to `main`.
 
 | Part | State |
 |---|---|
