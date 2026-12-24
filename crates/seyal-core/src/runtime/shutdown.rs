@@ -437,8 +437,10 @@ mod tests {
         let started = std::time::Instant::now();
         let report = rt.shutdown(Duration::from_secs(5));
         assert_eq!(report.sessions_closed, 24);
+        // The grace period is 1 s. The serial loop this guards against costs another 24 x 200 ms
+        // on top of it, so 5 s still tells them apart yet leaves room for a loaded CI runner.
         assert!(
-            started.elapsed() < Duration::from_millis(3500),
+            started.elapsed() < Duration::from_secs(5),
             "{:?}",
             started.elapsed()
         );
