@@ -81,12 +81,23 @@ impl Runtime {
         while std::time::Instant::now() < grace && !all.iter().all(|s| s.child_gone()) {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        for s in &all {
-            if !s.child_gone() {
-                s.kill_now();
+        // Each kill and terminate waits for its own child (about 100 ms on a loaded machine), so
+        // they run side by side in a few threads; a panic in one session never skips the others.
+        let per_thread = all.len().div_ceil(KILL_THREADS).max(1);
+        std::thread::scope(|scope| {
+            for chunk in all.chunks(per_thread) {
+                scope.spawn(move || {
+                    for s in chunk {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            if !s.child_gone() {
+                                s.kill_now();
+                            }
+                            s.terminate();
+                        }));
+                    }
+                });
             }
-            s.terminate();
-        }
+        });
         let ids = active.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
         self.drop_sessions_env(&ids);
         for id in &ids {
@@ -101,6 +112,9 @@ impl Runtime {
         n
     }
 }
+
+/// The most threads that kill and terminate sessions at once.
+const KILL_THREADS: usize = 8;
 
 /// How long shutdown waits, once for all panes together, after SIGHUP before it kills what is left.
 const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
@@ -438,9 +452,9 @@ mod tests {
         let report = rt.shutdown(Duration::from_secs(5));
         assert_eq!(report.sessions_closed, 24);
         // The grace period is 1 s. The serial loop this guards against costs another 24 x 200 ms
-        // on top of it, so 5 s still tells them apart yet leaves room for a loaded CI runner.
+        // on top of it; 3 s tells them apart yet leaves room for a loaded CI runner.
         assert!(
-            started.elapsed() < Duration::from_secs(5),
+            started.elapsed() < Duration::from_secs(3),
             "{:?}",
             started.elapsed()
         );
