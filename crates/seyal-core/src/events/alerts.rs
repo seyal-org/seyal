@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::platform::clip;
-use crate::work::now_ms;
+use crate::platform::now_ms;
 use crate::{
     proto::Event,
     runtime::{ActionSpec, CallResult, Runtime, err, params},

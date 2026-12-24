@@ -204,6 +204,8 @@ pub fn load(file: Option<&Path>) -> Loaded {
         // Leftovers from a crash while writing: never read, always removed (this build's temp
         // names, and the fixed one an older build used).
         crate::private::sweep_temps(f);
+        // The last-good snapshot is written through the same temp scheme (FLT-06).
+        crate::private::sweep_temps(&prev_path(f));
         let _ = fs::remove_file(f.with_extension("tmp"));
     }
     let mut l = load_main(file);
@@ -318,4 +320,30 @@ pub fn rollback(file: &Path) -> Result<PathBuf, String> {
     // Durable: after the `restart_required` reply a power loss must not bring the newer file back.
     crate::private::write_durable(file, &bytes).map_err(|e| e.to_string())?;
     Ok(bak)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FLT-06: a crash while writing the last-good snapshot leaves a temp that the next load sweeps.
+    /// FLT-10: a layout file that is a link is not read.
+    #[test]
+    fn the_snapshot_temp_is_swept_and_a_linked_store_file_is_not_read() {
+        let d = crate::test_support::unique_dir("flt06");
+        let f = d.join("layout.json");
+        let stale = d.join(".layout.json.prev.tmp-999999999-1-a");
+        std::fs::write(&stale, "x").unwrap();
+        let _ = load(Some(&f));
+        assert!(!stale.exists(), "snapshot temp not swept");
+
+        let real = d.join("elsewhere.json");
+        std::fs::write(&real, b"{\"schema\":1,\"workspaces\":[]}").unwrap();
+        std::os::unix::fs::symlink(&real, &f).unwrap();
+        let l = load(Some(&f));
+        assert!(
+            l.status.frozen.is_some(),
+            "a linked store file freezes saving instead of being followed"
+        );
+    }
 }

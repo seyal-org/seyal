@@ -1,0 +1,119 @@
+//! The Teamwork pack: on behaves as before, off refuses and runs nothing of its own, live work is
+//! reported and needs a confirm to switch off, and its data stays on disk.
+
+mod common;
+
+use std::{path::PathBuf, sync::Arc};
+
+use serde_json::{Value, json};
+use seyal_core::{packs, runtime::Runtime};
+
+const STANDIN: &str =
+    "echo standin-ready; printf '> '; while IFS= read -r l; do echo \"got: $l\"; printf '> '; done";
+
+fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+    r.call(m, p)
+        .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+}
+
+fn state_dir(name: &str) -> PathBuf {
+    let d = std::env::temp_dir().join(format!("sytw-{}-{name}", std::process::id()));
+    let _ = common::remove_own(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn runtime(name: &str) -> Arc<Runtime> {
+    Runtime::with_state(Some(state_dir(name).join("layout.json")))
+}
+
+fn set(r: &Arc<Runtime>, v: &str, confirm: bool) -> Result<Value, seyal_core::proto::ErrorBody> {
+    r.call(
+        "settings.set",
+        json!({"key": "packs.teamwork", "value": v, "confirm": confirm}),
+    )
+}
+
+fn row(r: &Arc<Runtime>) -> Value {
+    ok(r, "packs.list", json!({}))["packs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == "teamwork")
+        .cloned()
+        .unwrap()
+}
+
+#[test]
+fn with_the_pack_on_tasks_the_ledger_and_mail_policy_work_as_before() {
+    let r = runtime("on");
+    assert_eq!(row(&r)["state"], "idle");
+    let t = ok(&r, "task.create", json!({"title": "a"}));
+    assert!(t.is_object());
+    assert!(ok(&r, "task.list", json!({})).is_array());
+    assert!(ok(&r, "usage.summary", json!({})).is_object());
+    assert!(ok(&r, "dispatch.status", json!({})).is_object());
+}
+
+#[test]
+fn with_the_pack_off_its_actions_refuse_and_the_data_stays() {
+    let r = runtime("off");
+    ok(&r, "task.create", json!({"title": "keep"}));
+    set(&r, "off", false).unwrap();
+    assert_eq!(row(&r)["state"], "off");
+    for (m, p) in [
+        ("task.list", json!({})),
+        ("usage.summary", json!({})),
+        ("agent.task", json!({})),
+        ("agent.handover", json!({})),
+        ("agent.mail_read", json!({})),
+        ("dispatch.status", json!({})),
+        ("fan.status", json!({})),
+        ("thread.list", json!({})),
+    ] {
+        let e = r.call(m, p).unwrap_err();
+        assert_eq!(e.code, "disabled", "{m}: {}", e.message);
+        assert_eq!(
+            packs::refusal_detail(&e).unwrap()["pack"],
+            "teamwork",
+            "{m}"
+        );
+    }
+    // Core's own agent actions are untouched by the switch.
+    assert!(ok(&r, "agent.list", json!({})).is_array());
+    set(&r, "on", false).unwrap();
+    assert!(
+        ok(&r, "task.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|t| t["title"] == "keep")
+    );
+}
+
+#[test]
+fn a_task_in_flight_is_a_live_object_and_switching_off_needs_confirm() {
+    let r = runtime("live");
+    let t = ok(
+        &r,
+        "agent.task",
+        json!({"new": {"name": "w1", "kind": "standin",
+            "argv": ["/bin/sh", "-c", STANDIN], "placement": "tab"}, "task": "work"}),
+    );
+    let id = t["task"].as_str().unwrap().to_string();
+    assert_eq!(row(&r)["state"], "running");
+    assert_eq!(row(&r)["live"][0]["kind"], "task");
+    assert_eq!(row(&r)["live"][0]["id"], id.as_str());
+    let e = set(&r, "off", false).unwrap_err();
+    assert_eq!(e.code, "confirm_required", "{}", e.message);
+    set(&r, "off", true).unwrap();
+    assert_eq!(row(&r)["state"], "off");
+    // Coordination stopped, the agent did not.
+    assert!(
+        ok(&r, "agent.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|a| a["agent"] == "w1")
+    );
+}

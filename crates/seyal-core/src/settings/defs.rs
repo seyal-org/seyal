@@ -376,6 +376,24 @@ pub const DEFS: &[Def] = &[
         description: "Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval",
     },
     Def {
+        key: "agents.max_parallel_turns",
+        kind: Kind::Int(1, 32),
+        default: || json!(4),
+        description: "Most tasks one orchestrating root may have delivered and running at once; more needs a person's approval",
+    },
+    Def {
+        key: "agents.command_path",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports",
+    },
+    Def {
+        key: "agents.approval_rules",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it",
+    },
+    Def {
         key: "agents.wrappers",
         kind: Kind::Text,
         default: || json!(""),
@@ -651,10 +669,82 @@ pub const DEFS: &[Def] = &[
         description: "Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size",
     },
     Def {
+        key: "budget.run_tokens",
+        kind: Kind::Int(0, 1_000_000_000_000),
+        default: || json!(0),
+        description: "Token budget (input plus output, reported or estimated) for one run. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced",
+    },
+    Def {
+        key: "budget.run_enforce",
+        kind: Kind::Choice(&["warn", "ask", "stop"]),
+        default: || json!("warn"),
+        description: "What happens when the run token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended",
+    },
+    Def {
+        key: "budget.team_tokens",
+        kind: Kind::Int(0, 1_000_000_000_000),
+        default: || json!(0),
+        description: "Token budget (input plus output, reported or estimated) for one team. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced",
+    },
+    Def {
+        key: "budget.team_enforce",
+        kind: Kind::Choice(&["warn", "ask", "stop"]),
+        default: || json!("warn"),
+        description: "What happens when the team token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended",
+    },
+    Def {
+        key: "budget.day_tokens",
+        kind: Kind::Int(0, 1_000_000_000_000),
+        default: || json!(0),
+        description: "Token budget (input plus output, reported or estimated) for one day. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced",
+    },
+    Def {
+        key: "budget.day_enforce",
+        kind: Kind::Choice(&["warn", "ask", "stop"]),
+        default: || json!("warn"),
+        description: "What happens when the day token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended",
+    },
+    Def {
+        key: "packs.review",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Review: work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints and git helpers. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.remote",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Remote: saved hosts, remote execution and files, port forwards, compose and services. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.plugins",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Plugins: plugins, the marketplace, skills, bridges, compatibility verbs, blocks and views, and every plugin-registered action. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.teamwork",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Teamwork: agent-to-agent work (delegation, handover, results, mail, fan-out, dispatch, tasks, threads and context). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.automation",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Automation: jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools and job secrets. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
+        key: "packs.browser",
+        kind: Kind::Choice(&["on", "off"]),
+        default: || json!("on"),
+        description: "Browser: the agent browser (browser.* actions). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state",
+    },
+    Def {
         key: "mcp.profile",
         kind: Kind::Choice(&["curated", "full"]),
         default: || json!("curated"),
-        description: "Tools the MCP server offers agents: a short curated set, or every action",
+        description: "Tools the MCP server lists for agents: a short curated set, or every action. It shapes the list only; what a call may do is decided by the grant (see mcp.grant)",
     },
     Def {
         key: "mcp.grant",
@@ -666,13 +756,13 @@ pub const DEFS: &[Def] = &[
         key: "mcp.tools_allow",
         kind: Kind::Text,
         default: || json!(""),
-        description: "Extra action names (comma separated) to expose as MCP tools in the curated profile",
+        description: "Extra action names (comma separated) to list as MCP tools in the curated profile. List only: it does not widen what the grant allows",
     },
     Def {
         key: "mcp.tools_deny",
         kind: Kind::Text,
         default: || json!(""),
-        description: "MCP tool names (comma separated) to hide from agents",
+        description: "MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list",
     },
     Def {
         key: "term.reduced_motion",
@@ -715,6 +805,18 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Bool,
         default: || json!(false),
         description: "Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it)",
+    },
+    Def {
+        key: "agent.draft_wait_secs",
+        kind: Kind::Int(1, 3_600),
+        default: || json!(120),
+        description: "How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person",
+    },
+    Def {
+        key: "agent.task_wait_secs",
+        kind: Kind::Int(1, 3_600),
+        default: || json!(600),
+        description: "How long a task or handover waits for its agent to take the text, and the longest one agent.await call. A call can set its own (delivery_timeout_secs, timeout_ms). On expiry the task reads timed_out; the work itself is not stopped",
     },
     Def {
         key: "agent.human_grace_secs",
@@ -849,6 +951,24 @@ pub const DEFS: &[Def] = &[
         description: "After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it)",
     },
     Def {
+        key: "core.max_sessions",
+        kind: Kind::Int(1, 1024),
+        default: || json!(256),
+        description: "Most terminal sessions the service holds at once; a new one past it is refused with busy (applies to the next session started)",
+    },
+    Def {
+        key: "core.max_connections",
+        kind: Kind::Int(1, 1024),
+        default: || json!(128),
+        description: "Most client connections the service holds at once, one thread each; a new one past it is refused with busy (applies to the next connection)",
+    },
+    Def {
+        key: "core.max_waiting",
+        kind: Kind::Int(1, 512),
+        default: || json!(96),
+        description: "Most requests the service serves at once that wait for an event, a screen change or a timeout; one past it is refused with busy (applies to new connections)",
+    },
+    Def {
         key: "clipboard.remote_write",
         kind: Kind::Bool,
         default: || json!(false),
@@ -955,6 +1075,18 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Choice(&["auto", "path", "ctrl_v"]),
         default: || json!("auto"),
         description: "How to paste images: auto -> file path when the clipboard has an image and no text, path -> file path whenever there is an image, ctrl_v -> never paste an image",
+    },
+    Def {
+        key: "state.backup_days",
+        kind: Kind::Int(0, 3650),
+        default: || json!(90),
+        description: "Days Seyal keeps the older copies it leaves beside its saved files (.vN.bak, .corrupt-*, .prev and the pre-split copy) before removing them, at start and every hour. 0 keeps them for ever. The saved files themselves are never removed",
+    },
+    Def {
+        key: "env.refused_names",
+        kind: Kind::Text,
+        default: || json!(""),
+        description: "Environment variable names (comma-separated or JSON array; a trailing * means every name starting with it) that a workspace's env and terminal.pane_env may not set, in addition to the fixed list Seyal always refuses (SEYAL_*, LD_*, DYLD_*, PATH, shell and runtime start-up variables)",
     },
     // ---- environment labels and protected targets (CONN-004)
     Def {

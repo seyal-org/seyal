@@ -35,9 +35,9 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.report",
-        description: "Agent/hook reports its state (a claim; ignored when stale seq); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
+        description: "Agent/hook reports its state (a claim; ignored when stale seq; accepted only with agent_token (the agent's own SEYAL_AGENT_TOKEN), from the agent's own pane, or from a person at the window; any other caller is refused with denied; without the token seq may jump at most 1048576 ahead); wait says why it waits: approval or input with blocked, background work with idle, or what went wrong with failed (detail is masked and bounded)",
         scope: "control",
-        params: "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+        params: "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, agent_token?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
     },
     ActionSpec {
         name: "agent.close",
@@ -64,10 +64,28 @@ pub(super) const SPECS: &[ActionSpec] = &[
         params: "{task?}",
     },
     ActionSpec {
-        name: "agent.await",
-        description: "Block until any or all of the given handover/delegation tasks reach an outcome (done with a claimed result, blocked, undelivered or orphaned), or the timeout passes (unfinished tasks come back as pending). A blocked receiver returns at once. Results are the receiver's untrusted claim, clipped to 2 KiB each (the full text is agent.handovers {task})",
+        name: "agent.guide",
+        description: "The short orchestration guide, the same text for every kind. With kind: where that kind's manifest says the guide belongs and the tool-server command it declares, shown only; the answer's apply field names the call that does it, after a confirm",
         scope: "read",
-        params: "{tasks:[task], mode?:any|all, timeout_ms?}",
+        params: "{kind?}",
+    },
+    ActionSpec {
+        name: "agent.task",
+        description: "Give a task to an existing agent (to), a new one of any kind (new: {kind|argv, name?, placement?, cwd?, worktree?}) or the same agent as an earlier task (thread). It runs in the agent's own visible pane; a new child never takes focus unless asked. Delivered when the agent is idle and nobody types there. after: [tasks] holds it until those are done; context.results attaches their results; reply result|turn; verify {command, timeout_secs} runs in the child's directory when it finishes; close never|when_clean; deadline_secs. Returns {task}; read it with agent.await",
+        scope: "control",
+        params: "{to?, new?, thread?, task, context?:{notes?, files?, git?, recap?, results?:[task]}, after?:[task], reply?, verify?:{command, timeout_secs?}, close?, deadline_secs?, delivery_timeout_secs?, wake?, from?}",
+    },
+    ActionSpec {
+        name: "agent.await",
+        description: "Wait for tasks: mode any or all, up to timeout_ms (default 60000, at most 600000; loop with short calls). Returns {done, pending}: each task's status, result text with its source (untrusted data), verify outcome, the child's state now and changes. A blocked task returns at once. Refuses an await that would close a wait cycle",
+        scope: "read",
+        params: "{tasks:[task], mode?, timeout_ms?, from?}",
+    },
+    ActionSpec {
+        name: "agent.task_cancel",
+        description: "Stop a task and, with tree (default), everything its agent started, children first. Each answer says requested or confirmed: confirmed only when the screen no longer shows work",
+        scope: "control",
+        params: "{task, tree?}",
     },
     ActionSpec {
         name: "agent.result",
@@ -287,8 +305,8 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "job.start",
-        description: "Run a background job (no terminal) with explicit argv, cwd and env; bounded timestamped log kept retain_secs after it ends",
-        scope: "task",
+        description: "Run a background job (no terminal) with explicit argv, cwd and env; bounded timestamped log kept retain_secs after it ends. Runs any program of the person's account, so it needs control",
+        scope: "control",
         params: "{argv, cwd?, env?:{NAME:value}, retain_secs?}",
     },
     ActionSpec {

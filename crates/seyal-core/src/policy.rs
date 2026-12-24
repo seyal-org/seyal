@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 17;
+pub const POLICY_REVISION: u32 = 19;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -297,11 +297,72 @@ pub fn static_scope(scope: &str) -> Option<&'static str> {
 
 /// Parameter names that name a session, pane or host, whatever the action. An action that takes one
 /// must declare it in its target schema, or be untargeted (denied to every target-restricted caller).
-const TARGET_NAMES: &[&str] = &["session", "pane", "host", "host_id"];
+const TARGET_NAMES: &[&str] = &[
+    "session", "pane", "host", "host_id", "from", "other", "with", "source",
+];
+
+/// A second target parameter an action checks inside its handler instead of in the schema (the
+/// parameter is optional, which the schema cannot express). Reviewed, each with its test.
+const CHECKED_IN_HANDLER: &[(&str, &str)] = &[("history.restore", "from")];
 
 /// Parameters that share a target's name but are plain data: `host.edit`'s `host` is the profile's
 /// hostname field (the target is `host_id`). Reviewed exceptions, each with its reason.
 const NOT_TARGETS: &[(&str, &str)] = &[("host.edit", "host")];
+
+/// Authority-effect actions that need less than admin or approve, with the reason each is as it is
+/// (reviewed once; a new entry needs the same). No profile resolves to an Authority action, so none
+/// of these reaches a granted adapter.
+const AUTHORITY_BELOW_APPROVE: &[(&str, &str)] = &[
+    ("core.restrict", "only narrows the caller's own connection"),
+    (
+        "core.auth",
+        "presents a token; only narrows, and a pane cap holds",
+    ),
+    (
+        "approval.request",
+        "asks a person; nothing runs until the person approves",
+    ),
+    (
+        "plugin.stage",
+        "stages files; activation is a person's approved request",
+    ),
+    ("plugin.install", "installs under an approved request"),
+    (
+        "plugin.link",
+        "pins a folder; activation is a person's approved request",
+    ),
+    ("plugin.unlink", "removes a link, giving up authority"),
+    (
+        "plugin.activate",
+        "needs the person's approved request showing every entry",
+    ),
+    ("plugin.disable", "removes authority"),
+    ("market.install", "installs under an approved request"),
+    (
+        "agent.mail_policy",
+        "sets mail wake mode between agents of one person",
+    ),
+    (
+        "agent.mail_grant",
+        "lets one agent mail another; bounded by the same person's agents",
+    ),
+    (
+        "secret.job",
+        "takes stored secrets by name only, bound to an approval digest",
+    ),
+];
+
+/// Targeted actions with a tab, direction or others parameter that reach only the pane they name.
+///
+/// The `kube.*` pane actions take a `tab` flag that only chooses where the one new pane they
+/// create is placed (a new tab or beside the anchor); they change no existing pane, tab or focus,
+/// and the context they act on is the declared target.
+const REACHES_ONLY_TARGET: &[&str] = &[
+    "kube.open_pane",
+    "kube.exec_pane",
+    "kube.logs_pane",
+    "kube.port_forward",
+];
 
 /// A parameter that bounds how long a call or its wait takes.
 fn is_time_limit(param: &str) -> bool {
@@ -408,6 +469,15 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
         if !limited && p.cancellation == Cancellation::Deadline {
             out.push(format!("{n}: declares a deadline but takes no time limit"));
         }
+        if p.effect == Effect::Authority
+            && !matches!(s.scope, "admin" | "approve")
+            && !AUTHORITY_BELOW_APPROVE.iter().any(|(a, _)| *a == n)
+        {
+            out.push(format!(
+                "{n}: changes who may do what but needs only scope {}; require admin or approve, or review it into AUTHORITY_BELOW_APPROVE",
+                s.scope
+            ));
+        }
         if open && p.effect == Effect::Execute {
             out.push(format!("{n}: an open action cannot execute"));
         }
@@ -418,6 +488,7 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
                 if TARGET_NAMES.contains(&a.name.as_str())
                     && !declared.contains(&a.name.as_str())
                     && !NOT_TARGETS.contains(&(n, a.name.as_str()))
+                    && !CHECKED_IN_HANDLER.contains(&(n, a.name.as_str()))
                 {
                     out.push(format!(
                         "{n}: parameter {} names a target but is not in the declared target schema {declared:?}",
@@ -425,6 +496,19 @@ pub fn problems(specs: &[ActionSpec]) -> Vec<String> {
                     ));
                 }
             }
+        }
+        // An effect beyond the declared target: a targeted action that takes another tab or
+        // "others" acts on more than the pane it names.
+        if access::has_target_schema(n)
+            && args
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "tab" | "others" | "all_but"))
+            && !access::BEYOND_TARGET.contains(&n)
+            && !REACHES_ONLY_TARGET.contains(&n)
+        {
+            out.push(format!(
+                "{n}: takes a tab or others but is neither in access::BEYOND_TARGET nor reviewed in REACHES_ONLY_TARGET"
+            ));
         }
         for d in &declared {
             if !args.iter().any(|a| a.name == *d) {

@@ -953,15 +953,25 @@ pub(super) fn draw_popup(out: &mut Out, sheet: &SettingsSheet, popup: &Popup, pa
                 true,
             );
         }
-        Popup::Consent { key, value, .. } => {
+        Popup::Consent {
+            key, value, stop, ..
+        } => {
             let Some(s) = sheet.model.get(key) else {
                 return;
             };
             let on = *value == true || *value == "on";
-            let verb = if on { "Turn on" } else { "Change" };
-            // Turning a switch on: the row above already says what it means, once, so the card
-            // asks the question without repeating it.
-            let what = if on && !s.consequence.is_empty() && s.ctl == Ctl::Toggle {
+            let verb = if on {
+                "Turn on"
+            } else if stop.is_some() {
+                "Turn off"
+            } else {
+                "Change"
+            };
+            let what = if let Some(stop) = stop {
+                stop.as_str()
+            } else if on && !s.consequence.is_empty() && s.ctl == Ctl::Toggle {
+                // Turning a switch on: the row above already says what it means, once, so the
+                // card asks the question without repeating it.
                 "What it means is written under the setting."
             } else if s.consequence.is_empty() {
                 "This setting changes what Seyal records or which address it contacts. Change it only if you mean to."

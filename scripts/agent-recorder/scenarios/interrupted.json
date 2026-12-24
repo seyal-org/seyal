@@ -1,0 +1,13 @@
+{"id": "interrupted", "description": "Interrupt a working turn with the agent's own interrupt keys, then watch what the screen and hooks show.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "prompt", "prompt": "long_running"},
+  {"verb": "wait_text", "field": "working_text", "timeout": 30, "optional": true},
+  {"verb": "wait_quiet", "secs": 3, "max": 6},
+  {"verb": "marker", "label": "interrupting"},
+  {"verb": "keys", "keys_from": "interrupt_keys"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "probe", "action": "agent.get"},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "state"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "close"}]}

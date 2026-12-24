@@ -24,10 +24,12 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
+pub(crate) mod approval;
 pub mod attrib;
 pub mod discover;
 pub mod dispatch;
 mod handover;
+pub mod identify;
 pub mod integ;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
@@ -36,8 +38,19 @@ mod meta;
 mod ops;
 mod orch;
 pub(crate) mod places;
+pub mod profile;
+mod profile_store;
 mod ship;
 pub(crate) mod spawn;
+pub(crate) mod task;
+mod task_borrowed;
+mod task_budget;
+mod task_limits;
+mod task_ready;
+mod task_shape;
+mod task_store;
+mod task_table;
+mod task_watch;
 pub(crate) mod transcript;
 pub(crate) mod workflow;
 
@@ -58,6 +71,10 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.handovers",
     "agent.await",
     "agent.result",
+    "agent.guide",
+    "agent.task",
+    "agent.await",
+    "agent.task_cancel",
     // new
     "agent.label",
     "agent.rename",
@@ -67,6 +84,8 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.keys",
     "agent.blocked",
     "agent.answer",
+    "agent.grant",
+    "agent.approvals",
     "agent.attach",
     "agent.release",
     "agent.focus",
@@ -137,22 +156,11 @@ impl Drop for EnvGuard {
     }
 }
 
-pub(crate) use crate::work::now_ms;
+pub(crate) use crate::platform::now_ms;
 
 /// Strips control characters (keeping `\n` and `\t` only when `multiline`) and bounds length.
 pub(crate) fn sanitize(s: &str, max: usize, multiline: bool) -> String {
-    let mut out = String::new();
-    // A remote URL in git's output or a reply never carries the user and token it was set up with.
-    for c in crate::redact::strip_url_userinfo(s).chars() {
-        let keep = !c.is_control() || (multiline && (c == '\n' || c == '\t'));
-        if keep {
-            if out.len() + c.len_utf8() > max {
-                break;
-            }
-            out.push(c);
-        }
-    }
-    out
+    crate::redact::sanitize_text(s, max, multiline)
 }
 
 pub(crate) fn sha_hex(parts: &[&str]) -> String {
@@ -164,19 +172,25 @@ pub(crate) fn sha_hex(parts: &[&str]) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
-pub(crate) fn random_token() -> String {
-    use std::io::Read;
-    let mut b = [0u8; 16];
-    let ok = std::fs::File::open("/dev/urandom")
-        .and_then(|mut f| f.read_exact(&mut b))
-        .is_ok();
-    if !ok {
-        // Never used for anything but a same-user report token; still mix in time and address.
-        let seed = format!("{}{:p}{}", now_ms(), &b, std::process::id());
-        let h = sha_hex(&[&seed]);
-        return h[..32].to_string();
-    }
-    b.iter().map(|x| format!("{x:02x}")).collect()
+/// A new report token. An error means the system has no randomness: nothing is started or
+/// issued with a guessable one.
+pub(crate) fn random_token() -> std::io::Result<String> {
+    crate::private::random_hex(16)
+}
+
+/// Whether a presented agent token is the stored one. A record with no token (its randomness
+/// failed) matches nothing, not even an empty presentation.
+pub(crate) fn token_matches(stored: &str, presented: &str) -> bool {
+    !stored.is_empty() && crate::private::ct_eq(stored.as_bytes(), presented.as_bytes())
+}
+
+/// The furthest a caller that is neither the agent's pane nor holder of its token may move a
+/// report or metadata `seq` ahead of the last one kept (HNB-10).
+pub(crate) const SEQ_JUMP_MAX: u64 = 1 << 20;
+
+/// Whether `seq` is 0 (unsequenced) or at most [`SEQ_JUMP_MAX`] past `last`.
+pub(crate) fn seq_in_bounds(last: u64, seq: u64) -> bool {
+    seq == 0 || seq <= last.saturating_add(SEQ_JUMP_MAX)
 }
 
 // ---------------------------------------------------------------- state
@@ -253,7 +267,8 @@ impl Per {
             meta: BTreeMap::new(),
             meta_seq: 0,
             holder: None,
-            token: random_token(),
+            // No randomness: no token, which `token_matches` never accepts.
+            token: random_token().unwrap_or_default(),
             report_path: None,
             report_file_disabled: false,
             report_offset: 0,
@@ -314,6 +329,8 @@ pub(crate) struct Task {
     pub delivery: String,
     /// `delegate` or `handover`.
     pub kind: &'static str,
+    /// What an orchestration task (`agent.task`) adds; `None` for delegations and handovers.
+    pub ext: Option<Box<task::TaskExt>>,
 }
 
 pub(crate) struct Attempt {
@@ -333,6 +350,8 @@ pub(crate) struct Attempt {
 }
 
 pub(crate) struct Fan {
+    /// When it was made: the oldest finished fan is the first to go when the table is full.
+    pub created_ms: u64,
     pub prompt: String,
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,
@@ -373,6 +392,7 @@ pub(crate) struct Inner {
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
     pub next_task: u64,
+    pub orch: task::OrchState,
     pub fans: HashMap<String, Fan>,
     pub comments: HashMap<(String, String), Vec<Comment>>,
     pub next_comment: u64,
@@ -385,12 +405,30 @@ pub(crate) struct Inner {
     pub subagents: crate::activity::Subs,
     /// What the supervisor tick last looked at per agent; unchanged agents are not sampled again.
     pub observed: HashMap<String, crate::activity::Obs>,
+    /// Approval routing of child agents' prompts: grants, open routes, decisions (AGT-069).
+    pub approvals: approval::Routes,
+    /// What probing an installed program printed (`--help`, `--version`), by probe: a `control`
+    /// caller runs the program and refreshes it, a read caller is served this (HND-05).
+    pub probes: HashMap<String, Option<String>>,
 }
 
 #[derive(Default)]
 pub struct Ext {
     pub(crate) inner: Mutex<Inner>,
     pump: std::sync::atomic::AtomicBool,
+}
+
+impl Ext {
+    /// Agent state that starts from `manifest` (the bundled profiles plus the person's own).
+    pub(crate) fn new(manifest: manifest::Store) -> Ext {
+        Ext {
+            inner: Mutex::new(Inner {
+                manifest,
+                ..Default::default()
+            }),
+            pump: Default::default(),
+        }
+    }
 }
 
 impl Runtime {
@@ -425,6 +463,7 @@ impl Runtime {
     pub(crate) fn x_view(self: &Arc<Self>, name: &str) -> CallResult {
         let mut view = self.agent_json(name, true, None)?;
         self.add_reported_turn(name, &mut view);
+        self.add_blocked_request(&mut view);
         Ok(view)
     }
 
@@ -442,6 +481,7 @@ impl Runtime {
     ) -> Result<(Value, StateEvidence), ErrorBody> {
         let (mut v, evidence) = self.agent_json_with_evidence(name, true, expected)?;
         self.add_reported_turn(name, &mut v);
+        self.add_blocked_request(&mut v);
         Ok((v, evidence))
     }
 
@@ -755,8 +795,22 @@ impl Runtime {
         Ok(())
     }
 
+    /// Whether `force` (accept merging into a person's text) is honoured: only for a person. A
+    /// token, an MCP grant or a pane's own token is automation and gets `denied`.
+    pub(crate) fn force_allowed(force: bool) -> Result<bool, ErrorBody> {
+        let caller = crate::access::current();
+        if force && (caller.is_grant() || caller.restricted() || !caller.has("approve")) {
+            return Err(err(
+                "denied",
+                "force merges text into a person's draft and is only for a person (it needs the approve scope)",
+            ));
+        }
+        Ok(force)
+    }
+
     /// Refuses to type over a person's draft unless forced.
     pub(crate) fn x_human_check(&self, sid: &str, force: bool) -> Result<(), ErrorBody> {
+        let force = Self::force_allowed(force)?;
         let s = self.get(sid)?;
         if !force && s.human_idle().is_some_and(|d| d < HUMAN_GRACE) {
             return Err(err(
@@ -802,7 +856,10 @@ impl Runtime {
             "agent.start" => return self.ext_start(p),
             "agent.get" => {
                 self.poll_reports();
-                return self.x_view(p["agent"].as_str().unwrap_or(""));
+                let name = p["agent"].as_str().unwrap_or("");
+                let mut v = self.x_view(name)?;
+                self.guard_screen_text(name, &mut v);
+                return Ok(v);
             }
             "agent.list" => {
                 self.poll_reports();
@@ -844,10 +901,16 @@ impl Runtime {
         if let Some(r) = self.meta_call(m, &p) {
             return r;
         }
+        if let Some(r) = self.route_call(m, &p) {
+            return r;
+        }
         if let Some(r) = self.ops_call(m, &p) {
             return r;
         }
         if let Some(r) = self.discover_call(m, &p) {
+            return r;
+        }
+        if let Some(r) = self.task_call(m, &p) {
             return r;
         }
         if let Some(r) = self.orch_call(m, &p) {
@@ -904,15 +967,8 @@ impl Runtime {
             Err(e) => return Err(e),
         };
         if let Some(argv) = &launch {
-            if !executable_on_path(&argv[0]) {
-                return Err(err(
-                    "not_installed",
-                    format!(
-                        "{} is not an executable file or on PATH; nothing was started",
-                        sanitize(&argv[0], 100, false)
-                    ),
-                ));
-            }
+            let mut argv = argv.clone();
+            argv[0] = self.resolve_program(&argv[0])?;
             p["argv"] = json!(argv);
             if let Some(o) = p.as_object_mut() {
                 o.remove("resume");
@@ -923,12 +979,17 @@ impl Runtime {
             .as_u64()
             .unwrap_or(READY_TIMEOUT_MS)
             .min(60_000);
-        let token = random_token();
+        let token = random_token().map_err(|e| {
+            err(
+                "internal",
+                format!("no randomness for the agent token: {e}"),
+            )
+        })?;
         let dir = report_dir(self.st.dir.as_deref())?;
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
-        let env = vec![
+        let mut env = vec![
             ("SEYAL_AGENT_NAME".to_string(), name.clone()),
             ("SEYAL_AGENT_KIND".to_string(), kind),
             ("SEYAL_AGENT_TOKEN".to_string(), token.clone()),
@@ -939,6 +1000,11 @@ impl Runtime {
             ),
             ("SEYAL_AGENT_PROTOCOL".to_string(), "1".to_string()),
         ];
+        // The agent's own PATH is the user's, not the app's short one.
+        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        {
+            env.push(("PATH".to_string(), path));
+        }
         let r = {
             let _g = EnvGuard::set(env);
             self.agent_call("agent.start", p.clone())
@@ -970,6 +1036,40 @@ impl Runtime {
         Ok(r)
     }
 
+    /// The program to run for `cmd`, searched on the user's own path (`agent_path`). A name found
+    /// on this process's own `PATH` stays as it was given; one found only on the login shell's or
+    /// the setting's path is returned as an absolute path, so what starts is what was found.
+    fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
+        let setting = self.setting_str("agents.command_path");
+        let refuse = |dirs: &[std::path::PathBuf]| {
+            err(
+                "not_installed",
+                sanitize(
+                    &crate::agent_path::not_found_message(cmd, dirs),
+                    1200,
+                    false,
+                ),
+            )
+        };
+        if cmd.contains('/') {
+            return crate::agent_path::find_in(cmd, &[])
+                .map(|_| cmd.to_string())
+                .ok_or_else(|| refuse(&[]));
+        }
+        let own = crate::agent_path::search_dirs(&setting, false);
+        if let Some(path) = crate::agent_path::find_in(cmd, &own) {
+            return Ok(if setting.trim().is_empty() {
+                cmd.to_string()
+            } else {
+                path.display().to_string()
+            });
+        }
+        let all = crate::agent_path::search_dirs(&setting, true);
+        crate::agent_path::find_in(cmd, &all)
+            .map(|path| path.display().to_string())
+            .ok_or_else(|| refuse(&all))
+    }
+
     /// Waits for a quiet prompt or dialog, process exit, or timeout.
     fn wait_ready(self: &Arc<Self>, name: &str, sid: &str, timeout_ms: u64) -> Value {
         let Ok(s) = self.get(sid) else {
@@ -977,6 +1077,7 @@ impl Runtime {
         };
         let start = Instant::now();
         let end = start + Duration::from_millis(timeout_ms);
+        let mut ready_evidence = None;
         loop {
             let snap = s.snapshot();
             let sample = self
@@ -1001,7 +1102,8 @@ impl Runtime {
                 (false, "exited")
             } else if view["lifecycle_state"] == "blocked" {
                 (false, "blocked")
-            } else if ready(&view) {
+            } else if let Some(evidence) = self.readiness_evidence(&view) {
+                ready_evidence = Some(evidence);
                 (true, "settled")
             } else if Instant::now() >= end {
                 (false, "timeout")
@@ -1013,7 +1115,11 @@ impl Runtime {
                 );
                 continue;
             };
-            return json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"]});
+            let mut out = json!({"ready": ready, "reason": reason, "waited_ms": start.elapsed().as_millis() as u64, "source": view["lifecycle_source"], "evidence": ready_evidence});
+            if reason == "blocked" {
+                out["prompt"] = view["blocked_prompt"].clone();
+            }
+            return out;
         }
     }
 
@@ -1101,16 +1207,24 @@ impl Runtime {
     }
 }
 
-/// True when `cmd` is an executable file (a path) or is found on PATH.
-fn executable_on_path(cmd: &str) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    let ok = |p: &std::path::Path| {
-        std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
-    if cmd.contains('/') {
-        return ok(std::path::Path::new(cmd));
-    }
-    std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| ok(&d.join(cmd))))
+/// What a blocked agent is asking, for whoever must decide: the last lines of its screen
+/// (masked, bounded) and how to answer. It is never answered for the person.
+pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
+    const LINES: usize = 14;
+    let mut tail: Vec<String> = screen
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.chars().all(|c| matches!(c, '─' | '━' | '-' | '═')))
+        .take(LINES)
+        .map(|l| manifest::redact(l).0.chars().take(200).collect())
+        .collect();
+    tail.reverse();
+    json!({
+        "rule": rule,
+        "lines": tail,
+        "answer": "Seyal never answers this for you: ask the person, or let them answer in the agent's own pane (agent.focus). agent.blocked lists what can be answered safely.",
+    })
 }
 
 const READY_TIMEOUT_MS: u64 = 10_000;
@@ -1226,7 +1340,8 @@ fn git_out_as(
         if m.is_empty() {
             m = String::from_utf8_lossy(&o.stdout).trim().to_string();
         }
-        Err(m)
+        // Child text can carry escapes and a remote's credentials: never shown raw (BIN-01).
+        Err(sanitize(&m, 2000, true))
     }
 }
 

@@ -44,7 +44,11 @@ fn prov_file(common: &Path, name: &str) -> PathBuf {
 }
 
 fn read_prov(common: &Path, name: &str) -> Option<Value> {
-    serde_json::from_slice(&std::fs::read(prov_file(common, name)).ok()?).ok()
+    serde_json::from_slice(&crate::private::read_regular(
+        &prov_file(common, name),
+        1 << 20,
+    )?)
+    .ok()
 }
 
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
@@ -212,7 +216,16 @@ pub struct Made {
 
 fn ensure_excluded(top: &Path, common: &Path) -> R<()> {
     let exclude = common.join("info/exclude");
-    let cur = std::fs::read_to_string(&exclude).unwrap_or_default();
+    // A link where the exclude file belongs is refused, not written through (HNC-01).
+    if std::fs::symlink_metadata(&exclude).is_ok_and(|m| !m.file_type().is_file()) {
+        return Err(format!(
+            "{} is not a regular file; not writing through it",
+            exclude.display()
+        ));
+    }
+    let cur = crate::private::read_regular(&exclude, 1 << 20)
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
     if !cur.lines().any(|l| l.trim() == "/worktrees/") {
         std::fs::create_dir_all(common.join("info")).map_err(|e| e.to_string())?;
         let nl = if cur.is_empty() || cur.ends_with('\n') {
@@ -220,7 +233,16 @@ fn ensure_excluded(top: &Path, common: &Path) -> R<()> {
         } else {
             "\n"
         };
-        std::fs::write(&exclude, format!("{cur}{nl}/worktrees/\n")).map_err(|e| e.to_string())?;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&exclude)
+            .and_then(|mut f| f.write_all(format!("{cur}{nl}/worktrees/\n").as_bytes()))
+            .map_err(|e| e.to_string())?;
     }
     let _ = top;
     Ok(())
@@ -326,7 +348,7 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     )?;
     let prov = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
         "base": c.base, "baseline": baseline, "group": c.group.map(|g| clean_text(g, 48)),
-        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::work::now_ms()});
+        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::platform::now_ms()});
     let pf = prov_file(&common, c.name);
     if let Some(d) = pf.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
@@ -460,7 +482,7 @@ pub fn begin(path: &Path, label: &str) -> R<Value> {
     .collect();
     let msg = json!({"head": head, "dirty": dirty}).to_string();
     let commit = git(path, &["commit-tree", &tree, "-p", &head, "-m", &msg], None)?;
-    let stamp = crate::work::now_ms();
+    let stamp = crate::platform::now_ms();
     let id = format!("{label}-{stamp}");
     git(
         path,
@@ -697,6 +719,26 @@ pub fn restore_checked(
 
 #[cfg(test)]
 mod tests {
+    /// HNC-01: `info/exclude` that is a link is refused, never written through.
+    #[test]
+    fn a_linked_exclude_file_is_not_written_through() {
+        let d = crate::test_support::unique_dir("hnc01-exclude");
+        let common = d.join("git");
+        std::fs::create_dir_all(common.join("info")).unwrap();
+        let victim = d.join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        std::os::unix::fs::symlink(&victim, common.join("info/exclude")).unwrap();
+        assert!(super::ensure_excluded(&d, &common).is_err());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        std::fs::remove_file(common.join("info/exclude")).unwrap();
+        super::ensure_excluded(&d, &common).unwrap();
+        assert!(
+            std::fs::read_to_string(common.join("info/exclude"))
+                .unwrap()
+                .contains("/worktrees/")
+        );
+    }
+
     use super::matches_tree;
 
     #[test]

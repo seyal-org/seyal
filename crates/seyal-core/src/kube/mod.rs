@@ -527,7 +527,7 @@ impl Runtime {
         // Held until the pane's record is set, like a saved-host pane's start: a live handoff
         // checks for Kubernetes panes under the same guard, so it cannot pass between the spawn
         // and the record and leave a live shell whose front file the successor does not know.
-        let _handoff = self.saved_host_handoff.try_lock().map_err(|_| {
+        let _handoff = self.origin_handoff.try_lock().map_err(|_| {
             err(
                 "busy",
                 "a Kubernetes context pane cannot start during a live handoff; retry when it finishes",
@@ -766,7 +766,7 @@ mod tests {
             json!({"key": "kube.kubectl_path", "value": kubectl.to_str().unwrap()}),
         )
         .unwrap();
-        let held = rt.saved_host_handoff.lock().unwrap();
+        let held = rt.origin_handoff.lock().unwrap();
         let e = rt
             .call("kube.open_pane", json!({"context": "dev"}))
             .unwrap_err();

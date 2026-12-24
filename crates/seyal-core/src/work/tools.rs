@@ -24,8 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::runtime::str_arg;
-use crate::work::now_ms;
 use crate::{
     access,
     runtime::{ActionSpec, CallResult, Runtime, err},
@@ -121,11 +121,19 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
         "tool.list" => Ok(list(rt)),
         "tool.remove" => {
             let n = str_arg(&p, "name")?;
-            let removed = rt.more.d.locked().tools.tools.remove(n).is_some();
+            let removed = rt
+                .more
+                .automation
+                .d
+                .locked()
+                .tools
+                .tools
+                .remove(n)
+                .is_some();
             if !removed {
                 return Err(err("not_found", format!("no tool {n}")));
             }
-            rt.more.save();
+            rt.more.automation.save();
             Ok(json!({"removed": n}))
         }
         "tool.discover" => discover(rt, &p),
@@ -280,14 +288,14 @@ fn register(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         discovered: None,
     };
     {
-        let mut g = rt.more.d.locked();
+        let mut g = rt.more.automation.d.locked();
         if !g.tools.tools.contains_key(name) && g.tools.tools.len() >= MAX_TOOLS {
             return Err(err("busy", "too many tools; remove some"));
         }
         g.tools.tools.insert(name.into(), tool);
     }
-    rt.more.save();
-    Ok(view(name, &rt.more.d.locked().tools.tools[name]))
+    rt.more.automation.save();
+    Ok(view(name, &rt.more.automation.d.locked().tools.tools[name]))
 }
 
 fn view(name: &str, t: &Tool) -> Value {
@@ -296,7 +304,7 @@ fn view(name: &str, t: &Tool) -> Value {
 }
 
 fn list(rt: &Arc<Runtime>) -> Value {
-    let g = rt.more.d.locked();
+    let g = rt.more.automation.d.locked();
     json!(
         g.tools
             .tools
@@ -308,6 +316,7 @@ fn list(rt: &Arc<Runtime>) -> Value {
 
 fn get(rt: &Arc<Runtime>, name: &str) -> Result<Tool, crate::proto::ErrorBody> {
     rt.more
+        .automation
         .d
         .locked()
         .tools
@@ -374,17 +383,32 @@ fn build_argv(t: &Tool, args: &Value) -> Result<Vec<String>, crate::proto::Error
     }
     let mut out = vec![t.argv[0].clone()];
     for a in &t.argv[1..] {
-        let mut s = a.clone();
-        let mut skip = false;
-        for q in &t.params {
-            let ph = format!("{{{}}}", q.name);
-            if s.contains(&ph) {
-                match vals.get(&q.name) {
-                    Some(v) => s = s.replace(&ph, v),
-                    None => skip = true, // an optional param left out drops its whole argument
+        // One pass over the template: a substituted value is never scanned again, so a value
+        // that holds `{other}` stays literal text and skips no check (UIX-06).
+        let (mut s, mut skip, mut rest) = (String::new(), false, a.as_str());
+        while let Some(open) = rest.find('{') {
+            s.push_str(&rest[..open]);
+            let tail = &rest[open..];
+            let hit = t.params.iter().find(|q| {
+                tail.strip_prefix('{')
+                    .and_then(|x| x.strip_prefix(q.name.as_str()))
+                    .is_some_and(|x| x.starts_with('}'))
+            });
+            match hit {
+                Some(q) => {
+                    match vals.get(&q.name) {
+                        Some(v) => s.push_str(v),
+                        None => skip = true, // an optional param left out drops its whole argument
+                    }
+                    rest = &tail[q.name.len() + 2..];
+                }
+                None => {
+                    s.push('{');
+                    rest = &tail[1..];
                 }
             }
         }
+        s.push_str(rest);
         if !skip {
             out.push(s);
         }
@@ -677,10 +701,10 @@ fn discover(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         "version": clean_text(init["serverInfo"]["version"].as_str().unwrap_or(""), 50)},
         "advertises_tools": advertises, "tools": list, "at_ms": now_ms(),
         "missing_allowed": t.allow.iter().filter(|a| !list.iter().any(|x| x["name"] == a.as_str())).collect::<Vec<_>>()});
-    if let Some(x) = rt.more.d.locked().tools.tools.get_mut(name) {
+    if let Some(x) = rt.more.automation.d.locked().tools.tools.get_mut(name) {
         x.discovered = Some(summary.clone());
     }
-    rt.more.save();
+    rt.more.automation.save();
     Ok(summary)
 }
 
@@ -799,5 +823,36 @@ mod group_tests {
         // would have held the call (the bound is a failure deadline, far above the timeout).
         assert!(t.elapsed() < Duration::from_secs(20), "{:?}", t.elapsed());
         assert!(r.stdout.contains("before"), "{:?}", r.stdout);
+    }
+
+    #[test]
+    fn placeholders_are_substituted_in_one_pass() {
+        // UIX-06: a value holding `{b}` stays literal; before, the next parameter expanded it.
+        let param = |name: &str, dash: bool| Param {
+            name: name.into(),
+            required: false,
+            max_len: None,
+            choices: None,
+            pattern: None,
+            allow_dash: dash,
+        };
+        let t = Tool {
+            kind: "x".into(),
+            argv: vec![
+                "tool".into(),
+                "--a={a}".into(),
+                "{b}".into(),
+                "{a}{c}".into(),
+            ],
+            params: vec![param("a", false), param("b", true), param("c", false)],
+            output: "text".into(),
+            timeout_ms: 1000,
+            effect: "read".into(),
+            env: vec![],
+            allow: vec![],
+            discovered: None,
+        };
+        let argv = build_argv(&t, &json!({"a": "{b}", "b": "--evil"})).unwrap();
+        assert_eq!(argv, ["tool", "--a={b}", "--evil"]);
     }
 }

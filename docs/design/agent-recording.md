@@ -1,0 +1,97 @@
+# Agent session recording
+
+Dec 23, 2026
+
+A recorder that runs your own signed-in coding agents through short scenarios and writes down, in order, what the agent's hooks, its screen and its process did. The recordings are the evidence the agent architecture ([agent-architecture.md](agent-architecture.md)) needs and that [agent-conformance.md](../agent-conformance.md) lists as blocked. The first live run (Dec 24, 2026, one Mac, `claude` 2.1.352 and `codex-cli` 0.179.0) recorded all seven scenarios for both agents. The recordings are local, unreviewed and not in the repository; see [What the first live run showed](#what-the-first-live-run-showed). A recording is evidence only for the agent version and settings it was made with.
+
+## What you run on your Mac
+
+Build once. Plain `cargo build` can fail to link with the Zig toolchain on newer macOS SDKs. `crates/seyal-core/scripts/with-zig.sh` prints this when it detects that:
+
+> the active macOS SDK is … Zig 0.15.2 fails to link against SDK 26.4 and later with "undefined symbol: _abort / __availability_version_check". If the build fails that way, use Xcode or Command Line Tools 26.3 or older: `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer make run`
+
+```sh
+# 1. build the service and client (use DEVELOPER_DIR=... in front if the link fails as above)
+sh crates/seyal-core/scripts/with-zig.sh sh -c 'cargo build --release --locked -p seyal-core --bins'
+
+# 2. read exactly what will run; nothing runs yet
+python3 -I scripts/agent-recorder.py plan --agent claude --agent codex
+
+# 3. run it (prints the plan again and asks you to type `yes`)
+python3 -I scripts/agent-recorder.py run --agent claude --agent codex
+
+# 4. make a masked copy and read REVIEW.md before sharing anything
+python3 -I scripts/agent-recorder.py mask "$HOME/Library/Application Support/seyal-recordings/<run-id>"
+```
+
+Add `--install-hooks` to `run` to let the recorder add Seyal's report hooks to the agent's **real** settings file in your home directory (`hooks.install`, backed up first as `*.before-seyal`). `run` prints the dry-run diff of exactly what would be written in the plan, before you type `yes`. If the Seyal hooks are already there (your own install) they are used as they are and never changed or removed. Otherwise the recorder removes what it installed again at the end of the run, through the same isolated daemon that holds the ownership record, before that daemon's state is deleted, and checks with a dry run that nothing of ours remains. If it cannot (or it was killed hard), it prints a warning with the exact manual cleanup: delete the hook commands ending in `# seyal-hook` from that file. A failed install stops the run before any scenario starts. Without `--install-hooks` nothing is installed and no hook events are recorded; the footer says so. `plan` shows whether the hooks are present and the dry-run diff.
+
+**Ctrl-C or SIGTERM stops the whole run**: the current recording ends as `aborted`, no further scenario or agent starts, hooks are removed, the daemon is stopped, temporary folders are removed, the summary is printed and the exit code is 130. The summary shows timeouts next to each result (`completed (2 timeouts)`).
+
+The agents also write their usual history, session and trust state in your real home directory; the recorder neither isolates nor removes that. `<agent> --version` is run before you confirm, to print the version.
+
+`--answer-first-run` lets the recorder answer an agent's known first-run dialogs itself, from the agent's `first_run_answers` data (a screen regex and the keys to press): trusting the throwaway repository, and reviewing the hooks the recorder installed. It answers at most six times per scenario, records each answer as an `input` event marked `by: recorder`, and does nothing for a dialog without a rule. The agent saves those trust decisions in its own state in your home directory (the recorder cannot undo that). Use it only where you accept that; without it, a first-run dialog pauses the scenario as below.
+
+If an agent shows a first-run dialog (folder trust, theme, login method) the scenario **pauses** and prints the screen. Type the key names you would press (`Enter`, `1 Enter`); they go to the agent's pane as typed. Type `done` to resume or `abort`. The recorder answers nothing for you, except the approval scenario's own raw Escape and `deny`. Without a terminal the scenario is recorded as blocked.
+
+## Privacy
+
+- It uses **your own** installed, signed-in agents and your subscription. It makes real model calls that count against your usage limits. `plan` and `run` say so first.
+- Recordings go to `~/Library/Application Support/seyal-recordings` (macOS) or `${XDG_DATA_HOME:-~/.local/share}/seyal-recordings`; a folder the run creates is mode 0700 (a pre-existing `--out` folder keeps its mode) and every per-run folder is 0700. The recorder refuses an output folder inside any git work tree.
+- Nothing is uploaded and there is no telemetry. The recorder opens no network connection of its own (the agents do, as always).
+- Environment values and tokens are never recorded: the hook shim records only argv and stdin, and fields named like a token or secret are replaced at record time.
+- `mask` writes `recording.masked.jsonl` beside each recording and a `REVIEW.md` with counts per redaction category and the first lines of every changed screen. It masks home directory, user name, other users' `/Users/<name>` and `/home/<name>` paths, the git display name (`git config user.name`, read at mask time) and any `--mask-string`, the temp repository path, emails, API keys and tokens (`sk-`, `sk_live_`, `ghp_`, `github_pat_`, `glpat-`, `xox*-`, `AKIA`/`ASIA`, Bearer, JWT, long hex/base64), `name=value` / `name: value` for names containing password, passwd, secret, token, api_key, auth, a 20+ character secret split across a wrapped screen line, `SEYAL_*` secrets, host names, IPv4 addresses and UUIDs, with stable placeholders within a run, plus any `--mask-regex`. `REVIEW.md` lists the first lines of every changed screen and the first 5 lines of every hook payload and input text. Masking is pattern based and cannot catch everything: read the review file. The original is never changed. `mask --out` refuses a folder inside a git work tree.
+
+## How it works
+
+One `seyald` is started per run in a private short directory under the system temp folder (its state lives in the socket's directory; your Seyal config is not read; `seyald` is stopped and the directory removed afterwards, nothing else is killed). Agents run in a throwaway git repository that is created and removed.
+
+Children never inherit the isolated socket, so hooks would reach your normal daemon. The recorder therefore starts `seyald` with `SEYAL_CLI` pointing at a small shim. The shim timestamps and appends the hook's argv and stdin as one line to a spool file, then runs the real `seyalctl` against the isolated socket with the same stdin and returns its exit code. A single writer merges the spool with screen snapshots (`session.wait` and `session.read`), process state (`session.foreground`, `agent.get`) and the daemon event stream, and assigns `seq`.
+
+## Format (version 1)
+
+JSON Lines, UTF-8. First line the header, last line the footer.
+
+```json
+{"type":"header","format":1,"synthetic":false,"label":"","masked":false,"agent":{"kind":"…","version":"…"},"scenario":"short","host":{"os":"…","arch":"…"},"seyal":{"commit":"…"},"started_wall":"…Z"}
+{"type":"event","seq":1,"mono_ms":12,"wall":"…Z","source":"hook","name":"Stop","data":{"argv":["agent","hook","K","Stop"],"stdin":{}}}
+{"type":"footer","events":1,"ended_wall":"…Z","result":"completed","notes":[]}
+```
+
+| source | name | data |
+| --- | --- | --- |
+| hook | event name | `shim_ms`, `shim_wall` (true shim time), `argv` exactly as the installed hook ran it after `$SEYAL_CLI` (`agent hook <kind> <event>` or `agent report <state>`), `stdin` parsed JSON or text. For `report` the name comes from the payload's `hook_event_name`, else the state word |
+| screen | `snapshot` | `session`, `generation`, `text`, `cursor`; written only when the screen changes |
+| process | `foreground`, `tree` | `running`, `name`, `pids` |
+| input | `prompt`, `paste`, `keys`, `answer`, `queue_reply` | what was sent |
+| daemon | event kind, or `<action>.result` | event data plus `daemon_seq` |
+| marker | `step` | `step`, `scenario_step` |
+
+`seq` starts at 1 and rises by one and is arrival order; `mono_ms` never decreases (it is clamped to the previous event). A hook event also carries `data.shim_ms` and `data.shim_wall`: the shim's true timestamp (milliseconds since the recording started, and wall time), which can be earlier than the previous event's `mono_ms` when the spool is read late. Footer `result` is `completed`, `aborted` or `blocked`. A missing binary is `blocked: not installed`; a login screen is `blocked: not signed in`. A blocked scenario is never a pass. `python3 -I scripts/agent-recorder.py validate FILE...` checks a file. A synthetic recording has `"synthetic": true` and a label starting `SYNTHETIC`.
+
+## Adding an agent or a scenario
+
+An agent is one file in `scripts/agent-recorder/agents/`: binary and version command, the `agent.start` arguments, regex lists for ready, idle, working, approval, login and first-run-dialog screens, escape and interrupt keys, settle seconds, timeouts, and a prompt per prompt id. A scenario is one file in `scripts/agent-recorder/scenarios/` made of generic steps: `start`, `wait_ready`, `marker`, `prompt`, `paste`, `keys`, `queue_reply`, `wait_state`, `wait_text`, `wait_quiet`, `answer`, `pause_for_person`, `probe`, `close`; a step may carry `when: {text|not_text: <field>}`. The recorder code contains no agent names; `python3 -I scripts/agent-recorder.py selftest` checks that and runs in `make check` and CI. The shipped screen patterns are first guesses and need correcting after the first live recording. `standin` is a shell script used only to test the recorder end to end.
+
+Scenarios: short, pasted_multiline, long_running, queued, interrupted, approval, self_continuing. All prompts are harmless and run in the temporary repository; the approval prompt asks the agent to `touch approval-probe.txt`.
+
+The approval scenario sends a **raw Escape** on the waiting request, records what the screen, hooks and `agent.blocked` show, and only if the request is still showing answers `deny` through Seyal. Whether Escape declines is a question the recording answers, not a claim. Nothing is ever approved.
+
+## Replay
+
+`crates/seyal-core/tests/agent_replay.rs` replays recordings from `crates/seyal-core/tests/fixtures/agents/<kind>/*.jsonl` by running the real `seyalctl` with each recorded hook's argv and stdin. Until real recordings exist the fixtures are synthetic, labelled so, and never count as live evidence. A masked real recording can be added to that folder after review.
+
+## What the first live run showed
+
+- **Core ignores `cwd` on a fresh service.** `agent.start {cwd}` started the agent in the home directory. The recorder now starts every agent through a wrapper that enters the throwaway repository and exits if it cannot.
+- **Codex runs hooks from a shared server.** Hooks are run by the long-lived `codex app-server`, not by the pane's process. That server keeps the environment of whichever pane started it: it had `SEYAL_PANE`, `SEYAL_PANE_TOKEN` and `SEYAL_SESSION` of another pane and no `SEYAL_CLI`. Seyal's hook command starts with `[ -z "$SEYAL_CLI" ] || ...`, so it silently did nothing, and a report that did arrive would carry the wrong pane's credentials. To record Codex hooks the shared server must be restarted from the recorder's pane (`codex app-server daemon stop`, then let the recorded run start it) and stopped again afterwards. The recorder does not do this itself.
+- **Hooks are skipped until trusted.** Codex runs a hook only after it is trusted, and asks on first use.
+- **Claude hooks arrive** (`UserPromptSubmit`, `Stop`, `Notification`, `SessionEnd`). With Claude in auto mode and Codex at its defaults, neither asked for permission in the approval scenario, so the raw Escape step did not run and **whether Escape declines an approval is still unanswered**.
+- **Hook payloads carry** a session ID; Codex's also carry a `turn_id`.
+
+## Limits
+
+- The shim sees only commands run through `$SEYAL_CLI`. Hooks that an agent skips, runs after its own deadline, or does not trust are invisible; whether each agent trusts the installed hook files, or honours a settings override, is unverified.
+- Screen patterns and interrupt keys are first guesses that worked for the versions above; the answer to "does Escape decline an approval" is still unverified for both agents.
+- Output is timing-dependent; a wait that times out is noted in the footer and the scenario continues.
+- Real agents may ask for something the scenario did not expect (such as an approval in a long-running prompt); the recording shows it.

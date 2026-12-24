@@ -121,7 +121,8 @@ fn custom_actions_have_schema_context_timeout_and_no_recursion() {
         .unwrap();
     assert_eq!(
         (a["scope"].as_str(), a["description"].as_str()),
-        (Some("read"), Some("echo params"))
+        // UIX-05: a plugin action is listed with at least the task scope, whatever its manifest says.
+        (Some("task"), Some("echo params"))
     );
     assert!(a["params"].as_str().unwrap().contains("JSON"));
     // Invocation context: reached from a script with an explicit origin, typed result.

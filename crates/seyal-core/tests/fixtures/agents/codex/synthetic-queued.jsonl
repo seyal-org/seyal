@@ -1,0 +1,16 @@
+{"type":"header","format":1,"synthetic":true,"label":"SYNTHETIC: invented codex queued recording; not a real run and not live evidence","masked":true,"agent":{"kind":"codex","version":"synthetic"},"scenario":"queued","host":{"os":"synthetic","arch":"synthetic"},"seyal":{"commit":"synthetic"},"started_wall":"2026-01-01T00:00:00.000Z"}
+{"type":"event","seq":1,"mono_ms":10,"wall":"2026-01-01T00:00:00.010Z","source":"marker","name":"step","data":{"step":"begin","scenario_step":"begin"}}
+{"type":"event","seq":2,"mono_ms":30,"wall":"2026-01-01T00:00:00.030Z","source":"process","name":"foreground","data":{"running":true,"name":"codex","pids":[1001]}}
+{"type":"event","seq":3,"mono_ms":80,"wall":"2026-01-01T00:00:00.080Z","source":"screen","name":"snapshot","data":{"session":"synthetic-session-1","generation":1,"text":"SYNTHETIC idle screen\n> ","cursor":[2,0]}}
+{"type":"event","seq":4,"mono_ms":110,"wall":"2026-01-01T00:00:00.110Z","source":"input","name":"prompt","data":{"text":"first task"}}
+{"type":"event","seq":5,"mono_ms":150,"wall":"2026-01-01T00:00:00.150Z","source":"hook","name":"UserPromptSubmit","data":{"argv":["seyalctl","agent","report","working"],"stdin":{"session_id":"synthetic-session-1","hook_event_name":"UserPromptSubmit","prompt":"first task"}}}
+{"type":"event","seq":6,"mono_ms":165,"wall":"2026-01-01T00:00:00.165Z","source":"daemon","name":"agent.state","data":{"agent":"synthetic-agent","state":"working","daemon_seq":1}}
+{"type":"event","seq":7,"mono_ms":195,"wall":"2026-01-01T00:00:00.195Z","source":"input","name":"queue_reply","data":{"text":"second task"}}
+{"type":"event","seq":8,"mono_ms":235,"wall":"2026-01-01T00:00:00.235Z","source":"hook","name":"Stop","data":{"argv":["seyalctl","agent","hook","codex","Stop"],"stdin":{"session_id":"synthetic-session-1","hook_event_name":"Stop"}}}
+{"type":"event","seq":9,"mono_ms":250,"wall":"2026-01-01T00:00:00.250Z","source":"daemon","name":"agent.state","data":{"agent":"synthetic-agent","state":"idle","daemon_seq":2}}
+{"type":"event","seq":10,"mono_ms":290,"wall":"2026-01-01T00:00:00.290Z","source":"hook","name":"UserPromptSubmit","data":{"argv":["seyalctl","agent","report","working"],"stdin":{"session_id":"synthetic-session-1","hook_event_name":"UserPromptSubmit","prompt":"second task"}}}
+{"type":"event","seq":11,"mono_ms":305,"wall":"2026-01-01T00:00:00.305Z","source":"daemon","name":"agent.state","data":{"agent":"synthetic-agent","state":"working","daemon_seq":3}}
+{"type":"event","seq":12,"mono_ms":345,"wall":"2026-01-01T00:00:00.345Z","source":"hook","name":"Stop","data":{"argv":["seyalctl","agent","hook","codex","Stop"],"stdin":{"session_id":"synthetic-session-1","hook_event_name":"Stop"}}}
+{"type":"event","seq":13,"mono_ms":360,"wall":"2026-01-01T00:00:00.360Z","source":"daemon","name":"agent.state","data":{"agent":"synthetic-agent","state":"idle","daemon_seq":4}}
+{"type":"event","seq":14,"mono_ms":370,"wall":"2026-01-01T00:00:00.370Z","source":"marker","name":"step","data":{"step":"end","scenario_step":"end"}}
+{"type":"footer","events":14,"ended_wall":"2026-01-01T00:00:00.380Z","result":"completed","notes":["SYNTHETIC: hand-made from the hook mapping; no agent ran."]}

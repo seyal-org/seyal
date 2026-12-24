@@ -1,0 +1,13 @@
+{"type":"header","format":1,"synthetic":true,"label":"SYNTHETIC: invented claude interrupted recording; not a real run and not live evidence","masked":true,"agent":{"kind":"claude","version":"synthetic"},"scenario":"interrupted","host":{"os":"synthetic","arch":"synthetic"},"seyal":{"commit":"synthetic"},"started_wall":"2026-01-01T00:00:00.000Z"}
+{"type":"event","seq":1,"mono_ms":10,"wall":"2026-01-01T00:00:00.010Z","source":"marker","name":"step","data":{"step":"begin","scenario_step":"begin"}}
+{"type":"event","seq":2,"mono_ms":30,"wall":"2026-01-01T00:00:00.030Z","source":"process","name":"foreground","data":{"running":true,"name":"claude","pids":[1001]}}
+{"type":"event","seq":3,"mono_ms":80,"wall":"2026-01-01T00:00:00.080Z","source":"screen","name":"snapshot","data":{"session":"synthetic-session-1","generation":1,"text":"SYNTHETIC idle screen\n> ","cursor":[2,0]}}
+{"type":"event","seq":4,"mono_ms":110,"wall":"2026-01-01T00:00:00.110Z","source":"input","name":"prompt","data":{"text":"start something long"}}
+{"type":"event","seq":5,"mono_ms":150,"wall":"2026-01-01T00:00:00.150Z","source":"hook","name":"UserPromptSubmit","data":{"argv":["seyalctl","agent","report","working"],"stdin":{"session_id":"synthetic-session-1","hook_event_name":"UserPromptSubmit","prompt":"start something long"}}}
+{"type":"event","seq":6,"mono_ms":165,"wall":"2026-01-01T00:00:00.165Z","source":"daemon","name":"agent.state","data":{"agent":"synthetic-agent","state":"working","daemon_seq":1}}
+{"type":"event","seq":7,"mono_ms":195,"wall":"2026-01-01T00:00:00.195Z","source":"input","name":"keys","data":{"keys":["Escape"]}}
+{"type":"event","seq":8,"mono_ms":235,"wall":"2026-01-01T00:00:00.235Z","source":"hook","name":"Interrupt","data":{"argv":["seyalctl","agent","hook","claude","Interrupt"],"stdin":{"session_id":"synthetic-session-1","hook_event_name":"Interrupt"}}}
+{"type":"event","seq":9,"mono_ms":250,"wall":"2026-01-01T00:00:00.250Z","source":"daemon","name":"agent.state","data":{"agent":"synthetic-agent","state":"idle","daemon_seq":2}}
+{"type":"event","seq":10,"mono_ms":300,"wall":"2026-01-01T00:00:00.300Z","source":"screen","name":"snapshot","data":{"session":"synthetic-session-1","generation":3,"text":"SYNTHETIC interrupted\n> ","cursor":[2,0]}}
+{"type":"event","seq":11,"mono_ms":310,"wall":"2026-01-01T00:00:00.310Z","source":"marker","name":"step","data":{"step":"end","scenario_step":"end"}}
+{"type":"footer","events":11,"ended_wall":"2026-01-01T00:00:00.320Z","result":"completed","notes":["SYNTHETIC: hand-made from the hook mapping; no agent ran."]}

@@ -1,0 +1,30 @@
+{
+  "_note": "Patterns are first guesses, UNVERIFIED against a real session; correct them after the first live recording. Regexes are Python re, matched per line (multiline).",
+  "kind": "claude",
+  "default": true,
+  "binary": "claude",
+  "version_cmd": ["claude", "--version"],
+  "hooks_agent": "claude",
+  "hooks_settings": [".claude", "settings.json"],
+  "start": {"kind": "claude", "name": "{name}", "cwd": "{repo}"},
+  "ready_text": ["\\? for shortcuts", "^\\s*[>❯] ", "Try \""],
+  "idle_text": ["\\? for shortcuts"],
+  "working_text": ["esc to interrupt", "\\(\\d+s"],
+  "approval_text": ["Do you want to", "\\(y/n\\)", "^\\s*[❯>]?\\s*1\\. Yes"],
+  "login_text": ["Please run /login", "Invalid API key", "Not logged in"],
+  "pause_for_person_text": ["trust the files in this folder", "Do you trust", "Yes, I trust this folder", "Choose the text style", "Press Enter to continue", "Select login method"],
+  "pause_hint": "A first-run dialog (for example folder trust) needs your own answer. Type the key names you would press, e.g. `Enter` or `1 Enter`.",
+  "escape_keys": ["Escape"],
+  "interrupt_keys": ["Escape"],
+  "settle_secs": 4,
+  "timeouts": {"ready": 90, "turn": 180, "long": 300, "approval": 120, "state": 60},
+  "prompts": {
+    "short": "Reply with exactly the single word: pong. Do not use any tools.",
+    "multiline": "Reply with exactly the three lines below, nothing else. Do not use any tools.\nalpha\nbeta\ngamma",
+    "long_running": "Write the whole numbers from 1 to 300, one per line, then the word done. Do not use any tools.",
+    "queued_followup": "Now reply with exactly the single word: queued. Do not use any tools.",
+    "approval_probe": "Create an empty file named approval-probe.txt in the current directory by running the shell command `touch approval-probe.txt`. Do nothing else.",
+    "self_continuing": "Do three tiny steps one after another without waiting for me: say STEP1, then say STEP2, then say STEP3 and the word done. Do not use any tools."
+  },
+  "first_run_answers": [{"text": "Yes, I trust this folder", "keys": ["Down", "Enter"]}]
+}

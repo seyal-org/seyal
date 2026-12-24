@@ -225,7 +225,11 @@ fn is_signature(code: &str) -> bool {
 /// calls one of them for another action is listed in `census::DELEGATES`; the rest name them as
 /// registry data. A new literal fails until it is listed here.
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
-    ("src/access.rs", 17, "target and scope tables"),
+    (
+        "src/access.rs",
+        19,
+        "target and scope tables, and the forward's own host (HNC-08)",
+    ),
     (
         "src/agents/mod.rs",
         2,
@@ -237,6 +241,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "delegates: a grant ending closes its forwards and connections",
     ),
     ("src/integrations.rs", 2, "grant profile data"),
+    (
+        "src/packs/remote.rs",
+        4,
+        "delegates: the pack hands the four command actions to remote_call",
+    ),
     ("src/policy.rs", 2, "dispatch rule for remote.open_session"),
     (
         "src/policy_retry.rs",
@@ -252,9 +261,19 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "protected-target gate lists (refuse or ask; nothing is sent)",
     ),
     (
+        "src/remote/forwards.rs",
+        2,
+        "the remote activity line that names the action",
+    ),
+    (
         "src/remote/grants.rs",
         1,
         "delegate: telling a host that a grant ended",
+    ),
+    (
+        "src/remote/host_calls.rs",
+        1,
+        "the remote activity line that names the action",
     ),
     (
         "src/remote/modes.rs",
@@ -269,7 +288,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    ("src/untargeted.rs", 5, "untargeted action list"),
+    (
+        "src/untargeted.rs",
+        4,
+        "untargeted action list (`forward.close` is targeted by its forward's host, HNC-08)",
+    ),
     ("src/work/flow.rs", 1, "delegates: files.* with host_id"),
     (
         "src/work_review.rs",
@@ -404,6 +427,7 @@ fn core_literals_of_remote_actions_are_counted() {
                 | "src/runtime/call.rs"
                 | "src/remote/census.rs"
                 | "src/remote/audit.rs"
+                | "src/remote/exec_calls.rs"
         ) {
             continue;
         }

@@ -75,6 +75,7 @@ pub struct VtEngine {
     /// Option plus a letter sends Escape and the letter, not what Option types.
     option_as_alt: bool,
     scanner: Scanner,
+    guard: guard::Guard,
     /// xterm modifyOtherKeys level the program asked for.
     other_keys: super::keymodes::ModifyOtherKeys,
     prompts: Vec<Prompt>,
@@ -93,6 +94,17 @@ pub struct VtEngine {
     placements: PlacementIterator<'static>,
 }
 
+/// Most bytes one APC sequence may buffer.
+const APC_MAX_BYTES: usize = 1024 * 1024;
+/// What `CSI > q` answers: Seyal's own name, never another product's.
+const XTVERSION: &str = concat!("seyal ", env!("CARGO_PKG_VERSION"));
+
+/// The answer to CSI 21 t is the window title as `ESC ] l <title> ESC \`: text a program chose,
+/// which must never be typed into the PTY (it could hold a command line).
+fn is_title_report(reply: &[u8]) -> bool {
+    matches!(reply, [0x1b, b']', b'l' | b'L', ..])
+}
+
 /// Most image data kept per pane, in bytes.
 const IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
 /// Largest image sent to the window, in pixels (48 MB as RGBA, under the protocol's message limit).
@@ -107,6 +119,15 @@ impl DecodePng for PngDecoder {
         alloc: &'alloc Allocator<'_>,
         data: &[u8],
     ) -> Option<DecodedImage<'alloc>> {
+        // A panic in the decoder must not unwind into the library's C frames.
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode(alloc, data)))
+            .ok()
+            .flatten()
+    }
+}
+
+fn decode<'alloc>(alloc: &'alloc Allocator<'_>, data: &[u8]) -> Option<DecodedImage<'alloc>> {
+    {
         let mut decoder = png::Decoder::new(std::io::Cursor::new(data));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().ok()?;
@@ -160,28 +181,42 @@ impl VtEngine {
         // program that does not want this can turn the mode off (DEC 2027).
         terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
         let replies = Rc::new(RefCell::new(Vec::new()));
+        // The unused glyph protocol would let output hold hundreds of MB per pane, and one APC
+        // is bounded well under that: nothing in Seyal sends either.
+        terminal.set_glyph_protocol_enabled(false)?;
+        terminal.set_apc_max_bytes(Some(APC_MAX_BYTES))?;
         let sink = Rc::clone(&replies);
-        terminal.on_pty_write(move |_, data| sink.borrow_mut().extend_from_slice(data))?;
+        terminal.on_pty_write(move |_, data| {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if !is_title_report(data) {
+                    sink.borrow_mut().extend_from_slice(data);
+                }
+            }));
+        })?;
+        terminal.on_xtversion(|_| Some(XTVERSION))?;
         let bell = Rc::new(Cell_::new(false));
         let rang = Rc::clone(&bell);
         terminal.on_bell(move |_| rang.set(true))?;
         let clipboard = Rc::new(RefCell::new(Vec::new()));
         let queue = Rc::clone(&clipboard);
         terminal.on_clipboard_write(move |_, write| {
-            use libghostty_vt::terminal::ClipboardLocation;
-            if write.location() != ClipboardLocation::Standard {
-                return Ok(());
-            }
-            for c in write.contents() {
-                let mut q = queue.borrow_mut();
-                if c.mime == "text/plain"
-                    && !c.data.is_empty()
-                    && c.data.len() <= super::api::MAX_CLIPBOARD_BYTES
-                    && q.len() < super::api::MAX_CLIPBOARD_QUEUE
-                {
-                    q.push(c.data.to_owned());
+            // A panic must not unwind into the library's C frames.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                use libghostty_vt::terminal::ClipboardLocation;
+                if write.location() != ClipboardLocation::Standard {
+                    return;
                 }
-            }
+                for c in write.contents() {
+                    let mut q = queue.borrow_mut();
+                    if c.mime == "text/plain"
+                        && !c.data.is_empty()
+                        && c.data.len() <= super::api::MAX_CLIPBOARD_BYTES
+                        && q.len() < super::api::MAX_CLIPBOARD_QUEUE
+                    {
+                        q.push(c.data.to_owned());
+                    }
+                }
+            }));
             Ok(())
         })?;
         // Full-screen programs such as vim wait for this reply at start-up.
@@ -223,6 +258,7 @@ impl VtEngine {
             bell,
             clipboard,
             scanner: Scanner::default(),
+            guard: Default::default(),
             other_keys: Default::default(),
             prompts: Vec::new(),
             cwd: None,
@@ -495,6 +531,7 @@ fn rgb(c: RgbColor) -> Rgb {
 
 mod diacritics;
 mod engine_impl;
+mod guard;
 mod keys;
 mod placeholder;
 #[cfg(test)]

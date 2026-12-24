@@ -9,6 +9,8 @@
 //! - `FUZZ_ITERS` cases per target, absolute (overrides the above; for replaying one target).
 //! - `FUZZ_CASE`  run exactly one case, by the case seed a failure printed.
 //! - `FUZZ_SAVE`  directory for the input of a failing case (default: the cargo target tmp dir).
+//! - `FUZZ_TRACE` file prefix; `<prefix>.<target>` always names the case being run, for faults that abort the process
+//!   (a panic of the safety-checked engine): replay it with `FUZZ_CASE`.
 #![allow(dead_code, reason = "each fuzz binary uses a subset of the helpers")]
 
 use std::{
@@ -142,6 +144,13 @@ pub fn run(target: &str, default_iters: u64, mut body: impl FnMut(&mut Case)) {
             index,
             input: Vec::new(),
         };
+        // A fault inside a safety-checked engine aborts the process, which no handler can
+        // catch: with `FUZZ_TRACE=<prefix>` the case about to run is already written to `<prefix>.<target>`.
+        if let Some(mut file) = std::env::var_os("FUZZ_TRACE") {
+            file.push(format!(".{target}"));
+            let line = format!("target={target} iter={index} case={case_seed:#x}\n");
+            let _ = std::fs::write(file, line);
+        }
         if let Err(p) = catch_unwind(AssertUnwindSafe(|| body(&mut case))) {
             let why = p
                 .downcast_ref::<String>()

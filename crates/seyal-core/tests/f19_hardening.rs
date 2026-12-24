@@ -64,6 +64,7 @@ fn content_readers_and_writers_never_reach_the_state_directory_even_under_a_root
         ("privacy.json", r#"{"patterns":[]}"#),
         ("tokens.json", r#"{"tokens":[]}"#),
         ("hosts.json", r#"{"hosts":[]}"#),
+        ("agent-profiles.json", r#"{"profiles":[]}"#),
         ("layout.json", r#"{"model":{}}"#),
     ] {
         std::fs::write(state.join(name), body).unwrap();
@@ -96,6 +97,7 @@ fn content_readers_and_writers_never_reach_the_state_directory_even_under_a_root
         "privacy.json",
         "tokens.json",
         "hosts.json",
+        "agent-profiles.json",
         "layout.json",
     ] {
         for (m, params) in [
@@ -563,6 +565,9 @@ fn a_token_is_refused_verify_remote_next_to_manifest_url() {
     std::fs::write(repo.join("a"), "1").unwrap();
     g(&["add", "."]);
     g(&["commit", "-q", "-m", "1"]);
+    // A restricted caller reads only a repository inside the allowed roots (AUZ-01).
+    rt.call("files.roots", json!({"set": [repo.to_str().unwrap()]}))
+        .unwrap();
     let params = json!({"dir": repo.to_str().unwrap(), "verify_remote": true});
     let token = limited(&["approve", "admin"]);
     assert_eq!(

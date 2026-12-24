@@ -1,0 +1,8 @@
+{"id": "long_running", "description": "A prompt whose answer takes a while; records the working period without interfering.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "prompt", "prompt": "long_running"},
+  {"verb": "wait_text", "field": "working_text", "timeout": 30, "optional": true},
+  {"verb": "wait_state", "states": ["idle", "done"], "timeout": "long"},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "close"}]}

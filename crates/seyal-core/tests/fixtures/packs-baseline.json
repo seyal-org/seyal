@@ -1,0 +1,3859 @@
+{
+ "actions": [
+  {
+   "name": "actions.list",
+   "params": "{presentation?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "actions.search",
+   "params": "{query?, scopes?:[string], context?:{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}, available?, visibility?:[string], limit?, offset?, brief?}",
+   "scope": "read"
+  },
+  {
+   "name": "core.restrict",
+   "params": "{scopes?:[string], target?:{sessions?:[string], panes?:[string], hosts?:[string]}, grant?:bool}",
+   "scope": "read"
+  },
+  {
+   "name": "core.info",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "session.create",
+   "params": "{argv?:[string], cols?:u16, rows?:u16}",
+   "scope": "control"
+  },
+  {
+   "name": "session.list",
+   "params": "{match?}",
+   "scope": "read"
+  },
+  {
+   "name": "session.close",
+   "params": "{session}",
+   "scope": "control"
+  },
+  {
+   "name": "session.rename",
+   "params": "{session, name}",
+   "scope": "control"
+  },
+  {
+   "name": "session.send_text",
+   "params": "{session, text}",
+   "scope": "input"
+  },
+  {
+   "name": "session.type_text",
+   "params": "{session, text}",
+   "scope": "input"
+  },
+  {
+   "name": "session.insert_path",
+   "params": "{session, path}",
+   "scope": "input"
+  },
+  {
+   "name": "session.paste",
+   "params": "{session, text?, bulk?}",
+   "scope": "input"
+  },
+  {
+   "name": "session.paste_image",
+   "params": "{session, path, remote_host?, remote_path?}",
+   "scope": "input"
+  },
+  {
+   "name": "session.send_key",
+   "params": "{session, key, ctrl?, alt?, shift?, logo?, text?}",
+   "scope": "input"
+  },
+  {
+   "name": "session.select",
+   "params": "{session, select}",
+   "scope": "input"
+  },
+  {
+   "name": "session.mouse",
+   "params": "{session, event}",
+   "scope": "input"
+  },
+  {
+   "name": "session.wheel",
+   "params": "{session, lines, x?:integer, y?:integer, mods?:object}",
+   "scope": "input"
+  },
+  {
+   "name": "session.select_drag",
+   "params": "{session, x, y, scroll_lines?}",
+   "scope": "input"
+  },
+  {
+   "name": "session.select_end",
+   "params": "{session, copy?}",
+   "scope": "input"
+  },
+  {
+   "name": "session.selection",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "session.hyperlink_at",
+   "params": "{session, x, y}",
+   "scope": "read"
+  },
+  {
+   "name": "session.resize",
+   "params": "{session, cols, rows, cell_w?, cell_h?}",
+   "scope": "control"
+  },
+  {
+   "name": "session.read",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "session.screen",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "session.hints",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "workspace.create",
+   "params": "{name?, cwd?, env?:object, focus?, unique_name?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "workspace.close",
+   "params": "{workspace, confirm:true, keep_sessions?}",
+   "scope": "control"
+  },
+  {
+   "name": "workspace.activate",
+   "params": "{workspace}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.activate",
+   "params": "{tab}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.create",
+   "params": "{workspace, name?, argv?, cols?, rows?, cwd?}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.close",
+   "params": "{tab, confirm:true}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.close_others",
+   "params": "{tab, confirm:true}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.restore",
+   "params": "{pane, argv?, cols?, rows?, cwd?, scheme?:alternating|spiral|longest_side|aspect_sensitive}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.split",
+   "params": "{pane, dir:right|down|left|up, ratio?, argv?, cwd?, env?:object}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.close",
+   "params": "{pane, confirm:true, close_empty_workspace?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.terminate",
+   "params": "{pane, confirm:true, close_empty_workspace?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.new",
+   "params": "{argv?, text?, title?, dir?:right|down, tab?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.report",
+   "params": "{pane, state?:working|idle|blocked|done|failed, message?, seq?, reply?, submission?:{session, generation}, wait?:{kind:approval|input|background|error, confidence?, detail?, background?:{count, types}}, hook?:{kind, event, fields?, needs?:bool, revision?}}",
+   "scope": "input"
+  },
+  {
+   "name": "pane.reopen",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.focus",
+   "params": "{pane}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.zoom",
+   "params": "{pane, on}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.get",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.cycle",
+   "params": "{pane, direction:next|previous, wrap?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.focus_directional",
+   "params": "{pane, direction:left|right|up|down, wrap?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.resize",
+   "params": "{pane, ratio}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.resize_cells",
+   "params": "{pane, cells, available_cells, min_cells?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.reorder",
+   "params": "{pane, index}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.balance",
+   "params": "{tab}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.swap",
+   "params": "{a, b}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.retile",
+   "params": "{pane, target, edge:left|right|top|bottom}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.select",
+   "params": "{index?, last?}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.history",
+   "params": "{direction:back|forward}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.focus_previous",
+   "params": "{tab}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.template.cycle",
+   "params": "{tab, direction:next|previous}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.detach",
+   "params": "{pane}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.attach",
+   "params": "{session, pane, dir}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.rename",
+   "params": "{tab, name}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.navigate",
+   "params": "{direction:next|previous}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.reorder",
+   "params": "{tab, index}",
+   "scope": "control"
+  },
+  {
+   "name": "workspace.collapse",
+   "params": "{workspace, collapsed, tab?}",
+   "scope": "control"
+  },
+  {
+   "name": "workspace.slot",
+   "params": "{workspace, slot}",
+   "scope": "control"
+  },
+  {
+   "name": "workspace.activate_slot",
+   "params": "{slot, create?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.title",
+   "params": "{pane, title?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.multifocus",
+   "params": "{pane, selected}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.broadcast_text",
+   "params": "{text, confirm?}",
+   "scope": "input"
+  },
+  {
+   "name": "pane.move",
+   "params": "{pane, tab}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.move",
+   "params": "{tab, workspace}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.close_others",
+   "params": "{pane, confirm:true}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.template.export",
+   "params": "{name}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.split_auto",
+   "params": "{pane, argv?, cols?, rows?, cwd?, scheme?:alternating|spiral|longest_side|aspect_sensitive}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.scheme.set",
+   "params": "{tab, scheme}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.rotate_split",
+   "params": "{pane}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.master_stack",
+   "params": "{tab, ratio, cols?, rows?, min_cells?, orientation?:auto|left|top}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.columns",
+   "params": "{tab, width}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.columns.scroll",
+   "params": "{tab, offset}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.set_gap",
+   "params": "{tab, gap_cells}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.resize_percent",
+   "params": "{pane, percent?, preset?:quarter|third|half|two_thirds|three_quarters, available_cells, min_cells?}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.rects",
+   "params": "{tab, cols, rows}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.split_preselect",
+   "params": "{tab, dir?:right|down}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.template.save",
+   "params": "{name, tab}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.template.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "layout.template.load",
+   "params": "{name, tab}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.template.delete",
+   "params": "{name}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.start",
+   "params": "{name?, kind?, argv?, placement?:tab|split|auto, tab?, anchor?:pane, from?:agent, dir?:right|down, workspace?, cwd?, worktree?:name|{repo?,name?}, prompt?, focus?, parent?, role?, lifetime?:ephemeral|persistent, resume?:provider-session-id, wait_ready?, ready_timeout_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.list",
+   "params": "{host_id?, forward_id?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.get",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.prompt",
+   "params": "{agent, text, force?, wait?, timeout_ms?}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.wait",
+   "params": "{agents:[string], until?:[state], mode?, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.report",
+   "params": "{agent, state, message?, seq?, reply?, submission?:{session, generation}, provider_session?, wait?:{kind:approval|input|background|error, confidence?:high|medium|low, detail?, background?:{count, types}}}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.close",
+   "params": "{agent, confirm?, detach?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.close_impact",
+   "params": "{agent?, pane?, tab?, workspace?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.handover",
+   "params": "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.handovers",
+   "params": "{task?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.result",
+   "params": "{task, result, token?}",
+   "scope": "input"
+  },
+  {
+   "name": "worktree.repositories",
+   "params": "{worktrees?:bool}",
+   "scope": "read"
+  },
+  {
+   "name": "worktree.create",
+   "params": "{repo, name, base?, branch?, path?, group?, by?, open?, workspace?, focus?}",
+   "scope": "control"
+  },
+  {
+   "name": "worktree.list",
+   "params": "{repo, trust?:[path]}",
+   "scope": "read"
+  },
+  {
+   "name": "worktree.remove",
+   "params": "{repo, name, force?}",
+   "scope": "control"
+  },
+  {
+   "name": "changes.begin",
+   "params": "{path, label?}",
+   "scope": "control"
+  },
+  {
+   "name": "changes.get",
+   "params": "{path, baseline?, begin?}",
+   "scope": "read"
+  },
+  {
+   "name": "checkpoint.create",
+   "params": "{path, label, agent?, force?}",
+   "scope": "control"
+  },
+  {
+   "name": "checkpoint.list",
+   "params": "{path, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "checkpoint.diff",
+   "params": "{path, a, b?}",
+   "scope": "read"
+  },
+  {
+   "name": "checkpoint.restore",
+   "params": "{path, id, preview?, allow_active?, allow_excluded?:[path]}",
+   "scope": "control"
+  },
+  {
+   "name": "checkpoint.auto",
+   "params": "{agent, path, enabled?}",
+   "scope": "control"
+  },
+  {
+   "name": "request.create",
+   "params": "{kind:approve|pick|multi|prompt, title, detail?, options?:[string|{id,label}], min?, max?, default?, schema?:{type,min,max,min_len,max_len,pattern}, pane?, agent?, timeout_ms?, if_no_responder?:wait|fail, on_timeout?}",
+   "scope": "control"
+  },
+  {
+   "name": "task.board",
+   "params": "{work?}",
+   "scope": "read"
+  },
+  {
+   "name": "task.draft_save",
+   "params": "{key, title?, prompt?, repo?, host?, attachments?:[sha256]}",
+   "scope": "control"
+  },
+  {
+   "name": "task.draft_get",
+   "params": "{key}",
+   "scope": "read"
+  },
+  {
+   "name": "task.draft_list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "task.draft_discard",
+   "params": "{key}",
+   "scope": "control"
+  },
+  {
+   "name": "approval.request",
+   "params": "{action, params?, requested_by?, ttl_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "approval.status",
+   "params": "{approval}",
+   "scope": "read"
+  },
+  {
+   "name": "approval.run",
+   "params": "{approval, nonce, action, params?}",
+   "scope": "task"
+  },
+  {
+   "name": "request.responder",
+   "params": "{client, ttl_ms?}",
+   "scope": "approve"
+  },
+  {
+   "name": "request.list",
+   "params": "{status?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "request.items",
+   "params": "{id, query?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "request.answer",
+   "params": "{id, approve?, value?, values?, cancel?, reason?, client?, answer_key?}",
+   "scope": "approve"
+  },
+  {
+   "name": "request.cancel",
+   "params": "{id, reason?, client?}",
+   "scope": "control"
+  },
+  {
+   "name": "request.wait",
+   "params": "{id, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "attention.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "remote.exec",
+   "params": "{host, command, timeout_ms?, idempotency_key?, retry_uncertain?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "remote.read_file",
+   "params": "{host, path, timeout_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "remote.write_file",
+   "params": "{host, path, text, timeout_ms?, idempotency_key?, retry_uncertain?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "remote.session",
+   "params": "{host, cols?, rows?}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.stage",
+   "params": "{manifest:{name,version,hooks:[{event,argv}]}}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.activate",
+   "params": "{name}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.list",
+   "params": "{offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "plugin.remove",
+   "params": "{name}",
+   "scope": "control"
+  },
+  {
+   "name": "job.start",
+   "params": "{argv, cwd?, env?:{NAME:value}, retain_secs?}",
+   "scope": "task"
+  },
+  {
+   "name": "job.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "job.get",
+   "params": "{job}",
+   "scope": "read"
+  },
+  {
+   "name": "job.output",
+   "params": "{job, tail_bytes?}",
+   "scope": "read"
+  },
+  {
+   "name": "job.wait",
+   "params": "{job, contains?, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "job.cancel",
+   "params": "{job, grace_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "agent.interrupt",
+   "params": "{agent, hard?}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.label",
+   "params": "{agent, alias?, labels?:{k:string|null}, private?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.rename",
+   "params": "{agent, to}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.describe",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.meta",
+   "params": "{agent, set:{k:string|number|bool|null}, ttl_ms?, seq?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.read",
+   "params": "{agent, lines?, scope?:visible|history, back?, unwrap?, format?:plain|ansi, redact?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.keys",
+   "params": "{agent, keys:[string], holder?, force?}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.blocked",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.answer",
+   "params": "{agent, fingerprint, choice:approve|deny, by?, holder?, force?}",
+   "scope": "approve"
+  },
+  {
+   "name": "agent.attach",
+   "params": "{agent, holder, takeover?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.release",
+   "params": "{agent, holder?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.focus",
+   "params": "{agent, client?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.manifest",
+   "params": "{registration?:bool}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.manifest_load",
+   "params": "{path|json|url, sha256?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.manifest_rollback",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.explain",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.discover",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.auto_detect",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.presets",
+   "params": "{verify?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.start_preset",
+   "params": "{name, kind, model?, effort?, permission?, host?, confirm_weaken?, workspace?, parent?, role?, lifetime?, placement?:tab|split|auto, anchor?:pane, tab?, dir?:right|down, cwd?, prompt?, focus?, from?:agent}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.delegate",
+   "params": "{parent, name, kind, argv?, prompt?, workspace?, role?, lifetime?}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.delegation",
+   "params": "{task}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.delegation_result",
+   "params": "{task, token, result}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.cancel",
+   "params": "{agent, hard?, wait_ms?, task?, holder?}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.children",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.rollup",
+   "params": "{filter?:{kind?, parent?, state?, label?:{k:v}}, view?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.inbox",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.settle",
+   "params": "{agent, by}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.mark_unread",
+   "params": "{agent, by}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.snooze",
+   "params": "{agent, for_ms}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.queue_reply",
+   "params": "{agent, text, holder?}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.queue_list",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.mail_send",
+   "params": "{to, body, subject?, thread?, kind?:message|notice, from?, token?}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.mail_read",
+   "params": "{agent, unread_only?, limit?, mark_seen?}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.mail_ack",
+   "params": "{agent, ids:[int]}",
+   "scope": "input"
+  },
+  {
+   "name": "agent.mail_policy",
+   "params": "{agent, wake:off|hook|idle}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.mail_grant",
+   "params": "{agent, from, revoke?}",
+   "scope": "control"
+  },
+  {
+   "name": "fan.start",
+   "params": "{id, repo, prompt, attempts:[{kind, argv?}], base?, max_parallel?}",
+   "scope": "control"
+  },
+  {
+   "name": "fan.status",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "fan.compare",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "fan.verify",
+   "params": "{id, argv:[string], attempts?:[int], timeout_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "fan.select",
+   "params": "{id, attempt, by}",
+   "scope": "control"
+  },
+  {
+   "name": "review.comment",
+   "params": "{path, checkpoint, file, line, text, hunk?, author?, agent?}",
+   "scope": "control"
+  },
+  {
+   "name": "review.list",
+   "params": "{path, checkpoint}",
+   "scope": "read"
+  },
+  {
+   "name": "review.send",
+   "params": "{path, checkpoint, agent, ids?}",
+   "scope": "input"
+  },
+  {
+   "name": "ship.preview",
+   "params": "{path, remote?}",
+   "scope": "control"
+  },
+  {
+   "name": "ship.commit",
+   "params": "{plan, confirm, message}",
+   "scope": "approve"
+  },
+  {
+   "name": "ship.push",
+   "params": "{plan, confirm}",
+   "scope": "approve"
+  },
+  {
+   "name": "ship.pr",
+   "params": "{plan, confirm, title, body?, dry_run?}",
+   "scope": "approve"
+  },
+  {
+   "name": "ship.merge_check",
+   "params": "{repo, branch, base?}",
+   "scope": "read"
+  },
+  {
+   "name": "ship.merge",
+   "params": "{repo, branch, confirm, strategy?:ff|squash|merge, message?, base?}",
+   "scope": "approve"
+  },
+  {
+   "name": "events.poll",
+   "params": "{after?:int, timeout_ms?:int, limit?:int, boot?:string}",
+   "scope": "read"
+  },
+  {
+   "name": "settings.list",
+   "params": "{query?, section?, scope?:client|shared, changed?, client?, presentation?:bool, offset?:int, limit?:int}",
+   "scope": "read"
+  },
+  {
+   "name": "settings.get",
+   "params": "{key, client?, presentation?:bool}",
+   "scope": "read"
+  },
+  {
+   "name": "settings.set",
+   "params": "{key, value, client?, config?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "font.resolve",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "settings.reset",
+   "params": "{key?, section?, all?, client?, confirm?, config?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "session.wait",
+   "params": "{session, contains?, after?, until_exit?, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "work.create",
+   "params": "{objective, owner}",
+   "scope": "control"
+  },
+  {
+   "name": "work.list",
+   "params": "{status?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "work.get",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "work.link",
+   "params": "{id, kind, ref}",
+   "scope": "control"
+  },
+  {
+   "name": "work.close",
+   "params": "{id, outcome?}",
+   "scope": "control"
+  },
+  {
+   "name": "work.archive",
+   "params": "{id}",
+   "scope": "control"
+  },
+  {
+   "name": "work.search",
+   "params": "{q, limit?, scopes?:[work|tasks|receipts|artifacts|sessions|agents|outputs]}",
+   "scope": "read"
+  },
+  {
+   "name": "work.decide",
+   "params": "{id, actor, decision, rationale?}",
+   "scope": "control"
+  },
+  {
+   "name": "receipt.start",
+   "params": "{actor, target, inputs?, work?, queued?, host?, mutation?, retry_of?}",
+   "scope": "control"
+  },
+  {
+   "name": "receipt.finish",
+   "params": "{id, outcome, exit?, evidence?, note?}",
+   "scope": "control"
+  },
+  {
+   "name": "receipt.resolve",
+   "params": "{id, outcome, evidence?, note?}",
+   "scope": "control"
+  },
+  {
+   "name": "receipt.get",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "receipt.list",
+   "params": "{work?, host?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "artifact.register",
+   "params": "{path, work?, media_type?, host?, retain_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "artifact.retain",
+   "params": "{id, retain_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "artifact.prune",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "artifact.verify",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "task.policy",
+   "params": "{require_review?, locked_stages?:[string]}",
+   "scope": "approve"
+  },
+  {
+   "name": "review.decide",
+   "params": "{task, decision, actor, note?}",
+   "scope": "approve"
+  },
+  {
+   "name": "review.link",
+   "params": "{task, kind:artifact|test, ref, note?}",
+   "scope": "control"
+  },
+  {
+   "name": "review.summary",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "artifact.list",
+   "params": "{work?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "artifact.get",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "artifact.remove",
+   "params": "{id}",
+   "scope": "control"
+  },
+  {
+   "name": "attachment.put",
+   "params": "{name, media_type, data?(base64, small), bulk?(a finished bulk.transfer of kind attachment, up to 8 MiB), task?, actor?}",
+   "scope": "control"
+  },
+  {
+   "name": "attachment.link",
+   "params": "{task, sha256, actor?}",
+   "scope": "control"
+  },
+  {
+   "name": "attachment.get",
+   "params": "{sha256, download?, offset?, length?}",
+   "scope": "read"
+  },
+  {
+   "name": "attachment.list",
+   "params": "{offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "attachment.gc",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "task.create",
+   "params": "{title, prompt?, repo?, host?, worktree?, work?, actor?, draft?}",
+   "scope": "control"
+  },
+  {
+   "name": "task.update",
+   "params": "{id, title?, prompt?, worktree?, actor?}",
+   "scope": "control"
+  },
+  {
+   "name": "task.get",
+   "params": "{id}",
+   "scope": "read"
+  },
+  {
+   "name": "task.list",
+   "params": "{stage?, work?, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "task.claim",
+   "params": "{id, holder, ttl_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "task.release",
+   "params": "{id, holder}",
+   "scope": "control"
+  },
+  {
+   "name": "task.reap",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "task.stage",
+   "params": "{id, stage, actor}",
+   "scope": "control"
+  },
+  {
+   "name": "task.finish",
+   "params": "{id, holder}",
+   "scope": "control"
+  },
+  {
+   "name": "task.block",
+   "params": "{id, reason, actor}",
+   "scope": "control"
+  },
+  {
+   "name": "task.unblock",
+   "params": "{id, actor}",
+   "scope": "control"
+  },
+  {
+   "name": "task.next",
+   "params": "{holder?}",
+   "scope": "read"
+  },
+  {
+   "name": "task.verify",
+   "params": "{id}",
+   "scope": "control"
+  },
+  {
+   "name": "verify.configure",
+   "params": "{argv, timeout_ms?}",
+   "scope": "approve"
+  },
+  {
+   "name": "verify.get",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "inbox.list",
+   "params": "{group?, include_hidden?, host?, hosts?:[{host_id, forward_id?}], offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "inbox.dismiss",
+   "params": "{key, snooze_ms?, host_id?, forward_id?}",
+   "scope": "control"
+  },
+  {
+   "name": "inbox.snooze",
+   "params": "{key, snooze_ms?, host_id?, forward_id?}",
+   "scope": "control"
+  },
+  {
+   "name": "inbox.restore",
+   "params": "{key, host_id?, forward_id?}",
+   "scope": "control"
+  },
+  {
+   "name": "core.stop",
+   "params": "{if_idle?, discard?, confirm?:'discard', restore?, restart?}",
+   "scope": "approve"
+  },
+  {
+   "name": "core.health",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "state.info",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "restore.summary",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "state.rollback",
+   "params": "{store?}",
+   "scope": "admin"
+  },
+  {
+   "name": "session.resume",
+   "params": "{session, argv:[string]}",
+   "scope": "control"
+  },
+  {
+   "name": "session.search",
+   "params": "{query, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "session.resize_owner",
+   "params": "{session, client?, takeover?, expected_owner?}",
+   "scope": "control"
+  },
+  {
+   "name": "keys.list",
+   "params": "{context?, unavailable?}",
+   "scope": "read"
+  },
+  {
+   "name": "keys.bind",
+   "params": "{chord, action?, command?:[argv], params?, context?, replace?, repeat?}",
+   "scope": "control"
+  },
+  {
+   "name": "keys.unbind",
+   "params": "{chord, context?}",
+   "scope": "control"
+  },
+  {
+   "name": "keys.reset",
+   "params": "{chord?, context?}",
+   "scope": "control"
+  },
+  {
+   "name": "keys.preset",
+   "params": "{name, dry_run?}",
+   "scope": "control"
+  },
+  {
+   "name": "keys.doctor",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "keys.explain",
+   "params": "{chord, context?}",
+   "scope": "read"
+  },
+  {
+   "name": "keys.export",
+   "params": "{format?:json|text}",
+   "scope": "read"
+  },
+  {
+   "name": "keys.mode",
+   "params": "{mode}",
+   "scope": "read"
+  },
+  {
+   "name": "keys.conflicts",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "theme.import",
+   "params": "{text, format?, name?, save?}",
+   "scope": "control"
+  },
+  {
+   "name": "theme.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "theme.preview",
+   "params": "{name?, theme?:object}",
+   "scope": "control"
+  },
+  {
+   "name": "theme.revert",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "theme.apply",
+   "params": "{name, config?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "theme.resolve",
+   "params": "{appearance?:dark|light}",
+   "scope": "read"
+  },
+  {
+   "name": "privacy.config",
+   "params": "{redact?:[string]}",
+   "scope": "admin"
+  },
+  {
+   "name": "privacy.export",
+   "params": "{}",
+   "scope": "admin"
+  },
+  {
+   "name": "connection.list",
+   "params": "{}",
+   "scope": "admin"
+  },
+  {
+   "name": "privacy.delete",
+   "params": "{what:[settings|layout|jobs|history|timeline|tokens|keybindings|work_records|receipts|tasks|artifacts|attachments], confirm:'delete'}",
+   "scope": "admin"
+  },
+  {
+   "name": "clipboard.write",
+   "params": "{text, origin?:'local'|'remote'}",
+   "scope": "input"
+  },
+  {
+   "name": "link.validate",
+   "params": "{url}",
+   "scope": "read"
+  },
+  {
+   "name": "token.revoke_subject",
+   "params": "{subject}",
+   "scope": "approve"
+  },
+  {
+   "name": "job.log",
+   "params": "{job, after_seq?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "job.purge",
+   "params": "{job}",
+   "scope": "task"
+  },
+  {
+   "name": "host.add",
+   "params": "{label, host, user?, port?, identity_file?, proxy_jump?, forward_agent?=false, keepalive_secs?=15|null, managed_control?=true}",
+   "scope": "control"
+  },
+  {
+   "name": "host.edit",
+   "params": "{host_id, label?, host?, user?, port?, identity_file?, proxy_jump?, forward_agent?, keepalive_secs?, managed_control?}",
+   "scope": "control"
+  },
+  {
+   "name": "host.remove",
+   "params": "{host_id}",
+   "scope": "control"
+  },
+  {
+   "name": "host.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "remote.open_session",
+   "params": "{host_id, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+   "scope": "control"
+  },
+  {
+   "name": "host.connect",
+   "params": "{host_id, timeout_ms?, force?}",
+   "scope": "control"
+  },
+  {
+   "name": "host.disconnect",
+   "params": "{host_id}",
+   "scope": "control"
+  },
+  {
+   "name": "host.status",
+   "params": "{host_id}",
+   "scope": "read"
+  },
+  {
+   "name": "host.check",
+   "params": "{host_id, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "host.exec",
+   "params": "{host_id, command, timeout_ms?, idempotency_key?, retry_uncertain?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "host.api",
+   "params": "{host_id, method, params?, forward_id?, timeout_ms?, idempotency_key?, retry_uncertain?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "host.ports",
+   "params": "{host_id, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "port.discover",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "forward.open",
+   "params": "{host_id, direction:'local'|'reverse', listen_port, target_port, target_host?='127.0.0.1', expose?=false}",
+   "scope": "control"
+  },
+  {
+   "name": "forward.socket",
+   "params": "{host_id, remote_socket}",
+   "scope": "control"
+  },
+  {
+   "name": "forward.list",
+   "params": "{host_id?}",
+   "scope": "read"
+  },
+  {
+   "name": "forward.close",
+   "params": "{forward_id}",
+   "scope": "control"
+  },
+  {
+   "name": "host.copy_to",
+   "params": "{host_id, local_path, remote_path, overwrite?, max_bytes?, timeout_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "host.copy_from",
+   "params": "{host_id, remote_path, local_path, overwrite?, max_bytes?, timeout_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "core.hello",
+   "params": "{protocol, min_protocol?=1, require?:[string]}",
+   "scope": "read"
+  },
+  {
+   "name": "core.auth",
+   "params": "{token, subject?}",
+   "scope": "read"
+  },
+  {
+   "name": "token.issue",
+   "params": "{label, kind:'device'|'agent', subject, scopes?:[read|input|task|control], sessions?:[id], panes?:[id], hosts?:[id], ttl_secs, profile?:mcp|agent_hook|plugin, actions?:[remote.open_session], single_use?:bool, confirm?:bool, digest?, clipboard?:[read|write]}",
+   "scope": "approve"
+  },
+  {
+   "name": "token.list",
+   "params": "{}",
+   "scope": "approve"
+  },
+  {
+   "name": "token.revoke",
+   "params": "{token_id}",
+   "scope": "approve"
+  },
+  {
+   "name": "help",
+   "params": "{action?}",
+   "scope": "read"
+  },
+  {
+   "name": "actions.describe",
+   "params": "{action}",
+   "scope": "read"
+  },
+  {
+   "name": "api.schema",
+   "params": "{action?}",
+   "scope": "read"
+  },
+  {
+   "name": "core.status",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "core.shutdown",
+   "params": "{}",
+   "scope": "approve"
+  },
+  {
+   "name": "target.resolve",
+   "params": "{target}",
+   "scope": "read"
+  },
+  {
+   "name": "config.validate",
+   "params": "{text?|path?}",
+   "scope": "read"
+  },
+  {
+   "name": "config.reload",
+   "params": "{path?}",
+   "scope": "control"
+  },
+  {
+   "name": "config.init",
+   "params": "{path?}",
+   "scope": "control"
+  },
+  {
+   "name": "config.check",
+   "params": "{text?|path?}",
+   "scope": "read"
+  },
+  {
+   "name": "config.print",
+   "params": "{changed?}",
+   "scope": "read"
+  },
+  {
+   "name": "config.path",
+   "params": "{path?}",
+   "scope": "read"
+  },
+  {
+   "name": "config.issues",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "config.reload_if_changed",
+   "params": "{path?}",
+   "scope": "control"
+  },
+  {
+   "name": "hooks.install",
+   "params": "{agent, confirm?}",
+   "scope": "admin"
+  },
+  {
+   "name": "hooks.uninstall",
+   "params": "{agent, confirm?}",
+   "scope": "admin"
+  },
+  {
+   "name": "config.defaults",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "config.origin",
+   "params": "{key}",
+   "scope": "read"
+  },
+  {
+   "name": "session.run",
+   "params": "{session, command, timeout_ms?=30000, quiet_ms?=600}",
+   "scope": "input"
+  },
+  {
+   "name": "session.clear",
+   "params": "{session, scrollback?, confirm?}",
+   "scope": "control"
+  },
+  {
+   "name": "session.reset",
+   "params": "{session, confirm?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.capture",
+   "params": "{session, format?='plain'|'ansi'|'html'|'svg'|'png', scope?='visible'|'recent'|'all', lines?, unwrap?, max_bytes?}",
+   "scope": "read"
+  },
+  {
+   "name": "capture.start",
+   "params": "{session, path, max_bytes?=8388608, overwrite?, redact?, retention?:{keep?, max_age_ms?}}",
+   "scope": "control"
+  },
+  {
+   "name": "capture.stop",
+   "params": "{session, delete?}",
+   "scope": "control"
+  },
+  {
+   "name": "capture.prune",
+   "params": "{dir, keep?, max_age_ms?, confirm?}",
+   "scope": "control"
+  },
+  {
+   "name": "capture.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "tape.parse",
+   "params": "{text, vars?:{name:string}, includes?:{name:text}}",
+   "scope": "read"
+  },
+  {
+   "name": "tape.run",
+   "params": "{session, text, vars?:{name:string}, includes?:{name:text}, dry_run?, confirm?}",
+   "scope": "input"
+  },
+  {
+   "name": "tape.record_start",
+   "params": "{session}",
+   "scope": "input"
+  },
+  {
+   "name": "tape.record_pause",
+   "params": "{session, paused}",
+   "scope": "input"
+  },
+  {
+   "name": "tape.record_stop",
+   "params": "{session}",
+   "scope": "input"
+  },
+  {
+   "name": "buffer.set",
+   "params": "{name?, text, owner?, force?}",
+   "scope": "input"
+  },
+  {
+   "name": "buffer.get",
+   "params": "{name}",
+   "scope": "input"
+  },
+  {
+   "name": "buffer.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "buffer.delete",
+   "params": "{name, owner?, force?}",
+   "scope": "input"
+  },
+  {
+   "name": "buffer.paste",
+   "params": "{name, session, confirm?}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.enter",
+   "params": "{session}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.move",
+   "params": "{session, motion, count?}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.select",
+   "params": "{session, mode}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.swap_ends",
+   "params": "{session}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.search",
+   "params": "{session, query, backward?}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.yank",
+   "params": "{session, name?, to_end_of_line?, keep?}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.cancel",
+   "params": "{session}",
+   "scope": "input"
+  },
+  {
+   "name": "copymode.state",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "plugin.link",
+   "params": "{dir}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.install",
+   "params": "{dir}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.unlink",
+   "params": "{name, purge_state?}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.cleanup",
+   "params": "{name, confirm:true}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.disable",
+   "params": "{name}",
+   "scope": "control"
+  },
+  {
+   "name": "plugin.info",
+   "params": "{name}",
+   "scope": "read"
+  },
+  {
+   "name": "plugin.logs",
+   "params": "{name, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "history.policy",
+   "params": "{enabled?, max_lines?}",
+   "scope": "admin"
+  },
+  {
+   "name": "history.save",
+   "params": "{session?, all?}",
+   "scope": "control"
+  },
+  {
+   "name": "history.get",
+   "params": "{session, offset?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "history.restore",
+   "params": "{session, from?}",
+   "scope": "control"
+  },
+  {
+   "name": "history.clear",
+   "params": "{session?, all?, confirm:'clear'}",
+   "scope": "control"
+  },
+  {
+   "name": "resume.agent",
+   "params": "{name, kind, id, trust?}",
+   "scope": "control"
+  },
+  {
+   "name": "resume.allow",
+   "params": "{set?:[{exe, flags}]}",
+   "scope": "approve"
+  },
+  {
+   "name": "resume.report",
+   "params": "{session, exe, cwd, args?:[string], id?, expires_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "resume.rules",
+   "params": "{enabled?, rules?}",
+   "scope": "approve"
+  },
+  {
+   "name": "resume.plan",
+   "params": "{argv:[string], cwd}",
+   "scope": "task"
+  },
+  {
+   "name": "resume.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "resume.run",
+   "params": "{record, session, confirm:true}",
+   "scope": "control"
+  },
+  {
+   "name": "job.match",
+   "params": "{job, pattern, regex?, timeout_ms?, tail_bytes?}",
+   "scope": "read"
+  },
+  {
+   "name": "background.summary",
+   "params": "{limit?, class?:running|waiting|failed|finished, kind?:job|agent, min_elapsed_ms?, finished_within_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "background.detail",
+   "params": "{kind:job|agent, id, tail_bytes?}",
+   "scope": "read"
+  },
+  {
+   "name": "schedule.add",
+   "params": "{name, action, params?, every_ms?, at_ms?, catchup?, overlap?, max_runs?, max_failures?}",
+   "scope": "task"
+  },
+  {
+   "name": "schedule.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "schedule.remove",
+   "params": "{id}",
+   "scope": "task"
+  },
+  {
+   "name": "schedule.approve",
+   "params": "{id, via_request?}",
+   "scope": "approve"
+  },
+  {
+   "name": "schedule.tick",
+   "params": "{now_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "script.invoke",
+   "params": "{action, params?, origin, timeout_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "script.args",
+   "params": "{origin, kv?, json?, file?, stdin?}",
+   "scope": "read"
+  },
+  {
+   "name": "script.exec",
+   "params": "{argv, host, cwd?, timeout_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "script.after",
+   "params": "{name, ms, action, params?}",
+   "scope": "task"
+  },
+  {
+   "name": "script.every",
+   "params": "{name, ms, action, params?, max_runs?, ttl_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "script.cancel",
+   "params": "{id}",
+   "scope": "task"
+  },
+  {
+   "name": "script.subscribe",
+   "params": "{name, kinds:[string], action, params?, max_fires?, ttl_ms?}",
+   "scope": "task"
+  },
+  {
+   "name": "script.unsubscribe",
+   "params": "{id}",
+   "scope": "task"
+  },
+  {
+   "name": "script.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "handoff.plan",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "handoff.live",
+   "params": "{exe?}",
+   "scope": "admin"
+  },
+  {
+   "name": "handoff.snapshot",
+   "params": "{write?}",
+   "scope": "admin"
+  },
+  {
+   "name": "handoff.verify",
+   "params": "{snapshot?}",
+   "scope": "read"
+  },
+  {
+   "name": "integration.inventory",
+   "params": "{versions?}",
+   "scope": "read"
+  },
+  {
+   "name": "integration.hook_snippet",
+   "params": "{kind}",
+   "scope": "read"
+  },
+  {
+   "name": "integration.hook_install",
+   "params": "{kind, path, op?:'install'|'uninstall', confirm?}",
+   "scope": "approve"
+  },
+  {
+   "name": "agent.view_save",
+   "params": "{name, filter}",
+   "scope": "control"
+  },
+  {
+   "name": "agent.view_list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "agent.view_delete",
+   "params": "{name}",
+   "scope": "control"
+  },
+  {
+   "name": "adapter.negotiate",
+   "params": "{agent, capabilities:[string]}",
+   "scope": "task"
+  },
+  {
+   "name": "adapter.get",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "agents.mode",
+   "params": "{enabled?}",
+   "scope": "admin"
+  },
+  {
+   "name": "thread.append",
+   "params": "{agent, source, role:'prompt'|'reply'|'edit'|'command', text}",
+   "scope": "task"
+  },
+  {
+   "name": "thread.get",
+   "params": "{agent, limit?, role?}",
+   "scope": "read"
+  },
+  {
+   "name": "thread.transcript",
+   "params": "{agent, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "thread.recap",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "context.report",
+   "params": "{agent, used, limit}",
+   "scope": "task"
+  },
+  {
+   "name": "context.get",
+   "params": "{agent}",
+   "scope": "read"
+  },
+  {
+   "name": "attribution.changes",
+   "params": "{dir, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "attribution.lease",
+   "params": "{dir, agent, release?}",
+   "scope": "control"
+  },
+  {
+   "name": "gate.require",
+   "params": "{dir, checks:[string], allow_claimed?}",
+   "scope": "control"
+  },
+  {
+   "name": "gate.run",
+   "params": "{dir, check, argv:[string], timeout_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "gate.record",
+   "params": "{dir, check, passed, note?}",
+   "scope": "task"
+  },
+  {
+   "name": "gate.status",
+   "params": "{dir}",
+   "scope": "read"
+  },
+  {
+   "name": "context.pack",
+   "params": "{to, from?, notes, task?, files?:[path], gate_dir?, include_recap?, deliver?}",
+   "scope": "task"
+  },
+  {
+   "name": "flow.run",
+   "params": "{steps:[...], dry_run?}",
+   "scope": "task"
+  },
+  {
+   "name": "files.roots",
+   "params": "{set?:[path]}",
+   "scope": "admin"
+  },
+  {
+   "name": "files.list",
+   "params": "{path, host_id?, forward_id?}",
+   "scope": "read"
+  },
+  {
+   "name": "files.preview",
+   "params": "{path, max_bytes?, host_id?, forward_id?}",
+   "scope": "read"
+  },
+  {
+   "name": "files.select",
+   "params": "{path, host_id?, forward_id?}",
+   "scope": "read"
+  },
+  {
+   "name": "repo.identity",
+   "params": "{url?, dir?}",
+   "scope": "read"
+  },
+  {
+   "name": "federation.arbitrate",
+   "params": "{repo, owner_host, reports:[{host, task, holder, at_ms}], now_ms?, window_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "dispatch.policy",
+   "params": "{mode?, confirm?, preset?, max_total?, max_per_host?, quiet_hours?, failure_cutoff?, ask_first?}",
+   "scope": "admin"
+  },
+  {
+   "name": "dispatch.status",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "dispatch.offer",
+   "params": "{agent}",
+   "scope": "task"
+  },
+  {
+   "name": "dispatch.pause",
+   "params": "{reason?}",
+   "scope": "control"
+  },
+  {
+   "name": "dispatch.resume",
+   "params": "{}",
+   "scope": "approve"
+  },
+  {
+   "name": "dispatch.provider_limit",
+   "params": "{provider?, note?}",
+   "scope": "task"
+  },
+  {
+   "name": "dispatch.report_outcome",
+   "params": "{task, ok}",
+   "scope": "task"
+  },
+  {
+   "name": "dispatch.tick",
+   "params": "{now_ms?}",
+   "scope": "control"
+  },
+  {
+   "name": "publish.status",
+   "params": "{dir, verify_remote?}",
+   "scope": "read"
+  },
+  {
+   "name": "publish.confirm",
+   "params": "{dir, step:'commit'|'push', revision?, remote?, branch?}",
+   "scope": "control"
+  },
+  {
+   "name": "publish.commit",
+   "params": "{confirmation, message}",
+   "scope": "control"
+  },
+  {
+   "name": "publish.push",
+   "params": "{confirmation}",
+   "scope": "control"
+  },
+  {
+   "name": "secret.set",
+   "params": "{name, source, allow}",
+   "scope": "approve"
+  },
+  {
+   "name": "secret.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "secret.remove",
+   "params": "{name}",
+   "scope": "approve"
+  },
+  {
+   "name": "secret.job",
+   "params": "{argv, secrets, cwd?}",
+   "scope": "control"
+  },
+  {
+   "name": "isolation.capabilities",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "isolation.run",
+   "params": "{argv, cwd?, write_paths?, network?, mechanism?:os|container, image?, memory_mb?, cpus?}",
+   "scope": "control"
+  },
+  {
+   "name": "resource.sessions",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "resource.host",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "power.report",
+   "params": "{window_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "diagnostics.bundle",
+   "params": "{path?, confirm?}",
+   "scope": "admin"
+  },
+  {
+   "name": "update.channel",
+   "params": "{set?}",
+   "scope": "admin"
+  },
+  {
+   "name": "update.check",
+   "params": "{manifest?, signature?, allowed_signers?, identity?, files?:[path]}",
+   "scope": "read"
+  },
+  {
+   "name": "update.verify",
+   "params": "{path, sha256}",
+   "scope": "read"
+  },
+  {
+   "name": "plugin.pane",
+   "params": "{plugin, entry, pane, placement?:'right'|'down'|'tab', dir?:'right'|'down'}",
+   "scope": "control"
+  },
+  {
+   "name": "skill.topics",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "skill.get",
+   "params": "{topic?}",
+   "scope": "read"
+  },
+  {
+   "name": "skill.install",
+   "params": "{dir, confirm?}",
+   "scope": "approve"
+  },
+  {
+   "name": "compat.verbs",
+   "params": "{shim:'compat-pane'|'compat-mux'}",
+   "scope": "read"
+  },
+  {
+   "name": "compat.read",
+   "params": "{shim, argv:[string]}",
+   "scope": "read"
+  },
+  {
+   "name": "compat.input",
+   "params": "{shim, argv:[string]}",
+   "scope": "input"
+  },
+  {
+   "name": "compat.call",
+   "params": "{shim, argv:[string]}",
+   "scope": "control"
+  },
+  {
+   "name": "bridge.manifest",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "bridge.install",
+   "params": "{path, confirm?}",
+   "scope": "approve"
+  },
+  {
+   "name": "bridge.uninstall",
+   "params": "{path, confirm?}",
+   "scope": "approve"
+  },
+  {
+   "name": "server.modes",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "service.ssh_config",
+   "params": "{authorized_keys, port?, listen?, expose?, mode?:'persistent'|'ephemeral'}",
+   "scope": "admin"
+  },
+  {
+   "name": "remote.fetch_open",
+   "params": "{host_id, remote_path, origin, open?, confirm?}",
+   "scope": "control"
+  },
+  {
+   "name": "host.discover",
+   "params": "{provider?:'tailscale'}",
+   "scope": "read"
+  },
+  {
+   "name": "remote.open_url",
+   "params": "{host_id, url, origin, open?, confirm?}",
+   "scope": "control"
+  },
+  {
+   "name": "clipboard.policy",
+   "params": "{set?:{default?:{read,write}, hosts?:{<host>:{read,write}}}}",
+   "scope": "admin"
+  },
+  {
+   "name": "clipboard.request",
+   "params": "{host, direction:'read'|'write', origin:'osc'|'explicit', text?}",
+   "scope": "input"
+  },
+  {
+   "name": "clipboard.consent",
+   "params": "{id, allow}",
+   "scope": "approve"
+  },
+  {
+   "name": "compose.attach",
+   "params": "{host, kind, target, title?}",
+   "scope": "control"
+  },
+  {
+   "name": "compose.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "compose.detach",
+   "params": "{id}",
+   "scope": "control"
+  },
+  {
+   "name": "compose.call",
+   "params": "{id, action, params?}",
+   "scope": "control"
+  },
+  {
+   "name": "view.kinds",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "view.validate",
+   "params": "{view}",
+   "scope": "read"
+  },
+  {
+   "name": "view.from_output",
+   "params": "{kind:'json'|'table'|'diff', text}",
+   "scope": "read"
+  },
+  {
+   "name": "block.run",
+   "params": "{action:'plugin.<name>.<action>', params?}",
+   "scope": "control"
+  },
+  {
+   "name": "notify.config",
+   "params": "{enabled?, types?:[string], provider?:{kind:'command', argv:[string]}|null}",
+   "scope": "admin"
+  },
+  {
+   "name": "notify.test",
+   "params": "{}",
+   "scope": "admin"
+  },
+  {
+   "name": "notify.log",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "market.index",
+   "params": "{path, sha256}",
+   "scope": "admin"
+  },
+  {
+   "name": "market.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "market.install",
+   "params": "{name, version?}",
+   "scope": "control"
+  },
+  {
+   "name": "market.unpin",
+   "params": "{}",
+   "scope": "admin"
+  },
+  {
+   "name": "alert.list",
+   "params": "{unread?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "alert.ack",
+   "params": "{id?, agent?, tab?, all?}",
+   "scope": "control"
+  },
+  {
+   "name": "alert.mute",
+   "params": "{agent, muted}",
+   "scope": "control"
+  },
+  {
+   "name": "alert.focus",
+   "params": "{client, tab?}",
+   "scope": "control"
+  },
+  {
+   "name": "alert.tabs",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "alert.config",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "capability.list",
+   "params": "{scope?, effect?, query?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "capability.get",
+   "params": "{name}",
+   "scope": "read"
+  },
+  {
+   "name": "tool.register",
+   "params": "{name, kind:cli|mcp, argv:[string], params?:[{name, required?, max_len?, choices?, pattern?, allow_dash?}], output?:text|json, timeout_ms?, effect?:read|write, env?:[string], allow?:[string]}",
+   "scope": "approve"
+  },
+  {
+   "name": "tool.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "tool.remove",
+   "params": "{name}",
+   "scope": "approve"
+  },
+  {
+   "name": "tool.discover",
+   "params": "{name}",
+   "scope": "task"
+  },
+  {
+   "name": "tool.call",
+   "params": "{name, args?, tool?}",
+   "scope": "task"
+  },
+  {
+   "name": "git.status",
+   "params": "{path}",
+   "scope": "read"
+  },
+  {
+   "name": "git.trust",
+   "params": "{path, trusted?, confirm:'trust'}",
+   "scope": "approve"
+  },
+  {
+   "name": "power.keep_awake",
+   "params": "{on: bool}",
+   "scope": "control"
+  },
+  {
+   "name": "power.status",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "workspace.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "workspace.get",
+   "params": "{workspace}",
+   "scope": "read"
+  },
+  {
+   "name": "workspace.rename",
+   "params": "{workspace, name}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.list",
+   "params": "{workspace?}",
+   "scope": "read"
+  },
+  {
+   "name": "tab.get",
+   "params": "{tab}",
+   "scope": "read"
+  },
+  {
+   "name": "tab.autobalance",
+   "params": "{tab, on?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.break_out",
+   "params": "{pane, name?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.nudge",
+   "params": "{pane, direction:left|right|up|down}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.split_preview",
+   "params": "{pane, dir?:right|down|left|up, ratio?}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.neighbors",
+   "params": "{pane}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.reveal",
+   "params": "{pane}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.icon",
+   "params": "{pane, icon?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.titles",
+   "params": "{tab?}",
+   "scope": "read"
+  },
+  {
+   "name": "sidebar.rows",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.zoom_toggle",
+   "params": "{pane?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.float",
+   "params": "{pane, rect?:[x,y,w,h]}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.dock",
+   "params": "{pane}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.float_rect",
+   "params": "{pane, rect:[x,y,w,h]}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.float_toggle",
+   "params": "{pane?}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.resize_edge",
+   "params": "{pane, edge:left|right|up|down, delta_cells, cols, rows, min_cells?}",
+   "scope": "control"
+  },
+  {
+   "name": "layout.columns.cycle",
+   "params": "{tab}",
+   "scope": "control"
+  },
+  {
+   "name": "workspace.defaults",
+   "params": "{workspace, cwd?, env?:object, color?, config?:bool}",
+   "scope": "control"
+  },
+  {
+   "name": "panel.state",
+   "params": "{processes?}",
+   "scope": "read"
+  },
+  {
+   "name": "panel.toggle",
+   "params": "{panel:sidebar|compact|right|changes|files|activity, on?}",
+   "scope": "control"
+  },
+  {
+   "name": "diff.view",
+   "params": "{path, file?}",
+   "scope": "control"
+  },
+  {
+   "name": "activity.state",
+   "params": "{processes?}",
+   "scope": "read"
+  },
+  {
+   "name": "activity.seen",
+   "params": "{pane}",
+   "scope": "control"
+  },
+  {
+   "name": "pane.subagent",
+   "params": "{pane, event:start|stop, id, kind?}",
+   "scope": "input"
+  },
+  {
+   "name": "pane.timeline",
+   "params": "{pane, since_ms?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.snapshot_at",
+   "params": "{pane, at_ms|id}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.timeline_clear",
+   "params": "{pane?|all?, confirm:'clear'}",
+   "scope": "control"
+  },
+  {
+   "name": "session.find",
+   "params": "{session, query, case_sensitive?, direction?:next|previous, current?, reveal?, limit?}",
+   "scope": "read"
+  },
+  {
+   "name": "session.prompts",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "session.prompt_jump",
+   "params": "{session, direction:previous|next}",
+   "scope": "input"
+  },
+  {
+   "name": "pane.multi_search",
+   "params": "{query, case_sensitive?}",
+   "scope": "read"
+  },
+  {
+   "name": "pane.multi_copy",
+   "params": "{query, case_sensitive?, format?:text|markdown|json, copy?}",
+   "scope": "input"
+  },
+  {
+   "name": "font.adjust",
+   "params": "{step:in|out|reset}",
+   "scope": "control"
+  },
+  {
+   "name": "tab.broadcast",
+   "params": "{tab?, on?}",
+   "scope": "control"
+  },
+  {
+   "name": "session.scroll",
+   "params": "{session, lines?, pages?, to?:top|bottom}",
+   "scope": "input"
+  },
+  {
+   "name": "session.link_at",
+   "params": "{session, x, y}",
+   "scope": "read"
+  },
+  {
+   "name": "session.foreground",
+   "params": "{session}",
+   "scope": "read"
+  },
+  {
+   "name": "session.click_cursor",
+   "params": "{session, x, y}",
+   "scope": "input"
+  },
+  {
+   "name": "attention.jump",
+   "params": "{}",
+   "scope": "control"
+  },
+  {
+   "name": "session.running",
+   "params": "{pane?}",
+   "scope": "read"
+  },
+  {
+   "name": "notice.claim",
+   "params": "{notice}",
+   "scope": "control"
+  },
+  {
+   "name": "screen.sync",
+   "params": "{version?:1, epoch?, sessions:[{session, generation}], wait_ms?, max_bytes?}",
+   "scope": "read"
+  },
+  {
+   "name": "screen.image",
+   "params": "{session, image, offset?, length?}",
+   "scope": "read"
+  },
+  {
+   "name": "session.theme",
+   "params": "{session, theme?:{foreground,background,cursor,accent,ansi:[16 x [r,g,b]],palette?}, cursor_style?:block|bar|underline, cursor_blink?:bool}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.open",
+   "params": "{url?:string, headed?:bool, timeout_ms?}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.list",
+   "params": "{}",
+   "scope": "read"
+  },
+  {
+   "name": "browser.navigate",
+   "params": "{browser:string, url?:string, history?:back|forward, timeout_ms?}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.snapshot",
+   "params": "{browser:string, interactive?:bool, max_lines?:int}",
+   "scope": "read"
+  },
+  {
+   "name": "browser.click",
+   "params": "{browser:string, ref:string}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.fill",
+   "params": "{browser:string, ref:string, text:string, submit?:bool}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.press",
+   "params": "{browser:string, key:string}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.wait",
+   "params": "{browser:string, text?:string, ref?:string, url?:string, gone?:bool, timeout_ms?}",
+   "scope": "read"
+  },
+  {
+   "name": "browser.eval",
+   "params": "{browser:string, expression:string}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.screenshot",
+   "params": "{browser:string, full_page?:bool}",
+   "scope": "read"
+  },
+  {
+   "name": "browser.events",
+   "params": "{browser:string, after?:int, wait_ms?:int, kinds?:[string]}",
+   "scope": "read"
+  },
+  {
+   "name": "browser.pick",
+   "params": "{browser:string, prompt?:string, timeout_ms?}",
+   "scope": "input"
+  },
+  {
+   "name": "browser.close",
+   "params": "{browser:string}",
+   "scope": "task"
+  },
+  {
+   "name": "bulk.transfer",
+   "params": "{op:begin|chunk|end|cancel, kind?:paste|attachment, total?, bulk?, seq?, data?}",
+   "scope": "input"
+  }
+ ],
+ "settings": [
+  {
+   "default": true,
+   "key": "confirm.pane",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "confirm.tab",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "confirm.workspace",
+   "type": "bool"
+  },
+  {
+   "default": "ask",
+   "key": "quit.behavior",
+   "type": {
+    "choice": [
+     "ask",
+     "keep",
+     "stop"
+    ]
+   }
+  },
+  {
+   "default": "keep_empty",
+   "key": "mux.last_tab_behavior",
+   "type": {
+    "choice": [
+     "keep_empty",
+     "close_session"
+    ]
+   }
+  },
+  {
+   "default": "always",
+   "key": "mux.close_on_exit",
+   "type": {
+    "choice": [
+     "always",
+     "clean",
+     "never"
+    ]
+   }
+  },
+  {
+   "default": 10,
+   "key": "mux.undo_close_secs",
+   "type": {
+    "int": [
+     0,
+     300
+    ]
+   }
+  },
+  {
+   "default": 8,
+   "key": "mux.minimum_pane_cells",
+   "type": {
+    "int": [
+     1,
+     200
+    ]
+   }
+  },
+  {
+   "default": "system",
+   "key": "ui.font",
+   "type": "text"
+  },
+  {
+   "default": "expanded",
+   "key": "ui.sidebar",
+   "type": {
+    "choice": [
+     "hidden",
+     "collapsed",
+     "expanded"
+    ]
+   }
+  },
+  {
+   "default": ".git,.hg,.jj,.svn",
+   "key": "ui.project_markers",
+   "type": "text"
+  },
+  {
+   "default": "ssh,mosh,et,telnet,kubectl",
+   "key": "ui.remote_programs",
+   "type": "text"
+  },
+  {
+   "default": "sidebar",
+   "key": "ui.tabs",
+   "type": {
+    "choice": [
+     "sidebar",
+     "titlebar"
+    ]
+   }
+  },
+  {
+   "default": "hidden",
+   "key": "ui.right_panel",
+   "type": {
+    "choice": [
+     "auto",
+     "changes",
+     "files",
+     "activity",
+     "hidden"
+    ]
+   }
+  },
+  {
+   "default": 310,
+   "key": "ui.right_panel_width",
+   "type": {
+    "int": [
+     240,
+     640
+    ]
+   }
+  },
+  {
+   "default": 41,
+   "key": "ui.sidebar_width",
+   "type": {
+    "int": [
+     12,
+     80
+    ]
+   }
+  },
+  {
+   "default": "panes",
+   "key": "ui.sidebar_mode",
+   "type": {
+    "choice": [
+     "tabs",
+     "panes",
+     "workspaces"
+    ]
+   }
+  },
+  {
+   "default": 14,
+   "key": "ui.sidebar_padding",
+   "type": {
+    "int": [
+     0,
+     24
+    ]
+   }
+  },
+  {
+   "default": 2,
+   "key": "ui.sidebar_spacing",
+   "type": {
+    "int": [
+     0,
+     20
+    ]
+   }
+  },
+  {
+   "default": 224,
+   "key": "ui.agents_height",
+   "type": {
+    "int": [
+     0,
+     4000
+    ]
+   }
+  },
+  {
+   "default": false,
+   "key": "ui.agents_collapsed",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "ui.shortcut_hints",
+   "type": "bool"
+  },
+  {
+   "default": 450,
+   "key": "ui.shortcut_hints_delay_ms",
+   "type": {
+    "int": [
+     150,
+     2000
+    ]
+   }
+  },
+  {
+   "default": 600,
+   "key": "ui.tab_hover_delay_ms",
+   "type": {
+    "int": [
+     150,
+     2000
+    ]
+   }
+  },
+  {
+   "default": 12,
+   "key": "ui.text_size",
+   "type": {
+    "int": [
+     8,
+     32
+    ]
+   }
+  },
+  {
+   "default": "system",
+   "key": "ui.appearance",
+   "type": {
+    "choice": [
+     "system",
+     "light",
+     "dark"
+    ]
+   }
+  },
+  {
+   "default": "light",
+   "key": "ui.light_palette",
+   "type": {
+    "choice": [
+     "light",
+     "sand"
+    ]
+   }
+  },
+  {
+   "default": "graphite",
+   "key": "ui.dark_palette",
+   "type": {
+    "choice": [
+     "graphite",
+     "aurora"
+    ]
+   }
+  },
+  {
+   "default": "",
+   "key": "ui.accent",
+   "type": "text"
+  },
+  {
+   "default": "#3662e3,#439288,#ca3a31,#883ae1",
+   "key": "ui.workspace_colors",
+   "type": "text"
+  },
+  {
+   "default": "#3662e3",
+   "key": "ui.status_working",
+   "type": "text"
+  },
+  {
+   "default": "#e08a1e",
+   "key": "ui.status_waiting",
+   "type": "text"
+  },
+  {
+   "default": "#2fa14a",
+   "key": "ui.status_running",
+   "type": "text"
+  },
+  {
+   "default": "#d9453b",
+   "key": "ui.status_failed",
+   "type": "text"
+  },
+  {
+   "default": "#97a2b6",
+   "key": "ui.status_idle",
+   "type": "text"
+  },
+  {
+   "default": "minimal",
+   "key": "ui.pane_header",
+   "type": {
+    "choice": [
+     "minimal",
+     "compact",
+     "detailed"
+    ]
+   }
+  },
+  {
+   "default": 1,
+   "key": "ui.pane_header_lines",
+   "type": {
+    "int": [
+     1,
+     3
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "ui.show_pane_header",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "ui.show_pane_cwd",
+   "type": "bool"
+  },
+  {
+   "default": false,
+   "key": "palette.keep_advanced",
+   "type": "bool"
+  },
+  {
+   "default": "",
+   "key": "palette.favorites",
+   "type": "text"
+  },
+  {
+   "default": "ctrl+d",
+   "key": "palette.favorite_key",
+   "type": "text"
+  },
+  {
+   "default": true,
+   "key": "ui.show_process",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "ui.show_process_icon",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "ui.process_icons_context",
+   "type": "bool"
+  },
+  {
+   "default": "",
+   "key": "ui.process_icons",
+   "type": "text"
+  },
+  {
+   "default": true,
+   "key": "ui.show_pane_status",
+   "type": "bool"
+  },
+  {
+   "default": "quiet",
+   "key": "ui.pane_signals",
+   "type": {
+    "choice": [
+     "classic",
+     "quiet",
+     "full"
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "ui.status_item",
+   "type": "bool"
+  },
+  {
+   "default": "important",
+   "key": "ui.toasts",
+   "type": {
+    "choice": [
+     "all",
+     "important",
+     "off"
+    ]
+   }
+  },
+  {
+   "default": 60,
+   "key": "ui.attention_snooze_minutes",
+   "type": {
+    "int": [
+     1,
+     1440
+    ]
+   }
+  },
+  {
+   "default": 18,
+   "key": "ui.pane_padding",
+   "type": {
+    "int": [
+     0,
+     24
+    ]
+   }
+  },
+  {
+   "default": 10,
+   "key": "ui.pane_gap",
+   "type": {
+    "int": [
+     0,
+     16
+    ]
+   }
+  },
+  {
+   "default": 5,
+   "key": "ui.window_inset",
+   "type": {
+    "int": [
+     0,
+     16
+    ]
+   }
+  },
+  {
+   "default": 1,
+   "key": "ui.border_width",
+   "type": {
+    "int": [
+     0,
+     4
+    ]
+   }
+  },
+  {
+   "default": 5,
+   "key": "ui.corner_radius",
+   "type": {
+    "int": [
+     0,
+     16
+    ]
+   }
+  },
+  {
+   "default": 14,
+   "key": "ui.pane_radius",
+   "type": {
+    "int": [
+     0,
+     16
+    ]
+   }
+  },
+  {
+   "default": "{name}  {state}",
+   "key": "ui.sidebar_row",
+   "type": "text"
+  },
+  {
+   "default": 4,
+   "key": "agents.auto_tab_cap",
+   "type": {
+    "int": [
+     0,
+     64
+    ]
+   }
+  },
+  {
+   "default": "longest_side",
+   "key": "agents.auto_scheme",
+   "type": {
+    "choice": [
+     "longest_side",
+     "tab"
+    ]
+   }
+  },
+  {
+   "default": 4,
+   "key": "agents.spawn_max_children",
+   "type": {
+    "int": [
+     0,
+     64
+    ]
+   }
+  },
+  {
+   "default": 2,
+   "key": "agents.spawn_max_depth",
+   "type": {
+    "int": [
+     1,
+     4
+    ]
+   }
+  },
+  {
+   "default": "",
+   "key": "agents.wrappers",
+   "type": "text"
+  },
+  {
+   "default": "",
+   "key": "activity.ignore",
+   "type": "text"
+  },
+  {
+   "default": 100,
+   "key": "activity.max_items",
+   "type": {
+    "int": [
+     1,
+     1000
+    ]
+   }
+  },
+  {
+   "default": 2,
+   "key": "activity.min_age_secs",
+   "type": {
+    "int": [
+     0,
+     60
+    ]
+   }
+  },
+  {
+   "default": false,
+   "key": "activity.show_args",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "agents.autodetect",
+   "type": "bool"
+  },
+  {
+   "default": 1000,
+   "key": "agents.detect_interval_ms",
+   "type": {
+    "int": [
+     0,
+     60000
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "layout.autobalance",
+   "type": "bool"
+  },
+  {
+   "default": "unzoom",
+   "key": "mux.zoom_focus",
+   "type": {
+    "choice": [
+     "unzoom",
+     "follow",
+     "keep"
+    ]
+   }
+  },
+  {
+   "default": "0.33,0.5,0.66,1.0",
+   "key": "mux.column_presets",
+   "type": "text"
+  },
+  {
+   "default": "quiet,brisk,amber,gentle,lucid,mellow,nimble,patient,rugged,silver,steady,sunny,swift,tidy,velvet,wild,woolly,bright,calm,clever,cosy,crisp,dapper,eager,fresh,golden,hardy,hazy,humble,jolly,keen,lively,mossy,narrow,open,plucky,proud,rosy,sandy,serene",
+   "key": "workspace.name_adjectives",
+   "type": "text"
+  },
+  {
+   "default": "harbor,meadow,lantern,orchard,summit,willow,anchor,beacon,canyon,compass,delta,ember,fjord,glacier,grove,hollow,island,juniper,kettle,lagoon,marsh,nest,oasis,pebble,quarry,ridge,river,sparrow,thicket,tundra,valley,wharf,workshop,yard,atlas,bridge,cabin,dune,forge,garden",
+   "key": "workspace.name_nouns",
+   "type": "text"
+  },
+  {
+   "default": true,
+   "key": "terminal.shell_integration",
+   "type": "bool"
+  },
+  {
+   "default": "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty",
+   "key": "terminal.pane_env",
+   "type": "text"
+  },
+  {
+   "default": true,
+   "key": "terminal.click_to_move_cursor",
+   "type": "bool"
+  },
+  {
+   "default": "source",
+   "key": "mux.cwd_inherit",
+   "type": {
+    "choice": [
+     "none",
+     "source"
+    ]
+   }
+  },
+  {
+   "default": 150,
+   "key": "mux.drop_preview_delay_ms",
+   "type": {
+    "int": [
+     0,
+     2000
+    ]
+   }
+  },
+  {
+   "default": "{title}",
+   "key": "term.title_template",
+   "type": "text"
+  },
+  {
+   "default": "monospace",
+   "key": "term.font_family",
+   "type": "text"
+  },
+  {
+   "default": 14,
+   "key": "term.font_size",
+   "type": {
+    "int": [
+     6,
+     72
+    ]
+   }
+  },
+  {
+   "default": "normal",
+   "key": "term.font_style",
+   "type": {
+    "choice": [
+     "normal",
+     "italic"
+    ]
+   }
+  },
+  {
+   "default": "",
+   "key": "term.font_fallback",
+   "type": "text"
+  },
+  {
+   "default": "JetBrains Mono,SF Mono,Menlo",
+   "key": "term.font_fallbacks",
+   "type": "text"
+  },
+  {
+   "default": false,
+   "key": "term.font_ligatures",
+   "type": "bool"
+  },
+  {
+   "default": 100,
+   "key": "term.line_height",
+   "type": {
+    "int": [
+     80,
+     200
+    ]
+   }
+  },
+  {
+   "default": "app",
+   "key": "term.theme",
+   "type": {
+    "choice": [
+     "app",
+     "terminal_config",
+     "porcelain",
+     "sand",
+     "graphite",
+     "aurora",
+     "shell",
+     "auto",
+     "dark",
+     "light"
+    ]
+   }
+  },
+  {
+   "default": "",
+   "key": "term.theme_file",
+   "type": "text"
+  },
+  {
+   "default": "fixed",
+   "key": "term.theme_mode",
+   "type": {
+    "choice": [
+     "fixed",
+     "auto"
+    ]
+   }
+  },
+  {
+   "default": "light",
+   "key": "term.theme_light",
+   "type": "text"
+  },
+  {
+   "default": "dark",
+   "key": "term.theme_dark",
+   "type": "text"
+  },
+  {
+   "default": false,
+   "key": "term.copy_on_release",
+   "type": "bool"
+  },
+  {
+   "default": "block",
+   "key": "term.cursor_style",
+   "type": {
+    "choice": [
+     "block",
+     "bar",
+     "underline"
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "term.cursor_blink",
+   "type": "bool"
+  },
+  {
+   "default": 10000000,
+   "key": "term.scrollback_bytes",
+   "type": {
+    "int": [
+     100000,
+     1000000000
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "integrations.auto_register",
+   "type": "bool"
+  },
+  {
+   "default": "Not run",
+   "key": "integrations.auto_register_status",
+   "type": "text"
+  },
+  {
+   "default": false,
+   "key": "update.auto_check",
+   "type": "bool"
+  },
+  {
+   "default": "",
+   "key": "update.release_source",
+   "type": "text"
+  },
+  {
+   "default": "",
+   "key": "update.last_check_status",
+   "type": "text"
+  },
+  {
+   "default": "",
+   "key": "browser.executable",
+   "type": "text"
+  },
+  {
+   "default": false,
+   "key": "browser.headed",
+   "type": "bool"
+  },
+  {
+   "default": "http,https,about,data",
+   "key": "browser.allowed_schemes",
+   "type": "text"
+  },
+  {
+   "default": 4,
+   "key": "browser.max_instances",
+   "type": {
+    "int": [
+     1,
+     32
+    ]
+   }
+  },
+  {
+   "default": "",
+   "key": "browser.extra_args",
+   "type": "text"
+  },
+  {
+   "default": "curated",
+   "key": "mcp.profile",
+   "type": {
+    "choice": [
+     "curated",
+     "full"
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "mcp.grant",
+   "type": "bool"
+  },
+  {
+   "default": "",
+   "key": "mcp.tools_allow",
+   "type": "text"
+  },
+  {
+   "default": "",
+   "key": "mcp.tools_deny",
+   "type": "text"
+  },
+  {
+   "default": false,
+   "key": "term.reduced_motion",
+   "type": "bool"
+  },
+  {
+   "default": true,
+   "key": "term.animations",
+   "type": "bool"
+  },
+  {
+   "default": false,
+   "key": "term.focus_follows_pointer",
+   "type": "bool"
+  },
+  {
+   "default": 120,
+   "key": "agent.report_ttl_secs",
+   "type": {
+    "int": [
+     5,
+     86400
+    ]
+   }
+  },
+  {
+   "default": 900,
+   "key": "agent.wait_max_secs",
+   "type": {
+    "int": [
+     60,
+     86400
+    ]
+   }
+  },
+  {
+   "default": 1500,
+   "key": "agent.settle_ms",
+   "type": {
+    "int": [
+     200,
+     30000
+    ]
+   }
+  },
+  {
+   "default": false,
+   "key": "agent.hook_post_tool",
+   "type": "bool"
+  },
+  {
+   "default": 3,
+   "key": "agent.human_grace_secs",
+   "type": {
+    "int": [
+     0,
+     60
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "timeline.states",
+   "type": "bool"
+  },
+  {
+   "default": false,
+   "key": "timeline.snapshots",
+   "type": "bool"
+  },
+  {
+   "default": "agents",
+   "key": "timeline.scope",
+   "type": {
+    "choice": [
+     "agents",
+     "all"
+    ]
+   }
+  },
+  {
+   "default": 10,
+   "key": "timeline.snapshot_interval_secs",
+   "type": {
+    "int": [
+     2,
+     300
+    ]
+   }
+  },
+  {
+   "default": 4194304,
+   "key": "timeline.pane_bytes",
+   "type": {
+    "int": [
+     65536,
+     268435456
+    ]
+   }
+  },
+  {
+   "default": 33554432,
+   "key": "timeline.total_bytes",
+   "type": {
+    "int": [
+     262144,
+     2147483648
+    ]
+   }
+  },
+  {
+   "default": 60,
+   "key": "timeline.max_age_mins",
+   "type": {
+    "int": [
+     1,
+     1440
+    ]
+   }
+  },
+  {
+   "default": "visual",
+   "key": "term.bell",
+   "type": {
+    "choice": [
+     "visual",
+     "audio",
+     "both",
+     "none"
+    ]
+   }
+  },
+  {
+   "default": 1000,
+   "key": "term.bell_min_interval_ms",
+   "type": {
+    "int": [
+     0,
+     60000
+    ]
+   }
+  },
+  {
+   "default": "unsafe",
+   "key": "term.paste_warning",
+   "type": {
+    "choice": [
+     "unsafe",
+     "never"
+    ]
+   }
+  },
+  {
+   "default": "in_app",
+   "key": "notify.channel",
+   "type": {
+    "choice": [
+     "in_app",
+     "system",
+     "outer",
+     "off"
+    ]
+   }
+  },
+  {
+   "default": 0,
+   "key": "notify.delay_ms",
+   "type": {
+    "int": [
+     0,
+     30000
+    ]
+   }
+  },
+  {
+   "default": "top_right",
+   "key": "notify.position",
+   "type": {
+    "choice": [
+     "top_right",
+     "top_left",
+     "bottom_right",
+     "bottom_left"
+    ]
+   }
+  },
+  {
+   "default": "chime",
+   "key": "notify.sound_done",
+   "type": "text"
+  },
+  {
+   "default": "ping",
+   "key": "notify.sound_request",
+   "type": "text"
+  },
+  {
+   "default": "suppress",
+   "key": "notify.subagents",
+   "type": {
+    "choice": [
+     "suppress",
+     "show"
+    ]
+   }
+  },
+  {
+   "default": "ctrl+b",
+   "key": "keys.prefix",
+   "type": "text"
+  },
+  {
+   "default": 900,
+   "key": "keys.sequence_timeout_ms",
+   "type": {
+    "int": [
+     200,
+     10000
+    ]
+   }
+  },
+  {
+   "default": 600,
+   "key": "keys.repeat_ms",
+   "type": {
+    "int": [
+     0,
+     5000
+    ]
+   }
+  },
+  {
+   "default": "on",
+   "key": "core.restore",
+   "type": {
+    "choice": [
+     "on",
+     "off"
+    ]
+   }
+  },
+  {
+   "default": true,
+   "key": "core.restore_card",
+   "type": "bool"
+  },
+  {
+   "default": false,
+   "key": "clipboard.remote_write",
+   "type": "bool"
+  },
+  {
+   "default": 60,
+   "key": "remote.stale_secs",
+   "type": {
+    "int": [
+     5,
+     86400
+    ]
+   }
+  },
+  {
+   "default": 3600,
+   "key": "jobs.retention_secs",
+   "type": {
+    "int": [
+     0,
+     604800
+    ]
+   }
+  },
+  {
+   "default": "",
+   "key": "shell.program",
+   "type": "text"
+  },
+  {
+   "default": "auto",
+   "key": "terminal.image_paste",
+   "type": {
+    "choice": [
+     "auto",
+     "path",
+     "ctrl_v"
+    ]
+   }
+  }
+ ]
+}
