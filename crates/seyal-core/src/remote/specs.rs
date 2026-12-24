@@ -73,8 +73,8 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.check",
-        "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing",
-        "read",
+        "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing. Logs in to the host with the person's ssh identity, so it needs control",
+        "control",
         "{host_id, timeout_ms?}",
     ),
     spec(
@@ -91,8 +91,8 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "host.ports",
-        "Listening TCP ports on a host (ss or lsof); says when neither tool exists",
-        "read",
+        "Listening TCP ports on a host (ss or lsof); says when neither tool exists. Logs in to the host with the person's ssh identity, so it needs control",
+        "control",
         "{host_id, timeout_ms?}",
     ),
     spec(
@@ -145,9 +145,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.close",
-        "Close one forward",
+        "Close one forward. A caller limited to hosts may close only forwards of those hosts; host_id, when given, is ignored in favour of the forward's own host",
         "control",
-        "{forward_id}",
+        "{forward_id, host_id?}",
     ),
     spec(
         "host.copy_to",

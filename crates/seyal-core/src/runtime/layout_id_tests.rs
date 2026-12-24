@@ -220,7 +220,7 @@ fn a_layout_action_refused_for_its_id_leaves_no_trace() {
     assert_eq!(sessions(&rt), running, "the split started a program");
     saved_host_refused(
         &rt,
-        crate::runtime::SavedHostPlacement::Split {
+        crate::runtime::PanePlacement::Split {
             anchor: pane.clone(),
             dir: crate::layout::Dir::Right,
         },
@@ -232,24 +232,29 @@ fn a_layout_action_refused_for_its_id_leaves_no_trace() {
     );
 }
 
-fn new_tab(anchor: &str) -> crate::runtime::SavedHostPlacement {
-    crate::runtime::SavedHostPlacement::NewTab {
+fn new_tab(anchor: &str) -> crate::runtime::PanePlacement {
+    crate::runtime::PanePlacement::NewTab {
         anchor: anchor.into(),
     }
 }
 
 /// A saved-host launch refused for its layout ids: nothing placed, published or started.
-fn saved_host_refused(rt: &Arc<Runtime>, placement: crate::runtime::SavedHostPlacement) {
+fn saved_host_refused(rt: &Arc<Runtime>, placement: crate::runtime::PanePlacement) {
     let model = rt.call("layout.get", json!({})).unwrap()["model"].clone();
     let running = sessions(rt);
     let session = rt.reserve_session_id().unwrap();
     let e = rt
-        .spawn_saved_host_session(
+        .spawn_placed_session(
             &session,
             &["/bin/sh".into(), "-c".into(), "exec sleep 30".into()],
             placement,
             crate::runtime::state::SessMeta {
-                saved_host_id: Some("h1".into()),
+                pane_origin: Some(crate::runtime::state::PaneOrigin {
+                    pack: "remote",
+                    id: "h1".into(),
+                    label: String::new(),
+                    route: String::new(),
+                }),
                 host: Some("me@host".into()),
                 ..Default::default()
             },

@@ -30,9 +30,11 @@ pub(crate) const DEFAULT_PANE_ENV: &str =
     "CLAUDE_CODE_FORCE_TERMINAL_IMAGES=1,TERM_PROGRAM=ghostty";
 
 /// `NAME=value` pairs from the setting, comma or newline separated. A malformed entry, a name
-/// that is not a plain identifier and any `SEYAL_` name (those carry Seyal's own context and
-/// credentials) are skipped, so a setting cannot forge them.
-fn parse_pane_env(text: &str) -> Vec<(String, String)> {
+/// that is not a plain identifier and any name on the safety floor (`childenv::is_refused_env_name`:
+/// `SEYAL_` names, loader and shell or runtime start-up variables, `PATH`) are skipped, so a
+/// setting cannot forge Seyal's context or change what a pane's programs load. `extra` is the
+/// user's own list (`env.refused_names`), which adds to the floor.
+fn parse_pane_env(text: &str, extra: &[String]) -> Vec<(String, String)> {
     text.split([',', '\n'])
         .filter_map(|entry| {
             let (name, value) = entry.split_once('=')?;
@@ -43,7 +45,7 @@ fn parse_pane_env(text: &str) -> Vec<(String, String)> {
                 .all(|(i, c)| c == '_' || c.is_ascii_alphabetic() || (i > 0 && c.is_ascii_digit()));
             (plain
                 && !name.is_empty()
-                && !name.to_ascii_uppercase().starts_with("SEYAL_")
+                && !crate::childenv::is_refused_env_name_with(name, extra)
                 && !value.contains('\0'))
             .then(|| (name.to_string(), value.to_string()))
         })
@@ -242,7 +244,25 @@ impl Runtime {
         if has_session_context {
             env.push(("SEYAL_SESSION".into(), session.into()));
             if let Some(cli) = crate::platform::process::cli_path() {
+                // A path that survives an app move or update, and one `seyalctl` on PATH.
+                let (cli, bin) = crate::cli_link::stable(self.st.dir.as_deref(), &cli);
                 env.push(("SEYAL_CLI".into(), cli));
+                if let Some(bin) = bin {
+                    let inherited = env
+                        .iter()
+                        .rev()
+                        .find(|(k, _)| k == "PATH")
+                        .map(|(_, v)| std::ffi::OsString::from(v))
+                        .or_else(|| std::env::var_os("PATH"))
+                        .unwrap_or_default();
+                    let mut dirs = vec![bin];
+                    dirs.extend(std::env::split_paths(&inherited));
+                    if let Ok(joined) = std::env::join_paths(dirs)
+                        && let Some(joined) = joined.to_str()
+                    {
+                        env.push(("PATH".into(), joined.into()));
+                    }
+                }
             }
         }
         let scoped_spawn = !uncredentialed && crate::pane_spawn::origin().is_some();
@@ -264,6 +284,17 @@ impl Runtime {
         Ok(argv)
     }
 
+    /// The valid entries of `env.refused_names`: names refused on top of the code floor.
+    pub(crate) fn refused_env_extra(&self) -> Vec<String> {
+        let text = self
+            .settings
+            .locked()
+            .get("env.refused_names")
+            .and_then(|v| v.as_str().map(str::to_owned))
+            .unwrap_or_default();
+        crate::childenv::parse_refused_extra(&text).0
+    }
+
     /// Adds the variables of `terminal.pane_env` that the pane's own environment does not set.
     fn apply_pane_env(&self, env: &mut Vec<(String, String)>) {
         let setting = self
@@ -272,7 +303,8 @@ impl Runtime {
             .get("terminal.pane_env")
             .and_then(|v| v.as_str().map(str::to_owned))
             .unwrap_or_else(|| DEFAULT_PANE_ENV.into());
-        for (name, value) in parse_pane_env(&setting) {
+        let extra = self.refused_env_extra();
+        for (name, value) in parse_pane_env(&setting, &extra) {
             if !env.iter().any(|(k, _)| *k == name) {
                 env.push((name, value));
             }
@@ -292,6 +324,28 @@ impl Runtime {
                 .get("terminal.shell_integration")
                 .and_then(|v| v.as_bool())
                 .unwrap_or(true)
+    }
+
+    /// The session the current caller speaks for as its own pane: a pane token's subject, or a
+    /// connection the server placed inside that pane by process ancestry (no token, capped to
+    /// that one session, read and input only; see `server::capped_caller`). A token a person
+    /// issued, even one limited to that session, is neither.
+    pub(crate) fn caller_pane_token_session(&self) -> Option<String> {
+        let c = crate::access::ambient()?;
+        let Some(id) = c.token.as_deref() else {
+            let one = c.sessions.as_deref()?;
+            let ancestry = c.approved_for.is_none()
+                && c.remote_grant.is_none()
+                && c.actions.is_none()
+                && !c.scopes.iter().any(|s| s != "read" && s != "input");
+            return match one {
+                [s] if ancestry => Some(s.clone()),
+                _ => None,
+            };
+        };
+        let tokens = self.tokens();
+        let grant = tokens.items.iter().find(|g| g.id == id)?;
+        grant.subject.strip_prefix(SUBJECT).map(String::from)
     }
 
     /// A detached session started by a pane gets a token too, with no pane or spawn scope.
@@ -497,5 +551,24 @@ impl Runtime {
                 r["agent"] = json!(name);
                 r
             })
+    }
+}
+
+#[cfg(test)]
+mod refused_names_tests {
+    use super::parse_pane_env;
+
+    #[test]
+    fn pane_env_drops_the_floor_and_the_users_own_refused_names() {
+        let text = "A_OK=1,PATH=/x,SEYAL_Y=1,FOO_KEY=2,myco_tok=3,KEEP=4";
+        let names = |extra: &[String]| -> Vec<String> {
+            parse_pane_env(text, extra)
+                .into_iter()
+                .map(|(k, _)| k)
+                .collect()
+        };
+        assert_eq!(names(&[]), ["A_OK", "FOO_KEY", "myco_tok", "KEEP"]);
+        let extra = vec!["FOO_KEY".to_owned(), "MYCO_*".to_owned()];
+        assert_eq!(names(&extra), ["A_OK", "KEEP"]);
     }
 }

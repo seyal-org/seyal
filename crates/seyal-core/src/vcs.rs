@@ -77,7 +77,11 @@ pub(crate) fn git(dir: &Path, args: &[&str], index: Option<&Path>) -> R<String> 
     } else if o.success() {
         Ok(String::from_utf8_lossy(&o.stdout).trim_end().to_string())
     } else {
-        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+        Err(crate::redact::sanitize_text(
+            String::from_utf8_lossy(&o.stderr).trim(),
+            2000,
+            true,
+        ))
     }
 }
 
@@ -214,22 +218,31 @@ fn io_err(e: impl Into<String>) -> std::io::Error {
     std::io::Error::other(e.into())
 }
 
-/// A private index file in the git directory, removed when dropped (on every path).
-struct TempIndex(PathBuf);
+/// A private index file, removed when dropped (on every path). It lives in its own 0700
+/// directory under the system temporary directory, never inside the repository: a repository
+/// is not trusted with a path Seyal writes to (a planted link at that name would be followed).
+struct TempIndex {
+    dir: PathBuf,
+    idx: PathBuf,
+}
 
 impl TempIndex {
-    fn new(gitdir: &Path, kind: &str) -> Self {
+    fn new(kind: &str) -> std::io::Result<Self> {
+        use std::os::unix::fs::DirBuilderExt;
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let idx = gitdir.join(format!("seyal-{kind}-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_file(&idx);
-        TempIndex(idx)
+        let rand = crate::private::random_hex(6)?;
+        // `mkdir` fails if the name exists, so the directory is ours and new.
+        let dir = std::env::temp_dir().join(format!("seyal-idx-{}-{n}-{rand}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        let idx = dir.join(kind);
+        Ok(TempIndex { dir, idx })
     }
 }
 
 impl Drop for TempIndex {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -237,10 +250,9 @@ impl Drop for TempIndex {
 /// private index so the user's index is untouched.
 pub(crate) fn snapshot_tree(path: &Path) -> R<String> {
     let root = root_of(path).map_err(|e| e.to_string())?;
-    let gitdir = PathBuf::from(git(&root, &["rev-parse", "--absolute-git-dir"], None)?);
-    let idx = TempIndex::new(&gitdir, "index");
-    git(&root, &["add", "-A"], Some(&idx.0))?;
-    git(&root, &["write-tree"], Some(&idx.0))
+    let idx = TempIndex::new("index").map_err(|e| e.to_string())?;
+    git(&root, &["add", "-A"], Some(&idx.idx))?;
+    git(&root, &["write-tree"], Some(&idx.idx))
 }
 
 pub fn checkpoint_create(path: &Path, label: &str) -> R<String> {
@@ -446,10 +458,9 @@ pub fn checkpoint_restore_report(path: &Path, id: &str) -> std::io::Result<(Stri
     let names: Vec<&str> = added.split('\0').filter(|f| !f.is_empty()).collect();
     let failed = remove_added(&root, &names)
         .map_err(|e| after(format!("{e}; nothing was removed or restored")))?;
-    let gitdir = git(&root, &["rev-parse", "--absolute-git-dir"], None).map_err(after)?;
-    let idx = TempIndex::new(Path::new(&gitdir), "restore");
-    git(&root, &["read-tree", &target], Some(&idx.0)).map_err(after)?;
-    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.0)).map_err(|e| {
+    let idx = TempIndex::new("restore").map_err(|e| after(e.to_string()))?;
+    git(&root, &["read-tree", &target], Some(&idx.idx)).map_err(after)?;
+    git(&root, &["checkout-index", "-a", "-f"], Some(&idx.idx)).map_err(|e| {
         if failed.is_empty() {
             after(e)
         } else {

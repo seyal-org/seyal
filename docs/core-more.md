@@ -1,7 +1,7 @@
 # core-more: remaining breadth (M05-M10)
 
 The families live in their owning domains (`agents/`, `events/`, `persistence/`, `workspace/`, `security/`, `plugins/`, `work/`, `remote/`); `runtime/families.rs` holds their shared state and router, one file per family. Every action composes existing actions;
-state is `more/more.json` (the state directory name is kept) under the state directory (atomic, owner-only). Evidence: `tests/more.rs`.
+state is one file per owner under `more/` in the state directory (atomic, owner-only; see "Per-owner files" below). Evidence: `tests/more.rs`.
 
 | Family (file) | Actions | IDs |
 |---|---|---|
@@ -28,3 +28,17 @@ state is `more/more.json` (the state directory name is kept) under the state dir
 - Remote: sshd config is generated, never applied; fetch/open uses the copy action, live ssh
   unverified (fake ssh in tests); no network transport, so no multi-user modes.
 - Updates: design and offline checksum only; no network call exists.
+
+## Per-owner files
+
+`more/` holds one versioned file per owner instead of one shared file: `core.json` (restore, notifications, secrets and update channel, agent integration, file roots, clipboard policy), `review.json` (gates, trusted repositories, worktree repositories), `automation.json` (schedules, subscriptions, tools), `teamwork.json` (dispatch), `remote.json` (compose items) and `plugins.json` (market pin). Each file has its own schema envelope, data lock, save ticket, write lock, freeze flag and status; the rules of the single file (tickets, freeze on a poisoned lock or rollback, set-aside of a corrupt file, read-only on a newer file) apply per file, so a damaged file freezes that file only. `core.health` lists a frozen file as `{store:"more", file:"<owner>"}`; `state.info` shows each under `stores.more.files`. The files are inside `more/`, which the state-directory guard already protects.
+
+A file body is `{"version", "store_id", "shared", "local", ...}`. `shared` is what a person could carry to another machine; `local` is what only means something here (absolute paths, local ids, records, run times); `store_id` is a stable random id that stays with the file. Nothing syncs. Keys this build does not know are kept and written back (inside `shared`, or at the top of the file), so a build that lacks a field does not drop it. Nested structs still ignore unknown keys inside a field.
+
+**Split on upgrade.** The first start that finds the single file (schema 0 or 1) keeps its exact bytes as `more/more.json.pre-split`, writes and syncs all six files, and only then rewrites `more/more.json` as a marker with schema 2. An older build reads schema 2 as a newer store and leaves everything alone: it opens read-only and cannot change these settings until you upgrade again or roll back. A crash before the marker leaves the old file authoritative and the next start splits again. Unknown top-level keys of the old file go to `core.json`.
+
+**Rollback.** `state.rollback {store:"more"}` freezes every owner file, puts `more.json.pre-split` back as `more.json` and sets the owner files aside as `<file>.rolled-back-*`. Restart with the older build, or with this one (it splits again). Changes made after the split are lost by a rollback; the set-aside files keep them for reading by hand. A store created by a build with the split has no pre-split copy, and rollback reports `not_found`. The pre-split copy is kept; nothing deletes it.
+
+**Failed writes.** Every file is written atomically (temp file, sync, rename, directory sync). If the disk refuses a write (full disk, read-only directory), memory keeps the change, the reply of the action carries `persisted:false` and `persist_error` (an error kind), `core.health` lists `{store:"more"}` under `write_failures`, and the save-retry timer and shutdown write the file again.
+
+Tests: `tests/more_split.rs`, `runtime/f19_state_tests.rs`.

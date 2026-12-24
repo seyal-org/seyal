@@ -338,7 +338,7 @@ fn append(path: &Path, rec: &mut Value, max_bytes: u64, max_days: u64) -> std::i
 
 impl Runtime {
     fn activity_path(&self) -> Option<std::path::PathBuf> {
-        self.rx.dir.as_ref().map(|d| d.join(FILE))
+        self.rx().dir.as_ref().map(|d| d.join(FILE))
     }
 
     fn activity_limits(&self) -> (u64, u64) {
@@ -352,7 +352,7 @@ impl Runtime {
     pub(crate) fn audit_host(&self, m: &str, p: &Value) -> Option<String> {
         if m == "forward.close" {
             let id = p["forward_id"].as_str()?;
-            return crate::sync::LockExt::locked(&self.rx.fwd)
+            return crate::sync::LockExt::locked(&self.rx().fwd)
                 .items
                 .iter()
                 .find(|x| x.id == id)

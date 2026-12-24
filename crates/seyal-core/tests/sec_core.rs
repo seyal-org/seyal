@@ -424,7 +424,8 @@ fn scopes_follow_the_privilege_of_what_an_action_does() {
     }
     // Capability by capability: input, launch, close, approval, forward, plugin, secrets, files.
     assert_eq!(scope("session.send_text"), "input");
-    assert_eq!(scope("job.start"), "task");
+    assert_eq!(scope("job.start"), "control"); // EXT-01: any argv is control
+    assert_eq!(scope("script.exec"), "control");
     assert_eq!(scope("session.close"), "control");
     assert_eq!(scope("request.answer"), "approve");
     assert_eq!(scope("forward.open"), "control");
@@ -1435,4 +1436,32 @@ fn diagnostics_include_connection_history_and_detection_reasons_without_secrets(
         !text.contains("topsecret") && !text.contains("hunter2-lit"),
         "{text}"
     );
+    // The inline report stays under one control frame and says so when it cuts: here nothing is
+    // cut, and the changed settings it lists are the ones the summary counts.
+    assert!(b.get("truncated_note").is_none(), "{}", b["truncated_note"]);
+    assert_eq!(
+        b["settings"].as_array().unwrap().len() as u64,
+        b["settings_summary"]["changed"].as_u64().unwrap()
+    );
+    assert!(text.len() < seyal_protocol::limits::CONTROL_FRAME_BYTES);
+    // Written to a new file inside the roots, nothing is cut and the inline budgets do not apply.
+    let dir = common::unique_dir("bundle-written");
+    admin
+        .call("files.roots", json!({"set": [dir.display().to_string()]}))
+        .unwrap();
+    let path = dir.join("bundle-written.json");
+    let w = admin
+        .call(
+            "diagnostics.bundle",
+            json!({"path": path.display().to_string(), "confirm": true}),
+        )
+        .unwrap();
+    assert_eq!(w["written"], path.display().to_string());
+    let file: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(file.get("truncated_note").is_none());
+    assert_eq!(
+        file["settings"].as_array().unwrap().len() as u64,
+        file["settings_summary"]["total"].as_u64().unwrap()
+    );
+    let _ = common::remove_own(&path);
 }

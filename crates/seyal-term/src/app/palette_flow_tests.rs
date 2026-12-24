@@ -1306,3 +1306,82 @@ fn a_tab_row_is_not_made_a_favorite() {
             .is_some_and(|(m, _)| m.contains("Only a command"))
     );
 }
+
+/// The row for `name` in the palette, after searching for `query`.
+fn row_of(app: &mut App, query: &str, name: &str) -> (usize, Value) {
+    app.query = query.into();
+    app.refilter_now();
+    app.settle_palette();
+    app.filtered
+        .iter()
+        .enumerate()
+        .find(|(_, r)| r["name"] == name)
+        .map(|(i, r)| (i, r.clone()))
+        .unwrap_or_else(|| panic!("{name} is listed for {query:?}: {:?}", titles(app)))
+}
+
+#[test]
+fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_does_not_run() {
+    let mut app = opened();
+    // On: the row is available and Enter starts it (its form opens).
+    let (at, row) = row_of(&mut app, "add remote host", "host.add");
+    assert_eq!(row["available"], true);
+    let before = app.prep_seq;
+    app.run_palette_entry(at);
+    assert!(
+        app.prep_seq != before || app.form.is_some() || app.overlay != Overlay::Palette,
+        "Enter on an available row starts it"
+    );
+
+    // Off, in a window of its own (the form above would still be open).
+    let mut app = opened();
+    app.call(
+        "settings.set",
+        json!({"key": "packs.remote", "value": "off"}),
+    );
+    let (at, row) = row_of(&mut app, "add remote host", "host.add");
+    assert_eq!(row["available"], false, "listed, not hidden");
+    assert_eq!(row["code"], "pack_off", "Core's code");
+    let reason = row["reason"].as_str().unwrap();
+    assert!(
+        reason.contains("Remote") && reason.contains("off"),
+        "{reason}"
+    );
+    // It is drawn as unavailable, with the reason as its words.
+    let mut scene = UiScene::default();
+    draw_overlay(&app, &mut scene, 1180.0, 740.0);
+    let shown: Vec<String> = scene.texts().iter().map(|t| t.text.clone()).collect();
+    assert!(
+        shown
+            .iter()
+            .any(|t| t.starts_with("Unavailable: the Remote pack is off")),
+        "{shown:?}"
+    );
+    // The selection skips it and Enter on it runs nothing.
+    assert!(!matches!(app.filtered.get(app.selected), Some(r) if r["name"] == "host.add"));
+    let before = app.prep_seq;
+    app.run_palette_entry(at);
+    assert_eq!(app.prep_seq, before, "an unavailable row does not start");
+    assert!(app.form.is_none(), "and opens no form");
+    assert_eq!(app.overlay, Overlay::Palette, "and nothing closed");
+}
+
+#[test]
+fn a_refused_call_from_a_shortcut_or_menu_shows_words_not_the_machine_detail() {
+    let mut app = opened();
+    app.call(
+        "settings.set",
+        json!({"key": "packs.remote", "value": "off"}),
+    );
+    app.action("host.list", json!({}));
+    let latest = app
+        .notices
+        .latest()
+        .map(|n| n.text.clone())
+        .expect("a notice was raised");
+    assert!(latest.contains("Remote pack is off"), "{latest}");
+    assert!(
+        !latest.contains("pack_off") && !latest.contains('{'),
+        "{latest}"
+    );
+}

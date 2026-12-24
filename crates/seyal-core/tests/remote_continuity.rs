@@ -297,17 +297,24 @@ fn a_token_is_not_taken_for_a_person_on_the_other_machine() {
     }
 }
 
-/// A daemon that answers `core.restrict` with `reply` and must be asked nothing else.
+/// A daemon that answers `core.hello` (every client negotiates first) and `core.restrict` with
+/// `reply`, and must be asked nothing else.
 fn peer(name: &str, reply: impl Fn(&Value) -> Result<Value, ErrorBody> + Send + 'static) {
     use seyal_protocol::{Frame, Response, frame};
     let l = std::os::unix::net::UnixListener::bind(dir().join(format!("{name}.sock"))).unwrap();
     thread::spawn(move || {
         for mut c in l.incoming().flatten() {
             while let Ok(Some(Frame::Request(req))) = frame::read_frame_typed(&mut c) {
-                assert_eq!(req.method, "core.restrict", "called without the limits");
-                let r = match reply(&req.params) {
-                    Ok(v) => Response::success(req.id, v),
-                    Err(e) => Response::failure(req.id, e),
+                let r = if req.method == "core.hello" {
+                    let hello =
+                        json!({"negotiated": 1, "protocol": 1, "min_protocol": 1, "features": []});
+                    Response::success(req.id, hello)
+                } else {
+                    assert_eq!(req.method, "core.restrict", "called without the limits");
+                    match reply(&req.params) {
+                        Ok(v) => Response::success(req.id, v),
+                        Err(e) => Response::failure(req.id, e),
+                    }
                 };
                 if frame::write_frame(&mut c, &r).is_err() {
                     break;

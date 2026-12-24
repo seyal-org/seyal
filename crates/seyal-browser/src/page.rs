@@ -61,19 +61,89 @@ struct Shared {
     nav: AtomicU64,
     page_session: OnceLock<String>,
     cdp: OnceLock<Weak<Cdp>>,
-    emit: Emit,
+    /// Published events leave through this queue to a thread of their own, so a page that floods
+    /// them can neither slow the reader thread nor fill Core's event log (BRW-01).
+    publish: std::sync::mpsc::SyncSender<(String, Value)>,
+    bucket: Mutex<Bucket>,
+}
+
+/// Events queued for publication; more are dropped (they are still in the browser's own feed).
+const PUBLISH_QUEUE: usize = 256;
+/// A burst of published events, and how many a second are let through after it.
+const BURST: f64 = 60.0;
+const PER_SECOND: f64 = 30.0;
+
+/// A token bucket for published events (BRW-01).
+pub(crate) struct Bucket {
+    tokens: f64,
+    last: Instant,
+    suppressed: u64,
+}
+
+impl Bucket {
+    pub(crate) fn new(now: Instant) -> Bucket {
+        Bucket {
+            tokens: BURST,
+            last: now,
+            suppressed: 0,
+        }
+    }
+
+    /// `None`: this event is held back. `Some(n)`: it goes out, after `n` held-back ones that the
+    /// caller reports as one "suppressed" event (when `n` is not zero).
+    pub(crate) fn take(&mut self, now: Instant) -> Option<u64> {
+        let gained = now.saturating_duration_since(self.last).as_secs_f64() * PER_SECOND;
+        self.tokens = (self.tokens + gained).min(BURST);
+        self.last = now;
+        if self.tokens < 1.0 {
+            self.suppressed += 1;
+            return None;
+        }
+        self.tokens -= 1.0;
+        Some(std::mem::take(&mut self.suppressed))
+    }
 }
 
 impl Shared {
+    fn new(id: &str, owner: Option<String>, emit: Emit) -> std::io::Result<Shared> {
+        let (publish, rx) = std::sync::mpsc::sync_channel::<(String, Value)>(PUBLISH_QUEUE);
+        std::thread::Builder::new()
+            .name("seyal-browser-events".into())
+            .spawn(move || {
+                while let Ok((kind, ev)) = rx.recv() {
+                    emit(&kind, ev);
+                }
+            })?;
+        Ok(Shared {
+            id: id.into(),
+            owner,
+            feed: Feed::default(),
+            requests: Mutex::default(),
+            nav: AtomicU64::new(0),
+            page_session: OnceLock::new(),
+            cdp: OnceLock::new(),
+            publish,
+            bucket: Mutex::new(Bucket::new(Instant::now())),
+        })
+    }
+
+    fn publish(&self, kind: String, mut ev: Value) {
+        ev["browser"] = json!(self.id);
+        if let Some(o) = &self.owner {
+            ev["owner_pane"] = json!(o);
+        }
+        let _ = self.publish.try_send((kind, ev));
+    }
+
     fn record(&self, kind: &str, data: Value) {
         let item = self.feed.push(kind, data);
         if PUBLISHED.contains(&kind) {
-            let mut ev = item;
-            ev["browser"] = json!(self.id);
-            if let Some(o) = &self.owner {
-                ev["owner_pane"] = json!(o);
+            let verdict = self.bucket.locked().take(Instant::now());
+            let Some(held) = verdict else { return };
+            if held > 0 {
+                self.publish("browser.suppressed".into(), json!({"count": held, "reason": "too many events from the page; browser.events still has them"}));
             }
-            (self.emit)(&format!("browser.{kind}"), ev);
+            self.publish(format!("browser.{kind}"), item);
         }
     }
 
@@ -128,7 +198,7 @@ impl Shared {
                     self.record(
                         "http_error",
                         json!({"url": clip(p["response"]["url"].as_str().unwrap_or("")),
-                        "status": status, "resource": p["type"]}),
+                        "status": status, "resource": p["type"], "untrusted": true}),
                     );
                 }
             }
@@ -144,7 +214,7 @@ impl Shared {
                 if p["canceled"] != true {
                     self.record(
                         "request_failed",
-                        json!({"url": url, "error": p["errorText"], "resource": p["type"]}),
+                        json!({"url": url, "error": p["errorText"], "resource": p["type"], "untrusted": true}),
                     );
                 }
             }
@@ -170,7 +240,7 @@ impl Shared {
                 self.nav.fetch_add(1, Ordering::SeqCst);
                 self.record(
                     "navigated",
-                    json!({"url": clip(p["frame"]["url"].as_str().unwrap_or(""))}),
+                    json!({"url": clip(p["frame"]["url"].as_str().unwrap_or("")), "untrusted": true}),
                 );
             }
             "Runtime.bindingCalled" => {
@@ -178,7 +248,15 @@ impl Shared {
                 let data =
                     serde_json::from_str::<Value>(payload).unwrap_or_else(|_| json!(clip(payload)));
                 match p["name"].as_str() {
-                    Some(PICK_BINDING) => self.record("pick", data),
+                    Some(PICK_BINDING) => {
+                        // Page-controlled text and selectors, whoever clicked (BRW-03/05).
+                        let mut data = match data {
+                            Value::Object(_) => data,
+                            other => json!({"value": other}),
+                        };
+                        data["untrusted"] = json!(true);
+                        self.record("pick", data)
+                    }
                     Some(PAGE_BINDING) if payload.len() <= super::feed::MAX_TEXT * 8 => {
                         self.record("message", json!({"data": data, "untrusted": true}))
                     }
@@ -285,6 +363,9 @@ impl Browser {
     }
 
     pub fn open(s: Spec) -> Res<Browser> {
+        if let Some(problem) = launch::extra_args_problem(s.extra_args) {
+            return Err(("denied", problem));
+        }
         let profile = launch::profile_dir(&s.base_dir.join("profiles"), s.id)
             .map_err(|e| ("browser_failed", format!("profile directory: {e}")))?;
         let shots = s.base_dir.join("shots").join(s.id);
@@ -303,16 +384,15 @@ impl Browser {
                 format!("could not start {}: {e}", s.exe.display()),
             )
         })?;
-        let shared = Arc::new(Shared {
-            id: s.id.into(),
-            owner: s.owner,
-            feed: Feed::default(),
-            requests: Mutex::default(),
-            nav: AtomicU64::new(0),
-            page_session: OnceLock::new(),
-            cdp: OnceLock::new(),
-            emit: s.emit,
-        });
+        let shared = match Shared::new(s.id, s.owner, s.emit) {
+            Ok(shared) => Arc::new(shared),
+            Err(e) => {
+                let mut child = l.child;
+                launch::terminate(&mut child, || true);
+                let _ = std::fs::remove_dir_all(&profile);
+                return Err(("browser_failed", format!("event thread: {e}")));
+            }
+        };
         let handler = {
             let shared = shared.clone();
             Box::new(move |m: &str, sess: Option<&str>, p: &Value| shared.on_event(m, sess, p))
@@ -387,6 +467,7 @@ impl Browser {
             .ok_or_else(|| CdpError::Protocol("attach returned no session".into()))?
             .to_string();
         let _ = self.shared.page_session.set(self.session.clone());
+        deny_downloads(&self.cdp);
         for (m, p) in [
             ("Page.enable", json!({})),
             ("Runtime.enable", json!({})),
@@ -434,7 +515,7 @@ impl Browser {
     pub fn info(&self) -> Value {
         let (url, title) = self.location();
         json!({"browser": self.id, "url": url, "title": title, "headed": self.headed,
-            "sandbox": self.sandbox, "executable": self.exe, "owner_pane": self.owner(),
+            "sandbox": self.sandbox, "executable": self.exe, "owner_pane": self.owner(), "untrusted": true,
             "alive": self.alive(), "seq": self.shared.feed.seq()})
     }
 
@@ -456,7 +537,7 @@ impl Browser {
             .settle(Duration::from_millis(150), Duration::from_secs(1));
         let _ = self.wait_ready(Duration::from_secs(5));
         let (url, title) = self.location();
-        json!({"url": url, "title": title,
+        json!({"url": url, "title": title, "untrusted": true,
             "navigated": self.shared.nav.load(Ordering::SeqCst) != nav,
             "new": self.shared.feed.summary(before)})
     }
@@ -734,7 +815,7 @@ impl Browser {
         loop {
             if check()? {
                 let (url, title) = self.location();
-                return Ok(json!({"matched": true, "url": url, "title": title}));
+                return Ok(json!({"matched": true, "url": url, "title": title, "untrusted": true}));
             }
             if Instant::now() >= end || !self.alive() {
                 return Err((
@@ -846,6 +927,17 @@ impl Browser {
     }
 }
 
+/// A page may not write files into the person's folders (BRW-04). The browser keeps no download
+/// directory of its own, so every download is refused.
+fn deny_downloads(cdp: &Cdp) {
+    let _ = cdp.call(
+        None,
+        "Browser.setDownloadBehavior",
+        json!({"behavior": "deny"}),
+        CALL,
+    );
+}
+
 impl Drop for Browser {
     fn drop(&mut self) {
         self.close();
@@ -911,6 +1003,49 @@ const FOCUS_FOR_FILL: &str = r#"function(text) {
 mod tests {
     use super::*;
 
+    /// A fake browser on the other end of the pipes: answers each call with an empty result and
+    /// hands the requests to the test.
+    fn fake_browser() -> (Arc<Cdp>, std::sync::mpsc::Receiver<Value>) {
+        use std::{fs::File, io::Read, os::fd::OwnedFd};
+        let (to_fake, we_write) = std::io::pipe().unwrap();
+        let (we_read, fake_writes) = std::io::pipe().unwrap();
+        let cdp = Cdp::start(
+            File::from(OwnedFd::from(we_read)),
+            File::from(OwnedFd::from(we_write)),
+            Box::new(|_, _, _| {}),
+        )
+        .unwrap();
+        let (seen_tx, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            use std::io::Write;
+            let (mut from_us, mut to_us) = (to_fake, fake_writes);
+            let mut buf = Vec::new();
+            let mut b = [0u8; 1];
+            while from_us.read(&mut b).is_ok_and(|n| n == 1) {
+                if b[0] != 0 {
+                    buf.push(b[0]);
+                    continue;
+                }
+                let m: Value = serde_json::from_slice(&buf).unwrap();
+                buf.clear();
+                let reply = json!({"id": m["id"], "result": {}});
+                let _ = to_us.write_all(&[serde_json::to_vec(&reply).unwrap(), vec![0]].concat());
+                let _ = seen_tx.send(m);
+            }
+        });
+        (cdp, seen)
+    }
+
+    #[test]
+    fn a_page_is_told_to_refuse_every_download() {
+        // BRW-04
+        let (cdp, seen) = fake_browser();
+        deny_downloads(&cdp);
+        let m = seen.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(m["method"], "Browser.setDownloadBehavior");
+        assert_eq!(m["params"]["behavior"], "deny");
+    }
+
     /// `browser.snapshot` may be taken again at will because it never takes a ref back.
     #[test]
     fn a_full_set_of_refs_keeps_every_ref_it_gave() {
@@ -925,5 +1060,79 @@ mod tests {
         refs.enter(1);
         assert!(refs.by_ref.is_empty());
         assert!(!given.contains(&refs.name(9, 3).unwrap()));
+    }
+
+    #[test]
+    fn the_bucket_lets_a_burst_through_then_holds_back_and_reports() {
+        // BRW-01
+        let t0 = Instant::now();
+        let mut b = Bucket::new(t0);
+        let out = (0..1000).filter(|_| b.take(t0).is_some()).count();
+        assert_eq!(out, BURST as usize);
+        // Two seconds later, tokens are back and the held-back count is handed over once.
+        let later = t0 + Duration::from_secs(2);
+        assert_eq!(b.take(later), Some(1000 - BURST as u64));
+        assert_eq!(b.take(later), Some(0));
+    }
+
+    #[test]
+    fn a_flooding_page_cannot_flood_the_event_log() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let sink = seen.clone();
+        let shared = Shared::new(
+            "b1",
+            None,
+            Arc::new(move |kind: &str, _| sink.locked().push(kind.to_string())),
+        )
+        .unwrap();
+        for _ in 0..5000 {
+            shared.record("console_error", json!({"text": "x", "untrusted": true}));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let n = seen.locked().len();
+        assert!(n <= BURST as usize + 5, "{n} events published");
+        // The browser's own feed still holds the newest ones.
+        assert_eq!(shared.feed.seq(), 5000);
+    }
+
+    #[test]
+    fn page_controlled_urls_carry_the_untrusted_label() {
+        // BRW-05
+        let shared = Shared::new("b1", None, Arc::new(|_, _| {})).unwrap();
+        let _ = shared.page_session.set("s".into());
+        shared.on_event(
+            "Page.frameNavigated",
+            Some("s"),
+            &json!({"frame": {"url": "https://evil.example/"}}),
+        );
+        shared.on_event(
+            "Network.responseReceived",
+            Some("s"),
+            &json!({"response": {"status": 500, "url": "https://evil.example/x"}}),
+        );
+        let (items, _, _) = shared.feed.since(0, Duration::ZERO, &[]);
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|i| i["untrusted"] == true), "{items:?}");
+    }
+
+    #[test]
+    fn a_pick_is_labelled_untrusted_even_when_it_is_not_an_object() {
+        // BRW-03/05
+        let shared = Shared::new("b1", None, Arc::new(|_, _| {})).unwrap();
+        let _ = shared.page_session.set("s".into());
+        shared.on_event(
+            "Runtime.bindingCalled",
+            Some("s"),
+            &json!({"name": PICK_BINDING, "payload": "\"plain\""}),
+        );
+        let (items, _, _) = shared.feed.since(0, Duration::ZERO, &["pick".into()]);
+        assert_eq!(items[0]["untrusted"], true);
+    }
+
+    #[test]
+    fn the_picker_ignores_events_the_page_made_up() {
+        // BRW-03: the script checks isTrusted on the events that choose or cancel.
+        let js = include_str!("pick.js");
+        assert!(js.matches("isTrusted").count() >= 3);
     }
 }

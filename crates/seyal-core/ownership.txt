@@ -50,6 +50,7 @@ settings workspace
 layout workspace
 layout_api.rs workspace
 consent.rs workspace
+device_policy workspace
 pane_env.rs workspace
 pane_peer.rs workspace
 pane_new.rs workspace
@@ -71,10 +72,16 @@ runtime/sessions.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent.rs agents
+agent agents
 agents_api.rs agents
 agents_api agents
 agents agents
+usage agents
 activity.rs agents
+agent_path.rs agents
+cli_link.rs workspace
+orch_skill.rs adapters
+orch_view.rs agents
 timeline.rs workspace
 timeline/tests.rs workspace
 hooks.rs agents
@@ -84,6 +91,7 @@ work work
 work_api.rs work
 work_review.rs work
 vcs.rs work
+untracked.rs work
 vcs work
 vcs_api.rs work
 worktree_repos.rs work
@@ -117,6 +125,7 @@ runtime/mod.rs kernel
 runtime/call.rs kernel
 runtime/actions.rs kernel
 runtime/families.rs kernel
+runtime/more_store.rs kernel
 runtime/scripting.rs kernel
 runtime/scripting_specs.rs kernel
 runtime/help.rs kernel
@@ -131,6 +140,7 @@ runtime/idle_tests.rs kernel
 runtime/layout_ids.rs kernel
 runtime/layout_id_tests.rs kernel
 schema.rs kernel
+packs kernel
 presentation.rs kernel
 api_schema.rs kernel
 # adapters: transports and clients of the runtime
@@ -161,10 +171,14 @@ layers platform work execution security agents events terminal remote plugins pe
 # domain pair appears below) fails until it is justified in the PR.
 debt activity.rs session
 debt agent.rs session
+debt agent/tests.rs session
 debt agents/lifecycle.rs pane_spawn
+debt agents/task.rs pane_spawn
+debt agents/task_limits.rs pane_spawn
 debt agents/meta.rs engine
 debt agents/meta.rs terminal
 debt agents/ops.rs engine
+debt plugins/compat.rs orch_skill
 debt agents_api.rs engine
 debt agents_api.rs pane_env
 debt agents_api/state_evidence.rs engine

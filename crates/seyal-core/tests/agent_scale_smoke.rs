@@ -38,7 +38,7 @@ fn stamped(r: &Arc<Runtime>, agent: &str, stamp: &Value, state: &str, reply: Opt
     if let Some(reply) = reply {
         p["reply"] = json!(reply);
     }
-    ok(r, "agent.report", p);
+    common::report_ok(r, p);
 }
 
 #[test]
@@ -377,11 +377,7 @@ fn scale_gate_n_agents_with_outstanding_waits_stay_live_and_responsive() {
     // 6. Churn: closing agents that are being waited on ends their waits; replacements start.
     let churn = 10.min(n);
     for name in &names[..churn] {
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent": name, "state": "working"}),
-        );
+        common::report_ok(&r, json!({"agent": name, "state": "working"}));
         let at = Instant::now();
         while ok(&r, "agent.get", json!({"agent": name}))["state"] != "working" {
             assert!(at.elapsed() < Duration::from_secs(5), "{name} never worked");

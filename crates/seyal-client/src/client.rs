@@ -33,6 +33,8 @@ pub struct Client {
     /// A reply broke the contract (oversize header): the stream is out of step, so it is not used
     /// again.
     broken: bool,
+    /// `core.hello` succeeded on this connection ([`Client::ensure_negotiated`]).
+    agreed: bool,
 }
 
 impl Client {
@@ -48,7 +50,29 @@ impl Client {
             next: 0,
             fixed_timeout: None,
             broken: false,
+            agreed: false,
         })
+    }
+
+    /// Connects and negotiates the protocol before any other request. A service that does not
+    /// agree (no common major, a missing feature, or a selection outside `hello`'s range) is an
+    /// error and the connection is dropped, never used as if it had agreed.
+    pub fn connect_negotiated(
+        path: &Path,
+        hello: &seyal_protocol::Hello,
+    ) -> Result<Client, ClientError> {
+        let mut client = Client::connect(path)?;
+        client.ensure_negotiated(hello)?;
+        Ok(client)
+    }
+
+    /// Negotiates once per connection: a no-op after the first success.
+    pub fn ensure_negotiated(&mut self, hello: &seyal_protocol::Hello) -> Result<(), ClientError> {
+        if !self.agreed {
+            Calls::hello(self, hello)?;
+            self.agreed = true;
+        }
+        Ok(())
     }
 
     /// Clones the socket handle so another thread can interrupt a blocking call with shutdown.

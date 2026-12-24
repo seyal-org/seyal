@@ -18,8 +18,10 @@ use std::{
 
 use serde_json::{Value, json};
 
-/// Largest message accepted from the browser (full-page screenshots are the big ones).
-pub(crate) const MAX_MESSAGE: usize = 64 << 20;
+/// Largest message accepted from the browser (full-page screenshots are the big ones). Past it
+/// the connection ends and the owner kills the browser; the parse of a message this large runs in
+/// the daemon, so the cap is no larger than the biggest screenshot needs.
+pub(crate) const MAX_MESSAGE: usize = 32 << 20;
 
 /// Called on the reader thread for each event: `(method, session id, params)`. It must not wait
 /// for a response (the reader is what delivers it); `Cdp::send` is fine.
@@ -250,5 +252,36 @@ mod tests {
     fn reports_eof() {
         let why = read_loop(&b"{\"id\":1}\0{\"id\""[..], |_| true);
         assert_eq!(why, "browser exited");
+    }
+
+    #[test]
+    fn a_message_over_the_cap_ends_the_connection() {
+        // BRW-07: no newline-free flood may grow the buffer without bound.
+        let flood = std::io::repeat(b'x');
+        let why = read_loop(flood, |_| true);
+        assert!(why.starts_with("message larger than"), "{why}");
+    }
+
+    #[test]
+    fn a_connection_whose_reader_stopped_is_closed_and_fails_calls() {
+        // BRW-02/07: the owner learns the browser is gone (so it can free the slot and kill it).
+        use std::os::fd::OwnedFd;
+        let (we_read, fake_writes) = std::io::pipe().unwrap();
+        let (_to_fake, we_write) = std::io::pipe().unwrap();
+        let cdp = Cdp::start(
+            File::from(OwnedFd::from(we_read)),
+            File::from(OwnedFd::from(we_write)),
+            Box::new(|_, _, _| {}),
+        )
+        .unwrap();
+        assert!(!cdp.is_closed());
+        drop(fake_writes);
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while !cdp.is_closed() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(cdp.is_closed());
+        let r = cdp.call(None, "X.y", json!({}), Duration::from_secs(1));
+        assert!(matches!(r, Err(CdpError::Closed(_))), "{r:?}");
     }
 }

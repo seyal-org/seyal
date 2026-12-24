@@ -205,8 +205,12 @@ impl Store {
         if self.receipts.len() >= MAX_RECEIPTS {
             // Evict the oldest receipt that is finished and certain; never an open or uncertain
             // one, and never the last record of a mutation that took effect.
+            // A mutation that took effect keeps its receipt: with it gone, the same operation
+            // could be started again and take effect twice (HNB-08).
             let Some(i) = self.receipts.iter().position(|r| {
-                !r.outcome.uncertain() && !matches!(r.outcome, Outcome::Queued | Outcome::Running)
+                !r.outcome.uncertain()
+                    && !matches!(r.outcome, Outcome::Queued | Outcome::Running)
+                    && !(r.mutation && matches!(r.outcome, Outcome::Succeeded | Outcome::Verified))
             }) else {
                 return fail("busy", "too many unresolved receipts");
             };

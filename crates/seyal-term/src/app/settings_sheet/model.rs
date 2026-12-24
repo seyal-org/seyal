@@ -109,8 +109,10 @@ impl Setting {
         // Always from what Core declared, so a value that later leaves the options (a config
         // file edit) turns the chips into a pick list that shows it as Custom.
         self.ctl = self.declared;
+        // A choice of exactly "on" and "off" is a switch whether Core describes it as segments
+        // or as a select (the pack switches); anything else keeps its own control.
         let word = |v: &Value| v.as_str().map(str::to_owned);
-        if self.ctl == Ctl::Segmented
+        if matches!(self.ctl, Ctl::Segmented | Ctl::Select)
             && self.options.len() == 2
             && self
                 .options

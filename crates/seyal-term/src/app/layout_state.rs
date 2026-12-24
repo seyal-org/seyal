@@ -227,6 +227,15 @@ impl App {
             if e["kind"] == "config.reloaded" {
                 self.config_note();
             }
+            // A pack switched, or a change held for approval was raised or answered: an open
+            // Settings window shows Core's answer, not what it last read.
+            if e["kind"]
+                .as_str()
+                .is_some_and(|k| k == "pack.changed" || k.starts_with("request."))
+                && self.settings_open()
+            {
+                self.settings_reload_from_events();
+            }
             #[cfg(target_os = "macos")]
             self.apply_power_event(e);
             if e["kind"] == "keys.changed" {

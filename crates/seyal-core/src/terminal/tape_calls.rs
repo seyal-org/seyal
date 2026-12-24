@@ -223,11 +223,21 @@ impl Runtime {
             }
             _ => {
                 let name = need(p, "name")?;
-                let text = b
+                let (text, buffer_owner) = b
                     .locked()
                     .get(name)
-                    .map(|x| x.text.clone())
+                    .map(|x| (x.text.clone(), x.owner.clone()))
                     .ok_or_else(|| err("not_found", format!("no buffer {name}")))?;
+                // A target-restricted caller pastes only its own client's buffers: another
+                // client's text is not part of the session it was limited to (AUZ-06).
+                if crate::access::current().restricted() && buffer_owner != owner {
+                    return Err(err(
+                        "denied",
+                        format!(
+                            "buffer {name} belongs to another client; this connection may paste only its own buffers"
+                        ),
+                    ));
+                }
                 self.paste_checked(
                     need(p, "session")?,
                     text,
@@ -281,7 +291,7 @@ impl Runtime {
         }
         let c = modes.get_mut(&key).ok_or_else(no_mode)?;
         // Clamp to the current screen (it may have resized or scrolled since).
-        c.row = c.row.min(g.len().saturating_sub(1));
+        c.clamp_to(&g);
         match m {
             "copymode.move" => {
                 let motion = need(p, "motion")?;
@@ -343,6 +353,10 @@ impl Runtime {
                 Ok(json!({"session": id, "copy_mode": false}))
             }
             _ => {
+                let force = p["force"].as_bool().unwrap_or(false);
+                if force && !crate::access::current().has("admin") {
+                    return Err(err("denied", "force on a buffer needs the admin scope"));
+                }
                 let text = c.text(&g, p["to_end_of_line"].as_bool().unwrap_or(false));
                 if !p["keep"].as_bool().unwrap_or(false) {
                     modes.remove(&key);
@@ -357,7 +371,7 @@ impl Runtime {
                         text.clone(),
                         "copymode",
                         crate::agents::now_ms(),
-                        p["force"].as_bool().unwrap_or(false),
+                        force,
                     )
                     .map_err(|(c, m)| err(&c, m))?;
                 Ok(json!({"session": id, "buffer": name, "bytes": text.len(), "text": text}))

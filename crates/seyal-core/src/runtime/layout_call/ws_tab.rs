@@ -153,15 +153,18 @@ impl Runtime {
                         "cwd must be an existing absolute directory",
                     ));
                 }
+                let extra = self.refused_env_extra();
                 if let Some(env) = &a.env
                     && (env.len() > 32
                         || env.iter().any(|(k, v)| {
-                            !crate::layout_api::env_name_ok(k) || v.len() > 4096 || v.contains('\0')
+                            !crate::layout_api::workspace_env_name_ok(k, &extra)
+                                || v.len() > 4096
+                                || v.contains('\0')
                         }))
                 {
                     return Err(err(
                         "invalid_params",
-                        "env: at most 32 variables with safe names (not PATH, HOME, SHELL, TERM, loader or Seyal socket variables) and values of at most 4096 bytes",
+                        "env: at most 32 variables with safe names (not PATH, HOME, SHELL, TERM, shell or runtime start-up, loader or SEYAL_ variables, nor a name in env.refused_names) and values of at most 4096 bytes",
                     ));
                 }
                 let requested = a.name.as_deref().filter(|n| !n.is_empty());

@@ -111,6 +111,12 @@ fn pane_approval_owner() -> Option<String> {
     Some(format!("{pane}:{session}:{token}"))
 }
 
+/// What asking for a pane-spawn approval found: a yes that was spent now, or a request that waits.
+pub(crate) enum SpawnApproval {
+    Spent(String),
+    Pending(String),
+}
+
 impl Runtime {
     /// Pending approvals bound to a pane and its current session. A similarly named request
     /// from an unbound client cannot set a pane's approval indicator.
@@ -245,13 +251,14 @@ impl Runtime {
         )
     }
 
-    /// Reuse an existing request for an exact retry from the same pane token.
-    /// Consumes a human's yes once and returns None if creation can proceed.
-    pub(crate) fn pane_spawn_approval(
+    /// Reuses an existing request for an exact retry from the same pane token and consumes a
+    /// person's yes once; says which request's yes was spent, so a call that then fails before it
+    /// started anything can give back exactly that one.
+    pub(crate) fn pane_spawn_approval_id(
         self: &Arc<Self>,
         method: &str,
         params: &Value,
-    ) -> Result<Option<String>, crate::proto::ErrorBody> {
+    ) -> Result<SpawnApproval, crate::proto::ErrorBody> {
         let owner = pane_approval_owner();
         let now = Instant::now();
         let mut open = self.approvals.locked();
@@ -266,9 +273,9 @@ impl Runtime {
             match self.approval_state(grant, now) {
                 "approved" => {
                     grant.used = true;
-                    return Ok(None);
+                    return Ok(SpawnApproval::Spent(grant.request.clone()));
                 }
-                "pending" => return Ok(Some(grant.request.clone())),
+                "pending" => return Ok(SpawnApproval::Pending(grant.request.clone())),
                 "expired" => grant.used = true,
                 state => {
                     return Err(err(
@@ -291,8 +298,22 @@ impl Runtime {
         )?;
         req["request"]
             .as_str()
-            .map(|id| Some(id.to_owned()))
+            .map(|id| SpawnApproval::Pending(id.to_owned()))
             .ok_or_else(|| err("internal", "spawn approval has no request id"))
+    }
+
+    /// Gives back the yes of request `request` that `pane_spawn_approval_id` spent for a call that
+    /// then failed before it started anything, so the person is not asked twice.
+    pub(crate) fn pane_spawn_refund(&self, request: &str) {
+        let now = Instant::now();
+        let mut open = self.approvals.locked();
+        if let Some(a) = open
+            .items
+            .values_mut()
+            .find(|a| a.request == request && a.retry && a.used && a.expires > now)
+        {
+            a.used = false;
+        }
     }
 
     pub(crate) fn approval_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {

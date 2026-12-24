@@ -1,4 +1,4 @@
-# Keep the required hygiene and test (macos-15) check names stable.
+# Keep the required hygiene and test (macos-26) check names stable.
 name: ci
 on:
   push:
@@ -31,7 +31,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os: [macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
     permissions:

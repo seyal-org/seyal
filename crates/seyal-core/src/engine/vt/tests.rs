@@ -863,3 +863,172 @@ fn size_queries_answer_from_the_grid_and_cell_size_and_stay_silent_without_one()
     e.feed(b"\x1b[14t\x1b[18t");
     assert_eq!(e.take_replies(), b"\x1b[4;720;900t\x1b[8;40;100t".to_vec());
 }
+
+#[test]
+fn title_report_is_never_answered_into_the_pty() {
+    // VTX-01: CSI 21 t would type the program's own title (a command line) into the PTY.
+    let mut e = VtEngine::new(20, 3).unwrap();
+    e.feed(b"\x1b]2;run-me x\x07\x1b[21t\x1b[c");
+    let r = String::from_utf8(e.take_replies()).unwrap();
+    assert!(!r.contains("run-me"), "title typed back: {r:?}");
+    assert!(r.contains("\x1b[?"), "other replies still arrive: {r:?}");
+}
+
+#[test]
+fn xtversion_names_seyal() {
+    // VTX-07
+    let mut e = VtEngine::new(20, 3).unwrap();
+    e.feed(b"\x1b[>q");
+    let r = String::from_utf8(e.take_replies()).unwrap();
+    assert!(r.contains("seyal"), "{r:?}");
+}
+
+#[test]
+fn glyph_protocol_is_off_and_apc_is_bounded() {
+    // ENG-04: a glyph registration (APC 25a1) leaves no state or reply, and a huge APC is dropped.
+    let mut e = VtEngine::new(20, 3).unwrap();
+    let junk = "A".repeat(3 * 1024 * 1024);
+    e.feed(format!("\x1b_25a1;q\x1b\\\x1b_{junk}\x1b\\ok").as_bytes());
+    assert!(e.take_replies().is_empty());
+    assert_eq!(e.screen().unwrap().rows[0][0].text, "o");
+}
+
+#[test]
+fn scrollback_setting_reaches_the_engine() {
+    // VTX-04: a tiny limit keeps fewer lines than the default.
+    let mut small = VtEngine::with_scrollback(20, 3, 100_000).unwrap();
+    let mut big = VtEngine::new(20, 3).unwrap();
+    let text: String = (0..20_000).map(|i| format!("line {i}\r\n")).collect();
+    small.feed(text.as_bytes());
+    big.feed(text.as_bytes());
+    assert!(small.screen().unwrap().scroll.history < big.screen().unwrap().scroll.history);
+}
+
+#[test]
+fn a_text_selector_after_a_wide_character_at_the_margin_changes_nothing() {
+    // ENG-01: the engine mishandles U+FE0E after a wide character at the right margin.
+    for cols in 2..=12u16 {
+        for fill in 0..=cols {
+            for wide in ["\u{65e5}", "\u{1f600}", "\u{2764}"] {
+                let plain = format!("{}{wide}\r\nnext", "a".repeat(fill.into()));
+                let with = plain.replace("\r\n", "\u{fe0e}\u{fe0e}\r\n");
+                let (mut a, mut b) = (
+                    VtEngine::new(cols, 4).unwrap(),
+                    VtEngine::new(cols, 4).unwrap(),
+                );
+                a.feed(plain.as_bytes());
+                // One byte per read, so every split of the selector is tried.
+                with.as_bytes().iter().for_each(|byte| b.feed(&[*byte]));
+                assert_eq!(
+                    a.screen().unwrap().rows,
+                    b.screen().unwrap().rows,
+                    "{cols} {fill} {wide}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_placement_with_an_absurd_size_returns_quickly_and_leaves_the_pane_working() {
+    // ENG-03: one placement with r=u32::MAX spun the engine thread about 4.3 billion times.
+    let started = std::time::Instant::now();
+    let mut e = VtEngine::new(80, 24).unwrap();
+    e.resize(80, 24).unwrap();
+    e.set_cell_size(10, 20).unwrap();
+    // One red pixel, as raw RGB.
+    e.feed(b"\x1b_Ga=T,f=24,s=1,v=1,i=9,r=4294967295,c=4294967295,Y=4294967295;/wAA\x1b\\");
+    e.feed(b"\x1b_Ga=p,i=9,p=2,w=4294967295,h=4294967295,r=4294967295\x1b\\");
+    e.feed(b"\r\nafter");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(20),
+        "{:?}",
+        started.elapsed()
+    );
+    let s = e.screen().unwrap();
+    assert!((0..24).any(|y| text(&s, y).contains("after")));
+}
+
+#[test]
+fn a_chunked_load_beyond_the_image_storage_is_refused_and_the_next_image_loads() {
+    // VTX-02.
+    let mut e = VtEngine::new(80, 24).unwrap();
+    let chunk = |keys: &str| format!("\x1b_G{keys};{}\x1b\\", "A".repeat(1_000_000)).into_bytes();
+    e.feed(&chunk("a=t,f=24,s=1,v=1,i=9,m=1"));
+    for _ in 0..119 {
+        e.feed(&chunk("m=1"));
+    }
+    e.feed(&chunk("m=0"));
+    assert!(e.image(9).is_none());
+    // The engine's half-finished load was cancelled: a small image is not appended to it.
+    e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=5;/wAA\x1b\\");
+    let image = e.image(5).expect("the next image loads");
+    assert_eq!((image.width, image.height), (1, 1));
+    assert_eq!(image.rgba, [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_text_selector_over_a_wide_cell_under_the_cursor_is_ignored() {
+    // ENG-01 as the upstream fix describes it: with the cursor on the base of a wide character
+    // (wraparound off with a right margin, or a restored pending-wrap cursor), the engine
+    // subtracted from a zero count.
+    let cases = [
+        "\x1b[?2027h\x1b[?7l\x1b[1;4H\u{2614}\x1b[?69h\x1b[1;4s\x1b[1;4H{VS}x",
+        "\x1b[?2027h\x1b[?69h\x1b[1;4s\x1b[1;4HX\x1b7\x1b[1;5s\x1b[1;4H\u{2614}\x1b8{VS}x",
+    ];
+    for case in cases {
+        let (mut plain, mut with) = (VtEngine::new(5, 3).unwrap(), VtEngine::new(5, 3).unwrap());
+        plain.feed(case.replace("{VS}", "").as_bytes());
+        with.feed(case.replace("{VS}", "\u{fe0e}").as_bytes());
+        assert_eq!(plain.screen().unwrap().rows, with.screen().unwrap().rows);
+    }
+}
+
+#[test]
+fn a_graphics_command_with_a_stray_byte_in_a_value_never_reaches_the_engine() {
+    // Found by `fuzz_terminal` under ReleaseSafe: `r=` followed by a non-ASCII byte and digits made
+    // the engine spin and then abort with an integer overflow.
+    for (cols, rows, cell) in [
+        (80, 24, (0, 0)),
+        (150, 40, (0, 0)),
+        (150, 40, (10, 20)),
+        (200, 60, (7, 13)),
+    ] {
+        for value in ["\u{98}4294967294", "\u{ff}4294967295", "\u{98}1"] {
+            let mut e = VtEngine::new(cols, rows).unwrap();
+            if cell.0 > 0 {
+                e.set_cell_size(cell.0, cell.1).unwrap();
+            }
+            e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=9;/wAA\x1b\\");
+            let mut cmd = b"\x1b_Ga=p,i=9,r=".to_vec();
+            cmd.extend_from_slice(value.as_bytes());
+            cmd.extend_from_slice(b",c=154,w=40100,h=4294967295,X=168\x1b\\");
+            // The same bytes with the stray byte as a lone invalid byte, as the fuzzer sent them.
+            let raw: Vec<u8> = cmd
+                .iter()
+                .copied()
+                .filter(|b| *b != 0xc2 && *b != 0xc3)
+                .collect();
+            e.feed(&cmd);
+            e.feed(&raw);
+            e.feed(b"\r\nalive");
+            let s = e.screen().unwrap();
+            assert!((0..usize::from(rows)).any(|y| text(&s, y).contains("alive")));
+        }
+    }
+}
+
+#[test]
+fn a_graphics_command_hidden_behind_another_string_introducer_is_limited_like_any_other() {
+    // fuzz_terminal case 0x12c58571f754c8ea: the engine reads ESC X, ESC ^ and an APC with
+    // non-ASCII bytes before the `G` as graphics commands, and X=4294967295 overflowed it.
+    for intro in ["_\u{d5}", "X", "^", "_\u{e9}", "X\u{e9}"] {
+        let mut e = VtEngine::new(80, 24).unwrap();
+        e.set_cell_size(10, 20).unwrap();
+        e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=9;/wAA\x1b\\");
+        e.feed(format!("\x1b{intro}Ga=p,i=9,w=238,h=55,X=4294967295,z=1,U=0\x1b\\").as_bytes());
+        e.feed(b"after\r\n");
+        let s = e.screen().unwrap();
+        assert!((0..24).any(|y| text(&s, y).contains("after")), "{intro:?}");
+    }
+}

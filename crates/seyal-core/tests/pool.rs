@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde_json::json;
-use seyal_core::{events::sched, pool, runtime::Runtime, work::now_ms};
+use seyal_core::{events::sched, platform::now_ms, pool, runtime::Runtime};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 

@@ -35,7 +35,8 @@ fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     panic!("timed out waiting for {what}");
 }
 fn screen(r: &Arc<Runtime>, agent: &str) -> String {
-    r.call("agent.get", json!({"agent": agent}))
+    // `agent.get` masks tokens in the screen text; a test that needs the raw text asks to read it.
+    r.call("agent.read", json!({"agent": agent, "redact": false}))
         .map(|v| s(&v["text"]))
         .unwrap_or_default()
 }
@@ -262,11 +263,16 @@ fn an_agent_opens_a_tab_hands_over_work_and_the_result_returns() {
             "agent.start",
             json!({"kind": "x", "argv": ["/bin/sh"], "workspace": ws}),
         ),
-        ("agent.list", json!({})),
     ] {
         let e = c.call(m, p).expect_err(m).to_string();
         assert!(e.starts_with("denied"), "{m}: {e}");
     }
+    // A listing shows only the pane's own agent and what it started: b sees itself, not a.
+    let own = c.call("agent.list", json!({})).unwrap();
+    let rows = own.as_array().unwrap();
+    assert!(rows.iter().all(|r| r["agent"] != "a"), "{own}");
+    assert_eq!(rows.len(), 1, "exactly what this pane started: {own}");
+    assert_eq!(rows[0]["parent"], "a", "{own}");
 
     // The MCP tool does the same with the same pane token.
     let (err, v) = mcp_in_pane(
@@ -1008,9 +1014,8 @@ fn prompt_wait_does_not_match_stale_reports() {
         }),
     );
     ready(&rt, "test-stale");
-    ok(
+    common::report_ok(
         &rt,
-        "agent.report",
         json!({"agent": "test-stale", "state": "done", "seq": 1}),
     );
     let after_report = ok(&rt, "agent.get", json!({"agent": "test-stale"}));

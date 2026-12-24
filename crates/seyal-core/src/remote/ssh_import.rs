@@ -295,7 +295,7 @@ impl Runtime {
             }
             cands.push(c);
         }
-        let saved = self.rx.hosts.locked().profiles.clone();
+        let saved = self.rx().hosts.locked().profiles.clone();
         for c in &mut cands {
             classify(c, &saved, &defaults.user);
         }
@@ -303,7 +303,7 @@ impl Runtime {
         let mut not_imported = Vec::new();
         if a.confirm {
             let select = a.select.unwrap_or_default();
-            let mut h = self.rx.hosts.locked();
+            let mut h = self.rx().hosts.locked();
             // Classify again under the lock: a host saved meanwhile is not duplicated.
             let current = h.profiles.clone();
             let mut take = Vec::new();
@@ -339,7 +339,7 @@ impl Runtime {
                 h.profiles.push(prof);
             }
             if !imported.is_empty() {
-                self.rx.save_hosts(&h);
+                self.rx().save_hosts(&h);
             }
             let now = h.profiles.clone();
             drop(h);
@@ -367,7 +367,7 @@ impl Runtime {
 
     pub(crate) fn host_export_ssh_config(&self, p: Value) -> CallResult {
         let a: ExportArgs = crate::runtime::params(p)?;
-        let all = self.rx.hosts.locked().profiles.clone();
+        let all = self.rx().hosts.locked().profiles.clone();
         let chosen: Vec<Profile> = match &a.host_ids {
             None => all,
             Some(ids) => {

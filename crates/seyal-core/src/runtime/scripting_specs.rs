@@ -318,6 +318,12 @@ pub const SPECS: &[ActionSpec] = &[
         "read",
         "{name, limit?}",
     ),
+    spec(
+        "plugin.resolve_link",
+        "Which active plugin link handlers match a URL, as data: the typed action and parameters to call under your own scope (nothing is run; handlers naming an action you may not call are listed as refused)",
+        "read",
+        "{url}",
+    ),
 ];
 
 pub fn handles(m: &str) -> bool {

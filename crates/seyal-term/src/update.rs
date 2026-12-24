@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 
 use super::{App, UserEvent};
 
-/// The action name the palette runs. It is handled here in Term, because Core makes no network
-/// calls; the reply is the same shape a Core action gives (`text`, `newer`, or `error`).
+/// The action name the palette runs. It is handled here in Term, because Core has no
+/// release check of its own (its one download is `agent.manifest_load` with a url). The reply is
+/// the same shape a Core action gives (`text`, `newer`, or `error`).
 pub(super) const ACTION: &str = "update.latest";
 
 /// Where the latest release is read from unless `update.release_source` says otherwise.
@@ -276,7 +277,7 @@ pub(super) fn reply(result: Result<Notice, Error>, automatic: bool) -> Value {
 }
 
 /// `seyal-term --ctl update.latest ['{"source":"https://…"}']`: the same check from a script or an
-/// agent. Core's `--ctl` makes no network calls, so Term answers this one itself. Returns the
+/// agent. Core has no release check, so Term answers this one itself. Returns the
 /// printed reply and whether the check succeeded (the exit status).
 pub(super) fn ctl(fetch: &dyn Fetch, params: Option<&str>) -> (Value, bool) {
     let parsed: Result<Value, _> = params.map_or(Ok(json!({})), serde_json::from_str);

@@ -96,116 +96,11 @@ fn parse_key(name: &str) -> Option<Key> {
 }
 
 impl Runtime {
-    /// `remote.*` with its one record of remote activity (`remote::audit`).
-    fn remote_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        if !crate::remote::audit::recorded(method) {
-            return self.remote_call_inner(method, p);
-        }
-        let r = self.remote_call_inner(method, p.clone());
-        self.audit_remote(method, &p, None, &r);
-        r
-    }
-
-    fn remote_call_inner(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
-        #[derive(Deserialize)]
-        struct Rm {
-            host: String,
-            command: Option<String>,
-            path: Option<String>,
-            text: Option<String>,
-            timeout_ms: Option<u64>,
-            cols: Option<u16>,
-            rows: Option<u16>,
-        }
-        let raw = p.clone();
-        let a: Rm = params(p)?;
-        let t = crate::pool::wait(a.timeout_ms, 30_000);
-        let need = |v: &Option<String>, n: &str| {
-            v.clone()
-                .ok_or_else(|| err("invalid_params", format!("missing {n}")))
-        };
-        let fail = |e: String| err("remote_failed", e);
-        match method {
-            "remote.exec" => {
-                let command = need(&a.command, "command")?;
-                self.check_remote_host(&a.host)?;
-                // Once per idempotency key (like host.exec): a link that drops or times out leaves
-                // the outcome uncertain and the command is not repeated.
-                let digest =
-                    crate::remote::op_digest(&format!("remote.exec\0{}", a.host), &command);
-                // census: remote.exec
-                let (o, key) = self.run_keyed(&a.host, &raw, digest, || {
-                    crate::remote::settle_ssh(crate::remote::exec(&a.host, &command, t))
-                })?;
-                Ok(
-                    json!({"status": o.status, "stdout": String::from_utf8_lossy(&o.stdout), "stderr": o.stderr, "operation_key": key}),
-                )
-            }
-            "remote.read_file" => {
-                // census: remote.read_file
-                let b =
-                    crate::remote::read_file(&a.host, &need(&a.path, "path")?, t).map_err(fail)?;
-                if b.len() > crate::remote::READ_FILE_REPLY_MAX {
-                    return Err(err(
-                        "too_large",
-                        "the file is over 1 MiB; read part of it with remote.exec (head, tail, dd)",
-                    ));
-                }
-                Ok(
-                    json!({"text": String::from_utf8(b).map_err(|_| err("remote_failed", "file is not valid utf-8"))?}),
-                )
-            }
-            "remote.write_file" => {
-                let path = need(&a.path, "path")?;
-                let text = need(&a.text, "text")?;
-                self.check_remote_host(&a.host)?;
-                let digest = crate::remote::op_digest(
-                    &format!("remote.write_file\0{}\0{}", a.host, path),
-                    &crate::work::sha256_hex(text.as_bytes()),
-                );
-                // census: remote.write_file
-                self.run_keyed(&a.host, &raw, digest, || {
-                    let o = crate::remote::settle_ssh(crate::remote::write_file_run(
-                        &a.host,
-                        &path,
-                        text.as_bytes(),
-                        t,
-                    ))?;
-                    if o.status == Some(0) {
-                        return Ok(());
-                    }
-                    // The remote shell answered and the chain stopped: the target was not replaced.
-                    Err(crate::remote::KeyedErr::Forget(fail(
-                        if o.stderr.is_empty() {
-                            "write failed".into()
-                        } else {
-                            o.stderr
-                        },
-                    )))
-                })?;
-                Ok(Value::Null)
-            }
-            "remote.session" => {
-                // census: remote.session
-                let argv = crate::remote::session_argv(&a.host).map_err(fail)?;
-                let session = self.new_session_for_with_meta(
-                    &argv,
-                    a.cols,
-                    a.rows,
-                    None,
-                    &[],
-                    crate::pane_env::PaneRef::None,
-                    crate::runtime::state::SessMeta {
-                        host: Some(a.host.clone()),
-                        // CONN-004: a destination a saved host also uses carries its label.
-                        environment: self.destination_environment(&a.host),
-                        ..Default::default()
-                    },
-                )?;
-                Ok(json!({"session": session}))
-            }
-            other => Err(err("unknown_method", format!("no action {other}"))),
-        }
+    /// A step an authorized action takes with a command a person stored: `call`, with the grant's
+    /// action allowlist also admitting `method` for this call only (see
+    /// [`crate::access::with_implied_step`]). Scope, targets and ownership still apply.
+    pub(crate) fn call_implied(self: &Arc<Self>, method: &'static str, p: Value) -> CallResult {
+        crate::access::with_implied_step(method, || self.call(method, p))
     }
 
     /// The one execution boundary. Every request, from a connection, an embedded adapter, a
@@ -241,13 +136,41 @@ impl Runtime {
             return Err(seyal_protocol::limits::input_refusal(method, n));
         }
         // An error names what was asked for; it never repeats a configured secret (F09).
-        self.call_admitted(method, p).map_err(|mut e| {
-            e.message = self.redact_text(&e.message);
-            e
-        })
+        // A pane token's listing is cut to its own tree before it is paged, so a page never
+        // hides rows behind others that the cut would have removed.
+        let (p, page) = self.take_page_for_cut(method, p);
+        self.call_admitted(method, p)
+            .and_then(|v| self.scope_listing(method, v, page))
+            .map_err(|mut e| {
+                e.message = self.redact_text(&e.message);
+                e
+            })
     }
 
     fn call_admitted(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        let (rev0, hosts0) = (self.layout_revision(), self.hosts_saved());
+        let mut r = self.call_dispatched(method, p);
+        // A layout or saved-host change the disk refused stays in memory (and is retried), and
+        // is not reported as saved (FLT-01).
+        if let Ok(Value::Object(o)) = &mut r {
+            let layout = (self.layout_revision() != rev0)
+                .then(|| self.st.persist.locked().write_error.clone())
+                .flatten();
+            let hosts = (self.hosts_saved() != hosts0)
+                .then(|| self.rx_if_started().and_then(|s| s.unsaved()))
+                .flatten();
+            if let Some(why) = layout.or(hosts) {
+                o.insert("persisted".into(), false.into());
+                o.insert("persist_error".into(), why.into());
+            }
+        }
+        r
+    }
+
+    fn call_dispatched(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+        // A pack that is off refuses before anything is read (also for an approved or scheduled
+        // call, which is executed through here).
+        self.pack_gate(method)?;
         crate::schema::validate_call(method, &p).map_err(|m| err("invalid_params", m))?;
         if crate::access::spawn_creates(method, &p)
             && let Some(caller) = crate::access::ambient()
@@ -277,6 +200,12 @@ impl Runtime {
         r
     }
 
+    fn hosts_saved(&self) -> u64 {
+        self.rx_if_started().map_or(0, |s| {
+            s.hosts_saves.load(std::sync::atomic::Ordering::SeqCst)
+        })
+    }
+
     /// The action table proper; `call` first lets `runtime::scripting` guard or extend a few actions.
     pub(crate) fn call_core(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
@@ -300,6 +229,8 @@ impl Runtime {
                 ))
             }
             "actions.search" => self.actions_search(p),
+            "packs.list" => self.packs_list(),
+            "policy.status" => self.policy_status(),
             "core.info" => Ok(crate::remote::version::info()),
             "session.create" => {
                 let a: Create = params(p)?;
@@ -355,12 +286,20 @@ impl Runtime {
             }
             "session.send_text" => {
                 let a: Text = params(p)?;
+                self.guard_session_input(&a.session)?;
                 self.get(&a.session)?.write_raw(a.text.into_bytes());
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.type_text(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                // A token or grant is automation: its text is not a person typing.
+                if automated_caller() {
+                    s.write_raw(a.text.into_bytes());
+                } else {
+                    s.type_text(a.text);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -383,7 +322,13 @@ impl Runtime {
             }
             "session.paste" => {
                 let a: Text = params(p)?;
-                self.get(&a.session)?.paste(a.text);
+                self.guard_session_input(&a.session)?;
+                let s = self.get(&a.session)?;
+                if automated_caller() {
+                    s.paste_automated(a.text);
+                } else {
+                    s.paste(a.text);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -406,6 +351,14 @@ impl Runtime {
             }
             "session.send_key" => {
                 let a: KeyArgs = params(p)?;
+                if !(a.ctrl || a.alt || a.logo)
+                    && (a.key.eq_ignore_ascii_case("enter")
+                        || a.key.eq_ignore_ascii_case("return")
+                        || a.key.eq_ignore_ascii_case("space")
+                        || a.key.chars().count() == 1)
+                {
+                    self.guard_session_input(&a.session)?;
+                }
                 let key = parse_key(&a.key)
                     .ok_or_else(|| err("invalid_params", format!("unknown key {}", a.key)))?;
                 // A plain letter or digit types its character, as a keyboard would report it.
@@ -425,7 +378,7 @@ impl Runtime {
                     },
                     _ => None,
                 };
-                self.get(&a.session)?.key(KeyPress {
+                let press = KeyPress {
                     key,
                     mods: Mods {
                         shift: a.shift,
@@ -434,7 +387,14 @@ impl Runtime {
                         logo: a.logo,
                     },
                     text,
-                });
+                };
+                let automated = automated_caller();
+                let session = self.get(&a.session)?;
+                if automated {
+                    session.key_automated(press);
+                } else {
+                    session.key(press);
+                }
                 crate::persistence::restore::on_first_input(self, &a.session);
                 Ok(Value::Null)
             }
@@ -615,33 +575,26 @@ impl Runtime {
             "pane.new" => self.pane_new(p),
             "pane.report" => self.pane_report(p),
             m if layout_call::handles(m) => self.layout_call(m, p),
-            m if m.starts_with("worktree.")
-                || m.starts_with("changes.")
-                || m.starts_with("checkpoint.") =>
-            {
-                crate::vcs_api::call(self, m, p)
-            }
             m if crate::layout_api::handles(m) => self.layout_ext_call(m, p),
             m if crate::activity::handles(m) => self.activity_call(m, p),
             m if crate::timeline::handles(m) => self.timeline_call(m, p),
             m if crate::panel_api::handles(m) => self.panel_call(m, p),
             m if crate::termnav::handles(m) => self.termnav_call(m, p),
-            m if crate::browser::handles(m) => self.browser_call(m, p),
+            m if self.packs.handler(m).is_some() => self.packs.call(self, m, p),
             m if crate::keyactions::handles(m) => self.key_call(m, p),
             m if crate::running::handles(m) => self.running_call(m, p),
             m if crate::screen_sync::handles(m) => self.screen_call(m, p),
             m if crate::bulk::handles(m) => self.bulk_call(p),
-            m if crate::kube::handles(m) => self.kube_call(m, p),
             m if m.starts_with("request.") || m == "attention.list" => self.request_call(m, p),
             m if crate::approvals::handles(m) => self.approval_call(m, p),
+            // Core actions that share the host table's file (`core.hello`, `core.auth`, `token.*`);
+            // the Remote pack's own `host.*` and `forward.*` are served by the pack above.
             m if crate::remote::hosts::handles(m) => self.remote_ext_call(m, p),
             m if crate::runtime::scripting::handles(m) => self.script_call(m, p),
             m if crate::runtime::families::handles(m) => self.more_call(m, p),
-            m if m.starts_with("remote.") => self.remote_call(m, p),
             m if m.starts_with("plugin.") => self.plugin_call(m, p),
             m if m.starts_with("settings.") || m == "font.resolve" => self.settings_call(m, p),
             m if crate::work_api::handles(m) => self.work_call(m, p),
-            m if m.starts_with("job.") => self.job_call(m, p),
             m if crate::agents::handles(m) => self.ext_call(m, p),
             m if m.starts_with("agent.") => self.agent_call(m, p),
             other => Err(err("unknown_method", format!("no action {other}"))),
@@ -677,4 +630,11 @@ pub(crate) fn call_low(
         ));
     }
     rt.call(action, params)
+}
+
+/// Whether the ambient caller is automation (a token, a grant, a pane's token or anything
+/// without `approve`), whose input is not a person typing.
+fn automated_caller() -> bool {
+    let c = crate::access::current();
+    c.is_grant() || c.restricted() || !c.has("approve")
 }

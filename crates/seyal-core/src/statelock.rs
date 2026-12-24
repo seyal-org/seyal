@@ -27,10 +27,27 @@ pub enum Claim {
     /// created, or the filesystem has no locks): the runtime starts as before, unprotected, and
     /// says so (stderr and `core.health.state_lock`).
     Unavailable(String),
+    /// Another process took the directory while this runtime had let go of it for a live handoff
+    /// that did not happen: its files are the other process's, and this runtime writes none of them.
+    Lost,
 }
 
-/// Takes the lock for `dir`; `Err` only when another live process holds it.
+/// Environment variable that lets a runtime start without the lock when `state.lock` is not a
+/// regular file (a link or a directory put there). Off by default: such a start would let a
+/// second writer run beside this one and lose acknowledged writes.
+pub const OVERRIDE_ENV: &str = "SEYAL_STATE_LOCK_OPTIONAL";
+
+/// Takes the lock for `dir`; `Err` when another live process holds it, or when `state.lock` is
+/// something other than a regular file (unless `SEYAL_STATE_LOCK_OPTIONAL` is set).
 pub fn acquire(dir: &Path) -> Result<Claim, ErrorBody> {
+    acquire_with(
+        dir,
+        std::env::var_os(OVERRIDE_ENV).is_some_and(|v| v == "1"),
+    )
+}
+
+/// [`acquire`] with the override given (FLT-04).
+pub fn acquire_with(dir: &Path, allow_unprotected: bool) -> Result<Claim, ErrorBody> {
     // Private like every directory Seyal creates (0700).
     let _ = crate::private::create_dir(dir);
     let path = dir.join(NAME);
@@ -45,6 +62,20 @@ pub fn acquire(dir: &Path) -> Result<Claim, ErrorBody> {
     {
         Ok(f) => f,
         Err(e) => {
+            // Something that is not a regular file stands where the lock file belongs (a link
+            // is refused by O_NOFOLLOW): nothing can stop a second writer, so refuse to start.
+            // An unwritable directory or a read-only filesystem keeps the unprotected start.
+            let planted = fs::symlink_metadata(&path).is_ok_and(|m| !m.file_type().is_file());
+            if planted && !allow_unprotected {
+                return Err(ErrorBody {
+                    code: "busy".into(),
+                    message: format!(
+                        "cannot take the state lock: {} is not a regular file ({:?}); remove it, or set {OVERRIDE_ENV}=1 to start without the one-writer protection",
+                        path.display(),
+                        e.kind()
+                    ),
+                });
+            }
             let why = format!("unavailable: cannot open {NAME} ({:?})", e.kind());
             eprintln!("seyal: state directory is not protected against a second writer: {why}");
             return Ok(Claim::Unavailable(why));
@@ -123,6 +154,24 @@ mod tests {
         let d = crate::test_support::unique_dir("f19-statelock-stale");
         std::fs::write(d.join(NAME), "999999").unwrap();
         assert!(matches!(acquire(&d).unwrap(), Claim::Held(_)));
+    }
+
+    /// FLT-04: a link where the lock file belongs is refused, naming the path, unless overridden.
+    #[test]
+    fn a_planted_lock_file_refuses_the_start_unless_overridden() {
+        let d = crate::test_support::unique_dir("flt04-statelock");
+        let other = d.join("elsewhere");
+        std::fs::write(&other, "x").unwrap();
+        std::os::unix::fs::symlink(&other, d.join(NAME)).unwrap();
+        let e = acquire_with(&d, false).unwrap_err();
+        assert!(
+            e.message.contains(NAME) && e.message.contains(OVERRIDE_ENV),
+            "{e:?}"
+        );
+        assert!(matches!(
+            acquire_with(&d, true).unwrap(),
+            Claim::Unavailable(_)
+        ));
     }
 
     #[test]

@@ -55,6 +55,7 @@ check:
 	@sh scripts/check-file-size.sh
 	@python3 -I scripts/licenses.py crates/seyal-protocol crates/seyal-client crates/seyal-browser crates/seyal-core crates/seyal-term
 	@python3 -I scripts/perf-harness.py selftest
+	@python3 -I scripts/agent-recorder.py selftest
 	@python3 -I scripts/check-test-hygiene.py selftest >/dev/null && python3 -I scripts/check-test-hygiene.py
 	@for f in scripts/*.sh crates/seyal-core/scripts/*.sh; do sh -n "$$f" || exit 1; done
 	@$(ZIG) env LOCKED=1 sh scripts/check-independence.sh
@@ -64,6 +65,7 @@ check:
 	@python3 -I scripts/supply-chain.py static
 	@python3 -I scripts/check-ci-coverage.py --self-test >/dev/null && python3 -I scripts/check-ci-coverage.py
 	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py
+	@python3 -I scripts/check-network-inventory.py --self-test >/dev/null && python3 -I scripts/check-network-inventory.py
 
 docs-check:
 	@node scripts/check-site-links.mjs --self-test

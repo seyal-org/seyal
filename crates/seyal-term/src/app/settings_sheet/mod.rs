@@ -9,6 +9,7 @@ pub(in crate::app) use homes::SettingsReturn;
 mod input;
 mod measure;
 mod model;
+mod packs;
 mod rows;
 mod search;
 #[cfg(test)]
@@ -164,11 +165,19 @@ pub(super) enum Popup {
         focus: usize,
         /// Accepting resets the setting to its default instead of writing `value`.
         reset: bool,
+        /// Core asked for `confirm` first: what turning the pack off would stop, in words.
+        /// Accepting then repeats the change with `confirm: true`.
+        stop: Option<String>,
     },
     ResetPreview {
         changes: Vec<Change>,
         focus: usize,
     },
+}
+
+/// A value that switches something off: `false`, or the word "off" of a switch stored as words.
+fn off_value(value: &Value) -> bool {
+    *value == false || *value == "off"
 }
 
 /// What became of a value handed to Core from the window.
@@ -243,6 +252,8 @@ pub(super) struct SettingsSheet {
     /// Why the terminal colours are not the theme's (Core's `theme.resolve` says they are
     /// overridden), shown on the Themes page with a way back.
     pub(super) theme_override: Option<String>,
+    /// Core's note on each pack switch, by setting key (`packs.rs`).
+    pub(super) pack_notes: std::collections::BTreeMap<String, String>,
 }
 
 impl SettingsSheet {
@@ -283,6 +294,7 @@ impl SettingsSheet {
             drag: None,
             copied: None,
             theme_override: None,
+            pack_notes: Default::default(),
         }
     }
 
@@ -578,6 +590,7 @@ impl App {
         self.settings_page_data();
         self.settings_homes_data(false);
         self.settings_theme_override();
+        self.settings_pack_status();
         self.settings_search();
         self.set_overlay(Overlay::Settings);
         self.force_dirty = true;
@@ -736,6 +749,7 @@ impl App {
             }
         }
         self.settings_theme_override();
+        self.settings_pack_status();
         self.settings_search();
     }
 
@@ -814,12 +828,25 @@ impl App {
 
     /// One `settings.set`, saved to the config file when the setting is portable.
     fn settings_write(&mut self, key: &str, value: Value) -> Result<(), ErrorBody> {
+        self.settings_write_with(key, value, false)
+    }
+
+    /// As [`Self::settings_write`]; `confirm` repeats a change Core asked to have confirmed.
+    fn settings_write_with(
+        &mut self,
+        key: &str,
+        value: Value,
+        confirm: bool,
+    ) -> Result<(), ErrorBody> {
         let portable = self
             .settings_sheet
             .as_ref()
             .and_then(|s| s.model.get(key))
             .is_some_and(|s| s.portable);
         let mut params = json!({"key": key, "value": value});
+        if confirm {
+            params["confirm"] = json!(true);
+        }
         if portable && self.saves_portable_preferences("settings.set") {
             params["config"] = json!(true);
         }
@@ -847,7 +874,7 @@ impl App {
         self.settings_sheet
             .as_ref()
             .and_then(|s| s.model.get(key))
-            .is_some_and(|s| s.consent && s.value != *value && *value != false)
+            .is_some_and(|s| s.consent && s.value != *value && !off_value(value))
     }
 
     /// A change to a consent setting (anything but turning a switch off) is asked about first.
@@ -860,6 +887,7 @@ impl App {
                 value,
                 focus: 0,
                 reset: false,
+                stop: None,
             });
             sheet.focus = Target::ConsentCancel;
             return Commit::NeedsConsent;
@@ -868,10 +896,15 @@ impl App {
     }
 
     fn settings_set_confirmed(&mut self, key: &str, value: Value) -> Commit {
-        match self.settings_write(key, value) {
+        match self.settings_write(key, value.clone()) {
             Ok(()) => {
                 self.settings_changed(None);
                 Commit::Applied
+            }
+            // Turning a pack off that runs work: Core wants a yes that names it.
+            Err(e) if e.code == "confirm_required" && key.starts_with("packs.") => {
+                self.open_pack_stop_card(key, value);
+                Commit::NeedsConsent
             }
             Err(e) => {
                 let label = self.settings_label(key);
@@ -899,6 +932,7 @@ impl App {
                 value: s.default.clone(),
                 focus: 0,
                 reset: true,
+                stop: None,
             });
             sheet.focus = Target::ConsentCancel;
             return;

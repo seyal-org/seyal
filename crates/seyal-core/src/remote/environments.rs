@@ -372,7 +372,7 @@ impl crate::runtime::Runtime {
     /// protected one first when several match. `None` when no saved host has it.
     pub(crate) fn destination_environment(&self, dest: &str) -> Option<String> {
         let labels = self.labels();
-        let h = self.rx.hosts.locked();
+        let h = self.rx().hosts.locked();
         let found: Vec<String> = h
             .profiles
             .iter()
@@ -435,7 +435,7 @@ impl crate::runtime::Runtime {
         }
         let label = if HOST_COMMANDS.contains(&method) {
             p["host_id"].as_str().and_then(|id| {
-                let h = self.rx.hosts.locked();
+                let h = self.rx().hosts.locked();
                 let prof = h.profiles.iter().find(|x| x.id == id)?;
                 for_host(
                     &self.labels(),

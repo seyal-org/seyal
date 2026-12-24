@@ -130,7 +130,19 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
         "no part of a secret survives a cut"
     );
     // The file form is not a frame: every row, source and detection, still scrubbed.
-    let path = common::unique_dir("diag-file").join("report.json");
+    let dir = common::unique_dir("diag-file");
+    let path = dir.join("report.json");
+    // HNC-05: the file must be new and inside the authorized roots.
+    let outside = admin
+        .call(
+            "diagnostics.bundle",
+            json!({"path": path.to_str().unwrap(), "confirm": true}),
+        )
+        .unwrap_err();
+    assert!(format!("{outside:?}").contains("denied"), "{outside:?}");
+    admin
+        .call("files.roots", json!({"set": [dir.to_str().unwrap()]}))
+        .unwrap();
     let w = admin
         .call(
             "diagnostics.bundle",
@@ -139,6 +151,17 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
         .unwrap();
     let full_text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(w["bytes"], full_text.len());
+    let again = admin
+        .call(
+            "diagnostics.bundle",
+            json!({"path": path.to_str().unwrap(), "confirm": true}),
+        )
+        .unwrap_err();
+    assert_eq!(
+        std::fs::read_to_string(&path).unwrap(),
+        full_text,
+        "an existing file is never replaced ({again:?})"
+    );
     let full: Value = serde_json::from_str(&full_text).unwrap();
     assert_eq!(
         full["settings"].as_array().unwrap().len(),
@@ -174,7 +197,8 @@ fn the_worst_case_inline_report_fits_one_reply_and_the_file_keeps_everything() {
 #[test]
 fn evidence_heavy_detections_stay_within_the_budget() {
     let rt = Runtime::new();
-    let line = format!("approve {}", "€x".repeat(70));
+    // The generic rule matches `approve?`, not the bare word (#374).
+    let line = format!("approve? {}", "€x".repeat(70));
     let script = format!("for i in $(seq 40); do echo \"$i {line}\"; done; sleep 30");
     for i in 0..AGENTS {
         rt.call(
