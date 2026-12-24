@@ -14,7 +14,7 @@ upstream fixes applied to the pinned engine source (`crates/seyal-core/engine-pa
 `crates/seyal-core/scripts/engine-source.sh`). They cover ENG-01, ENG-03, a page-growth pointer
 fault and the OSC 8 crash. The input guard keeps every filter: none of the patches touches the
 input table, stream or OSC parser it depends on. Not backported: `727b8a02f` (ENG-06, conflicts;
-the guard's cap stays), and the memory fixes `65ff54c67`, `e257bb45e` and `83a98fa82`. Rollback is
+the guard's cap stays), and the memory fixes `65ff54c67`, `e257bb45e` and `83a98fa82`, which do not apply to the pinned commit. Still open: reflowing hyperlinked output that has scrollback aborts a safety-checked engine (ignored test `a_hyperlinked_run_survives_reflow`). Rollback is
 a revert of that change.
 
 The sections below are the original upgrade proposal.

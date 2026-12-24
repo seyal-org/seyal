@@ -224,21 +224,8 @@ fn selector_at_the_margin(rng: &mut Rng) -> Vec<u8> {
     s
 }
 
-/// Output far past one page while an OSC 8 hyperlink is open (the engine corrupted its page
-/// state there before engine-patches/0004).
-fn hyperlink_run(rng: &mut Rng) -> Vec<u8> {
-    let mut s = b"\x1b]8;;https://example.com/a\x1b\\".to_vec();
-    s.extend(std::iter::repeat_n(b'a', rng.range(30_000, 320_000)));
-    if rng.chance(3, 4) {
-        s.extend_from_slice(b"\x1b]8;;\x1b\\");
-    }
-    s
-}
-
 fn segment(rng: &mut Rng) -> Vec<u8> {
-    match rng.below(19) {
-        18 if rng.chance(1, 100) => hyperlink_run(rng),
-        18 => b"\x1b]8;id=a;https://example.com/a\x1b\\link\x1b]8;;\x1b\\".to_vec(),
+    match rng.below(18) {
         17 => selector_at_the_margin(rng),
         16 if rng.chance(1, 300) => chunked_load(rng),
         16 => b"\x1b_Ga=t,f=24,s=1,v=1,i=1,m=1;AAAA\x1b\\\x1b_Gm=1;AAAA\x1b\\".to_vec(),

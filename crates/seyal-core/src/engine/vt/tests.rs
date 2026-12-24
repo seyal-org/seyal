@@ -1047,3 +1047,20 @@ fn a_long_run_inside_an_open_hyperlink_does_not_corrupt_the_engine() {
     let s = e.screen().unwrap();
     assert!((0..24).any(|y| text(&s, y) == "done"));
 }
+
+/// A fault the patches do not fix, present in the unpatched engine too: hyperlinked output that has
+/// scrollback before it, reflowed by two resizes. A safety-checked engine aborts the process. Run
+/// with `LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseSafe ... -- --ignored` after an engine change.
+#[test]
+#[ignore = "known engine fault; aborts the test process under ReleaseSafe"]
+fn a_hyperlinked_run_survives_reflow() {
+    let mut e = VtEngine::new(31, 35).unwrap();
+    e.feed(&[b'\n'; 500]);
+    e.feed(b"\x1b]8;;https://example.com/a\x1b\\");
+    e.feed(&vec![b'a'; 10_046]);
+    e.resize(59, 68).unwrap();
+    e.feed(&vec![b'a'; 20_086]);
+    e.resize(110, 24).unwrap();
+    e.feed(b"\x1b]8;;\x1b\\\r\ndone");
+    assert!(e.screen().is_ok());
+}
