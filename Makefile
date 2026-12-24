@@ -1,7 +1,5 @@
 # Convenience wrapper. Each product still builds alone (see README); nothing here is required.
 # with-zig.sh changes into crates/seyal-core/, so commands are re-rooted at the repository.
-# The engine is built ReleaseSafe in every make target (SYS-04); override per command.
-export LIBGHOSTTY_VT_SYS_OPTIMIZE ?= ReleaseSafe
 ZIG := sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$(CURDIR)" && exec "$$@"' _
 APP := target/Seyal.app
 
