@@ -1,6 +1,6 @@
 # Core and packs — proposed architecture
 
-**Status:** design for owner and independent design review; **partly built on `core/packs`** (unreleased integration branch), nothing of it on `main`. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
+**Status:** design for owner and independent design review; **partly built**; the pack framework and packs from `core/packs` are now on `main`, unreleased. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
 
 **Baseline:** `main` at `1603c5005`; built state read on `core/packs` at `8d4285b0c`, 2026-12-23. Findings are from reading code and docs. Nothing was run or measured for this note. Sections 1 to 13 describe the design as written against `main`.
 

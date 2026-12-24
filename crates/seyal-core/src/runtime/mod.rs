@@ -189,8 +189,6 @@ pub struct Runtime {
     pub(crate) packs: crate::packs::hooks::PackRegistry,
     /// The administrator device policy, read once at construction (`device_policy`).
     pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
-    /// The usage ledger (`usage/`), loaded on first use.
-    pub(crate) usage: crate::usage::Usage,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -571,7 +569,6 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
-            usage: crate::usage::Usage::new(state_dir.clone()),
             more: Arc::new(crate::runtime::families::State::new(state_dir.clone())),
             next: Mutex::new(SessionIds {
                 next: next_session_id,

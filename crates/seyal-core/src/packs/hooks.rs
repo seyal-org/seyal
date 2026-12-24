@@ -185,13 +185,18 @@ pub(crate) trait PackHooks: Any + Send + Sync {
 }
 
 /// The registered packs. Built once with the runtime.
-pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>, Arc<super::review::ReviewPack>);
+pub(crate) struct PackRegistry(
+    Vec<Arc<dyn PackHooks>>,
+    Arc<super::review::ReviewPack>,
+    Arc<super::teamwork::TeamworkPack>,
+);
 
 /// Every pack that has been moved onto hooks. Add one line per migrated pack. `state_dir` is the
 /// runtime's state directory and `ext_dir` its `ext` subdirectory (`None` when it keeps nothing
 /// on disk).
 pub(crate) fn builtin(state_dir: Option<&Path>, ext_dir: Option<PathBuf>) -> PackRegistry {
     let review = Arc::new(super::review::ReviewPack::new(state_dir));
+    let teamwork = Arc::new(super::teamwork::TeamworkPack::new(state_dir));
     PackRegistry(
         vec![
             Arc::new(super::browser::BrowserPack::default()),
@@ -199,9 +204,10 @@ pub(crate) fn builtin(state_dir: Option<&Path>, ext_dir: Option<PathBuf>) -> Pac
             Arc::new(super::remote::RemotePack::new(ext_dir.clone())),
             Arc::new(super::plugins::PluginsPack::new(ext_dir)),
             Arc::new(super::automation::AutomationPack::default()),
-            Arc::new(super::teamwork::TeamworkPack::default()),
+            teamwork.clone(),
         ],
         review,
+        teamwork,
     )
 }
 
@@ -209,6 +215,11 @@ impl PackRegistry {
     /// The Review pack, concretely: it owns the work store that `Runtime::work` hands out.
     pub(crate) fn review(&self) -> &super::review::ReviewPack {
         &self.1
+    }
+
+    /// The Teamwork pack, concretely: it owns the usage ledger.
+    pub(crate) fn teamwork(&self) -> &super::teamwork::TeamworkPack {
+        &self.2
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Arc<dyn PackHooks>> {

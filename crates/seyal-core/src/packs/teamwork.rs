@@ -3,16 +3,16 @@
 //! existed.
 //!
 //! What it owns now: the routing of its actions, the automatic-dispatch timer (the supervisor
-//! no longer names it), its live objects, its store report and the thaw after a handoff that did
-//! not happen. What stays in core for now (it is shared with core agent state in one lock, so
+//! no longer names it), the usage ledger, its live objects, its store report and the thaw after a
+//! handoff that did not happen. What stays in core for now (it is shared with core agent state in one lock, so
 //! moving it is not contained): `Runtime::ext` (`agents::Inner`: `tasks`, `fans`, `mail`, `orch`
-//! and the approval routes), the usage ledger field and the teamwork data of the shared `more`
-//! store (`more.teamwork`).
+//! and the approval routes) and the teamwork data of the shared `more` store (`more.teamwork`).
 //!
 //! Turning the pack off stops coordination, not agents: the agents a task started are core
 //! agents and keep running; no timer of this pack runs while it is off and its actions refuse.
 
 use std::{
+    path::Path,
     sync::{Arc, OnceLock, Weak},
     time::Duration,
 };
@@ -33,14 +33,22 @@ use crate::{
 /// How often automatic dispatch is considered (the supervisor ticks every 100 ms).
 const DISPATCH_EVERY: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
 pub(crate) struct TeamworkPack {
     /// The runtime, noted at boot: hooks without a runtime argument (live objects, store report,
     /// thaw) reach the shared agent state through it. Weak: the runtime owns the pack.
     rt: OnceLock<Weak<Runtime>>,
+    /// The usage ledger (`usage/`), read from disk on first use.
+    pub(crate) usage: crate::usage::Usage,
 }
 
 impl TeamworkPack {
+    pub(crate) fn new(state_dir: Option<&Path>) -> Self {
+        Self {
+            rt: OnceLock::new(),
+            usage: crate::usage::Usage::new(state_dir.map(Path::to_path_buf)),
+        }
+    }
+
     fn runtime(&self) -> Option<Arc<Runtime>> {
         self.rt.get().and_then(Weak::upgrade)
     }

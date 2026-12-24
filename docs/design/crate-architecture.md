@@ -1,6 +1,6 @@
 # Crate architecture and structural improvements — plan
 
-**Status:** proposal for owner decision. Nothing here is implemented.
+**Status:** plan. Its recommendations are accepted; Phase 1 (packs as modules) is partly built, see "Where Phase 1 stands" in section 4. No crate has been split out.
 **Read on:** `core/packs` at `f15e24b2e` (worktree `worktrees/core-packs`), 2026-12-23.
 **Number labels:** **[M]** measured for this note, **[R]** reported by the owner and not re-measured, **[E]** estimate.
 **Not measured:** no build, clippy or test was timed. Machine load was 50 to 57 throughout (limit 20), so every time figure is [R] or [E]. Phase 0 exists to replace them.
@@ -284,6 +284,14 @@ Migration: a script generates the declarations from today's lists and a test pro
 | 3. Leaf crates | `seyal-platform`, `seyal-agents`, `seyal-terminal` | #86 review done; no `debt` line touching the moved domain | Each builds and tests alone; action schema dump and MCP tool list identical before and after |
 | 4. Kernel and packs | `seyal-kernel`, `seyal-service`, one pilot pack, measure, then the rest one PR each | `PackHooks` and the context traits unchanged for 3 weeks; pilot pack names `Runtime` nowhere | Pilot meets the check-time target or the phase stops |
 | 5. Runtime behaviour | 3.4, 3.5, 3.6, then 3.7 | Compatibility baseline merged | Per item, with its own design note where authority or recovery changes |
+
+**Where Phase 1 stands.**
+
+| Exit condition | State |
+|---|---|
+| Six packs on hooks | Met |
+| No pack field on `Runtime` | Not met: `ext` (agent state) and `more` (shared store) remain, both shared with core under one lock each. `tests/architecture.rs` lists them; the list may only shrink |
+| Core suite passes with every pack off | Not met for the whole suite. `tests/packs_core_only.rs` checks the core functions with all six off |
 
 Phase 5 touches `server.rs`, the protocol and term; it can run beside phases 3 and 4. Phase 2's test work can run beside phase 1. Phases 3 and 4 are strictly ordered.
 

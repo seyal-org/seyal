@@ -846,6 +846,53 @@ fn mutation_a_new_pack_file_or_a_new_call_to_as_runtime_is_caught() {
     assert!(stale.iter().any(|b| b.contains("lower it")), "{stale:?}");
 }
 
+/// `Runtime` fields that hold one pack's state and have not moved into that pack yet. The list may
+/// only shrink: a moved field is taken off it, and no new pack state goes on `Runtime`.
+const PACK_STATE_ON_RUNTIME: &[&str] = &["ext", "more"];
+
+/// Field names of `struct Runtime` whose type comes from a pack's own module.
+fn pack_fields_on_runtime(text: &str) -> BTreeSet<String> {
+    const PACK_MODULES: [&str; 4] = [
+        "crate::agents::Ext",
+        "crate::usage::",
+        "crate::runtime::families::",
+        "crate::packs::",
+    ];
+    // `blank`, not `shipped`: a `#[cfg(test)]` field has no body for `shipped` to stop at.
+    let code = blank(text);
+    let body = code
+        .split_once("pub struct Runtime {")
+        .map(|(_, rest)| rest.split_once("\n}").map_or(rest, |(b, _)| b))
+        .unwrap_or_default();
+    body.lines()
+        .map(str::trim)
+        .filter(|l| !l.starts_with("//"))
+        .filter(|l| PACK_MODULES.iter().any(|m| l.contains(m)))
+        .filter(|l| !l.contains("PackRegistry"))
+        .filter_map(|l| l.split_once(':'))
+        .map(|(name, _)| name.rsplit(' ').next().unwrap_or(name).to_string())
+        .collect()
+}
+
+#[test]
+fn pack_state_on_runtime_is_a_listed_debt_that_only_shrinks() {
+    let tree = disk_tree();
+    let found = pack_fields_on_runtime(&tree["runtime/mod.rs"]);
+    let listed: BTreeSet<String> = PACK_STATE_ON_RUNTIME
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(found, listed, "pack state on Runtime");
+}
+
+#[test]
+fn mutation_a_new_pack_field_on_runtime_is_caught() {
+    let found = pack_fields_on_runtime(
+        "pub struct Runtime {\n    #[cfg(test)]\n    hold: bool,\n    pub(crate) usage: crate::usage::Usage,\n    name: String,\n}\n",
+    );
+    assert_eq!(found, BTreeSet::from(["usage".to_string()]));
+}
+
 // ---- mutation tests: each rule must fail on a tree built to break it -------------------------
 
 fn mini(files: &[(&str, &str)]) -> Tree {
