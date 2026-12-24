@@ -65,3 +65,35 @@ impl PackHooks for BrowserPack {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shutdown_does_nothing_before_the_first_browser_action() {
+        let pack = BrowserPack::default();
+        pack.shutdown();
+        assert!(
+            pack.state.get().is_none(),
+            "asking for shutdown allocates nothing"
+        );
+        assert!(pack.live_objects().is_empty());
+    }
+
+    #[test]
+    fn shutdown_closes_every_browser_and_empties_the_pack() {
+        use crate::browser::tests::{fake, gone};
+        let f = fake("browser-pack-shutdown");
+        let pack = BrowserPack::default();
+        let b = f.open("b1", None);
+        pack.browsers().open.locked().insert("b1".into(), b.clone());
+        assert_eq!(pack.live_objects().len(), 1);
+        let (main, helper) = f.pids();
+        pack.shutdown();
+        assert!(pack.live_objects().is_empty());
+        assert!(!b.alive());
+        assert!(gone(main) && gone(helper));
+        assert_eq!(f.profiles(), 0);
+    }
+}

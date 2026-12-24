@@ -21,15 +21,15 @@ use serde_json::{Value, json};
 /// Largest message accepted from the browser (full-page screenshots are the big ones). Past it
 /// the connection ends and the owner kills the browser; the parse of a message this large runs in
 /// the daemon, so the cap is no larger than the biggest screenshot needs.
-pub(crate) const MAX_MESSAGE: usize = 32 << 20;
+pub const MAX_MESSAGE: usize = 32 << 20;
 
 /// Called on the reader thread for each event: `(method, session id, params)`. It must not wait
 /// for a response (the reader is what delivers it); `Cdp::send` is fine.
-pub(crate) type EventHandler = Box<dyn Fn(&str, Option<&str>, &Value) + Send>;
+pub type EventHandler = Box<dyn Fn(&str, Option<&str>, &Value) + Send>;
 
 /// Why a protocol call failed.
 #[derive(Debug, Clone)]
-pub(crate) enum CdpError {
+pub enum CdpError {
     /// The connection is gone (the browser exited or sent something unreadable).
     Closed(String),
     /// No reply within the deadline.
@@ -44,7 +44,7 @@ pub(crate) enum CdpError {
 
 impl CdpError {
     /// The action error code an agent sees for this failure.
-    pub(crate) fn code(&self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             CdpError::Timeout { .. } | CdpError::NotLoaded => "timeout",
             CdpError::Script(_) => "script_error",
@@ -66,7 +66,7 @@ impl std::fmt::Display for CdpError {
 
 type Reply = Result<Value, CdpError>;
 
-pub(crate) struct Cdp {
+pub struct Cdp {
     writer: Mutex<File>,
     pending: Mutex<HashMap<u64, mpsc::SyncSender<Reply>>>,
     next: AtomicU64,
@@ -75,11 +75,7 @@ pub(crate) struct Cdp {
 
 impl Cdp {
     /// Starts the reader on `read` and returns the connection that writes to `write`.
-    pub(crate) fn start(
-        read: File,
-        write: File,
-        on_event: EventHandler,
-    ) -> std::io::Result<Arc<Cdp>> {
+    pub fn start(read: File, write: File, on_event: EventHandler) -> std::io::Result<Arc<Cdp>> {
         let cdp = Arc::new(Cdp {
             writer: Mutex::new(write),
             pending: Mutex::new(HashMap::new()),
@@ -104,7 +100,7 @@ impl Cdp {
         Ok(cdp)
     }
 
-    pub(crate) fn is_closed(&self) -> bool {
+    pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
     }
 
@@ -164,13 +160,13 @@ impl Cdp {
     }
 
     /// Sends without waiting for the reply (safe from the event handler).
-    pub(crate) fn send(&self, session: Option<&str>, method: &str, params: Value) {
+    pub fn send(&self, session: Option<&str>, method: &str, params: Value) {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let _ = self.write(id, session, method, params);
     }
 
     /// Sends and waits up to `timeout` for the result.
-    pub(crate) fn call(
+    pub fn call(
         &self,
         session: Option<&str>,
         method: &str,
@@ -199,7 +195,7 @@ impl Cdp {
 
 /// Reads NUL-separated JSON messages until EOF, an error, an oversized or malformed message, or
 /// `each` returns false. Returns why it stopped.
-pub(crate) fn read_loop(mut read: impl Read, mut each: impl FnMut(Value) -> bool) -> String {
+pub fn read_loop(mut read: impl Read, mut each: impl FnMut(Value) -> bool) -> String {
     let mut buf: Vec<u8> = Vec::new();
     let mut chunk = vec![0u8; 64 << 10];
     let mut scanned = 0;
