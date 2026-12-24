@@ -7,9 +7,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+use crate::agents::mcp_registration::{
+    NAME, current_launch_forms, list_registrations, mcp_binary, missing_registered_program,
+    names_entry, other_install_program,
+};
+pub use crate::agents::mcp_registration::{Outcome, Removal, app_launch, unregister_in};
 use crate::{agents::manifest::Manifest, server};
-
-const NAME: &str = "seyal";
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so
 /// "open a seyal pane" means these tools, not another multiplexer the agent happens to run in.
@@ -22,94 +25,9 @@ seyal_agent_prompt, seyal_agent_wait, seyal_agent_task (then seyal_agent_await),
 seyal_actions_search and run it with seyal_call. Results mark what was observed versus what an agent claimed. If a tool answers \"the mcp profile is off\", \
 the shared MCP profile is off: ask the user whether they want to turn it on (Settings > Agents > Integrate with installed agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'`; no restart needed); do not change it for them.";
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
-    /// Newly registered.
-    Registered,
-    AlreadyRegistered,
-    /// The agent CLI is not installed.
-    NotInstalled,
-    Failed(String),
-}
-
-fn mcp_binary() -> Option<PathBuf> {
-    let p = std::fs::canonicalize(std::env::current_exe().ok()?)
-        .ok()?
-        .with_file_name("seyal-mcp");
-    p.exists().then_some(p)
-}
-
 /// The tool server program next to this one, if there is one.
 pub(crate) fn mcp_program() -> Option<PathBuf> {
     mcp_binary()
-}
-
-/// Whether a listing line is the entry named exactly [`NAME`]: the name, then `:` or a space or
-/// the end. Another server whose name only starts with it (`seyal-other`) is not ours (BIN-04).
-fn names_entry(line: &str) -> bool {
-    line.trim_start().strip_prefix(NAME).is_some_and(|rest| {
-        rest.is_empty() || rest.starts_with(|c: char| c == ':' || c.is_whitespace())
-    })
-}
-
-/// The program path a registration listing line names when that path no longer exists. A line
-/// reads `name: <program and arguments> - <status>`; the program may contain spaces, so the
-/// longest prefix of the text that is a path is taken, never a split on whitespace. A line that
-/// names `current` (the path this setup would register) is never stale.
-fn missing_registered_program(line: &str, current: Option<&str>) -> Option<String> {
-    let rest = &line[line.find('/')?..];
-    let rest = rest.split(" - ").next().unwrap_or(rest).trim();
-    if current.is_some_and(|c| rest.starts_with(c)) {
-        return None;
-    }
-    let words: Vec<&str> = rest.split(' ').collect();
-    let exists = (1..=words.len())
-        .rev()
-        .any(|n| std::path::Path::new(&words[..n].join(" ")).exists());
-    (!exists).then(|| words[0].to_string())
-}
-
-/// The registration texts (program and arguments, joined by spaces) that start this install's
-/// MCP server: the explicit launch, the canonical `seyal-mcp`, and the canonical `seyal-term --mcp`
-/// (what the app registers, see [`app_launch`]).
-fn current_launch_forms(launch: &[String]) -> Vec<String> {
-    let mut forms = vec![launch.join(" ")];
-    if let Some(p) = mcp_binary() {
-        forms.push(p.to_string_lossy().into_owned());
-    }
-    if let Ok(exe) = std::env::current_exe()
-        && let Ok(real) = std::fs::canonicalize(exe)
-        && let Ok(l) = app_launch(&real.with_file_name("seyal-term"))
-    {
-        forms.push(l.join(" "));
-    }
-    forms
-}
-
-/// The program a registration listing line names, in full with its arguments, when it still
-/// exists but is none of `forms`: an older or other install. Same text rules as
-/// [`missing_registered_program`].
-fn other_install_program(line: &str, forms: &[String]) -> Option<String> {
-    let rest = &line[line.find('/')?..];
-    let rest = rest.split(" - ").next().unwrap_or(rest);
-    // A listing may align its columns with runs of spaces; compare on single spaces.
-    let rest = rest.split_whitespace().collect::<Vec<_>>().join(" ");
-    let rest = rest.as_str();
-    let is_form = |f: &String| {
-        let f = f.split_whitespace().collect::<Vec<_>>().join(" ");
-        rest == f
-            || rest
-                .strip_prefix(f.as_str())
-                .is_some_and(|t| t.starts_with(' '))
-    };
-    if forms.iter().any(is_form) {
-        return None;
-    }
-    let words: Vec<&str> = rest.split(' ').collect();
-    let exists = (1..=words.len())
-        .rev()
-        .any(|n| std::path::Path::new(&words[..n].join(" ")).exists());
-    exists.then(|| rest.to_string())
 }
 
 /// Why registering `program` would leave a registration that breaks later: it sits in a build
@@ -128,151 +46,9 @@ pub(crate) fn fragile_location(program: &std::path::Path) -> Option<&'static str
     None
 }
 
-/// The command an agent runs to start the app's MCP server: the absolute, symlink-free path of
-/// `exe` plus `--mcp`. `current_exe` can be relative or reach the binary through a worktree
-/// (`worktrees/x/../../target/debug/..`); a path stored in an agent's config must not, so it is
-/// resolved now and a binary that is gone is reported instead of registered.
-pub fn app_launch(exe: &std::path::Path) -> std::io::Result<Vec<String>> {
-    let path = std::fs::canonicalize(exe).map_err(|e| {
-        std::io::Error::new(
-            e.kind(),
-            format!("the Seyal binary {} cannot be resolved: {e}", exe.display()),
-        )
-    })?;
-    Ok(vec![path.to_string_lossy().into_owned(), "--mcp".into()])
-}
-
 /// What `seyalctl setup` prints after registering: when the adapter holds the shared profile,
 /// how to turn it on or off, and what it holds while it is off.
 pub const OPT_IN: &str = "seyal-mcp holds the shared mcp profile while `mcp.grant` is on: on by default for a fresh install, while an existing install keeps its earlier choice. Approval-gated actions still ask you. Turn it on or off with Integrate with installed agents in Settings > Agents, or `seyalctl settings.set '{\"key\":\"mcp.grant\",\"value\":true}'` (false turns it off). While the shared mcp profile is off seyal-mcp holds no permissions unless you issue it a token with `token.issue` (profile mcp) and give it as SEYAL_TOKEN; until then every tool call returns 'the mcp profile is off'.";
-
-/// The agent CLI's listing of its MCP servers. Anything but a complete successful run is an
-/// outcome, so nothing is added or removed on a partial list.
-fn list_registrations(program: &str, args: &[String]) -> Result<String, Outcome> {
-    let mut list = crate::childenv::command(program);
-    list.args(args);
-    match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
-        Ok(o) if o.success() && o.complete => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
-        Ok(o) if o.timed_out => Err(Outcome::Failed(format!(
-            "{program} mcp list did not finish within {} s",
-            crate::childenv::LOCAL_TIMEOUT.as_secs()
-        ))),
-        Ok(_) => Err(Outcome::Failed(format!(
-            "{program} mcp list did not return a complete result"
-        ))),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(Outcome::NotInstalled),
-        Err(e) => Err(Outcome::Failed(e.to_string())),
-    }
-}
-
-/// What [`unregister_in`] did, or would do.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Removal {
-    /// The command that would run; nothing was run.
-    Preview,
-    Removed,
-    /// There is no `seyal` registration to remove.
-    NotRegistered,
-    /// The agent CLI is not installed.
-    NotInstalled,
-    /// The kind declares no remove form.
-    NotRemovable,
-    /// The registration starts another program that still exists, or one that cannot be told
-    /// from the listing; `any_install` removes it anyway.
-    OtherInstall,
-    Failed(String),
-}
-
-impl Removal {
-    pub fn name(&self) -> &'static str {
-        match self {
-            Removal::Preview => "preview",
-            Removal::Removed => "removed",
-            Removal::NotRegistered => "not_registered",
-            Removal::NotInstalled => "not_installed",
-            Removal::NotRemovable => "not_removable",
-            Removal::OtherInstall => "other_install",
-            Removal::Failed(_) => "failed",
-        }
-    }
-}
-
-/// Whether a listing line's program is this install's, or is gone. The program must read as an
-/// absolute path; anything else cannot be told apart and is left alone.
-fn ours_or_gone(line: &str, forms: &[String]) -> bool {
-    let after = line.trim_start().strip_prefix(NAME).unwrap_or_default();
-    let after = after.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
-    after.starts_with('/')
-        && (missing_registered_program(line, None).is_some()
-            || other_install_program(line, forms).is_none())
-}
-
-/// Unregisters the `seyal` MCP server from the agent kind `agent` with the `mcp_remove` form of its
-/// manifest entry. An entry that starts another existing install is kept unless `any_install`.
-/// `preview` returns the command and runs nothing. Consent (`mcp.grant`) is the caller's check.
-pub fn unregister_in(
-    manifest: &Manifest,
-    agent: &str,
-    any_install: bool,
-    preview: bool,
-) -> (Removal, Vec<String>) {
-    let Some(km) = manifest
-        .kinds
-        .get(agent)
-        .filter(|k| !k.mcp_remove.is_empty() && !k.mcp_list.is_empty() && !k.command.is_empty())
-    else {
-        return (Removal::NotRemovable, vec![]);
-    };
-    let program = km.command[0].clone();
-    let cmd: Vec<String> = std::iter::once(program.clone())
-        .chain(km.mcp_remove.iter().map(|a| a.replace("{name}", NAME)))
-        .collect();
-    if preview {
-        return (Removal::Preview, cmd);
-    }
-    let entry = || match list_registrations(&program, &km.mcp_list) {
-        Ok(listed) => Ok(listed.lines().find(|l| names_entry(l)).map(str::to_string)),
-        Err(Outcome::NotInstalled) => Err(Removal::NotInstalled),
-        Err(Outcome::Failed(why)) => Err(Removal::Failed(why)),
-        Err(other) => Err(Removal::Failed(format!("{other:?}"))),
-    };
-    let line = match entry() {
-        Ok(Some(line)) => line,
-        Ok(None) => return (Removal::NotRegistered, vec![]),
-        Err(removal) => return (removal, vec![]),
-    };
-    let launch: Vec<String> = mcp_binary()
-        .map(|p| p.to_string_lossy().into_owned())
-        .into_iter()
-        .collect();
-    let mut forms = current_launch_forms(&launch);
-    forms.retain(|f| !f.is_empty());
-    if !any_install && !ours_or_gone(&line, &forms) {
-        return (Removal::OtherInstall, cmd);
-    }
-    let mut remove = crate::childenv::command(&cmd[0]);
-    remove.args(&cmd[1..]);
-    let ran = crate::childenv::run_output(remove, crate::childenv::LOCAL_TIMEOUT, 1 << 20);
-    let outcome = match ran {
-        Ok(o) if o.timed_out => Removal::Failed(format!(
-            "{program} did not finish within {} s",
-            crate::childenv::LOCAL_TIMEOUT.as_secs()
-        )),
-        Ok(o) if !o.success() => {
-            Removal::Failed(String::from_utf8_lossy(&o.stderr).trim().to_string())
-        }
-        // The listing, not the exit status, says whether the entry is gone.
-        Ok(_) => match entry() {
-            Ok(None) => Removal::Removed,
-            Ok(Some(_)) => Removal::Failed(format!(
-                "{NAME} is still listed by {program}, perhaps registered in another scope"
-            )),
-            Err(removal) => removal,
-        },
-        Err(e) => Removal::Failed(e.to_string()),
-    };
-    (outcome, cmd)
-}
 
 /// Registers `seyal-mcp` with the agent kind `agent` using the MCP forms its manifest entry
 /// declares (`mcp_list`, `mcp_add`), at the scope that form names. Idempotent. The adapter

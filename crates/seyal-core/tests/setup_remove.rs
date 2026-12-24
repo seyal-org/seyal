@@ -157,7 +157,7 @@ fn an_override_that_emptied_registration_before_remove_existed_still_loads() {
     o.insert("mcp_list".into(), json!([]));
     o.insert("mcp_add".into(), json!([]));
     let json_text = json!({"version": 1, "kinds": {"claude": entry}}).to_string();
-    let toml_text = "id = \"claude\"\nversion = \"1\"\n[launch]\ncommand = [\"claude\"]\n[mcp]\n";
+    let toml_text = "id = \"claude\"\nversion = \"1\"\nengine = 1\n[launch]\ncommand = [\"claude\"]\n[mcp]\n";
     for text in [json_text.as_str(), toml_text] {
         let mut store = Store::default();
         store.load(text, "inline", None).unwrap();
