@@ -1238,6 +1238,35 @@ fn a_rail_tab_list_that_overflows_ends_in_a_counted_tile_and_keeps_every_tab_rea
 }
 
 #[test]
+fn a_compact_rail_draws_no_zero_overflow_tile_and_keeps_the_empty_agents_glyph_clear() {
+    // Compact 420×280: the rail sits under the 54 pt title bar.
+    let rect = [0.0, 54.0, RAIL_WIDTH, 226.0];
+    let mut state = PanelsState::new();
+    state.rail = true;
+    state.navigator = vec![NavigatorRow::Tab(plain_tab(2, None))];
+    let layout = state.sidebar_view(rect);
+    assert_eq!(layout.rows.len(), 1, "{layout:?}");
+    assert!(
+        layout.more.is_none(),
+        "nothing is out of view, so there is no +N tile: {layout:?}"
+    );
+    let empty = layout
+        .agents
+        .empty
+        .expect("the empty agents tile stays on the rail");
+    assert!(
+        layout.add[1] + layout.add[3] <= empty[1] + 0.01,
+        "the add button sits above the empty agents tile: add {:?} empty {empty:?}",
+        layout.add
+    );
+    let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
+    assert!(
+        !words.iter().any(|w| w == "+0"),
+        "the compact rail does not draw +0: {words:?}"
+    );
+}
+
+#[test]
 fn the_scroll_thumb_sits_in_the_margin_beside_the_rows() {
     let rect = [0.0, 52.0, 256.0, 300.0];
     let layout = sidebar_layout_with(rect, 16, 0, SidebarMetrics::default(), &|_| None);

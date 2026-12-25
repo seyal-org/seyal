@@ -443,7 +443,10 @@ impl Runtime {
             let generation = session.generation();
             match sample(&sid) {
                 Err(error)
-                    if matches!(error.code.as_str(), "report_changed" | "screen_changed") =>
+                    if matches!(
+                        error.code.as_str(),
+                        "report_changed" | "screen_changed" | "turn_replaced"
+                    ) =>
                 {
                     session.wait_change(generation, STATE_SAMPLE_RETRY);
                 }

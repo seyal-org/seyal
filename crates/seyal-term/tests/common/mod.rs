@@ -167,7 +167,7 @@ extern "C" fn cleanup() {
 /// name exists, so a run can neither reuse nor delete another run's directory. The name carries
 /// the pid, the start time and a counter.
 fn create_root() -> PathBuf {
-    let base = std::env::temp_dir();
+    let base = socket_safe_temp_dir();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -186,6 +186,22 @@ fn create_root() -> PathBuf {
         }
     }
     panic!("no free test root name in {}", base.display());
+}
+
+/// The physical temporary directory, or `/tmp` when that path is short enough for a Unix socket.
+/// macOS `TMPDIR` is `/private/var/folders/.../T`; a test subdirectory under it can exceed
+/// `sun_path`. `/tmp` resolves to `/private/tmp`.
+fn socket_safe_temp_dir() -> PathBuf {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("the temp directory exists");
+    if base.as_os_str().len() > 40
+        && let Ok(short) = Path::new("/tmp").canonicalize()
+        && short.as_os_str().len() < base.as_os_str().len()
+    {
+        return short;
+    }
+    base
 }
 
 /// Points the process environment at `root`: every variable that decides where a test reads or

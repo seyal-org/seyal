@@ -43,18 +43,30 @@ fn revoking_a_grant_closes_its_sessions_forwards_and_host_connection_and_leaves_
         .unwrap();
     let s2 = pane["session"].as_str().unwrap().to_string();
     c.call("host.connect", json!({"host_id": h})).unwrap();
-    // Ask the OS for a free port. The fake SSH transport does not bind it.
-    let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
-    let f = c
-        .call(
-            "forward.open",
-            json!({"host_id": h, "direction": "local", "listen_port": port, "target_port": 3000}),
-        )
-        .unwrap();
+    // Ask the OS for a free port. The fake SSH transport does not bind it. Another process can
+    // take that port between the probe and `forward.open`, so retry on `port_in_use`.
+    let f = {
+        let mut opened = None;
+        for _ in 0..20 {
+            let port = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port();
+            match c.call(
+                "forward.open",
+                json!({"host_id": h, "direction": "local", "listen_port": port, "target_port": 3000}),
+            ) {
+                Ok(v) => {
+                    opened = Some(v);
+                    break;
+                }
+                Err(seyal_core::client::ClientError::Service(e)) if e.code == "port_in_use" => {}
+                Err(e) => panic!("forward.open: {e}"),
+            }
+        }
+        opened.expect("a free local port for the forward")
+    };
     let sessions = |c: &mut Client| -> Vec<String> {
         c.call("session.list", json!({}))
             .unwrap()

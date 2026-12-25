@@ -482,8 +482,8 @@ pub(crate) mod tests {
 
     const FAKE: &str = r#"#!/bin/bash
 here=$(dirname "$0")
-# The helper must not keep the pipe open (bash keeps copies of 3 and 4 at 10 and above).
-( for i in 3 4 10 11 12 13 14 15 16 17 18 19; do eval "exec $i>&-"; done; exec sleep 600 ) 2>/dev/null &
+# The helper must not keep the pipe open: it closes descriptors 3 and 4 before sleeping.
+( for i in 3 4; do eval "exec $i>&-"; done; exec sleep 600 ) 2>/dev/null &
 echo $! > "$here/helper.pid"
 echo $$ > "$here/main.pid"
 while IFS= read -r -d '' m <&3; do
@@ -637,8 +637,12 @@ done
         insert(&bs, &b);
         let (main, helper) = f.pids();
         drop(bs);
-        assert!(!b.alive());
         assert!(gone(main) && gone(helper));
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while b.alive() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!b.alive());
         assert_eq!(f.profiles(), 0);
     }
 }

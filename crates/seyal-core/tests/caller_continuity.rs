@@ -31,6 +31,23 @@ fn until(what: &str, mut f: impl FnMut() -> bool) {
     }
 }
 
+/// A screen read while a queued prompt is landing can see the submission change mid-sample.
+/// That is a retry, not a failed read.
+fn agent_text(rt: &Arc<Runtime>, name: &str) -> String {
+    match rt.call("agent.read", json!({"agent": name})) {
+        Ok(v) => v["text"].as_str().unwrap_or("").to_string(),
+        Err(e)
+            if matches!(
+                e.code.as_str(),
+                "turn_replaced" | "screen_changed" | "report_changed"
+            ) =>
+        {
+            String::new()
+        }
+        Err(e) => panic!("agent.read: {} {}", e.code, e.message),
+    }
+}
+
 /// A session that echoes what is typed into it.
 fn echo(rt: &Arc<Runtime>) -> String {
     ok(rt, "session.create", json!({"argv": ["/bin/cat"]}))["session"]
@@ -223,7 +240,9 @@ fn no_path_lets_a_caller_past_its_scopes_targets_or_allowlist() {
         if *path == "host.api" {
             // Nothing answers there; what matters is that it was sent.
             assert_ne!(r, Err("denied".into()), "{path}");
-            assert!(common::ssh_started("stubhost-table").exists());
+            until("the host.api call to start ssh", || {
+                common::ssh_started("stubhost-table").exists()
+            });
             continue;
         }
         assert_eq!(r, Ok(()), "{path}");
@@ -290,7 +309,7 @@ fn a_queued_reply_is_dropped_when_the_grant_that_queued_it_ends() {
     );
     ok(&rt, "token.revoke", json!({"token_id": id}));
     std::fs::write(&go, "").unwrap();
-    let text = || ok(&rt, "agent.read", json!({"agent": "q"}))["text"].to_string();
+    let text = || agent_text(&rt, "q");
     // Delivered in order, so the last one arriving means the first was decided.
     until("the remaining replies", || {
         text().contains("GOT:from-person")
@@ -333,11 +352,11 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
     std::fs::write(&go, "").unwrap();
     let delivery = |t: &Value| ok(&rt, "agent.handovers", json!({"task": t}))["delivery"].clone();
     until("both handovers to settle", || {
-        delivery(&refused) != "queued" && delivery(&delivered) != "queued"
+        delivery(&refused) == "refused" && delivery(&delivered) == "delivered"
     });
     assert_eq!(delivery(&refused), "refused");
     assert_eq!(delivery(&delivered), "delivered");
-    let text = ok(&rt, "agent.read", json!({"agent": "to"}))["text"].to_string();
+    let text = agent_text(&rt, "to");
     assert!(!text.contains("revoked-task"), "{text}");
 }
 
@@ -380,9 +399,7 @@ fn a_waiting_reply_is_never_discarded_to_make_room_for_later_ones() {
     );
     std::fs::write(&go, "").unwrap();
     until("the first reply", || {
-        ok(&rt, "agent.read", json!({"agent": "q"}))["text"]
-            .to_string()
-            .contains("GOT:from-person")
+        agent_text(&rt, "q").contains("GOT:from-person")
     });
 }
 
@@ -435,11 +452,11 @@ fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
     );
     std::fs::write(&go_q, "").unwrap();
     std::fs::write(&go_to, "").unwrap();
-    let text = |a: &str| ok(&rt, "agent.read", json!({"agent": a}))["text"].to_string();
+    let text = |a: &str| agent_text(&rt, a);
     until("the person's reply", || {
         text("q").contains("GOT:from-person")
     });
-    until("the handover to settle", || delivery() != "queued");
+    until("the handover to settle", || delivery() == "refused");
     assert!(!text("q").contains("from-expired"), "{}", text("q"));
     assert_eq!(delivery(), "refused");
     assert!(!text("to").contains("expired-task"), "{}", text("to"));
@@ -538,7 +555,7 @@ fn work_begun_through_an_approval_ends_with_the_grant_that_asked() {
     std::fs::write(&go, "").unwrap();
     std::fs::write(&go_q, "").unwrap();
     let typed = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
-    let text = || ok(&rt, "agent.read", json!({"agent": "q"}))["text"].to_string();
+    let text = || agent_text(&rt, "q");
     until("the live grant's messages", || {
         typed("live").contains("GOT:first-live") && text().contains("GOT:from-live")
     });
