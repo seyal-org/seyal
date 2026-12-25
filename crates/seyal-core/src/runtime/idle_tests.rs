@@ -151,13 +151,26 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
     )
     .expect("mail");
     let program = rt.get(&sid).unwrap().pids().1.unwrap();
-    assert!(
-        std::process::Command::new("kill")
-            .arg(program.to_string())
+    let signal = |name: &str| {
+        let status = std::process::Command::new("kill")
+            .args([name, &program.to_string()])
             .status()
-            .unwrap()
-            .success()
+            .unwrap();
+        assert!(status.success());
+    };
+    // Suspended, the shell is in front: the process lives, so the record and its mail stay.
+    signal("-STOP");
+    wait_until("the shell takes the terminal back", || {
+        rt.get(&sid).unwrap().pids().1 != Some(program)
+    });
+    for _ in 0..3 {
+        sweep(&rt);
+    }
+    assert!(
+        rt.x_inner(|i| i.mail.contains_key(&name)),
+        "a suspended agent keeps its mail"
     );
+    signal("-KILL");
     wait_until("the record goes with the program", || {
         sweep(&rt);
         !rt.agents.locked().contains_key(&name)

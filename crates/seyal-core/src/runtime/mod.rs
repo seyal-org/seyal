@@ -1369,6 +1369,26 @@ impl Runtime {
         self.detect_names
             .locked()
             .retain(|sid, _| live.contains(sid));
+        // Ending a record deletes its mail and delegations, so missing the program once is not
+        // enough: while its process lives (suspended, or a lookup that failed) the record stays.
+        // The name ends in the process id it was detected with.
+        for (sid, name) in self.observed_agents.locked().iter() {
+            let alive = name
+                .rsplit_once('-')
+                .and_then(|(_, hex)| u32::from_str_radix(hex, 16).ok())
+                .is_some_and(|pid| crate::platform::sys::exists(pid as i32));
+            if alive
+                && live.contains(sid)
+                && !detected.contains_key(sid)
+                && self
+                    .agents
+                    .locked()
+                    .get(name)
+                    .is_some_and(|a| a.session == *sid)
+            {
+                detected.insert(sid.clone(), name.clone());
+            }
+        }
         let gone: Vec<(String, String)> = {
             let mut observed = self.observed_agents.locked();
             let gone = observed
