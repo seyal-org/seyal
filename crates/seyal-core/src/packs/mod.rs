@@ -36,6 +36,7 @@ pub(crate) mod remote;
 #[cfg(test)]
 mod repair_tests;
 pub(crate) mod review;
+pub(crate) mod session_records;
 pub(crate) mod store_files;
 pub(crate) mod teamwork;
 

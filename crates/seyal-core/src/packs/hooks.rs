@@ -1,5 +1,5 @@
 //! The extension points core offers a pack, and the registry core iterates. Core never names a
-//! pack here: it asks every registered pack that is switched on.
+//! pack here: it asks every registered pack that is switched on, or every one where a hook says so.
 //!
 //! ## Migrating a pack to hooks (checklist)
 //! 1. Put the pack's runtime state in one struct owned by a type implementing [`PackHooks`]
@@ -7,11 +7,13 @@
 //!    its field from `Runtime`.
 //! 2. Implement `handles` + `call` for its actions, and delete its arm in `Runtime::call_core`.
 //! 3. Move each direct call into the matching hook: events (`on_event`), session end
-//!    (`on_session_end`), timers (`tick`, with `tick_interval`), `flush`/`retry_saves`, `shutdown`,
-//!    `privacy_delete`, `health`, `live_objects` and `handoff_blockers`, plus `action_scope` for
-//!    dynamic actions. Delete the direct call site.
+//!    (`on_session_end`), input to and closing of a session (`on_session_input`,
+//!    `on_session_forget`), timers (`tick`, with `tick_interval`), `flush`/`retry_saves`,
+//!    `shutdown`, `privacy_delete`, `health`, `live_objects` and `handoff_blockers`, plus
+//!    `action_scope` for dynamic actions. Delete the direct call site.
 //! 4. Register it in [`builtin`]: one line. Its owner rules and `packs.<id>` setting already exist.
-//! 5. With the pack on, behaviour must be identical to before; with it off its hooks never run.
+//! 5. With the pack on, behaviour must be identical to before; with it off its hooks never run,
+//!    except those documented as asked of every pack.
 //!    Add the off/on cases to `tests/packs.rs`.
 //!
 //! Hooks are called with no runtime lock held, from any thread, and a panic in one is contained
@@ -98,6 +100,15 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     fn on_event(&self, _ctx: &PackCtx, _event: &Event) {}
     /// A terminal session ended.
     fn on_session_end(&self, _ctx: &PackCtx, _session: &str) {}
+    /// Input is about to be sent to a session through an action (`typed`: as keystrokes). The input
+    /// path: asked of every pack, on or off, so that it costs no settings lock; an implementation
+    /// returns at once when it has nothing to do with the session, reads no pack state, and takes
+    /// no lock ranked before `sessions`.
+    fn on_session_input(&self, _ctx: &PackCtx, _session: &str, _bytes: &[u8], _typed: bool) {}
+    /// A person or program asked to close a session: drop what is kept about it. Asked of every
+    /// pack, on or off, before the close proceeds (`on_session_end` comes after a session ended by
+    /// itself or by the close, and only reaches packs that are on).
+    fn on_session_forget(&self, _ctx: &PackCtx, _session: &str) {}
     /// How often `tick` should run; `None` registers no timer at all.
     fn tick_interval(&self) -> Option<Duration> {
         None
@@ -330,6 +341,25 @@ impl PackRegistry {
         for h in self.on(rt) {
             crate::runtime::state::contain(rt, h.id(), || {
                 h.on_session_end(&PackCtx::new(rt), session)
+            });
+        }
+    }
+
+    /// Input for a session, told to every pack. Not filtered by state: this is the input path, and
+    /// asking takes the settings lock.
+    pub(crate) fn on_session_input(&self, rt: &Runtime, session: &str, bytes: &[u8], typed: bool) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_session_input(&PackCtx::new(rt), session, bytes, typed)
+            });
+        }
+    }
+
+    /// A session is about to be closed on request, told to every pack.
+    pub(crate) fn on_session_forget(&self, rt: &Runtime, session: &str) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_session_forget(&PackCtx::new(rt), session)
             });
         }
     }

@@ -914,8 +914,6 @@ const PACK_STATE_ON_RUNTIME: &[HeldOnRuntime] = &[
             "dir: Option<PathBuf>",
             "buffers: Mutex<paste::Buffers>",
             "modes: Mutex<HashMap<String, copymode::CopyMode>>",
-            "recorders: Mutex<HashMap<String, Rec>>",
-            "captures: Mutex<HashMap<String, capture::Active>>",
             "config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>",
             "workspace_colors: Mutex<BTreeMap<String, String>>",
             "environments: Mutex<BTreeMap<String, crate::remote::environments::Spec>>",

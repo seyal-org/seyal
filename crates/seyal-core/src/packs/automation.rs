@@ -7,7 +7,8 @@
 //! 100 ms) sweeps finished jobs and, every 500 ms, runs the scheduler driver, which does work only
 //! when a schedule or a subscription exists. Schedules, subscriptions and saved tools live in the
 //! pack's `more/` file (`automation.json`), opened at start with the other `more/` files; the flow
-//! roots are core's (they authorize paths for every pack).
+//! roots are core's (they authorize paths for every pack). Tape recordings and captures are in
+//! `session_records`.
 
 use std::{
     collections::HashSet,
@@ -22,7 +23,10 @@ use std::{
 use super::ctx::{PackCtx, PackRunCtx};
 use serde_json::{Value, json};
 
-use super::{Owner, PackState, hooks::PackHooks, owner_of, store_files::AutomationData};
+use super::{
+    Owner, PackState, hooks::PackHooks, owner_of, session_records::SessionRecords,
+    store_files::AutomationData,
+};
 use crate::{
     jobs::{Jobs, command_line},
     runtime::{CallResult, Runtime, err, more_store::Pack},
@@ -42,6 +46,8 @@ pub(crate) struct AutomationPack {
     file: Arc<Pack<AutomationData>>,
     /// Schedules and subscriptions with a firing on the worker pool right now.
     pub(super) inflight: Mutex<HashSet<String>>,
+    /// Tape recordings and captures of live sessions.
+    records: SessionRecords,
 }
 
 impl AutomationPack {
@@ -52,6 +58,7 @@ impl AutomationPack {
             ticks: AtomicU32::new(0),
             file,
             inflight: Mutex::default(),
+            records: SessionRecords::default(),
         }
     }
 
@@ -80,6 +87,11 @@ impl Runtime {
     /// Automation's `more/` file (schedules, subscriptions, saved tools).
     pub(crate) fn automation_file(&self) -> &Pack<AutomationData> {
         &self.packs.automation().file
+    }
+
+    /// The tape recordings and captures of live sessions.
+    pub(crate) fn session_records(&self) -> &SessionRecords {
+        &self.packs.automation().records
     }
 }
 
@@ -122,6 +134,15 @@ impl PackHooks for AutomationPack {
         }
     }
 
+    fn on_session_input(&self, ctx: &PackCtx, session: &str, bytes: &[u8], typed: bool) {
+        self.records
+            .note_input(session, bytes, typed, || ctx.session(session));
+    }
+
+    fn on_session_forget(&self, _ctx: &PackCtx, session: &str) {
+        self.records.forget(session);
+    }
+
     fn tick_interval(&self) -> Option<Duration> {
         Some(Duration::from_millis(100))
     }
@@ -148,6 +169,7 @@ impl PackHooks for AutomationPack {
     fn repair(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
         crate::unpoison!(out, "more_inflight" => self.inflight);
+        out.extend(self.records.repair());
         out
     }
 

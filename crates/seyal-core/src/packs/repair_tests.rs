@@ -11,7 +11,7 @@ use crate::{
     sync::LockExt,
 };
 
-fn off(rt: &Arc<Runtime>, packs: &[&str]) {
+pub(super) fn off(rt: &Arc<Runtime>, packs: &[&str]) {
     for p in packs {
         rt.call(
             "settings.set",
@@ -23,7 +23,7 @@ fn off(rt: &Arc<Runtime>, packs: &[&str]) {
 }
 
 /// The names `core.health` says the latest contained panic had poisoned.
-fn repaired(rt: &Arc<Runtime>) -> Vec<String> {
+pub(super) fn repaired(rt: &Arc<Runtime>) -> Vec<String> {
     let h = rt.call("core.health", json!({})).unwrap();
     let last = h["faults"].as_array().unwrap().last().unwrap().clone();
     serde_json::from_value(last["repaired_locks"].clone()).unwrap()

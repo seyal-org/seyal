@@ -103,6 +103,8 @@ Core defines a small set of extension points. Packs register; core iterates over
 | `handles(action)` / `call` | The per-domain arms in the central dispatch |
 | `on_event(event)` | Every emitted event going straight to plugin dispatch |
 | `on_session_end(session)` | Session end scanning the task table |
+| `on_session_input(session, bytes)` | Every input action adding to a tape recording. Asked of every pack, on or off, with no settings lock on the input path |
+| `on_session_forget(session)` | `session.close` dropping recordings and captures before it proceeds. Asked of every pack, on or off |
 | `tick(now)` with a declared interval | Supervisor and scheduler loops calling job, timeline and dispatch sweeps |
 | `health()`, `flush()`, `retry_saves()` | Persistence code naming each pack store |
 | `repair()` | Core clearing a pack's locks after a contained panic. Asked of every pack, on or off |

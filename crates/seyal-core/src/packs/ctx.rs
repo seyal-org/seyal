@@ -31,6 +31,11 @@ impl<'a> PackCtx<'a> {
         self.rt.st.dir.as_deref()
     }
 
+    /// The live session `id`. Takes the `sessions` lock for the lookup.
+    pub(crate) fn session(&self, id: &str) -> Option<Arc<crate::session::Session>> {
+        self.rt.get(id).ok()
+    }
+
     /// Escape hatch: the raw runtime. Counted debt (see the module docs).
     pub(crate) fn as_runtime(&self) -> &Runtime {
         self.rt
