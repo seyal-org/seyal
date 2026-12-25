@@ -1,5 +1,5 @@
 //! The extension points core offers a pack, and the registry core iterates. Core never names a
-//! pack here: it asks every registered pack that is switched on.
+//! pack here: it asks every registered pack that is switched on, or every one where a hook says so.
 //!
 //! ## Migrating a pack to hooks (checklist)
 //! 1. Put the pack's runtime state in one struct owned by a type implementing [`PackHooks`]
@@ -7,15 +7,21 @@
 //!    its field from `Runtime`.
 //! 2. Implement `handles` + `call` for its actions, and delete its arm in `Runtime::call_core`.
 //! 3. Move each direct call into the matching hook: events (`on_event`), session end
-//!    (`on_session_end`), timers (`tick`, with `tick_interval`), `flush`/`retry_saves`, `shutdown`,
-//!    `privacy_delete`, `health`, `live_objects` and `handoff_blockers`, plus `action_scope` for
-//!    dynamic actions. Delete the direct call site.
+//!    (`on_session_end`), input to and closing of a session (`on_session_input`,
+//!    `on_session_forget`), timers (`tick`, with `tick_interval`), `flush`/`retry_saves`,
+//!    `shutdown`, `privacy_delete`, `health`, `live_objects` and `handoff_blockers`, plus
+//!    `action_scope` for dynamic actions. Delete the direct call site.
 //! 4. Register it in [`builtin`]: one line. Its owner rules and `packs.<id>` setting already exist.
-//! 5. With the pack on, behaviour must be identical to before; with it off its hooks never run.
+//! 5. With the pack on, behaviour must be identical to before; with it off its hooks never run,
+//!    except those documented as asked of every pack.
 //!    Add the off/on cases to `tests/packs.rs`.
 //!
 //! Hooks are called with no runtime lock held, from any thread, and a panic in one is contained
-//! to the pack. They must not assume the Unix socket transport and receive a caller by reference
+//! to the pack. The exception is the hooks about one agent (`on_agent_closed`, `on_agent_renamed`,
+//! `agent_facts`, `checkpoint_dir`): core calls them while it changes or reads the agent, with
+//! `agents` or `ext.inner` held, so that a pack's part of a change is never seen without core's.
+//! They take the pack's own leaf lock (`rank::PACK_LEAF`) at most, and nothing else: no settings,
+//! no event, no file. They must not assume the Unix socket transport and receive a caller by reference
 //! so identity can grow without changing a signature.
 
 use std::{
@@ -30,6 +36,7 @@ use serde_json::Value;
 use super::{
     PackState,
     ctx::{PackCtx, PackRunCtx},
+    slots::Slots,
 };
 use crate::{
     access::Caller,
@@ -71,6 +78,34 @@ impl StoreStatus {
 /// shown name apart.
 pub(crate) type BroadcastGroup = (String, (String, Option<String>));
 
+/// What a pack marked when an agent ended, for the `orphaned_tasks` of `agent.closed`.
+#[derive(Default)]
+pub(crate) struct AgentClosed {
+    /// Open work the agent had been given.
+    pub as_child: Vec<Value>,
+    /// Open work the agent had given.
+    pub as_parent: Vec<Value>,
+}
+
+/// What a pack knows about one agent that core's own agent views show.
+#[derive(Default)]
+pub(crate) struct AgentFacts {
+    pub unread_mail: usize,
+    pub queued_replies: usize,
+    /// Ids of open tasks at either end of which the agent is.
+    pub open_tasks: Vec<String>,
+}
+
+/// One entry a pack adds to the person's inbox (`inbox.list`).
+pub(crate) struct InboxEntry {
+    /// What marks it read: a new key is unread again.
+    pub key: String,
+    pub kind: &'static str,
+    pub id: String,
+    pub title: String,
+    pub at_ms: u64,
+}
+
 /// What a pack gives core. Every method defaults to doing nothing. `freeze`, `rollback`, `repair`
 /// and `get` have no core call site yet: each arrives with the first pack that needs it.
 #[allow(dead_code)]
@@ -98,6 +133,46 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     fn on_event(&self, _ctx: &PackCtx, _event: &Event) {}
     /// A terminal session ended.
     fn on_session_end(&self, _ctx: &PackCtx, _session: &str) {}
+    /// Input is about to be sent to a session through an action (`typed`: as keystrokes). The input
+    /// path: asked of every pack, on or off, so that it costs no settings lock; an implementation
+    /// returns at once when it has nothing to do with the session, reads no pack state, and takes
+    /// no lock ranked before `sessions`.
+    fn on_session_input(&self, _ctx: &PackCtx, _session: &str, _bytes: &[u8], _typed: bool) {}
+    /// A person or program asked to close a session: drop what is kept about it. Asked of every
+    /// pack, on or off, before the close proceeds (`on_session_end` comes after a session ended by
+    /// itself or by the close, and only reaches packs that are on).
+    fn on_session_forget(&self, _ctx: &PackCtx, _session: &str) {}
+    /// Core removed the agent `name` in `session` from its table: mark what was open with it, drop
+    /// what is kept under its name, and say what was marked. Asked of every pack, on or off, with
+    /// `agents` held (see the module doc). The agent's slots go with core's record of it.
+    fn on_agent_closed(&self, _name: &str, _session: &str) -> AgentClosed {
+        AgentClosed::default()
+    }
+    /// The agent `from` is called `to` now. Asked of every pack, on or off, with `agents` held.
+    /// The agent's slots have moved already.
+    fn on_agent_renamed(&self, _from: &str, _to: &str) {}
+    /// An `agent.cancel` that named one of the pack's tasks was carried out on `session`; the agent
+    /// was seen to stop, or not. Asked of every pack, on or off.
+    fn on_agent_cancel(&self, _session: &str, _task: &str, _confirmed: bool) {}
+    /// What the pack knows about an agent; `slots` when the caller has its record (and holds
+    /// `ext.inner`). Asked of every pack, on or off.
+    fn agent_facts(&self, _name: &str, _session: &str, _slots: Option<&Slots>) -> AgentFacts {
+        AgentFacts::default()
+    }
+    /// The directory to snapshot as the agent these slots belong to ends a turn. Asked of every
+    /// pack, on or off, with `ext.inner` held: the turn is counted in the same step.
+    fn checkpoint_dir(&self, _slots: &Slots) -> Option<PathBuf> {
+        None
+    }
+    /// The sessions that gave and received task `task`, if it is this pack's: what the gate of a
+    /// pane's own token decides by. Asked of every pack, on or off.
+    fn task_ends(&self, _task: &str) -> Option<(String, String)> {
+        None
+    }
+    /// What the pack has to tell the person. Asked of every pack, on or off.
+    fn inbox_items(&self) -> Vec<InboxEntry> {
+        Vec::new()
+    }
     /// How often `tick` should run; `None` registers no timer at all.
     fn tick_interval(&self) -> Option<Duration> {
         None
@@ -112,7 +187,9 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     fn flush(&self) {}
     /// Write again what an earlier failed save left in memory.
     fn retry_saves(&self) {}
-    /// Make its poisoned locks usable again; names the ones that were poisoned.
+    /// Make its poisoned locks usable again; names the ones that were poisoned. Asked of every
+    /// pack, on or off: an off pack still holds its locks, and core may take one of them. Called
+    /// while a panic is being contained, so it must not panic and must not load a lazy state.
     fn repair(&self) -> Vec<&'static str> {
         Vec::new()
     }
@@ -178,6 +255,11 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     fn live_objects(&self) -> Vec<Value> {
         Vec::new()
     }
+    /// Whether it holds work that runs by itself (a schedule, automatic dispatch), for
+    /// `power.report`. Asked of every pack, on or off.
+    fn standing_work(&self) -> bool {
+        false
+    }
     /// Reasons a live handoff must not go ahead.
     fn handoff_blockers(&self) -> Vec<String> {
         Vec::new()
@@ -185,34 +267,68 @@ pub(crate) trait PackHooks: Any + Send + Sync {
 }
 
 /// The registered packs. Built once with the runtime.
-pub(crate) struct PackRegistry(Vec<Arc<dyn PackHooks>>, Arc<super::review::ReviewPack>);
+pub(crate) struct PackRegistry {
+    all: Vec<Arc<dyn PackHooks>>,
+    review: Arc<super::review::ReviewPack>,
+    teamwork: Arc<super::teamwork::TeamworkPack>,
+    automation: Arc<super::automation::AutomationPack>,
+}
 
 /// Every pack that has been moved onto hooks. Add one line per migrated pack. `state_dir` is the
 /// runtime's state directory and `ext_dir` its `ext` subdirectory (`None` when it keeps nothing
-/// on disk).
-pub(crate) fn builtin(state_dir: Option<&Path>, ext_dir: Option<PathBuf>) -> PackRegistry {
-    let review = Arc::new(super::review::ReviewPack::new(state_dir));
-    PackRegistry(
-        vec![
+/// on disk); `files` are the packs' own `more/` files, already open.
+pub(crate) fn builtin(
+    state_dir: Option<&Path>,
+    ext_dir: Option<PathBuf>,
+    files: super::store_files::PackFiles,
+) -> PackRegistry {
+    let review = Arc::new(super::review::ReviewPack::new(state_dir, files.review));
+    let teamwork = Arc::new(super::teamwork::TeamworkPack::new(
+        state_dir,
+        files.teamwork,
+    ));
+    let automation = Arc::new(super::automation::AutomationPack::new(files.automation));
+    PackRegistry {
+        all: vec![
             Arc::new(super::browser::BrowserPack::default()),
             review.clone(),
-            Arc::new(super::remote::RemotePack::new(ext_dir.clone())),
-            Arc::new(super::plugins::PluginsPack::new(ext_dir)),
-            Arc::new(super::automation::AutomationPack::default()),
-            Arc::new(super::teamwork::TeamworkPack::default()),
+            Arc::new(super::remote::RemotePack::new(
+                ext_dir.clone(),
+                files.remote,
+            )),
+            Arc::new(super::plugins::PluginsPack::new(ext_dir, files.plugins)),
+            automation.clone(),
+            teamwork.clone(),
         ],
         review,
-    )
+        teamwork,
+        automation,
+    }
 }
 
 impl PackRegistry {
     /// The Review pack, concretely: it owns the work store that `Runtime::work` hands out.
     pub(crate) fn review(&self) -> &super::review::ReviewPack {
-        &self.1
+        &self.review
+    }
+
+    /// The Teamwork pack, concretely: it owns the usage ledger.
+    pub(crate) fn teamwork(&self) -> &super::teamwork::TeamworkPack {
+        &self.teamwork
+    }
+
+    /// The Automation pack, concretely: it owns the schedules and what is firing.
+    pub(crate) fn automation(&self) -> &super::automation::AutomationPack {
+        &self.automation
+    }
+
+    /// Whether any pack, on or off, holds work that runs by itself.
+    pub(crate) fn standing_work(&self) -> bool {
+        self.all.iter().any(|h| h.standing_work())
     }
 
     pub(crate) fn get(&self, id: &str) -> Option<&Arc<dyn PackHooks>> {
-        self.0.iter().find(|h| h.id() == id)
+        self.all.iter().find(|h| h.id() == id)
     }
 
     /// The registered pack `id` as its own type (a pack's own code reaching its own state).
@@ -223,14 +339,14 @@ impl PackRegistry {
 
     /// The packs that are on, as hooks.
     fn on<'a>(&'a self, rt: &'a Runtime) -> impl Iterator<Item = &'a Arc<dyn PackHooks>> {
-        self.0
+        self.all
             .iter()
             .filter(|h| rt.pack_state(h.id()) == PackState::On)
     }
 
     /// Starts each pack's standing work. Every pack is told, on or off: it checks for itself.
     pub(crate) fn boot(&self, rt: &Arc<Runtime>) {
-        for h in &self.0 {
+        for h in &self.all {
             crate::runtime::state::contain(rt, h.id(), || h.boot(&PackRunCtx::new(rt)));
         }
     }
@@ -243,7 +359,7 @@ impl PackRegistry {
 
     /// Service shutdown: how many objects the packs stopped. Reaches every pack, on or off.
     pub(crate) fn stop_work(&self, rt: &Runtime, grace: Duration) -> usize {
-        self.0
+        self.all
             .iter()
             .map(|h| crate::runtime::state::contain(rt, h.id(), || h.stop_work(grace)).unwrap_or(0))
             .sum()
@@ -252,23 +368,23 @@ impl PackRegistry {
     /// What every pack runs now. Not filtered by state: an off pack has stopped its objects, and
     /// callers on a hot path must not take the settings lock.
     pub(crate) fn live_objects(&self) -> Vec<Value> {
-        self.0.iter().flat_map(|h| h.live_objects()).collect()
+        self.all.iter().flat_map(|h| h.live_objects()).collect()
     }
 
     pub(crate) fn privacy_export(&self, kind: &str) -> Option<Value> {
-        self.0.iter().find_map(|h| h.privacy_export(kind))
+        self.all.iter().find_map(|h| h.privacy_export(kind))
     }
 
     pub(crate) fn locks(&self, repair: bool) -> Vec<&'static str> {
-        self.0.iter().flat_map(|h| h.locks(repair)).collect()
+        self.all.iter().flat_map(|h| h.locks(repair)).collect()
     }
 
     pub(crate) fn write_failures(&self) -> Vec<Value> {
-        self.0.iter().flat_map(|h| h.write_failures()).collect()
+        self.all.iter().flat_map(|h| h.write_failures()).collect()
     }
 
     pub(crate) fn handler(&self, action: &str) -> Option<&Arc<dyn PackHooks>> {
-        self.0.iter().find(|h| h.handles(action))
+        self.all.iter().find(|h| h.handles(action))
     }
 
     /// Runs `action` in the pack that serves it.
@@ -293,6 +409,92 @@ impl PackRegistry {
         }
     }
 
+    /// Input for a session, told to every pack. Not filtered by state: this is the input path, and
+    /// asking takes the settings lock.
+    pub(crate) fn on_session_input(&self, rt: &Runtime, session: &str, bytes: &[u8], typed: bool) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_session_input(&PackCtx::new(rt), session, bytes, typed)
+            });
+        }
+    }
+
+    /// A session is about to be closed on request, told to every pack.
+    pub(crate) fn on_session_forget(&self, rt: &Runtime, session: &str) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_session_forget(&PackCtx::new(rt), session)
+            });
+        }
+    }
+
+    /// Tells every pack an agent was closed, and gathers what they marked.
+    pub(crate) fn on_agent_closed(&self, rt: &Runtime, name: &str, session: &str) -> AgentClosed {
+        let mut all = AgentClosed::default();
+        for h in &self.all {
+            let one =
+                crate::runtime::state::contain(rt, h.id(), || h.on_agent_closed(name, session))
+                    .unwrap_or_default();
+            all.as_child.extend(one.as_child);
+            all.as_parent.extend(one.as_parent);
+        }
+        all
+    }
+
+    pub(crate) fn on_agent_renamed(&self, rt: &Runtime, from: &str, to: &str) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || h.on_agent_renamed(from, to));
+        }
+    }
+
+    pub(crate) fn on_agent_cancel(&self, rt: &Runtime, session: &str, task: &str, confirmed: bool) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_agent_cancel(session, task, confirmed)
+            });
+        }
+    }
+
+    pub(crate) fn agent_facts(
+        &self,
+        rt: &Runtime,
+        name: &str,
+        session: &str,
+        slots: Option<&Slots>,
+    ) -> AgentFacts {
+        let mut all = AgentFacts::default();
+        for h in &self.all {
+            let one =
+                crate::runtime::state::contain(rt, h.id(), || h.agent_facts(name, session, slots))
+                    .unwrap_or_default();
+            all.unread_mail += one.unread_mail;
+            all.queued_replies += one.queued_replies;
+            all.open_tasks.extend(one.open_tasks);
+        }
+        all
+    }
+
+    pub(crate) fn checkpoint_dir(&self, rt: &Runtime, slots: &Slots) -> Option<PathBuf> {
+        self.all.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.checkpoint_dir(slots)).flatten()
+        })
+    }
+
+    pub(crate) fn task_ends(&self, rt: &Runtime, task: &str) -> Option<(String, String)> {
+        self.all.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.task_ends(task)).flatten()
+        })
+    }
+
+    pub(crate) fn inbox_items(&self, rt: &Runtime) -> Vec<InboxEntry> {
+        self.all
+            .iter()
+            .flat_map(|h| {
+                crate::runtime::state::contain(rt, h.id(), || h.inbox_items()).unwrap_or_default()
+            })
+            .collect()
+    }
+
     /// Runs each on pack's `tick` when its declared interval has come round. `count` is the
     /// supervisor's 100 ms tick number.
     pub(crate) fn tick(&self, rt: &Arc<Runtime>, count: u32) {
@@ -310,26 +512,26 @@ impl PackRegistry {
     /// Pending writes reach disk whether the pack is on or off: a store can outlive the switch
     /// (another pack may still use it) and a write never waits for it.
     pub(crate) fn flush(&self, rt: &Runtime) {
-        for h in &self.0 {
+        for h in &self.all {
             crate::runtime::state::contain(rt, h.id(), || h.flush());
         }
     }
 
     pub(crate) fn retry_saves(&self, rt: &Runtime) {
-        for h in &self.0 {
+        for h in &self.all {
             crate::runtime::state::contain(rt, h.id(), || h.retry_saves());
         }
     }
 
     /// A state-directory handoff reaches every pack's stores, on or off.
     pub(crate) fn freeze(&self, rt: &Runtime, reason: &str) {
-        for h in &self.0 {
+        for h in &self.all {
             crate::runtime::state::contain(rt, h.id(), || h.freeze(reason));
         }
     }
 
     pub(crate) fn thaw(&self, rt: &Runtime, reason: &str) {
-        for h in &self.0 {
+        for h in &self.all {
             crate::runtime::state::contain(rt, h.id(), || h.thaw(reason));
         }
     }
@@ -340,7 +542,7 @@ impl PackRegistry {
         store: &str,
         dir: &Path,
     ) -> Option<Result<PathBuf, String>> {
-        self.0.iter().find_map(|h| {
+        self.all.iter().find_map(|h| {
             crate::runtime::state::contain(rt, h.id(), || h.rollback(store, dir)).flatten()
         })
     }
@@ -348,14 +550,14 @@ impl PackRegistry {
     /// Service shutdown reaches every pack, on or off: an off pack holds nothing, and the call is
     /// cheap for one that never started.
     pub(crate) fn shutdown(&self, rt: &Runtime) {
-        for h in &self.0 {
+        for h in &self.all {
             crate::runtime::state::contain(rt, h.id(), || h.shutdown());
         }
     }
 
     pub(crate) fn privacy_delete(&self, rt: &Runtime, kind: &str) -> Option<Vec<String>> {
         // Privacy deletion reaches an off pack's stores too.
-        self.0.iter().find_map(|h| {
+        self.all.iter().find_map(|h| {
             crate::runtime::state::contain(rt, h.id(), || h.privacy_delete(kind)).flatten()
         })
     }
@@ -373,20 +575,21 @@ impl PackRegistry {
         // Every pack answers, on or off: a scope is metadata, and the call itself refuses with
         // `disabled` for a pack that is off (a plugin action must not read as unknown).
         let _ = rt;
-        self.0.iter().find_map(|h| h.action_scope(caller, action))
+        self.all.iter().find_map(|h| h.action_scope(caller, action))
     }
 }
 
 impl PackRegistry {
-    /// Poisoned locks of every pack that is on, made usable again.
-    pub(crate) fn repair(&self, rt: &Runtime) -> Vec<&'static str> {
-        self.on(rt).flat_map(|h| h.repair()).collect()
+    /// Poisoned locks of every pack, on or off, made usable again. Not contained: `contain` itself
+    /// calls this.
+    pub(crate) fn repair(&self) -> Vec<&'static str> {
+        self.all.iter().flat_map(|h| h.repair()).collect()
     }
 
     /// The store state of every pack, on or off, in registration order.
     pub(crate) fn store_status(&self, rt: &Runtime) -> StoreStatus {
         let mut all = StoreStatus::default();
-        for h in &self.0 {
+        for h in &self.all {
             let s =
                 crate::runtime::state::contain(rt, h.id(), || h.store_status()).unwrap_or_default();
             all.poisoned.extend(s.poisoned);

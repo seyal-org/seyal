@@ -35,19 +35,13 @@ build() { # name sha
     else
         git -C "$repo" worktree add -q --detach "$dir" "$2"
     fi
-    # A revision from before the engine patches would inherit this checkout's cargo config, and with
-    # it the patched engine. Give it the unpatched pinned source instead.
-    stock=
-    pinned="$repo/crates/seyal-core/engine-patches/COMMIT"
-    if [ ! -f "$dir/.cargo/config.toml" ] && [ -f "$repo/.cargo/config.toml" ] && [ -f "$pinned" ]; then
-        stock="$repo/worktrees/perf-gate-engine-stock"
-        if [ ! -f "$stock/build.zig" ]; then
-            git init -q "$stock"
-            git -C "$stock" fetch -q --depth 1 --no-tags https://github.com/ghostty-org/ghostty "$(cat "$pinned")"
-            git -C "$stock" checkout -q --detach FETCH_HEAD
-        fi
+    # A revision without a cargo config of its own would inherit this checkout's, and with it this
+    # checkout's engine, while being measured as the old one.
+    if [ ! -f "$dir/.cargo/config.toml" ] && [ -f "$repo/.cargo/config.toml" ]; then
+        echo "$2 has no .cargo/config.toml, so inside $repo it would be built with this checkout's engine; compare it with scripts/perf-baseline.sh --tree from a checkout outside the repository" >&2
+        exit 1
     fi
-    (cd "$dir" && { [ -z "$stock" ] || export GHOSTTY_SOURCE_DIR="$stock"; } &&
+    (cd "$dir" &&
         sh crates/seyal-core/scripts/with-zig.sh sh -c "cd '$dir' && cargo build --release --locked -p seyal-term" >&2)
 }
 grep -qx '/worktrees/' "$common/info/exclude" 2>/dev/null || { echo "add /worktrees/ to .git/info/exclude first" >&2; exit 1; }

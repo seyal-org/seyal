@@ -27,7 +27,7 @@ impl ApplicationHandler<UserEvent> for App {
         self.refresh_agent_status();
         let (width, height) = self.initial_window_size;
         let attributes = Window::default_attributes()
-            .with_title("Seyal Terminal")
+            .with_title(seyal_client::channel::WINDOW_TITLE)
             .with_visible(false)
             .with_inner_size(winit::dpi::LogicalSize::new(width, height));
         #[cfg(target_os = "macos")]
@@ -119,7 +119,10 @@ impl ApplicationHandler<UserEvent> for App {
         #[cfg(feature = "embedded")]
         // One human switch, Integrate with installed agents (`mcp.grant`), also decides whether
         // the tool server is registered; `integrations.auto_register` is the finer TOML control.
-        if auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok()) {
+        // A development build never registers itself: `seyalctl setup` still does it on request.
+        if seyal_client::channel::RELEASE
+            && auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok())
+        {
             let proxy = proxy.clone();
             match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
             {

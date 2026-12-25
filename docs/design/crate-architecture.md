@@ -1,6 +1,6 @@
 # Crate architecture and structural improvements — plan
 
-**Status:** proposal for owner decision. Nothing here is implemented.
+**Status:** plan. Its recommendations are accepted; Phase 1 (packs as modules) is partly built, see "Where Phase 1 stands" in section 4. No crate has been split out.
 **Read on:** `core/packs` at `f15e24b2e` (worktree `worktrees/core-packs`), 2026-12-23.
 **Number labels:** **[M]** measured for this note, **[R]** reported by the owner and not re-measured, **[E]** estimate.
 **Not measured:** no build, clippy or test was timed. Machine load was 50 to 57 throughout (limit 20), so every time figure is [R] or [E]. Phase 0 exists to replace them.
@@ -284,6 +284,14 @@ Migration: a script generates the declarations from today's lists and a test pro
 | 3. Leaf crates | `seyal-platform`, `seyal-agents`, `seyal-terminal` | #86 review done; no `debt` line touching the moved domain | Each builds and tests alone; action schema dump and MCP tool list identical before and after |
 | 4. Kernel and packs | `seyal-kernel`, `seyal-service`, one pilot pack, measure, then the rest one PR each | `PackHooks` and the context traits unchanged for 3 weeks; pilot pack names `Runtime` nowhere | Pilot meets the check-time target or the phase stops |
 | 5. Runtime behaviour | 3.4, 3.5, 3.6, then 3.7 | Compatibility baseline merged | Per item, with its own design note where authority or recovery changes |
+
+**Where Phase 1 stands.**
+
+| Exit condition | State |
+|---|---|
+| Six packs on hooks | Met |
+| No pack field on `Runtime` | Met in state, not in name: `ext`, `more` and `sx` are still fields but hold only core state. `ext`: core's agents, with approval routing; what a pack keeps about one agent is an opaque slot in that agent's record. Tasks, fans and mail are Teamwork's, review comments and shipping plans Review's, each behind the pack's own lock. `more` and `sx`: core's own `more/` file and live state; configuration, buffers and copy mode (with the `[environments]` tables, which the protected-paste check reads). Each pack holds its own `more/` file, and Automation the tape recordings and captures. `tests/architecture.rs` lists every member of these fields with its type; the lists may only shrink |
+| Core suite passes with every pack off | No failure outside a pack refusal: `scripts/test-core-only.sh` runs the suite with all six locked off, weekly on Linux, and `scripts/test-packs.txt` lists the 575 tests a locked pack refuses. 412 of them test that pack. The other 163 test something else and need a pack on the way, so they do not check core in this run; moving them off the pack is open. `tests/packs_core_only.rs` checks the core functions with all six off |
 
 Phase 5 touches `server.rs`, the protocol and term; it can run beside phases 3 and 4. Phase 2's test work can run beside phase 1. Phases 3 and 4 are strictly ordered.
 

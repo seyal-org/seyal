@@ -12,6 +12,7 @@
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod bulk;
+pub mod channel;
 mod client;
 mod error;
 mod subscription;

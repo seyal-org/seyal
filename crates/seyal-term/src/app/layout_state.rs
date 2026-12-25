@@ -199,7 +199,19 @@ impl App {
         };
         let mut layout_changed = false;
         let mut reap_after = false;
+        let mut clipboard_written = false;
+        let mut program_refused = false;
         for e in items {
+            let replayed = e["replayed"] == true;
+            match e["kind"].as_str().filter(|_| !replayed) {
+                Some("clipboard.written") => clipboard_written = true,
+                // A program's OSC 52 request the policy refused (an agent's own write gets
+                // its error from the call).
+                Some("clipboard.denied") => {
+                    program_refused |= e["data"]["session"].as_str().is_some();
+                }
+                _ => {}
+            }
             self.event_seq = self.event_seq.max(e["seq"].as_u64().unwrap_or(0));
             if e["kind"] == backend::GAP_KIND {
                 // Events were missed (the window stalled, or the service dropped them): reload
@@ -275,7 +287,7 @@ impl App {
             if e["kind"] == "session.bell" {
                 self.bell_until = Some(Instant::now() + Duration::from_millis(900));
                 if let Some(window) = &self.window {
-                    window.set_title("● Seyal Terminal");
+                    window.set_title(&format!("● {}", seyal_client::channel::WINDOW_TITLE));
                 }
             }
             if e["kind"].as_str().is_some_and(|k| {
@@ -286,6 +298,9 @@ impl App {
             }) {
                 layout_changed = true;
             }
+        }
+        if clipboard_written || program_refused {
+            self.clipboard_events(clipboard_written, program_refused);
         }
         if reap_after {
             // Once for the whole batch: it reads the layout from the service.

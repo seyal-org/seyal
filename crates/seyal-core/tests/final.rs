@@ -30,7 +30,7 @@ fn rt() -> (Arc<Runtime>, PathBuf) {
 }
 
 fn code(r: Result<Value, seyal_core::proto::ErrorBody>) -> String {
-    r.expect_err("expected an error").code
+    common::code(r.expect_err("expected an error"))
 }
 
 fn sha(b: &[u8]) -> String {

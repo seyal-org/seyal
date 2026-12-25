@@ -1,0 +1,30 @@
+name: ci nightly
+# The full hermetic suite on Linux, every night. Linux runners do not use the scarce macOS slots.
+on:
+  schedule:
+    - cron: '47 2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ci-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-native
+      - name: Select Chrome
+        run: |
+          browser=$(command -v google-chrome)
+          printf 'SEYAL_BROWSER=%s\n' "$browser" >> "$GITHUB_ENV"
+      - run: scripts/test.sh hosted

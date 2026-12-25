@@ -1,9 +1,13 @@
-# Keep the required hygiene and test (macos-26) check names stable.
+# The required checks are `hygiene` and `ci-gate`. `ci-gate` (last job) judges the others, so moving a job to
+# another runner image never changes a required check name.
+# The macOS runner is scarce, so every run here tests on Linux, and ci-macos.yml tests main on macOS every two hours.
+# A pull request gets the macOS job too when it carries the `macos` label.
 name: ci
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
 
 concurrency:
@@ -24,20 +28,53 @@ jobs:
     env:
       BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
       - uses: ./.github/actions/check-hygiene
 
+  plan:
+    # Decides whether the website's browser jobs are due. It fails open: they run when that cannot be worked out.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      website: ${{ steps.plan.outputs.website }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - id: plan
+        env:
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          website=true
+          if changed=$(git diff --name-only "$BASE_REF...$GITHUB_SHA"); then
+            grep -qE '^(website/|docs/|\.github/|scripts/|[^/]*$)' <<< "$changed" || website=false
+          fi
+          echo "website=$website" | tee -a "$GITHUB_OUTPUT"
+
   test:
-    strategy:
-      matrix:
-        os: [macos-26]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # Only on a pull request with the `macos` label. ci-macos.yml runs the same steps on main every two hours.
+    name: test (macos-26)
+    if: github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos')
+    runs-on: macos-26
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/macos-tests
+        timeout-minutes: 30
+
+  test-linux:
+    # The macOS job's lints and tests, on Linux. It skips the latency-bench run, which is a reference-machine timing check.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: ./.github/actions/setup-native
       - run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
@@ -45,7 +82,8 @@ jobs:
       - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
       - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
-      - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
+      # Protected-target checks end to end, a real ssh client against a local listener included.
+      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments
 
   docs:
     # The customer docs and website gate (make docs-check): release claims, licences, audit, typecheck, lint, unit tests,
@@ -57,9 +95,9 @@ jobs:
     env:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
@@ -69,6 +107,8 @@ jobs:
       - run: make site-blog-check
 
   site-e2e:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.website != 'false' }}
     # Browser checks for the website: CSP, keyboard, palette, axe, analytics variants.
     # Playwright runs with retries 0 and failOnFlakyTests (playwright.config.ts): a test that passes only on a retry fails.
     # Home screenshots are not re-encoded here: `node scripts/make-images.mjs --check` is verified on macOS only (ASSETS.md).
@@ -84,15 +124,15 @@ jobs:
       run:
         working-directory: website
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
@@ -104,7 +144,7 @@ jobs:
       - run: npm run build
       - run: npm run e2e
       - if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site-e2e-report
           path: |
@@ -113,6 +153,8 @@ jobs:
           retention-days: 7
 
   site-quality:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.outputs.website != 'false' }}
     # Heavy website checks: Lighthouse gates on the production build, WebKit and Firefox smoke, and the visual-regression
     # run in the pinned Playwright container. The baselines are linux/amd64 (website/README.md, "Visual regression"), which is
     # what this runner is. Lighthouse and the visual baselines are lab measurements on a shared runner: read the artifacts
@@ -129,15 +171,15 @@ jobs:
       run:
         working-directory: website
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false, fetch-depth: 0 }
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: website/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
@@ -147,7 +189,7 @@ jobs:
       - run: npm run e2e:browsers
       - run: npm run e2e:visual:docker
       - if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: site-quality-report
           path: |
@@ -163,3 +205,38 @@ jobs:
     uses: ./.github/workflows/ci-security.yml
     permissions:
       contents: read
+
+  ci-gate:
+    # Fails unless each blocking job passed. The only skip accepted is the macOS job when the `macos` label did not ask
+    # for it. `always()` keeps the gate from being skipped itself, which GitHub would report as a pass.
+    needs: [hygiene, test-linux, test, docs, security]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Judge the blocking jobs
+        env:
+          HYGIENE: ${{ needs.hygiene.result }}
+          LINUX_TEST: ${{ needs.test-linux.result }}
+          MACOS_TEST: ${{ needs.test.result }}
+          DOCS: ${{ needs.docs.result }}
+          SECURITY: ${{ needs.security.result }}
+          MACOS_EXPECTED: ${{ github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'macos') }}
+        run: |
+          failed=0
+          require() {
+            echo "$1: $2"
+            [ "$2" = success ] || { echo "::error::$1 did not pass ($2)"; failed=1; }
+          }
+          require hygiene "$HYGIENE"
+          require test-linux "$LINUX_TEST"
+          require docs "$DOCS"
+          require security "$SECURITY"
+          if [ "$MACOS_EXPECTED" = false ] && [ "$MACOS_TEST" = skipped ]; then
+            echo "test (macos-26): not due for this run"
+          else
+            require "test (macos-26)" "$MACOS_TEST"
+          fi
+          exit "$failed"

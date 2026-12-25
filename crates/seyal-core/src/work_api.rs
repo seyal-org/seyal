@@ -478,16 +478,15 @@ impl Runtime {
                 host: "local".into(),
             });
         }
-        // Unread mail is information, not a request: its own kind, always dismissible, keyed by
-        // the newest unread message so new mail is unread again. Bodies are never copied here.
-        for (agent, n, last, at_ms) in self.mail_unread() {
+        // What packs have to tell the person: information, not a request, so always dismissible.
+        for e in self.packs.inbox_items(self) {
             v.push(Item {
-                key: format!("mail:{agent}:{last}"),
+                key: e.key,
                 group: "unknown",
-                kind: "mail",
-                id: agent.clone(),
-                title: format!("{n} unread message(s) for agent {agent}"),
-                at_ms,
+                kind: e.kind,
+                id: e.id,
+                title: e.title,
+                at_ms: e.at_ms,
                 dismissible: true,
                 host: "local".into(),
             });

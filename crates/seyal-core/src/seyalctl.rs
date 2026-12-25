@@ -182,7 +182,11 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         "setup" => {
             // seyalctl setup [<kind>] [--dry-run]: register Seyal's MCP server with the
             // installed agent CLIs (idempotent). seyal-term does this on its own at start.
+            // seyalctl setup [<kind>] --remove [--any-install] [--dry-run]: unregister it, through
+            // `integration.unregister`.
             let rest: Vec<String> = args.collect();
+            let remove = rest.iter().any(|a| a == "--remove");
+            let any_install = rest.iter().any(|a| a == "--any-install");
             let dry = rest.iter().any(|a| a == "--dry-run");
             let only = rest.iter().find(|a| !a.starts_with("--")).cloned();
             let mut client = match crate::client::connect_negotiated(&socket) {
@@ -204,8 +208,10 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             if let Some(c) = client.as_mut()
                 && let Ok(token) =
                     std::env::var("SEYAL_TOKEN").or_else(|_| std::env::var("SEYAL_PANE_TOKEN"))
+                && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
+                && !seyal_client::channel::refused_elsewhere(&token, &e)
             {
-                c.call("core.auth", serde_json::json!({"token": token}))?;
+                return Err(e.into());
             }
             let manifest = match client.as_mut() {
                 Some(c) => {
@@ -219,6 +225,9 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 Some(a) => vec![a],
                 None => crate::integrations::registrable(&manifest),
             };
+            if remove {
+                return remove_registrations(client, &manifest, &agents, any_install, dry);
+            }
             if !dry
                 && agents
                     .iter()
@@ -404,7 +413,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         "agent" if args.as_slice().first().is_some_and(|a| a == "report") => {
             // seyalctl agent report <state> [message...]: this pane's own status (needs $SEYAL_PANE).
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(state), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
+            let (Some(state), Some(pane)) = (rest.first(), seyal_client::channel::pane_id()) else {
                 eprintln!(
                     "usage: seyalctl agent report <working|idle|blocked|done|failed> [message]  (run inside a Seyal pane)"
                 );
@@ -433,7 +442,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // about state (most notification types) changes nothing and exits 0.
             let rest: Vec<String> = args.skip(1).collect();
             let (Some(kind), Some(event), Some(pane)) =
-                (rest.first(), rest.get(1), std::env::var("SEYAL_PANE").ok())
+                (rest.first(), rest.get(1), seyal_client::channel::pane_id())
             else {
                 eprintln!(
                     "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
@@ -493,7 +502,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         "agent" if args.as_slice().first().is_some_and(|a| a == "subagent") => {
             // seyalctl agent subagent start|stop: an agent hook's JSON arrives on stdin.
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(event), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
+            let (Some(event), Some(pane)) = (rest.first(), seyal_client::channel::pane_id()) else {
                 eprintln!(
                     "usage: seyalctl agent subagent <start|stop>  (hook JSON on stdin; inside a Seyal pane)"
                 );
@@ -549,6 +558,71 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         return run_standalone(&method, args.next(), json);
     }
     run_action(&method, args.next(), &socket, json, None)
+}
+
+/// `setup --remove`: one result line per kind, through `integration.unregister` on the service.
+/// Without a service only a preview is possible: consent cannot be read, so nothing is removed.
+fn remove_registrations(
+    mut client: Option<Client>,
+    manifest: &crate::agents::manifest::Manifest,
+    agents: &[String],
+    any_install: bool,
+    dry: bool,
+) -> anyhow::Result<()> {
+    if client.is_none() && !dry {
+        anyhow::bail!("denied: removing an MCP registration requires consent (mcp.grant)");
+    }
+    let named = agents.len() == 1;
+    let (mut failed, mut returns) = (false, false);
+    for kind in agents {
+        let (outcome, command, why) = match client.as_mut() {
+            Some(c) => {
+                let v = c.call(
+                    "integration.unregister",
+                    serde_json::json!({"kind": kind, "any_install": any_install, "confirm": !dry}),
+                )?;
+                returns |= v["returns_at_start"] == true;
+                let command: Vec<String> = serde_json::from_value(v["command"].clone())?;
+                (
+                    v["outcome"].as_str().unwrap_or("failed").to_string(),
+                    command,
+                    v["why"].as_str().map(str::to_string),
+                )
+            }
+            None => {
+                let (removal, command) =
+                    crate::integrations::unregister_in(manifest, kind, any_install, true);
+                (removal.name().to_string(), command, None)
+            }
+        };
+        failed |= matches!(outcome.as_str(), "failed" | "other_install")
+            || (named && outcome == "not_removable");
+        let detail = match outcome.as_str() {
+            "other_install" => {
+                " (kept: it starts another install; add --any-install to remove it)".to_string()
+            }
+            "not_removable" => " (its manifest entry declares no mcp_remove form)".to_string(),
+            _ => why.map(|w| format!(" ({w})")).unwrap_or_default(),
+        };
+        let command = if command.is_empty() {
+            String::new()
+        } else {
+            format!("  ({})", command.join(" "))
+        };
+        println!(
+            "{kind}: {}{command}",
+            printable(&format!("{outcome}{detail}"))
+        );
+    }
+    if returns && !dry {
+        println!(
+            "The app registers again at its next start. To stay unregistered: seyalctl settings.set '{{\"key\":\"integrations.auto_register\",\"value\":false}}'"
+        );
+    }
+    if failed {
+        anyhow::bail!("not every registration was removed");
+    }
+    Ok(())
 }
 
 /// Takes `--as-caller <json>` off the front of `args`: what another Seyal sends with a call it makes
@@ -664,6 +738,7 @@ fn connect_with(
     // Inside a pane: the pane's own token limits this connection to that pane and session.
     if let Some(token) = std::env::var_os("SEYAL_PANE_TOKEN").and_then(|t| t.into_string().ok())
         && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
+        && !seyal_client::channel::refused_elsewhere(&token, &e)
     {
         eprintln!("{e}");
         std::process::exit(4)

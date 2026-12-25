@@ -29,6 +29,20 @@ pub fn skipped(reason: &str) {
     }
 }
 
+/// The code of a refusal a test expected. Fails with the whole refusal when a device policy holds
+/// the pack off: no test expects that but the ones that place a policy, and a core-only run
+/// (`scripts/test-core-only.sh`) needs the name of the pack, which `left: "locked"` does not give.
+pub fn code(e: seyal_core::proto::ErrorBody) -> String {
+    not_locked(&format!("{}: {}", e.code, e.message));
+    e.code
+}
+
+/// As [`code`], for a refusal that is already text (a client's error).
+pub fn not_locked(refusal: &str) {
+    let pack = refusal.contains("locked by device policy") && refusal.contains("packs.");
+    assert!(!pack, "{refusal}");
+}
+
 /// The per-process private root (HOME is `<root>/h`).
 pub fn root() -> PathBuf {
     let root =
@@ -57,8 +71,8 @@ fn is_root(dir: &Path) -> bool {
     dir.is_absolute() && plain(dir, true) && plain(&dir.join(MARKER), false)
 }
 
-/// Puts a stub `ssh` first on PATH once for the calling test binary (the tests are hermetic:
-/// nothing real is contacted). The stub records that it started, per host, in
+/// Puts a stub `ssh` first on PATH and in `SEYAL_SSH` once for the calling test binary (the
+/// tests are hermetic: nothing real is contacted). The stub records that it started, per host, in
 /// [`ssh_started`]`(host)` (a host of the form `stubhost-<letters, digits, dashes>`), then sleeps
 /// far longer than any test. One marker per host, so two tests in one binary never see each
 /// other's. Returns its directory.
@@ -79,8 +93,41 @@ pub fn stub_ssh() -> PathBuf {
         .unwrap();
         std::fs::set_permissions(&sh, std::fs::Permissions::from_mode(0o755)).unwrap();
         first_on_path(&dir);
+        // `ssh_program` prefers SEYAL_SSH over PATH, so a parallel test that starts a process
+        // cannot race a PATH rewrite and pick up the system ssh.
+        set_test_env("SEYAL_SSH", &sh);
     });
     dir
+}
+
+/// Sets one process environment variable for this test binary. Call it from the pre-main
+/// constructor, or from a test before that binary starts a program that reads the name.
+fn set_test_env(k: &str, v: impl AsRef<std::ffi::OsStr>) {
+    // SAFETY: callers run before any test thread of this binary starts a program that reads
+    // the name, or from the pre-main constructor before any other thread exists.
+    unsafe { std::env::set_var(k, v) }
+}
+
+/// Integration-test binaries that start the stub `ssh`. Installed before `main`, so a parallel
+/// test cannot observe PATH or `SEYAL_SSH` change while it is spawning a process.
+fn install_ssh_stub_if_needed() {
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let Some(stem) = exe.file_stem().and_then(|s| s.to_str()) else {
+        return;
+    };
+    let needed = [
+        "caller_continuity",
+        "launch_authority",
+        "shutdown",
+        "outside_waits",
+    ]
+    .iter()
+    .any(|name| stem == *name || stem.starts_with(&format!("{name}-")));
+    if needed {
+        stub_ssh();
+    }
 }
 
 /// Puts `dir` first on this process's PATH, so a stand-in program there is the one started. Call it
@@ -91,9 +138,7 @@ pub fn first_on_path(dir: &Path) {
         dir.display(),
         std::env::var("PATH").unwrap_or_default()
     );
-    // SAFETY: runs once, before any test thread of this binary reads PATH for a program it
-    // starts; the process environment is only read afterwards.
-    unsafe { std::env::set_var("PATH", path) };
+    set_test_env("PATH", path);
 }
 
 /// The file the stub `ssh` creates when it is started for `host` (see [`stub_ssh`]).
@@ -243,9 +288,7 @@ extern "C" fn cleanup() {
 /// the pid, the start time and a counter.
 fn create_root() -> PathBuf {
     // Transcript fixtures need a physical path even when the system temp path uses an alias.
-    let base = std::env::temp_dir()
-        .canonicalize()
-        .expect("the temp directory exists");
+    let base = socket_safe_temp_dir();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos());
@@ -264,6 +307,22 @@ fn create_root() -> PathBuf {
         }
     }
     panic!("no free test root name in {}", base.display());
+}
+
+/// The physical temporary directory, or `/tmp` when that path is short enough for a Unix socket.
+/// macOS `TMPDIR` is `/private/var/folders/.../T`; a test subdirectory under it can exceed
+/// `sun_path`. `/tmp` resolves to `/private/tmp`.
+fn socket_safe_temp_dir() -> PathBuf {
+    let base = std::env::temp_dir()
+        .canonicalize()
+        .expect("the temp directory exists");
+    if base.as_os_str().len() > 40
+        && let Ok(short) = Path::new("/tmp").canonicalize()
+        && short.as_os_str().len() < base.as_os_str().len()
+    {
+        return short;
+    }
+    base
 }
 
 /// Points the process environment at `root`: every variable that decides where a test reads or
@@ -310,6 +369,7 @@ fn isolate(root: &Path, adopted: bool) {
     // SAFETY: runs from a pre-main constructor, before any other thread exists.
     unsafe { std::env::set_var("SEYAL_LOCK_RANK", "1") };
     set("SEYAL_TEST_ROOT", root.to_path_buf());
+    install_ssh_stub_if_needed();
 }
 
 fn init() {

@@ -1,0 +1,74 @@
+# The macOS runner is scarce, so pull requests and the merge queue test on Linux (ci.yml) and this workflow tests
+# main on macOS every two hours. A failure opens one issue; the next pass closes it. Start it by hand on the
+# commit to be released: release.yml requires `test (macos-26)` on that exact commit.
+name: ci macos
+on:
+  schedule:
+    - cron: '17 */2 * * *'
+  workflow_dispatch:
+
+concurrency:
+  # A run in progress always finishes; GitHub keeps only the newest waiting one.
+  group: ci-macos-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  plan:
+    # A commit that already passed is not tested again. A failed or cancelled one is.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      due: ${{ steps.plan.outputs.due }}
+    steps:
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          due=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            passed=$(gh api -X GET "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" \
+              -f check_name='test (macos-26)' -f filter=all -f per_page=100 \
+              --jq '[.check_runs[] | select(.conclusion == "success")] | length') || passed=0
+            if [ "$passed" -gt 0 ]; then due=false; fi
+          fi
+          echo "due=$due" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    name: test (macos-26)
+    needs: plan
+    # Also runs when `plan` failed, so a broken plan never skips the tests.
+    if: ${{ !cancelled() && needs.plan.outputs.due != 'false' }}
+    runs-on: macos-26
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      # A hung test must fail here: a job timeout reports "cancelled", which means "no runner" and raises no issue.
+      - uses: ./.github/actions/macos-tests
+        timeout-minutes: 30
+
+  report:
+    needs: test
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.test.result }}
+        run: python3 -I scripts/macos-main-report.py "$RESULT"

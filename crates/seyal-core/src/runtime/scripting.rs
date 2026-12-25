@@ -1,6 +1,8 @@
 //! M09 core side: CLI discoverability, headless lifecycle, config validation, directory plugins,
 //! tape workflows, capture, paste safety/buffers, bells and copy mode. Every item is a typed
-//! action in the registry (ADR-0002); this module only registers and routes them.
+//! action in the registry (ADR-0002); this module only registers and routes them. Its state is
+//! core's: configuration, buffers, copy mode. Tape recordings and captures are the Automation
+//! pack's (`packs::session_records`), told about input and closed sessions through its hooks.
 
 pub use crate::plugins::directory::PluginHost;
 pub use crate::redact::{is_invisible, mask_literals, redact, replace_ci};
@@ -8,7 +10,7 @@ use crate::runtime::help::help_for_specs;
 pub use crate::runtime::help::{help_json, help_text};
 pub use crate::runtime::scripting_specs::{SPECS, handles};
 use crate::sync::LockExt;
-use crate::terminal::{capture, copymode, paste, tape};
+use crate::terminal::{copymode, paste, tape};
 
 use std::{
     collections::{BTreeMap, HashMap},
@@ -21,18 +23,11 @@ use serde_json::{Value, json};
 
 use crate::{
     proto::ErrorBody,
-    runtime::{CallResult, Runtime, err, need, screen_text},
+    runtime::{CallResult, Runtime, err, need},
 };
 
 /// What a standalone runtime tells the user up front (STATE-020); `standalone::NOTICE`.
 pub const STANDALONE_NOTICE: &str = "standalone mode: no persistent daemon. Sessions and jobs end when this process exits, so detaching and reattaching later is not possible, and nothing is saved. Start seyald for persistence.";
-
-pub(crate) struct Rec {
-    pub(crate) items: Vec<tape::Recorded>,
-    pub(crate) started: Instant,
-    pub(crate) paused: bool,
-    pub(crate) dropped: u64,
-}
 
 #[derive(Default)]
 struct Bell {
@@ -62,8 +57,6 @@ pub struct State {
     pub(crate) dir: Option<PathBuf>,
     pub(crate) buffers: Mutex<paste::Buffers>,
     pub(crate) modes: Mutex<HashMap<String, copymode::CopyMode>>,
-    pub(crate) recorders: Mutex<HashMap<String, Rec>>,
-    pub(crate) captures: Mutex<HashMap<String, capture::Active>>,
     /// setting key -> (file, line) for values the config file set.
     pub(crate) config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>,
     /// Name-based workspace swatches from the active TOML.
@@ -86,7 +79,6 @@ impl State {
     pub(crate) fn repair(&self) -> Vec<&'static str> {
         let mut out = vec![];
         crate::unpoison!(out, "buffers" => self.buffers, "copy_modes" => self.modes,
-            "recorders" => self.recorders, "captures" => self.captures,
             "config_keys" => self.config_keys, "workspace_colors" => self.workspace_colors, "environments" => self.environments, "config_issues" => self.config_issues, "shutdown" => self.shutdown);
         out
     }
@@ -96,8 +88,6 @@ impl State {
             dir,
             buffers: Mutex::default(),
             modes: Mutex::default(),
-            recorders: Mutex::default(),
-            captures: Mutex::default(),
             config_keys: crate::lockrank::Ranked::with_default(
                 crate::lockrank::rank::CONFIG_KEYS,
                 "sx.config_keys",
@@ -189,34 +179,9 @@ impl Runtime {
             .unwrap_or(crate::engine::vt::MAX_SCROLLBACK)
     }
 
-    pub(crate) fn record_input(&self, session: &str, bytes: Vec<u8>, typed: bool) {
-        let mut r = self.sx.recorders.locked();
-        let Some(rec) = r.get_mut(session) else {
-            return;
-        };
-        if rec.paused {
-            return;
-        }
-        if rec.items.len() >= 2000 {
-            rec.dropped += 1;
-            return;
-        }
-        // A password-style prompt on screen means this input is a secret: keep none of it.
-        let secret = self.get(session).ok().is_some_and(|s| {
-            let t = screen_text(&s.snapshot().screen).to_lowercase();
-            t.lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .is_some_and(|l| {
-                    l.contains("password") || l.contains("passphrase") || l.contains("secret")
-                })
-        });
-        rec.items.push(tape::Recorded {
-            at_ms: rec.started.elapsed().as_millis() as u64,
-            bytes: if secret { vec![] } else { bytes },
-            typed,
-            secret,
-        });
+    /// Input is about to be sent to `session`: told to every pack (a tape recording keeps it).
+    pub(crate) fn note_session_input(&self, session: &str, bytes: &[u8], typed: bool) {
+        self.packs.on_session_input(self, session, bytes, typed);
     }
 
     fn sent(&self, session: &str, bytes: usize) -> Value {
@@ -263,7 +228,7 @@ impl Runtime {
             );
         }
         let n = text.len();
-        self.record_input(session, text.clone().into_bytes(), false);
+        self.note_session_input(session, text.as_bytes(), false);
         self.get(session)?.paste(text);
         crate::persistence::restore::on_first_input(self, session);
         Ok(
@@ -309,14 +274,14 @@ impl Runtime {
                     return None;
                 };
                 // Record the path as input and call the core action
-                self.record_input(s, path.as_bytes().to_vec(), false);
+                self.note_session_input(s, path.as_bytes(), false);
                 Some(self.call_core(method, p.clone()))
             }
             "session.send_text" => {
                 let (Some(s), Some(t)) = (p["session"].as_str(), p["text"].as_str()) else {
                     return None;
                 };
-                self.record_input(s, t.as_bytes().to_vec(), false);
+                self.note_session_input(s, t.as_bytes(), false);
                 Some(
                     self.call_core(method, p.clone())
                         .map(|_| self.sent(s, t.len())),
@@ -324,7 +289,7 @@ impl Runtime {
             }
             "session.type_text" => {
                 if let (Some(s), Some(t)) = (p["session"].as_str(), p["text"].as_str()) {
-                    self.record_input(s, t.as_bytes().to_vec(), true);
+                    self.note_session_input(s, t.as_bytes(), true);
                     let n = t.len();
                     let sid = s.to_string();
                     return Some(self.call_core(method, p.clone()).map(
@@ -347,7 +312,7 @@ impl Runtime {
                         _ => None,
                     };
                     if let Some(b) = b {
-                        self.record_input(s, b, false);
+                        self.note_session_input(s, &b, false);
                     }
                 }
                 None
@@ -358,10 +323,8 @@ impl Runtime {
                         .modes
                         .locked()
                         .retain(|k, _| k.rsplit('\0').next() != Some(s));
-                    self.sx.recorders.locked().remove(s);
-                    if let Some(c) = self.sx.captures.locked().remove(s) {
-                        c.writer.locked().finish();
-                    }
+                    // Before the close proceeds: a capture file is finished by the reply.
+                    self.packs.on_session_forget(self, s);
                 }
                 None
             }

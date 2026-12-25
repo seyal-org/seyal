@@ -32,13 +32,9 @@ fn conn(sock: &std::path::Path, scopes: &[&str]) -> Client {
 }
 
 fn code(c: &mut Client, m: &str, p: Value) -> String {
-    c.call(m, p)
-        .expect_err(m)
-        .to_string()
-        .split(':')
-        .next()
-        .unwrap()
-        .to_string()
+    let e = c.call(m, p).expect_err(m).to_string();
+    common::not_locked(&e);
+    e.split(':').next().unwrap().to_string()
 }
 
 // ------------------------------------------------------------------ SEC-003
@@ -221,8 +217,9 @@ fn two_racing_redeemers_cannot_both_spend_one_approval() {
                     "approval.run",
                     json!({"approval": a["approval"], "nonce": a["nonce"], "action":"work.create","params":{"objective":"o","owner":"x"}}),
                 );
-                if r.is_ok() {
-                    wins.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                match r {
+                    Ok(_) => _ = wins.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+                    Err(e) => _ = common::code(e),
                 }
             })
         })
@@ -891,7 +888,7 @@ fn a_container_run_confines_files_network_privileges_and_user() {
 // ------------------------------------------------------------------ SEC-009
 
 fn code_of(r: Result<Value, seyal_core::proto::ErrorBody>) -> String {
-    r.expect_err("expected a refusal").code
+    common::code(r.expect_err("expected a refusal"))
 }
 
 #[test]

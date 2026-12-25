@@ -192,7 +192,7 @@ LOCK_ORDERS = [
 ]
 # Orders local to one file (the names are fields of a different struct there).
 FILE_ORDERS = {"crates/seyal-core/src/runtime/families.rs": ["save_written", "store"]}
-DOC_ORDERS = LOCK_ORDERS + [["more.save_written", "more.store"]]
+DOC_ORDERS = LOCK_ORDERS + [["more.save_written", "more.store"], ["agents", "ext.inner", "tokens"]]
 GUARD = re.compile(r"^\s*let (?:mut )?\w+ = (?:self|rt|rt2|runtime)\.((?:st\.|sx\.)?[a-z_]+)\.(?:locked|lock)\(\);\s*$")
 ANY_LOCK = re.compile(r"\b(?:self|rt|rt2|runtime)\.((?:st\.|sx\.)?[a-z_]+)\.(?:locked|lock)\(\)")
 

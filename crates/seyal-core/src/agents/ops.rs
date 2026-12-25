@@ -95,6 +95,7 @@ impl Runtime {
                             "command": k.command.first().into_iter().collect::<Vec<_>>(),
                             "mcp_list": k.mcp_list,
                             "mcp_add": k.mcp_add,
+                            "mcp_remove": k.mcp_remove,
                             "order": k.order,
                         })))
                         .collect();
@@ -497,19 +498,7 @@ impl Runtime {
         });
         let confirmed = was_working && state != "working";
         if let Some(t) = p["task"].as_str() {
-            self.x_inner(|i| {
-                if let Some(t) = i.tasks.get_mut(t)
-                    && t.child_session == sid
-                    && !super::task::is_terminal(&t.status)
-                {
-                    t.status = if confirmed {
-                        "cancelled"
-                    } else {
-                        "cancel_requested"
-                    }
-                    .into();
-                }
-            });
+            self.packs.on_agent_cancel(self, &sid, t, confirmed);
         }
         Ok(
             json!({"agent": name, "requested": true, "method": method, "adapter_ack": acked, "confirmed": confirmed, "was_working": was_working,

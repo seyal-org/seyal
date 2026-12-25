@@ -86,7 +86,7 @@ export const SECURITY_POINTS: readonly SecurityPoint[] = [
   {
     id: 'supply-chain',
     title: 'Supply chain.',
-    body: '`make audit` checks advisories, licences, sources, secrets and unsafe code. The libghostty-vt build fetch is pinned by commit.',
+    body: '`make audit` checks advisories, licences, sources, secrets and unsafe code. The terminal engine is built from source pinned by commit and tree hash.',
     sources: ['docs/status.md', 'docs/security.md'],
   },
 ];

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use crate::sync::LockExt;
 use crate::{
     engine::api::Scroll,
-    runtime::scripting::{Rec, tape_opts},
+    runtime::scripting::tape_opts,
     runtime::{CallResult, Runtime, err, need, screen_text},
     terminal::{copymode, tape},
 };
@@ -70,23 +70,7 @@ impl Runtime {
             "tape.record_start" => {
                 let id = need(p, "session")?;
                 self.get(id)?;
-                let mut r = self.sx.recorders.locked();
-                if r.contains_key(id) {
-                    return Err(err("conflict", format!("already recording {id}")));
-                }
-                if r.len() >= 16 {
-                    return Err(err("busy", "too many recordings"));
-                }
-                r.insert(
-                    id.into(),
-                    Rec {
-                        items: vec![],
-                        started: Instant::now(),
-                        paused: false,
-                        dropped: 0,
-                    },
-                );
-                drop(r);
+                self.session_records().start(id)?;
                 self.emit("tape.recording_started", json!({"session": id}));
                 Ok(
                     json!({"session": id, "recording": true, "note": "input sent through actions is recorded until tape.record_stop; prompts asking for passwords are omitted"}),
@@ -94,20 +78,17 @@ impl Runtime {
             }
             "tape.record_pause" => {
                 let id = need(p, "session")?;
-                let mut r = self.sx.recorders.locked();
-                let rec = r
-                    .get_mut(id)
-                    .ok_or_else(|| err("not_found", format!("not recording {id}")))?;
-                rec.paused = p["paused"].as_bool().unwrap_or(true);
-                Ok(json!({"session": id, "paused": rec.paused}))
+                let paused = p["paused"].as_bool().unwrap_or(true);
+                if !self.session_records().pause(id, paused) {
+                    return Err(err("not_found", format!("not recording {id}")));
+                }
+                Ok(json!({"session": id, "paused": paused}))
             }
             _ => {
                 let id = need(p, "session")?;
                 let rec = self
-                    .sx
-                    .recorders
-                    .locked()
-                    .remove(id)
+                    .session_records()
+                    .stop(id)
                     .ok_or_else(|| err("not_found", format!("not recording {id}")))?;
                 self.emit("tape.recording_stopped", json!({"session": id}));
                 Ok(

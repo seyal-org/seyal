@@ -2784,7 +2784,7 @@
    }
   },
   {
-   "default": "always",
+   "default": "clean",
    "key": "mux.close_on_exit",
    "type": {
     "choice": [

@@ -3,6 +3,12 @@
 //! writer. Nothing is read from disk until the first action, diagnostic or privacy request that
 //! needs the store; an unused pack holds nothing.
 //!
+//! It also owns its `more/` file (`review.json`: gates, trusted repositories, worktree
+//! repositories; opened at start by `packs::store_files`) and the worktree leases (which agent a
+//! worktree was made for). Both are reachable with the pack off: core and Teamwork use them.
+//! Review comments and shipping plans in progress are in memory only, behind one leaf lock
+//! (`Runtime::x_drafts`); the directory to checkpoint at an agent's turn end is in that agent's slot.
+//!
 //! ## The accessor interface tasks use
 //! The `task.*` actions (Teamwork pack) live in the same file and use the same store. They keep
 //! using it through exactly three `Runtime` methods, so Teamwork never names the Review pack:
@@ -15,17 +21,23 @@
 //! `freeze`, `thaw`, `store_status`, `privacy_delete`, `rollback`), never through the field.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
 
-use super::hooks::{PackHooks, StoreStatus};
+use super::{
+    hooks::{PackHooks, StoreStatus},
+    slots::Slots,
+    store_files::ReviewData,
+};
 use crate::{
-    lockrank::Hooked,
-    runtime::{CallResult, POISONED, Runtime},
+    agents::ship::{CheckpointSlot, Drafts},
+    lockrank::{Hooked, Ranked, rank},
+    runtime::{CallResult, POISONED, Runtime, more_store::Pack},
     store_writer::Writer,
     sync::LockExt,
     work::Store,
@@ -65,14 +77,23 @@ pub(crate) struct ReviewPack {
     /// Held while the store is opened and while a freeze is recorded, so a handoff that lands
     /// during the first open cannot be missed.
     gate: Mutex<Gate>,
+    /// `more/review.json`.
+    file: Arc<Pack<ReviewData>>,
+    /// Worktree directory -> the one agent it was made for (provenance for attribution).
+    leases: Mutex<BTreeMap<String, String>>,
+    /// Review comments and shipping plans in progress. A leaf.
+    drafts: Ranked<Drafts>,
 }
 
 impl ReviewPack {
-    pub(crate) fn new(state_dir: Option<&Path>) -> ReviewPack {
+    pub(crate) fn new(state_dir: Option<&Path>, file: Arc<Pack<ReviewData>>) -> ReviewPack {
         ReviewPack {
             dir: state_dir.map(|d| d.join("work")),
             state: OnceLock::new(),
             gate: Mutex::new(Gate::default()),
+            file,
+            leases: Mutex::default(),
+            drafts: Ranked::with_default(rank::PACK_LEAF, "review.drafts"),
         }
     }
 
@@ -104,6 +125,21 @@ impl ReviewPack {
 }
 
 impl Runtime {
+    /// Review's `more/` file.
+    pub(crate) fn review_file(&self) -> &Pack<ReviewData> {
+        &self.packs.review().file
+    }
+
+    /// Which agent each leased worktree was made for (`attrib.lease`, `fan.start`).
+    pub(crate) fn leases(&self) -> &Mutex<BTreeMap<String, String>> {
+        &self.packs.review().leases
+    }
+
+    /// Runs `f` on the review comments and shipping plans. `f` takes no lock.
+    pub(crate) fn x_drafts<T>(&self, f: impl FnOnce(&mut Drafts) -> T) -> T {
+        f(&mut self.packs.review().drafts.locked())
+    }
+
     /// The work store (see the module doc: the interface `task.*` keeps using).
     pub(crate) fn work(&self) -> &Hooked<Store> {
         &self.packs.review().state().store
@@ -185,8 +221,12 @@ impl PackHooks for ReviewPack {
             .frozen
             .clone()
             .or_else(|| poisoned.then(|| POISONED.to_string()));
+        let mut names = if poisoned { vec!["work"] } else { vec![] };
+        if self.drafts.is_poisoned() {
+            names.push("review_drafts");
+        }
         StoreStatus {
-            poisoned: if poisoned { vec!["work"] } else { vec![] },
+            poisoned: names,
             frozen: frozen.map(|why| ("work", why)).into_iter().collect(),
             failing: g
                 .store
@@ -196,6 +236,18 @@ impl PackHooks for ReviewPack {
                 .into_iter()
                 .collect(),
         }
+    }
+
+    /// The leases (under the name the lock had when it was core's) and the drafts. The work store
+    /// and the `more/` file stay poisoned: that keeps them frozen (see `POISONED`).
+    fn repair(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        crate::unpoison!(out, "more_live" => self.leases, "review_drafts" => self.drafts);
+        out
+    }
+
+    fn checkpoint_dir(&self, slots: &Slots) -> Option<PathBuf> {
+        slots.get::<CheckpointSlot>()?.dir.clone()
     }
 
     fn flush(&self) {

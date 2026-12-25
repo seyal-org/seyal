@@ -262,10 +262,16 @@ impl crate::runtime::Runtime {
         })
     }
 
-    /// The label view of a session whose label protects it now; `None` when it is not protected.
+    /// The label view of what protects a session now: its own label, else that of a protected
+    /// saved host an `ssh` in front of it was told to reach. `None` when it is not protected.
     pub(crate) fn session_protection(&self, session: &str) -> Option<Value> {
-        let name = self.session_environment(session)?;
-        self.label_protected(&name).then(|| self.label_view(&name))
+        if !self.protection_on() {
+            return None;
+        }
+        self.session_environment(session)
+            .filter(|name| self.label_protected(name))
+            .or_else(|| self.typed_ssh_protection(session))
+            .map(|name| self.label_view(&name))
     }
 
     /// Whether the label `name` protects its targets now.
@@ -398,8 +404,13 @@ impl crate::runtime::Runtime {
             return Ok(());
         }
         for session in sessions {
-            if let Some(label) = self.session_protection(session)
-                && !self.reaches_protected(caller, Some(session))
+            // A pane's own credential reaches its own pane when that pane carries the protected
+            // label, and not when only a typed `ssh` protects it.
+            let labelled = self
+                .session_environment(session)
+                .is_some_and(|name| self.label_protected(&name));
+            if !self.reaches_protected(caller, labelled.then_some(session.as_str()))
+                && let Some(label) = self.session_protection(session)
             {
                 return Err(Self::protected_refusal(method, session, &label));
             }
@@ -497,6 +508,46 @@ impl crate::runtime::Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panes_own_token_does_not_reach_a_machine_typed_ssh_points_at() {
+        use crate::access::Caller;
+        let rt = crate::runtime::Runtime::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        rt.call(
+            "host.add",
+            json!({"label": "db", "host": "127.0.0.1", "environment": "prod"}),
+        )
+        .unwrap();
+        let pane = rt
+            .call(
+                "pane.new",
+                json!({"argv": ["ssh", "-F", "/dev/null", "-p", port, "127.0.0.1"]}),
+            )
+            .unwrap();
+        let session = pane["session"].as_str().unwrap().to_owned();
+        let _held = listener.accept().unwrap();
+        let scopes = vec!["read".to_owned(), "input".to_owned()];
+        let (token, _) = rt
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:t",
+                scopes.clone(),
+                (None, None, None),
+                600,
+                &session,
+            )
+            .unwrap();
+        let mut own = Caller::full();
+        own.scopes = scopes;
+        own.token = Some(token);
+        let e = rt
+            .protected_gate(&own, "session.send_text", &json!({"session": session}))
+            .unwrap_err();
+        assert_eq!(e.code, "protected_target", "{e:?}");
+    }
 
     /// The protected-target gate (#449 review): agent input, a pane's own credential, an approved
     /// call, and a grant turning broadcast on.

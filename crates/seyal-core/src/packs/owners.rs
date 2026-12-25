@@ -143,7 +143,7 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     ("thread", Pack("teamwork")),
     ("federation", Pack("teamwork")),
     ("context", Pack("teamwork")),
-    // The usage ledger (usage/ module); moves into the Teamwork pack when that is converted.
+    // The usage ledger (usage/ module), owned by the Teamwork pack.
     ("usage", Pack("teamwork")),
     // Automation
     ("job", Pack("automation")),

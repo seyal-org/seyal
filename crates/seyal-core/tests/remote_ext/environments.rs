@@ -451,3 +451,152 @@ fn broadcast_that_reaches_a_protected_pane_asks_and_names_it() {
     assert_eq!(sent["sent"].as_array().unwrap().len(), 2, "{sent}");
     wait_screen(&r, &session, "broadcast-confirmed");
 }
+
+/// `ssh` typed at a shell prompt: the real client against a listener that accepts and says
+/// nothing, so it stays in front without a server, a key or the network.
+#[test]
+fn a_typed_ssh_to_a_protected_host_protects_the_pane_until_it_exits() {
+    let (r, _) = rt_in("env-typed");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    add(
+        &r,
+        "build box",
+        "mac-mini",
+        json!({"port": port, "environment": "prod"}),
+    );
+    let pane = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-i"]}));
+    let (pane, session) = (
+        pane["pane"].as_str().unwrap().to_owned(),
+        pane["session"].as_str().unwrap().to_owned(),
+    );
+    let typed = |wanted: bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let state = ok(&r, "panel.state", json!({}));
+            let row = state["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["pane"] == pane.as_str())
+                .cloned()
+                .unwrap();
+            // Just after `ssh` exits Core may not have read the shell yet, so wait for
+            // "local" rather than only for the destination to go.
+            let settled = match wanted {
+                true => row["identity"]["typed"].is_object(),
+                false => row["identity"]["connection"] == "local",
+            };
+            if settled {
+                return row;
+            }
+            assert!(std::time::Instant::now() < end, "{row}");
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let line = format!("ssh -F /dev/null -o HostName=127.0.0.1 -p {port} mac-mini\n");
+    ok(
+        &r,
+        "session.send_text",
+        json!({"session": session, "text": line}),
+    );
+    let (connection, _) = listener.accept().unwrap();
+    let row = typed(true);
+    let to = &row["identity"]["typed"];
+    assert_eq!(to["destination"], "mac-mini", "{row}");
+    assert_eq!(to["saved_label"], "build box");
+    assert_eq!(to["environment"]["name"], "prod");
+    // A command line never becomes the pane's own label or host: it only adds caution.
+    assert_eq!(row["environment"], Value::Null);
+    assert_eq!(row["host"], Value::Null);
+    let paste = json!({"session": session, "text": "one\ntwo\n"});
+    let asked = ok(&r, "session.paste", paste.clone());
+    assert_eq!(asked["needs_confirm"], true, "{asked}");
+    assert_eq!(asked["protected"]["name"], "prod", "{asked}");
+    // An agent's grant without protected targets is refused.
+    let refused = as_agent(
+        &agent(&r, false),
+        &r,
+        "session.send_text",
+        json!({"session": session, "text": "x"}),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, "protected_target", "{refused:?}");
+
+    drop((connection, listener));
+    let row = typed(false);
+    assert_eq!(row["identity"]["typed"], Value::Null, "{row}");
+    let after = ok(&r, "session.paste", paste);
+    assert_ne!(after["protected"]["name"], "prod", "{after}");
+}
+
+/// Another user or port is still that machine; a label can come from the group; broadcast asks;
+/// the switch turns it off; and an unsaved host protects nothing.
+#[test]
+fn a_typed_ssh_protects_by_machine_and_only_saved_protected_ones() {
+    let (r, d) = rt_in("env-typed-machine");
+    let f = d.join("config.toml");
+    std::fs::write(
+        &f,
+        "version = 1\n[environments.prod]\ngroups = [\"Live\"]\n",
+    )
+    .unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    add(
+        &r,
+        "db",
+        "db-host",
+        json!({"user": "deploy", "group": "Live"}),
+    );
+    let shell = || {
+        let pane = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-i"]}));
+        (
+            pane["pane"].as_str().unwrap().to_owned(),
+            pane["session"].as_str().unwrap().to_owned(),
+        )
+    };
+    let run = |session: &str, name: &str| {
+        let line = format!("ssh -F /dev/null -o HostName=127.0.0.1 -p {port} root@{name}\n");
+        ok(
+            &r,
+            "session.send_text",
+            json!({"session": session, "text": line}),
+        );
+        listener.accept().unwrap().0
+    };
+    let paste = |session: &str| {
+        ok(
+            &r,
+            "session.paste",
+            json!({"session": session, "text": "one\ntwo\n"}),
+        )
+    };
+
+    let (pane, session) = shell();
+    let (_, other) = shell();
+    let _unsaved = run(&other, "elsewhere");
+    assert_ne!(paste(&other)["protected"]["name"], "prod");
+
+    let _saved = run(&session, "db-host.");
+    let asked = paste(&session);
+    assert_eq!(asked["protected"]["name"], "prod", "{asked}");
+
+    let tab = ok(&r, "panel.state", json!({}))["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == pane.as_str())
+        .unwrap()["tab"]
+        .clone();
+    let asked = ok(&r, "tab.broadcast", json!({"tab": tab, "on": true}));
+    assert_eq!(asked["needs_confirm"], true, "{asked}");
+
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "connections.protection", "value": false}),
+    );
+    assert_eq!(paste(&session)["protected"], Value::Null);
+}

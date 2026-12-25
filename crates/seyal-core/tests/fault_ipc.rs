@@ -98,7 +98,14 @@ fn request(id: u64, method: &str, params: Value) -> Vec<u8> {
 }
 
 fn reply(c: &mut UnixStream) -> seyal_protocol::Response {
-    c.set_read_timeout(Some(Duration::from_secs(120))).unwrap();
+    // The service answers `busy` and closes at once. Where the peer has already closed, setting a
+    // timeout on the socket fails with InvalidInput (macOS); the reply is still buffered and
+    // readable, so only that one error is tolerated and the frame is read either way.
+    match c.set_read_timeout(Some(Duration::from_secs(120))) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {}
+        Err(e) => panic!("set_read_timeout: {e}"),
+    }
     match read_frame(c).unwrap().expect("a frame") {
         Frame::Response(r) => r,
         other => panic!("{other:?}"),

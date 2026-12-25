@@ -309,13 +309,8 @@ impl App {
                     self.confirm_action("workspace.close", "workspace", &id)
                 }
                 (CopyWorkspaceId, NavigationTarget::Workspace(id)) => {
-                    let result = (|| {
-                        let clipboard = match &mut self.clipboard_owner {
-                            Some(clipboard) => clipboard,
-                            None => self.clipboard_owner.insert(arboard::Clipboard::new()?),
-                        };
-                        clipboard.set_text(id)
-                    })();
+                    use crate::clipboard::Clipboard;
+                    let result = crate::clipboard::RealClipboard.set_text(&id);
                     match result {
                         Ok(()) => self.confirm("Copied"),
                         Err(error) => self

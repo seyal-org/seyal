@@ -202,9 +202,15 @@ impl Bench {
         if run_dir.exists() {
             fs::remove_dir_all(&run_dir)?;
         }
-        dirs.create(run_dir.join("h/.config/seyal"))?;
+        // Under both channels' names: the measured binary need not be of this build's channel.
+        let config_dirs = ["seyal", "seyal-dev"].map(|name| run_dir.join("h/.config").join(name));
+        for dir in &config_dirs {
+            dirs.create(dir.clone())?;
+        }
         dirs.create(run_dir.join("st"))?;
-        fs::write(run_dir.join("h/.config/seyal/config.toml"), CONFIG)?;
+        for dir in &config_dirs {
+            fs::write(dir.join("config.toml"), CONFIG)?;
+        }
         let inherited: Vec<(String, String)> = std::env::vars().collect();
         let mut env = private_env(&run_dir, &inherited);
         env.push((

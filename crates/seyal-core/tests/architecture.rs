@@ -12,6 +12,10 @@
 //! Domain code may import the kernel and the kernel shells (`runtime/state.rs`, ...) freely.
 mod common;
 
+/// The ratchet on pack state still held by `Runtime`. A file of this test, not a test binary.
+#[path = "architecture/pack_state.rs"]
+mod pack_state;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,

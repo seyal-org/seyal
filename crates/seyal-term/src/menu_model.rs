@@ -176,7 +176,7 @@ pub(crate) fn model(state: &MenuState) -> Vec<Menu> {
     let several_tabs = state.tabs > 1;
     vec![
         Menu {
-            title: "Seyal",
+            title: seyal_client::channel::APP_NAME,
             role: Role::App,
             entries: vec![
                 Sys(System::About),

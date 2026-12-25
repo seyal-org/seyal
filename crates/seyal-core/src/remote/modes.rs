@@ -464,7 +464,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "clipboard.policy" => {
             if p["set"].is_object() {
-                let mut g = rt.more.core.d.locked();
+                let mut g = rt.more.core.edit()?;
                 if !p["set"]["default"].is_null() {
                     g.clipboard.default = ok_rw(&p["set"]["default"]).ok_or_else(|| {
                         err(
@@ -487,7 +487,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                 }
                 drop(g);
-                rt.more.core.save();
+                rt.more.core.commit()?;
             }
             Ok(json!(rt.more.core.d.locked().clipboard))
         }
@@ -600,7 +600,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "kind is session|pane; host and target are short names",
                 ));
             }
-            let mut g = rt.more.remote.d.locked();
+            let mut g = rt.remote_file().edit()?;
             if g.items.len() >= MAX_COMPOSE {
                 return Err(err("limit", "too many composed items"));
             }
@@ -616,12 +616,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let v = view(&it);
             g.items.push(it);
             drop(g);
-            rt.more.remote.save();
+            rt.remote_file().commit()?;
             Ok(v)
         }
         "compose.list" => Ok(json!(
-            rt.more
-                .remote
+            rt.remote_file()
                 .d
                 .locked()
                 .items
@@ -631,20 +630,19 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         )),
         "compose.detach" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.remote.d.locked();
+            let mut g = rt.remote_file().edit()?;
             let n = g.items.len();
             g.items.retain(|i| i.id != id);
             if n == g.items.len() {
                 return Err(err("not_found", "no such item"));
             }
             drop(g);
-            rt.more.remote.save();
+            rt.remote_file().commit()?;
             Ok(json!({"detached": id, "remote_untouched": true}))
         }
         "compose.call" => {
             let it = rt
-                .more
-                .remote
+                .remote_file()
                 .d
                 .locked()
                 .items

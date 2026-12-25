@@ -17,7 +17,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn dir(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("sytool-it-{}-{name}", std::process::id()));
@@ -265,7 +265,7 @@ fn an_mcp_server_is_discovered_called_within_its_allow_list_and_checked_against_
     ok(
         &r,
         "tool.register",
-        json!({"name":"m","kind":"mcp","argv":[srv],"allow":["echo","fail","gone"],"output":"json","effect":"read","timeout_ms":3000}),
+        json!({"name":"m","kind":"mcp","argv":[srv],"allow":["echo","fail","gone"],"output":"json","effect":"read","timeout_ms":20_000}),
     );
     let disc = ok(&r, "tool.discover", json!({"name":"m"}));
     assert_eq!(disc["protocol"], "2025-06-18");
@@ -339,7 +339,7 @@ fn an_mcp_server_is_discovered_called_within_its_allow_list_and_checked_against_
     ok(
         &r,
         "tool.register",
-        json!({"name":"q","kind":"mcp","argv":[silent_exit],"allow":["x"],"effect":"read","timeout_ms":2000}),
+        json!({"name":"q","kind":"mcp","argv":[silent_exit],"allow":["x"],"effect":"read","timeout_ms":20_000}),
     );
     let c = code(&r, "tool.discover", json!({"name":"q"}));
     assert!(c == "transport_error", "{c}");

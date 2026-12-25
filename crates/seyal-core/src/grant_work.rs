@@ -961,7 +961,7 @@ mod tests {
         let (_, live) = token_caller(&rt);
         rt.x_per("a", &sid, |p| {
             for (id, grant, text) in [(1, &gone, "from-ended"), (2, &live, "from-live")] {
-                p.queue.push_back(crate::agents::Queued {
+                p.team().queue.push_back(crate::agents::team::Queued {
                     id,
                     grant: Some(grant.clone()),
                     text: text.into(),
@@ -980,7 +980,11 @@ mod tests {
                     rt.deliver_next("a", &sid, evidence);
                 }
                 let left = rt.x_per("a", &sid, |p| {
-                    p.queue.iter().filter(|q| q.status == "queued").count()
+                    p.team()
+                        .queue
+                        .iter()
+                        .filter(|q| q.status == "queued")
+                        .count()
                 });
                 if left == waiting {
                     break;
@@ -992,7 +996,8 @@ mod tests {
         pass(1);
         pass(0);
         let rows = rt.x_per("a", &sid, |p| {
-            p.queue
+            p.team()
+                .queue
                 .iter()
                 .map(|q| (q.status, q.delivered_ms.is_some()))
                 .collect::<Vec<_>>()
@@ -1048,7 +1053,7 @@ mod tests {
         fake_agent(&rt, "a", &new);
         rt.x_per("a", &new, |p| {
             p.alias = Some("kept".into());
-            p.queue.push_back(crate::agents::Queued {
+            p.team().queue.push_back(crate::agents::team::Queued {
                 id: 1,
                 grant: None,
                 text: "for-the-new-one".into(),
@@ -1061,13 +1066,13 @@ mod tests {
         let (.., evidence) = rt.x_state_with_evidence("a", Some(&new)).unwrap();
         rt.deliver_next("a", &old, evidence);
         let now = rt.x_inner(|i| {
-            let p = &i.per["a"];
-            let q: Vec<_> = p.queue.iter().map(|q| q.status).collect();
+            let p = i.per.get_mut("a").unwrap();
+            let q: Vec<_> = p.team().queue.iter().map(|q| q.status).collect();
             (p.session.clone(), p.alias.clone(), q)
         });
         assert_eq!(now, (new.clone(), Some("kept".into()), vec!["queued"]));
         // The same calls for the agent that is there do act.
         rt.drop_queued("a", &new, |_| true);
-        assert_eq!(rt.x_per("a", &new, |p| p.queue[0].status), "dropped");
+        assert_eq!(rt.x_per("a", &new, |p| p.team().queue[0].status), "dropped");
     }
 }

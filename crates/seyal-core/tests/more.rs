@@ -47,7 +47,7 @@ fn wait_for(what: &str, secs: u64, mut f: impl FnMut() -> bool) {
 }
 
 fn code(r: Result<Value, seyal_core::proto::ErrorBody>) -> String {
-    r.expect_err("expected an error").code
+    common::code(r.expect_err("expected an error"))
 }
 
 fn sh(rt: &Arc<Runtime>) -> String {

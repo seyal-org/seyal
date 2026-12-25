@@ -30,6 +30,7 @@ fn denied(c: &mut Client, m: &str, p: Value) -> bool {
         // A host or context outside the grant answers `missing_scope` (#457), anything else
         // outside it `denied`.
         let e = e.to_string();
+        common::not_locked(&e);
         e.starts_with("denied") || e.starts_with("missing_scope")
     })
 }
@@ -411,7 +412,10 @@ fn file_reads_and_capture_are_confined_to_authorized_roots_and_symlinks_do_not_e
     let args = |f: String| rt.call("script.args", json!({"origin":"t","file": f}));
 
     // no roots set: nothing outside the state directory is readable
-    assert_eq!(args(p(&root.join("in.json"))).unwrap_err().code, "denied");
+    assert_eq!(
+        common::code(args(p(&root.join("in.json"))).unwrap_err()),
+        "denied"
+    );
     rt.call("files.roots", json!({"set":[p(&root)]})).unwrap();
     assert_eq!(args(p(&root.join("in.json"))).unwrap()["args"]["a"], 1);
     for bad in [

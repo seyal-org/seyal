@@ -36,9 +36,10 @@ jobs:
       # Check runs that must be green on the released commit; edit this list only.
       REQUIRED_CHECKS: |-
         hygiene
+        ci-gate
         test (macos-26)
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -102,7 +103,8 @@ jobs:
           test "$(uname -m)" = arm64
           export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
           xcrun --show-sdk-version
-          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle
+          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle CHANNEL=release
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' target/Seyal.app/Contents/Info.plist)" = dev.seyal.term
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
           test -x target/Seyal.app/Contents/MacOS/seyalctl
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64
