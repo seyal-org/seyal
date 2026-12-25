@@ -40,7 +40,7 @@ change of runner image never changes a required check name. The macOS Arm64 job 
 workspace-name action regression tests and shipped-code lints) is scarce, so it runs in the merge queue and on
 `main`. On a pull request it is skipped, which the gate accepts, and `test-linux` runs the same lints and tests on
 Linux for early signal (not required; it omits the latency-bench run). Add the `macos` label to a pull request to run
-the real macOS job on it, on that and every later push. Adding or removing any label restarts the pull request's CI.
+the real macOS job on it, on that and every later push. Adding any label restarts the pull request's CI.
 A merge that bypasses the queue lands without any earlier macOS run unless the pull request carried the label, so
 add it before such a merge. A newer commit cancels the previous run for that pull request, and a rebuilt merge queue entry cancels the run it
 replaces (this needs merge queue build concurrency 1); runs for pushes to `main` are never cancelled. A push to `main`
