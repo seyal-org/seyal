@@ -46,7 +46,8 @@ add it before such a merge. A newer commit cancels the previous run for that pul
 replaces (this needs merge queue build concurrency 1); runs for pushes to `main` are never cancelled. A push to `main`
 skips the macOS job when the merge queue already passed that commit. A cancelled macOS job is retried once. Website
 browser jobs run only when website, docs, script or workflow files changed. The release workflow refuses to build unless both required checks
-succeeded for the released commit (`REQUIRED_CHECKS` in `release.yml`).
+succeeded for the released commit (`REQUIRED_CHECKS` in `release.yml`). Intel Mac native tests run only when
+`ci-native-tests.yml` is started by hand.
 
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on

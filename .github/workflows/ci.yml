@@ -75,27 +75,31 @@ jobs:
     # Also runs when `plan` failed, so a broken plan never skips the tests.
     if: ${{ !cancelled() && needs.plan.outputs.macos != 'false' }}
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      # A hung test must fail here. A job timeout reports "cancelled", which would be retried.
       - uses: ./.github/actions/macos-tests
+        timeout-minutes: 30
 
   test-retry:
-    # One retry when GitHub cancels the macOS job (no runner, or the job timeout). A failing test is never retried.
+    # One retry when GitHub cancels the macOS job (usually no runner). A failing or hung test is never retried.
     name: test (macos-15) retry
     needs: test
     if: "!cancelled() && needs.test.result == 'cancelled'"
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
+      # A hung test must fail here. A job timeout reports "cancelled", which would be retried.
       - uses: ./.github/actions/macos-tests
+        timeout-minutes: 30
 
   test-linux:
     # Early signal on pull requests while the macOS job waits for the merge queue: the same lints and tests on Linux.

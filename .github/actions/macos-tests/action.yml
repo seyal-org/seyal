@@ -4,6 +4,9 @@ runs:
   using: composite
   steps:
     - uses: ./.github/actions/setup-native
+      with:
+        # The job and its retry restore the same cache.
+        cache-key: macos-tests
     - shell: bash
       run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
     - shell: bash
