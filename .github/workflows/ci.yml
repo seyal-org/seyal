@@ -83,7 +83,7 @@ jobs:
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
       - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
       # Protected-target checks end to end, a real ssh client against a local listener included.
-      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments::
+      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments
 
   docs:
     # The customer docs and website gate (make docs-check): release claims, licences, audit, typecheck, lint, unit tests,
