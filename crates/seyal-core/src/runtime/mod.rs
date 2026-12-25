@@ -370,7 +370,7 @@ impl Runtime {
                     .map(|home| std::path::PathBuf::from(home).join(".local/state"))
             })
             .unwrap_or_else(std::env::temp_dir);
-        base.join("seyal-next")
+        base.join(seyal_client::channel::STATE_DIR)
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no
@@ -612,7 +612,8 @@ impl Runtime {
                 rt.save_layout();
             }
         }
-        // Packs start their standing work (Automation: job logs from an earlier run to restore).
+        // Packs start their standing work (job logs of an earlier run to restore) and read back
+        // what they must know before the first action (the tasks, so that no id is used twice).
         rt.packs.boot(&rt);
         if let Some(d) = &rt.st.dir {
             // Only the directory's one writer may remove files an earlier run left.
@@ -620,10 +621,8 @@ impl Runtime {
                 crate::agents::sweep_report_dir(d);
             }
             rt.sweep_expired_copies();
-            // Before any task id is handed out, so a new task never reuses a finished one's. Only
-            // the owner of the directory reads it back as its own (and later writes it).
+            // Only the owner of the directory reads the log back as its own (and later writes it).
             if claimed {
-                rt.restore_tasks();
                 rt.restore_approvals();
             }
         }
@@ -867,7 +866,7 @@ impl Runtime {
             self.set_layout_mark_handed_off(true);
         }
         // A task record that passed its ownership check is written before ownership ends.
-        Self::with_tasks_io(|| *self.state_lock.locked() = None);
+        crate::runs_io::exclusive(|| *self.state_lock.locked() = None);
     }
 
     /// True while this runtime may write the files of its state directory that hold one owner's
@@ -939,7 +938,8 @@ impl Runtime {
                 self.save_layout();
                 self.flush_stores();
                 self.retry_save_there();
-                // Tasks and approvals changed meanwhile are written by the Teamwork pack's thaw.
+                // Decisions recorded meanwhile were not written. The tasks: Teamwork's thaw.
+                self.persist_all_approvals();
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);

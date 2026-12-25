@@ -139,9 +139,12 @@ pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
     // Its own process group, so closing ends every helper process it started.
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     // SAFETY: the closure runs in the forked child before exec and calls only async-signal-safe
-    // functions (fcntl, dup2) on `cin`/`cout`, which are open in the child: the parent keeps both
-    // open until `spawn` returns. Each is first copied to 10 or above (close-on-exec, so only 3 and 4 survive exec), so the dup2 onto 3 and 4
-    // never overwrites the other end and is never a no-op that would keep close-on-exec set.
+    // functions (fcntl, dup2, close) on `cin`/`cout`, which are open in the child: the parent keeps
+    // both open until `spawn` returns. Each is first copied to 10 or above with close-on-exec, so
+    // the dup2 onto 3 and 4 never overwrites the other end and is never a no-op that would keep
+    // close-on-exec set. The copies are closed afterwards so they cannot survive exec even if
+    // close-on-exec did not apply; a helper that inherited them would keep the pipe open after
+    // the browser process itself has died.
     unsafe {
         cmd.pre_exec(move || {
             let (a, b) = (
@@ -149,6 +152,10 @@ pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
                 libc::fcntl(cout, libc::F_DUPFD_CLOEXEC, 10),
             );
             if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // `a` and `b` are at least 10, so closing them cannot drop descriptors 3 or 4.
+            if libc::close(a) < 0 || libc::close(b) < 0 {
                 return Err(std::io::Error::last_os_error());
             }
             Ok(())
@@ -259,5 +266,90 @@ mod tests {
         assert!(is_authority_var(OsStr::new("seyal_sock_path")));
         assert!(is_authority_var(OsStr::new("SEYAL_TOKEN")));
         assert!(!is_authority_var(OsStr::new("PATH")));
+    }
+
+    #[test]
+    fn the_child_inherits_the_pipe_only_on_descriptors_3_and_4() {
+        use std::os::unix::fs::PermissionsExt;
+        // Hold extra files so leftover pipe copies would land well above 19 if they leaked.
+        let held: Vec<_> = (0..40).map(|_| File::open("/dev/null").unwrap()).collect();
+        let dir = std::env::temp_dir().join(format!(
+            "seyal-browser-fds-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let list = dir.join("fds");
+        let exe = dir.join("list-fds");
+        // Identity comes from fstat, not /dev/fd names: `/bin/sh` may keep the helper script
+        // itself open, and that extra descriptor is not a leftover pipe copy.
+        let script = r#"#!/usr/bin/env python3
+import os, time
+out = "OUTPATH"
+rows = []
+for i in range(81):
+    try:
+        st = os.fstat(i)
+    except OSError:
+        continue
+    rows.append(f"{i} {st.st_dev} {st.st_ino}")
+tmp = out + ".tmp"
+with open(tmp, "w") as f:
+    f.write("\n".join(rows) + "\n")
+os.replace(tmp, out)
+time.sleep(30)
+"#
+        .replace("OUTPATH", &list.display().to_string());
+        std::fs::write(&exe, script).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let profile = dir.join("profile");
+        std::fs::create_dir_all(&profile).unwrap();
+        let mut launched = launch(&Options {
+            exe: &exe,
+            profile: &profile,
+            headed: false,
+            sandbox: false,
+            extra_args: &[],
+            width: 800,
+            height: 600,
+        })
+        .unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while !list.exists() && std::time::Instant::now() < end {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let opened: Vec<(i32, u64, u64)> = std::fs::read_to_string(&list)
+            .unwrap()
+            .lines()
+            .map(|l| {
+                let mut p = l.split_whitespace();
+                (
+                    p.next().unwrap().parse().unwrap(),
+                    p.next().unwrap().parse().unwrap(),
+                    p.next().unwrap().parse().unwrap(),
+                )
+            })
+            .collect();
+        terminate(&mut launched.child, || true);
+        drop(held);
+        let ids: Vec<_> = opened.iter().map(|(fd, _, _)| *fd).collect();
+        assert!(ids.contains(&3) && ids.contains(&4), "pipe ends: {ids:?}");
+        let pipe_ids: Vec<_> = opened
+            .iter()
+            .filter(|(fd, _, _)| *fd == 3 || *fd == 4)
+            .map(|(_, dev, ino)| (*dev, *ino))
+            .collect();
+        let extra: Vec<_> = opened
+            .iter()
+            .filter(|(fd, dev, ino)| *fd != 3 && *fd != 4 && pipe_ids.contains(&(*dev, *ino)))
+            .map(|(fd, _, _)| *fd)
+            .collect();
+        assert!(
+            extra.is_empty(),
+            "the child inherited leftover pipe copies: {extra:?} (all {ids:?})"
+        );
     }
 }

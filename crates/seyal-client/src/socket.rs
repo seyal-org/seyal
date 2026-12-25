@@ -9,6 +9,13 @@ use std::{
 
 use std::io;
 
+use crate::channel;
+
+/// The socket under a per-user directory, for this build's channel.
+fn socket_name() -> PathBuf {
+    Path::new(channel::DIR).join("core.sock")
+}
+
 /// What candidate discovery reads from the machine; injectable so Linux logic is testable anywhere.
 pub struct Env<'a> {
     pub var: &'a dyn Fn(&str) -> Option<std::ffi::OsString>,
@@ -30,11 +37,11 @@ pub fn candidates_in(env: &Env) -> Vec<PathBuf> {
         v.push(PathBuf::from(p));
     }
     match var("XDG_RUNTIME_DIR") {
-        Some(d) => v.push(PathBuf::from(d).join("seyal/core.sock")),
+        Some(d) => v.push(PathBuf::from(d).join(socket_name())),
         None if !env.macos => {
             let d = env.run_user_root.join(env.uid.to_string());
             if (env.is_dir)(&d) {
-                v.push(d.join("seyal/core.sock"));
+                v.push(d.join(socket_name()));
             }
         }
         None => {}
@@ -44,14 +51,14 @@ pub fn candidates_in(env: &Env) -> Vec<PathBuf> {
     // directory `<run_user_root>/<uid>` as the last resort.
     let home = var("HOME").map(PathBuf::from);
     let xdg = var("XDG_DATA_HOME")
-        .map(|d| PathBuf::from(d).join("seyal/core.sock"))
+        .map(|d| PathBuf::from(d).join(socket_name()))
         .or_else(|| {
             home.as_ref()
-                .map(|h| h.join(".local/share/seyal/core.sock"))
+                .map(|h| h.join(".local/share").join(socket_name()))
         });
     let mac = home
         .as_ref()
-        .map(|h| h.join("Library/Application Support/seyal/core.sock"));
+        .map(|h| h.join("Library/Application Support").join(socket_name()));
     let data: Vec<PathBuf> = if env.macos { [mac, xdg] } else { [xdg, mac] }
         .into_iter()
         .flatten()
@@ -61,7 +68,7 @@ pub fn candidates_in(env: &Env) -> Vec<PathBuf> {
         v.push(
             env.run_user_root
                 .join(env.uid.to_string())
-                .join("seyal/core.sock"),
+                .join(socket_name()),
         );
     }
     let mut seen = std::collections::HashSet::new();

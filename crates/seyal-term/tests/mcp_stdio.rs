@@ -66,6 +66,24 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
         socket.exists() && snapshot.exists(),
         "snapshot app did not become ready"
     );
+    // The shared MCP profile cannot start a program of the caller's choosing. A person still can.
+    let opened = Command::new(binary)
+        .args([
+            "--ctl",
+            "--json",
+            "pane.new",
+            &json!({"argv":["/bin/sh","-c","exit 0"],"title":"MCP integration pane"}).to_string(),
+        ])
+        .env("SEYAL_SOCKET", &socket)
+        .output()
+        .unwrap();
+    assert!(
+        opened.status.success(),
+        "{}",
+        String::from_utf8_lossy(&opened.stderr)
+    );
+    let pane: Value = serde_json::from_slice(&opened.stdout).unwrap();
+    let pane_id = pane["pane"].as_str().unwrap().to_string();
 
     let collided = Command::new(binary)
         .args([
@@ -130,9 +148,17 @@ fn bundled_clients_access_panes_and_capture_the_last_offscreen_frame() {
             .as_str()
             .unwrap_or_else(|| panic!("invalid MCP response {id}: {stdout}"))
     };
-    let pane: Value = serde_json::from_str(result_text(2)).unwrap();
+    let denied_reply = replies
+        .iter()
+        .find(|reply| reply["id"] == 2)
+        .unwrap_or_else(|| panic!("missing MCP response 2: {stdout}"));
+    assert_eq!(denied_reply["result"]["isError"], true, "{denied_reply}");
+    let denied = result_text(2);
+    assert!(
+        denied.contains("pane.new") && denied.contains("not among"),
+        "MCP pane.new should be denied: {denied}"
+    );
     let layout: Value = serde_json::from_str(result_text(3)).unwrap();
-    let pane_id = pane["pane"].as_str().unwrap();
     assert!(
         layout["model"]["panes"]
             .as_array()

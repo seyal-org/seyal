@@ -2,7 +2,7 @@
 """Deterministically draws the app icon (a rounded dark square with a prompt chevron and cursor) using only
 the standard library. No fonts, no external assets.
 
-  make-icon.py out.png [size]          PNG, rounded square (the macOS app icon; default size 1024)
+  make-icon.py [--dev] out.png [size]  PNG, rounded square (the macOS app icon; default size 1024)
   make-icon.py --svg out.svg           the same geometry as a scalable SVG (website favicon)
   make-icon.py --web-set DIR           the website set: favicon-32.png, apple-touch-icon.png (180, opaque),
                                        icon-192.png, icon-512.png, icon-maskable-512.png (full bleed), icon.svg
@@ -15,6 +15,7 @@ CHEVRON = ((.30, .34), (.48, .50), (.30, .66))
 CHEVRON_W = .075
 CURSOR = (.54, .625, .72, .685)            # x0, y0, x1, y1
 GLYPH = (120, 220, 170)
+DEV_GLYPH = (240, 180, 80)
 TOP, BOTTOM = (24, 28, 42), (42, 48, 72)    # vertical gradient, top to bottom
 
 def _colour(y):
@@ -79,6 +80,9 @@ def svg_text():
     )
 
 def main(argv):
+    global GLYPH
+    if argv[:1] == ["--dev"]:            # a development build's icon: amber, to tell the two apart
+        GLYPH, argv = DEV_GLYPH, argv[1:]
     if argv[:1] == ["--svg"]:
         open(argv[1], "w").write(svg_text())
     elif argv[:1] == ["--web-set"]:

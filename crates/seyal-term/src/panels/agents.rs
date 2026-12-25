@@ -345,7 +345,9 @@ impl PanelsState {
             layout.visible = layout.rows.len();
             if overflow {
                 let hidden = total - layout.visible;
-                layout.more = Some((slot_rect(shown), hidden));
+                if hidden > 0 {
+                    layout.more = Some((slot_rect(shown), hidden));
+                }
             }
             layout.entries = total;
             return layout;
@@ -406,10 +408,13 @@ impl PanelsState {
                 .iter()
                 .filter(|entry| matches!(entry, Entry::Row(_)))
                 .count();
-            layout.more = Some((
-                [x + PAD, body_bottom, (w - 2.0 * PAD).max(0.0), MORE_CUE],
-                rows.saturating_sub(shown_rows),
-            ));
+            let hidden = rows.saturating_sub(shown_rows);
+            if hidden > 0 {
+                layout.more = Some((
+                    [x + PAD, body_bottom, (w - 2.0 * PAD).max(0.0), MORE_CUE],
+                    hidden,
+                ));
+            }
         }
         layout
     }
@@ -692,7 +697,9 @@ pub(in crate::app) fn draw_agents(
         for &(rect, item) in &layout.rows {
             draw_rail_agent(scene, rect, item, state, pointer, colors, appearance);
         }
-        if let Some((rect, hidden)) = layout.more {
+        if let Some((rect, hidden)) = layout.more
+            && hidden > 0
+        {
             rail_more_tile(scene, rect, hidden, colors);
         }
         if let Some(rect) = layout.empty {
@@ -782,7 +789,9 @@ pub(in crate::app) fn draw_agents(
             scene, rect, item, state, &labels, pointer, colors, appearance,
         );
     }
-    if let Some((rect, hidden)) = layout.more {
+    if let Some((rect, hidden)) = layout.more
+        && hidden > 0
+    {
         label(
             scene,
             [rect[0] + 6.0, rect[1] + 2.0, rect[2] - 12.0, rect[3] - 2.0],

@@ -49,6 +49,28 @@ fn wait_alt_screen(rt: &std::sync::Arc<Runtime>, expected: bool) {
     }
 }
 
+fn screen_text(rt: &std::sync::Arc<Runtime>) -> String {
+    rt.call("session.read", json!({"session":"s1"})).unwrap()["text"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+fn wait_screen(rt: &std::sync::Arc<Runtime>, what: &str, mut ready: impl FnMut(&str) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let text = screen_text(rt);
+        if ready(&text) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "timed out waiting for {what}:\n{text}"
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
 #[test]
 fn vim_uses_the_alternate_screen_and_restores_the_shell() {
     let vim = if have("nvim") {
@@ -63,9 +85,11 @@ fn vim_uses_the_alternate_screen_and_restores_the_shell() {
     wait(&rt, "$");
     send(&rt, &format!("echo before-edit; {vim} -u NONE -N -n\n"));
     wait_alt_screen(&rt, true);
-    send(&rt, "ihello vim 世界 é\x1b");
+    send(&rt, "ihello vim 世界 é");
     assert_eq!(wait(&rt, "hello vim 世界 é")["matched"], true);
-    std::thread::sleep(Duration::from_millis(400)); // an immediate ":" after Esc would read as Alt-:
+    send(&rt, "\x1b");
+    // `:` right after Esc is read as Alt-: if the editor has not left insert mode yet.
+    wait_screen(&rt, "normal mode", |text| !text.contains("-- INSERT --"));
     send(&rt, ":q!\n");
     wait_alt_screen(&rt, false);
     send(&rt, "echo after-edit\n");

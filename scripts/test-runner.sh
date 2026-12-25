@@ -11,6 +11,16 @@ umask 022
 # `mod common;` are removed with it. tests/common adopts the root through SEYAL_TEST_ROOT.
 # Hook and transcript confinement rejects symlink components, including macOS aliases for /tmp.
 base=$(CDPATH='' cd -P -- "${TMPDIR:-/tmp}" && pwd -P)
+# A Unix socket path must stay shorter than SUN_LEN (104 on macOS, including the NUL). The
+# macOS per-user temporary directory is already long enough that a test subdirectory overflows
+# that limit. `/tmp` resolves to `/private/tmp`, which leaves room, and `cd -P` drops the
+# symlink so confinement still sees a physical path.
+if [ "${#base}" -gt 40 ]; then
+    short=$(CDPATH='' cd -P -- /tmp && pwd -P)
+    if [ "${#short}" -lt "${#base}" ]; then
+        base=$short
+    fi
+fi
 root=$(mktemp -d "${base%/}/st.XXXXXX")
 trap 'rm -rf "$root"' EXIT INT TERM
 mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg" "$root/cache"
@@ -65,6 +75,8 @@ stop_ssh_fixture() {
 }
 trap 'stop_ours; stop_ssh_fixture; exit 130' INT TERM
 rc=0
+# Run from a pane of a Seyal app, the pane's identity and token must not reach the tests.
+unset SEYAL_SESSION SEYAL_PANE SEYAL_PANE_TOKEN SEYAL_PANE_CHANNEL SEYAL_CLI SEYAL_TOKEN
 # ZDOTDIR is where zsh looks for its startup files instead of HOME, so an inherited one would
 # make a shell started by a test read the caller's real configuration. It follows HOME here.
 HOME="$root/h" ZDOTDIR="$root/h" TMPDIR="$root" SEYAL_TEST_ROOT="$root" XDG_RUNTIME_DIR="$root/run" XDG_DATA_HOME="$root/data" \

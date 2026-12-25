@@ -9,6 +9,8 @@ use seyal_core::agents::manifest::{Manifest, Store};
 use seyal_core::integrations::{Removal, unregister_in};
 use seyal_core::{runtime::Runtime, server};
 
+const NAME: &str = seyal_client::channel::DIR;
+
 /// A stand-in agent CLI. `servers` prints the registration file, `detach <name>` empties it and
 /// records that it ran; the files `list-fails`, `detach-fails` and `detach-keeps` change that.
 struct Stand {
@@ -67,37 +69,41 @@ fn removal_runs_the_declared_form_and_keeps_what_is_not_this_installs() {
     let remove = |any: bool| unregister_in(&m, "zeta", any, false).0;
 
     // A preview names the command and runs nothing.
-    z.set("seyal: /nonexistent-seyal/seyal-mcp\n");
+    z.set(&format!("{NAME}: /nonexistent-seyal/seyal-mcp\n"));
     let (preview, cmd) = unregister_in(&m, "zeta", false, true);
     assert_eq!(preview, Removal::Preview);
-    assert_eq!(cmd[1..], ["detach", "seyal"]);
+    assert_eq!(cmd[1..], ["detach", NAME]);
     assert_eq!(z.ran(), "");
 
     // A registration whose program is gone is removed.
     assert_eq!(remove(false), Removal::Removed);
-    assert_eq!(z.ran(), "detach seyal\n");
+    assert_eq!(z.ran(), format!("detach {NAME}\n"));
     assert_eq!(remove(false), Removal::NotRegistered);
-    assert_eq!(z.ran(), "detach seyal\n", "nothing to remove runs nothing");
+    assert_eq!(
+        z.ran(),
+        format!("detach {NAME}\n"),
+        "nothing to remove runs nothing"
+    );
 
     // Another server whose name only starts with ours is never touched.
-    z.set("seyal-other: /nonexistent-seyal/x\n");
+    z.set(&format!("{NAME}-other: /nonexistent-seyal/x\n"));
     assert_eq!(remove(true), Removal::NotRegistered);
     assert!(z.listing().is_some());
 
     // Another existing program, or one that cannot be told, needs `any_install`.
     for listing in [
-        "seyal: /bin/echo - connected\n",
-        "seyal: npx @elsewhere/seyal\n",
+        format!("{NAME}: /bin/echo - connected\n"),
+        format!("{NAME}: npx @elsewhere/seyal\n"),
     ] {
-        z.set(listing);
+        z.set(&listing);
         assert_eq!(remove(false), Removal::OtherInstall, "{listing}");
-        assert_eq!(z.listing().as_deref(), Some(listing));
+        assert_eq!(z.listing().as_deref(), Some(listing.as_str()));
         assert_eq!(remove(true), Removal::Removed, "{listing}");
         assert_eq!(z.listing(), None);
     }
 
     // A list that fails removes nothing; a failed or ineffective removal is reported.
-    z.set("seyal: /nonexistent-seyal/seyal-mcp\n");
+    z.set(&format!("{NAME}: /nonexistent-seyal/seyal-mcp\n"));
     let before = z.ran();
     z.flag("list-fails");
     assert!(matches!(remove(true), Removal::Failed(_)));
@@ -181,7 +187,7 @@ fn the_action_and_setup_remove_need_consent_and_authority() {
         json!({"json": json!({"version": 1, "kinds": {"zeta": z.kind()}}).to_string()}),
     )
     .unwrap();
-    z.set("seyal: /nonexistent-seyal/seyal-mcp\n");
+    z.set(&format!("{NAME}: /nonexistent-seyal/seyal-mcp\n"));
 
     let preview = rt
         .call("integration.unregister", json!({"kind": "zeta"}))
@@ -216,7 +222,7 @@ fn the_action_and_setup_remove_need_consent_and_authority() {
     let out = |o: &std::process::Output| String::from_utf8_lossy(&o.stdout).into_owned();
     let dry = setup(&["zeta", "--remove", "--dry-run"]);
     assert!(dry.status.success(), "{dry:?}");
-    assert!(out(&dry).contains("detach seyal"), "{dry:?}");
+    assert!(out(&dry).contains(&format!("detach {NAME}")), "{dry:?}");
     let refused = setup(&["zeta", "--remove"]);
     assert!(!refused.status.success(), "{refused:?}");
     assert_eq!(z.ran(), "");
@@ -230,7 +236,7 @@ fn the_action_and_setup_remove_need_consent_and_authority() {
         out(&done).contains("integrations.auto_register"),
         "{done:?}"
     );
-    assert_eq!(z.ran(), "detach seyal\n");
+    assert_eq!(z.ran(), format!("detach {NAME}\n"));
     let again = setup(&["zeta", "--remove"]);
     assert!(out(&again).contains("zeta: not_registered"), "{again:?}");
     let none = setup(&["gemini", "--remove"]);

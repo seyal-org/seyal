@@ -66,5 +66,5 @@ export const BUILD_COMMANDS = [
   'make run       # release build, then start seyal-term',
   'make check     # fmt, clippy, licences, boundaries (no tests)',
   'make test      # unit and light integration tests',
-  'make bundle    # macOS: target/Seyal.app, ad-hoc signed, not notarized',
+  'make bundle    # macOS: target/*.app, ad-hoc signed, not notarized',
 ].join('\n');

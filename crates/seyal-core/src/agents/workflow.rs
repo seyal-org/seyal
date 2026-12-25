@@ -9,7 +9,10 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use serde_json::{Value, json};
 
-use super::{Attempt, Fan, HUMAN_GRACE, Mail, Queued, now_ms, req_str, sanitize};
+use super::{
+    HUMAN_GRACE, now_ms, req_str, sanitize,
+    team::{Attempt, Fan, Mail, Queued, TeamSlot, TeamState},
+};
 use crate::{
     agent::valid_name,
     runtime::{CallResult, Runtime, err},
@@ -51,7 +54,7 @@ const MAX_FANS: usize = 32;
 /// Makes room: when the table is full, forgets the oldest fans that have nothing pending or
 /// running: no attempt is pending and none is started with its agent still there. Live fans are
 /// never dropped.
-fn evict_finished_fans(i: &mut super::Inner, agents: &std::collections::HashSet<String>) {
+fn evict_finished_fans(i: &mut TeamState, agents: &std::collections::HashSet<String>) {
     if i.fans.len() < MAX_FANS {
         return;
     }
@@ -147,7 +150,8 @@ impl Runtime {
                     || a.get(from).is_some_and(|x| x.parent.as_deref() == Some(to))
             };
             let granted = self.x_per(to, &sid, |per| {
-                per.grants.contains(from) || per.grants.contains("*")
+                let grants = &per.team().grants;
+                grants.contains(from) || grants.contains("*")
             });
             if !related && !granted {
                 return Err(err(
@@ -167,33 +171,34 @@ impl Runtime {
             if !agents.get(to).is_some_and(|agent| agent.session == sid) {
                 return Err(err("not_found", "the mail recipient's session changed"));
             }
-            let mut g = self.ext.inner.locked();
-            g.next_mail += 1;
-            let id = g.next_mail;
-            let thread = if thread.is_empty() {
-                format!("m{id}")
-            } else {
-                thread
-            };
-            let q = g.mail.entry(to.to_string()).or_default();
-            if q.len() >= MAILBOX_CAP {
-                return Err(err(
-                    "mailbox_full",
-                    format!("{to} has {MAILBOX_CAP} messages; read or clear first"),
-                ));
-            }
-            q.push_back(Mail {
-                id,
-                thread: thread.clone(),
-                from: from.into(),
-                verified,
-                kind: kind.into(),
-                subject,
-                body,
-                at_ms: now_ms(),
-                seen: false,
-            });
-            (id, thread)
+            self.x_team(|g| {
+                g.next_mail += 1;
+                let id = g.next_mail;
+                let thread = if thread.is_empty() {
+                    format!("m{id}")
+                } else {
+                    thread
+                };
+                let q = g.mail.entry(to.to_string()).or_default();
+                if q.len() >= MAILBOX_CAP {
+                    return Err(err(
+                        "mailbox_full",
+                        format!("{to} has {MAILBOX_CAP} messages; read or clear first"),
+                    ));
+                }
+                q.push_back(Mail {
+                    id,
+                    thread: thread.clone(),
+                    from: from.into(),
+                    verified,
+                    kind: kind.into(),
+                    subject,
+                    body,
+                    at_ms: now_ms(),
+                    seen: false,
+                });
+                Ok((id, thread))
+            })?
         };
         let wake = self.mail_wake(to, &sid, id);
         // Metadata only: never the body.
@@ -212,7 +217,7 @@ impl Runtime {
             if agents.get(to).is_none_or(|a| a.session != sid) {
                 return gone();
             }
-            self.x_per(to, sid, |per| per.wake.clone())
+            self.x_per(to, sid, |per| per.team().wake.clone())
         };
         if mode != "idle" {
             return json!({"mode": mode, "woken": false, "reason": if mode == "off" { "off" } else { "hook_event_only" }});
@@ -225,11 +230,13 @@ impl Runtime {
             .ok()
             .is_some_and(|s| s.human_idle().is_some_and(|d| d < HUMAN_GRACE));
         let Some(gate) = self.x_per_of(to, sid, |per| {
-            if per.holder.is_some() {
+            let held = per.holder.is_some();
+            let team = per.team();
+            if held {
                 Some("taken_over")
-            } else if per.wake_budget == 0 {
+            } else if team.wake_budget == 0 {
                 Some("budget_exhausted")
-            } else if per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP) {
+            } else if team.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP) {
                 Some("rate_limited")
             } else {
                 None
@@ -257,10 +264,12 @@ impl Runtime {
         let sent = self.submit_agent_input(to, sid, evidence, Some(&wake_text), false, || {
             let s = self.get(sid)?;
             self.x_per(to, sid, |per| {
-                if per.wake != "idle"
-                    || per.holder.is_some()
-                    || per.wake_budget == 0
-                    || per.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
+                let held = per.holder.is_some();
+                let team = per.team();
+                if team.wake != "idle"
+                    || held
+                    || team.wake_budget == 0
+                    || team.last_wake.is_some_and(|t| t.elapsed() < WAKE_GAP)
                 {
                     return Err(err("not_ready", "mail wake is no longer eligible"));
                 }
@@ -268,8 +277,8 @@ impl Runtime {
                     format!("{wake_text}\r").into_bytes(),
                     evidence.screen_generation,
                 )?;
-                per.wake_budget -= 1;
-                per.last_wake = Some(std::time::Instant::now());
+                team.wake_budget -= 1;
+                team.last_wake = Some(std::time::Instant::now());
                 Ok(())
             })
         });
@@ -296,7 +305,7 @@ impl Runtime {
         }
         let unread_only = p["unread_only"].as_bool().unwrap_or(false);
         let limit = (p["limit"].as_u64().unwrap_or(20) as usize).clamp(1, 32); // at most 32 x 64 KiB bodies: one screen-class reply
-        let items = self.x_inner(|i| {
+        let items = self.x_team(|i| {
             i.mail
                 .get(name)
                 .into_iter()
@@ -359,7 +368,7 @@ impl Runtime {
                 format!("{name} was replaced before its mail was acknowledged; nothing was marked"),
             ));
         }
-        let newly = self.x_inner(|i| {
+        let newly = self.x_team(|i| {
             let mut n = 0;
             for m in i.mail.get_mut(name).into_iter().flatten() {
                 if !m.seen && ids.contains(&m.id) {
@@ -370,7 +379,7 @@ impl Runtime {
             n
         });
         if newly > 0 {
-            self.x_per(name, sid, |per| per.wake_budget = 5);
+            self.x_per(name, sid, |per| per.team().wake_budget = 5);
         }
         Ok(newly)
     }
@@ -382,7 +391,7 @@ impl Runtime {
             return Err(err("invalid_params", "wake is off, hook or idle"));
         }
         let sid = self.x_session(name)?;
-        self.x_per(name, &sid, |per| per.wake = wake.into());
+        self.x_per(name, &sid, |per| per.team().wake = wake.into());
         Ok(json!({"agent": name, "wake": wake}))
     }
 
@@ -392,12 +401,13 @@ impl Runtime {
         let sid = self.x_session(name)?;
         let revoke = p["revoke"].as_bool().unwrap_or(false);
         let n = self.x_per(name, &sid, |per| {
+            let grants = &mut per.team().grants;
             if revoke {
-                per.grants.remove(from);
+                grants.remove(from);
             } else {
-                per.grants.insert(from.to_string());
+                grants.insert(from.to_string());
             }
-            per.grants.len()
+            grants.len()
         });
         Ok(json!({"agent": name, "from": from, "granted": !revoke, "grants": n}))
     }
@@ -426,12 +436,13 @@ impl Runtime {
         }
         let grant = Self::grant_token();
         let r = self.x_per(name, &sid, |per| {
-            if per.queue.iter().filter(|q| q.status == "queued").count() >= QUEUE_CAP {
+            let team = per.team();
+            if team.waiting() >= QUEUE_CAP {
                 return Err(err("limit", format!("at most {QUEUE_CAP} queued replies")));
             }
-            per.next_queue += 1;
-            let id = per.next_queue;
-            per.queue.push_back(Queued {
+            team.next_queue += 1;
+            let id = team.next_queue;
+            team.queue.push_back(Queued {
                 id,
                 grant,
                 text,
@@ -440,10 +451,10 @@ impl Runtime {
                 status: "queued",
             });
             // Only history makes room: a reply still waiting goes when it is typed or dropped.
-            while per.queue.len() > QUEUE_CAP * 2
-                && let Some(i) = per.queue.iter().position(|q| q.status != "queued")
+            while team.queue.len() > QUEUE_CAP * 2
+                && let Some(i) = team.queue.iter().position(|q| q.status != "queued")
             {
-                per.queue.remove(i);
+                team.queue.remove(i);
             }
             Ok(id)
         })?;
@@ -456,11 +467,38 @@ impl Runtime {
         let name = req_str(p, "agent")?;
         let sid = self.x_session(name)?;
         self.x_per(name, &sid, |per| {
-            Ok(json!({"agent": name, "items": per.queue.iter().map(|q| json!({"id": q.id, "status": q.status,
+            Ok(json!({"agent": name, "items": per.team().queue.iter().map(|q| json!({"id": q.id, "status": q.status,
                 "queued_ms": q.queued_ms, "delivered_ms": q.delivered_ms,
                 "delivery": if q.delivered_ms.is_some() { "written_to_terminal" } else { "pending" }})).collect::<Vec<_>>(),
                 "note": "delivered means written to the terminal; it says nothing about the agent acting on it"}))
         })
+    }
+
+    /// Lazily starts one background pump for queued replies; it stops when nothing is queued
+    /// or the runtime is gone.
+    pub(crate) fn x_start_pump(self: &Arc<Self>) {
+        use std::sync::atomic::Ordering::SeqCst;
+        if self.packs.teamwork().pump.swap(true, SeqCst) {
+            return;
+        }
+        let weak = Arc::downgrade(self);
+        self.life.spawn("seyal-pump", move |life| {
+            loop {
+                if !life.sleep(Duration::from_millis(150)) {
+                    return;
+                }
+                let Some(rt) = weak.upgrade() else { return };
+                let pending = rt.pump_queues();
+                if !pending {
+                    rt.packs.teamwork().pump.store(false, SeqCst);
+                    // A reply queued between the check and the store must not be stranded.
+                    if rt.pump_queues() && !rt.packs.teamwork().pump.swap(true, SeqCst) {
+                        continue;
+                    }
+                    return;
+                }
+            }
+        });
     }
 
     /// Delivers at most one queued reply per agent per pass. Returns whether any remain queued.
@@ -468,7 +506,7 @@ impl Runtime {
         let sessions: Vec<_> = self.x_inner(|i| {
             i.per
                 .iter()
-                .filter(|(_, p)| p.queue.iter().any(|q| q.status == "queued"))
+                .filter(|(_, p)| p.slots.get::<TeamSlot>().is_some_and(|t| t.waiting() > 0))
                 .map(|(name, per)| (name.clone(), per.session.clone()))
                 .collect()
         });
@@ -488,7 +526,8 @@ impl Runtime {
             // Replies whose grant has ended are dropped as soon as that is seen, ready or not.
             // `deliver_next` decides again for the one it types.
             let grants = self.x_per_of(&n, &sid, |p| {
-                p.queue
+                p.team()
+                    .queue
                     .iter()
                     .filter(|q| q.status == "queued")
                     .filter_map(|q| q.grant.clone())
@@ -514,7 +553,8 @@ impl Runtime {
     /// Drops the waiting replies `which` picks, if `n` is still the agent in `sid`.
     pub(crate) fn drop_queued(&self, n: &str, sid: &str, which: impl Fn(&Queued) -> bool) {
         self.x_per_of(n, sid, |p| {
-            p.queue
+            p.team()
+                .queue
                 .iter_mut()
                 .filter(|q| q.status == "queued" && which(q))
                 .for_each(|q| q.status = "dropped");
@@ -533,7 +573,7 @@ impl Runtime {
         let Ok(s) = self.get(sid) else { return };
         // The text this pass types, so the submission can tell its echo from work.
         let next = self.x_per_of(n, sid, |p| {
-            let q = p.queue.iter().find(|q| q.status == "queued")?;
+            let q = p.team().queue.iter().find(|q| q.status == "queued")?;
             Some((q.id, q.text.clone()))
         });
         let Some((next, typed)) = next.flatten() else {
@@ -541,11 +581,13 @@ impl Runtime {
         };
         let sent = self.submit_agent_input(n, sid, evidence, Some(&typed), false, || {
             self.x_per(n, sid, |p| {
+                let held = p.holder.is_some();
                 let q = p
+                    .team()
                     .queue
                     .iter_mut()
                     .find(|q| q.status == "queued")
-                    .filter(|q| q.id == next && p.holder.is_none())
+                    .filter(|q| q.id == next && !held)
                     .ok_or_else(|| err("not_ready", "queued prompt is no longer eligible"))?;
                 let sent = self.while_granted(q.grant.as_deref(), || {
                     s.try_submit_raw(
@@ -643,7 +685,7 @@ impl Runtime {
         // first (CNC-02).
         let present: std::collections::HashSet<String> =
             self.agents.locked().keys().cloned().collect();
-        if self.x_inner(|i| {
+        if self.x_team(|i| {
             evict_finished_fans(i, &present);
             i.fans.contains_key(id) || i.fans.len() >= MAX_FANS
         }) {
@@ -724,7 +766,7 @@ impl Runtime {
                     .insert(c.display().to_string(), a.agent.clone());
             }
         }
-        self.x_inner(|i| {
+        self.x_team(|i| {
             i.fans.insert(
                 id.to_string(),
                 Fan {
@@ -743,7 +785,7 @@ impl Runtime {
         let id = req_str(p, "id")?;
         // Advance: free finished slots, launch pending attempts up to the limit.
         loop {
-            let snap = self.x_inner(|i| {
+            let snap = self.x_team(|i| {
                 i.fans.get(id).map(|f| {
                     (
                         f.max_parallel,
@@ -783,7 +825,7 @@ impl Runtime {
             }
             let idx = *idx;
             let r = self.launch_attempt(id, idx, &prompt);
-            self.x_inner(|i| {
+            self.x_team(|i| {
                 if let Some(a) = i
                     .fans
                     .get_mut(id)
@@ -799,7 +841,7 @@ impl Runtime {
                 }
             });
         }
-        let Some((rows, selected, max)) = self.x_inner(|i| {
+        let Some((rows, selected, max)) = self.x_team(|i| {
             let f = i.fans.get(id)?;
             Some((
                 f.attempts
@@ -851,7 +893,7 @@ impl Runtime {
 
     fn launch_attempt(self: &Arc<Self>, fan: &str, idx: usize, prompt: &str) -> Result<(), String> {
         let (name, kind, argv, wt) = self
-            .x_inner(|i| {
+            .x_team(|i| {
                 i.fans
                     .get(fan)
                     .and_then(|f| f.attempts.iter().find(|a| a.idx == idx))
@@ -901,7 +943,7 @@ impl Runtime {
             .ok_or_else(|| err("invalid_params", "attempt required"))?
             as usize;
         let by = sanitize(req_str(p, "by")?, 48, false);
-        let kept = self.x_inner(|i| {
+        let kept = self.x_team(|i| {
             let f = i
                 .fans
                 .get_mut(id)
@@ -940,7 +982,7 @@ impl Runtime {
             .as_array()
             .map(|a| a.iter().filter_map(|x| x.as_u64()).collect());
         let targets: Vec<(usize, std::path::PathBuf)> = self
-            .x_inner(|i| {
+            .x_team(|i| {
                 i.fans.get(id).map(|f| {
                     f.attempts
                         .iter()
@@ -976,7 +1018,7 @@ impl Runtime {
                 "job": job, "timed_out": timed_out, "source": "observed", "at_ms": now_ms(),
                 "tree": before,
                 "void": (before != after).then_some("the worktree changed while the command ran")});
-            self.x_inner(|i| {
+            self.x_team(|i| {
                 if let Some(a) = i
                     .fans
                     .get_mut(id)
@@ -1021,7 +1063,7 @@ mod tests {
     /// CNC-02: a full table forgets its oldest finished fans, and a running or pending one stays.
     #[test]
     fn a_full_fan_table_forgets_the_oldest_finished_fans_and_keeps_live_ones() {
-        let mut i = super::super::Inner::default();
+        let mut i = TeamState::default();
         for n in 0..MAX_FANS as u64 {
             i.fans.insert(format!("old{n}"), fan(n, "failed", ""));
         }
@@ -1063,14 +1105,17 @@ mod tests {
         assert_ne!(old, new);
         let second = send();
         rt.x_per("m", &new, |per| {
-            per.wake_budget = 1;
-            per.wake = "idle".into();
+            per.team().wake_budget = 1;
+            per.team().wake = "idle".into();
         });
         let e = rt.mail_mark("m", &old, &[first, second]).unwrap_err();
         assert_eq!(e.code, "agent_replaced");
         // Waking for the old recipient's mail touches nothing of the new one either.
         assert_eq!(rt.mail_wake("m", &old, first)["reason"], "agent_replaced");
-        let kept = rt.x_per_of("m", &new, |per| (per.wake_budget, per.wake.clone()));
+        let kept = rt.x_per_of("m", &new, |per| {
+            let team = per.team();
+            (team.wake_budget, team.wake.clone())
+        });
         assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
         assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
     }

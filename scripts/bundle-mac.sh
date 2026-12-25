@@ -1,5 +1,7 @@
 #!/bin/sh
-# Builds target/Seyal.app (ad-hoc signed, unnotarized) from a release build of seyal-term.
+# Builds an app bundle (ad-hoc signed, unnotarized) from a release build of seyal-term.
+# SEYAL_CHANNEL picks the install it is: `dev` (default) is "Seyal Dev" with its own bundle id,
+# socket, state and config, so it runs beside the released app; `release` is Seyal itself.
 # seyal-term is the whole product: the window, the runtime, the CLI (--ctl) and MCP (--mcp).
 # seyalctl ships beside it: agent hooks run it (`$SEYAL_CLI agent report`) and the panes' SEYAL_CLI
 # points at the one next to the app binary.
@@ -7,7 +9,19 @@
 set -eu
 cd "$(dirname "$0")/.."
 [ "$(uname -s)" = Darwin ] || { echo "bundle is macOS only" >&2; exit 1; }
-app=${1:-target/Seyal.app}
+channel=${SEYAL_CHANNEL:-dev}
+case "$channel" in
+    release) name=Seyal; id=dev.seyal.term; default_app=target/Seyal.app; icon_flag= ;;
+    dev) name="Seyal Dev"; id=dev.seyal.term.dev; default_app=target/Seyal-Dev.app; icon_flag=--dev ;;
+    *) echo "SEYAL_CHANNEL must be release or dev, not $channel" >&2; exit 2 ;;
+esac
+# A versioned build is a release artifact: refuse to ship one under the development identity.
+if [ -n "${SEYAL_BUNDLE_VERSION:-}" ] && [ "$channel" != release ]; then
+    echo "SEYAL_BUNDLE_VERSION needs SEYAL_CHANNEL=release" >&2
+    exit 2
+fi
+export SEYAL_CHANNEL="$channel"
+app=${1:-$default_app}
 ver=${SEYAL_BUNDLE_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' crates/seyal-term/Cargo.toml | head -1)}
 # A tagged release tells the binary which release it is (the update check compares against it).
 # Apple bundle version fields remain numeric for SemVer prereleases, so beta suffixes are omitted there.
@@ -28,7 +42,7 @@ set_icon=0
 if command -v python3 >/dev/null && command -v iconutil >/dev/null && command -v sips >/dev/null; then
     tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
     set_icon=1
-    python3 -I scripts/make-icon.py "$tmp/base.png" 1024
+    python3 -I scripts/make-icon.py $icon_flag "$tmp/base.png" 1024
     mkdir "$tmp/Seyal.iconset"
     for s in 16 32 128 256 512; do
         sips -z $s $s "$tmp/base.png" --out "$tmp/Seyal.iconset/icon_${s}x${s}.png" >/dev/null
@@ -46,9 +60,9 @@ cat <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleName</key><string>Seyal</string>
-    <key>CFBundleDisplayName</key><string>Seyal</string>
-    <key>CFBundleIdentifier</key><string>dev.seyal.term</string>
+    <key>CFBundleName</key><string>$name</string>
+    <key>CFBundleDisplayName</key><string>$name</string>
+    <key>CFBundleIdentifier</key><string>$id</string>
     <key>CFBundleExecutable</key><string>seyal-term</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$bundle_ver</string>
@@ -68,4 +82,4 @@ PLIST
 
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
-echo "built $app (ad-hoc signed, for local testing)"
+echo "built $app ($channel channel, ad-hoc signed, for local testing)"

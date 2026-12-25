@@ -15,4 +15,6 @@ runs:
     - shell: bash
       run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
     - shell: bash
+      run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test remote_ext environments
+    - shell: bash
       run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench

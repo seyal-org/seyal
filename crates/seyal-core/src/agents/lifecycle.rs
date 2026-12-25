@@ -21,15 +21,6 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
-/// Delegation states that still wait on the child.
-const LIVE_TASK: &[&str] = &[
-    "running",
-    "queued",
-    "cancel_requested",
-    "waiting",
-    "blocked",
-];
-
 /// Where `agent.start` puts the new agent.
 #[derive(Deserialize, Default, Clone)]
 pub(crate) struct Place {
@@ -480,27 +471,12 @@ impl Runtime {
             })
             .collect();
         detached.sort();
-        let (as_child, as_parent) = self.x_inner(|i| {
-            let (mut c, mut p) = (vec![], vec![]);
-            for (id, t) in i.tasks.iter_mut() {
-                if !LIVE_TASK.contains(&t.status.as_str()) {
-                    continue;
-                }
-                if t.child_session == expected {
-                    t.status = "closed".into();
-                    c.push(json!({"task": id, "parent": t.parent}));
-                } else if t.parent_session == expected {
-                    t.status = "parent_closed".into();
-                    p.push(json!({"task": id, "child": t.child}));
-                }
-            }
-            (c, p)
-        });
+        let ended = self.packs.on_agent_closed(self, name, expected);
         self.x_forget(name, expected);
         self.x_inner(|i| i.pane_parent.retain(|_, v| ag.pane.as_ref() != Some(v)));
         drop(agents);
         let report = json!({"agent": name, "reason": reason, "detached_children": detached,
-            "orphaned_tasks": {"child_closed": as_child, "parent_closed": as_parent}});
+            "orphaned_tasks": {"child_closed": ended.as_child, "parent_closed": ended.as_parent}});
         self.emit("agent.closed", report.clone());
         Ok((ag, report))
     }
@@ -576,17 +552,8 @@ impl Runtime {
                 })
                 .map(|c| c.name.clone())
                 .collect();
-            let tasks = self.x_inner(|i| {
-                i.tasks
-                    .iter()
-                    .filter(|(_, t)| {
-                        LIVE_TASK.contains(&t.status.as_str())
-                            && v["session"].as_str().is_some_and(|sid| {
-                                t.child_session == sid || t.parent_session == sid
-                            })
-                    })
-                    .map(|(id, _)| id.clone())
-                    .collect::<Vec<_>>()
+            let tasks = v["session"].as_str().map_or_else(Vec::new, |sid| {
+                self.packs.agent_facts(self, n, sid, None).open_tasks
             });
             items.push(json!({"agent": n, "state": v["state"], "running": busy,
                 "children": kids, "open_delegations": tasks}));

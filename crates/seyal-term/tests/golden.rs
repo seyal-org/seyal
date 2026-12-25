@@ -2,11 +2,10 @@
 //! Visual regression for the window chrome (#142), through the real renderer (`--snapshot`).
 //!
 //! * Golden scenes compare small captures with committed baselines in `tests/golden/`, within a
-//!   tolerance. Baselines depend on the GPU adapter and the installed fonts, so a scene is
-//!   compared only on the adapter named in `tests/golden/ADAPTER` (a hardware adapter); on any
-//!   other it is skipped, with the reason and the adapter, and counted as skipped.
-//!   `SEYAL_REQUIRE_GOLDEN=1` (for the reference Mac) turns every skip into a failure. Regenerate
-//!   on that hardware with `SEYAL_UPDATE_GOLDEN=1 scripts/test.sh -p seyal-term --test golden` and
+//!   tolerance. Comparison runs on any hardware adapter; a software adapter or no GPU skips, with
+//!   the reason and the adapter, and is counted as skipped. `ADAPTER` records the machine that
+//!   generated the baselines. `SEYAL_REQUIRE_GOLDEN=1` turns every skip into a failure. Regenerate
+//!   on hardware with `SEYAL_UPDATE_GOLDEN=1 scripts/test.sh -p seyal-term --test golden` and
 //!   review the images before committing; never refresh a baseline to hide a defect.
 //! * The token and focus tests need no baseline (token values and ring contrast on hardware
 //!   adapters; the greyscale focus share on any adapter): flat regions
@@ -175,16 +174,9 @@ fn check(capture: &Capture, scene: &str) {
         .unwrap();
         return;
     }
-    let wanted = std::fs::read_to_string(golden_dir().join("ADAPTER")).unwrap_or_default();
-    if !capture.hardware || wanted.trim() != capture.adapter {
-        let kind = if capture.hardware {
-            "another hardware adapter"
-        } else {
-            "a software adapter"
-        };
+    if !capture.hardware {
         skip(&format!(
-            "golden {scene}: baselines are for {:?}; this is {kind}, {:?}, so the scene is not compared",
-            wanted.trim(),
+            "golden {scene}: this is a software adapter, {:?}, so the scene is not compared",
             capture.adapter
         ));
         return;

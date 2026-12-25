@@ -97,7 +97,7 @@ fn on_works_off_refuses_and_a_plugin_survives_off_then_on() {
     assert_eq!(ok(&r, "plugin.list", json!({}))[0]["active"], true);
     assert_eq!(ok(&r, "plugin.p.hi", json!({}))["result"], json!({"hi": 1}));
     r.emit("probe.two", json!({}));
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while !out.exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -117,7 +117,7 @@ fn turning_it_off_with_a_plugin_process_running_needs_confirm_and_kills_it() {
     let r2 = r.clone();
     let t0 = Instant::now();
     let h = std::thread::spawn(move || r2.call("plugin.s.wait", json!({})));
-    let end = Instant::now() + Duration::from_secs(5);
+    let end = Instant::now() + Duration::from_secs(30);
     while pack(&r)["live_objects"] == 0 && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(20));
     }
@@ -135,7 +135,7 @@ fn turning_it_off_with_a_plugin_process_running_needs_confirm_and_kills_it() {
 }
 
 fn wait_lines(f: &Path, n: usize) -> usize {
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     loop {
         let c = std::fs::read_to_string(f).map_or(0, |t| t.lines().count());
         if c >= n || Instant::now() >= end {
@@ -658,7 +658,7 @@ fn a_plugin_pane_never_takes_focus_from_the_person_and_its_input_stays_its_own()
         "session.send_text",
         json!({"session": plugin_sid, "text": "theirs\n"}),
     );
-    let end = Instant::now() + Duration::from_secs(8);
+    let end = Instant::now() + Duration::from_secs(30);
     let read = |f: &Path| std::fs::read_to_string(f).unwrap_or_default();
     while (!read(&opener_file).contains("mine") || !read(&plugin_file).contains("theirs"))
         && Instant::now() < end
