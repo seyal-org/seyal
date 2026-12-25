@@ -155,6 +155,7 @@ impl Default for Start {
 struct Shared {
     screen: Arc<Screen>,
     shell_phase: ShellPhase,
+    kube_front: Option<bool>,
     /// Bumps whenever `screen` changes.
     generation: u64,
     /// The child has exited and its output is drained: `eof && exit.is_some()`. End of output
@@ -746,6 +747,11 @@ impl Session {
         exit.is_none()
             && matches!(phase, ShellPhase::Prompt | ShellPhase::Completed(_))
             && foreground.is_some_and(|g| u32::try_from(g).ok() == child)
+    }
+
+    /// Whether the shell last reported its KUBECONFIG as the pane's own (see `engine::marks`).
+    pub(crate) fn kube_front(&self) -> Option<bool> {
+        self.shared.0.locked().kube_front
     }
 
     /// Command phase from the same publication as the latest screen, and any reaped child exit.

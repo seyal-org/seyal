@@ -111,6 +111,7 @@ pub struct VtEngine {
     last_exit: Option<i32>,
     commands_finished: u64,
     shell_phase: ShellPhase,
+    kube_front: Option<bool>,
     /// Columns and rows, and the pixels in a cell, which images are sized by.
     grid: (u16, u16),
     cell_px: (u32, u32),
@@ -255,6 +256,7 @@ impl VtEngine {
             last_exit: None,
             commands_finished: 0,
             shell_phase: ShellPhase::Unknown,
+            kube_front: None,
         })
     }
 
@@ -263,6 +265,7 @@ impl VtEngine {
             Event::Cwd { host, path } => self.cwd = Some((host, path)),
             // The same alert a BEL gives; the runtime rate-limits it and honours `term.bell`.
             Event::Notify => self.bell.set(true),
+            Event::KubeFront(same) => self.kube_front = Some(same),
             Event::Status(body) => {
                 if self.status.len() < 32 {
                     self.status.push(body);
@@ -293,6 +296,11 @@ impl VtEngine {
                 }
             }
         }
+    }
+
+    /// The shell's latest `KubeFront` report, if it has made one.
+    pub(crate) fn kube_front(&self) -> Option<bool> {
+        self.kube_front
     }
 
     pub(crate) fn shell_phase(&self) -> ShellPhase {

@@ -387,7 +387,7 @@ impl Runtime {
                     .zip(child)
                     .filter(|(g, c)| inspect && i64::from(*g) != i64::from(*c))
                     .and_then(|(g, _)| u32::try_from(g).ok());
-                kube.mark(&mut row, sid, front);
+                kube.mark(&mut row, sid, front, Some(&session));
                 at_prompt = foreground
                     .zip(child)
                     .is_some_and(|(g, c)| i64::from(g) == i64::from(c))

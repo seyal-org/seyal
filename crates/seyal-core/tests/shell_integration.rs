@@ -757,3 +757,100 @@ fn command_and_option_keys_edit_the_line_in_real_shells() {
         });
     }
 }
+
+/// The prompt report a Kubernetes pane's badge rests on, in each installed shell: the pane's own
+/// KUBECONFIG, one the person exports (here also from a hook that runs at each prompt, as a
+/// directory environment tool does), and back.
+#[test]
+fn a_kube_pane_reports_a_changed_kubeconfig_in_real_shells() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = shells();
+    list.extend(
+        ["/usr/bin/fish", "/bin/fish", "/opt/homebrew/bin/fish"]
+            .into_iter()
+            .find(|p| Path::new(p).exists()),
+    );
+    for shell in list {
+        let root = tmp("kube");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".config/fish")).unwrap();
+        let hook = root.join("hook-on");
+        let flag = hook.display();
+        std::fs::write(
+            home.join(".zshrc"),
+            format!("setopt sh_glob\nPROMPT='$ '\n_h() {{ [[ -e '{flag}' ]] && export KUBECONFIG=/from/hook }}\nprecmd_functions+=(_h)\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".bash_profile"),
+            format!("PS1='$ '\n_h() {{ [ -e '{flag}' ] && export KUBECONFIG=/from/hook; }}\nPROMPT_COMMAND=_h\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".config/fish/config.fish"),
+            format!("function _h --on-event fish_prompt\n  test -e '{flag}'; and set -gx KUBECONFIG /from/hook\nend\n"),
+        )
+        .unwrap();
+        // SAFETY: every test that reads or writes these variables holds ENV_LOCK.
+        unsafe {
+            std::env::set_var("SHELL", shell);
+            std::env::set_var("HOME", &home);
+            std::env::remove_var("ZDOTDIR");
+            std::env::remove_var("XDG_CONFIG_HOME");
+        }
+        let kubectl = root.join("kubectl");
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\necho '{\"clusters\":[{\"name\":\"c\",\"cluster\":{}}],\"users\":[{\"name\":\"u\",\"user\":{}}],\"contexts\":[{\"name\":\"dev\",\"context\":{\"cluster\":\"c\",\"user\":\"u\"}}]}'\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = root.join("config.yaml");
+        std::fs::write(&config, "").unwrap();
+        let rt = Runtime::with_state(Some(root.join("state/terminal-runtime.json")));
+        for (key, value) in [
+            ("kube.kubectl_path", &kubectl),
+            ("kube.kubeconfig", &config),
+        ] {
+            ok(
+                &rt,
+                "settings.set",
+                json!({"key": key, "value": value.to_str().unwrap()}),
+            );
+        }
+        ok(
+            &rt,
+            "pane.new",
+            json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+        );
+        let opened = ok(&rt, "kube.open_pane", json!({"context": "dev"}));
+        let (pane, sid) = (s(&opened["pane"]), s(&opened["session"]));
+        let source = || s(&ok(&rt, "kube.pane_context", json!({"pane": pane}))["source"]);
+        let expect = |want: &str, what: &str| {
+            until(&format!("{shell}: {what}"), || source() == want);
+        };
+        expect("open_pane", "the pane's context");
+        let (export, keep, restore) = if shell.ends_with("fish") {
+            (
+                "set -gx KUBECONFIG /elsewhere",
+                "set -g KEEP $KUBECONFIG",
+                "set -gx KUBECONFIG $KEEP",
+            )
+        } else {
+            (
+                "export KUBECONFIG=/elsewhere",
+                "KEEP=$KUBECONFIG",
+                "export KUBECONFIG=$KEEP",
+            )
+        };
+        send(&rt, &sid, keep);
+        send(&rt, &sid, export);
+        expect("unknown", "after an export");
+        send(&rt, &sid, restore);
+        expect("open_pane", "after restoring it");
+        std::fs::write(&hook, "").unwrap();
+        send(&rt, &sid, "true");
+        expect("unknown", "after a prompt hook changed it");
+    }
+}

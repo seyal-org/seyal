@@ -7,7 +7,8 @@
 //!    read through kubectl. This also covers a startup file that exported another KUBECONFIG.
 //! 2. The pane was started by `kube.open_pane` and its front file is as Seyal wrote it: the
 //!    context it was started on. (kubectl writes `config use-context` and `set-context
-//!    --current` into that file; after that the record is not trusted.)
+//!    --current` into that file; after that the record is not trusted.) It also needs the
+//!    pane's shell to have reported its KUBECONFIG unchanged (see [`report_holds`]).
 //! 3. Otherwise `unknown`.
 //!
 //! Per-command flags (such as `--context`) are not read: the answer is the pane's context, the one
@@ -19,7 +20,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
+    engine::ShellPhase,
     runtime::{CallResult, Runtime, err, params},
+    session::Session,
     sync::LockExt,
 };
 
@@ -30,6 +33,33 @@ const MAX_CONTEXT_VARS: usize = 16;
 
 pub(super) fn base(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
+}
+
+/// Whether what a pane's shell last reported about KUBECONFIG still says where a command typed
+/// now would go. It does only if the shell said "unchanged", and either that shell holds the
+/// terminal at its prompt or a `kube.tools` program does. Anything else in front (another shell,
+/// a script, a remote or privilege-changing program, a program in the shell's place) is not
+/// known to use the same KUBECONFIG, so it does not hold.
+pub(super) fn report_holds(session: &Session, tools: &[String]) -> bool {
+    if session.kube_front() != Some(true) {
+        return false;
+    }
+    let (child, group) = session.pids();
+    let (Some(child), Some(group)) = (child, group.and_then(|g| u32::try_from(g).ok())) else {
+        return false;
+    };
+    let Some(program) = crate::platform::process::foreground_executable(group, group) else {
+        return false;
+    };
+    if group != child {
+        return tools.iter().any(|t| base(t) == base(&program));
+    }
+    // A command the shell is still running (also one that replaced it, or one that stopped its
+    // prompt hooks) has not been followed by a prompt, so there is no new report yet.
+    matches!(
+        session.process_evidence().0,
+        ShellPhase::Prompt | ShellPhase::Completed(_)
+    ) && crate::activity::is_shell(base(&program))
 }
 
 pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
@@ -72,6 +102,7 @@ pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {
         .and_then(|g| u32::try_from(g).ok())
         .and_then(|g| Some((g, crate::platform::process::foreground_executable(g, g)?)));
     let tools = list_setting(&rt.setting_str("kube.tools"));
+    let launched = launched.filter(|_| report_holds(&s, &tools));
     let tool = program.filter(|(_, name)| tools.iter().any(|t| base(t) == base(name)));
     let Some((pid, name)) = tool else {
         return Ok(match &launched {

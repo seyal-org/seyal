@@ -596,3 +596,103 @@ fn a_pane_token_cannot_set_a_new_tabs_environment() {
     assert!(e.message.contains("environment"), "{}", e.message);
     let _ = common::remove_own(&d);
 }
+
+/// A pane opened on a context says so only while its shell still has that KUBECONFIG and is
+/// the program in front: an `export` in the pane, or another shell started in it, makes it
+/// unknown rather than leaving the old context on screen.
+#[test]
+fn a_kube_pane_does_not_keep_its_context_after_its_shell_leaves_it() {
+    let d = dir("stale");
+    let fake = d.join("kubectl");
+    write_exec(&fake, FAKE_KUBECTL);
+    let r = rt_in(&d);
+    set(&r, "kube.kubectl_path", fake.to_str().unwrap());
+    let cfg = d.join("merged.yaml");
+    std::fs::write(&cfg, "not read by the fake").unwrap();
+    std::fs::write(
+        d.join("merged.yaml.view"),
+        r#"{"kind":"Config","clusters":[{"name":"c","cluster":{}}],"users":[{"name":"u","user":{}}],
+            "contexts":[{"name":"dev","context":{"cluster":"c","user":"u"}}],"current-context":"dev"}"#,
+    )
+    .unwrap();
+    set(&r, "kube.kubeconfig", cfg.to_str().unwrap());
+    ok(&r, "pane.new", json!({"argv": []}));
+    let pane = ok(&r, "kube.open_pane", json!({"context": "dev"}));
+    let session = pane["session"].as_str().unwrap();
+    let context = || ok(&r, "kube.pane_context", json!({"pane": pane["pane"]}));
+    let badge = || {
+        ok(&r, "panel.state", json!({}))["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane["pane"])
+            .unwrap()["kube"]
+            .clone()
+    };
+    run_in(&r, session, "KEEP=$KUBECONFIG; true", "READY");
+    wait_for("the pane's context", || context()["source"] == "open_pane");
+    assert_eq!(badge()["context"], "dev");
+
+    run_in(&r, session, "export KUBECONFIG=/tmp/somewhere-else", "LEFT");
+    wait_for("unknown after export", || context()["source"] == "unknown");
+    assert_eq!(badge(), json!({"changed": true}));
+
+    run_in(&r, session, "export KUBECONFIG=$KEEP", "BACK");
+    wait_for("the context again", || context()["source"] == "open_pane");
+
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": session, "text": "sh\n"}),
+    );
+    wait_for("unknown under another shell", || {
+        context()["source"] == "unknown"
+    });
+    assert_eq!(badge(), json!({"changed": true}));
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": session, "text": "exit\n"}),
+    );
+    wait_for("the context after that shell exits", || {
+        context()["source"] == "open_pane"
+    });
+
+    // A program that is neither the shell nor a Kubernetes tool: not known, also for a caller
+    // that asks for rows without processes.
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": session, "text": "sleep 30\n"}),
+    );
+    wait_for("unknown under another program", || {
+        context()["source"] == "unknown"
+    });
+    let rows = ok(&r, "panel.state", json!({"processes": false}));
+    let row = rows["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["pane"] == pane["pane"])
+        .unwrap()
+        .clone();
+    assert_eq!(row["kube"], json!({"changed": true}));
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": session, "text": "\u{3}"}),
+    );
+    wait_for("the context after it ends", || {
+        context()["source"] == "open_pane"
+    });
+
+    // A program that takes the shell's place reports nothing, so the old report must not hold.
+    ok(
+        &r,
+        "session.type_text",
+        json!({"session": session, "text": "exec sleep 30\n"}),
+    );
+    wait_for("unknown after exec", || context()["source"] == "unknown");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(context()["source"], "unknown");
+}
