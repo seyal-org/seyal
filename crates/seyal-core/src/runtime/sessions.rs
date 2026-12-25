@@ -468,6 +468,16 @@ impl Runtime {
         let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
+        // The cursor shape and blink the settings choose, until a program asks for another.
+        let cursor = (
+            crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
+                .unwrap_or(crate::engine::api::CursorStyle::Block),
+            self.settings
+                .locked()
+                .get("term.cursor_blink")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        );
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
         let _starting = self.starting.begin();
@@ -477,7 +487,11 @@ impl Runtime {
             rows.unwrap_or(24),
             cwd,
             &env,
-            (theme, scrollback),
+            crate::session::Start {
+                theme,
+                scrollback,
+                cursor: Some(cursor),
+            },
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
                 crate::lockrank::assert_none_held("a session output callback");
@@ -498,16 +512,6 @@ impl Runtime {
         self.checkpoint_session_start(
             crate::runtime::SessionStartCheckpoint::ProcessStarted,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
-        );
-        // The cursor shape and blink the settings choose, until a program asks for another.
-        s.set_start_cursor(
-            crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
-                .unwrap_or(crate::engine::api::CursorStyle::Block),
-            self.settings
-                .locked()
-                .get("term.cursor_blink")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
         );
         let _late_dispatch = placement.as_ref().map(|_| self.defer_dispatch());
         let layout_gate = placement.as_ref().map(|_| {
@@ -1239,6 +1243,61 @@ mod tests {
             assert!(Instant::now() < until, "rejected child was not reaped");
             std::thread::sleep(Duration::from_millis(10));
         }
+        let _ = rt.shutdown(Duration::from_secs(1));
+    }
+
+    /// A program's DECSCUSR choice survives the configured default, however early it prints: the
+    /// start is held after the fork until the engine has answered a query sent after the choice.
+    #[test]
+    fn the_default_cursor_never_overrides_a_shape_the_program_chose_first() {
+        let rt = Runtime::new();
+        rt.call(
+            "settings.set",
+            json!({"key": "term.cursor_style", "value": "underline"}),
+        )
+        .unwrap();
+        let answered = crate::test_support::root().join(format!("cursor-{}", std::process::id()));
+        let _ = std::fs::remove_file(&answered);
+        *rt.session_start_checkpoint.locked() = Some(Arc::new({
+            let answered = answered.clone();
+            move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    let until = Instant::now() + Duration::from_secs(30);
+                    while !answered.exists() {
+                        assert!(Instant::now() < until, "the program got no cursor report");
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        }));
+        // Bar, then a cursor position query: its 6-byte reply means both were processed.
+        let script = format!(
+            "stty raw -echo; printf '\\033[5 q\\033[6n'; dd bs=1 count=6 >/dev/null 2>&1; \
+             : > '{}'; dd bs=1 count=1 >/dev/null 2>&1; printf CHOSEN; \
+             dd bs=1 count=1 >/dev/null 2>&1; printf '\\033[0 qRESET'; exec sleep 30",
+            answered.display()
+        );
+        let made = rt
+            .call("session.create", json!({"argv": ["/bin/sh", "-c", script]}))
+            .unwrap();
+        let sid = made["session"].as_str().unwrap().to_string();
+        // Each step is read from a screen published after the start finished.
+        let step = |marker: &str| {
+            rt.call("session.send_text", json!({"session": sid, "text": "g"}))
+                .unwrap();
+            let waited = rt
+                .call(
+                    "session.wait",
+                    json!({"session": sid, "contains": marker, "timeout_ms": 30000}),
+                )
+                .unwrap();
+            assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+            let v = rt.call("session.screen", json!({"session": sid})).unwrap();
+            (v["cursor_style"].clone(), v["cursor_blink"].clone())
+        };
+        assert_eq!(step("CHOSEN"), (json!("bar"), json!(true)));
+        assert_eq!(step("RESET").0, json!("underline"));
+        let _ = std::fs::remove_file(&answered);
         let _ = rt.shutdown(Duration::from_secs(1));
     }
 
