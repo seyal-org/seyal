@@ -46,8 +46,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.font_style` | `"normal"` | Normal or italic terminal text. |
 | `term.font_ligatures` | `false` | Join characters such as -> into one symbol when the font supports it. |
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
-| `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reapply the default in existing panes. Programs can set their own shape again. Unfocused panes draw an outline when the program’s cursor is visible. (**Not in release 2026.12.16** applies to live changes and the unfocused cursor.) |
-| `term.cursor_blink` | `true` | Default text cursor blink. On the development branch, changes reapply the default in existing panes. Programs can set their own blink behavior again. (**Not in release 2026.12.16**) |
+| `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reach existing panes unless the program has chosen its own cursor; that choice stays until the program resets it. Unfocused panes draw an outline when the program’s cursor is visible. (**Not in release 2026.12.16** applies to live changes and the unfocused cursor.) |
+| `term.cursor_blink` | `true` | Default text cursor blink. On the development branch, changes reach existing panes unless the program has chosen its own cursor; that choice stays until the program resets it. (**Not in release 2026.12.16**) |
 | `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer, after a drag, a double click or a triple click. |
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
