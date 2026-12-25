@@ -66,5 +66,5 @@ export const BUILD_COMMANDS = [
   'make run       # release build, then start seyal-term',
   'make check     # fmt, clippy, licences, boundaries (no tests)',
   'make test      # unit and light integration tests',
-  'make bundle    # macOS: a development build ("Seyal Dev"); add CHANNEL=release for Seyal (not in release 2026.12.16)',
+  'make bundle    # macOS: target/*.app, ad-hoc signed, not notarized',
 ].join('\n');
