@@ -52,6 +52,10 @@ pub mod rank {
     pub const MODEL: u8 = 9;
     pub const PANE_TREE: u8 = 10;
     pub const MORE_SAVE_WRITTEN: u8 = 11;
+    /// The one in-memory state lock of a pack (Teamwork's tables, Review's drafts): a leaf. Hooks
+    /// that run with core locks held take only this, no two of them are held together, and no
+    /// other lock is taken under one.
+    pub const PACK_LEAF: u8 = 12;
 }
 
 thread_local! {
@@ -229,6 +233,21 @@ impl<T> Ranked<T> {
 
     pub fn clear_poison(&self) {
         self.inner.clear_poison();
+    }
+}
+
+/// For an unranked lock that must be taken before every lock of `rank` (`ext.inner`, before a pack's
+/// leaf): a violation if this thread holds one of that rank already. `name` is the lock about to
+/// be taken.
+pub(crate) fn before_unranked(name: &str, rank: u8) {
+    if !enabled() {
+        return;
+    }
+    let held = HELD.with(|v| v.borrow().iter().find(|(r, _)| *r == rank).copied());
+    if let Some((_, n)) = held {
+        violation(format!(
+            "lock order inversion: taking {name} while holding {n}; order is docs/runtime.md section 2"
+        ));
     }
 }
 

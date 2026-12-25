@@ -9,6 +9,7 @@ childenv.rs platform
 private.rs platform
 paging.rs platform
 statelock.rs platform
+runs_io.rs platform
 lockrank.rs platform
 platform.rs platform
 platform platform

@@ -459,6 +459,7 @@ impl Runtime {
                 // The stores packs own sit between `more` and `keys`, as they did.
                 .chain(packs.poisoned.iter().map(|n| (*n, true)))
                 .chain([
+                    ("ext", self.ext.inner.is_poisoned()),
                     ("keys", self.st.keys.is_poisoned()),
                     ("plugins", self.px_pack().poisoned()),
                     ("requests", self.requests.is_poisoned()),

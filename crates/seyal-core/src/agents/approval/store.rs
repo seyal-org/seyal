@@ -109,7 +109,7 @@ impl Runtime {
         let Some(file) = self.approvals_file() else {
             return;
         };
-        Self::with_tasks_io(|| {
+        crate::runs_io::exclusive(|| {
             if !self.owns_state_dir() {
                 return;
             }

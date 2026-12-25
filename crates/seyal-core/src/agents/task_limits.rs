@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
-use super::{Task, now_ms, task::TaskExt};
+use super::{now_ms, task::TaskExt, team::Task};
 use crate::runtime::{Runtime, err};
 
 impl Runtime {
@@ -47,7 +47,7 @@ impl Runtime {
                      check: Option<(usize, usize, usize)>|
          -> Result<String, String> {
             let agents = rt.agents.locked();
-            rt.x_inner(|i| {
+            rt.x_team(|i| {
                 if i.tasks.len() >= super::orch::MAX_TASKS {
                     super::task_table::evict_finished(i);
                 }

@@ -37,6 +37,7 @@ pub(crate) mod remote;
 mod repair_tests;
 pub(crate) mod review;
 pub(crate) mod session_records;
+pub(crate) mod slots;
 pub(crate) mod store_files;
 pub(crate) mod teamwork;
 

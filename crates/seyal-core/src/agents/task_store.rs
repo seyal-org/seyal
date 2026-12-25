@@ -6,24 +6,12 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{
-    Task,
     task::{MAX_TASK_FILE, TaskExt, bounded, is_terminal},
+    team::Task,
 };
-use crate::runtime::Runtime;
-
-/// One writer of `runs/tasks.jsonl` at a time, across runtimes in one process.
-static TASKS_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
+use crate::{runs_io, runtime::Runtime};
 
 impl Runtime {
-    /// Runs `f` while no task record is being written. A handoff takes this before it gives up
-    /// the state-directory claim (lock order: `TASKS_IO`, then the claim, as in `persist_task`),
-    /// so a write that passed its ownership check finishes before ownership ends. Nothing that
-    /// holds `TASKS_IO` calls back into a handoff, so this cannot deadlock.
-    pub(crate) fn with_tasks_io<R>(f: impl FnOnce() -> R) -> R {
-        let _io = TASKS_IO.lock().unwrap_or_else(|e| e.into_inner());
-        f()
-    }
-
     fn tasks_file(&self) -> Option<std::path::PathBuf> {
         self.st
             .dir
@@ -41,7 +29,7 @@ impl Runtime {
         let Some(file) = self.tasks_file() else {
             return;
         };
-        let Some(line) = self.x_inner(|i| {
+        let Some(line) = self.x_team(|i| {
             i.tasks.get(id).and_then(|t| {
                 t.ext.as_ref().map(|e| {
                     json!({"id": id, "parent": t.parent, "child": t.child, "status": t.status,
@@ -58,36 +46,37 @@ impl Runtime {
         use std::io::Write;
         use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
         let Some(dir) = file.parent() else { return };
-        let _io = TASKS_IO.lock().unwrap_or_else(|e| e.into_inner());
-        // Ownership can change while this waits for the writer (a handoff took the directory).
-        if !self.owns_state_dir() {
-            return;
-        }
-        if std::fs::DirBuilder::new()
-            .recursive(true)
-            .mode(0o700)
-            .create(dir)
-            .is_err()
-        {
-            return;
-        }
-        if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TASK_FILE) {
-            let _ = Self::compact_tasks(&file);
-        }
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW)
-            .open(&file)
-        {
-            let _ = f.write_all(line.as_bytes());
-        }
+        runs_io::exclusive(|| {
+            // Ownership can change while this waits for the writer (a handoff took the directory).
+            if !self.owns_state_dir() {
+                return;
+            }
+            if std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)
+                .is_err()
+            {
+                return;
+            }
+            if std::fs::metadata(&file).is_ok_and(|m| m.len() > MAX_TASK_FILE) {
+                let _ = Self::compact_tasks(&file);
+            }
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(&file)
+            {
+                let _ = f.write_all(line.as_bytes());
+            }
+        });
     }
 
     /// Writes every task's current record (after the directory is ours again).
     pub(crate) fn persist_all_tasks(&self) {
-        let ids: Vec<String> = self.x_inner(|i| {
+        let ids: Vec<String> = self.x_team(|i| {
             i.tasks
                 .iter()
                 .filter(|(_, t)| t.ext.is_some())
@@ -152,7 +141,7 @@ impl Runtime {
         };
         let records = Self::read_task_records(&file);
         let mut revived = vec![];
-        self.x_inner(|i| {
+        self.x_team(|i| {
             for r in &records {
                 let Some(id) = r["id"].as_str() else { continue };
                 if i.tasks.contains_key(id) {
@@ -240,7 +229,7 @@ mod tests {
     }
 
     fn put_task(rt: &Arc<Runtime>, id: &str, status: &str) {
-        rt.x_inner(|i| {
+        rt.x_team(|i| {
             i.tasks.insert(
                 id.into(),
                 Task {

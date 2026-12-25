@@ -10,7 +10,7 @@
 use crate::sync::LockExt;
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -40,7 +40,7 @@ mod orch;
 pub(crate) mod places;
 pub mod profile;
 mod profile_store;
-mod ship;
+pub(crate) mod ship;
 pub(crate) mod spawn;
 pub(crate) mod task;
 mod task_borrowed;
@@ -51,6 +51,7 @@ mod task_shape;
 mod task_store;
 mod task_table;
 mod task_watch;
+pub(crate) mod team;
 pub(crate) mod transcript;
 pub(crate) mod workflow;
 
@@ -200,16 +201,6 @@ pub(crate) struct Meta {
     pub expires: Option<Instant>,
 }
 
-pub(crate) struct Queued {
-    pub id: u64,
-    /// The grant it was queued under, checked again at delivery.
-    pub grant: Option<String>,
-    pub text: String,
-    pub queued_ms: u64,
-    pub delivered_ms: Option<u64>,
-    pub status: &'static str,
-}
-
 /// Per-agent extension state. Tied to one session: when a different session occupies the same
 /// agent name, this is dropped (names and labels expire with their occupant).
 pub(crate) struct Per {
@@ -234,8 +225,6 @@ pub(crate) struct Per {
     /// Last turn id the agent reported (`turn` field), when it negotiated turn_ids.
     pub turn: Option<String>,
     pub cancel_acked: bool,
-    /// Directory to checkpoint when the agent is observed to finish a turn (opt-in).
-    pub auto_cp: Option<std::path::PathBuf>,
     pub turns: u64,
     pub reports_rejected: u64,
     pub last_state: Option<String>,
@@ -245,15 +234,10 @@ pub(crate) struct Per {
     pub unread_by: Option<(String, u64)>,
     pub snoozed_until: Option<u64>,
     pub stopped_since: Option<u64>,
-    pub children_settled_emitted: bool,
-    pub queue: VecDeque<Queued>,
-    pub next_queue: u64,
-    pub wake: String,
-    pub wake_budget: u32,
-    pub last_wake: Option<Instant>,
-    pub grants: HashSet<String>,
     /// Where the agent works: its fixed home and the repositories its process entered.
     pub places: places::Places,
+    /// What packs keep about this agent: theirs to read, not core's. Same lock, same lifetime.
+    pub slots: crate::packs::slots::Slots,
 }
 
 impl Per {
@@ -280,7 +264,6 @@ impl Per {
             control_seq: 0,
             turn: None,
             cancel_acked: false,
-            auto_cp: None,
             turns: 0,
             reports_rejected: 0,
             last_state: None,
@@ -290,114 +273,17 @@ impl Per {
             unread_by: None,
             snoozed_until: None,
             stopped_since: None,
-            children_settled_emitted: false,
-            queue: VecDeque::new(),
-            next_queue: 0,
-            wake: "hook".into(),
-            wake_budget: 5,
-            last_wake: None,
-            grants: HashSet::new(),
             places: places::Places::default(),
+            slots: Default::default(),
         }
     }
 }
 
-pub(crate) struct Mail {
-    pub id: u64,
-    pub thread: String,
-    pub from: String,
-    pub verified: bool,
-    pub kind: String,
-    pub subject: String,
-    pub body: String,
-    pub at_ms: u64,
-    pub seen: bool,
-}
-
-pub(crate) struct Task {
-    pub parent: String,
-    pub child: String,
-    pub parent_session: String,
-    pub child_session: String,
-    pub depth: usize,
-    pub status: String,
-    pub result: Option<(String, u64)>,
-    pub created_ms: u64,
-    /// First line of the task, for lists and the handover card.
-    pub summary: String,
-    /// `none`, `queued`, `delivered`, `undelivered`: whether the prompt reached the receiver.
-    pub delivery: String,
-    /// `delegate` or `handover`.
-    pub kind: &'static str,
-    /// What an orchestration task (`agent.task`) adds; `None` for delegations and handovers.
-    pub ext: Option<Box<task::TaskExt>>,
-}
-
-pub(crate) struct Attempt {
-    pub idx: usize,
-    pub agent: String,
-    pub kind: String,
-    pub argv: Option<Vec<String>>,
-    pub worktree: std::path::PathBuf,
-    pub branch: String,
-    pub baseline: String,
-    pub status: String,
-    pub error: Option<String>,
-    /// Last observed verification run (`fan.verify`).
-    pub verify: Option<Value>,
-    /// Preset options applied to this attempt (model, effort, permission) as validated.
-    pub options: Vec<Value>,
-}
-
-pub(crate) struct Fan {
-    /// When it was made: the oldest finished fan is the first to go when the table is full.
-    pub created_ms: u64,
-    pub prompt: String,
-    pub max_parallel: usize,
-    pub attempts: Vec<Attempt>,
-    pub selected: Option<(usize, String, u64)>,
-}
-
-#[derive(Clone)]
-pub(crate) struct Comment {
-    pub id: u64,
-    pub rev: String,
-    pub file: String,
-    pub line: usize,
-    pub line_hash: String,
-    /// Hash of the line and up to three lines either side: the hunk the comment sits in.
-    pub ctx_hash: String,
-    pub hunk: Option<String>,
-    pub text: String,
-    pub author: String,
-    pub agent: Option<String>,
-    pub at_ms: u64,
-}
-
-#[derive(Clone)]
-pub(crate) struct Plan {
-    pub path: std::path::PathBuf,
-    pub branch: String,
-    pub head: String,
-    pub remote: Option<String>,
-    pub digest: String,
-    pub committed: Option<String>,
-    pub pushed: Option<String>,
-}
-
+/// Core's agent state, behind `ext.inner`. What a pack keeps is in the pack, or in an agent's
+/// `slots` when it belongs to one agent.
 #[derive(Default)]
 pub(crate) struct Inner {
     pub per: HashMap<String, Per>,
-    pub mail: HashMap<String, VecDeque<Mail>>,
-    pub next_mail: u64,
-    pub tasks: HashMap<String, Task>,
-    pub next_task: u64,
-    pub orch: task::OrchState,
-    pub fans: HashMap<String, Fan>,
-    pub comments: HashMap<(String, String), Vec<Comment>>,
-    pub next_comment: u64,
-    pub plans: HashMap<String, Plan>,
-    pub next_plan: u64,
     pub manifest: manifest::Store,
     /// Pane a pane was opened from (by an agent or on its behalf).
     pub pane_parent: HashMap<String, String>,
@@ -415,7 +301,6 @@ pub(crate) struct Inner {
 #[derive(Default)]
 pub struct Ext {
     pub(crate) inner: Mutex<Inner>,
-    pump: std::sync::atomic::AtomicBool,
 }
 
 impl Ext {
@@ -426,7 +311,6 @@ impl Ext {
                 manifest,
                 ..Default::default()
             }),
-            pump: Default::default(),
         }
     }
 }
@@ -501,6 +385,7 @@ impl Runtime {
 
     /// Runs `f` on the agent's ext state, replacing it when another session now holds the name.
     pub(crate) fn x_per<T>(&self, name: &str, session: &str, f: impl FnOnce(&mut Per) -> T) -> T {
+        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
         let mut g = self.ext.inner.locked();
         let p = g
             .per
@@ -520,26 +405,13 @@ impl Runtime {
         session: &str,
         f: impl FnOnce(&mut Per) -> T,
     ) -> Option<T> {
+        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
         let mut g = self.ext.inner.locked();
         g.per.get_mut(name).filter(|p| p.session == session).map(f)
     }
 
-    /// Per agent with unread mail: (agent, unread count, newest unread id, newest unread time).
-    /// Counts only; bodies are untrusted and never leave the mailbox through this.
-    pub(crate) fn mail_unread(&self) -> Vec<(String, usize, u64, u64)> {
-        self.x_inner(|i| {
-            i.mail
-                .iter()
-                .filter_map(|(n, q)| {
-                    let un: Vec<&Mail> = q.iter().filter(|m| !m.seen).collect();
-                    let last = un.iter().max_by_key(|m| m.id)?;
-                    Some((n.clone(), un.len(), last.id, last.at_ms))
-                })
-                .collect()
-        })
-    }
-
     pub(crate) fn x_inner<T>(&self, f: impl FnOnce(&mut Inner) -> T) -> T {
+        crate::lockrank::before_unranked("ext.inner", crate::lockrank::rank::PACK_LEAF);
         f(&mut self.ext.inner.locked())
     }
 
@@ -662,7 +534,10 @@ impl Runtime {
                 p.unread = true;
                 p.unread_by = None;
                 p.turns += 1;
-                fired = p.auto_cp.clone().map(|d| (d, p.turns));
+                fired = self
+                    .packs
+                    .checkpoint_dir(self, &p.slots)
+                    .map(|d| (d, p.turns));
             }
             if can_finish && st == "done" && prev.as_deref() != Some("done") {
                 p.unread |= p.saw_work;
@@ -745,7 +620,9 @@ impl Runtime {
         {
             return Err(err("invalid_params", "path must be an existing directory"));
         }
-        self.x_per(name, &sid, |p| p.auto_cp = dir);
+        self.x_per(name, &sid, |p| {
+            p.slots.get_mut::<ship::CheckpointSlot>().dir = dir;
+        });
         Ok(())
     }
 
@@ -1158,7 +1035,7 @@ impl Runtime {
         Ok(r)
     }
 
-    /// Drops everything keyed to a closed agent.
+    /// Drops everything core keeps about a closed agent, with the slots of its record.
     pub(crate) fn x_forget(&self, name: &str, session: &str) {
         let mut g = self.ext.inner.locked();
         g.subagents.remove(session);
@@ -1171,39 +1048,6 @@ impl Runtime {
                 let _ = std::fs::remove_file(c);
             }
         }
-        g.mail.remove(name);
-        for t in g.tasks.values_mut() {
-            if t.child_session == session && t.status == "running" {
-                t.status = "closed".into();
-            }
-        }
-    }
-
-    /// Lazily starts one background pump for queued replies; it stops when nothing is queued
-    /// or the runtime is gone.
-    pub(crate) fn x_start_pump(self: &Arc<Self>) {
-        use std::sync::atomic::Ordering::SeqCst;
-        if self.ext.pump.swap(true, SeqCst) {
-            return;
-        }
-        let weak = Arc::downgrade(self);
-        self.life.spawn("seyal-pump", move |life| {
-            loop {
-                if !life.sleep(Duration::from_millis(150)) {
-                    return;
-                }
-                let Some(rt) = weak.upgrade() else { return };
-                let pending = rt.pump_queues();
-                if !pending {
-                    rt.ext.pump.store(false, SeqCst);
-                    // A reply queued between the check and the store must not be stranded.
-                    if rt.pump_queues() && !rt.ext.pump.swap(true, SeqCst) {
-                        continue;
-                    }
-                    return;
-                }
-            }
-        });
     }
 }
 

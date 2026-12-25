@@ -1,0 +1,259 @@
+//! What the Teamwork pack holds about work between agents: tasks and who awaits them, fans, mail,
+//! and per agent its queued replies, wake policy and mail grants.
+//!
+//! The tables are behind one lock of the pack ([`Runtime::x_team`]), a leaf: nothing else is taken
+//! while it is held. What belongs to one agent is that agent's [`TeamSlot`], in core's record of
+//! the agent and under core's lock (`agents` > `ext.inner` > `tokens`), because a reply is typed
+//! only while nobody holds the agent and its grant stands.
+//!
+//! Core tells the pack when an agent is closed or renamed, with the `agents` lock held, so mail
+//! that is being delivered finds either the old occupant or the new name, never half of a change.
+
+use std::{
+    collections::{HashMap, HashSet, VecDeque},
+    time::Instant,
+};
+
+use serde_json::{Value, json};
+
+use super::{Per, task};
+use crate::{
+    packs::{
+        hooks::{AgentClosed, AgentFacts, InboxEntry},
+        slots::Slots,
+    },
+    runtime::Runtime,
+};
+
+/// Delegation states that still wait on the child.
+const LIVE_TASK: &[&str] = &[
+    "running",
+    "queued",
+    "cancel_requested",
+    "waiting",
+    "blocked",
+];
+
+pub(crate) struct Queued {
+    pub id: u64,
+    /// The grant it was queued under, checked again at delivery.
+    pub grant: Option<String>,
+    pub text: String,
+    pub queued_ms: u64,
+    pub delivered_ms: Option<u64>,
+    pub status: &'static str,
+}
+
+/// What the pack keeps about one agent. Gone with the agent's record.
+pub(crate) struct TeamSlot {
+    pub children_settled_emitted: bool,
+    pub queue: VecDeque<Queued>,
+    pub next_queue: u64,
+    pub wake: String,
+    pub wake_budget: u32,
+    pub last_wake: Option<Instant>,
+    /// Who may write mail to this agent beyond its parent and children.
+    pub grants: HashSet<String>,
+}
+
+impl Default for TeamSlot {
+    fn default() -> TeamSlot {
+        TeamSlot {
+            children_settled_emitted: false,
+            queue: VecDeque::new(),
+            next_queue: 0,
+            wake: "hook".into(),
+            wake_budget: 5,
+            last_wake: None,
+            grants: HashSet::new(),
+        }
+    }
+}
+
+impl Per {
+    /// This agent's Teamwork slot.
+    pub(crate) fn team(&mut self) -> &mut TeamSlot {
+        self.slots.get_mut()
+    }
+}
+
+impl TeamSlot {
+    /// Replies still waiting to be typed.
+    pub(crate) fn waiting(&self) -> usize {
+        self.queue.iter().filter(|q| q.status == "queued").count()
+    }
+}
+
+pub(crate) struct Mail {
+    pub id: u64,
+    pub thread: String,
+    pub from: String,
+    pub verified: bool,
+    pub kind: String,
+    pub subject: String,
+    pub body: String,
+    pub at_ms: u64,
+    pub seen: bool,
+}
+
+pub(crate) struct Task {
+    pub parent: String,
+    pub child: String,
+    pub parent_session: String,
+    pub child_session: String,
+    pub depth: usize,
+    pub status: String,
+    pub result: Option<(String, u64)>,
+    pub created_ms: u64,
+    /// First line of the task, for lists and the handover card.
+    pub summary: String,
+    /// `none`, `queued`, `delivered`, `undelivered`: whether the prompt reached the receiver.
+    pub delivery: String,
+    /// `delegate` or `handover`.
+    pub kind: &'static str,
+    /// What an orchestration task (`agent.task`) adds; `None` for delegations and handovers.
+    pub ext: Option<Box<task::TaskExt>>,
+}
+
+pub(crate) struct Attempt {
+    pub idx: usize,
+    pub agent: String,
+    pub kind: String,
+    pub argv: Option<Vec<String>>,
+    pub worktree: std::path::PathBuf,
+    pub branch: String,
+    pub baseline: String,
+    pub status: String,
+    pub error: Option<String>,
+    /// Last observed verification run (`fan.verify`).
+    pub verify: Option<Value>,
+    /// Preset options applied to this attempt (model, effort, permission) as validated.
+    pub options: Vec<Value>,
+}
+
+pub(crate) struct Fan {
+    /// When it was made: the oldest finished fan is the first to go when the table is full.
+    pub created_ms: u64,
+    pub prompt: String,
+    pub max_parallel: usize,
+    pub attempts: Vec<Attempt>,
+    pub selected: Option<(usize, String, u64)>,
+}
+
+/// The pack's tables, behind its one lock.
+#[derive(Default)]
+pub(crate) struct TeamState {
+    pub mail: HashMap<String, VecDeque<Mail>>,
+    pub next_mail: u64,
+    pub tasks: HashMap<String, Task>,
+    pub next_task: u64,
+    pub orch: task::OrchState,
+    pub fans: HashMap<String, Fan>,
+}
+
+impl TeamState {
+    /// The agent `name` in `session` is gone: its mailbox goes, and the open tasks at either end
+    /// of it are marked and named.
+    pub(crate) fn agent_closed(&mut self, name: &str, session: &str) -> AgentClosed {
+        let mut out = AgentClosed::default();
+        for (id, t) in self.tasks.iter_mut() {
+            if !LIVE_TASK.contains(&t.status.as_str()) {
+                continue;
+            }
+            if t.child_session == session {
+                t.status = "closed".into();
+                out.as_child.push(json!({"task": id, "parent": t.parent}));
+            } else if t.parent_session == session {
+                t.status = "parent_closed".into();
+                out.as_parent.push(json!({"task": id, "child": t.child}));
+            }
+        }
+        self.mail.remove(name);
+        out
+    }
+
+    /// The agent `from` is called `to` now.
+    pub(crate) fn agent_renamed(&mut self, from: &str, to: &str) {
+        if let Some(v) = self.mail.remove(from) {
+            self.mail.insert(to.to_string(), v);
+        }
+        for t in self.tasks.values_mut() {
+            if t.parent == from {
+                t.parent = to.into();
+            }
+            if t.child == from {
+                t.child = to.into();
+            }
+        }
+        for f in self.fans.values_mut() {
+            for a in f.attempts.iter_mut().filter(|a| a.agent == from) {
+                a.agent = to.into();
+            }
+        }
+    }
+
+    /// An `agent.cancel` that named `task` was seen through (or not): the task is marked if it
+    /// still runs in `session`.
+    pub(crate) fn agent_cancelled(&mut self, session: &str, task: &str, confirmed: bool) {
+        if let Some(t) = self.tasks.get_mut(task)
+            && t.child_session == session
+            && !task::is_terminal(&t.status)
+        {
+            t.status = if confirmed {
+                "cancelled"
+            } else {
+                "cancel_requested"
+            }
+            .into();
+        }
+    }
+
+    /// What core shows about the agent `name` in `session`.
+    pub(crate) fn facts(&self, name: &str, session: &str, slots: Option<&Slots>) -> AgentFacts {
+        AgentFacts {
+            unread_mail: self
+                .mail
+                .get(name)
+                .map_or(0, |q| q.iter().filter(|m| !m.seen).count()),
+            queued_replies: slots
+                .and_then(|s| s.get::<TeamSlot>())
+                .map_or(0, TeamSlot::waiting),
+            open_tasks: self
+                .tasks
+                .iter()
+                .filter(|(_, t)| {
+                    LIVE_TASK.contains(&t.status.as_str())
+                        && (t.child_session == session || t.parent_session == session)
+                })
+                .map(|(id, _)| id.clone())
+                .collect(),
+        }
+    }
+
+    /// One inbox entry per agent with unread mail. Unread mail is information, not a request: its
+    /// own kind, keyed by the newest unread message so new mail is unread again. Counts only:
+    /// bodies are untrusted and never leave the mailbox through this.
+    pub(crate) fn unread_mail(&self) -> Vec<InboxEntry> {
+        self.mail
+            .iter()
+            .filter_map(|(agent, q)| {
+                let un: Vec<&Mail> = q.iter().filter(|m| !m.seen).collect();
+                let last = un.iter().max_by_key(|m| m.id)?;
+                Some(InboxEntry {
+                    key: format!("mail:{agent}:{}", last.id),
+                    kind: "mail",
+                    id: agent.clone(),
+                    title: format!("{} unread message(s) for agent {agent}", un.len()),
+                    at_ms: last.at_ms,
+                })
+            })
+            .collect()
+    }
+}
+
+impl Runtime {
+    /// Runs `f` on the pack's tables. `f` takes no lock.
+    pub(crate) fn x_team<T>(&self, f: impl FnOnce(&mut TeamState) -> T) -> T {
+        f(&mut self.packs.teamwork().team.locked())
+    }
+}
