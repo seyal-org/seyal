@@ -38,11 +38,7 @@ pub(super) fn foreground_argv(
     group: i32,
     fallback: Option<i32>,
 ) -> Vec<String> {
-    let row = table
-        .iter()
-        .find(|row| row.pid == group)
-        .or_else(|| fallback.and_then(|pid| table.iter().find(|row| row.pid == pid)));
-    let Some(row) = row else {
+    let Some(row) = leader(table, group, fallback) else {
         return Vec::new();
     };
     crate::activity::redact(&row.args)
@@ -50,6 +46,18 @@ pub(super) fn foreground_argv(
         .take(ARGV_WORDS)
         .map(|word| crate::activity::plain(word, ARGV_WORD_CHARS))
         .collect()
+}
+
+/// The foreground group's leader in the process table, else the surviving member.
+pub(super) fn leader(
+    table: &[crate::activity::Row],
+    group: i32,
+    fallback: Option<i32>,
+) -> Option<&crate::activity::Row> {
+    table
+        .iter()
+        .find(|row| row.pid == group)
+        .or_else(|| fallback.and_then(|pid| table.iter().find(|row| row.pid == pid)))
 }
 
 pub(super) fn foreground_name(

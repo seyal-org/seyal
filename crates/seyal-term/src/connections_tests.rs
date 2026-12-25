@@ -307,6 +307,20 @@ fn saved_pane_chip_does_not_relabel_managed_connected_or_connecting_as_pane_stat
 }
 
 #[test]
+fn a_typed_ssh_chip_says_likely_and_offers_no_managed_state() {
+    let app = app();
+    let rows = crate::app::panels::pane_rows(&json!({"rows":[{
+        "pane":"p1","title":"t",
+        "identity":{"connection":"unknown","connection_basis":"program_name",
+            "typed":{"destination":"mac-mini","saved_label":"build box"}}
+    }]}));
+    let chip = app.pane_location(Some(&rows[0])).unwrap();
+    assert_eq!(chip.label, "build box (likely)");
+    assert_eq!((chip.link, chip.forwards), (None, 0));
+    assert!(!chip.historical && !chip.context);
+}
+
+#[test]
 fn cold_restored_saved_location_is_historical_and_does_not_become_a_route() {
     let mut app = app();
     let mut rows = crate::app::panels::pane_rows(&json!({"rows":[{

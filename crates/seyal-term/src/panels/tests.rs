@@ -1021,3 +1021,28 @@ fn a_plain_pane_says_failed_or_exited_in_words_only_for_a_stated_outcome() {
     assert_eq!(rows[0].process_description(false, false), None);
     assert_eq!(rows[3].process_description(false, true), None);
 }
+
+#[test]
+fn a_typed_ssh_row_is_named_and_its_label_is_never_shown_as_protected() {
+    use super::pane_rows;
+    let prod = json!({"name": "prod", "display": "prod", "color": "#c0392f", "protected": true});
+    let typed = |label: Value, env: &Value| {
+        json!({"connection": "remote",
+        "connection_basis": "program_name",
+        "typed": {"destination": "10.0.0.4", "saved_label": label, "environment": env}})
+    };
+    let rows = pane_rows(&json!({"rows": [
+        {"pane": "p1", "identity": typed(json!("prod-db"), &prod)},
+        {"pane": "p2", "identity": typed(Value::Null, &Value::Null)},
+        {"pane": "p3", "identity": typed(Value::Null, &prod),
+            "environment": {"name": "prod", "protected": true}},
+    ]}));
+    assert_eq!(rows[0].identity.typed.as_deref(), Some("prod-db"));
+    let tag = rows[0].environment.as_ref().unwrap();
+    assert_eq!((tag.name.as_str(), tag.protected), ("prod", false));
+    assert_eq!(rows[1].identity.typed.as_deref(), Some("10.0.0.4"));
+    assert!(rows[1].environment.is_none());
+    assert!(rows[1].identity.note().unwrap().contains("ssh command"));
+    // A label the pane itself carries wins, protection included.
+    assert!(rows[2].environment.as_ref().unwrap().protected);
+}
