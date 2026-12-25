@@ -243,7 +243,7 @@ fn a_racing_writer_never_overwrites_the_successor() {
     assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
     assert_eq!(list[0]["name"], "n9");
     let secrets = again.call("secret.list", json!({})).unwrap();
-    assert_eq!(secrets[0]["name"], "K9", "{secrets}");
+    assert_eq!(secrets[0]["name"], "K9");
 }
 
 /// The handoff is aborted: nothing is written in the window, every acknowledged change is on disk
