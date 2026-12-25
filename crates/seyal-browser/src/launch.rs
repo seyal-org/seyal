@@ -284,14 +284,26 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let list = dir.join("fds");
         let exe = dir.join("list-fds");
-        std::fs::write(
-            &exe,
-            format!(
-                "#!/bin/sh\nout='{}'\n: > \"$out.tmp\"\ni=0\nwhile [ \"$i\" -le 80 ]; do\n  if [ -e \"/dev/fd/$i\" ]; then echo \"$i\" >> \"$out.tmp\"; fi\n  i=$((i+1))\ndone\nmv \"$out.tmp\" \"$out\"\nexec sleep 30\n",
-                list.display()
-            ),
-        )
-        .unwrap();
+        // Identity comes from fstat, not /dev/fd names: `/bin/sh` may keep the helper script
+        // itself open, and that extra descriptor is not a leftover pipe copy.
+        let script = r#"#!/usr/bin/env python3
+import os, time
+out = "OUTPATH"
+rows = []
+for i in range(81):
+    try:
+        st = os.fstat(i)
+    except OSError:
+        continue
+    rows.append(f"{i} {st.st_dev} {st.st_ino}")
+tmp = out + ".tmp"
+with open(tmp, "w") as f:
+    f.write("\n".join(rows) + "\n")
+os.replace(tmp, out)
+time.sleep(30)
+"#
+        .replace("OUTPATH", &list.display().to_string());
+        std::fs::write(&exe, script).unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let profile = dir.join("profile");
         std::fs::create_dir_all(&profile).unwrap();
@@ -309,18 +321,35 @@ mod tests {
         while !list.exists() && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        let fds: Vec<i32> = std::fs::read_to_string(&list)
+        let opened: Vec<(i32, u64, u64)> = std::fs::read_to_string(&list)
             .unwrap()
             .lines()
-            .map(|l| l.parse().unwrap())
+            .map(|l| {
+                let mut p = l.split_whitespace();
+                (
+                    p.next().unwrap().parse().unwrap(),
+                    p.next().unwrap().parse().unwrap(),
+                    p.next().unwrap().parse().unwrap(),
+                )
+            })
             .collect();
         terminate(&mut launched.child, || true);
         drop(held);
-        assert!(fds.contains(&3) && fds.contains(&4), "pipe ends: {fds:?}");
-        let extra: Vec<_> = fds.iter().copied().filter(|fd| *fd > 4).collect();
+        let ids: Vec<_> = opened.iter().map(|(fd, _, _)| *fd).collect();
+        assert!(ids.contains(&3) && ids.contains(&4), "pipe ends: {ids:?}");
+        let pipe_ids: Vec<_> = opened
+            .iter()
+            .filter(|(fd, _, _)| *fd == 3 || *fd == 4)
+            .map(|(_, dev, ino)| (*dev, *ino))
+            .collect();
+        let extra: Vec<_> = opened
+            .iter()
+            .filter(|(fd, dev, ino)| *fd != 3 && *fd != 4 && pipe_ids.contains(&(*dev, *ino)))
+            .map(|(fd, _, _)| *fd)
+            .collect();
         assert!(
             extra.is_empty(),
-            "the child inherited leftover pipe copies: {extra:?} (all {fds:?})"
+            "the child inherited leftover pipe copies: {extra:?} (all {ids:?})"
         );
     }
 }
