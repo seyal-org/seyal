@@ -6,7 +6,7 @@
 //! `release`. A binary, its client and the hooks in its panes are built together, so they agree
 //! without any environment variable.
 
-use std::path::{Path, PathBuf};
+use std::ffi::OsStr;
 
 const fn equals(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
@@ -49,28 +49,31 @@ pub const APP_NAME: &str = pick("Seyal", "Seyal Dev");
 /// The window's name where the terminal has not set one.
 pub const WINDOW_TITLE: &str = pick("Seyal Terminal", "Seyal Dev Terminal");
 
-/// The state directory name of the channel this build is not.
-const OTHER_STATE_DIR: &str = pick("seyal-dev-next", "seyal-next");
+/// The pane variable that names the channel of the app a pane belongs to.
+pub const PANE_CHANNEL_VAR: &str = "SEYAL_PANE_CHANNEL";
+
+/// True in a development build running in a pane of another app: the released one (also a
+/// release from before panes named their channel). Such a pane's token and `SEYAL_CLI` belong
+/// to that app. A release build never says so, so it treats every pane as it always has.
+pub fn in_foreign_pane() -> bool {
+    foreign(
+        RELEASE,
+        std::env::var_os(PANE_CHANNEL_VAR).as_deref(),
+        std::env::var_os("SEYAL_PANE_TOKEN").is_some()
+            || std::env::var_os("SEYAL_SESSION").is_some(),
+    )
+}
 
 /// The token of the pane this program runs in, to present to this build's service.
-///
-/// A pane of the other channel's app (a development build run from a terminal in the released
-/// app, or the reverse) holds a token only that app's service knows, so it is not presented. A
-/// pane's `SEYAL_CLI` is a link under its app's state directory, which names the app.
 pub fn pane_token() -> Option<String> {
-    let cli = std::env::var_os("SEYAL_CLI").map(PathBuf::from);
-    if cli.as_deref().is_some_and(of_the_other_channel) {
+    if in_foreign_pane() {
         return None;
     }
     std::env::var("SEYAL_PANE_TOKEN").ok()
 }
 
-fn of_the_other_channel(cli: &Path) -> bool {
-    cli.parent()
-        .filter(|bin| bin.file_name().is_some_and(|n| n == "bin"))
-        .and_then(Path::parent)
-        .and_then(Path::file_name)
-        .is_some_and(|state| state == OTHER_STATE_DIR)
+fn foreign(release: bool, marker: Option<&OsStr>, in_pane: bool) -> bool {
+    !release && in_pane && marker != Some(OsStr::new(DIR))
 }
 
 #[cfg(test)]
@@ -78,16 +81,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_the_other_channels_pane_is_foreign() {
-        let cli = |state: &str| {
-            PathBuf::from("/h/.local/state")
-                .join(state)
-                .join("bin/seyalctl")
-        };
-        assert!(of_the_other_channel(&cli(OTHER_STATE_DIR)));
-        assert!(!of_the_other_channel(&cli(STATE_DIR)));
-        assert!(!of_the_other_channel(Path::new(
-            "/Applications/Seyal.app/Contents/MacOS/seyalctl"
-        )));
+    fn only_a_development_build_calls_a_pane_foreign() {
+        let ours = Some(OsStr::new(DIR));
+        let released = Some(OsStr::new("seyal"));
+        assert!(!foreign(true, None, true));
+        assert!(!foreign(true, Some(OsStr::new("seyal-dev")), true));
+        assert!(!foreign(false, ours, true));
+        assert!(!foreign(false, None, false));
+        assert!(foreign(false, None, true), "a release that set no marker");
+        if !RELEASE {
+            assert!(foreign(false, released, true));
+        }
+    }
+
+    #[test]
+    fn each_channel_has_its_own_names() {
+        // The released names are what installed copies already use: changing one orphans them.
+        let names = [DIR, STATE_DIR, APP_NAME, WINDOW_TITLE];
+        if RELEASE {
+            assert_eq!(names, ["seyal", "seyal-next", "Seyal", "Seyal Terminal"]);
+        } else {
+            assert_eq!(
+                names,
+                [
+                    "seyal-dev",
+                    "seyal-dev-next",
+                    "Seyal Dev",
+                    "Seyal Dev Terminal"
+                ]
+            );
+        }
     }
 }

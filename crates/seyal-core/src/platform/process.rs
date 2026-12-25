@@ -303,6 +303,8 @@ pub(crate) fn cli_path() -> Option<String> {
             .find(|p| p.is_file())
     });
     let from_pane = std::env::var_os("SEYAL_SESSION").is_some();
+    // Another app's client talks to that app's service: never hand it to our panes.
+    let given = given.filter(|_| !seyal_client::channel::in_foreign_pane());
     choose_cli(given, sibling, from_pane)
 }
 

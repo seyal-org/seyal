@@ -275,7 +275,7 @@ impl App {
             if e["kind"] == "session.bell" {
                 self.bell_until = Some(Instant::now() + Duration::from_millis(900));
                 if let Some(window) = &self.window {
-                    window.set_title("● Seyal Terminal");
+                    window.set_title(&format!("● {}", seyal_client::channel::WINDOW_TITLE));
                 }
             }
             if e["kind"].as_str().is_some_and(|k| {
