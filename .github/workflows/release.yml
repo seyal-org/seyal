@@ -22,7 +22,8 @@ concurrency:
 jobs:
   publish:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: macos-26
+    # macos-15 carries Xcode 16.4, which the build step names; the macos-26 image no longer does.
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: write
