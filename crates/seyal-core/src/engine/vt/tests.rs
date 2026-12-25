@@ -506,6 +506,28 @@ fn the_cursor_is_configured_and_programs_may_change_it() {
 }
 
 #[test]
+fn a_new_default_cursor_leaves_the_programs_own_choice() {
+    let mut e = VtEngine::new(10, 2).unwrap();
+    // DECSCUSR 5: a blinking bar, then half of another sequence.
+    e.feed(b"\x1b[5 q\x1b[3");
+    e.set_default_cursor(ApiCursorStyle::Underline, false)
+        .unwrap();
+    e.feed(b"1mX");
+    let s = e.screen().unwrap();
+    assert_eq!(text(&s, 0), "X");
+    assert_eq!(
+        (s.cursor_style, s.cursor_blink),
+        (ApiCursorStyle::Bar, true)
+    );
+    e.feed(b"\x1b[0 q");
+    let s = e.screen().unwrap();
+    assert_eq!(
+        (s.cursor_style, s.cursor_blink),
+        (ApiCursorStyle::Underline, false)
+    );
+}
+
+#[test]
 fn a_blink_only_theme_update_preserves_a_split_colour_sequence() {
     let mut e = VtEngine::new(10, 2).unwrap();
     e.set_default_cursor(ApiCursorStyle::Bar, true).unwrap();

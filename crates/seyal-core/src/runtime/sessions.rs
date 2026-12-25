@@ -468,6 +468,7 @@ impl Runtime {
         let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
+        let cursor = self.cursor_default();
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
         let _starting = self.starting.begin();
@@ -477,7 +478,11 @@ impl Runtime {
             rows.unwrap_or(24),
             cwd,
             &env,
-            (theme, scrollback),
+            crate::session::Start {
+                theme,
+                scrollback,
+                cursor: Some(cursor),
+            },
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
                 crate::lockrank::assert_none_held("a session output callback");
@@ -498,16 +503,6 @@ impl Runtime {
         self.checkpoint_session_start(
             crate::runtime::SessionStartCheckpoint::ProcessStarted,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
-        );
-        // The cursor shape and blink the settings choose, until a program asks for another.
-        s.set_start_cursor(
-            crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
-                .unwrap_or(crate::engine::api::CursorStyle::Block),
-            self.settings
-                .locked()
-                .get("term.cursor_blink")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
         );
         let _late_dispatch = placement.as_ref().map(|_| self.defer_dispatch());
         let layout_gate = placement.as_ref().map(|_| {

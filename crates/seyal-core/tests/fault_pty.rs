@@ -13,7 +13,10 @@ use std::{
 };
 
 use serde_json::json;
-use seyal_core::{runtime::Runtime, session::Session};
+use seyal_core::{
+    runtime::Runtime,
+    session::{Session, Start},
+};
 
 fn serialized() -> MutexGuard<'static, ()> {
     static L: Mutex<()> = Mutex::new(());
@@ -103,7 +106,7 @@ fn adopted_child(dir: &Path, code: i32) -> Adopted {
         .unwrap();
     let (theirs, ours) = std::os::unix::net::UnixStream::pair().unwrap();
     let pid = i32::try_from(child.id()).unwrap();
-    let session = Session::adopt(theirs.into(), pid, 80, 24, b"", || {}).unwrap();
+    let session = Session::adopt(theirs.into(), pid, 80, 24, b"", Start::default(), || {}).unwrap();
     Adopted {
         session,
         our_end: Some(ours),
