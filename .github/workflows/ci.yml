@@ -1,9 +1,13 @@
-# Keep the required hygiene and test (macos-26) check names stable.
+# The required checks are `hygiene` and `ci-gate`. `ci-gate` (last job) judges the others, so moving a job to
+# another runner image never changes a required check name.
+# The macOS runner is scarce, so the `test` job runs in the merge queue and on pushes to main. A pull request
+# gets it only with the `macos` label. `test-linux` gives pull requests the same lints and tests on Linux meanwhile.
 name: ci
 on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
 
 concurrency:
@@ -29,10 +33,9 @@ jobs:
       - uses: ./.github/actions/check-hygiene
 
   test:
-    strategy:
-      matrix:
-        os: [macos-26]
-    runs-on: ${{ matrix.os }}
+    name: test (macos-15)
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
+    runs-on: macos-15
     timeout-minutes: 25
     permissions:
       contents: read
@@ -46,6 +49,24 @@ jobs:
       - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
       - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
       - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
+
+  test-linux:
+    # Early signal on pull requests while the macOS job waits for the merge queue: the same lints and tests on Linux.
+    # Not a required check. It skips the latency-bench run, which is a reference-machine timing check.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-native
+      - run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
+      - run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
+      - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
+      - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
+      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
 
   docs:
     # The customer docs and website gate (make docs-check): release claims, licences, audit, typecheck, lint, unit tests,
@@ -163,3 +184,36 @@ jobs:
     uses: ./.github/workflows/ci-security.yml
     permissions:
       contents: read
+
+  ci-gate:
+    # Fails unless each blocking job passed. The only skip accepted is the macOS job on a pull request without the
+    # `macos` label. `always()` keeps the gate from being skipped itself, which GitHub would report as a pass.
+    needs: [hygiene, test, docs, security]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Judge the blocking jobs
+        env:
+          HYGIENE: ${{ needs.hygiene.result }}
+          MACOS_TEST: ${{ needs.test.result }}
+          DOCS: ${{ needs.docs.result }}
+          SECURITY: ${{ needs.security.result }}
+          MACOS_EXPECTED: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos') }}
+        run: |
+          failed=0
+          require() {
+            echo "$1: $2"
+            [ "$2" = success ] || { echo "::error::$1 did not pass ($2)"; failed=1; }
+          }
+          require hygiene "$HYGIENE"
+          require docs "$DOCS"
+          require security "$SECURITY"
+          if [ "$MACOS_EXPECTED" = false ] && [ "$MACOS_TEST" = skipped ]; then
+            echo "test (macos-15): not due on this pull request"
+          else
+            require "test (macos-15)" "$MACOS_TEST"
+          fi
+          exit "$failed"
