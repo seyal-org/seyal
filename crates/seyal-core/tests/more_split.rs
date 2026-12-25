@@ -294,3 +294,32 @@ fn a_crash_before_the_marker_leaves_the_old_file_authoritative() {
     assert_eq!(core["data"]["store_id"], "keepme00000000000000000000000000");
     assert_eq!(read(&marker)["store_schema"], 2);
 }
+
+/// Every owner's data in the single file an older build wrote, and the exact bytes the split has
+/// always written for each owner: whichever module holds an owner's data, its file is the same.
+/// The store id is the one an interrupted earlier split left, so the bytes do not vary.
+#[test]
+fn an_upgrade_writes_the_same_bytes_for_every_owner() {
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/more-upgrade");
+    let dir = common::unique_dir("split-bytes");
+    let more = dir.join("more");
+    std::fs::create_dir_all(&more).unwrap();
+    std::fs::copy(fixtures.join("more.json"), more.join("more.json")).unwrap();
+    for (i, o) in OWNERS.iter().enumerate() {
+        let left =
+            json!({"store_schema": 1, "data": {"version": 1, "store_id": format!("{i:032x}")}});
+        std::fs::write(
+            more.join(format!("{o}.json")),
+            serde_json::to_vec(&left).unwrap(),
+        )
+        .unwrap();
+    }
+    let rt = rt_in(&dir);
+    for o in OWNERS {
+        let got = std::fs::read_to_string(more.join(format!("{o}.json"))).unwrap();
+        let want = std::fs::read_to_string(fixtures.join(format!("{o}.json"))).unwrap();
+        let want = want.replace("{VERSION}", env!("CARGO_PKG_VERSION"));
+        assert_eq!(got, want.trim_end(), "{o}");
+    }
+    drop(rt);
+}

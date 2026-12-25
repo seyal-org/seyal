@@ -492,7 +492,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "history.policy" => {
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             if let Some(e) = p["enabled"].as_bool() {
                 g.restore.policy.enabled = e;
             }
@@ -501,7 +501,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = json!({"enabled": g.restore.policy.enabled, "max_lines": g.restore.policy.max_lines, "redacted": true, "visible_screen_only": false, "scrollback": true});
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(v)
         }
         "history.save" => {
@@ -626,7 +626,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
         }
         "resume.allow" => {
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             if let Some(set) = p["set"].as_array() {
                 let mut v: Vec<AllowExe> = vec![];
                 for x in set {
@@ -648,7 +648,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = json!({"allow": g.restore.allow});
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(v)
         }
         "resume.report" => {
@@ -672,7 +672,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let cwd = canon_dir(str_arg(&p, "cwd")?)?;
             rt.get(session)?;
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             let flags = allowed(&g.restore, exe).ok_or_else(|| {
                 err(
                     "denied",
@@ -706,13 +706,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 },
             );
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(
                 json!({"record": r.id, "source": "claimed", "expires_ms": r.expires_ms, "validated": true}),
             )
         }
         "resume.rules" => {
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             if let Some(e) = p["enabled"].as_bool() {
                 g.restore.rules_enabled = e;
             }
@@ -749,14 +749,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = json!({"enabled": g.restore.rules_enabled, "rules": g.restore.rules, "default": "off; commands without a rule are never resumed"});
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(v)
         }
         "resume.plan" => {
             let argv: Vec<String> = serde_json::from_value(p["argv"].clone())
                 .map_err(|_| err("invalid_params", "argv:[string] is required"))?;
             let cwd = canon_dir(str_arg(&p, "cwd")?)?;
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             if !g.restore.rules_enabled {
                 return Err(err(
                     "disabled",
@@ -827,7 +827,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 },
             );
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(
                 json!({"record": r.id, "argv": r.argv, "dropped": dropped, "source": "detected", "runs_nothing": true, "expires_ms": r.expires_ms}),
             )

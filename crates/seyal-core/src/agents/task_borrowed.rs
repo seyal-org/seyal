@@ -43,7 +43,7 @@ fn outcome(
 impl Runtime {
     /// The status an await and a task row show for `id`.
     pub(super) fn shown_status(self: &Arc<Self>, id: &str) -> Option<String> {
-        let (kind, status, delivery, session, child, has_result) = self.x_inner(|i| {
+        let (kind, status, delivery, session, child, has_result) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 (
                     t.kind,
@@ -83,7 +83,7 @@ impl Runtime {
 
     /// Shapes the row of a handover or delegation for an await; leaves a driven task's alone.
     pub(super) fn borrowed_row(&self, id: &str, row: &mut Value) {
-        if !self.x_inner(|i| i.tasks.get(id).is_some_and(|t| borrowed(t.kind))) {
+        if !self.x_team(|i| i.tasks.get(id).is_some_and(|t| borrowed(t.kind))) {
             return;
         }
         if let Some(text) = row["result"]["text"].as_str().map(String::from) {

@@ -52,6 +52,10 @@ pub mod rank {
     pub const MODEL: u8 = 9;
     pub const PANE_TREE: u8 = 10;
     pub const MORE_SAVE_WRITTEN: u8 = 11;
+    /// The one in-memory state lock of a pack (Teamwork's tables, Review's drafts): a leaf. Hooks
+    /// that run with core locks held take only this, no two of them are held together, and no
+    /// other lock is taken under one.
+    pub const PACK_LEAF: u8 = 12;
 }
 
 thread_local! {
@@ -232,6 +236,21 @@ impl<T> Ranked<T> {
     }
 }
 
+/// For an unranked lock that must be taken before every lock of `rank` (`ext.inner`, before a pack's
+/// leaf): a violation if this thread holds one of that rank already. `name` is the lock about to
+/// be taken.
+pub(crate) fn before_unranked(name: &str, rank: u8) {
+    if !enabled() {
+        return;
+    }
+    let held = HELD.with(|v| v.borrow().iter().find(|(r, _)| *r == rank).copied());
+    if let Some((_, n)) = held {
+        violation(format!(
+            "lock order inversion: taking {name} while holding {n}; order is docs/runtime.md section 2"
+        ));
+    }
+}
+
 /// Panics (while checking is on) if this thread holds any ranked lock. Called where the runtime
 /// is about to wait on something outside its control: a subprocess, the network, an embedder's
 /// callback. A ranked lock held there would stall every other user of it for as long as the
@@ -307,6 +326,27 @@ mod tests {
         );
         drop(g);
         assert_none_held("after release");
+    }
+
+    /// `agents` > `ext.inner` > a pack's leaf: `ext.inner` is not ranked, so its takers ask.
+    #[test]
+    fn core_agent_state_is_not_taken_under_a_pack_leaf_nor_one_leaf_under_another() {
+        let rt = crate::runtime::Runtime::new();
+        rt.x_inner(|_| rt.x_team(|_| ()));
+        let inside = [
+            violation_message(std::panic::AssertUnwindSafe(|| {
+                rt.x_team(|_| rt.x_inner(|_| ()));
+            })),
+            violation_message(std::panic::AssertUnwindSafe(|| {
+                rt.x_drafts(|_| rt.x_per("a", "s", |_| ()));
+            })),
+            violation_message(std::panic::AssertUnwindSafe(|| {
+                rt.x_drafts(|_| rt.x_team(|_| ()));
+            })),
+        ];
+        assert!(inside[0].contains("taking ext.inner while holding teamwork.team"));
+        assert!(inside[1].contains("taking ext.inner while holding review.drafts"));
+        assert!(inside[2].contains("taking teamwork.team (rank 12)"));
     }
 
     #[test]

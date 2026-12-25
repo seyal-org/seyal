@@ -32,6 +32,7 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-coverage.py` fails when `make check` runs a script or flag set CI does not) |
 | tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR, merge queue and main on Linux; main on macOS every two hours), or `scripts/test.sh hosted` (nightly, weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| core with every pack off (weekly and manual, Linux) | `scripts/test-core-only.sh` (needs root or passwordless sudo; as root also `SEYAL_CORE_ONLY_USER=<ordinary user>`) |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
 [CI](../.github/workflows/ci.yml) runs on pull requests, in the merge queue and on pushes to `main`, on Linux. The
@@ -54,9 +55,21 @@ The release workflow refuses to build unless `hygiene`, `ci-gate` and `test (mac
 commit (`REQUIRED_CHECKS` in `release.yml`). If the last scheduled run did not cover that commit, start `ci macos` by
 hand on `main` first.
 
+**Core-only run.** `scripts/test-core-only.sh` runs the `seyal-core` library and integration tests
+with all six packs locked off by a device policy. The policy exists only in a private mount
+namespace of the run; the machine's own `/etc/seyal` is never written, and the run refuses to start
+when it cannot make the namespace or when `packs.list` does not show six packs off. A test may fail
+only with a `locked` refusal that names the pack, and only when `scripts/test-packs.txt` lists it as
+`<binary> <test> <pack> <subject|fixture>`: `subject` tests that pack, `fixture` tests something
+else and uses the pack on the way. Never list any other failure: it is a core dependency on a pack,
+so fix it. A listed test that passes also fails the run, so remove its line. An unexplained
+failure is run again alone, and failures the same machine has without the policy are printed apart. `packs`, `packs_core_only` and `device_policy`
+are left out, because they switch or lock packs themselves. In a test, take the code of an expected
+refusal with `common::code`, so that a pack refusal shows its name.
+
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.
 It calls the reusable native-test and security workflows. It runs the hosted hermetic suite on
-Linux and macOS, protocol tests on Windows, and the Linux soak smoke test. The hosted suite omits
+Linux and macOS, protocol tests on Windows, the Linux soak smoke test and the core-only run. The hosted suite omits
 the reference-machine timing benchmarks: Core's startup and flood budgets remain in
 `make test-full`, and the Settings window's click and frame budgets in `make test` and
 `make test-full`. Manual runs can also

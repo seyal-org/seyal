@@ -1,6 +1,6 @@
 # core-more: remaining breadth (M05-M10)
 
-The families live in their owning domains (`agents/`, `events/`, `persistence/`, `workspace/`, `security/`, `plugins/`, `work/`, `remote/`); `runtime/families.rs` holds their shared state and router, one file per family. Every action composes existing actions;
+The families live in their owning domains (`agents/`, `events/`, `persistence/`, `workspace/`, `security/`, `plugins/`, `work/`, `remote/`); `runtime/families.rs` holds core's part of their state and the router, one file per family; the rest is held by the pack that owns it. Every action composes existing actions;
 state is one file per owner under `more/` in the state directory (atomic, owner-only; see "Per-owner files" below). Evidence: `tests/more.rs`.
 
 | Family (file) | Actions | IDs |
@@ -32,6 +32,8 @@ state is one file per owner under `more/` in the state directory (atomic, owner-
 ## Per-owner files
 
 `more/` holds one versioned file per owner instead of one shared file: `core.json` (restore, notifications, secrets and update channel, agent integration, file roots, clipboard policy), `review.json` (gates, trusted repositories, worktree repositories), `automation.json` (schedules, subscriptions, tools), `teamwork.json` (dispatch), `remote.json` (compose items) and `plugins.json` (market pin). Each file has its own schema envelope, data lock, save ticket, write lock, freeze flag and status; the rules of the single file (tickets, freeze on a poisoned lock or rollback, set-aside of a corrupt file, read-only on a newer file) apply per file, so a damaged file freezes that file only. `core.health` lists a frozen file as `{store:"more", file:"<owner>"}`; `state.info` shows each under `stores.more.files`. The files are inside `more/`, which the state-directory guard already protects.
+
+**Who holds a file.** `packs/store_files.rs` opens all six together (the split below is atomic over all of them) and gives each pack its own file with its type. Core keeps `core.json`, and reaches the other five only as files to save, retry, freeze, report and roll back; that work and its order do not depend on whether a pack is on.
 
 A file body is `{"version", "store_id", "shared", "local", ...}`. `shared` is what a person could carry to another machine; `local` is what only means something here (absolute paths, local ids, records, run times); `store_id` is a stable random id that stays with the file. Nothing syncs. Keys this build does not know are kept and written back (inside `shared`, or at the top of the file), so a build that lacks a field does not drop it. Nested structs still ignore unknown keys inside a field.
 

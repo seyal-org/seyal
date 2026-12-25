@@ -20,7 +20,9 @@ fn change_every_setting(rt: &Arc<Runtime>) -> usize {
     let mut heavy = "\u{1}".repeat(150) + SECRET;
     heavy += &"\u{1}".repeat(1024 - heavy.len());
     let rows = rt.call("settings.list", json!({})).unwrap();
-    let mut changed = 0;
+    // A value a device policy sets counts as changed and refuses this change.
+    let held = |r: &&Value| r["changed"] == true;
+    let mut changed = rows.as_array().unwrap().iter().filter(held).count();
     for r in rows.as_array().unwrap() {
         let (t, d) = (&r["type"], &r["default"]);
         let candidates: Vec<Value> = if t == "bool" {

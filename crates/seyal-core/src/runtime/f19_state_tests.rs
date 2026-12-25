@@ -557,6 +557,8 @@ fn told(rt: &Arc<Runtime>) -> Vec<(String, String)> {
 fn poisoned_more_hosts_and_keys_announce_their_dropped_changes() {
     let d = dir("f19-poison-events");
     let rt = Runtime::with_state(Some(d.join("layout.json")));
+    // The saved hosts are the Remote pack's: they are loaded, and can be lost, once it is used.
+    rt.call("host.list", json!({})).unwrap();
     poison_with(|| {
         let _g = rt.more.core.d.locked();
         panic!("x");

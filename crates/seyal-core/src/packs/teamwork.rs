@@ -2,18 +2,23 @@
 //! context and the usage ledger. With the pack on, its actions behave as they did before packs
 //! existed.
 //!
-//! What it owns now: the routing of its actions, the automatic-dispatch timer (the supervisor
-//! no longer names it), its live objects, its store report and the thaw after a handoff that did
-//! not happen. What stays in core for now (it is shared with core agent state in one lock, so
-//! moving it is not contained): `Runtime::ext` (`agents::Inner`: `tasks`, `fans`, `mail`, `orch`
-//! and the approval routes), the usage ledger field and the teamwork data of the shared `more`
-//! store (`more.teamwork`).
+//! What it owns: the tables of tasks, fans and mail behind one leaf lock (`agents::team`, reached
+//! by `Runtime::x_team`), each agent's queued replies, wake policy and mail grants (in that agent's
+//! slot), the task records on disk (`runs/tasks.jsonl`), the routing of its actions, the
+//! automatic-dispatch timer (the supervisor no longer names it), the usage ledger, its `more/` file
+//! (`teamwork.json`, the dispatch policy), the publish confirmations, its live objects, its store
+//! report and the thaw after a handoff that did not happen. Approval routing, grants and decisions
+//! are core's: a prompt that waits for a person is routed and answered with the pack off as well.
 //!
 //! Turning the pack off stops coordination, not agents: the agents a task started are core
 //! agents and keep running; no timer of this pack runs while it is off and its actions refuse.
 
 use std::{
-    sync::{Arc, OnceLock, Weak},
+    path::Path,
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -22,27 +27,75 @@ use serde_json::{Value, json};
 
 use super::{
     Owner,
-    hooks::{PackHooks, StoreStatus},
+    hooks::{AgentClosed, AgentFacts, InboxEntry, PackHooks, StoreStatus},
     owner_of,
+    slots::Slots,
+    store_files::TeamworkData,
 };
 use crate::{
-    agents::task::is_terminal,
-    runtime::{CallResult, HANDED_OFF, Runtime},
+    agents::{dispatch, task::is_terminal, team::TeamState},
+    lockrank::{Ranked, rank},
+    runtime::{CallResult, HANDED_OFF, Runtime, more_store::Pack},
+    sync::LockExt,
 };
 
 /// How often automatic dispatch is considered (the supervisor ticks every 100 ms).
 const DISPATCH_EVERY: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
 pub(crate) struct TeamworkPack {
-    /// The runtime, noted at boot: hooks without a runtime argument (live objects, store report,
-    /// thaw) reach the shared agent state through it. Weak: the runtime owns the pack.
+    /// The runtime, noted at boot: `thaw` writes the task records through it. Weak: the runtime
+    /// owns the pack.
     rt: OnceLock<Weak<Runtime>>,
+    /// Tasks, fans and mail. A leaf (`Runtime::x_team`).
+    pub(crate) team: Ranked<TeamState>,
+    /// The thread that types queued replies is running.
+    pub(crate) pump: AtomicBool,
+    /// The usage ledger (`usage/`), read from disk on first use.
+    pub(crate) usage: crate::usage::Usage,
+    /// `more/teamwork.json`.
+    file: Arc<Pack<TeamworkData>>,
+    /// The open publish confirmations (`publish.confirm`): in memory only, single use.
+    confirms: Mutex<dispatch::Live>,
+    /// An automatic dispatch pass is on the worker pool right now.
+    dispatching: AtomicBool,
 }
 
 impl TeamworkPack {
+    pub(crate) fn new(state_dir: Option<&Path>, file: Arc<Pack<TeamworkData>>) -> Self {
+        Self {
+            rt: OnceLock::new(),
+            team: Ranked::with_default(rank::PACK_LEAF, "teamwork.team"),
+            pump: AtomicBool::new(false),
+            usage: crate::usage::Usage::new(state_dir.map(Path::to_path_buf)),
+            file,
+            confirms: Mutex::default(),
+            dispatching: AtomicBool::new(false),
+        }
+    }
+
+    /// Marks an automatic dispatch pass as in flight; false when one already is.
+    pub(crate) fn begin_dispatch(&self) -> bool {
+        !self.dispatching.swap(true, Ordering::AcqRel)
+    }
+
+    pub(crate) fn end_dispatch(&self) {
+        self.dispatching.store(false, Ordering::Release);
+    }
+
     fn runtime(&self) -> Option<Arc<Runtime>> {
         self.rt.get().and_then(Weak::upgrade)
+    }
+}
+
+impl Runtime {
+    /// Teamwork's `more/` file (the dispatch policy).
+    pub(crate) fn teamwork_file(&self) -> &Pack<TeamworkData> {
+        &self.packs.teamwork().file
+    }
+
+    /// The open publish confirmations.
+    pub(crate) fn publish_confirms(&self) -> &Mutex<dispatch::Live> {
+        &self.packs.teamwork().confirms
     }
 }
 
@@ -66,7 +119,13 @@ impl PackHooks for TeamworkPack {
     }
 
     fn boot(&self, ctx: &PackRunCtx) {
-        let _ = self.rt.set(Arc::downgrade(ctx.as_runtime_arc()));
+        let rt = ctx.as_runtime_arc();
+        let _ = self.rt.set(Arc::downgrade(rt));
+        // On or off, and before any task id is handed out, so a new task never reuses a finished
+        // one's. Only the owner of the directory reads it back as its own (and later writes it).
+        if rt.owns_state_dir() {
+            rt.restore_tasks();
+        }
     }
 
     fn handles(&self, action: &str) -> bool {
@@ -75,7 +134,7 @@ impl PackHooks for TeamworkPack {
 
     fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
         let rt = ctx.as_runtime_arc();
-        // The order the actions were served in before: the ledger, the shared-store families
+        // The order the actions were served in before: the ledger, the families
         // (dispatch, tasks, context), the agent extension table, then the rest of `agent.*`.
         if crate::usage::handles(action) {
             rt.usage_call(action, params)
@@ -97,13 +156,12 @@ impl PackHooks for TeamworkPack {
     fn tick(&self, ctx: &PackRunCtx) {
         if let Ok(admission) = ctx.admit() {
             let _scope = admission.enter();
-            crate::agents::dispatch::auto_tick(ctx.as_runtime_arc());
+            dispatch::auto_tick(ctx.as_runtime_arc());
         }
     }
 
     fn health(&self) -> Option<Value> {
-        let rt = self.runtime()?;
-        Some(json!(if rt.ext.inner.is_poisoned() {
+        Some(json!(if self.team.is_poisoned() {
             "poisoned"
         } else {
             "ok"
@@ -111,13 +169,25 @@ impl PackHooks for TeamworkPack {
     }
 
     fn store_status(&self) -> StoreStatus {
-        // The agent-state lock (tasks, fans, mail, approval routes). The teamwork data file in
-        // the shared `more` store is still reported by core under `more`.
-        let poisoned = self.runtime().is_some_and(|rt| rt.ext.inner.is_poisoned());
+        // The pack's `more/` file is reported by core under `more`, with the other five.
         StoreStatus {
-            poisoned: if poisoned { vec!["ext"] } else { vec![] },
+            poisoned: if self.team.is_poisoned() {
+                vec!["teamwork"]
+            } else {
+                vec![]
+            },
             ..Default::default()
         }
+    }
+
+    fn repair(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        crate::unpoison!(out, "more_plive" => self.confirms, "teamwork" => self.team);
+        out
+    }
+
+    fn standing_work(&self) -> bool {
+        self.file.d.locked().dispatch.policy.mode == "auto"
     }
 
     /// Records are written when they change (`runs/tasks.jsonl`, bounded, one whole line each) and
@@ -126,48 +196,69 @@ impl PackHooks for TeamworkPack {
     fn freeze(&self, _reason: &str) {}
 
     /// A handoff that did not happen: what changed while the directory was not ours was not
-    /// written, so every task record and the approval log are written again.
+    /// written, so every task record is written again.
     fn thaw(&self, reason: &str) {
         if reason != HANDED_OFF {
             return;
         }
         if let Some(rt) = self.runtime() {
             rt.persist_all_tasks();
-            rt.persist_all_approvals();
         }
     }
 
     fn live_objects(&self) -> Vec<Value> {
-        let Some(rt) = self.runtime() else {
-            return Vec::new();
-        };
-        rt.x_inner(|i| {
-            let mut out: Vec<Value> = i
-                .tasks
+        let i = self.team.locked();
+        let mut out: Vec<Value> = i
+            .tasks
+            .iter()
+            .filter(|(_, t)| !is_terminal(&t.status))
+            .map(|(id, t)| {
+                let kind = match (&t.ext, t.kind) {
+                    (Some(_), _) => "task",
+                    (None, "handover") => "handover",
+                    (None, _) => "delegation",
+                };
+                json!({"kind": kind, "id": id, "status": t.status})
+            })
+            .collect();
+        out.extend(
+            i.fans
                 .iter()
-                .filter(|(_, t)| !is_terminal(&t.status))
-                .map(|(id, t)| {
-                    let kind = match (&t.ext, t.kind) {
-                        (Some(_), _) => "task",
-                        (None, "handover") => "handover",
-                        (None, _) => "delegation",
-                    };
-                    json!({"kind": kind, "id": id, "status": t.status})
+                .filter(|(_, f)| {
+                    f.attempts
+                        .iter()
+                        .any(|a| matches!(a.status.as_str(), "pending" | "started"))
                 })
-                .collect();
-            out.extend(
-                i.fans
-                    .iter()
-                    .filter(|(_, f)| {
-                        f.attempts
-                            .iter()
-                            .any(|a| matches!(a.status.as_str(), "pending" | "started"))
-                    })
-                    .map(|(id, _)| json!({"kind": "fan", "id": id})),
-            );
-            out.sort_by_key(|v| v["id"].as_str().map(str::to_owned));
-            out
-        })
+                .map(|(id, _)| json!({"kind": "fan", "id": id})),
+        );
+        out.sort_by_key(|v| v["id"].as_str().map(str::to_owned));
+        out
+    }
+
+    fn on_agent_closed(&self, name: &str, session: &str) -> AgentClosed {
+        self.team.locked().agent_closed(name, session)
+    }
+
+    fn on_agent_renamed(&self, from: &str, to: &str) {
+        self.team.locked().agent_renamed(from, to);
+    }
+
+    fn on_agent_cancel(&self, session: &str, task: &str, confirmed: bool) {
+        self.team.locked().agent_cancelled(session, task, confirmed);
+    }
+
+    fn agent_facts(&self, name: &str, session: &str, slots: Option<&Slots>) -> AgentFacts {
+        self.team.locked().facts(name, session, slots)
+    }
+
+    fn task_ends(&self, task: &str) -> Option<(String, String)> {
+        let i = self.team.locked();
+        let t = i.tasks.get(task)?;
+        Some((t.parent_session.clone(), t.child_session.clone()))
+    }
+
+    fn inbox_items(&self) -> Vec<InboxEntry> {
+        self.team.locked().unread_mail()
     }
 
     /// A task in flight is carried by an agent session that survives a handoff, and its record is

@@ -43,7 +43,7 @@ fn s(p: &Path) -> String {
 
 /// Every action that reads a file by path, each given a path and answering whether it read it.
 fn readers(f: &Fx, path: &str) -> Vec<(&'static str, Result<Value, String>)> {
-    let c = |m: &str, p: Value| f.rt.call(m, p).map_err(|e| e.code);
+    let c = |m: &str, p: Value| f.rt.call(m, p).map_err(common::code);
     vec![
         (
             "artifact.register",
@@ -101,10 +101,8 @@ fn every_reader_refuses_outside_paths_links_traversal_and_hard_links() {
     let good = s(&f.root.join("sub/good.txt"));
     let r = f.rt.call("files.preview", json!({"path": good})).unwrap();
     assert_eq!(r["text"], "inside");
-    assert!(
-        f.rt.call("artifact.register", json!({"path": good, "host": "local"}))
-            .is_ok()
-    );
+    f.rt.call("artifact.register", json!({"path": good, "host": "local"}))
+        .unwrap();
     // A path that normalizes into the root is fine, and says so through its canonical form.
     let r =
         f.rt.call(

@@ -1,0 +1,250 @@
+{
+ "store_schema": 1,
+ "saved_by": "older",
+ "data": {
+  "restore": {
+   "policy": {
+    "enabled": true,
+    "max_lines": 500
+   },
+   "allow": [
+    {
+     "exe": "/bin/ls",
+     "flags": [
+      "-l"
+     ]
+    }
+   ],
+   "rules_enabled": true,
+   "rules": [
+    {
+     "command": "ls",
+     "keep_flags": [
+      "-l"
+     ],
+     "value_flags": [],
+     "drop_flags": [
+      "-a"
+     ],
+     "replace_exe": null
+    }
+   ],
+   "records": [
+    {
+     "id": "r1",
+     "source": "reported",
+     "session": null,
+     "argv": [
+      "/bin/ls",
+      "-l"
+     ],
+     "cwd": "/",
+     "provider_id": null,
+     "expires_ms": 4102444800000
+    }
+   ],
+   "next_record": 1
+  },
+  "sched": {
+   "schedules": [
+    {
+     "id": "t1",
+     "name": "nightly",
+     "owner": "local",
+     "action": "job.list",
+     "params": {},
+     "every_ms": 60000,
+     "next_ms": 4102444800000,
+     "catchup": "skip",
+     "overlap": "skip",
+     "max_runs": 9,
+     "max_failures": 3,
+     "runs": 2,
+     "failures": 1,
+     "missed": 4,
+     "approved_hash": null,
+     "creator": null,
+     "request": null,
+     "expires_ms": 4102444800000,
+     "stopped": "paused",
+     "last_job": "j1",
+     "log": [
+      {
+       "at_ms": 5,
+       "ok": true
+      }
+     ]
+    }
+   ],
+   "subs": [],
+   "next": 1
+  },
+  "integ": {
+   "disabled": false,
+   "views": {
+    "mine": {
+     "state": "idle"
+    }
+   }
+  },
+  "attrib": {
+   "gates": {
+    "/tmp/repo-a": {
+     "checks": [
+      "unit"
+     ],
+     "commands": {
+      "unit": [
+       "/bin/true"
+      ]
+     },
+     "allow_claimed": true,
+     "evidence": [
+      {
+       "check": "unit",
+       "passed": true,
+       "source": "run",
+       "revision": "abc",
+       "fingerprint": "def",
+       "at_ms": 7,
+       "void": null
+      }
+     ]
+    }
+   }
+  },
+  "flow": {
+   "roots": [
+    "/tmp/split-root"
+   ]
+  },
+  "dispatch": {
+   "policy": {
+    "mode": "suggest",
+    "preset": {
+     "agent": "a"
+    },
+    "max_total": 3,
+    "max_per_host": 1,
+    "quiet": [
+     22,
+     6
+    ],
+    "failure_cutoff": 4,
+    "ask_first": [
+     "x"
+    ],
+    "paused": "by hand",
+    "consecutive_failures": 2,
+    "auto_approved": null
+   },
+   "launched": [
+    {
+     "task": "k1"
+    }
+   ]
+  },
+  "secure": {
+   "secrets": [
+    {
+     "name": "one",
+     "source": {
+      "env": "ONE"
+     },
+     "allow": [
+      "/bin/ls"
+     ],
+     "hashes": {}
+    }
+   ],
+   "channel": "preview"
+  },
+  "remote": {
+   "clipboard": {
+    "default": {
+     "read": "allow",
+     "write": "deny"
+    },
+    "hosts": {
+     "h1": {
+      "read": "ask",
+      "write": "ask"
+     }
+    }
+   },
+   "items": [
+    {
+     "id": "c1",
+     "host": "h1",
+     "kind": "pane",
+     "target": "p1",
+     "title": "t",
+     "at_ms": 5
+    }
+   ],
+   "next": 1
+  },
+  "notify": {
+   "enabled": true,
+   "types": [
+    "done"
+   ],
+   "provider": null,
+   "seen": [
+    "n1"
+   ],
+   "log": [
+    {
+     "id": "n1"
+    }
+   ]
+  },
+  "market": {
+   "path": "/tmp/index.json",
+   "sha256": "ab"
+  },
+  "tools": {
+   "tools": {
+    "fmt": {
+     "kind": "exec",
+     "argv": [
+      "/bin/echo",
+      "{x}"
+     ],
+     "params": [
+      {
+       "name": "x",
+       "required": true,
+       "max_len": 8,
+       "choices": [
+        "a"
+       ],
+       "pattern": null,
+       "allow_dash": false
+      }
+     ],
+     "output": "text",
+     "timeout_ms": 1000,
+     "effect": "read",
+     "env": [
+      "LANG"
+     ],
+     "allow": [],
+     "discovered": null
+    }
+   }
+  },
+  "gittrust": {
+   "trusted": {
+    "/tmp/repo-a": "fp1"
+   }
+  },
+  "worktree_repos": [
+   "/tmp/repo-a",
+   "/tmp/repo-b"
+  ],
+  "future_field": {
+   "x": 1
+  }
+ }
+}

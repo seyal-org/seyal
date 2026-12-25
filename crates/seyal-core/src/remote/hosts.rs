@@ -8,7 +8,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -66,8 +66,9 @@ pub struct State {
     /// (see `grants`).
     pub(crate) reached: Mutex<super::grants::There>,
     pub(crate) telling: std::sync::atomic::AtomicBool,
-    /// Why saved hosts are not written (the file could not be read); `None` normally.
-    pub(crate) hosts_frozen: Option<String>,
+    /// Why saved hosts are not written (the file could not be read, or belongs to a successor);
+    /// `None` normally. Changed only under the `hosts` lock, which every save holds.
+    pub(crate) hosts_frozen: Mutex<Option<String>>,
     /// A change to the hosts was dropped because the file is frozen, and whether that was
     /// reported (see `Runtime::report_dropped_changes`).
     pub(crate) hosts_drop: [std::sync::atomic::AtomicBool; 2],
@@ -96,7 +97,9 @@ impl State {
         out
     }
 
-    pub fn new(dir: Option<PathBuf>) -> State {
+    /// Loads the pack's files. With `handed_off` (the reason) they are a successor's already:
+    /// they are read, never written, until [`State::thaw`].
+    pub fn new(dir: Option<PathBuf>, handed_off: Option<&str>) -> State {
         // Only a missing file means "no hosts". A file that is there but cannot be read (permission,
         // I/O error, too large) freezes saving so the next save cannot replace it; one that is
         // not valid profiles is set aside whole.
@@ -144,6 +147,9 @@ impl State {
         {
             hosts_frozen = Some("hosts.json was written by a newer version; left untouched".into());
         }
+        if let Some(why) = handed_off {
+            hosts_frozen.get_or_insert_with(|| why.into());
+        }
         // Profiles from before unique ids get one now; it is saved below so it stays stable.
         let mut assigned = false;
         for p in profiles.iter_mut().filter(|p| p.uid.is_empty()) {
@@ -179,21 +185,61 @@ impl State {
                 dir.as_ref().map(|d| d.join(super::grants::FILE)),
             )),
             telling: Default::default(),
-            hosts_frozen,
+            hosts_frozen: Mutex::new(hosts_frozen),
             hosts_drop: Default::default(),
             hosts_write_error: Mutex::new(None),
             hosts_saves: Default::default(),
             dir,
         };
+        if let Some(why) = handed_off {
+            crate::sync::LockExt::locked(&st.reached).freeze(why);
+        }
         if assigned {
             st.save_hosts(&st.hosts.lock().unwrap_or_else(|e| e.into_inner()));
         }
         st
     }
 
+    /// The saved hosts, to change them on request: refused once the file belongs to a successor,
+    /// like a settings change. A save under the same lock cannot be overtaken by a handoff.
+    pub(crate) fn edit_hosts(&self) -> Result<MutexGuard<'_, Hosts>, crate::proto::ErrorBody> {
+        let h = crate::sync::LockExt::locked(&self.hosts);
+        crate::runtime::refuse_if_handed_off(&crate::sync::LockExt::locked(&self.hosts_frozen))?;
+        Ok(h)
+    }
+
+    /// Stops both files from being written, for `reason` (a state-directory handoff). A write in
+    /// progress finishes first: each file is written under the lock taken here.
+    pub(crate) fn freeze(&self, reason: &str) {
+        {
+            let _writes = crate::sync::LockExt::locked(&self.hosts);
+            crate::sync::LockExt::locked(&self.hosts_frozen).get_or_insert_with(|| reason.into());
+        }
+        crate::sync::LockExt::locked(&self.reached).freeze(reason);
+    }
+
+    /// Lifts [`State::freeze`] where the reason is still `reason`, and writes the hosts if a
+    /// change was dropped meanwhile (the grants' rows are written by `retry_save_there`).
+    pub(crate) fn thaw(&self, reason: &str) {
+        use std::sync::atomic::Ordering::SeqCst;
+        {
+            let h = crate::sync::LockExt::locked(&self.hosts);
+            let mut why = crate::sync::LockExt::locked(&self.hosts_frozen);
+            if why.as_deref() == Some(reason) {
+                *why = None;
+                drop(why);
+                self.hosts_drop[1].store(false, SeqCst);
+                if self.hosts_drop[0].swap(false, SeqCst) {
+                    self.save_hosts(&h);
+                }
+            }
+        }
+        crate::sync::LockExt::locked(&self.reached).thaw(reason);
+    }
+
     pub(crate) fn save_hosts(&self, h: &Hosts) {
         let Some(d) = &self.dir else { return };
-        if self.hosts_frozen.is_some() || self.hosts.is_poisoned() {
+        if crate::sync::LockExt::locked(&self.hosts_frozen).is_some() || self.hosts.is_poisoned() {
             self.hosts_drop[0].store(true, std::sync::atomic::Ordering::SeqCst);
             return;
         }
@@ -451,7 +497,7 @@ mod tests {
             "a symlink is never followed"
         );
 
-        let mut st = State::new(None);
+        let mut st = State::new(None, None);
         st.ctl = loose.join("1-x");
         let d = st.ctl_dir().unwrap().to_path_buf();
         assert_ne!(d, st.ctl);

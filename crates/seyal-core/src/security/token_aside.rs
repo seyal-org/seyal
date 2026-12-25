@@ -4,6 +4,32 @@
 use super::token::Tokens;
 
 impl Tokens {
+    /// Stops the table from being written, for `reason` (a state-directory handoff). Every write
+    /// runs under the table's own lock, which the caller holds here, so none is in progress and
+    /// none starts after. A table already frozen keeps its own reason.
+    pub(crate) fn freeze(&mut self, reason: &str) {
+        self.store.frozen.get_or_insert_with(|| reason.into());
+    }
+
+    /// Lifts [`Tokens::freeze`] if that is still the reason, and writes what memory holds: a
+    /// credential retired or a use recorded meanwhile was not written.
+    pub(crate) fn thaw(&mut self, reason: &str) {
+        if self.store.frozen.as_deref() != Some(reason) {
+            return;
+        }
+        self.store.frozen = None;
+        // What was dropped is written below, so a later drop is news again.
+        self.store.change_dropped = false;
+        self.store.drop_reported = false;
+        self.save_current();
+    }
+
+    /// Refuses a requested change once the file belongs to a successor. Asked under the same lock
+    /// as the change and its write, so a handoff cannot land between them.
+    pub(crate) fn refuse_if_handed_off(&self) -> Result<(), crate::proto::ErrorBody> {
+        crate::runtime::refuse_if_handed_off(&self.store.frozen)
+    }
+
     /// Writes the table unless the store is frozen. A failed or refused write is recorded in
     /// `store` and returned; the table in memory is unchanged by it.
     pub(super) fn commit(&mut self) -> Result<(), (String, String)> {

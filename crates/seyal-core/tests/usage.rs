@@ -84,7 +84,7 @@ fn nothing_is_invented_an_unknown_has_no_numbers_and_a_figure_needs_a_label() {
         json!({"agent": "a", "source_label": "reported", "input_tokens": 1, "cumulative": true}),
     ] {
         assert_eq!(
-            r.call("usage.record", p.clone()).unwrap_err().code,
+            common::code(r.call("usage.record", p.clone()).unwrap_err()),
             "invalid_params",
             "{p}"
         );
@@ -362,7 +362,7 @@ fn record_needs_control_and_the_teamwork_pack_gates_every_usage_action() {
     })
     .unwrap_err();
     assert_ne!(e.code, "ok");
-    assert!(access::with_caller(Some(reader), || r.call("usage.summary", json!({}))).is_ok());
+    access::with_caller(Some(reader), || r.call("usage.summary", json!({}))).unwrap();
     ok(
         &r,
         "settings.set",

@@ -231,12 +231,13 @@ fn the_file_the_config_watcher_applies_is_readable_but_not_writable_through_file
     // identity but another name; a second hard link is also refused for its own reason, so the
     // plain names are tried before the alias exists).
     let try_write = |target: &std::path::Path| {
-        rt.call(
-            "capture.start",
-            json!({"session": session, "path": target, "overwrite": true}),
+        common::code(
+            rt.call(
+                "capture.start",
+                json!({"session": session, "path": target, "overwrite": true}),
+            )
+            .expect_err("a content writer must not reach the watched config"),
         )
-        .expect_err("a content writer must not reach the watched config")
-        .code
     };
     assert_eq!(try_write(&conf), "denied");
     assert_eq!(try_write(&state.join("CONFIG.CONF")), "denied");

@@ -1354,6 +1354,8 @@ fn a_corrupt_job_log_is_set_aside_and_listed_in_health() {
     fs::write(d.join("jobs").join("j1.jsonl"), b"garbage, not a job log\n").unwrap();
     let rt = rt_in(&d);
     let h = health(&rt);
+    // Asked after the report, so the report is what a daemon says before any job action.
+    rt.call("job.list", json!({})).unwrap();
     assert_eq!(h["quarantined_total"], 1, "{h}");
     assert!(
         h["quarantined"][0]

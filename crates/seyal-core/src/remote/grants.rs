@@ -94,6 +94,18 @@ impl There {
             unsaved: false,
         }
     }
+
+    /// Stops the file from being written, for `reason` (a state-directory handoff).
+    pub(crate) fn freeze(&mut self, reason: &str) {
+        self.store.frozen.get_or_insert_with(|| reason.into());
+    }
+
+    /// Lifts [`There::freeze`] if that is still the reason; the caller writes what is unsaved.
+    pub(crate) fn thaw(&mut self, reason: &str) {
+        if self.store.frozen.as_deref() == Some(reason) {
+            self.store.frozen = None;
+        }
+    }
 }
 
 /// The other machine is still to be told that the grant ended.
@@ -225,12 +237,13 @@ impl Runtime {
         };
         let because =
             |why: &str| format!("which machines this grant reached could not be saved ({why})");
-        if let Some(why) = &t.store.frozen {
+        let handed_off = t.store.frozen.as_deref() == Some(HANDED_OFF);
+        if let Some(why) = t.store.frozen.as_ref().filter(|_| !handed_off) {
             return Err(err("store_frozen", because(why)));
         }
         t.unsaved = true;
         // A successor owns the file now.
-        if self.st.persist.locked().frozen.as_deref() == Some(HANDED_OFF) {
+        if handed_off || self.st.persist.locked().frozen.as_deref() == Some(HANDED_OFF) {
             return Err(err("unavailable", because(HANDED_OFF)));
         }
         let r = store_schema::write_value(&f, SCHEMA, &t.rows);

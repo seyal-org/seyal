@@ -1029,7 +1029,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "source: {kind:'env',var} | {kind:'file',path (absolute)} | {kind:'keychain',service,account}",
                 ));
             }
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             g.secure.secrets.retain(|s| s.name != name);
             if g.secure.secrets.len() >= 64 {
                 return Err(err("limit", "too many secrets"));
@@ -1041,7 +1041,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 hashes,
             });
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"name": name, "stored": "reference only"}))
         }
         "secret.list" => Ok(json!(
@@ -1057,14 +1057,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         )),
         "secret.remove" => {
             let n = str_arg(&p, "name")?;
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             let before = g.secure.secrets.len();
             g.secure.secrets.retain(|s| s.name != n);
             if before == g.secure.secrets.len() {
                 return Err(err("not_found", "no such secret"));
             }
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"removed": n}))
         }
         "secret.job" => {
@@ -1206,12 +1206,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             std::thread::sleep(Duration::from_millis(w));
             let b = self_cpu_secs();
             let used = a.zip(b).map(|(a, b)| (b - a).max(0.0));
-            let busy = {
-                let a = rt.more.automation.d.locked();
-                let auto = !a.sched.schedules.is_empty() || !a.sched.subs.is_empty();
-                drop(a);
-                auto || rt.more.teamwork.d.locked().dispatch.policy.mode == "auto"
-            };
+            let busy = rt.packs.standing_work();
             Ok(
                 json!({"at_ms": now_ms(), "window_ms": w, "daemon_cpu_seconds": used, "daemon_cpu_percent_of_one_core": used.map(|u| (u * 1000.0 / w as f64 * 100.0).round() / 100.0),
                 "source": "ps cputime of this daemon over the window, resolution about 10 ms",
@@ -1228,8 +1223,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if !matches!(c, "stable" | "preview") {
                     return Err(err("invalid_params", "stable|preview"));
                 }
-                rt.more.core.d.locked().secure.channel = c.into();
-                rt.more.core.save();
+                rt.more.core.edit()?.secure.channel = c.into();
+                rt.more.core.commit()?;
             }
             Ok(
                 json!({"channel": rt.more.core.d.locked().secure.channel, "default": "stable", "network": false}),

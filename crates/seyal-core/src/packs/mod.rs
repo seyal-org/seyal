@@ -24,6 +24,8 @@
 //! Only a person turns a pack on or off: the `packs.<id>` keys are consent settings, written only
 //! through `settings.set`.
 
+#[cfg(test)]
+mod agent_hooks_tests;
 pub(crate) mod automation;
 pub(crate) mod browser;
 pub(crate) mod ctx;
@@ -33,7 +35,12 @@ pub(crate) mod list;
 pub mod owners;
 pub(crate) mod plugins;
 pub(crate) mod remote;
+#[cfg(test)]
+mod repair_tests;
 pub(crate) mod review;
+pub(crate) mod session_records;
+pub(crate) mod slots;
+pub(crate) mod store_files;
 pub(crate) mod teamwork;
 
 pub use gate::refusal_detail;

@@ -404,6 +404,8 @@ impl Tokens {
         extras: Extras,
         origin: Option<Origin>,
     ) -> Result<(String, String), (String, String)> {
+        self.refuse_if_handed_off()
+            .map_err(|e| (e.code, e.message))?;
         let (sessions, panes, hosts) = targets;
         let bad = |m: &str| Err(("invalid_params".to_string(), m.to_string()));
         if !matches!(kind, "device" | "agent") {
@@ -682,6 +684,11 @@ impl Tokens {
         subject: Option<&str>,
     ) -> Result<Grant, (String, String)> {
         let g = self.check(secret, subject)?.clone();
+        if g.single_use {
+            // Not burnt: the use could not be recorded, and the successor still accepts it once.
+            self.refuse_if_handed_off()
+                .map_err(|e| (e.code, e.message))?;
+        }
         // The matched grant's own stored hash: nothing a caller supplied is compared here.
         if g.single_use
             && let Some(m) = self.items.iter_mut().find(|x| x.hash == g.hash)

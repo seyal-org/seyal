@@ -20,7 +20,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("syext-it-{}-{name}", std::process::id()));
@@ -1333,6 +1333,7 @@ fn delegation_refuses_to_submit_over_a_human_draft() {
             "parent":"boss", "name":"child", "kind":"generic", "prompt":"automated prompt",
             "argv":["/bin/sh","-c","printf 'esc to interrupt'; sleep 2; printf '\\033[2J\\033[H> '; while read line; do echo GOT:$line; done"]
         }))
+            .map_err(common::code)
         })
     };
     let session = until("child session", 10, || {
@@ -1350,7 +1351,7 @@ fn delegation_refuses_to_submit_over_a_human_draft() {
         "session.type_text",
         json!({"session":session, "text":"human draft"}),
     );
-    assert_eq!(worker.join().unwrap().unwrap_err().code, "human_active");
+    assert_eq!(worker.join().unwrap().unwrap_err(), "human_active");
     ok(
         &r,
         "session.type_text",

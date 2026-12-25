@@ -1,16 +1,16 @@
 # Core and packs — proposed architecture
 
-**Status:** design for owner and independent design review; **partly built on `core/packs`** (unreleased integration branch), nothing of it on `main`. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
+**Status:** design for owner and independent design review; **partly built**; the pack framework and packs from `core/packs` are now on `main`, unreleased. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
 
 **Baseline:** `main` at `1603c5005`; built state read on `core/packs` at `8d4285b0c`, 2026-12-23. Findings are from reading code and docs. Nothing was run or measured for this note. Sections 1 to 13 describe the design as written against `main`.
 
-**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).**
+**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).** The table is as read on 2026-12-23, before the merge to `main`.
 
 | Part | State |
 |---|---|
 | Pack framework: one `PACKS` table (review, remote, plugins, teamwork, automation, browser), owner table, gate, `packs.<id>` settings, `packs.list` | On `core/packs` |
 | Review, Remote, Plugins, Automation and Browser packs: actions owned by the pack, `disabled` refusal when off | On `core/packs` (Review merged last, `8d4285b0c`) |
-| Teamwork pack: registered and owns the delegation and mail actions; task stack, approval routing | Task stack on `core/packs-orch` (orchestration stack merged with the packs work), not yet integrated |
+| Teamwork pack: owns the delegation, task, mail and fan-out actions and their state (tables behind the pack's own lock, per-agent slots); approval routing stays in core (section 11) | Built |
 | Per-owner `more` store split, with the exact pre-split file kept as `more.json.pre-split` and restored by `state.rollback` (reversible) | On `core/packs` |
 | TOML agent profile engine (embedded profiles, user override directory) and `agents/identify.rs` | On `core/packs` |
 | Network inventory, generated `docs/network-and-data.md`, `scripts/check-network-inventory.py` | On `core/packs` |
@@ -103,12 +103,27 @@ Core defines a small set of extension points. Packs register; core iterates over
 | `handles(action)` / `call` | The per-domain arms in the central dispatch |
 | `on_event(event)` | Every emitted event going straight to plugin dispatch |
 | `on_session_end(session)` | Session end scanning the task table |
+| `on_session_input(session, bytes)` | Every input action adding to a tape recording. Asked of every pack, on or off, with no settings lock on the input path |
+| `on_session_forget(session)` | `session.close` dropping recordings and captures before it proceeds. Asked of every pack, on or off |
+| `on_agent_closed(name, session)` | Closing an agent marking the open tasks at either end of it and dropping its mail. Returns what was marked, for `agent.closed` |
+| `on_agent_renamed(from, to)` | A rename moving mail, tasks and fan attempts to the new name |
+| `on_agent_cancel(session, task, confirmed)` | `agent.cancel` marking the task it names |
+| `agent_facts(name, session, slots)` | `agent.describe` and `agent.close_impact` reading unread mail, queued replies and open tasks |
+| `checkpoint_dir(slots)` | The end of an agent's turn reading the directory to checkpoint |
+| `task_ends(task)` | The gate of a pane's own token reading who gave and who received a task |
+| `inbox_items()` | The person's inbox reading the mailboxes |
 | `tick(now)` with a declared interval | Supervisor and scheduler loops calling job, timeline and dispatch sweeps |
-| `health()`, `flush()`, `retry_saves()`, `repair()` | Persistence code naming each pack store |
+| `health()`, `flush()`, `retry_saves()` | Persistence code naming each pack store |
+| `repair()` | Core clearing a pack's locks after a contained panic. Asked of every pack, on or off |
+| `standing_work()` | `power.report` reading the schedules and the dispatch policy. Asked of every pack, on or off |
 | `freeze()`, `rollback(store)` | State-lock and rollback paths naming work and more |
 | `privacy_delete(kinds)` | The fixed list of stores privacy erases |
 | `shutdown()` | Shutdown naming jobs, power and more |
 | `action_scope(action)` | The call gate asking the plugin host for a scope |
+
+The seven hooks about agents and tasks are asked of every pack, on or off: an agent closes, and a pane's token is judged, whatever the switch says. Three of them (`on_agent_closed`, `on_agent_renamed`, `checkpoint_dir`), and `agent_facts` when it is given the slots, run with core's `agents` or `ext.inner` lock held, so that nobody sees core's part of a change without the pack's. That is the exception to "no lock held": such a hook takes the pack's own leaf lock and nothing else.
+
+**Per-agent slots.** What a pack keeps about one agent (Teamwork: queued replies, wake policy, mail grants; Review: the directory to checkpoint) is a value of the pack's own type in the agent's core record (`packs/slots.rs`). Core holds it without knowing its type. It shares the record's lock and lifetime: a reply is typed only while nobody holds the agent, in one step, and a successor under the same name starts with none.
 
 A pack that is off or idle registers no tick, so the service wakes less. A hook that panics is contained to its pack and marks that pack unhealthy; core keeps serving terminals.
 
@@ -187,7 +202,7 @@ Today each source file is mapped to a domain, and the documented layer order put
 The architecture test sees only imports. It states that calls through `Runtime` methods defined in another domain's file are invisible to it. Enforcement therefore needs both of these:
 
 - Pack state leaves the `Runtime` struct for per-pack slots that core holds as opaque values, so a core file cannot reach a pack field.
-- A test profile runs the core suite with every pack off. This is the real proof that core does not depend on a pack.
+- A test profile runs the core suite with every pack off. This is the real proof that core does not depend on a pack. `scripts/test-core-only.sh` is that profile (see `docs/engineering.md`).
 
 Known core-to-pack edges at the baseline, grouped by fix:
 
@@ -201,7 +216,7 @@ Known core-to-pack edges at the baseline, grouped by fix:
 | Remote exec, read, write and session handlers sit in the central dispatch file | Move to Remote |
 | An intercept runs before every call and a result note after every call, both from the families module | Core gate with pack hooks |
 | Call gate asks the plugin host for a scope | `action_scope` hook |
-| Session end scans the task table | `on_session_end` hook |
+| Session end scans the task table | The agent of the session ends with it: `on_agent_closed` hook |
 | Saved-host placement is part of session and layout code | Core keeps an opaque pane origin; Remote interprets it. With Remote off, such a pane restores as a plain pane with a notice and nothing connects |
 | Broadcast confirmation lists hosts | Hook for extra confirmation context |
 | Health, state sweep, rollback, freeze, flush and shutdown name each pack store | Hooks in 3.3 |
@@ -281,7 +296,8 @@ The repository already designs a larger agent platform than the pack split touch
 | Profiles as data (one TOML per kind, built-ins embedded, user directory), integration mechanisms, capability contract, evidence reducer, single hook entry point, conformance fixtures | **Core** | **Profile loader and embedded TOML built-ins built on `core/packs`** (unreleased); the rest designed only. On `main`: the older manifest, hooks and report code (`crates/seyal-core/src/hooks.rs`, `crates/seyal-core/src/agents/`) and 9 built-in kinds. The profile engine is the first delivery slice (roadmap, "Agent platform delivery") |
 | Structured (ACP) driver | **Core** | Designed only (`agent-acp.md`, ADR-0008) |
 | MCP registration, basic agent control and status (start, list, report, detect) | **Core** | Built (`agent.*` per section 2; `hooks.install`, `integration.*`) |
-| Runs ledger (`run.*`), tasks, await, approval routing and inbox, grants, handover, mail, fan-out, teams and recipes | **Teamwork** | On `core/packs-orch`, not yet in `core/packs`: the orchestration stack below. Built on `main`: delegation, handover, mail, fan-out, older tasks and waits. Built on the unmerged stack `feat/agent-orchestration` (stand-in tested only): `agent.task`, `agent.await`, `agent.task_cancel` and the rest of the first group in the roadmap A2b; approval routing only on `feat/orch-approval`. Designed only, built nowhere: `run.*`, `agent.reply`, `agent.grant`, the `verify` gate, ACP takeover, teams, usage ledger. Landing the stack must not collide with the owner table (any unowned action fails startup, intended); see the roadmap item "Land the orchestration stack" |
+| Approval routing: open routes of agents' prompts, standing approval grants, the decision log (`runs/approvals.json`) | **Core** (state and routing); the actions `agent.approvals` and `agent.grant` are owned by **Teamwork** | Built. **Decided with #629:** the state stays in core, in the agent record's lock. A blocked agent waits for a person with or without Teamwork, the routes are read and changed together with the agent's own state, and permission authority does not move into something a switch turns off. Core restores and writes the log itself |
+| Runs ledger (`run.*`), tasks, await, handover, mail, fan-out, teams and recipes | **Teamwork** | On `core/packs-orch`, not yet in `core/packs`: the orchestration stack below. Built on `main`: delegation, handover, mail, fan-out, older tasks and waits. Built on the unmerged stack `feat/agent-orchestration` (stand-in tested only): `agent.task`, `agent.await`, `agent.task_cancel` and the rest of the first group in the roadmap A2b; approval routing only on `feat/orch-approval`. Designed only, built nowhere: `run.*`, `agent.reply`, `agent.grant`, the `verify` gate, ACP takeover, teams, usage ledger. Landing the stack must not collide with the owner table (any unowned action fails startup, intended); see the roadmap item "Land the orchestration stack" |
 
 **Rule.** No pack can be switched off to lose agent detection, status or hook reporting. Those stay in Core, so a person who turns Teamwork off still sees every agent's state. Teamwork **requires Review** for evidence and pinned refs (`refs/seyal/runs/<id>/{base,head,end}`).
 

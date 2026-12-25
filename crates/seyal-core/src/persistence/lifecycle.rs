@@ -459,6 +459,7 @@ impl Runtime {
                 // The stores packs own sit between `more` and `keys`, as they did.
                 .chain(packs.poisoned.iter().map(|n| (*n, true)))
                 .chain([
+                    ("ext", self.ext.inner.is_poisoned()),
                     ("keys", self.st.keys.is_poisoned()),
                     ("plugins", self.px_pack().poisoned()),
                     ("requests", self.requests.is_poisoned()),
@@ -655,7 +656,11 @@ impl Runtime {
                         crate::store_schema::rollback(&dir.join("ext").join("tokens.json"))
                             .inspect_err(|_| g.store.frozen = prev)
                     }
-                    "more" => self.more.rollback(),
+                    "more" => {
+                        // The files are the successor's: nothing is put back over them.
+                        self.more.refuse_if_handed_off()?;
+                        self.more.rollback()
+                    }
                     // An older build reads the envelope as an empty list and its next save would
                     // replace the file: put the bare list back and stop saving until restart.
                     "keys" => {
