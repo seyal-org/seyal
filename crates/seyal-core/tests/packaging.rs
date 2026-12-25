@@ -407,6 +407,15 @@ fn a_release_is_signed_checked_for_channel_version_files_and_state_schema_offlin
     let good = sign("stable", "3", &key, "good");
     let r = check(&good, json!({}));
     assert_eq!(r["signature"]["good"], true, "{r}");
+    assert_eq!(r["signature"]["trust"], "given", "{r}");
+    // Without `allowed_signers` only the built-in keys count, and this throwaway key is not one.
+    let r2 = rt
+        .call(
+            "update.check",
+            json!({"manifest": good.join("manifest.json"), "signature": good.join("manifest.json.sig")}),
+        )
+        .unwrap();
+    assert_eq!(r2["signature"]["good"], false, "{r2}");
     assert_eq!(
         (
             r["newer"].clone(),

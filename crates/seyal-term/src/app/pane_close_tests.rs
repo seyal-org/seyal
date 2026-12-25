@@ -52,6 +52,36 @@ fn app_with_panes() -> (App, String, String) {
     (app, busy_pane, idle_pane)
 }
 
+/// "Don't ask again" is a box in the strip: it never opens another window, Cancel saves nothing,
+/// and Close turns `confirm.pane` off.
+#[test]
+fn dont_ask_again_is_a_box_that_is_saved_only_when_the_pane_closes() {
+    let (mut app, busy, _) = app_with_panes();
+    let asks =
+        |app: &mut App| app.call("settings.get", json!({"key":"confirm.pane"}))["value"] != false;
+    let tick = |app: &mut App| {
+        app.request_pane_close(&busy);
+        for key in [NamedKey::Tab, NamedKey::Tab, NamedKey::Enter] {
+            app.strip_key(&WinitKey::Named(key));
+        }
+        assert!(app.strip.as_ref().is_some_and(|s| s.dont_ask), "ticked");
+        assert!(app.overlay == Overlay::None, "nothing else opens");
+    };
+
+    tick(&mut app);
+    app.strip_key(&WinitKey::Named(NamedKey::Escape));
+    assert!(
+        app.strip.is_none() && asks(&mut app),
+        "Cancel saves nothing"
+    );
+
+    tick(&mut app);
+    app.strip_key(&WinitKey::Named(NamedKey::Tab));
+    app.strip_key(&WinitKey::Named(NamedKey::Tab));
+    app.strip_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.strip.is_none() && !asks(&mut app), "Close saves it");
+}
+
 fn named(app: &mut App, key: NamedKey) {
     app.handle_key(&KeyInput {
         logical: WinitKey::Named(key),
