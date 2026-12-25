@@ -840,7 +840,7 @@ pub(super) fn accessibility_tree(
         }
         AccessibleOverlay::Strip(strip) => {
             let ids = [40u64, 41, 42, 43].map(NodeId::from);
-            let [strip_id, keep_id, close_id, link_id] = ids;
+            let [strip_id, keep_id, close_id, remember_id] = ids;
             let mut node = Node::new(Role::AlertDialog);
             node.set_label(safe_text(&strip.title, 200));
             let mut description = strip.lead.clone();
@@ -860,11 +860,16 @@ pub(super) fn accessibility_tree(
             close.set_label(safe_text(&strip.close_label, 100));
             let mut list = vec![(keep_id, keep), (close_id, close)];
             if strip.can_skip {
-                let mut link = Node::new(Role::Link);
-                link.set_label("Don\u{2019}t ask again");
-                link.set_description("Opens Settings at Ask before closing a pane");
-                kids.push(link_id);
-                list.push((link_id, link));
+                let mut remember = Node::new(Role::CheckBox);
+                remember.set_label(pane_close::REMEMBER_LABEL);
+                remember.set_description("Closing also turns off Ask before closing a pane");
+                remember.set_toggled(if strip.dont_ask {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                });
+                kids.push(remember_id);
+                list.push((remember_id, remember));
             }
             node.set_children(kids);
             nodes.push((strip_id, node));
@@ -873,7 +878,7 @@ pub(super) fn accessibility_tree(
             focus = match strip.focus {
                 pane_close::Focus::Keep => keep_id,
                 pane_close::Focus::Close => close_id,
-                pane_close::Focus::Link => link_id,
+                pane_close::Focus::Remember => remember_id,
             };
         }
         AccessibleOverlay::None => {}

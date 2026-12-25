@@ -92,7 +92,8 @@ pub(crate) struct Toast {
 pub(crate) enum Focus {
     Keep,
     Close,
-    Link,
+    /// The "Don't ask again" box.
+    Remember,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +101,6 @@ pub(crate) enum Outcome {
     Pending,
     Keep,
     Close,
-    Settings,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -114,9 +114,11 @@ pub(crate) struct Strip {
     /// One line when closing denies an agent's waiting request.
     pub request: Option<String>,
     pub close_label: String,
-    /// "Don't ask again" is offered (a link to Settings); never for a workspace close.
+    /// The "Don't ask again" box is offered; never for a workspace close.
     pub can_skip: bool,
-    /// Closing is not undoable: the red button is never the default and there is no skip link.
+    /// The box is ticked: closing also turns `confirm.pane` off. Cancel saves nothing.
+    pub dont_ask: bool,
+    /// Closing is not undoable: the red button is never the default and there is no skip box.
     pub irreversible: bool,
     pub focus: Focus,
     pub params: Value,
@@ -217,7 +219,7 @@ fn closed_toast(f: &Facts) -> Option<Toast> {
 }
 
 /// Decides whether to close now or ask, and builds the words. `confirm_pane` is the setting that
-/// turns the strip off for a pane running a program (the link in the strip leads to it).
+/// turns the strip off for a pane running a program (the box in the strip sets it).
 pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
     let f = &facts.sanitized();
     let params =
@@ -365,6 +367,7 @@ pub(crate) fn plan(facts: &Facts, confirm_pane: bool) -> Plan {
         request,
         close_label,
         can_skip: !f.closes_workspace,
+        dont_ask: false,
         irreversible: f.closes_workspace,
         focus: Focus::Keep,
         params,
@@ -392,9 +395,15 @@ impl Strip {
             .unwrap_or_else(|| "Cancel".to_owned())
     }
 
+    /// Ticks or clears "Don't ask again"; the dialog stays open.
+    pub(crate) fn toggle_remember(&mut self) -> Outcome {
+        self.dont_ask = !self.dont_ask;
+        Outcome::Pending
+    }
+
     pub(crate) fn key(&mut self, key: &WinitKey, shift: bool) -> Outcome {
         let order: Vec<Focus> = if self.can_skip {
-            vec![Focus::Keep, Focus::Close, Focus::Link]
+            vec![Focus::Keep, Focus::Close, Focus::Remember]
         } else {
             vec![Focus::Keep, Focus::Close]
         };
@@ -408,8 +417,11 @@ impl Strip {
             WinitKey::Named(NamedKey::Enter) => match self.focus {
                 Focus::Keep => Outcome::Keep,
                 Focus::Close => Outcome::Close,
-                Focus::Link => Outcome::Settings,
+                Focus::Remember => self.toggle_remember(),
             },
+            WinitKey::Named(NamedKey::Space) if self.focus == Focus::Remember => {
+                self.toggle_remember()
+            }
             // Shift+Tab goes backward.
             WinitKey::Named(NamedKey::Tab) if shift => {
                 self.focus = step(self.focus, order.len() - 1);
@@ -493,7 +505,8 @@ pub(crate) struct Layout {
     pub hint: Option<HintLine>,
     pub keep: UiRect,
     pub close: UiRect,
-    pub link: Option<UiRect>,
+    /// The "Don't ask again" box and its label.
+    pub remember: Option<UiRect>,
     pub keep_label: String,
     pub close_label: String,
 }
@@ -504,7 +517,7 @@ const TILE: f32 = super::icon_metrics::TILE_DIALOG;
 const TITLE_LINE: f32 = 20.0;
 const TEXT_LINE: f32 = 18.0;
 const BUTTON_H: f32 = 30.0;
-const LINK_LABEL: &str = "Don\u{2019}t ask again";
+pub(crate) const REMEMBER_LABEL: &str = "Don\u{2019}t ask again";
 
 fn wrapped(text: &str, width: f32, size: f32, lines: usize) -> Vec<String> {
     let rows = super::kit::wrap_lines(text, width, size, lines);
@@ -570,9 +583,10 @@ impl Layout {
         let keep_w = super::kit::button_width(&strip.keep_label(), None, false);
         let close_w =
             super::kit::button_width(&strip.close_label, None, false).min(inner - keep_w - 8.0);
-        let link_w = super::kit::button_width(LINK_LABEL, None, false);
-        let link_beside = strip.can_skip && link_w + 12.0 + keep_w + 8.0 + close_w <= inner;
-        let link_below = strip.can_skip && !link_beside;
+        // The box, its gap and the words.
+        let box_w = super::kit::text_width(REMEMBER_LABEL, 12.0) + 24.0;
+        let box_beside = strip.can_skip && box_w + 12.0 + keep_w + 8.0 + close_w <= inner;
+        let box_below = strip.can_skip && !box_beside;
 
         let mut height = PAD + TILE + 10.0 + title.len() as f32 * TITLE_LINE + 4.0;
         height += lead.len() as f32 * TEXT_LINE;
@@ -597,7 +611,7 @@ impl Layout {
             height += TEXT_LINE + 4.0 + more.len() as f32 * TEXT_LINE;
         }
         height += 16.0 + BUTTON_H + PAD;
-        if link_below {
+        if box_below {
             height += BUTTON_H - 6.0;
         }
         let height = height.min((window[3] - 32.0).max(120.0));
@@ -651,10 +665,10 @@ impl Layout {
         let right = x + width - PAD;
         let close = [right - close_w, cursor, close_w, BUTTON_H];
         let keep = [close[0] - 8.0 - keep_w, cursor, keep_w, BUTTON_H];
-        let link = if link_beside {
-            Some([left, cursor, link_w, BUTTON_H])
-        } else if link_below {
-            Some([left, cursor + BUTTON_H + 6.0, link_w, BUTTON_H - 6.0])
+        let remember = if box_beside {
+            Some([left, cursor, box_w, BUTTON_H])
+        } else if box_below {
+            Some([left, cursor + BUTTON_H + 6.0, box_w, BUTTON_H - 6.0])
         } else {
             None
         };
@@ -669,7 +683,7 @@ impl Layout {
             hint,
             keep,
             close,
-            link,
+            remember,
             keep_label: strip.keep_label(),
             close_label: strip.close_label.clone(),
         }
@@ -683,8 +697,8 @@ impl Layout {
             Some(Focus::Keep)
         } else if inside(self.close) {
             Some(Focus::Close)
-        } else if self.link.is_some_and(inside) {
-            Some(Focus::Link)
+        } else if self.remember.is_some_and(inside) {
+            Some(Focus::Remember)
         } else {
             None
         }
@@ -1035,8 +1049,11 @@ mod tests {
         assert_eq!(s.focus, Focus::Close);
         assert_eq!(s.key(&named(NamedKey::Enter), false), Outcome::Close);
         s.key(&named(NamedKey::Tab), false);
-        assert_eq!(s.focus, Focus::Link);
-        assert_eq!(s.key(&named(NamedKey::Enter), false), Outcome::Settings);
+        assert_eq!(s.focus, Focus::Remember);
+        assert_eq!(s.key(&named(NamedKey::Enter), false), Outcome::Pending);
+        assert!(s.dont_ask);
+        assert_eq!(s.key(&named(NamedKey::Space), false), Outcome::Pending);
+        assert!(!s.dont_ask);
     }
 
     #[test]
@@ -1060,7 +1077,10 @@ mod tests {
         let mid = |r: UiRect| [r[0] + r[2] / 2.0, r[1] + r[3] / 2.0];
         assert_eq!(l.target(mid(l.keep)), Some(Focus::Keep));
         assert_eq!(l.target(mid(l.close)), Some(Focus::Close));
-        assert_eq!(l.target(mid(l.link.expect("link"))), Some(Focus::Link));
+        assert_eq!(
+            l.target(mid(l.remember.expect("box"))),
+            Some(Focus::Remember)
+        );
         assert!(!l.contains([5.0, 5.0]), "the scrim is not the dialog");
         assert_eq!(l.keep_label, "Cancel");
         assert_eq!(l.close_label, "Close Pane");
@@ -1112,7 +1132,11 @@ mod tests {
         };
         assert_eq!(s.focus, Focus::Keep);
         s.key(&WinitKey::Named(NamedKey::Tab), true);
-        assert_eq!(s.focus, Focus::Link, "backward from Keep wraps to the link");
+        assert_eq!(
+            s.focus,
+            Focus::Remember,
+            "backward from Keep wraps to the box"
+        );
         s.key(&WinitKey::Named(NamedKey::Tab), true);
         assert_eq!(s.focus, Focus::Close);
     }
@@ -1163,7 +1187,7 @@ mod tests {
                     assert!(inside(window, l.rect), "{who}: {:?}", l.rect);
                     let mut parts: Vec<(&str, UiRect)> =
                         vec![("tile", l.tile), ("keep", l.keep), ("close", l.close)];
-                    parts.extend(l.link.map(|r| ("link", r)));
+                    parts.extend(l.remember.map(|r| ("remember", r)));
                     parts.extend(l.hint.as_ref().map(|h| ("hint", h.rect)));
                     parts.extend(
                         l.hint

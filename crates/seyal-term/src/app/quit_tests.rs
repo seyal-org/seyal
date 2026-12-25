@@ -244,6 +244,17 @@ fn the_background_notice_is_due_once_and_never_when_notifications_are_off() {
 }
 
 #[test]
+fn the_settings_link_opens_the_settings_window_at_the_quit_setting() {
+    let (mut app, _) = app_with(1, 0, None);
+    app.request_quit(quit::Verb::Quit);
+    app.quit.as_mut().expect("dialog").focus = quit::Focus::Settings;
+    app.quit_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(app.quit.is_none() && app.overlay == Overlay::Settings);
+    let sheet = app.settings_sheet.as_ref().expect("the sheet is open");
+    assert_eq!(sheet.query, "quit.behavior");
+}
+
+#[test]
 fn the_dialog_names_itself_to_a_screen_reader() {
     let (mut app, _) = app_with(1, 0, None);
     app.request_quit(quit::Verb::Quit);
