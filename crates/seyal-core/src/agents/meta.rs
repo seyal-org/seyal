@@ -153,28 +153,15 @@ impl Runtime {
                     e.1 = to.to_string();
                 }
             }
+            // The record and what packs keep under the name move before anyone can look the agent
+            // up again: mail delivered to the new name is never lost under the old one's.
+            self.x_inner(|i| {
+                if let Some(v) = i.per.remove(from) {
+                    i.per.insert(to.to_string(), v);
+                }
+            });
+            self.packs.on_agent_renamed(self, from, to);
         }
-        self.x_inner(|i| {
-            if let Some(v) = i.per.remove(from) {
-                i.per.insert(to.to_string(), v);
-            }
-            if let Some(v) = i.mail.remove(from) {
-                i.mail.insert(to.to_string(), v);
-            }
-            for t in i.tasks.values_mut() {
-                if t.parent == from {
-                    t.parent = to.into();
-                }
-                if t.child == from {
-                    t.child = to.into();
-                }
-            }
-            for f in i.fans.values_mut() {
-                for a in f.attempts.iter_mut().filter(|a| a.agent == from) {
-                    a.agent = to.into();
-                }
-            }
-        });
         self.emit("agent.renamed", json!({"from": from, "to": to}));
         Ok(json!({"agent": to, "was": from}))
     }
@@ -269,12 +256,6 @@ impl Runtime {
         let name = req_str(p, "agent")?;
         self.poll_reports();
         let (v, sid) = self.x_state(name)?;
-        let unread_mail = self.x_inner(|i| {
-            i.mail
-                .get(name)
-                .map(|q| q.iter().filter(|m| !m.seen).count())
-                .unwrap_or(0)
-        });
         let kids = self
             .agents
             .locked()
@@ -287,6 +268,7 @@ impl Runtime {
             self.x_inner(|i| i.manifest.active.detect(kind, text).state)
         };
         self.x_per(name, &sid, |per| {
+            let facts = self.packs.agent_facts(self, name, &sid, Some(&per.slots));
             per.meta
                 .retain(|_, m| m.expires.is_none_or(|e| e > Instant::now()));
             let meta: BTreeMap<_, _> = per
@@ -305,8 +287,8 @@ impl Runtime {
                 "alias": per.alias, "labels": per.labels, "private": per.private,
                 "metadata": meta, "holder": per.holder,
                 "unread": per.unread, "settled": per.settled_by.as_ref().map(|(b, t)| json!({"by": b, "at_ms": t})),
-                "children": kids, "mail_unread": unread_mail,
-                "queued_replies": per.queue.iter().filter(|q| q.status == "queued").count(),
+                "children": kids, "mail_unread": facts.unread_mail,
+                "queued_replies": facts.queued_replies,
                 "reports_rejected": per.reports_rejected}))
         })
     }

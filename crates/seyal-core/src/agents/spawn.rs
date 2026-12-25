@@ -89,6 +89,11 @@ impl Runtime {
         }
         // Asking creates nothing; only a start or a handover that goes ahead makes the record.
         let me = self.pane_agent_name(pane, session);
+        // Whether this session gave the task. The pack that keeps tasks knows; none is nobody's.
+        let gave = |t: &str| {
+            let ends = self.packs.task_ends(self, t);
+            ends.is_some_and(|(parent, _)| parent == session)
+        };
         match method {
             "agent.guide" => Some(Ok(())),
             "agent.await" | "agent.task_cancel" => {
@@ -107,9 +112,7 @@ impl Runtime {
                         .into_iter()
                         .collect(),
                 };
-                let mine =
-                    |t: &str| self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session == session));
-                if !ids.is_empty() && ids.iter().all(|t| mine(t) == Some(true)) {
+                if !ids.is_empty() && ids.iter().all(|t| gave(t)) {
                     Some(Ok(()))
                 } else {
                     denied(format!(
@@ -126,8 +129,7 @@ impl Runtime {
                         return Some(Err(err("invalid_params", "name `to`, `new` or `thread`")));
                     }
                     if let Some(t) = params["thread"].as_str()
-                        && self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
-                            != Some(false)
+                        && !gave(t)
                     {
                         return denied(format!(
                             "{method}: task {t} is not one you gave (or it ended and was forgotten)"
@@ -145,9 +147,7 @@ impl Runtime {
                         )
                         .filter_map(|t| t.as_str())
                     {
-                        if self.x_inner(|i| i.tasks.get(t).map(|x| x.parent_session != session))
-                            != Some(false)
-                        {
+                        if !gave(t) {
                             return denied(format!(
                                 "{method}: task {t} is not one you gave (or it ended and was forgotten)"
                             ));
@@ -208,12 +208,7 @@ impl Runtime {
             "agent.result" | "agent.delegation" | "agent.handovers" => {
                 // The task's receiver reports; either end may look at the task.
                 let task = params["task"].as_str().unwrap_or("");
-                let ends = self.x_inner(|i| {
-                    i.tasks
-                        .get(task)
-                        .map(|t| (t.parent_session.clone(), t.child_session.clone()))
-                });
-                match ends {
+                match self.packs.task_ends(self, task) {
                     Some((p, c))
                         if (method == "agent.result" && c == session)
                             || (method != "agent.result" && (p == session || c == session)) =>

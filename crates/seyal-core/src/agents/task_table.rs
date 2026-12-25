@@ -6,7 +6,11 @@ use crate::sync::LockExt;
 /// The first cycle that `waiter` awaiting `tasks` would close: who waits on whom through the
 /// agents that run those tasks. An agent waits on the agent of each task it awaits, and an agent
 /// holding a task that is waiting on others (`after`) waits on the agents of those.
-pub(crate) fn cycle_in(i: &super::Inner, waiter: &str, tasks: &[String]) -> Option<Vec<String>> {
+pub(crate) fn cycle_in(
+    i: &super::team::TeamState,
+    waiter: &str,
+    tasks: &[String],
+) -> Option<Vec<String>> {
     let child_of = |t: &str| {
         i.tasks
             .get(t)
@@ -52,7 +56,7 @@ pub(crate) fn cycle_in(i: &super::Inner, waiter: &str, tasks: &[String]) -> Opti
 
 /// Makes room: forgets the oldest ended tasks (whose closing steps are done) once the table is
 /// full. Live tasks are never dropped.
-pub(crate) fn evict_finished(i: &mut super::Inner) {
+pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
     if i.tasks.len() < super::orch::MAX_TASKS {
         return;
     }
@@ -122,7 +126,7 @@ impl crate::runtime::Runtime {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Task, task::TaskExt};
+    use super::super::{task::TaskExt, team::Task};
     use super::*;
 
     fn task(status: &str, created: u64, finished: bool) -> Task {
@@ -147,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_full_table_forgets_the_oldest_finished_tasks_and_never_a_live_one() {
-        let mut i = super::super::Inner::default();
+        let mut i = super::super::team::TeamState::default();
         let max = super::super::orch::MAX_TASKS;
         for n in 0..max {
             // Every fourth task is still running; the rest ended and have had their closing steps.

@@ -17,7 +17,11 @@
 //!    Add the off/on cases to `tests/packs.rs`.
 //!
 //! Hooks are called with no runtime lock held, from any thread, and a panic in one is contained
-//! to the pack. They must not assume the Unix socket transport and receive a caller by reference
+//! to the pack. The exception is the hooks about one agent (`on_agent_closed`, `on_agent_renamed`,
+//! `agent_facts`, `checkpoint_dir`): core calls them while it changes or reads the agent, with
+//! `agents` or `ext.inner` held, so that a pack's part of a change is never seen without core's.
+//! They take the pack's own leaf lock (`rank::PACK_LEAF`) at most, and nothing else: no settings,
+//! no event, no file. They must not assume the Unix socket transport and receive a caller by reference
 //! so identity can grow without changing a signature.
 
 use std::{
@@ -32,6 +36,7 @@ use serde_json::Value;
 use super::{
     PackState,
     ctx::{PackCtx, PackRunCtx},
+    slots::Slots,
 };
 use crate::{
     access::Caller,
@@ -73,6 +78,34 @@ impl StoreStatus {
 /// shown name apart.
 pub(crate) type BroadcastGroup = (String, (String, Option<String>));
 
+/// What a pack marked when an agent ended, for the `orphaned_tasks` of `agent.closed`.
+#[derive(Default)]
+pub(crate) struct AgentClosed {
+    /// Open work the agent had been given.
+    pub as_child: Vec<Value>,
+    /// Open work the agent had given.
+    pub as_parent: Vec<Value>,
+}
+
+/// What a pack knows about one agent that core's own agent views show.
+#[derive(Default)]
+pub(crate) struct AgentFacts {
+    pub unread_mail: usize,
+    pub queued_replies: usize,
+    /// Ids of open tasks at either end of which the agent is.
+    pub open_tasks: Vec<String>,
+}
+
+/// One entry a pack adds to the person's inbox (`inbox.list`).
+pub(crate) struct InboxEntry {
+    /// What marks it read: a new key is unread again.
+    pub key: String,
+    pub kind: &'static str,
+    pub id: String,
+    pub title: String,
+    pub at_ms: u64,
+}
+
 /// What a pack gives core. Every method defaults to doing nothing. `freeze`, `rollback`, `repair`
 /// and `get` have no core call site yet: each arrives with the first pack that needs it.
 #[allow(dead_code)]
@@ -109,6 +142,37 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     /// pack, on or off, before the close proceeds (`on_session_end` comes after a session ended by
     /// itself or by the close, and only reaches packs that are on).
     fn on_session_forget(&self, _ctx: &PackCtx, _session: &str) {}
+    /// Core removed the agent `name` in `session` from its table: mark what was open with it, drop
+    /// what is kept under its name, and say what was marked. Asked of every pack, on or off, with
+    /// `agents` held (see the module doc). The agent's slots go with core's record of it.
+    fn on_agent_closed(&self, _name: &str, _session: &str) -> AgentClosed {
+        AgentClosed::default()
+    }
+    /// The agent `from` is called `to` now. Asked of every pack, on or off, with `agents` held.
+    /// The agent's slots have moved already.
+    fn on_agent_renamed(&self, _from: &str, _to: &str) {}
+    /// An `agent.cancel` that named one of the pack's tasks was carried out on `session`; the agent
+    /// was seen to stop, or not. Asked of every pack, on or off.
+    fn on_agent_cancel(&self, _session: &str, _task: &str, _confirmed: bool) {}
+    /// What the pack knows about an agent; `slots` when the caller has its record (and holds
+    /// `ext.inner`). Asked of every pack, on or off.
+    fn agent_facts(&self, _name: &str, _session: &str, _slots: Option<&Slots>) -> AgentFacts {
+        AgentFacts::default()
+    }
+    /// The directory to snapshot as the agent these slots belong to ends a turn. Asked of every
+    /// pack, on or off, with `ext.inner` held: the turn is counted in the same step.
+    fn checkpoint_dir(&self, _slots: &Slots) -> Option<PathBuf> {
+        None
+    }
+    /// The sessions that gave and received task `task`, if it is this pack's: what the gate of a
+    /// pane's own token decides by. Asked of every pack, on or off.
+    fn task_ends(&self, _task: &str) -> Option<(String, String)> {
+        None
+    }
+    /// What the pack has to tell the person. Asked of every pack, on or off.
+    fn inbox_items(&self) -> Vec<InboxEntry> {
+        Vec::new()
+    }
     /// How often `tick` should run; `None` registers no timer at all.
     fn tick_interval(&self) -> Option<Duration> {
         None
@@ -362,6 +426,73 @@ impl PackRegistry {
                 h.on_session_forget(&PackCtx::new(rt), session)
             });
         }
+    }
+
+    /// Tells every pack an agent was closed, and gathers what they marked.
+    pub(crate) fn on_agent_closed(&self, rt: &Runtime, name: &str, session: &str) -> AgentClosed {
+        let mut all = AgentClosed::default();
+        for h in &self.all {
+            let one =
+                crate::runtime::state::contain(rt, h.id(), || h.on_agent_closed(name, session))
+                    .unwrap_or_default();
+            all.as_child.extend(one.as_child);
+            all.as_parent.extend(one.as_parent);
+        }
+        all
+    }
+
+    pub(crate) fn on_agent_renamed(&self, rt: &Runtime, from: &str, to: &str) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || h.on_agent_renamed(from, to));
+        }
+    }
+
+    pub(crate) fn on_agent_cancel(&self, rt: &Runtime, session: &str, task: &str, confirmed: bool) {
+        for h in &self.all {
+            crate::runtime::state::contain(rt, h.id(), || {
+                h.on_agent_cancel(session, task, confirmed)
+            });
+        }
+    }
+
+    pub(crate) fn agent_facts(
+        &self,
+        rt: &Runtime,
+        name: &str,
+        session: &str,
+        slots: Option<&Slots>,
+    ) -> AgentFacts {
+        let mut all = AgentFacts::default();
+        for h in &self.all {
+            let one =
+                crate::runtime::state::contain(rt, h.id(), || h.agent_facts(name, session, slots))
+                    .unwrap_or_default();
+            all.unread_mail += one.unread_mail;
+            all.queued_replies += one.queued_replies;
+            all.open_tasks.extend(one.open_tasks);
+        }
+        all
+    }
+
+    pub(crate) fn checkpoint_dir(&self, rt: &Runtime, slots: &Slots) -> Option<PathBuf> {
+        self.all.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.checkpoint_dir(slots)).flatten()
+        })
+    }
+
+    pub(crate) fn task_ends(&self, rt: &Runtime, task: &str) -> Option<(String, String)> {
+        self.all.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.task_ends(task)).flatten()
+        })
+    }
+
+    pub(crate) fn inbox_items(&self, rt: &Runtime) -> Vec<InboxEntry> {
+        self.all
+            .iter()
+            .flat_map(|h| {
+                crate::runtime::state::contain(rt, h.id(), || h.inbox_items()).unwrap_or_default()
+            })
+            .collect()
     }
 
     /// Runs each on pack's `tick` when its declared interval has come round. `count` is the

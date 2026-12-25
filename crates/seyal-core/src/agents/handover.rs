@@ -94,7 +94,7 @@ impl Runtime {
                 format!("delegation depth is limited to {MAX_DEPTH}"),
             ));
         }
-        if self.x_inner(|i| {
+        if self.x_team(|i| {
             super::task_table::evict_finished(i);
             i.tasks.len()
         }) >= MAX_TASKS
@@ -167,7 +167,7 @@ impl Runtime {
             // the status is read and claimed under one lock, right before the text is written.
             let mark = |rt: &Arc<Runtime>, status: &str, delivery: &str| {
                 if let Some(t) = &task {
-                    rt.x_inner(|i| {
+                    rt.x_team(|i| {
                         let Some(x) = i.tasks.get_mut(t) else { return };
                         if super::task::is_terminal(&x.status) {
                             return;
@@ -189,7 +189,7 @@ impl Runtime {
             };
             let still_wanted = |rt: &Arc<Runtime>| match &task {
                 None => true,
-                Some(t) => rt.x_inner(|i| {
+                Some(t) => rt.x_team(|i| {
                     i.tasks
                         .get(t)
                         .is_some_and(|x| !super::task::is_terminal(&x.status))
@@ -197,7 +197,7 @@ impl Runtime {
             };
             let claim = |rt: &Arc<Runtime>| match &task {
                 None => true,
-                Some(t) => rt.x_inner(|i| match i.tasks.get_mut(t) {
+                Some(t) => rt.x_team(|i| match i.tasks.get_mut(t) {
                     Some(x) if x.status == "queued" => {
                         x.status = "running".into();
                         x.delivery = "delivering".into();
@@ -208,7 +208,7 @@ impl Runtime {
             };
             let unclaim = |rt: &Arc<Runtime>| {
                 if let Some(t) = &task {
-                    rt.x_inner(|i| {
+                    rt.x_team(|i| {
                         if let Some(x) = i.tasks.get_mut(t)
                             && x.status == "running"
                             && x.delivery == "delivering"
@@ -292,7 +292,7 @@ impl Runtime {
                         Ok(sent) => {
                             if let Some(t) = &task {
                                 let generation = sent["submission"]["generation"].as_u64();
-                                rt.x_inner(|i| {
+                                rt.x_team(|i| {
                                     if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut())
                                     {
                                         x.submission = generation;
@@ -326,7 +326,7 @@ impl Runtime {
                         }
                         Err(e) => {
                             if let Some(t) = &task {
-                                rt.x_inner(|i| {
+                                rt.x_team(|i| {
                                     if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut())
                                     {
                                         x.delivery_note = Some(e.code.clone());
@@ -345,7 +345,7 @@ impl Runtime {
                     if let Some(t) = &task {
                         // The wait ended at its deadline: say what the agent last showed.
                         let note = format!("deadline: the agent last read {last_state}");
-                        rt.x_inner(|i| {
+                        rt.x_team(|i| {
                             if let Some(x) = i.tasks.get_mut(t).and_then(|x| x.ext.as_mut()) {
                                 x.ready_evidence = Some(note);
                             }
@@ -368,7 +368,7 @@ impl Runtime {
 
     fn x_handovers(self: &Arc<Self>, p: &Value) -> CallResult {
         let want = p["task"].as_str();
-        let mut rows: Vec<(u64, Value)> = self.x_inner(|i| {
+        let mut rows: Vec<(u64, Value)> = self.x_team(|i| {
             i.tasks
                 .iter()
                 .filter(|(id, t)| t.kind == "handover" && want.is_none_or(|w| w == id.as_str()))
@@ -405,7 +405,7 @@ impl Runtime {
         let id = req_str(p, "task")?;
         let text = req_str(p, "result")?;
         let (child, child_session) = self
-            .x_inner(|i| {
+            .x_team(|i| {
                 i.tasks
                     .get(id)
                     .map(|t| (t.child.clone(), t.child_session.clone()))

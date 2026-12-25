@@ -5,12 +5,56 @@
 //! confirmed steps (commit, push, PR), each bound to the exact digest or commit shown in the
 //! preview. No force, no merge, no hook bypass.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
 
-use super::{Comment, Plan, git_out, now_ms, req_str, sanitize, sha_hex};
+use super::{git_out, now_ms, req_str, sanitize, sha_hex};
 use crate::runtime::{CallResult, Runtime, err};
+
+#[derive(Clone)]
+pub(crate) struct Comment {
+    pub id: u64,
+    pub rev: String,
+    pub file: String,
+    pub line: usize,
+    pub line_hash: String,
+    /// Hash of the line and up to three lines either side: the hunk the comment sits in.
+    pub ctx_hash: String,
+    pub hunk: Option<String>,
+    pub text: String,
+    pub author: String,
+    pub agent: Option<String>,
+    pub at_ms: u64,
+}
+
+#[derive(Clone)]
+pub(crate) struct Plan {
+    pub path: PathBuf,
+    pub branch: String,
+    pub head: String,
+    pub remote: Option<String>,
+    pub digest: String,
+    pub committed: Option<String>,
+    pub pushed: Option<String>,
+}
+
+/// The review comments and shipping plans in progress: the Review pack's, in memory only, behind
+/// one leaf lock ([`Runtime::x_drafts`]).
+#[derive(Default)]
+pub(crate) struct Drafts {
+    pub comments: HashMap<(String, String), Vec<Comment>>,
+    pub next_comment: u64,
+    pub plans: HashMap<String, Plan>,
+    pub next_plan: u64,
+}
+
+/// What the Review pack keeps about one agent (see `packs::slots`).
+#[derive(Default)]
+pub(crate) struct CheckpointSlot {
+    /// Directory to checkpoint when the agent is observed to finish a turn (opt-in).
+    pub dir: Option<PathBuf>,
+}
 
 const MAX_COMMENTS: usize = 256;
 const PROTECTED: &[&str] = &["main", "master", "trunk"];
@@ -135,7 +179,7 @@ impl Runtime {
             at_ms: now_ms(),
         };
         let key = (path.display().to_string(), cp.to_string());
-        let id = self.x_inner(|i| {
+        let id = self.x_drafts(|i| {
             if i.comments.values().map(|v| v.len()).sum::<usize>() >= MAX_COMMENTS {
                 return Err(err("limit", "too many review comments"));
             }
@@ -154,7 +198,7 @@ impl Runtime {
     ) -> Result<Vec<Value>, crate::proto::ErrorBody> {
         let key = (path.display().to_string(), cp.to_string());
         let list: Vec<Comment> =
-            self.x_inner(|i| i.comments.get(&key).cloned().unwrap_or_default());
+            self.x_drafts(|i| i.comments.get(&key).cloned().unwrap_or_default());
         Ok(list
             .into_iter()
             .map(|c| {
@@ -237,7 +281,7 @@ impl Runtime {
     // ------------------------------------------------------------------ ship
 
     fn plan_get(&self, id: &str) -> Result<Plan, crate::proto::ErrorBody> {
-        self.x_inner(|i| i.plans.get(id).cloned())
+        self.x_drafts(|i| i.plans.get(id).cloned())
             .ok_or_else(|| err("not_found", format!("no plan {id}")))
     }
 
@@ -271,7 +315,7 @@ impl Runtime {
         } else {
             None
         };
-        let id = self.x_inner(|i| {
+        let id = self.x_drafts(|i| {
             i.next_plan += 1;
             let id = format!("p{}", i.next_plan);
             i.plans.insert(
@@ -344,7 +388,7 @@ impl Runtime {
         super::git_out_publish(&path, &["commit", "-q", "-m", &msg])
             .map_err(|e| err("commit_failed", sanitize(&e, 2000, true)))?;
         let (ndg, head, _) = digest(&path).map_err(ge)?;
-        self.x_inner(|i| {
+        self.x_drafts(|i| {
             if let Some(pl) = i.plans.get_mut(id) {
                 pl.head = head.clone();
                 pl.digest = ndg;
@@ -438,7 +482,7 @@ impl Runtime {
             ));
         }
         if ok {
-            self.x_inner(|i| {
+            self.x_drafts(|i| {
                 if let Some(pl) = i.plans.get_mut(id) {
                     pl.pushed = Some(head.clone());
                 }

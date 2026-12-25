@@ -102,7 +102,7 @@ impl Runtime {
         let name = req_str(p, "name")?;
         self.x_guard(parent, p["holder"].as_str())?;
         self.check_spawn_limits(parent)?;
-        if self.x_inner(|i| {
+        if self.x_team(|i| {
             super::task_table::evict_finished(i);
             i.tasks.len()
         }) >= MAX_TASKS
@@ -121,7 +121,7 @@ impl Runtime {
         let started = self.start_task(&req, super::task_shape::Shape::Delegate)?;
         let id = req_str(&started, "task")?.to_string();
         let child_session = self
-            .x_inner(|i| i.tasks.get(&id).map(|t| t.child_session.clone()))
+            .x_team(|i| i.tasks.get(&id).map(|t| t.child_session.clone()))
             .ok_or_else(|| err("not_found", "task vanished"))?;
         let depth = started["depth"].clone();
         self.emit(
@@ -133,7 +133,7 @@ impl Runtime {
             let session = self.get(&child_session)?;
             loop {
                 let delivery = self
-                    .x_inner(|i| i.tasks.get(&id).map(|t| t.delivery.clone()))
+                    .x_team(|i| i.tasks.get(&id).map(|t| t.delivery.clone()))
                     .unwrap_or_default();
                 match delivery.as_str() {
                     "delivered" => break Some(true),
@@ -147,7 +147,7 @@ impl Runtime {
                     .is_some_and(|idle| idle <= launch_started.elapsed())
                 {
                     // Nothing is typed over a person: the delivery is called off.
-                    self.x_inner(|i| {
+                    self.x_team(|i| {
                         if let Some(t) = i.tasks.get_mut(&id)
                             && !super::task::is_terminal(&t.status)
                             && t.delivery != "delivered"
@@ -180,7 +180,7 @@ impl Runtime {
     fn x_delegation(self: &Arc<Self>, p: &Value) -> CallResult {
         let id = req_str(p, "task")?;
         let t = self
-            .x_inner(|i| {
+            .x_team(|i| {
                 i.tasks.get(id).map(|t| {
                     (
                         t.parent.clone(),
@@ -231,7 +231,7 @@ impl Runtime {
         let token = req_str(p, "token")?;
         let text = sanitize(req_str(p, "result")?, 8192, true);
         let (parent, child, parent_session, child_session) = self
-            .x_inner(|i| {
+            .x_team(|i| {
                 i.tasks.get(id).map(|t| {
                     (
                         t.parent.clone(),
@@ -255,7 +255,7 @@ impl Runtime {
             ));
         }
         // One result per task: a second report for the same submission is ignored and logged.
-        let first = self.x_inner(|i| match i.tasks.get_mut(id) {
+        let first = self.x_team(|i| match i.tasks.get_mut(id) {
             Some(t) if t.result.is_none() => {
                 t.result = Some((text.clone(), now_ms()));
                 if t.status == "running" || t.status == "cancel_requested" {
@@ -266,7 +266,7 @@ impl Runtime {
             _ => false,
         });
         if !first {
-            self.x_inner(|i| {
+            self.x_team(|i| {
                 if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
                     e.ignored_reports += 1;
                 }
@@ -327,9 +327,10 @@ impl Runtime {
         let all_settled = known_settled && !pending;
         // One coalesced event per settle, not one per child.
         let emit = self.x_per(name, &sid, |per| {
-            let fire = all_settled && !per.children_settled_emitted;
+            let team = per.team();
+            let fire = all_settled && !team.children_settled_emitted;
             if !known_settled || all_settled {
-                per.children_settled_emitted = all_settled;
+                team.children_settled_emitted = all_settled;
             }
             fire
         });
@@ -386,7 +387,7 @@ impl Runtime {
                 sel.push((n.clone(), state));
             }
         }
-        let tasks = self.x_inner(|i| {
+        let tasks = self.x_team(|i| {
             let mut c: BTreeMap<String, u64> = BTreeMap::new();
             for t in i.tasks.values() {
                 *c.entry(t.status.clone()).or_default() += 1;

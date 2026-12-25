@@ -19,7 +19,7 @@ use crate::sync::LockExt;
 impl Runtime {
     /// One look at a handover or delegation. Returns true when there is nothing left to watch.
     pub(super) fn tick_borrowed(self: &Arc<Self>, id: &str) -> bool {
-        let Some((status, child, session, ext)) = self.x_inner(|i| {
+        let Some((status, child, session, ext)) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 (
                     t.status.clone(),
@@ -66,7 +66,7 @@ impl Runtime {
             (None, None) => {}
             (Some(a), Some((kind, _))) if a.kind == *kind => {}
             (Some(_), None) => {
-                self.x_inner(|i| {
+                self.x_team(|i| {
                     if let Some(t) = i.tasks.get_mut(id) {
                         if let Some(e) = t.ext.as_mut() {
                             e.attention = None;
@@ -79,7 +79,7 @@ impl Runtime {
                 self.persist_task(id);
             }
             (_, Some((kind, reason))) => {
-                let (child, parent, parent_session, wake) = self.x_inner(|i| {
+                let (child, parent, parent_session, wake) = self.x_team(|i| {
                     i.tasks.get_mut(id).map_or_else(Default::default, |t| {
                         if let Some(e) = t.ext.as_mut() {
                             e.attention = Some(Attention {
@@ -122,7 +122,7 @@ impl Runtime {
 
     /// True when the task's turn settled without a report and the system inferred a result.
     pub(super) fn has_inferred(&self, id: &str) -> bool {
-        self.x_inner(|i| {
+        self.x_team(|i| {
             i.tasks.get(id).is_some_and(|t| {
                 t.result.is_none() && t.ext.as_ref().is_some_and(|e| e.inferred.is_some())
             })
@@ -148,7 +148,7 @@ impl Runtime {
         if view["submission_settled"] != true
             || !super::ready(view)
             || view["submission"]["generation"].as_u64() != Some(generation)
-            || self.x_inner(|i| i.tasks.get(id).is_none_or(|t| t.result.is_some()))
+            || self.x_team(|i| i.tasks.get(id).is_none_or(|t| t.result.is_some()))
         {
             return None;
         }
@@ -158,7 +158,7 @@ impl Runtime {
             source,
             at_ms: now_ms(),
         };
-        self.x_inner(|i| {
+        self.x_team(|i| {
             if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
                 e.inferred.get_or_insert_with(|| found.clone());
             }

@@ -64,6 +64,7 @@ runtime_modules! {
     mod keyactions;
     mod kube;
     mod running;
+    mod runs_io;
     pub mod layout;
     pub mod limits;
     mod layout_api;
