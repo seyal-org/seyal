@@ -468,16 +468,7 @@ impl Runtime {
         let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
-        // The cursor shape and blink the settings choose, until a program asks for another.
-        let cursor = (
-            crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
-                .unwrap_or(crate::engine::api::CursorStyle::Block),
-            self.settings
-                .locked()
-                .get("term.cursor_blink")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(true),
-        );
+        let cursor = self.cursor_default();
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
         let _starting = self.starting.begin();

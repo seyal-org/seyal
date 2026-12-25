@@ -369,13 +369,14 @@ impl Session {
     }
 
     /// Takes over a running child's terminal received from a predecessor daemon. `replay` is VT
-    /// text that redraws the old screen before any new output.
+    /// text that redraws the old screen before any new output; `start` is in place before both.
     pub fn adopt(
         fd: std::os::fd::OwnedFd,
         pid: i32,
         cols: u16,
         rows: u16,
         replay: &[u8],
+        start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         Self::from_spawned(
@@ -383,7 +384,7 @@ impl Session {
             false,
             (cols, rows),
             replay,
-            Start::default(),
+            start,
             wake,
         )
     }

@@ -391,8 +391,8 @@ impl Engine for VtEngine {
         self.terminal
             .set_default_cursor_style(Some(style))?
             .enable_default_cursor_blink(blink)?;
-        // DECSCUSR 0 selects the default now, rather than at the next reset.
-        self.terminal.vt_write(b"\x1b[0 q");
+        // The engine applies these at once unless the program chose its own (DECSCUSR), which
+        // stays. Writing a reset here would drop that choice and could split a partial escape.
         Ok(())
     }
 

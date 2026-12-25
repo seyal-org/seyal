@@ -959,6 +959,20 @@ fn the_cursor_settings_are_the_default_of_every_terminal_and_change_live() {
         thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(c(&s), ("underline".into(), true));
+    // The app sends the setting when it first draws a pane: the program's choice stays.
+    ok(
+        &r,
+        "session.theme",
+        json!({"session": own, "cursor_style": "block", "cursor_blink": false}),
+    );
+    // A second request is answered after the first was applied.
+    ok(
+        &r,
+        "session.send_text",
+        json!({"session": own, "text": "x"}),
+    );
+    wait_text(&r, &own, "x");
+    assert_eq!(c(&own), ("underline".into(), true));
     assert_eq!(
         r.call(
             "session.theme",

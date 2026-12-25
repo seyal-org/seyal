@@ -602,7 +602,11 @@ impl Runtime {
     ) -> Result<(), ErrorBody> {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
-        let s = crate::session::Session::adopt(fd, pid, cols, rows, replay, move || {
+        let start = crate::session::Start {
+            cursor: Some(self.cursor_default()),
+            ..Default::default()
+        };
+        let s = crate::session::Session::adopt(fd, pid, cols, rows, replay, start, move || {
             bell.ring();
             if let Some(w) = &wake {
                 w();
@@ -629,6 +633,61 @@ mod endpoint_tests {
             s["host"] = json!(h);
         }
         endpoint_from_wire(&s, SessMeta::default())
+    }
+
+    /// An adopted terminal starts with the configured cursor, and a shape its program chooses
+    /// stays until the program resets it. A socket stands in for the terminal.
+    #[test]
+    fn an_adopted_session_starts_with_the_configured_cursor() {
+        use std::os::unix::process::CommandExt;
+        let rt = Runtime::new();
+        for (key, value) in [
+            ("term.cursor_style", json!("underline")),
+            ("term.cursor_blink", json!(false)),
+        ] {
+            rt.call("settings.set", json!({"key": key, "value": value}))
+                .unwrap();
+        }
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let (theirs, mut ours) = UnixStream::pair().unwrap();
+        let pid = i32::try_from(child.id()).unwrap();
+        rt.adopt_session(
+            "s1",
+            theirs.into(),
+            pid,
+            80,
+            24,
+            b"",
+            false,
+            SessMeta::default(),
+        )
+        .unwrap();
+        let mut shown = |bytes: &str, marker: &str| {
+            ours.write_all(bytes.as_bytes()).unwrap();
+            let waited = rt
+                .call(
+                    "session.wait",
+                    json!({"session": "s1", "contains": marker, "timeout_ms": 30000}),
+                )
+                .unwrap();
+            assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+            let v = rt.call("session.screen", json!({"session": "s1"})).unwrap();
+            (v["cursor_style"].clone(), v["cursor_blink"].clone())
+        };
+        assert_eq!(shown("FIRST", "FIRST"), (json!("underline"), json!(false)));
+        assert_eq!(shown("\x1b[5 qOWN", "OWN"), (json!("bar"), json!(true)));
+        assert_eq!(
+            shown("\x1b[0 qBACK", "BACK"),
+            (json!("underline"), json!(false))
+        );
+        drop(ours);
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = rt.shutdown(std::time::Duration::from_secs(1));
     }
 
     /// CONN-004: a pane's environment label survives the handoff; a bad one is dropped.
