@@ -754,6 +754,17 @@ fn command_chords_never_type_and_keep_their_meaning() {
     assert!(app.overlay == Overlay::None);
 }
 
+/// The settings that keep "Reset all…" available, so a failure names them.
+fn resettable(app: &App) -> Vec<String> {
+    sheet(app)
+        .model
+        .settings
+        .iter()
+        .filter(|s| s.changed && !s.consent)
+        .map(|s| format!("{} = {}", s.key, value(app, &s.key)))
+        .collect()
+}
+
 #[test]
 fn reset_all_is_unavailable_when_nothing_changed() {
     let mut app = open();
@@ -764,7 +775,7 @@ fn reset_all_is_unavailable_when_nothing_changed() {
             .any(|h| h.target == Target::Config(model::ConfigAction::ResetAll) && !h.disabled)
     };
     scroll_to_end(&mut app);
-    assert!(!enabled(&app));
+    assert!(!enabled(&app), "changed: {:?}", resettable(&app));
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
     scroll_to_end(&mut app);
     assert!(enabled(&app));
@@ -1017,7 +1028,11 @@ fn reset_all_looks_and_is_disabled_when_nothing_changed() {
     scroll_to_end(&mut app);
     let (tree, _) = app.settings_tree();
     let b = tree.iter().find(|h| h.label == "Reset all…").unwrap();
-    assert!(b.disabled && b.description.contains("Unavailable"));
+    assert!(
+        b.disabled && b.description.contains("Unavailable"),
+        "changed: {:?}",
+        resettable(&app)
+    );
     assert!(
         !app.settings_hits()
             .iter()

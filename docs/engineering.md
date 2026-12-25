@@ -34,17 +34,16 @@ Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), 
 | tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR, on Linux, and main, on macOS), or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
-[CI](../.github/workflows/ci.yml) runs on pull requests, in the merge queue and on pushes to `main`. The macOS
-Arm64 job (workspace unit/binary tests, the workspace-name action regression tests and shipped-code lints) is
-scarce, so it runs in the merge queue and on `main`, not on every pull request push. On a pull request the job is
-skipped, which GitHub reports as a pass for the required check, and `test-linux` runs the same lints and tests on
+[CI](../.github/workflows/ci.yml) runs on pull requests, in the merge queue and on pushes to `main`. The required
+checks are `hygiene` and `ci-gate`. `ci-gate` fails unless hygiene, docs, security and the macOS job passed, so a
+change of runner image never changes a required check name. The macOS Arm64 job (workspace unit/binary tests, the
+workspace-name action regression tests and shipped-code lints) is scarce, so it runs in the merge queue and on
+`main`. On a pull request it is skipped, which the gate accepts, and `test-linux` runs the same lints and tests on
 Linux for early signal (not required; it omits the latency-bench run). Add the `macos` label to a pull request to run
-the real macOS job on it, on that and every later push. Adding or removing any label restarts the pull request's CI
-(the `labeled` trigger cancels the run in flight); removing `macos` leaves the last macOS result on the pull request
-until the next push. A merge that bypasses the queue (administrator bypass) lands without any macOS run unless the pull
-request carried the `macos` label first, so add the label before such a merge. The required check names are `hygiene` and `test (macos-15)`;
-the merge queue run is what enforces macOS. A newer commit cancels the previous run for that pull request; runs for
-pushes to `main` and merge queue runs are never cancelled. The release workflow refuses to build unless both checks
+the real macOS job on it, on that and every later push. Adding or removing any label restarts the pull request's CI.
+A merge that bypasses the queue lands without any earlier macOS run unless the pull request carried the label, so
+add it before such a merge. A newer commit cancels the previous run for that pull request; runs for pushes to `main`
+and merge queue runs are never cancelled. The release workflow refuses to build unless both required checks
 succeeded for the released commit (`REQUIRED_CHECKS` in `release.yml`).
 
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.

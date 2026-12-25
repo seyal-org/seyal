@@ -1,7 +1,7 @@
-# Keep the required hygiene and test (macos-15) check names stable.
-# The macOS runner is scarce, so `test (macos-15)` runs in the merge queue and on pushes to main. A pull request
-# gets it only with the `macos` label; otherwise the job is skipped by its `if:`, which GitHub reports as a pass for
-# the required check. `test-linux` gives pull requests the same lints and tests on a Linux runner meanwhile.
+# The required checks are `hygiene` and `ci-gate`. `ci-gate` (last job) judges the others, so moving a job to
+# another runner image never changes a required check name.
+# The macOS runner is scarce, so the `test` job runs in the merge queue and on pushes to main. A pull request
+# gets it only with the `macos` label. `test-linux` gives pull requests the same lints and tests on Linux meanwhile.
 name: ci
 on:
   push:
@@ -33,8 +33,6 @@ jobs:
       - uses: ./.github/actions/check-hygiene
 
   test:
-    # An explicit name, not a matrix: a skipped matrix job would not expand its name, and the required check
-    # `test (macos-15)` would then wait forever on a pull request.
     name: test (macos-15)
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
     runs-on: macos-15
@@ -186,3 +184,36 @@ jobs:
     uses: ./.github/workflows/ci-security.yml
     permissions:
       contents: read
+
+  ci-gate:
+    # Fails unless each blocking job passed. The only skip accepted is the macOS job on a pull request without the
+    # `macos` label. `always()` keeps the gate from being skipped itself, which GitHub would report as a pass.
+    needs: [hygiene, test, docs, security]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Judge the blocking jobs
+        env:
+          HYGIENE: ${{ needs.hygiene.result }}
+          MACOS_TEST: ${{ needs.test.result }}
+          DOCS: ${{ needs.docs.result }}
+          SECURITY: ${{ needs.security.result }}
+          MACOS_EXPECTED: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos') }}
+        run: |
+          failed=0
+          require() {
+            echo "$1: $2"
+            [ "$2" = success ] || { echo "::error::$1 did not pass ($2)"; failed=1; }
+          }
+          require hygiene "$HYGIENE"
+          require docs "$DOCS"
+          require security "$SECURITY"
+          if [ "$MACOS_EXPECTED" = false ] && [ "$MACOS_TEST" = skipped ]; then
+            echo "test (macos-15): not due on this pull request"
+          else
+            require "test (macos-15)" "$MACOS_TEST"
+          fi
+          exit "$failed"

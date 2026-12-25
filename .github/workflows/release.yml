@@ -36,7 +36,7 @@ jobs:
       # Check runs that must be green on the released commit; edit this list only.
       REQUIRED_CHECKS: |-
         hygiene
-        test (macos-15)
+        ci-gate
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
