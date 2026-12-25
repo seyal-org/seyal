@@ -33,7 +33,8 @@ jobs:
       matrix:
         os: [macos-26]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    # 40: a cold build (new toolchain, no cache) passed every step but hit 25 while saving the cache.
+    timeout-minutes: 40
     permissions:
       contents: read
     steps:
