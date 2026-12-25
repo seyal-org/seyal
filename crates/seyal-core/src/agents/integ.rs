@@ -709,13 +709,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let f = view_filter(&p["filter"])?;
             {
-                let mut g = rt.more.core.d.locked();
+                let mut g = rt.more.core.edit()?;
                 if !g.integ.views.contains_key(name) && g.integ.views.len() >= MAX_VIEWS {
                     return Err(err("limit", "too many saved views"));
                 }
                 g.integ.views.insert(name.to_string(), f.clone());
             }
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"name": name, "filter": f}))
         }
         "agent.view_list" => {
@@ -726,17 +726,17 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "agent.view_delete" => {
             let name = str_arg(&p, "name")?;
-            let had = rt.more.core.d.locked().integ.views.remove(name).is_some();
+            let had = rt.more.core.edit()?.integ.views.remove(name).is_some();
             if !had {
                 return Err(err("not_found", format!("no view {name}")));
             }
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"deleted": name}))
         }
         "agents.mode" => {
             if let Some(e) = p["enabled"].as_bool() {
-                rt.more.core.d.locked().integ.disabled = !e;
-                rt.more.core.save();
+                rt.more.core.edit()?.integ.disabled = !e;
+                rt.more.core.commit()?;
             }
             Ok(json!({"enabled": !rt.more.core.d.locked().integ.disabled}))
         }

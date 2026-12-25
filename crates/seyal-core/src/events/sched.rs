@@ -272,7 +272,7 @@ fn bind_approval(
     id: &str,
     only_request: Option<&str>,
 ) -> Result<(String, Option<String>, String), crate::proto::ErrorBody> {
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt.more.automation.edit()?;
     let d = &mut g.sched;
     let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
         let h = digest(&s.action, &s.params);
@@ -296,7 +296,7 @@ fn bind_approval(
             format!("no schedule or subscription {id} for this request"),
         )
     })?;
-    rt.more.automation.save();
+    rt.more.automation.commit()?;
     Ok(found)
 }
 
@@ -399,7 +399,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             "catchup is skip|run_once; overlap is skip|allow",
         ));
     }
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt.more.automation.edit()?;
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         return Err(err("limit", "too many schedules"));
     }
@@ -419,7 +419,11 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             )
         })
         .flatten();
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt
+        .more
+        .automation
+        .edit()
+        .inspect_err(|_| withdraw_request(rt, request.as_deref()))?;
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         drop(g);
         withdraw_request(rt, request.as_deref());
@@ -445,7 +449,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
     let v = json!({"schedule": s.id, "next_ms": s.next_ms, "needs_approval": scope != "read", "approved": false, "persisted": rt.more.dir.is_some()});
     g.sched.schedules.push(s);
     drop(g);
-    rt.more.automation.save();
+    rt.more.automation.commit()?;
     Ok(v)
 }
 
@@ -499,14 +503,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.remove" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.automation.d.locked();
+            let mut g = rt.more.automation.edit()?;
             let n = g.sched.schedules.len();
             g.sched.schedules.retain(|s| s.id != id);
             if g.sched.schedules.len() == n {
                 return Err(err("not_found", format!("no schedule {id}")));
             }
             drop(g);
-            rt.more.automation.save();
+            rt.more.automation.commit()?;
             Ok(json!({"removed": id}))
         }
         "schedule.approve" => {
@@ -524,6 +528,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "schedule.tick" => {
+            drop(rt.more.automation.edit()?);
             rt.sweep_grant_work();
             let now = crate::access::tick_clock(&p)?;
             Ok(tick(rt, now, true))
@@ -791,6 +796,10 @@ fn fire(rt: &Arc<Runtime>, s: &Sched, now: u64, missed: u64) -> Value {
 /// thread, and a schedule never has two firings in flight. With `wait` (the explicit
 /// `schedule.tick`) the call returns each firing's outcome; the background driver does not wait.
 pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
+    // A firing could not be recorded, and the successor would run it again: what is due stays due.
+    if rt.more.automation.handed_off() {
+        return json!({"ran": [], "subscriptions": []});
+    }
     let due: Vec<Sched> = {
         let mut g = rt.more.automation.d.locked();
         g.sched.schedules.iter_mut().for_each(|s| {

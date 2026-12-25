@@ -21,7 +21,10 @@
 //! not block a live handoff, exactly as before packs existed (`handoff_blockers` stays empty): a
 //! live saved-host pane already refuses a handoff in `persistence/live.rs`.
 
-use std::{path::PathBuf, sync::OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Mutex, OnceLock},
+};
 
 use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
@@ -40,6 +43,9 @@ use crate::{
 pub(crate) struct RemotePack {
     dir: Option<PathBuf>,
     state: OnceLock<State>,
+    /// A freeze asked for before the state was loaded, applied when it is. Held while the state
+    /// is loaded and while a freeze is recorded, so a handoff during the load is not missed.
+    freeze: Mutex<Option<String>>,
 }
 
 impl RemotePack {
@@ -47,12 +53,18 @@ impl RemotePack {
         RemotePack {
             dir,
             state: OnceLock::new(),
+            freeze: Mutex::default(),
         }
     }
 
     /// The remote state, loaded now if this is the first use.
     pub(crate) fn state(&self) -> &State {
-        self.state.get_or_init(|| State::new(self.dir.clone()))
+        if let Some(s) = self.state.get() {
+            return s;
+        }
+        let why = self.freeze.locked();
+        self.state
+            .get_or_init(|| State::new(self.dir.clone(), why.as_deref()))
     }
 
     /// The remote state if something already loaded it. Never loads it.
@@ -156,7 +168,7 @@ impl PackHooks for RemotePack {
         let s = self.started()?;
         Some(json!(if s.hosts.is_poisoned() {
             "poisoned"
-        } else if s.hosts_frozen.is_some() {
+        } else if s.hosts_frozen.locked().is_some() {
             "frozen"
         } else {
             "ok"
@@ -166,6 +178,24 @@ impl PackHooks for RemotePack {
     fn retry_saves(&self) {
         if let Some(s) = self.started() {
             s.retry_save();
+        }
+    }
+
+    fn freeze(&self, reason: &str) {
+        let mut g = self.freeze.locked();
+        g.get_or_insert_with(|| reason.into());
+        if let Some(s) = self.started() {
+            s.freeze(reason);
+        }
+    }
+
+    fn thaw(&self, reason: &str) {
+        let mut g = self.freeze.locked();
+        if g.as_deref() == Some(reason) {
+            *g = None;
+        }
+        if let Some(s) = self.started() {
+            s.thaw(reason);
         }
     }
 
@@ -179,6 +209,7 @@ impl PackHooks for RemotePack {
         let poisoned = s.hosts.is_poisoned();
         let frozen = s
             .hosts_frozen
+            .locked()
             .clone()
             .or_else(|| poisoned.then(|| crate::runtime::POISONED.to_string()));
         StoreStatus {
@@ -213,7 +244,7 @@ impl PackHooks for RemotePack {
         };
         if s.hosts_drop[0].load(SeqCst)
             && !s.hosts_drop[1].swap(true, SeqCst)
-            && let Some(why) = s.hosts_frozen.clone().or_else(|| {
+            && let Some(why) = s.hosts_frozen.locked().clone().or_else(|| {
                 s.hosts
                     .is_poisoned()
                     .then(|| crate::runtime::POISONED.to_string())

@@ -832,11 +832,15 @@ impl Runtime {
     pub(crate) fn release_state_lock(&self) {
         // What a failed save left unwritten goes to disk first: the successor reads the files.
         self.flush_stores();
+        self.more.retry_saves();
+        self.packs.retry_saves(self);
+        self.retry_save_there();
         // From here the successor owns the files: a change this runtime still accepts is kept in
         // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
         // lifts it if the handoff does not happen.
         // Each pack's stores freeze themselves (a store not opened yet is frozen when it opens).
         self.packs.freeze(self, HANDED_OFF);
+        self.more.freeze(HANDED_OFF);
         {
             let s = self.settings_w.hold();
             self.settings
@@ -907,6 +911,7 @@ impl Runtime {
                 // Ours again: lift the freeze and write what memory holds (a change that was
                 // refused or dropped while handed off may have reached memory first).
                 self.packs.thaw(self, HANDED_OFF);
+                self.more.thaw(HANDED_OFF);
                 {
                     let s = self.settings_w.hold();
                     let mut st = self.settings.locked();
@@ -927,6 +932,7 @@ impl Runtime {
                 }
                 self.save_layout();
                 self.flush_stores();
+                self.retry_save_there();
                 // Tasks and approvals changed meanwhile are written by the Teamwork pack's thaw.
             }
             Err(e) => {

@@ -455,6 +455,45 @@ impl State {
         }
     }
 
+    /// Stops every owner file from being written, for `reason` (a state-directory handoff). Taken
+    /// under each file's write lock: a write in progress finishes first, and none starts after.
+    /// A file already frozen keeps its own reason.
+    pub(crate) fn freeze(&self, reason: &str) {
+        for f in self.files() {
+            let _writes = f.write_lock().locked();
+            f.store_status()
+                .locked()
+                .frozen
+                .get_or_insert_with(|| reason.into());
+        }
+    }
+
+    /// Refuses once any file belongs to a successor.
+    pub(crate) fn refuse_if_handed_off(&self) -> Result<(), crate::proto::ErrorBody> {
+        self.files().iter().try_for_each(|f| {
+            crate::runtime::refuse_if_handed_off(&f.store_status().locked().frozen)
+        })
+    }
+
+    /// Lifts [`State::freeze`] from the files frozen for that `reason`, and writes what memory
+    /// holds.
+    pub(crate) fn thaw(&self, reason: &str) {
+        for f in self.files() {
+            {
+                let _writes = f.write_lock().locked();
+                let mut st = f.store_status().locked();
+                if st.frozen.as_deref() != Some(reason) {
+                    continue;
+                }
+                st.frozen = None;
+                // What was dropped is written below, so a later drop is news again.
+                st.change_dropped = false;
+                st.drop_reported = false;
+            }
+            f.save();
+        }
+    }
+
     /// The error kind of a failed save of any file, while memory holds state the disk does not.
     pub(crate) fn unsaved(&self) -> Option<String> {
         self.write_errors().into_iter().next()

@@ -106,7 +106,7 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let (path, f) = repo(rt, p)?;
     let want = p["trusted"].as_bool().unwrap_or(true);
     let changed = {
-        let mut g = rt.more.review.d.locked();
+        let mut g = rt.more.review.edit()?;
         let before = g.gittrust.trusted.get(&path).cloned();
         if want {
             if !g.gittrust.trusted.contains_key(&path) && g.gittrust.trusted.len() >= MAX_TRUSTED {
@@ -120,7 +120,7 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
         g.gittrust.trusted.get(&path) != before.as_ref()
     };
-    rt.more.review.save();
+    rt.more.review.commit()?;
     if changed {
         rt.emit("git.trust", json!({"path": path, "trusted": want}));
     }

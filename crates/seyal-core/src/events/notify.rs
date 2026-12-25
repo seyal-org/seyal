@@ -171,7 +171,7 @@ fn view(d: &Data) -> Value {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "notify.config" => {
-            let mut d = rt.more.core.d.locked();
+            let mut d = rt.more.core.edit()?;
             let n = &mut d.notify;
             if let Some(ts) = p.get("types") {
                 let ts: Vec<String> = serde_json::from_value(ts.clone())
@@ -202,7 +202,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = view(n);
             drop(d);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(v)
         }
         "notify.test" => {

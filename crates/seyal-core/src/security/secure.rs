@@ -1006,7 +1006,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     "source: {kind:'env',var} | {kind:'file',path (absolute)} | {kind:'keychain',service,account}",
                 ));
             }
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             g.secure.secrets.retain(|s| s.name != name);
             if g.secure.secrets.len() >= 64 {
                 return Err(err("limit", "too many secrets"));
@@ -1018,7 +1018,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 hashes,
             });
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"name": name, "stored": "reference only"}))
         }
         "secret.list" => Ok(json!(
@@ -1034,14 +1034,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         )),
         "secret.remove" => {
             let n = str_arg(&p, "name")?;
-            let mut g = rt.more.core.d.locked();
+            let mut g = rt.more.core.edit()?;
             let before = g.secure.secrets.len();
             g.secure.secrets.retain(|s| s.name != n);
             if before == g.secure.secrets.len() {
                 return Err(err("not_found", "no such secret"));
             }
             drop(g);
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"removed": n}))
         }
         "secret.job" => {
@@ -1205,8 +1205,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if !matches!(c, "stable" | "preview") {
                     return Err(err("invalid_params", "stable|preview"));
                 }
-                rt.more.core.d.locked().secure.channel = c.into();
-                rt.more.core.save();
+                rt.more.core.edit()?.secure.channel = c.into();
+                rt.more.core.commit()?;
             }
             Ok(
                 json!({"channel": rt.more.core.d.locked().secure.channel, "default": "stable", "network": false}),

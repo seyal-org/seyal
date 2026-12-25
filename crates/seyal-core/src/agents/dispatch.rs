@@ -176,7 +176,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "dispatch.policy" => {
             {
-                let mut g = rt.more.teamwork.d.locked();
+                let mut g = rt.more.teamwork.edit()?;
                 let pol = &mut g.dispatch.policy;
                 if let Some(mode) = p["mode"].as_str() {
                     if !matches!(mode, "manual" | "pull" | "auto") {
@@ -260,7 +260,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         .collect();
                 }
             }
-            rt.more.teamwork.save();
+            rt.more.teamwork.commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.status" => Ok(policy_view(rt)),
@@ -319,20 +319,20 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "dispatch.pause" => {
-            rt.more.teamwork.d.locked().dispatch.policy.paused = Some(clip(
+            rt.more.teamwork.edit()?.dispatch.policy.paused = Some(clip(
                 p["reason"].as_str().unwrap_or("paused by request"),
                 200,
             ));
-            rt.more.teamwork.save();
+            rt.more.teamwork.commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.resume" => {
             {
-                let mut g = rt.more.teamwork.d.locked();
+                let mut g = rt.more.teamwork.edit()?;
                 g.dispatch.policy.paused = None;
                 g.dispatch.policy.consecutive_failures = 0;
             }
-            rt.more.teamwork.save();
+            rt.more.teamwork.commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.provider_limit" => {
@@ -343,8 +343,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .map(|x| format!(" by {}", clip(x, 40)))
                     .unwrap_or_default()
             );
-            rt.more.teamwork.d.locked().dispatch.policy.paused = Some(why);
-            rt.more.teamwork.save();
+            rt.more.teamwork.edit()?.dispatch.policy.paused = Some(why);
+            rt.more.teamwork.commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.report_outcome" => {
@@ -352,7 +352,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .as_bool()
                 .ok_or_else(|| err("invalid_params", "ok:bool"))?;
             let tripped = {
-                let mut g = rt.more.teamwork.d.locked();
+                let mut g = rt.more.teamwork.edit()?;
                 let pol = &mut g.dispatch.policy;
                 // A success report cannot zero the count unless a person makes it; only
                 // `dispatch.resume` (approve) clears failures otherwise (HNB-10).
@@ -373,7 +373,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     false
                 }
             };
-            rt.more.teamwork.save();
+            rt.more.teamwork.commit()?;
             Ok(
                 json!({"consecutive_failures": rt.more.teamwork.d.locked().dispatch.policy.consecutive_failures, "tripped": tripped}),
             )
@@ -409,6 +409,10 @@ pub fn auto_tick(rt: &Arc<Runtime>) {
 
 fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     let skip = |why: &str| json!({"launched": null, "skipped": why});
+    // The launch could not be recorded, and the successor would start the same task again.
+    if rt.more.teamwork.handed_off() {
+        return skip("this daemon has handed its state to a successor");
+    }
     let pol = rt.more.teamwork.d.locked().dispatch.policy.clone();
     if pol.mode != "auto" {
         return skip("mode is not auto");

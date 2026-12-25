@@ -453,7 +453,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             };
             let scope = sched::check_action(rt, &action, &params)?;
             let id = {
-                let mut g = rt.more.automation.d.locked();
+                let mut g = rt.more.automation.edit()?;
                 if g.sched.subs.len() >= 64 {
                     return Err(err("limit", "too many subscriptions"));
                 }
@@ -473,7 +473,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     )
                 })
                 .flatten();
-            let mut g = rt.more.automation.d.locked();
+            let mut g = rt
+                .more
+                .automation
+                .edit()
+                .inspect_err(|_| sched::withdraw_request(rt, request.as_deref()))?;
             if g.sched.subs.len() >= 64 {
                 drop(g);
                 sched::withdraw_request(rt, request.as_deref());
@@ -497,21 +501,21 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ..Default::default()
             });
             drop(g);
-            rt.more.automation.save();
+            rt.more.automation.commit()?;
             Ok(
                 json!({"subscription": id, "needs_approval": scope != "read", "approved": false, "request": request}),
             )
         }
         "script.unsubscribe" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.automation.d.locked();
+            let mut g = rt.more.automation.edit()?;
             let n = g.sched.subs.len();
             g.sched.subs.retain(|s| s.id != id);
             if n == g.sched.subs.len() {
                 return Err(err("not_found", "no such subscription"));
             }
             drop(g);
-            rt.more.automation.save();
+            rt.more.automation.commit()?;
             Ok(json!({"removed": id}))
         }
         "script.list" => {
