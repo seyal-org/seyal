@@ -537,6 +537,7 @@ def self_test():
     def with_deny(extra):  # the reviewed policy plus one relaxation
         d = tomllib.loads((ROOT / "deny.toml").read_text())
         d["advisories"]["ignore"] = []
+        d.setdefault("sources", {})["allow-git"] = []  # likewise: fixtures add their own
         for t, v in extra.items():
             d.setdefault(t, {}).update(v)
         return d
