@@ -160,8 +160,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                     roots.push(c.display().to_string());
                 }
-                rt.more.core.d.locked().flow.roots = roots;
-                rt.more.core.save();
+                rt.more.core.edit()?.flow.roots = roots;
+                rt.more.core.commit()?;
             }
             Ok(json!({"roots": rt.more.core.d.locked().flow.roots}))
         }

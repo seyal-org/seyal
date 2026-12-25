@@ -626,11 +626,13 @@ fn an_automatic_answer_never_goes_after_a_persons_partial_input() {
         &rt,
         json!([{"rule": "auto-ask", "digest": digest, "decision": "approve"}]),
     );
+    // The question comes after the typing: its rule matches the last line, which an echo below the
+    // question would replace.
     start_child(
         &mut c,
         "typing",
         "pi",
-        "printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
+        "sleep 1; printf 'Bash: ls\\nAllow? (yes/no)\\n'; while read a; do echo GOT:$a; done; sleep 60",
     );
     let session = ok(&rt, "agent.get", json!({"agent": "typing"}))["session"].clone();
     ok(

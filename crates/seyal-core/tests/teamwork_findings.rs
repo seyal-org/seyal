@@ -130,7 +130,7 @@ fn automation_appends_only_reported_entries_and_acks_only_its_own_mail() {
             json!({"agent": "m", "source": source, "role": "reply", "text": "x"}),
         )
     };
-    assert!(append("reported").is_ok());
+    append("reported").unwrap();
     for source in ["observed", "typed"] {
         assert_eq!(append(source).unwrap_err().code, "denied", "{source}");
     }

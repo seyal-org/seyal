@@ -168,7 +168,7 @@ fn a_folder_that_is_not_a_repository_is_refused_in_plain_words() {
         ("worktree.remove", json!({"repo": plain, "name": "x"})),
     ] {
         let e = rt.call(method, params).unwrap_err();
-        assert_eq!(e.code, "not_a_repository", "{method}");
+        assert_eq!(common::code(e.clone()), "not_a_repository", "{method}");
         assert!(
             e.message.contains("is not a Git repository"),
             "{method}: {}",

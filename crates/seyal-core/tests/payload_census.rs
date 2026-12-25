@@ -1294,6 +1294,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
     ];
     let fits: std::collections::HashSet<&str> = FITS_CONTROL.iter().copied().collect();
     let mut measured: std::collections::HashSet<&str> = std::collections::HashSet::new();
+    let mut refused = std::collections::BTreeMap::new();
     let (mut largest, mut worst) = (0usize, "");
     for (m, p) in &cases {
         if !fits.contains(m) {
@@ -1311,7 +1312,10 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
                 }
                 measured.insert(m);
             }
-            Ok(Err(e)) => assert_ne!(e.code, "too_large", "{m}: {e}"),
+            Ok(Err(e)) => {
+                assert_ne!(e.code, "too_large", "{m}: {e}");
+                refused.insert(m, e.to_string());
+            }
             Err(e) => panic!("{m}: {e}"),
         }
     }
@@ -1319,10 +1323,10 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         "large state: {} FITS_CONTROL actions measured, largest {worst} at {largest} bytes",
         measured.len()
     );
-    let unmeasured: Vec<&str> = FITS_CONTROL
+    let unmeasured: Vec<(&str, Option<&String>)> = FITS_CONTROL
         .iter()
-        .copied()
-        .filter(|n| !measured.contains(n) && !UNMEASURED.contains(n))
+        .filter(|n| !measured.contains(*n) && !UNMEASURED.contains(n))
+        .map(|n| (*n, refused.get(n)))
         .collect();
     assert!(
         unmeasured.is_empty(),

@@ -655,7 +655,11 @@ impl Runtime {
                         crate::store_schema::rollback(&dir.join("ext").join("tokens.json"))
                             .inspect_err(|_| g.store.frozen = prev)
                     }
-                    "more" => self.more.rollback(),
+                    "more" => {
+                        // The files are the successor's: nothing is put back over them.
+                        self.more.refuse_if_handed_off()?;
+                        self.more.rollback()
+                    }
                     // An older build reads the envelope as an empty list and its next save would
                     // replace the file: put the bare list back and stop saving until restart.
                     "keys" => {

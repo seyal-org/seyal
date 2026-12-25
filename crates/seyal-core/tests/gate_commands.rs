@@ -57,7 +57,7 @@ fn repo(d: &std::path::Path) -> String {
 }
 
 fn code(r: Result<Value, seyal_core::proto::ErrorBody>) -> String {
-    r.expect_err("expected an error").code
+    common::code(r.expect_err("expected an error"))
 }
 
 fn as_scopes(scopes: &[&str]) -> Caller {

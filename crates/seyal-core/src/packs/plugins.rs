@@ -7,19 +7,22 @@
 //! the plugin directory on disk and are never touched by switching the pack.
 //!
 //! `market.*`, `skill.*`, `bridge.*`, `compat.*`, `block.*`, `view.*` and `plugin.pane` are served
-//! by the shared families store; the pack switch still gates them (owner table).
+//! by the families router; the pack switch still gates them (owner table).
 
-use std::{path::PathBuf, sync::OnceLock};
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use super::ctx::{PackCtx, PackRunCtx};
 use serde_json::{Value, json};
 
-use super::hooks::PackHooks;
+use super::{hooks::PackHooks, store_files::PluginsData};
 use crate::{
     access::Caller,
     plugins::{directory::split, state::State},
     proto::Event,
-    runtime::{CallResult, Runtime},
+    runtime::{CallResult, Runtime, more_store::Pack},
 };
 
 /// The four actions served by `Runtime::plugin_call`; the rest of `plugin.*` is the directory
@@ -34,15 +37,18 @@ const STAGING: [&str; 4] = [
 pub(crate) struct PluginsPack {
     dir: Option<PathBuf>,
     state: OnceLock<State>,
+    /// `more/plugins.json`, the pinned market index. Opened at start with the other `more/` files.
+    file: Arc<Pack<PluginsData>>,
 }
 
 impl PluginsPack {
-    pub(crate) fn new(dir: Option<PathBuf>) -> Self {
+    pub(crate) fn new(dir: Option<PathBuf>, file: Arc<Pack<PluginsData>>) -> Self {
         // The state is lazy, but an install cut short by a crash is settled at start as before.
         crate::plugins::directory::settle_interrupted_installs(dir.as_deref());
         PluginsPack {
             dir,
             state: OnceLock::new(),
+            file,
         }
     }
 
@@ -53,11 +59,6 @@ impl PluginsPack {
     /// Names of locks that were poisoned, without allocating the state.
     pub(crate) fn poisoned(&self) -> bool {
         self.state.get().is_some_and(|s| s.table.is_poisoned())
-    }
-
-    /// Clears poison; names the locks that had it.
-    pub(crate) fn repair(&self) -> Vec<&'static str> {
-        self.state.get().map(State::repair).unwrap_or_default()
     }
 }
 
@@ -99,6 +100,10 @@ impl PackHooks for PluginsPack {
         }))
     }
 
+    fn repair(&self) -> Vec<&'static str> {
+        self.state.get().map(State::repair).unwrap_or_default()
+    }
+
     /// Kills the plugin processes running now. The table and the pins stay: turning the pack on
     /// again finds the same plugins.
     fn shutdown(&self) {
@@ -130,6 +135,11 @@ impl Runtime {
         self.packs
             .typed::<PluginsPack>("plugins")
             .expect("the plugins pack is registered by builtin()")
+    }
+
+    /// Plugins' `more/` file, reached without allocating the pack's state.
+    pub(crate) fn plugins_file(&self) -> &Pack<PluginsData> {
+        &self.px_pack().file
     }
 
     /// The Plugins pack's state (table and host), allocated on first use.

@@ -18,7 +18,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn sh(r: &Arc<Runtime>, script: &str) -> String {
     ok(
@@ -1815,6 +1815,8 @@ fn themes_save_preview_revert_apply_and_follow_the_appearance() {
 fn settings_are_searchable_scoped_deep_linked_and_resettable() {
     let r = rt();
     let all = ok(&r, "settings.list", json!({}));
+    // Empty, but for values a device policy sets, which a reset cannot change.
+    let fresh = ok(&r, "settings.list", json!({"changed": true}));
     assert!(
         all.as_array()
             .unwrap()
@@ -1979,12 +1981,9 @@ fn settings_are_searchable_scoped_deep_linked_and_resettable() {
         "confirmation_required"
     );
     ok(&r, "settings.reset", json!({"all": true, "confirm": true}));
-    assert!(
-        ok(&r, "settings.list", json!({"changed": true}))
-            .as_array()
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(ok(&r, "settings.list", json!({"changed": true})), fresh);
+    let own = |r: &Value| r["source"] != "policy";
+    assert!(!fresh.as_array().unwrap().iter().any(own), "{fresh}");
 }
 
 // ---- ACT-026/027/028: alerts ---------------------------------------------------------------

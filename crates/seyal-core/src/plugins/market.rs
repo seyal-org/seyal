@@ -103,7 +103,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 
 /// The pinned index, re-read and re-verified now: (directory, entries).
 fn load(rt: &Arc<Runtime>) -> Result<(std::path::PathBuf, Vec<Entry>), ErrorBody> {
-    let pin = rt.more.plugins.d.locked().market.clone();
+    let pin = rt.plugins_file().d.locked().market.clone();
     let (Some(path), Some(sha)) = (pin.path, pin.sha256) else {
         return Err(err("not_configured", "no index is pinned (market.index)"));
     };
@@ -144,17 +144,17 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             if crate::work::sha256_hex(&read_capped(rt.open_read(path)?, MAX_INDEX)?) != sha {
                 return Err(err("hash_mismatch", "the file does not match the sha256"));
             }
-            rt.more.plugins.d.locked().market = Data {
+            rt.plugins_file().edit()?.market = Data {
                 path: Some(full.to_string_lossy().into_owned()),
                 sha256: Some(sha),
             };
-            rt.more.plugins.save();
+            rt.plugins_file().commit()?;
             let (_, entries) = load(rt)?;
             Ok(json!({"pinned": true, "entries": entries.len()}))
         }
         "market.unpin" => {
-            rt.more.plugins.d.locked().market = Data::default();
-            rt.more.plugins.save();
+            rt.plugins_file().edit()?.market = Data::default();
+            rt.plugins_file().commit()?;
             Ok(json!({"pinned": false}))
         }
         "market.list" => {

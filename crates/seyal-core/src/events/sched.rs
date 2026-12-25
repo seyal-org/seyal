@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::platform::clip;
 use crate::platform::now_ms;
 use crate::redact::scrub;
-use crate::runtime::families::{clear_inflight, digest, mark_inflight};
+use crate::runtime::families::digest;
 use crate::runtime::str_arg;
 use crate::{
     access::{self, Caller},
@@ -272,7 +272,7 @@ fn bind_approval(
     id: &str,
     only_request: Option<&str>,
 ) -> Result<(String, Option<String>, String), crate::proto::ErrorBody> {
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt.automation_file().edit()?;
     let d = &mut g.sched;
     let found = if let Some(s) = d.schedules.iter_mut().find(|s| s.id == id) {
         let h = digest(&s.action, &s.params);
@@ -296,7 +296,7 @@ fn bind_approval(
             format!("no schedule or subscription {id} for this request"),
         )
     })?;
-    rt.more.automation.save();
+    rt.automation_file().commit()?;
     Ok(found)
 }
 
@@ -399,7 +399,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             "catchup is skip|run_once; overlap is skip|allow",
         ));
     }
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt.automation_file().edit()?;
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         return Err(err("limit", "too many schedules"));
     }
@@ -419,7 +419,10 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
             )
         })
         .flatten();
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt
+        .automation_file()
+        .edit()
+        .inspect_err(|_| withdraw_request(rt, request.as_deref()))?;
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         drop(g);
         withdraw_request(rt, request.as_deref());
@@ -445,7 +448,7 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
     let v = json!({"schedule": s.id, "next_ms": s.next_ms, "needs_approval": scope != "read", "approved": false, "persisted": rt.more.dir.is_some()});
     g.sched.schedules.push(s);
     drop(g);
-    rt.more.automation.save();
+    rt.automation_file().commit()?;
     Ok(v)
 }
 
@@ -488,7 +491,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         ),
         "schedule.list" => {
             let now = now_ms();
-            let g = rt.more.automation.d.locked();
+            let g = rt.automation_file().d.locked();
             Ok(json!(
                 g.sched
                     .schedules
@@ -499,14 +502,14 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "schedule.remove" => {
             let id = str_arg(&p, "id")?;
-            let mut g = rt.more.automation.d.locked();
+            let mut g = rt.automation_file().edit()?;
             let n = g.sched.schedules.len();
             g.sched.schedules.retain(|s| s.id != id);
             if g.sched.schedules.len() == n {
                 return Err(err("not_found", format!("no schedule {id}")));
             }
             drop(g);
-            rt.more.automation.save();
+            rt.automation_file().commit()?;
             Ok(json!({"removed": id}))
         }
         "schedule.approve" => {
@@ -524,6 +527,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "schedule.tick" => {
+            drop(rt.automation_file().edit()?);
             rt.sweep_grant_work();
             let now = crate::access::tick_clock(&p)?;
             Ok(tick(rt, now, true))
@@ -741,7 +745,7 @@ fn finish(
     let every = s.every_ms.unwrap_or(0);
     let ran_it = outcome.get("ok").is_some();
     let failed = outcome["ok"] == false;
-    let mut g = rt.more.automation.d.locked();
+    let mut g = rt.automation_file().d.locked();
     if let Some(x) = g.sched.schedules.iter_mut().find(|x| x.id == s.id) {
         x.missed += missed;
         if ran_it {
@@ -763,7 +767,7 @@ fn finish(
         }
     }
     drop(g);
-    rt.more.automation.save();
+    rt.automation_file().save();
 }
 
 /// One firing on a pool worker: runs the action as its creator and records the outcome. The
@@ -783,7 +787,7 @@ fn fire(rt: &Arc<Runtime>, s: &Sched, now: u64, missed: u64) -> Value {
         None => (json!({"ok": false, "code": "panic"}), None),
     };
     finish(rt, s, &outcome, job, now, missed);
-    clear_inflight(rt, &s.id);
+    rt.packs.automation().clear_inflight(&s.id);
     outcome
 }
 
@@ -791,8 +795,12 @@ fn fire(rt: &Arc<Runtime>, s: &Sched, now: u64, missed: u64) -> Value {
 /// thread, and a schedule never has two firings in flight. With `wait` (the explicit
 /// `schedule.tick`) the call returns each firing's outcome; the background driver does not wait.
 pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
+    // A firing could not be recorded, and the successor would run it again: what is due stays due.
+    if rt.automation_file().handed_off() {
+        return json!({"ran": [], "subscriptions": []});
+    }
     let due: Vec<Sched> = {
-        let mut g = rt.more.automation.d.locked();
+        let mut g = rt.automation_file().d.locked();
         g.sched.schedules.iter_mut().for_each(|s| {
             if s.stopped.is_none() && s.expires_ms.is_some_and(|e| e <= now) {
                 s.stopped = Some("expired".into());
@@ -811,8 +819,7 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
         if !creator_live(rt, &s.creator) {
             let why = creator_dead_reason(rt, &s.creator);
             if let Some(x) = rt
-                .more
-                .automation
+                .automation_file()
                 .d
                 .locked()
                 .sched
@@ -822,7 +829,7 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             {
                 x.stopped = Some(why.into());
             }
-            rt.more.automation.save();
+            rt.automation_file().save();
             ran.push(json!({"schedule": s.id, "outcome": {"stopped": why}}));
             continue;
         }
@@ -851,7 +858,7 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             continue;
         }
         // One firing per schedule at a time; the one in flight keeps its place (nothing recorded).
-        if !mark_inflight(rt, &s.id) {
+        if !rt.packs.automation().mark_inflight(&s.id) {
             ran.push(json!({"schedule": s.id, "outcome": {"skipped": "previous firing still in flight"}}));
             continue;
         }
@@ -866,7 +873,7 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             Err(e) => {
                 // Not run: the schedule is left exactly as it was (a one-shot is not "finished",
                 // a periodic one keeps its due time), so the next tick tries again.
-                clear_inflight(rt, &s.id);
+                rt.packs.automation().clear_inflight(&s.id);
                 let o = json!({"skipped": "worker pool busy", "code": e.code});
                 ran.push(json!({"schedule": s.id, "outcome": o}));
             }
@@ -894,7 +901,7 @@ pub(crate) fn drive(rt: &Arc<Runtime>) {
     };
     let _scope = admission.enter();
     let busy = {
-        let g = rt.more.automation.d.locked();
+        let g = rt.automation_file().d.locked();
         !g.sched.schedules.is_empty() || !g.sched.subs.is_empty()
     };
     if busy {
@@ -994,7 +1001,7 @@ mod tests {
     }
 
     fn state(rt: &Arc<Runtime>, id: &str) -> (Option<String>, u64, u64) {
-        let g = rt.more.automation.d.locked();
+        let g = rt.automation_file().d.locked();
         let s = g.sched.schedules.iter().find(|s| s.id == id).unwrap();
         (s.stopped.clone(), s.next_ms, s.runs)
     }
@@ -1063,8 +1070,8 @@ mod tests {
         let rt = Runtime::new();
         let at = now_ms() + 60_000;
         let id = one_shot(&rt, at);
-        let s = rt.more.automation.d.locked().sched.schedules[0].clone();
-        assert!(mark_inflight(&rt, &id));
+        let s = rt.automation_file().d.locked().sched.schedules[0].clone();
+        assert!(rt.packs.automation().mark_inflight(&id));
         // What the pool worker holds while it runs the task.
         let admission = rt.life.admit().unwrap();
         let stopper = {
