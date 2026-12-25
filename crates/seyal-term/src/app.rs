@@ -35,6 +35,8 @@ mod compose_motion;
 mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
+#[path = "app/clipboard_flow.rs"]
+mod clipboard_flow;
 #[path = "app/confirm_flow.rs"]
 mod confirm_flow;
 #[path = "confirm_generic.rs"]
@@ -549,6 +551,9 @@ struct App {
     paste_focus: request_layout::Target,
     event_seq: u64,
     selecting: Option<String>,
+    /// The pane whose selection the pointer is making, from press to release, whatever the unit
+    /// (cell, word or line): on release Core copies it when `term.copy_on_release` is on.
+    selection_to_finish: Option<String>,
     mouse_drag: Option<(String, CoreMouseButton)>,
     pane_drag: Option<String>,
     /// The last sidebar row body that was clicked, to treat a double click as one toggle.
@@ -704,7 +709,6 @@ struct App {
     preedit: String,
     pending_action: Option<String>,
     workspace_name_selected: bool,
-    clipboard_owner: Option<arboard::Clipboard>,
     workspace_name_caret: usize,
     /// The parameter form of the palette's chosen action, when one is open.
     form: Option<form::Form>,

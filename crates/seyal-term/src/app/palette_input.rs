@@ -896,9 +896,10 @@ impl App {
         #[cfg(test)]
         let text = self.fake_clipboard.clone();
         #[cfg(not(test))]
-        let text = arboard::Clipboard::new()
-            .and_then(|mut c| c.get_text())
-            .ok();
+        let text = {
+            use crate::clipboard::Clipboard;
+            crate::clipboard::RealClipboard.get_text().ok()
+        };
         text.map(|t| form::clean_line(&t, 1024))
             .filter(|t| !t.is_empty())
     }
