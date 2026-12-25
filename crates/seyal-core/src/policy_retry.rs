@@ -77,6 +77,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
             "capture.list",
             "changes.get",
             "checkpoint.diff",
+            "clipboard.latest",
             "checkpoint.list",
             "compat.read",
             "compat.verbs",

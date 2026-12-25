@@ -304,8 +304,8 @@ impl App {
 
     /// Cmd+V in the typed field: a line of text from the clipboard.
     pub(super) fn confirm_paste_text(&mut self) {
-        if let Ok(mut clipboard) = arboard::Clipboard::new()
-            && let Ok(text) = clipboard.get_text()
+        use crate::clipboard::Clipboard;
+        if let Ok(text) = crate::clipboard::RealClipboard.get_text()
             && let Some(card) = self.confirm.as_mut()
         {
             // One bounded line: the first, cut before any control or bidi character reaches it.

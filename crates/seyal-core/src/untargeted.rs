@@ -140,6 +140,7 @@ pub const UNTARGETED: &[&str] = &[
     "checkpoint.list",
     "checkpoint.restore",
     "clipboard.consent",
+    "clipboard.latest",
     "clipboard.policy",
     "clipboard.request",
     "clipboard.write",

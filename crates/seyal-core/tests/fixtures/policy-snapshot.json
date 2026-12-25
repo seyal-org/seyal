@@ -132,6 +132,7 @@
     "checkpoint.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "checkpoint.restore": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "clipboard.consent": "scope=approve effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "clipboard.latest": "scope=admin effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "clipboard.policy": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "clipboard.request": "scope=input effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "clipboard.write": "scope=input effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
