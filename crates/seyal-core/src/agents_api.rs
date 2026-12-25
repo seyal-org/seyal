@@ -1057,6 +1057,8 @@ impl Runtime {
                 // that was started on purpose is the record; the guess goes. Read before the
                 // agents lock is taken: detection takes these two locks in the other order.
                 let detected = self.observed_agents.locked().get(&sid).cloned();
+                // The guess ends like any other agent, before the new record shares its session.
+                let replaced = detected.filter(|n| self.finish_agent(n, &sid, "replaced").is_ok());
                 // Re-check the name where we insert; a concurrent start loses and cleans up.
                 let mut agents = self.agents.locked();
                 if agents.contains_key(&a.name) {
@@ -1080,11 +1082,6 @@ impl Runtime {
                     )),
                     None => a.parent,
                 };
-                let replaced = detected
-                    .filter(|n| agents.get(n).is_some_and(|x| x.session == sid))
-                    .inspect(|n| {
-                        agents.remove(n);
-                    });
                 agents.insert(
                     a.name.clone(),
                     Agent {

@@ -122,6 +122,80 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
 }
 
 #[test]
+fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
+    let rt = Runtime::new();
+    let dir = crate::test_support::unique_dir("autodetect-mail");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = known_program_link(&dir);
+    // A shell with job control runs the program in front and stays when it goes.
+    let mut argv = vec!["/bin/sh", "-c", "set -m; \"$0\" \"$@\"; sleep 30; :"];
+    argv.push(link.to_str().unwrap());
+    argv.extend(link_target().1);
+    let sid = rt
+        .call(
+            "session.create",
+            json!({"argv": argv, "cols": 80, "rows": 24}),
+        )
+        .expect("session")["session"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    wait_until("the program is observed as an agent", || {
+        sweep(&rt);
+        rt.observed_agents.locked().contains_key(&sid)
+    });
+    let name = rt.observed_agents.locked()[&sid].clone();
+    rt.call(
+        "agent.mail_send",
+        json!({"to": name, "body": "for the first"}),
+    )
+    .expect("mail");
+    let program = rt.get(&sid).unwrap().pids().1.unwrap();
+    let signal = |name: &str| {
+        let status = std::process::Command::new("kill")
+            .args([name, &program.to_string()])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    // Suspended, the shell is in front: the process lives, so the record and its mail stay.
+    signal("-STOP");
+    wait_until("the shell takes the terminal back", || {
+        rt.get(&sid).unwrap().pids().1 != Some(program)
+    });
+    for _ in 0..3 {
+        sweep(&rt);
+    }
+    let kept = rt
+        .call("agent.mail_read", json!({"agent": name}))
+        .expect("the suspended agent is still there");
+    assert!(
+        kept.to_string().contains("for the first"),
+        "a suspended agent keeps its mail: {kept}"
+    );
+    signal("-KILL");
+    wait_until("the record goes with the program", || {
+        sweep(&rt);
+        !rt.agents.locked().contains_key(&name)
+    });
+    assert!(rt.get(&sid).is_ok(), "the session outlives the program");
+    rt.call(
+        "agent.start",
+        json!({"name": name, "kind": "custom", "argv": ["/bin/sleep", "30"]}),
+    )
+    .expect("a later agent of the same name");
+    let mail = rt
+        .call("agent.mail_read", json!({"agent": name}))
+        .expect("mail_read");
+    assert!(
+        !mail.to_string().contains("for the first"),
+        "the later agent inherited the mailbox: {mail}"
+    );
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
 fn a_session_that_already_holds_an_agent_gets_no_second_record_from_detection() {
     let rt = Runtime::new();
     let dir = crate::test_support::unique_dir("autodetect-occupant");
