@@ -416,7 +416,7 @@ impl Runtime {
         host_id: &str,
         f: impl FnOnce(&mut Vec<ForwardRule>) -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<T, crate::proto::ErrorBody> {
-        let mut h = self.rx().hosts.locked();
+        let mut h = self.rx().edit_hosts()?;
         let prof = h
             .profiles
             .iter_mut()

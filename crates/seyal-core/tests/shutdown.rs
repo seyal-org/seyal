@@ -38,7 +38,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
 }
 
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 
 fn session(r: &Arc<Runtime>, script: &str) -> String {
@@ -418,10 +418,15 @@ fn shutdown_alone_drops_a_queued_task_and_says_why() {
             thread::sleep(Duration::from_millis(5));
         }
     };
-    let running: Vec<_> = (0..Class::Script.max_running())
+    let mut running: Vec<_> = (0..Class::Script.max_running())
         .map(|_| invoke(&r, &s))
         .collect();
-    until("lane running", &|| lane().0 == Class::Script.max_running());
+    until("lane running", &|| {
+        lane().0 == Class::Script.max_running() || running.iter().any(|c| c.is_finished())
+    });
+    if let Some(c) = running.iter().position(|c| c.is_finished()) {
+        panic!("answered early: {:?}", running.remove(c).join().unwrap());
+    }
     let queued = invoke(&r, &s);
     until("one queued", &|| lane().1 == 1);
     let report = shutdown_alone(&r, &d.join("layout.json"));
@@ -487,7 +492,13 @@ fn shutdown_alone_cancels_a_remote_request() {
             json!({"host": "stubhost-alone", "command": "true", "timeout_ms": 120000}),
         )
     });
-    wait_for_file(&common::ssh_started("stubhost-alone"));
+    let started = common::ssh_started("stubhost-alone");
+    while !started.exists() && !remote.is_finished() {
+        thread::sleep(Duration::from_millis(5));
+    }
+    if !started.exists() {
+        panic!("ssh never started: {:?}", remote.join().unwrap());
+    }
     let report = shutdown_alone(&r, &d.join("layout.json"));
     let e = common::join_within(remote, SHUTDOWN_BOUND).expect_err("cancelled, not completed");
     assert!(common::is_cancelled(&e.code, &e.message), "{e:?}");

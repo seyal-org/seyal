@@ -29,6 +29,20 @@ pub fn skipped(reason: &str) {
     }
 }
 
+/// The code of a refusal a test expected. Fails with the whole refusal when a device policy holds
+/// the pack off: no test expects that but the ones that place a policy, and a core-only run
+/// (`scripts/test-core-only.sh`) needs the name of the pack, which `left: "locked"` does not give.
+pub fn code(e: seyal_core::proto::ErrorBody) -> String {
+    not_locked(&format!("{}: {}", e.code, e.message));
+    e.code
+}
+
+/// As [`code`], for a refusal that is already text (a client's error).
+pub fn not_locked(refusal: &str) {
+    let pack = refusal.contains("locked by device policy") && refusal.contains("packs.");
+    assert!(!pack, "{refusal}");
+}
+
 /// The per-process private root (HOME is `<root>/h`).
 pub fn root() -> PathBuf {
     let root =

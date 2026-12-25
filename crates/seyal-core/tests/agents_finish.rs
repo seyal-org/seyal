@@ -20,7 +20,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn tmp(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("syext-it-{}-{name}", std::process::id()));

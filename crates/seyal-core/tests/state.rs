@@ -1128,12 +1128,13 @@ fn restricted_connections_cannot_reach_other_sessions_panes_or_hosts() {
             .to_string()
             .contains("not_found")
     );
+    let e = h
+        .call("host.status", json!({"host_id": "h1"}))
+        .unwrap_err()
+        .to_string();
     assert!(
-        h.call("host.status", json!({"host_id": "h1"}))
-            .unwrap_err()
-            .to_string()
-            .contains("not_found"),
-        "allowed through the gate; the host just does not exist"
+        e.contains("not_found"),
+        "allowed through the gate; the host just does not exist: {e}"
     );
 }
 
@@ -1163,11 +1164,8 @@ fn verb_scopes_task_control_admin_are_distinct() {
     let mut ctl = Client::connect(&sock).unwrap();
     ctl.call("core.restrict", json!({"scopes":["control"]}))
         .unwrap();
-    assert!(
-        ctl.call("job.start", json!({"argv":["/usr/bin/true"]}))
-            .is_ok(),
-        "control implies task"
-    );
+    ctl.call("job.start", json!({"argv":["/usr/bin/true"]}))
+        .expect("control implies task");
     assert!(
         ctl.call("privacy.export", json!({}))
             .unwrap_err()

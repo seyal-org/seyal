@@ -303,7 +303,7 @@ impl Runtime {
         let mut not_imported = Vec::new();
         if a.confirm {
             let select = a.select.unwrap_or_default();
-            let mut h = self.rx().hosts.locked();
+            let mut h = self.rx().edit_hosts()?;
             // Classify again under the lock: a host saved meanwhile is not duplicated.
             let current = h.profiles.clone();
             let mut take = Vec::new();

@@ -67,6 +67,7 @@ fn now_ms() -> u64 {
 fn with_the_pack_on_jobs_schedules_scripts_and_tapes_work_as_before() {
     let d = state_dir("on");
     let r = runtime(&d);
+    set(&r, "on", false).unwrap();
     assert_eq!(row(&r)["state"], "idle");
     let j = ok(
         &r,

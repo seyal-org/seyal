@@ -18,7 +18,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).err().map(|e| e.code).unwrap_or_default()
+    r.call(m, p).err().map(common::code).unwrap_or_default()
 }
 fn until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
     // The deadline only bounds a failure: under a loaded host spawning and observing is slow.
