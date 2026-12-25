@@ -15,6 +15,8 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 
+On macOS, the background service has no Dock or app-switcher entry of its own. If your version shows one after you quit, do not quit it: that stops the service and ends your shells. (**Not in release 2026.12.16** applies to the hidden entry.)
+
 ## Confirm a pane, tab, or workspace close
 
 In release 2026.12.16, `confirm.pane` controls whether a pane asks before closing when the card finds no agent or foreground program. A detected agent or foreground program still triggers confirmation. Background work alone does not count as a foreground program.

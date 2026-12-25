@@ -87,7 +87,7 @@ mod layout_boot;
 #[path = "links.rs"]
 mod links;
 #[path = "macos_menu.rs"]
-mod macos_menu;
+pub(crate) mod macos_menu;
 // Platform-neutral on purpose: another platform's menu bar can render the same model. Only the
 // macOS renderer (`macos_menu.rs`) uses it today.
 #[cfg(test)]

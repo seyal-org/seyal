@@ -279,6 +279,25 @@ pub(crate) fn startup_failure_alert(title: &str, detail: &str) {
     alert.runModal();
 }
 
+/// Keeps the background service out of the Dock and the app switcher. It runs the bundle's own
+/// executable, so without this it can appear as a second Seyal, and quitting that entry ends every
+/// shell the service holds. Call on the main thread before anything else touches AppKit; off the
+/// main thread it does nothing.
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+pub(crate) fn hide_from_dock() {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+
+    if let Some(mtm) = MainThreadMarker::new() {
+        // Accessory, not Prohibited: the service still posts system notifications.
+        NSApplication::sharedApplication(mtm)
+            .setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    }
+}
+
+#[cfg(all(not(target_os = "macos"), feature = "embedded"))]
+pub(crate) fn hide_from_dock() {}
+
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn startup_failure_alert(_title: &str, _detail: &str) {}
 

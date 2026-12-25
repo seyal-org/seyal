@@ -155,6 +155,7 @@ fn run_on_socket(
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
     detach_from_terminal();
+    crate::app::macos_menu::hide_from_dock();
     eprintln!(
         "seyal service {} starting on {}",
         env!("CARGO_PKG_VERSION"),
