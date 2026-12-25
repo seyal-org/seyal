@@ -11,6 +11,16 @@ umask 022
 # `mod common;` are removed with it. tests/common adopts the root through SEYAL_TEST_ROOT.
 # Hook and transcript confinement rejects symlink components, including macOS aliases for /tmp.
 base=$(CDPATH='' cd -P -- "${TMPDIR:-/tmp}" && pwd -P)
+# A Unix socket path must stay shorter than SUN_LEN (104 on macOS, including the NUL). The
+# macOS per-user temporary directory is already long enough that a test subdirectory overflows
+# that limit. `/tmp` resolves to `/private/tmp`, which leaves room, and `cd -P` drops the
+# symlink so confinement still sees a physical path.
+if [ "${#base}" -gt 40 ]; then
+    short=$(CDPATH='' cd -P -- /tmp && pwd -P)
+    if [ "${#short}" -lt "${#base}" ]; then
+        base=$short
+    fi
+fi
 root=$(mktemp -d "${base%/}/st.XXXXXX")
 trap 'rm -rf "$root"' EXIT INT TERM
 mkdir -p "$root/h" "$root/run" "$root/data" "$root/state" "$root/cfg" "$root/cache"

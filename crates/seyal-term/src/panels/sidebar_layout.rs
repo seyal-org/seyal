@@ -325,9 +325,13 @@ pub(in crate::app) fn sidebar_layout_shaped(
     if rail {
         if scrolls {
             let hidden = row_count.saturating_sub(rows.len());
-            let at = [x + pad, cursor + RAIL_GAP, inner, RAIL_MORE];
-            more = Some((at, hidden));
-            cursor = at[1] + at[3];
+            // The "+N" tile counts tabs out of view. A short rail can fail to fit a full
+            // tile even when every tab is already shown.
+            if hidden > 0 {
+                let at = [x + pad, cursor + RAIL_GAP, inner, RAIL_MORE];
+                more = Some((at, hidden));
+                cursor = at[1] + at[3];
+            }
         }
         let top = if rows.is_empty() {
             rows_top

@@ -583,7 +583,9 @@ pub(in crate::app) fn draw_sidebar_with(
     // every workspace stays where it is.
     let rows_end = if groups { rows_start } else { scene.len() };
     state.slide_spans[1].set((rows_start, rows_end));
-    if let Some((rect, hidden)) = layout.more {
+    if let Some((rect, hidden)) = layout.more
+        && hidden > 0
+    {
         super::rail_more_tile(scene, rect, hidden, colors);
     }
     if layout.scroll_area[2] > 0.0 && layout.scroll_area[3] > 0.0 {
