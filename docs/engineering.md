@@ -25,20 +25,35 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`. The terminal engine is built `ReleaseFast` by default (`LIBGHOSTTY_VT_SYS_OPTIMIZE`, set in `crates/seyal-core/.cargo/config.toml`); `scripts/fuzz.sh` builds it `ReleaseSafe` (Zig's safety checks) unless the variable is already set, and any build can set `ReleaseSafe` or `Debug` the same way.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Run `make setup` once before calling `cargo` directly: it also prepares the patched engine source (`crates/seyal-core/scripts/engine-source.sh`, again after a change to `engine-patches/`), which the cargo config requires. Every build and test command uses `--locked`. The terminal engine is built `ReleaseFast` by default (`LIBGHOSTTY_VT_SYS_OPTIMIZE`, set in `crates/seyal-core/.cargo/config.toml`); `scripts/fuzz.sh` builds it `ReleaseSafe` (Zig's safety checks) unless the variable is already set, and any build can set `ReleaseSafe` or `Debug` the same way.
 
 | CI step | Local command |
 | --- | --- |
 | hygiene: file size, licences, script syntax | `make check` (also runs fmt, clippy and independence below) |
 | fmt (every file), all-target clippy `-D warnings`, `unreachable_pub`, service-only clippy, test hygiene, perf-harness selftest | `make check` (workspace; full CI runs the same checks; `scripts/check-ci-coverage.py` fails when `make check` runs a script or flag set CI does not) |
-| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR and main), or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
+| tests, hermetic | `scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins` plus `scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names` (PR, merge queue and main on Linux; main on macOS every two hours), or `scripts/test.sh hosted` (weekly and manual), or `make test-full` locally; one binary: `scripts/test.sh --release --locked -p seyal-core --test <name>` |
 | core with every pack off (weekly and manual, Linux) | `scripts/test-core-only.sh` (needs root or passwordless sudo; as root also `SEYAL_CORE_ONLY_USER=<ordinary user>`) |
 | Core independence | `make check` (runs `LOCKED=1 sh scripts/check-independence.sh`) |
 
-[CI](../.github/workflows/ci.yml) runs on pull requests and pushes to `main`. Each run uses one
-macOS Arm64 job for workspace unit/binary tests, the workspace-name action regression tests and
-shipped-code lints, alongside Linux hygiene and supply-chain checks. The required check names are
-`hygiene` and `test (macos-26)`. A newer commit cancels the previous run for that pull request; runs for pushes to `main` are never cancelled. The release workflow refuses to build unless both checks succeeded for the released commit (`REQUIRED_CHECKS` in `release.yml`).
+[CI](../.github/workflows/ci.yml) runs on pull requests, in the merge queue and on pushes to `main`, on Linux. The
+required checks are `hygiene` and `ci-gate`. `ci-gate` fails unless hygiene, `test-linux`, docs and security passed, so
+a change of runner image never changes a required check name. The website's browser jobs run only when website, docs,
+script, workflow or root files changed. A newer commit cancels the previous run for that pull request; runs for pushes
+to `main` and merge queue runs are never cancelled.
+
+[macOS CI](../.github/workflows/ci-macos.yml) runs the macOS Arm64 job (workspace unit/binary tests, the workspace-name
+action regression tests, shipped-code lints and the latency-bench tests) on `main` every two hours, because macOS
+runners are scarce. A commit that already passed is not tested again. A failure opens the issue "macOS tests are
+failing on main" with the commits since the last pass, and the next pass closes it. A run that got no runner is
+`cancelled`: the commit is untested, no issue is opened, and the next run tries again.
+
+So a change can reach `main` before any macOS test. Add the `macos` label to a pull request that touches windows,
+rendering, PTYs, the terminal engine or other platform code: it then runs the macOS job on every push, and `ci-gate`
+requires it. Adding any label restarts the pull request's CI.
+
+The release workflow refuses to build unless `hygiene`, `ci-gate` and `test (macos-26)` succeeded on the released
+commit (`REQUIRED_CHECKS` in `release.yml`). If the last scheduled run did not cover that commit, start `ci macos` by
+hand on `main` first.
 
 **Core-only run.** `scripts/test-core-only.sh` runs the `seyal-core` library and integration tests
 with all six packs locked off by a device policy. The policy exists only in a private mount
@@ -97,7 +112,7 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --relea
 
 ## Supply chain
 
-The build also fetches Ghostty's source at the commit `libghostty-vt-sys` pins (`GHOSTTY_SOURCE_DIR` replaces the clone) and Zig's hash-pinned packages; neither is covered by `cargo deny` sources or `supply-chain.py` (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `crates/seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
+The build also fetches Ghostty's source (patched by `scripts/engine-source.sh`, recorded in the SBOM) and Zig's hash-pinned packages; neither fetch is covered by `cargo deny` sources (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `crates/seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).
 
 | Gate | Policy | Fixture that must fail |
 | --- | --- | --- |

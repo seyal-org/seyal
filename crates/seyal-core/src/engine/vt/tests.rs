@@ -1032,3 +1032,19 @@ fn a_graphics_command_hidden_behind_another_string_introducer_is_limited_like_an
         assert!((0..24).any(|y| text(&s, y).contains("after")), "{intro:?}");
     }
 }
+
+/// A known engine fault, not fixed here: printing far past one page with a hyperlink open leaves
+/// the engine's page state inconsistent. A safety-checked engine aborts the process. Run with
+/// `LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseSafe ... -- --ignored` after an engine change.
+#[test]
+#[ignore = "known engine fault; aborts the test process under ReleaseSafe"]
+fn a_long_run_inside_an_open_hyperlink_does_not_corrupt_the_engine() {
+    let mut e = VtEngine::new(80, 24).unwrap();
+    e.feed(b"\x1b]8;;https://example.com/a\x1b\\");
+    for _ in 0..75 {
+        e.feed(&[b'a'; 4096]);
+    }
+    e.feed(b"\x1b]8;;\x1b\\\r\ndone");
+    let s = e.screen().unwrap();
+    assert!((0..24).any(|y| text(&s, y) == "done"));
+}

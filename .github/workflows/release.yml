@@ -22,7 +22,8 @@ concurrency:
 jobs:
   publish:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
-    runs-on: macos-26
+    # macos-15 carries Xcode 16.4, which the build step names; the macos-26 image no longer does.
+    runs-on: macos-15
     timeout-minutes: 90
     permissions:
       contents: write
@@ -35,6 +36,7 @@ jobs:
       # Check runs that must be green on the released commit; edit this list only.
       REQUIRED_CHECKS: |-
         hygiene
+        ci-gate
         test (macos-26)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -128,14 +130,15 @@ jobs:
             python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
           fi
 
-      - name: Check public release gate
-        if: ${{inputs.channel != 'alpha'}}
+      # Beta ships unsigned for early feedback; signing and notarization still gate stable.
+      - name: Check stable release gate
+        if: ${{inputs.channel == 'stable'}}
         env:
           GH_TOKEN: ${{github.token}}
         run: |
           gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
           if [ "$gate_state" != "closed" ]; then
-            echo "::error::Public releases are blocked until issue #26 is closed."
+            echo "::error::Stable releases are blocked until issue #26 is closed."
             exit 1
           fi
 
@@ -250,6 +253,18 @@ jobs:
             release_args=(--verify-tag --generate-notes --title "Seyal $RELEASE_VERSION")
             if [ "$RELEASE_CHANNEL" = "alpha" ] || [ "$RELEASE_CHANNEL" = "beta" ]; then
               release_args+=(--prerelease)
+            fi
+            if [ "$RELEASE_CHANNEL" = "beta" ]; then
+              cat > "$RUNNER_TEMP/beta-notes.md" <<'NOTES'
+          **Early beta for feedback. Apple Silicon only.**
+
+          This build is **not signed with an Apple Developer ID and not notarized**, so Apple has not checked it and macOS blocks it the first time. The checksum only shows that your download matches the file published here.
+
+          If you choose to run it: open Seyal once, then go to System Settings > Privacy & Security and click **Open Anyway** ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
+
+          Feedback and bugs: https://github.com/seyal-org/seyal/issues
+          NOTES
+              release_args+=(--notes-file "$RUNNER_TEMP/beta-notes.md")
             fi
             if [ "$RELEASE_CHANNEL" = "alpha" ]; then
               release_args+=(--draft)

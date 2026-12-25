@@ -156,6 +156,14 @@ def main():
                       "licenses": [{"expression": "MIT"}],
                       "properties": [{"name": "role", "value": "build toolchain, downloaded by scripts/with-zig.sh and checked against pinned SHA-256"}] +
                                     [{"name": f"sha256-{k}", "value": v} for k, v in sorted(sums.items())]})
+    # The engine source is patched before it is built (scripts/engine-source.sh).
+    patches = sorted((HERE / "engine-patches").glob("*.patch"))
+    if patches:
+        comps.append({"type": "library", "bom-ref": "engine-patches", "name": "ghostty-engine-patches",
+                      "version": (HERE / "engine-patches" / "TREE").read_text().strip(), "licenses": [{"expression": "MIT"}],
+                      "properties": [{"name": "base-commit", "value": (HERE / "engine-patches" / "COMMIT").read_text().strip()},
+                                     {"name": "version-is", "value": "git tree hash of the patched engine source"}] +
+                                    [{"name": f"sha256-{f.name}", "value": sha256(f)} for f in patches]})
     lock_hash = sha256(HERE / "Cargo.lock")
     rootp = pkgs[root]
     sbom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
