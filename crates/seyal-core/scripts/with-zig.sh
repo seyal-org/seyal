@@ -19,8 +19,11 @@ if [ "$(uname -s)" = Darwin ]; then
             cat >&2 <<MSG
 ==> warning: the active macOS SDK is $sdk. Zig $VERSION fails to link against SDK 26.4
     and later with "undefined symbol: _abort / __availability_version_check".
-    If the build fails that way, use Xcode or Command Line Tools 26.3 or older:
+    The SDK's .tbd files list arm64e-macos but not arm64-macos. If the build fails that way,
+    either use Xcode or Command Line Tools 26.3 or older:
       DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer make run
+    or use a patched copy of the SDK (no download): see "macOS SDK 26.4 and later" in
+    docs/engineering.md.
     See https://codeberg.org/ziglang/zig/issues/31658
 MSG
             ;;
