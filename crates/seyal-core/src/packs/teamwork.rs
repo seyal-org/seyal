@@ -3,17 +3,21 @@
 //! existed.
 //!
 //! What it owns now: the routing of its actions, the automatic-dispatch timer (the supervisor
-//! no longer names it), its live objects, its store report and the thaw after a handoff that did
-//! not happen. What stays in core for now (it is shared with core agent state in one lock, so
-//! moving it is not contained): `Runtime::ext` (`agents::Inner`: `tasks`, `fans`, `mail`, `orch`
-//! and the approval routes), the usage ledger field and the teamwork data of the shared `more`
-//! store (`more.teamwork`).
+//! no longer names it), the usage ledger, its `more/` file (`teamwork.json`, the dispatch policy),
+//! the publish confirmations, its live objects, its store report and the thaw after a
+//! handoff that did not happen. What stays in core for now (it is shared with core agent state in
+//! one lock, so moving it is not contained): `Runtime::ext` (`agents::Inner`: `tasks`, `fans`,
+//! `mail`, `orch` and the approval routes).
 //!
 //! Turning the pack off stops coordination, not agents: the agents a task started are core
 //! agents and keep running; no timer of this pack runs while it is off and its actions refuse.
 
 use std::{
-    sync::{Arc, OnceLock, Weak},
+    path::Path,
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -24,25 +28,65 @@ use super::{
     Owner,
     hooks::{PackHooks, StoreStatus},
     owner_of,
+    store_files::TeamworkData,
 };
 use crate::{
-    agents::task::is_terminal,
-    runtime::{CallResult, HANDED_OFF, Runtime},
+    agents::{dispatch, task::is_terminal},
+    runtime::{CallResult, HANDED_OFF, Runtime, more_store::Pack},
+    sync::LockExt,
 };
 
 /// How often automatic dispatch is considered (the supervisor ticks every 100 ms).
 const DISPATCH_EVERY: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
 pub(crate) struct TeamworkPack {
     /// The runtime, noted at boot: hooks without a runtime argument (live objects, store report,
     /// thaw) reach the shared agent state through it. Weak: the runtime owns the pack.
     rt: OnceLock<Weak<Runtime>>,
+    /// The usage ledger (`usage/`), read from disk on first use.
+    pub(crate) usage: crate::usage::Usage,
+    /// `more/teamwork.json`.
+    file: Arc<Pack<TeamworkData>>,
+    /// The open publish confirmations (`publish.confirm`): in memory only, single use.
+    confirms: Mutex<dispatch::Live>,
+    /// An automatic dispatch pass is on the worker pool right now.
+    dispatching: AtomicBool,
 }
 
 impl TeamworkPack {
+    pub(crate) fn new(state_dir: Option<&Path>, file: Arc<Pack<TeamworkData>>) -> Self {
+        Self {
+            rt: OnceLock::new(),
+            usage: crate::usage::Usage::new(state_dir.map(Path::to_path_buf)),
+            file,
+            confirms: Mutex::default(),
+            dispatching: AtomicBool::new(false),
+        }
+    }
+
+    /// Marks an automatic dispatch pass as in flight; false when one already is.
+    pub(crate) fn begin_dispatch(&self) -> bool {
+        !self.dispatching.swap(true, Ordering::AcqRel)
+    }
+
+    pub(crate) fn end_dispatch(&self) {
+        self.dispatching.store(false, Ordering::Release);
+    }
+
     fn runtime(&self) -> Option<Arc<Runtime>> {
         self.rt.get().and_then(Weak::upgrade)
+    }
+}
+
+impl Runtime {
+    /// Teamwork's `more/` file (the dispatch policy).
+    pub(crate) fn teamwork_file(&self) -> &Pack<TeamworkData> {
+        &self.packs.teamwork().file
+    }
+
+    /// The open publish confirmations.
+    pub(crate) fn publish_confirms(&self) -> &Mutex<dispatch::Live> {
+        &self.packs.teamwork().confirms
     }
 }
 
@@ -75,7 +119,7 @@ impl PackHooks for TeamworkPack {
 
     fn call(&self, ctx: &PackRunCtx, action: &str, params: Value) -> CallResult {
         let rt = ctx.as_runtime_arc();
-        // The order the actions were served in before: the ledger, the shared-store families
+        // The order the actions were served in before: the ledger, the families
         // (dispatch, tasks, context), the agent extension table, then the rest of `agent.*`.
         if crate::usage::handles(action) {
             rt.usage_call(action, params)
@@ -97,7 +141,7 @@ impl PackHooks for TeamworkPack {
     fn tick(&self, ctx: &PackRunCtx) {
         if let Ok(admission) = ctx.admit() {
             let _scope = admission.enter();
-            crate::agents::dispatch::auto_tick(ctx.as_runtime_arc());
+            dispatch::auto_tick(ctx.as_runtime_arc());
         }
     }
 
@@ -111,13 +155,23 @@ impl PackHooks for TeamworkPack {
     }
 
     fn store_status(&self) -> StoreStatus {
-        // The agent-state lock (tasks, fans, mail, approval routes). The teamwork data file in
-        // the shared `more` store is still reported by core under `more`.
+        // The agent-state lock (tasks, fans, mail, approval routes). The pack's `more/`
+        // file is reported by core under `more`, with the other five.
         let poisoned = self.runtime().is_some_and(|rt| rt.ext.inner.is_poisoned());
         StoreStatus {
             poisoned: if poisoned { vec!["ext"] } else { vec![] },
             ..Default::default()
         }
+    }
+
+    fn repair(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        crate::unpoison!(out, "more_plive" => self.confirms);
+        out
+    }
+
+    fn standing_work(&self) -> bool {
+        self.file.d.locked().dispatch.policy.mode == "auto"
     }
 
     /// Records are written when they change (`runs/tasks.jsonl`, bounded, one whole line each) and

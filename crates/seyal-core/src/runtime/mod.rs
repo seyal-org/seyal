@@ -189,8 +189,6 @@ pub struct Runtime {
     pub(crate) packs: crate::packs::hooks::PackRegistry,
     /// The administrator device policy, read once at construction (`device_policy`).
     pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
-    /// The usage ledger (`usage/`), loaded on first use.
-    pub(crate) usage: crate::usage::Usage,
     last_auto_detect: Mutex<Instant>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
@@ -518,6 +516,9 @@ impl Runtime {
             crate::settings::Settings::load_for_install(settings_file, existing_install);
         settings.install_locks(device_policy.values());
         let claimed = claim.is_some();
+        // The six `more/` files are opened together: the split of an older build's single file is
+        // atomic. Core keeps its own and the packs get theirs.
+        let (more, pack_files) = crate::packs::store_files::open(state_dir.clone());
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
@@ -571,8 +572,7 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
-            usage: crate::usage::Usage::new(state_dir.clone()),
-            more: Arc::new(crate::runtime::families::State::new(state_dir.clone())),
+            more: Arc::new(more),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
                 reserved: hwm,
@@ -597,7 +597,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone()),
+            packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone(), pack_files),
             device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
@@ -835,11 +835,17 @@ impl Runtime {
     pub(crate) fn release_state_lock(&self) {
         // What a failed save left unwritten goes to disk first: the successor reads the files.
         self.flush_stores();
+        self.tokens().retry_save();
+        self.more.retry_saves();
+        self.packs.retry_saves(self);
+        self.retry_save_there();
         // From here the successor owns the files: a change this runtime still accepts is kept in
         // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
         // lifts it if the handoff does not happen.
         // Each pack's stores freeze themselves (a store not opened yet is frozen when it opens).
         self.packs.freeze(self, HANDED_OFF);
+        self.more.freeze(HANDED_OFF);
+        self.tokens().freeze(HANDED_OFF);
         {
             let s = self.settings_w.hold();
             self.settings
@@ -910,6 +916,8 @@ impl Runtime {
                 // Ours again: lift the freeze and write what memory holds (a change that was
                 // refused or dropped while handed off may have reached memory first).
                 self.packs.thaw(self, HANDED_OFF);
+                self.more.thaw(HANDED_OFF);
+                self.tokens().thaw(HANDED_OFF);
                 {
                     let s = self.settings_w.hold();
                     let mut st = self.settings.locked();
@@ -930,6 +938,7 @@ impl Runtime {
                 }
                 self.save_layout();
                 self.flush_stores();
+                self.retry_save_there();
                 // Tasks and approvals changed meanwhile are written by the Teamwork pack's thaw.
             }
             Err(e) => {
@@ -1044,13 +1053,11 @@ impl Runtime {
             "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
             "faults" => self.st.faults, "redact" => self.st.redact, "redact_store" => self.st.redact_store,
             "host_seen" => self.st.host_seen, "clipboard" => self.st.clipboard,
-            "more_live" => self.more.live, "more_plive" => self.more.plive,
-            "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
+            "more_live" => self.more.live, "more_rlive" => self.more.rlive,
             "more_observed" => self.more.observed,
         );
-        out.extend(self.packs.repair(self));
+        out.extend(self.packs.repair());
         out.extend(self.sx.repair());
-        out.extend(self.px_pack().repair());
         out
     }
 

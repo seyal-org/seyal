@@ -30,8 +30,9 @@ impl Runtime {
         let before = s.snapshot();
         let marks = before.screen.commands_finished > 0 || !before.screen.marks.is_empty();
         let done0 = before.screen.commands_finished;
-        self.record_input(id, format!("{cmd}\r").into_bytes(), false);
-        s.write_raw(format!("{cmd}\r").into_bytes());
+        let line = format!("{cmd}\r").into_bytes();
+        self.note_session_input(id, &line, false);
+        s.write_raw(line);
         let end = Instant::now() + timeout;
         let mut last_gen = before.generation;
         let mut last_change = Instant::now();
@@ -220,7 +221,7 @@ impl Runtime {
                     ));
                 }
                 let path = self.authorize_write(&path)?;
-                if self.sx.captures.locked().contains_key(id) {
+                if self.session_records().captures.locked().contains_key(id) {
                     return Err(err(
                         "conflict",
                         format!("{id} is already being captured; capture.stop first"),
@@ -291,7 +292,7 @@ impl Runtime {
                 let progress = Arc::new(Mutex::new(capture::Progress::default()));
                 let (tap, writer) = capture::tap(f, max, progress.clone(), redact);
                 s.set_tap(Some(tap));
-                self.sx.captures.locked().insert(
+                self.session_records().captures.locked().insert(
                     id.into(),
                     capture::Active {
                         path: path.clone(),
@@ -319,7 +320,7 @@ impl Runtime {
             "capture.stop" => {
                 let id = need(p, "session")?;
                 let a = self
-                    .sx
+                    .session_records()
                     .captures
                     .locked()
                     .remove(id)
@@ -360,7 +361,7 @@ impl Runtime {
                 let parent = self.hold_write_parent(&dir)?;
                 if p["confirm"] != true {
                     let active: Vec<PathBuf> = self
-                        .sx
+                        .session_records()
                         .captures
                         .locked()
                         .values()
@@ -383,7 +384,7 @@ impl Runtime {
                 Ok(json!({"dir": dir, "deleted": gone}))
             }
             _ => {
-                let c = self.sx.captures.locked();
+                let c = self.session_records().captures.locked();
                 Ok(json!(c.iter().map(|(s, a)| {
                     let g = a.progress.locked();
                     json!({"session": s, "path": a.path, "bytes": g.bytes, "max_bytes": a.max, "redact": a.redact, "truncated": g.truncated, "error": g.failed})
@@ -401,7 +402,7 @@ impl Runtime {
         age: Option<u64>,
     ) -> Vec<String> {
         let active: Vec<PathBuf> = self
-            .sx
+            .session_records()
             .captures
             .locked()
             .values()

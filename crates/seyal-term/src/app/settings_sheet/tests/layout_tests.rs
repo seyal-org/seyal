@@ -931,8 +931,9 @@ fn durations_read_in_the_largest_whole_unit() {
 
 #[test]
 fn the_tab_placement_control_and_the_hint_delay_slider_sit_beside_their_text() {
-    if !crate::app::gpu::text_measure::install_system_ui_for_tests() {
-        crate::test_support::skipped("no usable UI face on this machine");
+    // The contract is measured in the macOS system UI face; the wider faces on Linux stack this row.
+    if !cfg!(target_os = "macos") || !crate::app::gpu::text_measure::install_system_ui_for_tests() {
+        crate::test_support::skipped("needs the macOS system UI face");
         return;
     }
     let app = open();

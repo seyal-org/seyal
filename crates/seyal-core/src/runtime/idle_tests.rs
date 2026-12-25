@@ -24,26 +24,58 @@ fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     panic!("{what}");
 }
 
-/// A launcher link the shipped manifest knows by name, pointing at `sleep`, the way installers
-/// lay out their launchers.
+/// The program the launcher link points to and its arguments. `sleep` where it is a program of its
+/// own; a shell where it is only one applet of a multicall binary (a Rust coreutils), because that
+/// binary refuses to run under the link's name. The shell keeps a `sleep` child in front of the
+/// terminal for 30 seconds and stays the foreground program itself.
+fn link_target() -> (std::path::PathBuf, Vec<&'static str>) {
+    static OWN_PROGRAM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    let sleep = std::path::Path::new("/bin/sleep");
+    // Asked by running it: its path (`/usr/lib/cargo/bin/coreutils/sleep`) does not say.
+    let own_program = *OWN_PROGRAM.get_or_init(|| {
+        let dir = crate::test_support::unique_dir("autodetect-probe");
+        let probe = dir.join("claude");
+        let ran = std::fs::create_dir_all(&dir).is_ok()
+            && std::os::unix::fs::symlink(sleep, &probe).is_ok()
+            && std::process::Command::new(&probe)
+                .arg("0")
+                .output()
+                .is_ok_and(|out| out.status.success());
+        let _ = crate::test_support::remove_own(&dir);
+        ran
+    });
+    if own_program {
+        (sleep.to_path_buf(), vec!["30"])
+    } else {
+        ("/bin/sh".into(), vec!["-c", "sleep 30; :"])
+    }
+}
+
+/// A launcher link the shipped manifest knows by name, the way installers lay out their launchers.
 fn known_program_link(dir: &std::path::Path) -> std::path::PathBuf {
     let link = dir.join("claude");
-    std::os::unix::fs::symlink("/bin/sleep", &link).unwrap();
+    std::os::unix::fs::symlink(link_target().0, &link).unwrap();
     link
+}
+
+fn known_program_argv(link: &std::path::Path) -> serde_json::Value {
+    let mut argv = vec![link.to_str().unwrap()];
+    argv.extend(link_target().1);
+    json!(argv)
 }
 
 #[test]
 fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with_its_session() {
     let rt = Runtime::new();
     // The agent is started through a link, the way installers lay out their launchers: the real
-    // file is called `sleep`, the name it is run under is `claude`.
+    // file has another name, the name it is run under is `claude`.
     let dir = crate::test_support::unique_dir("autodetect-link");
     std::fs::create_dir_all(&dir).unwrap();
     let link = known_program_link(&dir);
     let sid = rt
         .call(
             "session.create",
-            json!({"argv": [link.to_str().unwrap(), "30"], "cols": 80, "rows": 24}),
+            json!({"argv": known_program_argv(&link), "cols": 80, "rows": 24}),
         )
         .expect("session")["session"]
         .as_str()
@@ -57,7 +89,7 @@ fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with
     // foreground process still runs the host's own executable under the link's name. The exec
     // that follows legitimately changes the program and costs one more lookup, so the baseline is
     // taken once the cache holds the executable the link points to.
-    let program = std::fs::canonicalize("/bin/sleep")
+    let program = std::fs::canonicalize(link_target().0)
         .unwrap()
         .file_name()
         .unwrap()
@@ -95,7 +127,7 @@ fn a_session_that_already_holds_an_agent_gets_no_second_record_from_detection() 
     let dir = crate::test_support::unique_dir("autodetect-occupant");
     std::fs::create_dir_all(&dir).unwrap();
     let link = known_program_link(&dir);
-    let argv = json!([link.to_str().unwrap(), "30"]);
+    let argv = known_program_argv(&link);
     // One agent started on purpose, and one program that only detection will see.
     let mine = rt
         .call(
@@ -161,7 +193,7 @@ fn an_agent_started_on_a_known_program_is_not_detected_a_second_time() {
     let link = known_program_link(&dir);
     rt.call(
         "agent.start",
-        json!({"name": "helper", "kind": "custom", "argv": [link.to_str().unwrap(), "30"]}),
+        json!({"name": "helper", "kind": "custom", "argv": known_program_argv(&link)}),
     )
     .expect("agent");
     // Long enough for the program to exec under its known name and be seen from the foreground.

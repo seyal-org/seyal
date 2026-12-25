@@ -110,8 +110,8 @@ impl App {
     pub(super) fn copy_selection(&mut self, clipboard: &mut impl Clipboard) {
         if let Some(session) = self.active_session() {
             let selection = self.call("session.selection", json!({"session":session}));
-            if let Some(text) = selection["text"].as_str() {
-                let _ = clipboard.set_text(text);
+            if let Some(text) = selection["text"].as_str().filter(|text| !text.is_empty()) {
+                self.copy_text(clipboard, "The selection", text);
             }
         }
     }
@@ -754,13 +754,6 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Hints {
-            let copy_hint = |item: &Value| {
-                item["text"].as_str().is_some_and(|text| {
-                    arboard::Clipboard::new()
-                        .and_then(|mut clipboard| clipboard.set_text(text.to_owned()))
-                        .is_ok()
-                })
-            };
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
                 WinitKey::Named(NamedKey::ArrowDown) => {
@@ -771,8 +764,13 @@ impl App {
                     self.selected = self.selected.saturating_sub(1)
                 }
                 WinitKey::Named(NamedKey::Enter) => {
-                    if let Some(item) = self.hint_results.get(self.selected) {
-                        let _ = copy_hint(item);
+                    if let Some(text) = self
+                        .hint_results
+                        .get(self.selected)
+                        .and_then(|item| item["text"].as_str())
+                        .map(str::to_owned)
+                    {
+                        self.copy_hint(&text);
                     }
                 }
                 WinitKey::Character(ref c) if c.eq_ignore_ascii_case("o") => {
@@ -787,8 +785,13 @@ impl App {
                     if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() && c != "0" =>
                 {
                     let index = c.parse::<usize>().unwrap_or(0).saturating_sub(1);
-                    if let Some(item) = self.hint_results.get(index) {
-                        let _ = copy_hint(item);
+                    if let Some(text) = self
+                        .hint_results
+                        .get(index)
+                        .and_then(|item| item["text"].as_str())
+                        .map(str::to_owned)
+                    {
+                        self.copy_hint(&text);
                     }
                 }
                 _ => {}
@@ -1031,8 +1034,16 @@ impl App {
                             }
                             let _ = self.rt.call("copymode.cancel", json!({"session":session}));
                         }
-                        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                            let _ = clipboard.set_text(copied.join("\n"));
+                        // Nothing yanked leaves the clipboard as it was.
+                        if !copied.is_empty() {
+                            let text = copied.join("\n");
+                            if self.copy_text(
+                                &mut crate::clipboard::RealClipboard,
+                                "The yanked text",
+                                &text,
+                            ) {
+                                self.confirm("Copied");
+                            }
                         }
                         self.copy_mode = false;
                         self.copy_sessions.clear();

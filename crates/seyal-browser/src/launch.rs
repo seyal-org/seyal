@@ -140,15 +140,16 @@ pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     // SAFETY: the closure runs in the forked child before exec and calls only async-signal-safe
     // functions (fcntl, dup2, close) on `cin`/`cout`, which are open in the child: the parent keeps
-    // both open until `spawn` returns. Each is first copied to 10 or above, so the dup2 onto 3 and 4
-    // never overwrites the other end and is never a no-op that would keep close-on-exec set. The
-    // copies are closed afterwards: `F_DUPFD` leaves them open across exec, and a helper that
-    // inherits them would keep the pipe open after the browser process itself has died.
+    // both open until `spawn` returns. Each is first copied to 10 or above with close-on-exec, so
+    // the dup2 onto 3 and 4 never overwrites the other end and is never a no-op that would keep
+    // close-on-exec set. The copies are closed afterwards so they cannot survive exec even if
+    // close-on-exec did not apply; a helper that inherited them would keep the pipe open after
+    // the browser process itself has died.
     unsafe {
         cmd.pre_exec(move || {
             let (a, b) = (
-                libc::fcntl(cin, libc::F_DUPFD, 10),
-                libc::fcntl(cout, libc::F_DUPFD, 10),
+                libc::fcntl(cin, libc::F_DUPFD_CLOEXEC, 10),
+                libc::fcntl(cout, libc::F_DUPFD_CLOEXEC, 10),
             );
             if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
                 return Err(std::io::Error::last_os_error());
@@ -270,7 +271,7 @@ mod tests {
     #[test]
     fn the_child_inherits_the_pipe_only_on_descriptors_3_and_4() {
         use std::os::unix::fs::PermissionsExt;
-        // Hold extra files so `F_DUPFD` would place leftover copies well above 19 if they leaked.
+        // Hold extra files so leftover pipe copies would land well above 19 if they leaked.
         let held: Vec<_> = (0..40).map(|_| File::open("/dev/null").unwrap()).collect();
         let dir = std::env::temp_dir().join(format!(
             "seyal-browser-fds-{}-{}",

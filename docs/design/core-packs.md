@@ -1,10 +1,10 @@
 # Core and packs — proposed architecture
 
-**Status:** design for owner and independent design review; **partly built on `core/packs`** (unreleased integration branch), nothing of it on `main`. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
+**Status:** design for owner and independent design review; **partly built**; the pack framework and packs from `core/packs` are now on `main`, unreleased. See "Where it stands" below. It changes authority (who may switch a pack), compatibility (a new refusal, a store layout) and recovery (per-pack stores), so it needs an accepted decision before code. Companions: [leadership roadmap](leadership-roadmap.md), [frozen formats](frozen-formats.md), [intentional differences](intentional-differences.md) (D-07 records the pack choices).
 
 **Baseline:** `main` at `1603c5005`; built state read on `core/packs` at `8d4285b0c`, 2026-12-23. Findings are from reading code and docs. Nothing was run or measured for this note. Sections 1 to 13 describe the design as written against `main`.
 
-**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).**
+**Where it stands (labels: main / `core/packs` unreleased / named branch not yet integrated / designed only).** The table is as read on 2026-12-23, before the merge to `main`.
 
 | Part | State |
 |---|---|
@@ -103,8 +103,12 @@ Core defines a small set of extension points. Packs register; core iterates over
 | `handles(action)` / `call` | The per-domain arms in the central dispatch |
 | `on_event(event)` | Every emitted event going straight to plugin dispatch |
 | `on_session_end(session)` | Session end scanning the task table |
+| `on_session_input(session, bytes)` | Every input action adding to a tape recording. Asked of every pack, on or off, with no settings lock on the input path |
+| `on_session_forget(session)` | `session.close` dropping recordings and captures before it proceeds. Asked of every pack, on or off |
 | `tick(now)` with a declared interval | Supervisor and scheduler loops calling job, timeline and dispatch sweeps |
-| `health()`, `flush()`, `retry_saves()`, `repair()` | Persistence code naming each pack store |
+| `health()`, `flush()`, `retry_saves()` | Persistence code naming each pack store |
+| `repair()` | Core clearing a pack's locks after a contained panic. Asked of every pack, on or off |
+| `standing_work()` | `power.report` reading the schedules and the dispatch policy. Asked of every pack, on or off |
 | `freeze()`, `rollback(store)` | State-lock and rollback paths naming work and more |
 | `privacy_delete(kinds)` | The fixed list of stores privacy erases |
 | `shutdown()` | Shutdown naming jobs, power and more |
@@ -187,7 +191,7 @@ Today each source file is mapped to a domain, and the documented layer order put
 The architecture test sees only imports. It states that calls through `Runtime` methods defined in another domain's file are invisible to it. Enforcement therefore needs both of these:
 
 - Pack state leaves the `Runtime` struct for per-pack slots that core holds as opaque values, so a core file cannot reach a pack field.
-- A test profile runs the core suite with every pack off. This is the real proof that core does not depend on a pack.
+- A test profile runs the core suite with every pack off. This is the real proof that core does not depend on a pack. `scripts/test-core-only.sh` is that profile (see `docs/engineering.md`).
 
 Known core-to-pack edges at the baseline, grouped by fix:
 

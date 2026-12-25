@@ -5,7 +5,7 @@ use super::{keys::physical, *};
 impl VtEngine {
     /// Updates the default blink, leaving any active DECSCUSR override in effect.
     pub(crate) fn set_default_cursor_blink(&mut self, blink: bool) -> Result<()> {
-        self.terminal.set_default_cursor_blink(Some(blink))?;
+        self.terminal.enable_default_cursor_blink(blink)?;
         Ok(())
     }
 }
@@ -60,8 +60,8 @@ impl Engine for VtEngine {
             None => return false,
         };
         self.terminal
-            .scroll_viewport(ScrollViewport::Delta(y as isize - top as isize));
-        true
+            .scroll_viewport(ScrollViewport::Delta(y as isize - top as isize))
+            .is_ok()
     }
 
     fn cwd(&self) -> Option<String> {
@@ -110,7 +110,7 @@ impl Engine for VtEngine {
         {
             return None;
         }
-        let data = image.data().ok()?;
+        let data = image.data().ok()??;
         let rgba: Vec<u8> = match image.format().ok()? {
             ImageFormat::Rgba => data.to_vec(),
             ImageFormat::Rgb => data
@@ -183,12 +183,13 @@ impl Engine for VtEngine {
             Scroll::Top => ScrollViewport::Top,
             Scroll::Bottom => ScrollViewport::Bottom,
         };
-        self.terminal.scroll_viewport(viewport);
+        // Scrolling only fails for a kind of movement the engine does not know.
+        let _ = self.terminal.scroll_viewport(viewport);
     }
 
     fn select(&mut self, select: Select) -> Result<()> {
         let point = |x: u16, y: u16| -> Result<Point> {
-            Ok(Point::Viewport(PointCoordinate {
+            Ok(Point::Viewport(Coordinate {
                 x: x.min(self.terminal.cols()?.saturating_sub(1)),
                 y: u32::from(y.min(self.terminal.rows()?.saturating_sub(1))),
             }))
@@ -224,7 +225,7 @@ impl Engine for VtEngine {
         };
         let a = span(&self.terminal, anchor, *unit)?;
         let b = span(&self.terminal, self.terminal.grid_ref(here)?, *unit)?;
-        let order = |p: &PointCoordinate| (p.y, p.x);
+        let order = |p: &Coordinate| (p.y, p.x);
         let start = if order(&a[0]) <= order(&b[0]) {
             a[0]
         } else {
@@ -236,11 +237,12 @@ impl Engine for VtEngine {
             b[1]
         };
         let selection = Selection::new(
+            &self.terminal,
             self.terminal.grid_ref(Point::Screen(start))?,
             self.terminal.grid_ref(Point::Screen(end))?,
             false,
         );
-        self.terminal.set_selection(Some(&selection))?;
+        self.terminal.set_selection(Some(selection))?;
         Ok(())
     }
 
@@ -260,37 +262,26 @@ impl Engine for VtEngine {
         let start = end.saturating_sub(count as u64 - 1);
         let clamp = |v: u64| u32::try_from(v).unwrap_or(u32::MAX);
         let sel = Selection::new(
-            self.terminal.grid_ref(Point::Screen(PointCoordinate {
+            &self.terminal,
+            self.terminal.grid_ref(Point::Screen(Coordinate {
                 x: 0,
                 y: clamp(start),
             }))?,
-            self.terminal.grid_ref(Point::Screen(PointCoordinate {
+            self.terminal.grid_ref(Point::Screen(Coordinate {
                 x: cols - 1,
                 y: clamp(end),
             }))?,
             false,
         );
-        let options = FormatOptions::new()
-            .with_emit_format(if styled { Format::Vt } else { Format::Plain })
-            .with_selection(&sel)
-            .with_unwrap(unwrap)
-            .with_trim(true);
-        let bytes = self.terminal.format_selection_alloc(None, options)?;
-        Ok((
-            bytes
-                .map(|b| String::from_utf8_lossy(&b).into_owned())
-                .unwrap_or_default(),
-            total,
-        ))
+        let format = if styled { Format::Vt } else { Format::Plain };
+        Ok((format_text(&self.terminal, sel, format, unwrap)?, total))
     }
 
     fn selected_text(&mut self) -> Result<Option<String>> {
-        let options = FormatOptions::new()
-            .with_emit_format(Format::Plain)
-            .with_unwrap(true)
-            .with_trim(true);
-        let bytes = self.terminal.format_selection_alloc(None, options)?;
-        Ok(bytes.map(|b| String::from_utf8_lossy(&b).into_owned()))
+        let Some(sel) = self.terminal.selection()? else {
+            return Ok(None);
+        };
+        Ok(Some(format_text(&self.terminal, sel, Format::Plain, true)?))
     }
 
     fn encode_mouse(&mut self, event: &MouseEvent) -> Result<Vec<u8>> {
@@ -338,7 +329,7 @@ impl Engine for VtEngine {
                 padding_bottom: 0,
                 padding_right: 0,
                 padding_left: 0,
-            })
+            })?
             .set_any_button_pressed(event.button.is_some() && event.action != MouseAction::Release)
             .encode_to_vec(&out, &mut bytes)?;
         Ok(bytes)
@@ -360,8 +351,8 @@ impl Engine for VtEngine {
             return Ok(());
         };
         let mut palette = Palette::default();
-        for (slot, colour) in palette.0.iter_mut().zip(theme.ansi) {
-            *slot = c(colour);
+        for (index, colour) in (0..).zip(theme.ansi) {
+            palette.set(PaletteIndex(index), c(colour));
         }
         let mut preserve = PaletteMask::new();
         for (&index, &colour) in theme.palette.indexed.range(16..) {
@@ -399,7 +390,7 @@ impl Engine for VtEngine {
         };
         self.terminal
             .set_default_cursor_style(Some(style))?
-            .set_default_cursor_blink(Some(blink))?;
+            .enable_default_cursor_blink(blink)?;
         // DECSCUSR 0 selects the default now, rather than at the next reset.
         self.terminal.vt_write(b"\x1b[0 q");
         Ok(())
@@ -554,9 +545,9 @@ impl Engine for VtEngine {
             None
         };
         let cursor_style = match snapshot.cursor_visual_style()? {
-            CursorVisualStyle::Bar => ApiCursorStyle::Bar,
-            CursorVisualStyle::Underline => ApiCursorStyle::Underline,
-            CursorVisualStyle::BlockHollow => ApiCursorStyle::Hollow,
+            CursorStyle::Bar => ApiCursorStyle::Bar,
+            CursorStyle::Underline => ApiCursorStyle::Underline,
+            CursorStyle::BlockHollow => ApiCursorStyle::Hollow,
             _ => ApiCursorStyle::Block,
         };
         let cursor_blink = snapshot.cursor_blinking()?;
@@ -570,7 +561,7 @@ impl Engine for VtEngine {
             self.prompts
                 .iter()
                 .filter_map(|p| {
-                    let at = p.at.point(PointSpace::Viewport).ok().flatten()?;
+                    let at = p.at.point(Space::Viewport).ok().flatten()?;
                     // Rows past the viewport's end are reported, not refused.
                     Some(PromptMark {
                         row: u16::try_from(at.y).ok().filter(|_| at.y < height)?,
@@ -603,7 +594,8 @@ impl Engine for VtEngine {
             // Programs choose this text; it ends up in window and tab titles.
             title: self
                 .terminal
-                .title()?
+                .title()
+                .map(String::from_utf8_lossy)?
                 .chars()
                 .filter(|c| !c.is_control())
                 .take(200)
@@ -657,7 +649,7 @@ impl Engine for VtEngine {
 
     fn hyperlink_at(&mut self, x: u16, y: u16) -> Result<Option<String>> {
         const MAX_URI: usize = 8192;
-        let at = Point::Viewport(PointCoordinate {
+        let at = Point::Viewport(Coordinate {
             x: x.min(self.terminal.cols()?.saturating_sub(1)),
             y: u32::from(y.min(self.terminal.rows()?.saturating_sub(1))),
         });
@@ -787,6 +779,64 @@ impl Engine for VtEngine {
         }
         Ok(out)
     }
+}
+
+/// The text of `selection`, without trailing blanks. `unwrap` joins lines the terminal wrapped.
+fn format_text(
+    terminal: &Terminal<'static>,
+    selection: Selection<'_>,
+    format: Format,
+    unwrap: bool,
+) -> Result<String> {
+    let mut formatter = Formatter::new(terminal)?;
+    formatter
+        .set_format(format)?
+        .set_extras(Extras::DEFAULT)?
+        .set_unwrap(unwrap)?
+        .set_trim(true)?
+        .set_selection(Some(selection))?;
+    let bytes = formatter.format_alloc(None)?;
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(match format {
+        Format::Vt => text_and_styles(&text),
+        _ => text.into_owned(),
+    })
+}
+
+/// Styled text as Seyal hands it out: text, colours and attributes. It is read as well as
+/// replayed, so the engine's steps over blank cells (`CSI <n> C`) become spaces, which keep words
+/// apart for a reader that drops the escape sequences, and link targets (OSC 8), which such a
+/// reader would never see, are left out.
+fn text_and_styles(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\x1b') {
+        let (before, sequence) = rest.split_at(at);
+        out.push_str(before);
+        if let Some((_, after)) = sequence
+            .strip_prefix("\x1b]8;")
+            .and_then(|link| link.split_once("\x1b\\"))
+        {
+            rest = after;
+            continue;
+        }
+        if let Some(body) = sequence.strip_prefix("\x1b[") {
+            let digits = body.bytes().take_while(u8::is_ascii_digit).count();
+            // A step is never wider than the grid, whose width is a u16.
+            if let (Ok(n), Some(after)) = (
+                body[..digits].parse::<u16>(),
+                body[digits..].strip_prefix('C'),
+            ) {
+                out.extend(std::iter::repeat_n(' ', usize::from(n)));
+                rest = after;
+                continue;
+            }
+        }
+        out.push('\x1b');
+        rest = &sequence[1..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The control code of Ctrl plus a character, as a terminal sends it.

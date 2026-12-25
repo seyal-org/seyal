@@ -353,6 +353,8 @@ fn a_remote_mutation_runs_to_completion_when_its_caller_leaves() {
     // SAFETY: set before this test starts any thread that reads it; no other test here runs ssh.
     unsafe { std::env::set_var("SEYAL_SSH", &ssh) };
     let rt = Runtime::new();
+    let probe = json!({"host": "ok.example", "command": "true", "timeout_ms": 60_000});
+    rt.call("remote.exec", probe).expect("the fake ssh answers");
     let (sock, g) = serve(&rt, "mutation");
     for (i, how) in ["close", "half-close"].into_iter().enumerate() {
         let marker = dir.join(format!("marker-{i}"));

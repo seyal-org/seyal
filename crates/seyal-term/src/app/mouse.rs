@@ -812,6 +812,7 @@ impl App {
                         "session.select",
                         json!({"session":v.session,"select":{"Extend":{"x":cx,"y":cy}}}),
                     );
+                    self.selection_to_finish = Some(v.session.clone());
                     self.selecting = Some(v.session);
                 } else {
                     let clicks = self
@@ -832,6 +833,7 @@ impl App {
                         json!({"session":v.session,"select":{"Start":{"x":cx,"y":cy,"unit":unit}}}),
                     );
                     self.click_to_move = (clicks == 1).then(|| (v.session.clone(), cx, cy));
+                    self.selection_to_finish = Some(v.session.clone());
                     self.selecting = (clicks == 1).then_some(v.session);
                 }
             }
@@ -1290,6 +1292,13 @@ impl App {
             return;
         }
         self.selecting = None;
+        // The selection is done: Core copies it when copy-on-release is on (the text then reaches
+        // the system clipboard through `clipboard.written`).
+        if let Some(session) = self.selection_to_finish.take() {
+            let _ = self
+                .rt
+                .call("session.select_end", json!({"session":session}));
+        }
         // A click released where it was pressed (no drag) moves the shell's cursor; Core
         // decides whether that cell is on the command line.
         if let Some((session, x, y)) = self.click_to_move.take()

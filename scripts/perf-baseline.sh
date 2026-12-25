@@ -32,6 +32,15 @@ for pair in runs:$runs timeout-secs:$timeout max-busy:$busy; do
     case ${pair#*:} in '' | *[!0-9]*) echo "perf-baseline: --${pair%%:*} must be a non-negative integer" >&2; exit 2 ;; esac
 done
 [ "$runs" -ge 1 ] || { echo "perf-baseline: --runs must be a positive integer" >&2; exit 2; }
+# An older revision checked out inside this repository would inherit this checkout's cargo config,
+# and with it this checkout's engine, while being recorded as the old commit. Refuse that.
+case $tree/ in
+    "$here"/?*)
+        [ -f "$tree/.cargo/config.toml" ] || [ ! -f "$here/.cargo/config.toml" ] || {
+            echo "perf-baseline: $tree has no cargo config of its own and sits inside $here, so it would be built with this checkout's engine. Check it out outside the repository." >&2
+            exit 2
+        } ;;
+esac
 
 fail=0
 die() { echo "perf-baseline: $*" >&2; exit 1; }
@@ -48,7 +57,12 @@ sha=$(git -C "$tree" rev-parse --short=12 HEAD) || die "$tree is not a git check
 [ -n "$out" ] || out=$tree/target/perf/$sha-$(date +%Y%m%dT%H%M%S)
 mkdir -p "$out" || die "cannot create $out"
 bin=$tree/target/release
-withzig() { sh "$here/crates/seyal-core/scripts/with-zig.sh" "$@"; }
+# Each revision's engine needs the Zig that revision pins, so its own script is used.
+zigsh=$here/crates/seyal-core/scripts/with-zig.sh
+for own in "$tree/crates/seyal-core/scripts/with-zig.sh" "$tree/seyal-core/scripts/with-zig.sh"; do
+    [ ! -f "$own" ] || { zigsh=$own; break; }
+done
+withzig() { sh "$zigsh" "$@"; }
 copied=none
 
 # Build (locked) the products and, if the revision lacks it, the PTY example from this repo.
@@ -63,6 +77,10 @@ if [ "$build" = 1 ]; then
         cp "$here/crates/seyal-core/examples/pty_flood.rs" "$tree/$core_dir/examples/" || die "cannot copy the PTY example"
         copied="$core_dir/examples/pty_flood.rs copied untracked from $(git -C "$here" rev-parse --short=12 HEAD)"
         echo "perf-baseline: copied $core_dir/examples/pty_flood.rs into $tree (untracked; the revision is unchanged)"
+    fi
+    # The engine this revision names in its own cargo config.
+    if [ -f "$tree/$core_dir/scripts/engine-source.sh" ]; then
+        withzig sh scripts/engine-source.sh || die "cannot prepare the engine source in $tree"
     fi
     echo "perf-baseline: building $sha with rustc $chan (log: $out/build.log)"
     # with-zig.sh re-enters its own directory, so pass the tree explicitly.

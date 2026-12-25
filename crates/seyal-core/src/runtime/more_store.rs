@@ -13,7 +13,7 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, atomic::AtomicU64},
+    sync::{Mutex, MutexGuard, atomic::AtomicU64},
 };
 
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
@@ -22,6 +22,8 @@ use serde_json::{Map, Value, json};
 use crate::{
     lockrank::{Ranked, rank},
     private,
+    proto::ErrorBody,
+    runtime::{HANDED_OFF, err, refuse_if_handed_off},
     store_schema::{self, StoreStatus},
     sync::LockExt,
 };
@@ -36,6 +38,16 @@ pub const FILE_VERSION: u32 = 1;
 pub const MARKER_FILE: &str = "more.json";
 /// The exact bytes of the single file as it was before the split; `state.rollback` restores it.
 pub const PRE_SPLIT_FILE: &str = "more.json.pre-split";
+
+/// What became of a save.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Saved {
+    /// The file covers the change, or the disk refused it (`write_error` says so and the retry
+    /// timer writes it again), or there is no file.
+    Done,
+    /// The file is frozen: the change is in memory only.
+    Dropped,
+}
 
 /// One owner's file: its name, and the field paths (inside the owner's data) that are local to
 /// this machine.
@@ -167,7 +179,7 @@ fn stored_id(file: &Path) -> Option<String> {
 
 /// What a store file needs from outside its owner: the freeze, status and write lock the
 /// runtime reads for health, drop reports and rollback.
-pub(crate) trait StoreFile: Sync {
+pub(crate) trait StoreFile: Send + Sync {
     fn name(&self) -> &'static str;
     fn store_status(&self) -> &Mutex<StoreStatus>;
     fn write_lock(&self) -> &Ranked<u64>;
@@ -300,15 +312,51 @@ impl<T: Serialize + DeserializeOwned + Default> Pack<T> {
         self.save_written.locked()
     }
 
+    /// The data, to change it on request: refused once the file belongs to a successor, like a
+    /// settings or work change. Follow it with [`Pack::commit`]. Background records take `d` and
+    /// `save` instead (dropped while handed off, written if the state comes back).
+    pub(crate) fn edit(&self) -> Result<MutexGuard<'_, T>, ErrorBody> {
+        let d = self.d.locked();
+        refuse_if_handed_off(&self.store.locked().frozen)?;
+        Ok(d)
+    }
+
+    /// Persists a requested change before it is acknowledged. A change that a handoff dropped
+    /// (it landed between `edit` and the write) is never acknowledged: memory holds it, and it is
+    /// written only if the state comes back.
+    pub(crate) fn commit(&self) -> Result<(), ErrorBody> {
+        // The second try covers a handoff that was taken back in between.
+        for _ in 0..2 {
+            if self.write() == Saved::Done || !self.handed_off() {
+                return Ok(());
+            }
+        }
+        Err(err(
+            "outcome_uncertain",
+            "the change was not written; it may or may not be applied if the daemon continues: check before retrying",
+        ))
+    }
+
+    /// Whether the file belongs to a successor now.
+    pub(crate) fn handed_off(&self) -> bool {
+        self.store.locked().frozen.as_deref() == Some(HANDED_OFF)
+    }
+
     /// Persists after a mutation. Failure is not fatal: state stays in memory.
     pub fn save(&self) {
+        self.write();
+    }
+
+    fn write(&self) -> Saved {
         use std::sync::atomic::Ordering::SeqCst;
-        let Some(file) = &self.file else { return };
+        let Some(file) = &self.file else {
+            return Saved::Done;
+        };
         {
             let mut st = self.store.locked();
             if st.frozen.is_some() {
                 st.note_dropped();
-                return;
+                return Saved::Dropped;
             }
         }
         // Copy under the data lock, write after releasing it; a ticket taken under the lock
@@ -329,25 +377,29 @@ impl<T: Serialize + DeserializeOwned + Default> Pack<T> {
             st.frozen
                 .get_or_insert_with(|| crate::runtime::POISONED.into());
             st.note_dropped();
-            return;
+            return Saved::Dropped;
         }
-        let Ok(v) = snap else { return };
+        let Ok(v) = snap else { return Saved::Done };
         let mut written = self.save_written.locked();
         if ticket <= *written {
-            return;
+            return Saved::Done;
         }
-        // Checked under the write lock, which `rollback` takes while freezing.
-        if self.store.locked().frozen.is_some() {
-            self.store.locked().note_dropped();
-            return;
+        // Checked under the write lock, which `rollback` and a handoff take while freezing.
+        {
+            let mut st = self.store.locked();
+            if st.frozen.is_some() {
+                st.note_dropped();
+                return Saved::Dropped;
+            }
         }
         *written = ticket;
         let r = store_schema::write(file, PACK_SCHEMA, &v);
         self.store.locked().note_write(&r);
+        Saved::Done
     }
 }
 
-impl<T: Serialize + DeserializeOwned + Default + Send> StoreFile for Pack<T> {
+impl<T: Serialize + DeserializeOwned + Default + Send + 'static> StoreFile for Pack<T> {
     fn name(&self) -> &'static str {
         self.spec.name
     }

@@ -95,6 +95,7 @@ impl Runtime {
                             "command": k.command.first().into_iter().collect::<Vec<_>>(),
                             "mcp_list": k.mcp_list,
                             "mcp_add": k.mcp_add,
+                            "mcp_remove": k.mcp_remove,
                             "order": k.order,
                         })))
                         .collect();

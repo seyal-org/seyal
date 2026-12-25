@@ -68,7 +68,7 @@ impl Runtime {
                     ..Profile::default()
                 };
                 profile::patch(&mut prof, &p).map_err(|e| err("invalid_params", e))?;
-                let mut h = self.rx().hosts.locked();
+                let mut h = self.rx().edit_hosts()?;
                 if h.profiles.len() >= MAX_PROFILES {
                     return Err(err("busy", "too many host profiles"));
                 }
@@ -97,7 +97,7 @@ impl Runtime {
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
                 {
-                    let mut h = self.rx().hosts.locked();
+                    let mut h = self.rx().edit_hosts()?;
                     if h.profiles
                         .iter()
                         .any(|x| x.label == new.label && x.id != new.id)
@@ -126,8 +126,10 @@ impl Runtime {
             }
             "host.remove" => {
                 let prof = self.host(need(&p, "host_id")?)?;
+                // Refused before anything is disconnected, and again under the lock it saves with.
+                drop(self.rx().edit_hosts()?);
                 self.disconnect(&prof);
-                let mut h = self.rx().hosts.locked();
+                let mut h = self.rx().edit_hosts()?;
                 h.profiles.retain(|x| x.id != prof.id);
                 h.conns.remove(&prof.id);
                 self.rx().save_hosts(&h);
@@ -749,20 +751,24 @@ impl Runtime {
             }
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
-                let again = {
+                let (again, persisted) = {
                     let mut t = self.tokens();
-                    if crate::security::held::is_remote(id) {
+                    let again = if crate::security::held::is_remote(id) {
                         !t.remote.end(id)
                     } else {
+                        // The successor holds the grant now and would never learn of this.
+                        t.refuse_if_handed_off()?;
                         let again = t.is_revoked(id);
                         if !t.revoke(id) {
                             return Err(err("not_found", format!("no token {id}")));
                         }
                         again
-                    }
+                    };
+                    // Under the same lock as the change: a handoff right after it says nothing
+                    // about whether this revocation reached the disk.
+                    (again, t.durable())
                 };
                 let stopped = self.stop_work_of(&[id.to_string()]);
-                let persisted = self.tokens().durable();
                 if !again {
                     self.emit("token.revoked", json!({"token_id": id, "stopped": stopped}));
                 }

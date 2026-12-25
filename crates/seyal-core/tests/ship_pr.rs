@@ -57,7 +57,7 @@ fn pr_step_runs_gh_with_exact_arguments_and_never_merges() {
         );
     }
 
-    let call = |m: &str, p: Value| r.call(m, p).map_err(|e| e.code);
+    let call = |m: &str, p: Value| r.call(m, p).map_err(common::code);
     // The repository may define hooks or config git would run; a person trusts it explicitly
     // (SEC-021) before commit and push are offered. Trust is a no-op for a clean repository.
     let _ = call("git.trust", json!({"path": d, "confirm": "trust"}));

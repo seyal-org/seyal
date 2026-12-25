@@ -311,10 +311,11 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     rt.shutdown(Duration::from_secs(5));
 }
 
-const CAPABILITIES: [&str; 6] = [
+const CAPABILITIES: [&str; 7] = [
     "resume",
     "mcp_list",
     "mcp_add",
+    "mcp_remove",
     "hooks",
     "legacy_hooks",
     "transcript",

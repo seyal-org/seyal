@@ -6,12 +6,10 @@ A recorder that runs your own signed-in coding agents through short scenarios an
 
 ## What you run on your Mac
 
-Build once. Plain `cargo build` can fail to link with the Zig toolchain on newer macOS SDKs. `crates/seyal-core/scripts/with-zig.sh` prints this when it detects that:
-
-> the active macOS SDK is … Zig 0.15.2 fails to link against SDK 26.4 and later with "undefined symbol: _abort / __availability_version_check". If the build fails that way, use Xcode or Command Line Tools 26.3 or older: `DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer make run`
+Build once, through `crates/seyal-core/scripts/with-zig.sh`, which provides the pinned Zig and builds the terminal engine:
 
 ```sh
-# 1. build the service and client (use DEVELOPER_DIR=... in front if the link fails as above)
+# 1. build the service and client
 sh crates/seyal-core/scripts/with-zig.sh sh -c 'cargo build --release --locked -p seyal-core --bins'
 
 # 2. read exactly what will run; nothing runs yet

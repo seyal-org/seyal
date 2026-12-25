@@ -37,8 +37,9 @@ wildcards = "deny"
 allow-wildcard-paths = true
 
 [sources]
-# crates.io only: no git or alternate registries.
+# crates.io, plus one git repository: the terminal engine binding, pinned to a commit in
+# crates/seyal-core/Cargo.toml until a release for the engine version in use is on crates.io.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]
-allow-git = []
+allow-git = ["https://github.com/uzaaft/libghostty-rs"]

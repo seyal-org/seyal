@@ -231,11 +231,11 @@ fn a_restricted_caller_needs_the_repository_inside_the_roots() {
     c.token = Some("tok".into());
     let p = json!({"path": d});
     let denied = access::with_caller(Some(c.clone()), || r.call("changes.get", p.clone()));
-    assert_eq!(denied.expect_err("outside roots").code, "denied");
+    assert_eq!(common::code(denied.expect_err("outside roots")), "denied");
     let denied = access::with_caller(Some(c.clone()), || {
         r.call("checkpoint.diff", json!({"path": d, "a": "x"}))
     });
-    assert_eq!(denied.expect_err("outside roots").code, "denied");
+    assert_eq!(common::code(denied.expect_err("outside roots")), "denied");
     ok(&r, "changes.get", p.clone()); // the person's own connection
     ok(&r, "files.roots", json!({"set": [d.to_str().unwrap()]}));
     let allowed = access::with_caller(Some(c), || r.call("changes.get", p));

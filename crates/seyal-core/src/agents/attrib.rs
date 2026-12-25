@@ -156,7 +156,7 @@ fn canon(dir: &str) -> Result<String, crate::proto::ErrorBody> {
 /// Gate verdict for a directory: None when no gate is set.
 pub fn status(rt: &Arc<Runtime>, dir: &str) -> Result<Option<Value>, crate::proto::ErrorBody> {
     let dir = canon_auth(rt, dir)?;
-    let Some(g) = rt.more.review.d.locked().attrib.gates.get(&dir).cloned() else {
+    let Some(g) = rt.review_file().d.locked().attrib.gates.get(&dir).cloned() else {
         return Ok(None);
     };
     let (rev, fp) = tree_state(&dir)?;
@@ -261,7 +261,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )?;
             let places = agent_places(rt);
             let now = now_ms();
-            let leased = rt.more.live.locked().leases.get(&dir).cloned();
+            let leased = rt.leases().locked().get(&dir).cloned();
             let human_in_dir = places.iter().any(|(_, c, _, h)| {
                 *h && c.as_deref().is_some_and(|c| Path::new(c).starts_with(&dir))
             });
@@ -305,18 +305,18 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let dir = canon_auth(rt, str_arg(&p, "dir")?)?;
             let agent = str_arg(&p, "agent")?.to_string();
             if p["release"] == true {
-                let had = rt.more.live.locked().leases.remove(&dir).is_some();
+                let had = rt.leases().locked().remove(&dir).is_some();
                 return Ok(json!({"dir": dir, "released": had}));
             }
             rt.call("agent.get", json!({"agent": agent}))?;
-            let mut g = rt.more.live.locked();
-            if let Some(other) = g.leases.get(&dir).filter(|o| **o != agent) {
+            let mut g = rt.leases().locked();
+            if let Some(other) = g.get(&dir).filter(|o| **o != agent) {
                 return Err(err("conflict", format!("already leased to {other}")));
             }
-            if g.leases.len() >= 64 {
+            if g.len() >= 64 {
                 return Err(err("limit", "too many leases"));
             }
-            g.leases.insert(dir.clone(), agent.clone());
+            g.insert(dir.clone(), agent.clone());
             Ok(json!({"dir": dir, "agent": agent}))
         }
         "gate.require" => {
@@ -330,13 +330,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 return Err(err("invalid_params", "1-32 check names of up to 64 bytes"));
             }
             let commands = commands_of(&p, &checks)?;
-            let mut g = rt.more.review.d.locked();
+            let mut g = rt.review_file().edit()?;
             let e = g.attrib.gates.entry(dir.clone()).or_default();
             e.checks = checks;
             e.commands = commands;
             e.allow_claimed = p["allow_claimed"] == true;
             drop(g);
-            rt.more.review.save();
+            rt.review_file().commit()?;
             Ok(status(rt, &dir)?.unwrap_or(Value::Null))
         }
         "gate.run" | "gate.record" => {
@@ -349,7 +349,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 ));
             }
             let stored = {
-                let g = rt.more.review.d.locked();
+                let g = rt.review_file().d.locked();
                 let Some(gate) = g.attrib.gates.get(&dir) else {
                     return Err(err(
                         "not_found",
@@ -400,7 +400,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 at_ms: now_ms(),
                 void: void.clone(),
             };
-            let mut g = rt.more.review.d.locked();
+            let mut g = rt.review_file().edit()?;
             let Some(e) = g.attrib.gates.get_mut(&dir) else {
                 return Err(err("not_found", "no gate for this directory"));
             };
@@ -409,7 +409,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 e.evidence.remove(0);
             }
             drop(g);
-            rt.more.review.save();
+            rt.review_file().commit()?;
             Ok(
                 json!({"check": check, "passed": passed, "source": source, "void": void, "status": status(rt, &dir)?}),
             )

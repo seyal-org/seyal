@@ -1,0 +1,7 @@
+# Zig packages the engine build needs: file on https://deps.files.ghostty.org, its SHA-256, and the
+# hash Zig gives the unpacked package (the one the engine's build.zig.zon files name).
+aro-d0c8c4d9c55daa7ef6e40cf0f630a5b5e900989b.tar.gz cbe70387fdec7ba9bdaea4c28f1ea4a09a771eec03fd8165bff1f9ae9f604daa aro-0.0.0-JSD1QtuBNwCASyBtNF3pqTl_W3oAJQGEVyFAtrBSE_Pa
+highway-66486a10623fa0d72fe91260f96c892e41aceb06.tar.gz 87d4f8893ef4e08f224973608ffebf94268a81380ba79c12e8841968c80aa212 N-V-__8AAGmZhABbsPJLfbqrh6JTHsXhY6qCaLAQyx25e0XE
+translate_c-02ff0c523fb92a38939b04d0145c4a9602a74d56.tar.gz e344433bcce14759529e58ea600e67d7c39846b1775b122f88db7cb4dad58591 translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5
+uucode-1fb73433bba5d93366c57f23ff2e9d7939746500.tar.gz 9e574f5b72c07f426eb31e2604860f22ba0fc5f9ccb44ef44e3212a5e9001828 uucode-0.2.0-ZZjBPm6FVgBcY-79AHV8ckQj86z0JwOyVyj89VeZrEiv
+wuffs-7411f488fe2e2c205c3d3b3d28638b7356522930.tar.gz 17877d346f7988651d6c62e45b2e3b05c86809a6442c5e34612374b2a9719a1c N-V-__8AAP5JWgCGP_AD0teWpa4krRvE9VPZzvviGdbmN4jI

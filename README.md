@@ -37,8 +37,9 @@ verified and what is open: [`docs/status.md`](docs/status.md); structure and dep
 
 ## Build, test, check
 
-Needs Rust (pinned by `rust-toolchain.toml`), Python 3.11 or later and Zig 0.15.2 for libghostty-vt
-(`make setup` installs it into `.tools/` when the one on PATH is not exact). `make help` lists
+Needs Rust (pinned by `rust-toolchain.toml`), Python 3.11 or later and Zig 0.17.1 for libghostty-vt
+(`make setup` installs it into `.tools/` when the one on PATH is not exact, and builds the terminal
+engine; run it once before calling `cargo` directly). `make help` lists
 every target.
 
     make run          # release build, then start seyal-term

@@ -120,7 +120,7 @@ font set in the file with `ui.font` is shown under Settings › Terminal with **
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
-and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0.2.2 API. Explicit palette entries
+and `palette-generate` / `palette-harmonious` through the pinned terminal engine. Explicit palette entries
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 
@@ -257,7 +257,7 @@ See [consent hardening](design/consent-hardening.md), [security](security.md) an
 | `term.line_height` | `100` | config file | Line height as a percentage of the font default |
 | `term.cursor_style` | `"block"` | config file | Default cursor shape. On the development branch, changing it reapplies the default in existing panes. An unfocused pane draws an outline if the program’s cursor is visible. (**Not in release 2026.12.16** applies to live changes and the unfocused cursor.) |
 | `term.cursor_blink` | `true` | config file | Blink the cursor |
-| `term.copy_on_release` | `false` | config file | Copy the selection to the clipboard when the pointer is released |
+| `term.copy_on_release` | `false` | config file | Copy the selection to the clipboard when the pointer is released (a drag, a double click or a triple click) |
 | `term.paste_warning` | `"unsafe"` | app data | Ask before pasting multiline or control-character text when bracketed paste is off. `never` skips the prompt |
 | `terminal.click_to_move_cursor` | `true` | app data | A plain click on the shell's command line moves its text cursor there (needs the shell integration's prompt marks; never when a program asked for the mouse) |
 | `terminal.shell_integration` | `true` | app data | Make the login shell (zsh, bash, fish) report prompts, command status and its directory; applies to shells started afterwards, never to an explicit program |
@@ -373,7 +373,7 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | `update.last_check_status` | `""` | Seyal writes it | UTC date (YYYY.MM.DD) of the latest automatic update check; it keeps the check to once a day (a record, not a preference) (read only) |
 | `update.auto_check` | `false` | app data | At most once a day at startup, check the release address for a newer Seyal. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `mcp.grant` | `true` | app data | Let an untokened local MCP adapter use the shared profile. Release 2026.12.16 defaults to off. On the development branch, fresh installs default to on and existing installs keep their approved choice. Change it under Settings > Agents > **Integrate with installed agents**. File changes require approval. See [agent integration](design/agent-integration-default.md). (**Not in release 2026.12.16**) |
-| `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin |
+| `clipboard.remote_write` | `false` | app data | Allow clipboard writes that come from a remote origin: a program's OSC 52 request (over SSH, in a pod or locally), up to 1 MiB, whole or not at all. Off, a program's request is refused and a notice says so |
 
 ### Keyboard
 

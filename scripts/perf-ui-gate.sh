@@ -35,7 +35,14 @@ build() { # name sha
     else
         git -C "$repo" worktree add -q --detach "$dir" "$2"
     fi
-    (cd "$dir" && sh crates/seyal-core/scripts/with-zig.sh sh -c "cd '$dir' && cargo build --release --locked -p seyal-term" >&2)
+    # A revision without a cargo config of its own would inherit this checkout's, and with it this
+    # checkout's engine, while being measured as the old one.
+    if [ ! -f "$dir/.cargo/config.toml" ] && [ -f "$repo/.cargo/config.toml" ]; then
+        echo "$2 has no .cargo/config.toml, so inside $repo it would be built with this checkout's engine; compare it with scripts/perf-baseline.sh --tree from a checkout outside the repository" >&2
+        exit 1
+    fi
+    (cd "$dir" &&
+        sh crates/seyal-core/scripts/with-zig.sh sh -c "cd '$dir' && cargo build --release --locked -p seyal-term" >&2)
 }
 grep -qx '/worktrees/' "$common/info/exclude" 2>/dev/null || { echo "add /worktrees/ to .git/info/exclude first" >&2; exit 1; }
 build base "$base_sha"

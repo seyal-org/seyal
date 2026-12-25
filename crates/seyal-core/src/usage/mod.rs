@@ -1,10 +1,8 @@
 //! The usage and cost ledger (roadmap B7, first slice). Per machine, no network, no sync.
 //!
-//! It belongs to the Teamwork pack in the long run (`usage.*` is owned by `teamwork` in
-//! `packs/owners.rs`, so the pack gate refuses it while that pack is off). Teamwork is not on
-//! hooks yet, so this is a self-contained module with its own file (`usage.json`): remove the
-//! module, the `Runtime.usage` field and the dispatch arm and nothing else notices; the file is
-//! left in place.
+//! It belongs to the Teamwork pack, which owns it (`usage.*` is owned by `teamwork` in
+//! `packs/owners.rs`, so the pack gate refuses it while that pack is off). Its file is
+//! `usage.json`; turning the pack off leaves the file in place.
 //!
 //! What it records is only what an agent adapter or hook report hands to `usage.record`. Nothing
 //! here reads a transcript, estimates a number or fills a gap: a figure that was not given is
@@ -198,7 +196,7 @@ impl Runtime {
     /// touches work that already runs. With no budget set (the default) it is always `ok`.
     pub(crate) fn usage_budget_check(&self, run: Option<&str>, team: Option<&str>) -> Value {
         let budgets = self.budgets();
-        let l = self.usage.ledger().locked();
+        let l = self.packs.teamwork().usage.ledger().locked();
         summary::check(l.records(), &budgets, run, team, now_ms())
     }
 
@@ -211,7 +209,7 @@ impl Runtime {
                     return Err(bad(format!("by is one of {:?}", summary::GROUPS)));
                 }
                 let (limit, offset) = page(&p, 20, 50);
-                let l = self.usage.ledger().locked();
+                let l = self.packs.teamwork().usage.ledger().locked();
                 Ok(summary::summarize(
                     l.records(),
                     by,
@@ -222,7 +220,7 @@ impl Runtime {
             }
             "usage.export" => {
                 let (limit, offset) = page(&p, 100, 100);
-                let l = self.usage.ledger().locked();
+                let l = self.packs.teamwork().usage.ledger().locked();
                 let all = l.records();
                 let rows: Vec<Value> = all.iter().skip(offset).take(limit).map(rec_json).collect();
                 Ok(
@@ -259,7 +257,7 @@ impl Runtime {
         let new = parse_record(p, now_ms())?;
         let budgets = self.budgets();
         let (added, write_err, crossed) = {
-            let mut l = self.usage.ledger().locked();
+            let mut l = self.packs.teamwork().usage.ledger().locked();
             let (added, write_err) = l.add(new);
             let crossed = match &added {
                 Added::Recorded(r) => crossings(l.records(), &budgets, r),

@@ -1,6 +1,7 @@
 //! Input filters in front of the engine. Terminal output is untrusted, and the pinned engine
 //! mishandles a few inputs; each filter is a small bounded state machine that works across
-//! `feed` calls and fails closed. They are stopgaps for the engine findings named on each one.
+//! `feed` calls and fails closed. Each names the engine finding it was written for. Engine 1.1
+//! fixes some of those itself; the filters stay as a second line, checked against its input table.
 
 /// U+FE0E (VARIATION SELECTOR-15, the text-presentation selector) in UTF-8.
 const VS15: [u8; 3] = [0xEF, 0xB8, 0x8E];
@@ -14,7 +15,7 @@ const BEL: u8 = 0x07;
 const CAN: u8 = 0x18;
 const SUB: u8 = 0x1a;
 
-/// Most bytes of an open OSC 66, 72 or 5522 the engine may hold (ENG-06).
+/// Most bytes of an open OSC 66, 72, 99 or 7501 the engine may hold (ENG-06).
 const OSC_CAP: usize = 64 * 1024;
 /// Most bytes of an open OSC 52: base64 of the largest clipboard write Seyal accepts, plus room
 /// for the target field.
@@ -102,6 +103,7 @@ impl Plain {
 }
 
 /// The payload of a graphics command on its way through.
+#[derive(Default)]
 struct Payload {
     /// The engine is not given it.
     drop: bool,
@@ -109,9 +111,12 @@ struct Payload {
     track: bool,
     /// Base64 bytes seen.
     bytes: u64,
+    /// The load as it was before this command: what it is again if the command is cancelled.
+    before: Option<Transfer>,
 }
 
 /// A chunked image load the engine has started (`m=1`).
+#[derive(Clone, Copy)]
 struct Transfer {
     /// Decoded bytes of the chunks the engine has been given.
     bytes: u64,
@@ -135,8 +140,8 @@ struct Osc {
     len: usize,
 }
 
-/// ENG-06: the engine buffers the whole of an OSC 52, 66, 72 or 5522 until a terminator arrives,
-/// so output that never sends one grows the daemon without bound. Past the cap the sequence is
+/// ENG-06: the engine buffers the whole of an OSC 52, 66, 72, 99 or 7501 until a terminator
+/// arrives, up to 8 MiB each, far past what Seyal uses of any of them. Past the cap the sequence is
 /// ended with ST (the engine dispatches what it has, which it refuses or truncates) and bytes are
 /// dropped until the real terminator. ESC, BEL, CAN and SUB end an OSC; a terminator the engine
 /// does not honour only costs the dropped bytes.
@@ -287,7 +292,7 @@ impl Default for Keys {
 
 impl Keys {
     /// The raw pixels it claims would not fit the image storage: the engine would hold up to
-    /// 400 MB for such a load, outside that limit.
+    /// 400 MB for such a load while it unpacks it, outside that limit.
     fn too_big(&self) -> bool {
         let bytes_per_pixel = match self.format.unwrap_or(32) {
             24 => 3,
@@ -319,9 +324,16 @@ fn number(value: &[u8]) -> Option<u64> {
 fn cap_for(number: u32) -> usize {
     match number {
         52 => OSC52_CAP,
-        66 | 72 | 5522 => OSC_CAP,
+        66 | 72 | 99 | 7501 => OSC_CAP,
         _ => 0,
     }
+}
+
+/// OSC 5522, the newer clipboard protocol. The engine would answer its reads and carry out its
+/// writes; Seyal offers the clipboard through OSC 52 only, so its body never reaches the engine
+/// (which ignores the bare number) and a program that asks gets no answer.
+fn is_refused(number: u32) -> bool {
+    number == 5522
 }
 
 impl Seq {
@@ -424,8 +436,8 @@ impl Seq {
                         out.push(*intro);
                         self.state = State::ApcPayload(Payload {
                             drop: true,
-                            track: false,
-                            bytes: 0,
+                            before: self.transfer,
+                            ..Payload::default()
                         });
                     }
                 }
@@ -440,8 +452,8 @@ impl Seq {
                         out.push(*intro);
                         self.state = State::ApcPayload(Payload {
                             drop: true,
-                            track: false,
-                            bytes: 0,
+                            before: self.transfer,
+                            ..Payload::default()
                         });
                         continue;
                     }
@@ -451,6 +463,13 @@ impl Seq {
                         i += 1;
                         let header = std::mem::take(header);
                         let intro = *intro;
+                        if end == CAN || end == SUB {
+                            // The engine throws a cancelled command away, and so does the guard:
+                            // it neither starts nor ends a load.
+                            out.extend_from_slice(&[intro, end]);
+                            self.state = State::Ground;
+                            continue;
+                        }
                         let payload =
                             self.start_command(intro, &header, end == b';', geometry, out);
                         self.state = if end == b';' {
@@ -475,7 +494,12 @@ impl Seq {
                     i += n;
                     if let Some(&end) = input.get(i) {
                         i += 1;
-                        if let (true, Some(transfer)) = (payload.track, self.transfer.as_mut()) {
+                        if end == CAN || end == SUB {
+                            // Cancelled: the engine keeps none of this command's bytes.
+                            self.transfer = payload.before;
+                        } else if let (true, Some(transfer)) =
+                            (payload.track, self.transfer.as_mut())
+                        {
                             transfer.bytes += payload.bytes / 4 * 3;
                         }
                         self.state = Self::after_apc_end(end, out);
@@ -492,6 +516,9 @@ impl Seq {
                         // neither end the number nor count in it.
                         out.push(b);
                         i += 1;
+                    } else if b == b';' && is_refused(osc.number) {
+                        out.extend_from_slice(&[ESC, b'\\']);
+                        self.state = State::OscDiscard;
                     } else {
                         osc.in_number = false;
                         osc.cap = if b == b';' { cap_for(osc.number) } else { 0 };
@@ -558,9 +585,8 @@ impl Seq {
     ) -> Payload {
         let mut shown = Vec::with_capacity(header.len());
         let mut payload = Payload {
-            drop: false,
-            track: false,
-            bytes: 0,
+            before: self.transfer,
+            ..Payload::default()
         };
         let Some(keys) = clamp_placement(header, geometry, &mut shown) else {
             // Malformed: refused whole, and so is the rest of a load it may belong to.
@@ -571,20 +597,36 @@ impl Seq {
             out.push(intro);
             return payload;
         };
+        if matches!(keys.action, b'f' | b'a' | b'c') {
+            // Animation: frames are held outside a single image's size limit and only play when
+            // the host drives them, which Seyal does not. The first frame, sent as an ordinary
+            // image, still shows.
+            payload.drop = true;
+        }
+        if keys.action == b'd' {
+            // Every delete abandons an open load in the engine.
+            if self.transfer.is_some_and(|t| !t.dropping) {
+                self.transfer = None;
+            }
+        }
         if matches!(keys.action, b't' | b'T') {
             // While a load is open every transmit command continues it, as in the engine.
             let mut transfer = self.transfer.take().unwrap_or(Transfer {
                 bytes: 0,
-                dropping: keys.too_big(),
+                dropping: false,
                 forwarded: false,
             });
-            transfer.dropping |= transfer.bytes >= IMAGE_STORAGE;
+            // Looked at on every chunk: whether the engine still has the load open is not always
+            // known here, and what it would take for a new one must fit as well.
+            transfer.dropping |= keys.too_big() || transfer.bytes >= IMAGE_STORAGE;
             if transfer.dropping && transfer.forwarded {
                 // The cancel ends in ST, which leaves the string the ESC already sent began:
                 // this command starts again from an ESC of its own.
                 out.extend_from_slice(CANCEL);
                 out.push(ESC);
                 transfer.forwarded = false;
+                // The load is gone from the engine even if this command is cancelled later.
+                payload.before = Some(transfer);
             }
             payload.drop = transfer.dropping;
             if keys.more && !payload.drop {

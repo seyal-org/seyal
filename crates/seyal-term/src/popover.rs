@@ -554,6 +554,40 @@ fn draw_attention(app: &App, scene: &mut UiScene, width: f32, height: f32, color
     card::draw_request(app, scene, width, height, colors);
 }
 
+/// The "Don't ask again" box and its label, the same in every close question. `rect` holds both.
+fn remember_box(scene: &mut UiScene, rect: UiRect, ticked: bool, focused: bool, colors: &Colors) {
+    let [x, y, _, h] = rect;
+    let size = 14.0;
+    let boxed = [x, y + (h - size) * 0.5, size, size];
+    let (fill, border) = if ticked {
+        (colors.chrome.accent, colors.chrome.accent)
+    } else {
+        (colors.inset, colors.border)
+    };
+    shape(scene, boxed, fill, border, 4.0, 0.0);
+    if ticked {
+        text(
+            scene,
+            inset(boxed, 2.0, -1.0),
+            "✓",
+            tokens::ink_on(colors.chrome.accent),
+            11.0,
+            true,
+        );
+    }
+    text(
+        scene,
+        column(rect, size + 8.0, rect[2] - size - 8.0),
+        super::pane_close::REMEMBER_LABEL,
+        colors.muted,
+        12.0,
+        false,
+    );
+    if focused {
+        super::kit::focus_ring(scene, rect, colors.chrome);
+    }
+}
+
 /// The confirmation card: question, what it is about, what will end, and two buttons. The action
 /// button is red; the focused button has the accent ring.
 fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: &Colors) {
@@ -595,43 +629,7 @@ fn draw_confirm(app: &App, scene: &mut UiScene, width: f32, height: f32, colors:
         );
     }
     if card.remember.is_some() {
-        let [x, y, _, h] = layout.checkbox;
-        let size = 14.0;
-        let boxed = [x, y + (h - size) * 0.5, size, size];
-        shape(
-            scene,
-            boxed,
-            if card.dont_ask {
-                colors.chrome.accent
-            } else {
-                colors.inset
-            },
-            if card.dont_ask {
-                colors.chrome.accent
-            } else {
-                colors.border
-            },
-            4.0,
-            0.0,
-        );
-        if card.dont_ask {
-            text(
-                scene,
-                inset(boxed, 2.0, -1.0),
-                "✓",
-                colors.inset,
-                11.0,
-                true,
-            );
-        }
-        text(
-            scene,
-            column(layout.checkbox, size + 8.0, layout.checkbox[2] - size - 8.0),
-            "Don't ask again",
-            colors.muted,
-            12.0,
-            false,
-        );
+        remember_box(scene, layout.checkbox, card.dont_ask, false, colors);
     }
     button(
         scene,

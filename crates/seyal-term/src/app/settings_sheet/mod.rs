@@ -440,17 +440,8 @@ impl SettingsSheet {
 /// A step that moves a wide range in about fifty presses.
 /// Puts text on the system clipboard. Tests never touch the real one.
 fn copy_to_clipboard(text: &str) -> bool {
-    #[cfg(test)]
-    {
-        let _ = text;
-        true
-    }
-    #[cfg(not(test))]
-    {
-        arboard::Clipboard::new()
-            .and_then(|mut c| c.set_text(text.to_owned()))
-            .is_ok()
-    }
+    use crate::clipboard::Clipboard;
+    crate::clipboard::RealClipboard.set_text(text).is_ok()
 }
 
 fn action_title(action: &str) -> String {

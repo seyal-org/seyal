@@ -238,6 +238,9 @@ impl Runtime {
                 if a.what.iter().any(|w| w == "settings") {
                     self.require_consent_for_stored_settings()?;
                 }
+                if a.what.iter().any(|w| w == "tokens") {
+                    self.tokens().refuse_if_handed_off()?;
+                }
                 let mut done = vec![];
                 let mut failed: Vec<Value> = vec![];
                 for w in &a.what {
@@ -362,6 +365,18 @@ impl Runtime {
                 };
                 self.clipboard_apply(&a.text, remote, None)
             }
+            "clipboard.latest" => {
+                // The text a program or an agent put here is for the person's own client to
+                // place on the system clipboard; a grant never reads it back this way.
+                if crate::access::current().is_grant() {
+                    return Err(err(
+                        "denied",
+                        "the latest clipboard text is for the person's own client, not a grant",
+                    ));
+                }
+                let text = self.st.clipboard.locked().clone();
+                Ok(json!({"text": text, "bytes": text.as_ref().map_or(0, String::len)}))
+            }
             "link.validate" => {
                 #[derive(Deserialize)]
                 struct A {
@@ -381,6 +396,7 @@ impl Runtime {
                 let a: A = params(p)?;
                 let (ids, persisted) = {
                     let mut t = self.tokens();
+                    t.refuse_if_handed_off()?;
                     let mut ids = t.revoke_subject_ids(&a.subject);
                     if a.subject == "*" {
                         ids.extend(t.remote.end_all());

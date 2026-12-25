@@ -27,7 +27,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn rt_dir(name: &str) -> Arc<Runtime> {
     let d = std::env::temp_dir().join(format!("syf9-{}-{name}", std::process::id()));
@@ -861,7 +861,7 @@ fn a_grant_at_its_cap_cannot_starve_the_person_and_starts_racing_a_revoke_all_st
         }
         assert!(n <= 128, "no per-grant cap");
     };
-    assert_eq!(busy.code, "busy");
+    assert_eq!(common::code(busy), "busy");
     assert!(
         n <= 128,
         "a grant may fill at most half of the job table, got {n}"

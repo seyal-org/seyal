@@ -41,6 +41,12 @@ pub const SPECS: &[ActionSpec] = &[
         params: "{kind, path, op?:'install'|'uninstall', confirm?}",
     },
     ActionSpec {
+        name: "integration.unregister",
+        description: "Remove Seyal's MCP server from an agent CLI with the mcp_remove form of its manifest entry. Without confirm:true it only shows the command. Removing needs mcp.grant on; an entry that starts another existing install is kept unless any_install:true",
+        scope: "approve",
+        params: "{kind, any_install?, confirm?}",
+    },
+    ActionSpec {
         name: "agent.view_save",
         description: "Save a named agent filter {kind?, parent?, state?, label?} for agent.rollup {view}; a view only projects, global counts and notifications are unchanged",
         scope: "control",
@@ -194,8 +200,6 @@ pub(crate) fn saved_view(rt: &Runtime, view: &str) -> Option<Value> {
 #[derive(Default)]
 pub struct Live {
     pub adapters: BTreeMap<String, Value>,
-    /// Worktree directory -> the one agent it was made for (provenance for attribution).
-    pub leases: BTreeMap<String, String>,
 }
 
 /// Refuses agent-feature actions while agent features are disabled.
@@ -576,6 +580,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .or_else(|| profile_snippet(rt, kind))
                 .ok_or_else(|| err("unsupported", "no snippet for that kind"))
         }
+        "integration.unregister" => crate::agents::mcp_registration::unregister(rt, &p),
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
             let Some(legacy) = legacy_hooks(rt, kind) else {
@@ -709,13 +714,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let f = view_filter(&p["filter"])?;
             {
-                let mut g = rt.more.core.d.locked();
+                let mut g = rt.more.core.edit()?;
                 if !g.integ.views.contains_key(name) && g.integ.views.len() >= MAX_VIEWS {
                     return Err(err("limit", "too many saved views"));
                 }
                 g.integ.views.insert(name.to_string(), f.clone());
             }
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"name": name, "filter": f}))
         }
         "agent.view_list" => {
@@ -726,17 +731,17 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         }
         "agent.view_delete" => {
             let name = str_arg(&p, "name")?;
-            let had = rt.more.core.d.locked().integ.views.remove(name).is_some();
+            let had = rt.more.core.edit()?.integ.views.remove(name).is_some();
             if !had {
                 return Err(err("not_found", format!("no view {name}")));
             }
-            rt.more.core.save();
+            rt.more.core.commit()?;
             Ok(json!({"deleted": name}))
         }
         "agents.mode" => {
             if let Some(e) = p["enabled"].as_bool() {
-                rt.more.core.d.locked().integ.disabled = !e;
-                rt.more.core.save();
+                rt.more.core.edit()?.integ.disabled = !e;
+                rt.more.core.commit()?;
             }
             Ok(json!({"enabled": !rt.more.core.d.locked().integ.disabled}))
         }

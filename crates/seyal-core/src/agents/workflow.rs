@@ -719,10 +719,8 @@ impl Runtime {
         }
         for a in &made {
             if let Ok(c) = std::fs::canonicalize(&a.worktree) {
-                self.more
-                    .live
+                self.leases()
                     .locked()
-                    .leases
                     .insert(c.display().to_string(), a.agent.clone());
             }
         }

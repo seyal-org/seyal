@@ -20,6 +20,9 @@ pub(crate) struct Identity {
     pub cwd_verified: Option<bool>,
     /// The pane's process exited; what is shown is the last known.
     pub stale: bool,
+    /// Where a typed `ssh` in this pane was told to go: the saved host's name when one matches,
+    /// else the destination as typed.
+    pub typed: Option<String>,
 }
 
 impl Identity {
@@ -32,7 +35,11 @@ impl Identity {
     pub(crate) fn note(&self) -> Option<String> {
         let mut notes: Vec<&str> = Vec::new();
         if self.likely_remote() {
-            notes.push("Likely working on another machine, judged by the program's name");
+            notes.push(if self.typed.is_some() {
+                "Likely working on another machine, read from the ssh command"
+            } else {
+                "Likely working on another machine, judged by the program's name"
+            });
         }
         if self.stale {
             notes.push("Process has exited");

@@ -1,9 +1,50 @@
-# Terminal engine upgrade plan (proposal)
+# Terminal engine upgrade
 
-Status: proposed, for owner review. Nothing changes until the owner approves (planning approved
-2026-12-23). Findings are from the core audit register (section I). Each fact is marked
+Status: done on a branch 2026-12-25 with option (b2) below; macOS, golden images and GPU checks are
+open. The plan was written 2026-12-23. Findings are from the core audit register (section I). Each fact is marked
 **[verified]** (seen in code, the registry source or upstream on 2026-12-23) or **[assumed]**
 (to be confirmed in the spike, step 1 below).
+
+## Decision (2026-12-25): upgrade to vt-1.1.0 with a pinned git binding
+
+- **Binding:** `libghostty-vt` from its repository at commit `2ebb50de34`, without its `vendored`
+  feature. `deny.toml` allows that one repository; the dated exception ends when a crates.io
+  release targets vt-1.x.
+- **Engine:** vt-1.1.0 (`58deb5fb92`), built by `crates/seyal-core/scripts/engine-source.sh` from
+  source checked by commit and git tree hash, with its packages checked by SHA-256, into a static
+  library that cargo links through `GHOSTTY_DIR`. Zig is 0.17.1. No patches.
+- **Optimize mode:** `ReleaseFast` in the product, as before; `ReleaseSafe` in `scripts/fuzz.sh`,
+  asserted from the linked engine. Making the product `ReleaseSafe` stays an open decision.
+- **Filters:** all kept. OSC 99 and 7501 are capped as well, OSC 5522 and image animation are kept
+  from the engine, and a command cancelled by CAN or SUB no longer counts (the engine now discards
+  it).
+- **Answers to programs:** no new effect is registered, and `engine/vt/host.rs` drops the new kinds
+  of answers (settings, capabilities, checksums, visibility).
+- **Fixed by the upgrade:** the crash on a long run inside an open OSC 8 link; its test runs
+  normally now. ENG-01, ENG-03 and ENG-06 are fixed upstream as well.
+- **Open:** linking on macOS, the golden images, GPU checks, and the compatibility runs with real
+  programs on macOS and Linux aarch64.
+- **Rollback:** revert the change; the old pin, patches and Zig 0.15.2 come back with it. Nothing
+  on disk depends on the engine version.
+
+The next section and everything after it are the earlier record.
+
+## Decision (2026-12-24): backport first, upgrade later
+
+The move to the vt-1.x binding (section 4) is not done and stays open. It needs an unreleased git
+dependency (which `deny.toml` refuses), Zig 0.17, an API rewrite and golden images checked on
+Apple GPU hardware. Done instead, on the unchanged `libghostty-vt =0.2.2` and Zig 0.15.2: three upstream fixes applied
+to the pinned engine source (`crates/seyal-core/engine-patches/`, prepared by
+`crates/seyal-core/scripts/engine-source.sh`). They cover ENG-01, ENG-03 and a page-growth pointer
+fault. The input guard keeps every filter: none of the patches touches the input table, stream or
+OSC parser it depends on. Not backported: `727b8a02f` (ENG-06, conflicts; the guard's cap stays),
+`83a98fa82`, and the OSC 8 fix `9313d580c` with its follow-ups `65ff54c67` and `e257bb45e`: on the
+pinned commit, `9313d580c` made `fuzz_terminal` (`FUZZ_SCALE=400`, `ReleaseSafe`, case
+`0x4d2b2596387350d4`) abort on input the unpatched engine handles, and the follow-ups did not stop
+it. The OSC 8 long-run crash therefore stays (ignored test in `engine/vt/tests.rs`). Rollback is a
+revert of that change.
+
+The sections below are the original upgrade proposal.
 
 ## 1. What is wrong today
 
