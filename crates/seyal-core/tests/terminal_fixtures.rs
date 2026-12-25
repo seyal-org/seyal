@@ -479,7 +479,7 @@ fn unicode_clusters_wide_characters_and_rtl_keep_cursor_and_selection_correct() 
     until("cluster selection", || {
         ok(&r, "session.selection", json!({"session": sid}))["text"].as_str() == Some("e\u{301}")
     });
-    // Word selection on a CJK ideograph takes exactly that character.
+    // Word selection on a CJK ideograph takes the run it is in, as it does for letters.
     ok(
         &r,
         "session.select",
@@ -487,8 +487,8 @@ fn unicode_clusters_wide_characters_and_rtl_keep_cursor_and_selection_correct() 
     );
     thread::sleep(Duration::from_millis(300));
     let got = ok(&r, "session.selection", json!({"session": sid}))["text"].clone();
-    // Ideographs have no spaces between them, so a "word" is one whole character, never half.
-    assert_eq!(got, "本", "word selection on a wide glyph");
+    // Whole characters, never half: the blank second cell of a wide one does not end the word.
+    assert_eq!(got, "日本", "word selection on a wide glyph");
 }
 
 // ---- CORE-001: a real PTY with a login shell, job control, resize and modes --------------------

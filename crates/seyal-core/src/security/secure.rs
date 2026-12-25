@@ -90,7 +90,7 @@ pub const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "update.check",
-        description: "Release check, offline. Without a manifest: the design. With manifest (a downloaded release manifest under an authorized root), signature and allowed_signers (pinned out of band; ssh-keygen -Y format, namespace seyal-release) and optional files:[path]: whether the signature is good, the channel allowed, the version newer, each file's checksum matching, the state schema migratable, and what a restart ends. Never downloads or installs",
+        description: "Release check, offline. Without a manifest: the design. With manifest (a downloaded release manifest under an authorized root), signature (namespace seyal-release), optional allowed_signers (ssh-keygen -Y format, pinned out of band; default: the keys built into this build, if any) and optional files:[path]: whether the signature is good, the channel allowed, the version newer, each file's checksum matching, the state schema migratable, and what a restart ends. Never downloads or installs",
         scope: "read",
         params: "{manifest?, signature?, allowed_signers?, identity?, files?:[path]}",
     },
@@ -531,6 +531,17 @@ fn ps_rows() -> Option<Vec<(i32, i32, f64, u64)>> {
 
 const SIGN_NAMESPACE: &str = "seyal-release";
 
+/// The release public keys built into this binary (`docs/release-signing.md`); may hold none.
+const RELEASE_SIGNERS: &str = include_str!("../../release-signers");
+
+/// `signers` if it holds at least one key line, not only comments.
+fn pinned_signers(signers: &str) -> Option<&str> {
+    signers
+        .lines()
+        .any(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'))
+        .then_some(signers)
+}
+
 /// `1.2.3` style versions as comparable numbers; anything else is not a version.
 fn parse_version(v: &str) -> Option<Vec<u64>> {
     let parts: Vec<u64> = v
@@ -623,25 +634,37 @@ fn update_check(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             "manifest.state_schema (number) is required",
         )
     })?;
-    // Signature: pinned signers only. No signature, no install.
-    let signature = match (p["signature"].as_str(), p["allowed_signers"].as_str()) {
-        (Some(s), Some(a)) => {
-            let slurp = |path: &str| -> Result<Vec<u8>, crate::proto::ErrorBody> {
-                let mut b = vec![];
-                rt.open_read(path)?
-                    .take(256 * 1024)
-                    .read_to_end(&mut b)
-                    .map_err(|_| err("not_found", "file not readable"))?;
-                Ok(b)
+    // Signature: pinned signers only. No signature, no install. A caller's `allowed_signers`
+    // replaces the built-in keys; it is never merged with them.
+    let slurp = |path: &str| -> Result<Vec<u8>, crate::proto::ErrorBody> {
+        let mut b = vec![];
+        rt.open_read(path)?
+            .take(256 * 1024)
+            .read_to_end(&mut b)
+            .map_err(|_| err("not_found", "file not readable"))?;
+        Ok(b)
+    };
+    let allowed = match p["allowed_signers"].as_str() {
+        Some(a) => Some(("given", Some(a))),
+        None => pinned_signers(RELEASE_SIGNERS).map(|_| ("built-in", None)),
+    };
+    let signature = match (p["signature"].as_str(), allowed) {
+        (Some(s), Some((trust, path))) => {
+            let sig = slurp(s)?;
+            let keys = match path {
+                Some(a) => slurp(a)?,
+                None => RELEASE_SIGNERS.as_bytes().to_vec(),
             };
             match ssh_verify(
                 &raw,
-                &slurp(s)?,
-                &slurp(a)?,
+                &sig,
+                &keys,
                 p["identity"].as_str().unwrap_or("seyal-release"),
             ) {
-                Ok(who) => json!({"good": true, "signer": who, "namespace": SIGN_NAMESPACE}),
-                Err(why) => json!({"good": false, "reason": why}),
+                Ok(who) => {
+                    json!({"good": true, "signer": who, "namespace": SIGN_NAMESPACE, "trust": trust})
+                }
+                Err(why) => json!({"good": false, "reason": why, "trust": trust}),
             }
         }
         _ => json!({"good": false, "reason": "no signature and allowed_signers were given"}),
@@ -1322,5 +1345,30 @@ mod platform_tests {
         assert_eq!(m["supported"], false);
         assert!(m["reason"].as_str().is_some_and(|r| !r.is_empty()));
         assert_eq!(src, "none");
+    }
+}
+
+#[cfg(test)]
+mod release_signers_tests {
+    use super::{RELEASE_SIGNERS, pinned_signers};
+
+    #[test]
+    fn a_file_of_comments_pins_nothing_and_a_key_line_pins_the_file() {
+        assert_eq!(pinned_signers("# none\n\n  # still none\n"), None);
+        let one = "# c\nseyal-release ssh-ed25519 AAAA\n";
+        assert_eq!(pinned_signers(one), Some(one));
+    }
+
+    #[test]
+    fn the_built_in_signers_file_holds_only_public_key_lines() {
+        assert!(!RELEASE_SIGNERS.contains("PRIVATE KEY"));
+        for line in RELEASE_SIGNERS.lines().map(str::trim) {
+            assert!(
+                line.is_empty()
+                    || line.starts_with('#')
+                    || line.starts_with("seyal-release namespaces=\"seyal-release\" ssh-ed25519 "),
+                "not a public signer line: {line:.40}"
+            );
+        }
     }
 }

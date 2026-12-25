@@ -1,0 +1,12 @@
+# Proposes updates to the SHA-pinned actions; each one is reviewed like any other change.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/*
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

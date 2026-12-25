@@ -34,6 +34,7 @@ pub mod integ;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
 pub mod manifest;
+pub mod mcp_registration;
 mod meta;
 mod ops;
 mod orch;

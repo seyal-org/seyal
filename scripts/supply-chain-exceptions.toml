@@ -37,3 +37,10 @@ id = "RUSTSEC-2026-0372"
 rationale = "zvariant_derive is unmaintained (transitive, via the GPU/font or desktop stack); no fixed upgrade exists. Re-check upstream and replace or renew."
 owner = "seyal-org/maintainers"
 expires = 2027-06-01
+
+[[exception]]
+kind = "source"
+id = "https://github.com/uzaaft/libghostty-rs"
+rationale = "libghostty-vt (the terminal engine binding) for engine 1.x is not on crates.io; pinned to commit 2ebb50de3415da4fe3c473f3a10951347a268c87. Remove at the first crates.io release that targets engine 1.x."
+owner = "seyal-org/maintainers"
+expires = 2027-03-25

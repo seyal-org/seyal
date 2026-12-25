@@ -555,7 +555,10 @@ impl App {
                     status: header_status.as_ref().map(|(status, _)| *status),
                     status_words: header_status.as_ref().map(|(_, words)| words.as_str()),
                     location: location.as_ref(),
-                    likely_remote: metadata.is_some_and(|row| row.identity.likely_remote()),
+                    // A typed destination's chip already says "likely".
+                    likely_remote: metadata.is_some_and(|row| {
+                        row.identity.likely_remote() && row.identity.typed.is_none()
+                    }),
                 },
                 header_colors,
             );
