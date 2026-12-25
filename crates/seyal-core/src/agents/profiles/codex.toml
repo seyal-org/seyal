@@ -45,6 +45,7 @@ about = "No sandbox: may change anything on this computer"
 [mcp]
 register = ["codex", "mcp", "add", "{name}", "--", "{launch...}"]
 list = ["codex", "mcp", "list"]
+remove = ["codex", "mcp", "remove", "{name}"]
 
 [capabilities]
 queue = true
