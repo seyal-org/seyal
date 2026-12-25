@@ -1,7 +1,6 @@
 # Pass 7 validation checks the literal terminal completion flag final_pty_completion=true.
 4490d89fd32f96fe5ff04393a5470944c592f546:scripts/check-pass7-validation-matrix.py:generic-api-key:68
 aa1cc3ce12617852673d0b024a469693b3f47b17:scripts/check-pass7-validation-matrix.py:generic-api-key:68
-
 # Synthetic secrets in the recorder's redaction self-test (commit 393850fad, scripts/agent-recorder.py): fake keys used to prove masking works.
 393850fad7cf7d1d8e9e3475f4cad7829fa90a03:scripts/agent-recorder.py:aws-access-token:1423
 393850fad7cf7d1d8e9e3475f4cad7829fa90a03:scripts/agent-recorder.py:aws-access-token:1430

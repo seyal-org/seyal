@@ -18,9 +18,10 @@ cancellation cause is unconfirmed without organization telemetry. The latest
 [run](https://github.com/seyal-org/seyal/actions/runs/51382542851) passed macOS and failed the
 supply-chain check; resolve that independently without changing its gate.
 
-The required checks are `hygiene` and `test (macos-26)`: the quick CI test job moved from
-macos-15 to macos-26 in #623, and the release check list moved with it. Keep those names and
-the release checks unchanged through Jan 1. The current quick CI runs on PR, merge queue and main; the extended native workflow already
+The required checks are `hygiene` and `ci-gate`, both on Linux. The quick macOS job runs on main every two hours and on
+a PR with the `macos` label, and a release still needs it green on the exact commit (see
+[engineering checks](../engineering.md#reproducible-checks-macos-and-linux));
+the extended native workflow already
 covers Linux x86_64, ARM64 and Mac. Use existing Linux-hosted runners for platform-neutral work and
 real remote fixtures, and existing Macs for OS-dependent smoke. Do not add another mandatory matrix.
 Inspect organization runner usage/queue/cancellation history; rerun only the transient failed job, not

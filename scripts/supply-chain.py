@@ -84,6 +84,7 @@ def check_workflow(name, text):
     ends = list(jobs.values())[1:] + [len(lines)]
     publish_lines = range(0)
     deploy_lines = range(0)
+    report_lines = range(0)
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
@@ -92,6 +93,8 @@ def check_workflow(name, text):
             publish_lines = range(start, end)
         if name == "pages.yml" and job == "deploy":
             deploy_lines = range(start, end)
+        if name == "ci-macos.yml" and job == "report":
+            report_lines = range(start, end)
     if deploy_lines:
         block = [code[k].strip() for k in deploy_lines if code[k].strip()]
         steps = [b for b in block if b.startswith("- ")]
@@ -112,6 +115,9 @@ def check_workflow(name, text):
                     continue
                 # GitHub Pages deployment needs exactly these two scopes, only in pages.yml's deploy job.
                 if k in deploy_lines and len(pm.group(1)) == 4 and code[k] in ("      pages: write", "      id-token: write"):
+                    continue
+                # The issue about failing macOS tests on main needs this one scope, only in ci-macos.yml's report job.
+                if k in report_lines and len(pm.group(1)) == 4 and code[k] == "      issues: write":
                     continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
@@ -502,6 +508,15 @@ def self_test():
         ("id-token: write in a differently named job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  publish:"), "only read or none"),
     ]:
         expect(label, check_workflow(name, mutate(GOOD_PAGES_WF)), needle, results)
+    # the macOS report job may hold issues: write, and nothing else, nowhere else
+    report_wf = GOOD_WF.replace("  a:\n", "  report:\n").replace("      contents: read\n", "      contents: read\n      issues: write\n")
+    results.append(("macOS report job with issues: write passes", check_workflow("ci-macos.yml", report_wf) == [], str(check_workflow("ci-macos.yml", report_wf))))
+    for label, name, text in [
+        ("issues: write outside ci-macos.yml rejected", "ci.yml", report_wf),
+        ("issues: write in another job rejected", "ci-macos.yml", report_wf.replace("  report:\n", "  test:\n")),
+        ("another write scope in the report job rejected", "ci-macos.yml", report_wf.replace("contents: read", "contents: write")),
+    ]:
+        expect(label, check_workflow(name, text), "only read or none", results)
     # unsafe boundary
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
