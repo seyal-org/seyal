@@ -1490,8 +1490,12 @@ mod tests {
             assert!(Instant::now() < until, "replaced child did not exit");
             std::thread::sleep(Duration::from_millis(10));
         }
-        // Before the sweep drops it, an exited closing entry no longer takes a slot.
-        assert_eq!(rt.occupied_session_count(), rt.sessions.locked().len());
+        // Before the sweep drops it, an exited closing entry no longer takes a slot. It still
+        // counts while the child lock is held (`terminate` signalling it), so wait that out.
+        while rt.occupied_session_count() != rt.sessions.locked().len() {
+            assert!(Instant::now() < until, "exited closing entry kept its slot");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         rt.sweep_closing_sessions();
         assert!(!rt.closing_sessions.locked().contains_key(&session));
         let _ = rt.shutdown(Duration::from_secs(1));
