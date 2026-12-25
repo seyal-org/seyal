@@ -845,12 +845,37 @@ fn a_kube_pane_reports_a_changed_kubeconfig_in_real_shells() {
             )
         };
         send(&rt, &sid, keep);
-        send(&rt, &sid, export);
-        expect("unknown", "after an export");
+        let finished = || {
+            ok(&rt, "session.screen", json!({"session": sid}))["commands_finished"]
+                .as_u64()
+                .unwrap_or(0)
+        };
+        // The context is unknown while any command runs: look only once the prompt is back.
+        let settled_unknown = |line: &str, what: &str| {
+            let before = finished();
+            send(&rt, &sid, line);
+            until(&format!("{shell}: {what}"), || finished() > before);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert_eq!(source(), "unknown", "{shell}: {what}");
+        };
+        settled_unknown(export, "after an export");
         send(&rt, &sid, restore);
         expect("open_pane", "after restoring it");
         std::fs::write(&hook, "").unwrap();
-        send(&rt, &sid, "true");
-        expect("unknown", "after a prompt hook changed it");
+        settled_unknown("true", "after a prompt hook changed it");
+        // A shell that takes this one's place and marks its own prompts reports nothing. The
+        // system bash on macOS marks no command start, which the docs list as a limit.
+        if !(cfg!(target_os = "macos") && shell == "/bin/bash") {
+            std::fs::remove_file(&hook).unwrap();
+            send(&rt, &sid, restore);
+            expect("open_pane", "restored once more");
+            send(
+                &rt,
+                &sid,
+                "exec sh -c 'printf \"\\033]133;A\\007\"; sleep 30'",
+            );
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            assert_eq!(source(), "unknown", "{shell}: after exec");
+        }
     }
 }

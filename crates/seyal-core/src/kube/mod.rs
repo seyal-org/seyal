@@ -151,6 +151,9 @@ impl PanelView {
             {
                 row["kube"] = json!({"context": context, "namespace": namespace});
             }
+            // The shell has not reported yet (just opened, or it has no integration): no badge
+            // rather than one that says the context changed.
+            Some(_) if running.is_some_and(|s| s.kube_front().is_none()) => {}
             Some(_) => row["kube"] = json!({"changed": true}),
             None => {}
         }

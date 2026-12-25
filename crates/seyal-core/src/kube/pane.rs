@@ -55,11 +55,14 @@ pub(super) fn report_holds(session: &Session, tools: &[String]) -> bool {
         return tools.iter().any(|t| base(t) == base(&program));
     }
     // A command the shell is still running (also one that replaced it, or one that stopped its
-    // prompt hooks) has not been followed by a prompt, so there is no new report yet.
-    matches!(
-        session.process_evidence().0,
-        ShellPhase::Prompt | ShellPhase::Completed(_)
-    ) && crate::activity::is_shell(base(&program))
+    // prompt hooks) has not been followed by a new report. A shell that took this one's place
+    // may print its own prompt marks, so the phase alone is not enough.
+    session.kube_fresh()
+        && matches!(
+            session.process_evidence().0,
+            ShellPhase::Prompt | ShellPhase::Completed(_)
+        )
+        && crate::activity::is_shell(base(&program))
 }
 
 pub(super) fn pane_context(rt: &Arc<Runtime>, p: Value) -> CallResult {

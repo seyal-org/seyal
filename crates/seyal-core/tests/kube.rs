@@ -368,6 +368,9 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
         ["prod", "payments"]
     );
     for (opened, context, ns) in [(&dev, "dev", "team-a"), (&prod, "prod", "payments")] {
+        wait_for("the pane's prompt", || {
+            ok(&r, "kube.pane_context", json!({"pane": opened["pane"]}))["source"] == "open_pane"
+        });
         let pc = ok(&r, "kube.pane_context", json!({"pane": opened["pane"]}));
         assert_eq!(pc["source"], "open_pane", "{pc}");
         assert_eq!(pc["context"], context);
@@ -430,6 +433,9 @@ fn two_panes_on_two_contexts_leave_the_global_kubeconfig_alone() {
     // The same for a namespace change, in a pane opened without choosing one: kubectl writes it
     // into the pane's own file, so the badge stops vouching and the user's files stay as they are.
     let third = ok(&r, "kube.open_pane", json!({"context": "dev", "tab": true}));
+    wait_for("the third pane's prompt", || {
+        row(&third["pane"])["kube"]["context"] == "dev"
+    });
     assert_eq!(
         row(&third["pane"])["kube"],
         json!({"context": "dev", "namespace": "team-a"})
@@ -633,8 +639,17 @@ fn a_kube_pane_does_not_keep_its_context_after_its_shell_leaves_it() {
     wait_for("the pane's context", || context()["source"] == "open_pane");
     assert_eq!(badge()["context"], "dev");
 
+    let finished = || {
+        ok(&r, "session.screen", json!({"session": session}))["commands_finished"]
+            .as_u64()
+            .unwrap_or(0)
+    };
+    let before = finished();
     run_in(&r, session, "export KUBECONFIG=/tmp/somewhere-else", "LEFT");
-    wait_for("unknown after export", || context()["source"] == "unknown");
+    // The context is unknown while any command runs: look only once the prompt is back.
+    wait_for("the prompt after export", || finished() > before);
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(context()["source"], "unknown");
     assert_eq!(badge(), json!({"changed": true}));
 
     run_in(&r, session, "export KUBECONFIG=$KEEP", "BACK");

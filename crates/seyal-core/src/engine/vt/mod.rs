@@ -112,6 +112,8 @@ pub struct VtEngine {
     commands_finished: u64,
     shell_phase: ShellPhase,
     kube_front: Option<bool>,
+    /// A report came after the last command started (OSC 133;C).
+    kube_fresh: bool,
     /// Columns and rows, and the pixels in a cell, which images are sized by.
     grid: (u16, u16),
     cell_px: (u32, u32),
@@ -257,6 +259,7 @@ impl VtEngine {
             commands_finished: 0,
             shell_phase: ShellPhase::Unknown,
             kube_front: None,
+            kube_fresh: false,
         })
     }
 
@@ -265,7 +268,10 @@ impl VtEngine {
             Event::Cwd { host, path } => self.cwd = Some((host, path)),
             // The same alert a BEL gives; the runtime rate-limits it and honours `term.bell`.
             Event::Notify => self.bell.set(true),
-            Event::KubeFront(same) => self.kube_front = Some(same),
+            Event::KubeFront(same) => {
+                self.kube_front = Some(same);
+                self.kube_fresh = true;
+            }
             Event::Status(body) => {
                 if self.status.len() < 32 {
                     self.status.push(body);
@@ -280,6 +286,7 @@ impl VtEngine {
             Event::InputStart => self.input_start(),
             Event::OutputStart => {
                 self.shell_phase = ShellPhase::Running;
+                self.kube_fresh = false;
                 if let Some(p) = self.prompts.last_mut() {
                     p.ran = true;
                 }
@@ -301,6 +308,10 @@ impl VtEngine {
     /// The shell's latest `KubeFront` report, if it has made one.
     pub(crate) fn kube_front(&self) -> Option<bool> {
         self.kube_front
+    }
+
+    pub(crate) fn kube_fresh(&self) -> bool {
+        self.kube_fresh
     }
 
     pub(crate) fn shell_phase(&self) -> ShellPhase {
