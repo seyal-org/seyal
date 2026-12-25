@@ -761,12 +761,8 @@ fn scroll_to_reset_all(app: &mut App) {
         let sheet = app.settings_sheet.as_mut().unwrap();
         sheet.scroll = item;
         sheet.scroll_px = 0.0;
-        if app
-            .settings_tree()
-            .0
-            .iter()
-            .any(|h| h.label == "Reset all…")
-        {
+        let (tree, _) = app.settings_tree();
+        if tree.iter().any(|h| h.label == "Reset all…") {
             return;
         }
     }
