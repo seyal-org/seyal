@@ -73,7 +73,7 @@ jobs:
     name: test (macos-15)
     needs: plan
     # Also runs when `plan` failed, so a broken plan never skips the tests.
-    if: "!cancelled() && needs.plan.outputs.macos != 'false'"
+    if: ${{ !cancelled() && needs.plan.outputs.macos != 'false' }}
     runs-on: macos-15
     timeout-minutes: 25
     permissions:
