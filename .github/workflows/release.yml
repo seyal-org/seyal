@@ -102,7 +102,8 @@ jobs:
           test "$(uname -m)" = arm64
           export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
           xcrun --show-sdk-version
-          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle
+          SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle CHANNEL=release
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' target/Seyal.app/Contents/Info.plist)" = dev.seyal.term
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyal-term)" = arm64
           test -x target/Seyal.app/Contents/MacOS/seyalctl
           test "$(lipo -archs target/Seyal.app/Contents/MacOS/seyalctl)" = arm64

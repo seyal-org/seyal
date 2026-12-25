@@ -79,7 +79,7 @@ pub(crate) fn update(state: &StatusState) {
 /// The hover text of the icon.
 fn tooltip(state: &StatusState) -> String {
     match state.needs_you {
-        0 => "Seyal".to_owned(),
+        0 => seyal_client::channel::APP_NAME.to_owned(),
         1 => "Seyal \u{2014} 1 needs you".to_owned(),
         n => format!("Seyal \u{2014} {n} need you"),
     }

@@ -242,7 +242,7 @@ impl State {
     }
 
     /// Creates the private control directory (0700, ours) on first use. The shared parent
-    /// (`/tmp/sc<uid>`, or the per-user runtime directory) is made non-recursively and checked
+    /// (`/tmp/sc<uid>`, `/tmp/scd<uid>` in a development build, or the per-user runtime directory) is made non-recursively and checked
     /// with `symlink_metadata` (a directory of ours, mode 0700, not a link). A parent that fails
     /// the check is not used: a fresh randomly named private directory takes its place, so
     /// another user cannot block or pre-create the path. Errors name the directory.
@@ -291,12 +291,15 @@ impl State {
 }
 
 /// The shared parent of the control directories: the per-user runtime directory when there is
-/// one and it is short enough for a unix socket path, else `/tmp/sc<uid>`.
+/// one and it is short enough for a unix socket path, else `/tmp/sc<uid>` (`/tmp/scd<uid>` in a development build).
 fn ctl_base(uid: u32) -> PathBuf {
     std::env::var_os("XDG_RUNTIME_DIR")
-        .map(|d| PathBuf::from(d).join("seyal-ssh"))
+        .map(|d| PathBuf::from(d).join(format!("{}-ssh", seyal_client::channel::DIR)))
         .filter(|d| d.is_absolute() && d.as_os_str().len() <= 48)
-        .unwrap_or_else(|| PathBuf::from(format!("/tmp/sc{uid}")))
+        .unwrap_or_else(|| {
+            let mark = if seyal_client::channel::RELEASE { "" } else { "d" };
+            PathBuf::from(format!("/tmp/sc{mark}{uid}"))
+        })
 }
 
 /// Makes `dir` (one level, mode 0700) if it is missing, then requires that it is a real

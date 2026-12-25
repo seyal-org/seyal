@@ -5,6 +5,8 @@
 #   package.sh [--bin-dir DIR] [--out DIR] [--version V]
 # --bin-dir uses already built binaries instead of building.
 set -eu
+# A distributable archive is the released install, not a development build.
+export SEYAL_CHANNEL=release
 here=$(cd "$(dirname "$0")/.." && pwd)
 bin_dir=""; out="$here/dist"; ver=""
 while [ $# -gt 0 ]; do

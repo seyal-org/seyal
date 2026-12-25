@@ -175,7 +175,13 @@ fn candidates_never_fall_back_to_a_shared_directory_when_home_is_unset() {
         });
         assert!(!v.is_empty());
         assert!(v.iter().all(|p| !p.starts_with("/tmp")), "{v:?}");
-        assert_eq!(v[0], PathBuf::from("/run/user/4242/seyal/core.sock"));
+        assert_eq!(
+            v[0],
+            PathBuf::from(format!(
+                "/run/user/4242/{}/core.sock",
+                seyal_client::channel::DIR
+            ))
+        );
     }
 }
 

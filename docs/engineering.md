@@ -82,6 +82,13 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --relea
 
 `scripts/test-nextest.sh` runs the suite through `cargo-nextest` (one process per test, config in `.config/nextest.toml`). It points the cargo target runner at `scripts/test-runner.sh`, so every test process gets its own private HOME, state directory and socket. Install the tool once with `cargo install cargo-nextest --locked` (a development tool, not a dependency). Example: `scripts/test-nextest.sh -p seyal-core --test packs`. It is optional until measured: it has not been run on this repository yet, runs no doctests, and the per-test runner cost (`lsof` cleanup) is unmeasured. `scripts/test.sh` stays the reference and what CI uses.
 
+## Development and release channels
+
+`SEYAL_CHANNEL` is read at compile time (`crates/seyal-client/src/channel.rs`): `release`, or `dev`
+(the default). Every per-user location and the app's identity come from that file, so a new one
+belongs there too. Only release and packaging steps set `release`. Tests run on `dev` and must take
+directory names from `seyal_client::channel`, not spell them out.
+
 ## Supply chain
 
 The build also fetches Ghostty's source (patched by `scripts/engine-source.sh`, recorded in the SBOM) and Zig's hash-pinned packages; neither fetch is covered by `cargo deny` sources (see [security](security.md), SEC-F19-06). The CI advisories job pins `cargo-audit` (0.23.0) and `crates/seyal-core/scripts/with-zig.sh` uses an existing `.tools/zig` only if it recorded the pinned archive checksum when it installed it (the binary is never run to find out); this catches drift, not tampering: a forged sidecar with the pinned sum is trusted; otherwise it reinstalls. `make audit` runs `scripts/supply-chain.py all`; `make check` runs its offline `static` part. Needs `cargo-deny`, `cargo-audit`, `gitleaks`, `actionlint`; a missing tool fails with its install command (never skipped).

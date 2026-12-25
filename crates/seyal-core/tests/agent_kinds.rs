@@ -98,10 +98,11 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     m.kinds.extend(extra.kinds);
     assert!(registrable(&m).contains(&"zeta".to_string()));
 
+    const NAME: &str = seyal_client::channel::DIR;
     let launch = Some(vec!["/bin/sh".to_string()]);
     let (o, cmd) = register_in(&m, "zeta", true, launch.clone());
     assert_eq!(o, Outcome::Registered, "dry run reports the plan");
-    assert_eq!(cmd[1..], ["attach", "seyal", "--", "/bin/sh"]);
+    assert_eq!(cmd[1..], ["attach", NAME, "--", "/bin/sh"]);
     assert!(!state.exists(), "a dry run registers nothing");
 
     assert_eq!(
@@ -111,7 +112,7 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     assert!(
         std::fs::read_to_string(&state)
             .unwrap()
-            .starts_with("seyal -- /bin/sh")
+            .starts_with(&format!("{NAME} -- /bin/sh"))
     );
     // The program lists what it was given, so a second run finds the server and does nothing.
     assert_eq!(
@@ -119,13 +120,17 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         Outcome::AlreadyRegistered
     );
     // A server whose name only starts with ours is another server: ours is still to be added.
-    std::fs::write(&state, "seyal-other -- /bin/sh\n").unwrap();
+    std::fs::write(&state, format!("{NAME}-other -- /bin/sh\n")).unwrap();
     assert_eq!(
         register_in(&m, "zeta", false, launch.clone()).0,
         Outcome::Registered
     );
     // A registration naming a program that is gone is reported, not taken for a working one.
-    std::fs::write(&state, "seyal -- /nonexistent-seyal-dir/seyal-mcp\n").unwrap();
+    std::fs::write(
+        &state,
+        format!("{NAME} -- /nonexistent-seyal-dir/seyal-mcp\n"),
+    )
+    .unwrap();
     let (stale, _) = register_in(&m, "zeta", false, launch.clone());
     assert!(
         matches!(&stale, Outcome::Failed(m) if m.contains("no longer exists")),
@@ -159,27 +164,27 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     );
     let set = |text: String| std::fs::write(&state, text).unwrap();
     let setup = || register_in(&m, "zeta", false, launch.clone()).0;
-    set(format!("seyal -- {}\n", mcp.display()));
+    set(format!("{NAME} -- {}\n", mcp.display()));
     assert_eq!(setup(), Outcome::AlreadyRegistered, "seyal-mcp is current");
-    set(format!("seyal -- {} --mcp\n", term.display()));
+    set(format!("{NAME} -- {} --mcp\n", term.display()));
     assert_eq!(
         setup(),
         Outcome::AlreadyRegistered,
         "seyal-term --mcp is current"
     );
-    set(format!("seyal  {}  --mcp  -  enabled\n", term.display()));
+    set(format!("{NAME}  {}  --mcp  -  enabled\n", term.display()));
     assert_eq!(
         setup(),
         Outcome::AlreadyRegistered,
         "a listing that aligns columns with runs of spaces still names this install"
     );
-    set("seyal -- /bin/sh\n".into());
+    set(format!("{NAME} -- /bin/sh\n"));
     assert_eq!(
         setup(),
         Outcome::AlreadyRegistered,
         "the explicit launch is current"
     );
-    set("seyal -- /bin/echo\n".into());
+    set(format!("{NAME} -- /bin/echo\n"));
     assert!(
         matches!(setup(), Outcome::Failed(ref t) if t.contains("/bin/echo")),
         "another existing program is reported by setup"
@@ -190,7 +195,7 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         Some(&Outcome::AlreadyRegistered),
         "start-up stays silent about it"
     );
-    set("seyal -- /nonexistent-seyal-dir/seyal-mcp\n".into());
+    set(format!("{NAME} -- /nonexistent-seyal-dir/seyal-mcp\n"));
     assert!(matches!(setup(), Outcome::Failed(ref t) if t.contains("no longer exists")));
     // A kind with no registration form fails plainly instead of guessing one.
     assert!(matches!(

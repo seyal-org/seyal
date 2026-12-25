@@ -3,6 +3,8 @@
 # dist/seyal-term-<ver>-<os>-<arch>.tar.gz (+ .sha256). Unsigned; signing/notarization is a release step.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
+# Packaged archives are what people install.
+export SEYAL_CHANNEL=release
 os=$(uname -s | tr A-Z a-z); arch=$(uname -m); mkdir -p dist
 build() { # <package> <bins...>
   pkg=$1; shift

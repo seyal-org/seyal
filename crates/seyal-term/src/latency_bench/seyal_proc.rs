@@ -202,9 +202,10 @@ impl Bench {
         if run_dir.exists() {
             fs::remove_dir_all(&run_dir)?;
         }
-        dirs.create(run_dir.join("h/.config/seyal"))?;
+        let config_dir = run_dir.join("h/.config").join(seyal_client::channel::DIR);
+        dirs.create(config_dir.clone())?;
         dirs.create(run_dir.join("st"))?;
-        fs::write(run_dir.join("h/.config/seyal/config.toml"), CONFIG)?;
+        fs::write(config_dir.join("config.toml"), CONFIG)?;
         let inherited: Vec<(String, String)> = std::env::vars().collect();
         let mut env = private_env(&run_dir, &inherited);
         env.push((

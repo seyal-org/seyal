@@ -250,7 +250,7 @@ pub(super) fn accessibility_tree(
         }
     }
     let mut root_node = Node::new(Role::Window);
-    root_node.set_label("Seyal Terminal");
+    root_node.set_label(seyal_client::channel::WINDOW_TITLE);
     match overlay {
         AccessibleOverlay::Palette {
             query,

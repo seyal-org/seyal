@@ -9,7 +9,8 @@ use std::{
 
 use crate::{agents::manifest::Manifest, server};
 
-const NAME: &str = "seyal";
+/// The registration name: a development build registers beside the released app, never over it.
+const NAME: &str = seyal_client::channel::DIR;
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so
 /// "open a seyal pane" means these tools, not another multiplexer the agent happens to run in.
@@ -393,7 +394,7 @@ pub fn ensure_running(
 fn env_token() -> Option<String> {
     std::env::var("SEYAL_TOKEN")
         .ok()
-        .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
+        .or_else(seyal_client::channel::pane_token)
 }
 
 /// What the MCP client narrowed itself to with `core.restrict`, and the token it bound itself to
