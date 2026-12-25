@@ -341,12 +341,17 @@ fn a_failure_to_apply_the_limits_keeps_its_reason_and_its_key() {
     peer("before", |p| {
         Ok(json!({"scopes": p["scopes"], "actions": p["actions"]}))
     });
+    // Answers `grant` with the boolean an earlier development build used.
+    peer("boolean", |p| {
+        Ok(json!({"scopes": p["scopes"], "actions": p["actions"], "grant": true}))
+    });
     for (name, code) in [
         ("busy", "busy"),
         ("ending", "shutting_down"),
         ("refusing", "remote_failed"),
         ("wider", "remote_failed"),
         ("before", "missing_feature"),
+        ("boolean", "missing_feature"),
     ] {
         let h = add(&here, name);
         for _ in 0..2 {
@@ -664,6 +669,16 @@ fn the_other_machine_ends_an_expired_tokens_work_by_itself() {
     assert!(e.to_string().starts_with("invalid_params"), "{e}");
     let e = c.call("session.list", json!({})).unwrap_err().to_string();
     assert!(e.starts_with("denied"), "{e}");
+    // `grant` was a boolean on development builds: it names no grant to expire or revoke, so it is
+    // refused the same way.
+    for grant in [true, false] {
+        let mut c = seyal_core::client::Client::connect(&dir().join("expiry.sock")).unwrap();
+        let p = json!({"scopes": ["read", "control"], "grant": grant});
+        let e = c.call("core.restrict", p).unwrap_err().to_string();
+        assert!(e.starts_with("invalid_params"), "{grant}: {e}");
+        let e = c.call("session.list", json!({})).unwrap_err().to_string();
+        assert!(e.starts_with("denied"), "{grant}: {e}");
+    }
 }
 
 /// A `seyalctl` that is not there, or finds no daemon, called nothing: its key is free again.
