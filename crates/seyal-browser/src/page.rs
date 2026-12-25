@@ -921,6 +921,9 @@ impl Browser {
         if let Some(mut child) = self.child.locked().take() {
             self.cdp.send(None, "Browser.close", json!({}));
             launch::terminate(&mut child, || self.cdp.is_closed());
+            // The reader thread sees the pipe close only after the killed processes have gone:
+            // `alive()` must already say no when this returns.
+            self.cdp.close("closed");
         }
         self.shared.feed.wake();
         let _ = std::fs::remove_dir_all(&self.profile);

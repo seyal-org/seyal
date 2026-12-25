@@ -104,7 +104,7 @@ impl Cdp {
         self.closed.load(Ordering::SeqCst)
     }
 
-    fn close(&self, reason: &str) {
+    pub(crate) fn close(&self, reason: &str) {
         self.closed.store(true, Ordering::SeqCst);
         for (_, tx) in self.pending.locked().drain() {
             let _ = tx.try_send(Err(CdpError::Closed(reason.to_string())));
