@@ -297,7 +297,11 @@ fn ctl_base(uid: u32) -> PathBuf {
         .map(|d| PathBuf::from(d).join(format!("{}-ssh", seyal_client::channel::DIR)))
         .filter(|d| d.is_absolute() && d.as_os_str().len() <= 48)
         .unwrap_or_else(|| {
-            let mark = if seyal_client::channel::RELEASE { "" } else { "d" };
+            let mark = if seyal_client::channel::RELEASE {
+                ""
+            } else {
+                "d"
+            };
             PathBuf::from(format!("/tmp/sc{mark}{uid}"))
         })
 }
