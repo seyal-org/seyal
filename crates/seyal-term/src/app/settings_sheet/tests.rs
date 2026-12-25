@@ -754,8 +754,7 @@ fn command_chords_never_type_and_keep_their_meaning() {
     assert!(app.overlay == Overlay::None);
 }
 
-/// Scrolls until "Reset all…" is on screen. Font widths differ by platform, so the end of the list
-/// is not always where the button shows.
+// Font widths differ by platform, so "Reset all…" is not always on screen at the end of the list.
 fn scroll_to_reset_all(app: &mut App) {
     let last = app.settings_built().unwrap().last_item;
     for item in (0..=last).rev() {
@@ -777,7 +776,6 @@ fn scroll_to_reset_all(app: &mut App) {
 #[test]
 fn reset_all_is_unavailable_when_nothing_changed() {
     let mut app = open();
-    let reset_all = Target::Config(model::ConfigAction::ResetAll);
     let enabled = |app: &App| {
         let (tree, _) = app.settings_tree();
         tree.iter()
@@ -788,7 +786,6 @@ fn reset_all_is_unavailable_when_nothing_changed() {
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
     scroll_to_reset_all(&mut app);
     assert!(enabled(&app));
-    let _ = reset_all;
 }
 
 #[test]
