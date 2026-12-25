@@ -20,15 +20,18 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
+  # Builds with a read-only token. Nothing is published here.
+  build:
     if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     # macos-15 carries Xcode 16.4, which the build step names; the macos-26 image no longer does.
     runs-on: macos-15
     timeout-minutes: 90
     permissions:
-      contents: write
+      contents: read
       issues: read
       checks: read
+    outputs:
+      version: ${{steps.tag.outputs.version}}
     env:
       RELEASE_TAG: ${{inputs.tag}}
       RELEASE_CHANNEL: ${{inputs.channel}}
@@ -96,12 +99,24 @@ jobs:
           done <<< "$REQUIRED_CHECKS"
           exit "$failed"
 
+      - name: Check stable release gate
+        if: ${{inputs.channel == 'stable'}}
+        env:
+          GH_TOKEN: ${{github.token}}
+        run: |
+          gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
+          if [ "$gate_state" != "closed" ]; then
+            echo "::error::Stable releases are blocked until issue #26 is closed."
+            exit 1
+          fi
+
       - name: Build the Apple Silicon app
         env:
           RELEASE_VERSION: ${{steps.tag.outputs.version}}
         run: |
           test "$(uname -m)" = arm64
           export DEVELOPER_DIR=/Applications/Xcode_16.4.app/Contents/Developer
+          test -d "$DEVELOPER_DIR" || { echo "::error::Xcode 16.4 is not on this runner image; the release pins its SDK."; exit 1; }
           xcrun --show-sdk-version
           SEYAL_BUNDLE_VERSION="$RELEASE_VERSION" make bundle CHANNEL=release
           test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' target/Seyal.app/Contents/Info.plist)" = dev.seyal.term
@@ -132,23 +147,56 @@ jobs:
           fi
 
       # Beta ships unsigned for early feedback; signing and notarization still gate stable.
-      - name: Check stable release gate
-        if: ${{inputs.channel == 'stable'}}
+      - name: Hand the verified files to the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-release
+          path: dist/
+          if-no-files-found: error
+          # An approval can wait up to 30 days; a full re-run replaces the earlier upload.
+          retention-days: 30
+          overwrite: true
+
+  # Holds the write token and the tap token. The `release` environment is where an owner adds required approval.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: release
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{inputs.tag}}
+      RELEASE_CHANNEL: ${{inputs.channel}}
+      GH_REPO: ${{github.repository}}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-release
+          path: dist
+      - name: Check the files arrived intact
+        run: cd dist && shasum -a 256 -c SHA256SUMS
+
+      # The cask goes to the tap with its write token, so render it here instead of trusting the build job's copy.
+      - name: Check the cask matches the archive
+        if: ${{inputs.channel != 'alpha'}}
         env:
-          GH_TOKEN: ${{github.token}}
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
         run: |
-          gate_state=$(gh api "repos/$GH_REPO/issues/26" --jq .state)
-          if [ "$gate_state" != "closed" ]; then
-            echo "::error::Stable releases are blocked until issue #26 is closed."
-            exit 1
-          fi
+          python3 -I scripts/homebrew-cask.py "dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
+            --channel "$RELEASE_CHANNEL" | cmp - dist/seyal.rb
 
       - name: Check tap access and cask version
         id: tap
         if: ${{inputs.channel != 'alpha'}}
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
         run: |
           if [ -z "$GH_TOKEN" ]; then
             echo "::error::HOMEBREW_TAP_TOKEN is required for beta and stable releases."
@@ -197,7 +245,7 @@ jobs:
           RELEASE_COMMIT: ${{github.sha}}
           # Only results posted by GitHub Actions count.
           CHECKS_APP_ID: '15368'
-          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
         run: |
           set +e
           git ls-remote --exit-code --tags origin "refs/tags/$RELEASE_TAG" > "$RUNNER_TEMP/tag-ref"
@@ -283,7 +331,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           RELEASE_CHANNEL: ${{inputs.channel}}
-          RELEASE_VERSION: ${{steps.tag.outputs.version}}
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
           CASK_PATH: ${{steps.tap.outputs.tap_path}}
           CASK_SHA: ${{steps.tap.outputs.tap_sha}}
         run: |

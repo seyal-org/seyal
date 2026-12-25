@@ -362,3 +362,58 @@ fn replacing_a_live_session_is_capped_and_keeps_the_old_process_closing_until_it
     assert!(!rt.closing_sessions.locked().contains_key(&session));
     let _ = rt.shutdown(Duration::from_secs(1));
 }
+
+/// A program's DECSCUSR choice survives the configured default, however early it prints: the
+/// start is held after the fork until the engine has answered a query sent after the choice.
+#[test]
+fn the_default_cursor_never_overrides_a_shape_the_program_chose_first() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "term.cursor_style", "value": "underline"}),
+    )
+    .unwrap();
+    let answered = crate::test_support::root().join(format!("cursor-{}", std::process::id()));
+    let _ = std::fs::remove_file(&answered);
+    *rt.session_start_checkpoint.locked() = Some(Arc::new({
+        let answered = answered.clone();
+        move |_, point, _| {
+            if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                let until = Instant::now() + Duration::from_secs(30);
+                while !answered.exists() {
+                    assert!(Instant::now() < until, "the program got no cursor report");
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
+    }));
+    // Bar, then a cursor position query: its 6-byte reply means both were processed.
+    let script = format!(
+        "stty raw -echo; printf '\\033[5 q\\033[6n'; dd bs=1 count=6 >/dev/null 2>&1; \
+         : > '{}'; dd bs=1 count=1 >/dev/null 2>&1; printf CHOSEN; \
+         dd bs=1 count=1 >/dev/null 2>&1; printf '\\033[0 qRESET'; exec sleep 30",
+        answered.display()
+    );
+    let made = rt
+        .call("session.create", json!({"argv": ["/bin/sh", "-c", script]}))
+        .unwrap();
+    let sid = made["session"].as_str().unwrap().to_string();
+    // Each step is read from a screen published after the start finished.
+    let step = |marker: &str| {
+        rt.call("session.send_text", json!({"session": sid, "text": "g"}))
+            .unwrap();
+        let waited = rt
+            .call(
+                "session.wait",
+                json!({"session": sid, "contains": marker, "timeout_ms": 30000}),
+            )
+            .unwrap();
+        assert_eq!(waited["matched"], true, "no {marker}: {}", waited["text"]);
+        let v = rt.call("session.screen", json!({"session": sid})).unwrap();
+        (v["cursor_style"].clone(), v["cursor_blink"].clone())
+    };
+    assert_eq!(step("CHOSEN"), (json!("bar"), json!(true)));
+    assert_eq!(step("RESET").0, json!("underline"));
+    let _ = std::fs::remove_file(&answered);
+    let _ = rt.shutdown(Duration::from_secs(1));
+}

@@ -131,6 +131,25 @@ impl Msg {
     }
 }
 
+/// What a terminal holds before it reads the program's first byte.
+pub struct Start {
+    pub theme: Option<Theme>,
+    /// Scrollback in bytes.
+    pub scrollback: usize,
+    /// The cursor shape and blink until the program asks for another (DECSCUSR).
+    pub cursor: Option<(CursorStyle, bool)>,
+}
+
+impl Default for Start {
+    fn default() -> Self {
+        Start {
+            theme: None,
+            scrollback: MAX_SCROLLBACK,
+            cursor: None,
+        }
+    }
+}
+
 /// What clients read: the latest screen and counters.
 #[derive(Default)]
 struct Shared {
@@ -307,18 +326,19 @@ impl Session {
         env: &[(&str, &std::ffi::OsStr)],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, cwd, env, (None, MAX_SCROLLBACK), wake)
+        Self::spawn_configured(argv, cols, rows, cwd, env, Start::default(), wake)
     }
 
-    /// Like `spawn_with_env_cwd`, with the palette and the scrollback (bytes) the terminal starts with: in place before the
-    /// program's first byte is read, so its first colour query already gets the theme's answer.
+    /// Like `spawn_with_env_cwd`, with what the terminal starts with (see `Start`): in place before the
+    /// program's first byte is read, so its first colour query already gets the theme's answer
+    /// and a cursor shape it chooses is not replaced by the default.
     pub fn spawn_themed(
         argv: &[String],
         cols: u16,
         rows: u16,
         cwd: Option<&std::path::Path>,
         env: &[(&str, &std::ffi::OsStr)],
-        start: (Option<Theme>, usize),
+        start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         Self::spawn_configured(argv, cols, rows, cwd, env, start, wake)
@@ -332,7 +352,7 @@ impl Session {
         env: &[(&str, &std::ffi::OsStr)],
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
-        Self::spawn_configured(argv, cols, rows, None, env, (None, MAX_SCROLLBACK), wake)
+        Self::spawn_configured(argv, cols, rows, None, env, Start::default(), wake)
     }
 
     fn spawn_configured(
@@ -341,28 +361,22 @@ impl Session {
         rows: u16,
         cwd: Option<&std::path::Path>,
         env: &[(&str, &std::ffi::OsStr)],
-        (theme, scrollback): (Option<Theme>, usize),
+        start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let spawned = pty::spawn(argv, cols, rows, cwd, env)?;
-        Self::from_spawned(
-            spawned,
-            argv.is_empty(),
-            (cols, rows),
-            &[],
-            (theme, scrollback),
-            wake,
-        )
+        Self::from_spawned(spawned, argv.is_empty(), (cols, rows), &[], start, wake)
     }
 
     /// Takes over a running child's terminal received from a predecessor daemon. `replay` is VT
-    /// text that redraws the old screen before any new output.
+    /// text that redraws the old screen before any new output; `start` is in place before both.
     pub fn adopt(
         fd: std::os::fd::OwnedFd,
         pid: i32,
         cols: u16,
         rows: u16,
         replay: &[u8],
+        start: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         Self::from_spawned(
@@ -370,7 +384,7 @@ impl Session {
             false,
             (cols, rows),
             replay,
-            (None, MAX_SCROLLBACK),
+            start,
             wake,
         )
     }
@@ -388,13 +402,20 @@ impl Session {
         login_shell: bool,
         (cols, rows): (u16, u16),
         replay: &[u8],
-        (theme, scrollback): (Option<Theme>, usize),
+        Start {
+            theme,
+            scrollback,
+            cursor,
+        }: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
         let (tx, rx) = mpsc::sync_channel::<Msg>(OUTPUT_QUEUE);
         // First in the queue, ahead of anything the program prints.
         if let Some(t) = theme {
             let _ = tx.send(Msg::StartTheme(t));
+        }
+        if let Some((style, blink)) = cursor {
+            let _ = tx.send(Msg::StartCursor(style, blink));
         }
         let shared = Arc::new((Mutex::new(Shared::default()), Condvar::new()));
 
@@ -872,10 +893,6 @@ impl Session {
     /// a program that resets to the default gets this one.
     pub fn set_default_cursor(&self, style: CursorStyle, blink: bool) {
         self.send(Msg::Cursor(style, blink));
-    }
-    /// `set_default_cursor` for a session just created (it counts as no change of its screen).
-    pub fn set_start_cursor(&self, style: CursorStyle, blink: bool) {
-        self.send(Msg::StartCursor(style, blink));
     }
     pub fn focus(&self, focused: bool) {
         self.send(Msg::Focus(focused));

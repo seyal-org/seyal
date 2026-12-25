@@ -1376,23 +1376,49 @@ impl Runtime {
         self.detect_names
             .locked()
             .retain(|sid, _| live.contains(sid));
-        let mut observed = self.observed_agents.locked();
-        let prev: Vec<String> = observed.values().cloned().collect();
-        let curr: Vec<&String> = detected.values().collect();
-        for agent_name in prev {
-            if !curr.contains(&&agent_name) {
-                self.agents.locked().remove(&agent_name);
-                observed.remove(&agent_name);
-                self.emit(
-                    "agent.removed",
-                    json!({
-                        "agent": agent_name,
-                        "source": "observed",
-                    }),
-                );
+        // Ending a record deletes its mail and delegations, so missing the program once is not
+        // enough: while its process lives (suspended, or a lookup that failed) the record stays.
+        // The name ends in the process id it was detected with.
+        for (sid, name) in self.observed_agents.locked().iter() {
+            let alive = name
+                .rsplit_once('-')
+                .and_then(|(_, hex)| u32::from_str_radix(hex, 16).ok())
+                .is_some_and(|pid| crate::platform::sys::exists(pid as i32));
+            if alive
+                && live.contains(sid)
+                && !detected.contains_key(sid)
+                && self
+                    .agents
+                    .locked()
+                    .get(name)
+                    .is_some_and(|a| a.session == *sid)
+            {
+                detected.insert(sid.clone(), name.clone());
             }
         }
-        *observed = detected;
+        let gone: Vec<(String, String)> = {
+            let mut observed = self.observed_agents.locked();
+            let gone = observed
+                .iter()
+                .filter(|(_, name)| !detected.values().any(|n| n == *name))
+                .map(|(sid, name)| (sid.clone(), name.clone()))
+                .collect();
+            *observed = detected;
+            gone
+        };
+        for (sid, agent_name) in gone {
+            // The same cleanup as any other ending, so its mail and tasks do not pass to a later
+            // agent of this name. An error means the record is already closed, or the name is now
+            // another session's agent: neither is ours to remove.
+            let _ = self.finish_agent(&agent_name, &sid, "process_ended");
+            self.emit(
+                "agent.removed",
+                json!({
+                    "agent": agent_name,
+                    "source": "observed",
+                }),
+            );
+        }
     }
 }
 

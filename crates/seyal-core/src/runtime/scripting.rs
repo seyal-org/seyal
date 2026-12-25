@@ -169,6 +169,19 @@ impl Runtime {
             .unwrap_or_default()
     }
 
+    /// The cursor shape and blink the settings choose, for a program that asks for none.
+    pub(crate) fn cursor_default(&self) -> (crate::engine::api::CursorStyle, bool) {
+        (
+            crate::screen_sync::cursor_style_named(&self.setting_str("term.cursor_style"))
+                .unwrap_or(crate::engine::api::CursorStyle::Block),
+            self.settings
+                .locked()
+                .get("term.cursor_blink")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(true),
+        )
+    }
+
     /// `term.scrollback_bytes`: the history each new pane keeps, in bytes.
     pub(crate) fn setting_scrollback(&self) -> usize {
         self.settings

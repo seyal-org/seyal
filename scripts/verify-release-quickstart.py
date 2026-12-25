@@ -85,9 +85,11 @@ def static_checks(release: str, docs: Path, sha256: str | None) -> None:
     files = doc_files(docs)
     check("docs: sources found", bool(files), f"{len(files)} pages under {docs}")
     stale: list[str] = []
+    # Pages may name a beta tag as an example, so SemVer numbers count only when a beta is under test.
+    number = r"20\d\d\.\d\d\.\d\d" + (r"|\d+\.\d+\.\d+-beta\.\d+" if "-beta." in release else "")
     for path in files:
         for line_no, line in enumerate(path.read_text().splitlines(), 1):
-            for found in re.findall(r"(?<![\w.])v?(20\d\d\.\d\d\.\d\d)(?!\w|\.\d)", line):
+            for found in re.findall(rf"(?<![\w.])v?({number})(?!\w|\.\d)", line):
                 if found != release:
                     stale.append(f"{path.relative_to(docs)}:{line_no} {found}")
     check("docs: every release number is the release under test", not stale, "; ".join(stale[:5]))
@@ -148,7 +150,7 @@ def claims_in_docs(docs: Path) -> tuple[str, str] | None:
         install = (docs / "start/install.md").read_text()
     except OSError:
         return None
-    release = re.search(r"covers release \*\*(\d{4}\.\d\d\.\d\d)\*\*", status)
+    release = re.search(r"covers release \*\*(\d{4}\.\d\d\.\d\d|\d+\.\d+\.\d+(?:-beta\.\d+)?)\*\*", status)
     digest = re.search(r"\b[0-9a-f]{64}\b", install)
     return (release.group(1), digest.group(0)) if release and digest else None
 
@@ -340,7 +342,9 @@ def artifact_checks(release: str, app: Path, zip_path: Path | None, sha256: str 
         ["/usr/bin/defaults", "read", str(app / "Contents/Info"), "CFBundleShortVersionString"],
         capture_output=True, text=True,
     )
-    check("artifact: bundle version is the release under test", plist.stdout.strip() == release, plist.stdout.strip())
+    # Apple bundle versions are numeric, so a beta's bundle carries no suffix (scripts/bundle-mac.sh).
+    check("artifact: bundle version is the release under test", plist.stdout.strip() == release.split("-")[0],
+          plist.stdout.strip())
     sig = subprocess.run(["/usr/bin/codesign", "-dv", str(app)], capture_output=True, text=True)
     adhoc = "Signature=adhoc" in sig.stderr
     record("artifact: signing state (informational, not a trust claim)", "INFO",
