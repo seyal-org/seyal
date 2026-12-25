@@ -1491,3 +1491,6 @@ fn the_pane_header_handle_is_its_leading_tile_and_nothing_else() {
     // Too narrow for a tile: no handle.
     assert!(chrome::header_handle([0.0, 0.0, 50.0, 42.0]).is_none());
 }
+
+#[path = "mouse_copy_tests.rs"]
+mod copy_on_release;
