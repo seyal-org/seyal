@@ -166,9 +166,12 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
     for _ in 0..3 {
         sweep(&rt);
     }
+    let kept = rt
+        .call("agent.mail_read", json!({"agent": name}))
+        .expect("the suspended agent is still there");
     assert!(
-        rt.x_inner(|i| i.mail.contains_key(&name)),
-        "a suspended agent keeps its mail"
+        kept.to_string().contains("for the first"),
+        "a suspended agent keeps its mail: {kept}"
     );
     signal("-KILL");
     wait_until("the record goes with the program", || {
