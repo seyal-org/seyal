@@ -272,6 +272,15 @@ impl App {
                 context: false,
             });
         }
+        if let Some(name) = row.identity.typed.as_deref() {
+            return Some(Chip {
+                label: format!("{name} (likely)"),
+                link: None,
+                historical: false,
+                forwards: 0,
+                context: false,
+            });
+        }
         row.saved_host.as_ref().map(|saved| Chip {
             label: saved.label.clone(),
             link: None,
