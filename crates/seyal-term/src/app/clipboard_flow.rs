@@ -18,7 +18,7 @@ impl App {
         match clipboard.set_text(text) {
             Ok(()) => true,
             Err(error) => {
-                self.internal("clipboard_write_failed", &error);
+                self.internal("clipboard_write_failed", &error.to_string());
                 self.failed("Couldn\u{2019}t copy", format!("{what}: {error}"));
                 false
             }

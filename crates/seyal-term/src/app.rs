@@ -18,6 +18,8 @@ mod backend;
 mod bench;
 #[path = "chrome.rs"]
 mod chrome;
+#[path = "app/clipboard_flow.rs"]
+mod clipboard_flow;
 #[cfg(test)]
 #[path = "app/command_tests.rs"]
 mod command_tests;
@@ -35,8 +37,6 @@ mod compose_motion;
 mod compose_tests;
 #[path = "confirm.rs"]
 mod confirm;
-#[path = "app/clipboard_flow.rs"]
-mod clipboard_flow;
 #[path = "app/confirm_flow.rs"]
 mod confirm_flow;
 #[path = "confirm_generic.rs"]

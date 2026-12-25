@@ -4,10 +4,26 @@ pub(crate) struct ImageData {
     pub bytes: Vec<u8>,
 }
 
+/// Why the system clipboard could not be read or written, worded for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardError(String);
+
+impl ClipboardError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
+}
+
+impl std::fmt::Display for ClipboardError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 pub(crate) trait Clipboard {
-    fn get_text(&mut self) -> Result<String, String>;
-    fn get_image(&mut self) -> Result<ImageData, String>;
-    fn set_text(&mut self, text: &str) -> Result<(), String>;
+    fn get_text(&mut self) -> Result<String, ClipboardError>;
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError>;
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError>;
 }
 
 /// The system clipboard, through one handle for the whole process. On X11 and Wayland the
@@ -26,7 +42,7 @@ impl SystemClipboard {
     fn with<T>(
         what: &str,
         mut call: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
-    ) -> Result<T, String> {
+    ) -> Result<T, ClipboardError> {
         let mut held = SYSTEM
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -48,7 +64,7 @@ impl SystemClipboard {
                     | arboard::Error::ConversionFailure),
                 )) => {
                     // Nothing wrong with the handle: the clipboard holds no such content.
-                    return Err(format!("{what}: {error}"));
+                    return Err(ClipboardError::new(format!("{what}: {error}")));
                 }
                 Some(Err(error)) => {
                     last = error.to_string();
@@ -57,16 +73,16 @@ impl SystemClipboard {
                 None => {}
             }
         }
-        Err(format!("{what}: {last}"))
+        Err(ClipboardError::new(format!("{what}: {last}")))
     }
 }
 
 impl Clipboard for SystemClipboard {
-    fn get_text(&mut self) -> Result<String, String> {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
         Self::with("Failed to get text from clipboard", |c| c.get_text())
     }
 
-    fn get_image(&mut self) -> Result<ImageData, String> {
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
         Self::with("Failed to get image from clipboard", |c| c.get_image()).map(|image| ImageData {
             width: image.width,
             height: image.height,
@@ -74,7 +90,7 @@ impl Clipboard for SystemClipboard {
         })
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         Self::with("Failed to set the clipboard", |c| {
             c.set_text(text.to_owned())
         })
@@ -88,15 +104,15 @@ pub(crate) struct RealClipboard;
 
 #[cfg(not(test))]
 impl Clipboard for RealClipboard {
-    fn get_text(&mut self) -> Result<String, String> {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
         SystemClipboard.get_text()
     }
 
-    fn get_image(&mut self) -> Result<ImageData, String> {
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
         SystemClipboard.get_image()
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         SystemClipboard.set_text(text)
     }
 }
@@ -130,17 +146,17 @@ impl RealClipboard {
 
 #[cfg(test)]
 impl Clipboard for RealClipboard {
-    fn get_text(&mut self) -> Result<String, String> {
-        Self::peek().ok_or_else(|| "No text in clipboard".to_string())
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
+        Self::peek().ok_or_else(|| ClipboardError::new("No text in clipboard"))
     }
 
-    fn get_image(&mut self) -> Result<ImageData, String> {
-        Err("No image in clipboard".to_string())
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
+        Err(ClipboardError::new("No image in clipboard"))
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         if STAND_IN_FAILS.with(std::cell::Cell::get) {
-            return Err("the clipboard is not reachable".to_string());
+            return Err(ClipboardError::new("the clipboard is not reachable"));
         }
         STAND_IN.with(|stored| *stored.borrow_mut() = Some(text.to_owned()));
         Ok(())
@@ -202,19 +218,19 @@ pub struct FakeClipboard {
 
 #[cfg(test)]
 impl Clipboard for FakeClipboard {
-    fn get_text(&mut self) -> Result<String, String> {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
         self.text
             .take()
-            .ok_or_else(|| "No text in clipboard".to_string())
+            .ok_or_else(|| ClipboardError::new("No text in clipboard"))
     }
 
-    fn get_image(&mut self) -> Result<ImageData, String> {
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
         self.image
             .take()
-            .ok_or_else(|| "No image in clipboard".to_string())
+            .ok_or_else(|| ClipboardError::new("No image in clipboard"))
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), String> {
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         self.text = Some(text.to_owned());
         Ok(())
     }
