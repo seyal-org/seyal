@@ -112,8 +112,7 @@ fn plain(host: &str) -> Option<String> {
 }
 
 fn names(p: &crate::remote::profile::Profile, host: &str) -> bool {
-    p.ssh_alias.as_deref() == Some(host)
-        || p.host.trim_end_matches('.').eq_ignore_ascii_case(host)
+    p.ssh_alias.as_deref() == Some(host) || p.host.trim_end_matches('.').eq_ignore_ascii_case(host)
 }
 
 impl crate::runtime::Runtime {
@@ -153,9 +152,7 @@ impl crate::runtime::Runtime {
             .locked()
             .profiles
             .iter()
-            .filter(|p| {
-                names(p, &d.host) || d.hostname.as_deref().is_some_and(|h| names(p, h))
-            })
+            .filter(|p| names(p, &d.host) || d.hostname.as_deref().is_some_and(|h| names(p, h)))
             .filter_map(|p| {
                 crate::remote::environments::for_host(
                     &labels,
