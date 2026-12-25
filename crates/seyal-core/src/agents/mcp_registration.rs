@@ -10,7 +10,8 @@ use crate::{
     runtime::{CallResult, Runtime, err, str_arg},
 };
 
-pub(crate) const NAME: &str = "seyal";
+/// The registration name: a development build registers beside the released app, never over it.
+pub(crate) const NAME: &str = seyal_client::channel::DIR;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outcome {

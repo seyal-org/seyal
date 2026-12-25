@@ -185,7 +185,7 @@ impl WindowGpu {
             self.presented_shell_content = true;
         }
         window.set_title(if screen.title.is_empty() {
-            "Seyal Terminal"
+            seyal_client::channel::WINDOW_TITLE
         } else {
             &screen.title
         });

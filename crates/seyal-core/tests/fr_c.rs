@@ -760,7 +760,9 @@ fn desktop_and_ssh_environments_resolve_to_the_same_per_user_socket() {
             })
         }
     };
-    let want = run_user.join(uid.to_string()).join("seyal/core.sock");
+    let socket = format!("{}/core.sock", seyal_client::channel::DIR);
+    let socket = socket.as_str();
+    let want = run_user.join(uid.to_string()).join(socket);
     let home_s = home.display().to_string();
     // Desktop: the session exports XDG_RUNTIME_DIR. SSH: a bare login, only HOME.
     let desktop = mk(
@@ -781,7 +783,7 @@ fn desktop_and_ssh_environments_resolve_to_the_same_per_user_socket() {
         "an SSH login finds the same runtime socket without XDG_RUNTIME_DIR"
     );
     // Both fall back to the same data-dir path.
-    let data = home.join(".local/share/seyal/core.sock");
+    let data = home.join(".local/share").join(socket);
     assert!(desktop.contains(&data) && ssh.contains(&data));
     // No per-user runtime directory (no logind): both agree on the data dir.
     let none =
@@ -798,11 +800,11 @@ fn desktop_and_ssh_environments_resolve_to_the_same_per_user_socket() {
         home.join("absent"),
     )(&|e| candidates_in(e));
     assert_eq!(xdg[0], PathBuf::from("/x/s.sock"));
-    assert_eq!(xdg[1], PathBuf::from("/x/data/seyal/core.sock"));
+    assert_eq!(xdg[1], PathBuf::from("/x/data").join(socket));
     let mac = mk(vec![("HOME", home_s.clone())], true, run_user.clone())(&|e| candidates_in(e));
     assert_eq!(
         mac[0],
-        home.join("Library/Application Support/seyal/core.sock")
+        home.join("Library/Application Support").join(socket)
     );
     // A real daemon bound where the desktop list says is found through the SSH list.
     std::fs::create_dir_all(want.parent().unwrap()).unwrap();

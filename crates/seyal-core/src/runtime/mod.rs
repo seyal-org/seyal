@@ -370,7 +370,7 @@ impl Runtime {
                     .map(|home| std::path::PathBuf::from(home).join(".local/state"))
             })
             .unwrap_or_else(std::env::temp_dir);
-        base.join("seyal-next")
+        base.join(seyal_client::channel::STATE_DIR)
     }
 
     /// Use the runtime's standard state directory for layout and settings persistence. Takes no

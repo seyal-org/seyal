@@ -49,8 +49,18 @@ every target.
     make audit        # advisories, licences, sources, secrets, workflows, unsafe (needs cargo-deny, cargo-audit, gitleaks, actionlint)
     make soak         # sustained-load scenarios + 10-minute leak soak (make soak-smoke: ~60 s)
     make fuzz         # longer deterministic fuzz campaign (docs/fuzzing.md)
-    make bundle       # macOS: target/Seyal.app, ad-hoc signed, not notarized
+    make bundle       # macOS: target/Seyal-Dev.app ("Seyal Dev"), ad-hoc signed, not notarized
     make package      # dist/: per-product archives and Seyal-<ver>-<os>-<arch>.app.zip, each with .sha256
+
+A build from source is a **development build** unless you ask otherwise (not in release
+2026.12.16). It runs beside an installed Seyal and shares none of its shells or settings: the app is
+"Seyal Dev" (`dev.seyal.term.dev`, amber icon), and it uses `seyal-dev` for its socket and config
+directories, `~/.local/state/seyal-dev-next` for state and `seyal-dev` for the command-line link.
+It does not register itself with agents. If you want that, run `make build`, start Seyal Dev, then
+`SEYAL_MCP_ALLOW_BUILD_PATH=1 ./target/release/seyalctl setup` adds it as `seyal-dev`.
+To start from your own settings, copy `~/.config/seyal/config.toml` to
+`~/.config/seyal-dev/config.toml`. To build Seyal itself from source, add `CHANNEL=release`
+(`make bundle CHANNEL=release`), or set `SEYAL_CHANNEL=release` when calling `cargo` directly.
 
 Tests run with a private HOME, state directory and socket, so they never touch a running app or
 `~/.local/state/seyal-next`. Which checks a change needs, and a Linux/Docker recipe:

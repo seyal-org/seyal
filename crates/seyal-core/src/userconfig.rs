@@ -38,7 +38,7 @@ fn path_from(
         return Some(p);
     }
     let base = abs(xdg).or_else(|| abs(home).map(|h| h.join(".config")))?;
-    Some(base.join("seyal").join("config.toml"))
+    Some(base.join(seyal_client::channel::DIR).join("config.toml"))
 }
 
 pub fn is_toml(p: &Path) -> bool {
@@ -516,6 +516,7 @@ pub fn starter_text() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use seyal_client::channel::DIR;
 
     #[test]
     fn path_prefers_explicit_then_xdg_then_home() {
@@ -526,11 +527,11 @@ mod tests {
         );
         assert_eq!(
             path_from(None, o("/xdg"), o("/h")),
-            Some("/xdg/seyal/config.toml".into())
+            Some(format!("/xdg/{DIR}/config.toml").into())
         );
         assert_eq!(
             path_from(None, None, o("/h")),
-            Some("/h/.config/seyal/config.toml".into())
+            Some(format!("/h/.config/{DIR}/config.toml").into())
         );
         assert_eq!(path_from(o("rel"), None, None), None);
     }

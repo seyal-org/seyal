@@ -78,6 +78,7 @@ pub fn spawn(
         "SEYAL_PANE",
         "SEYAL_SESSION",
         "SEYAL_CLI",
+        "SEYAL_PANE_CHANNEL",
     ] {
         command.env_remove(name);
     }

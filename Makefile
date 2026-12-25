@@ -1,7 +1,10 @@
 # Convenience wrapper. Each product still builds alone (see README); nothing here is required.
 # with-zig.sh changes into crates/seyal-core/, so commands are re-rooted at the repository.
 ZIG := sh crates/seyal-core/scripts/with-zig.sh sh -c 'cd "$(CURDIR)" && exec "$$@"' _
-APP := target/Seyal.app
+# `dev` (default) builds "Seyal Dev", which runs beside an installed Seyal; `release` builds Seyal.
+CHANNEL ?= $(or $(SEYAL_CHANNEL),dev)
+export SEYAL_CHANNEL := $(CHANNEL)
+APP := target/$(if $(filter release,$(CHANNEL)),Seyal,Seyal-Dev).app
 
 .DEFAULT_GOAL := help
 .PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-blog-check site-e2e site-quality verify-release-docs bundle package install-cli stop clean-tools
@@ -24,9 +27,9 @@ help:
 	@echo "make fuzz         longer deterministic fuzz campaign (FUZZ_SEED, FUZZ_SCALE, FUZZ_ITERS; docs/fuzzing.md)"
 	@echo "make soak         sustained-load scenarios, then the 10-minute leak soak (soak-smoke: scenarios only, ~60 s)"
 	@echo "make coverage     line coverage per product (needs: cargo install cargo-llvm-cov)"
-	@echo "make bundle       build $(APP) (ad-hoc signed, macOS)"
+	@echo "make bundle       build $(APP) (ad-hoc signed, macOS; CHANNEL=release builds Seyal.app, the default is Seyal Dev)"
 	@echo "make package      per-product archives and Seyal.app.zip in dist/"
-	@echo "make install-cli  symlink 'seyal' to the bundle's seyal-term in ~/.local/bin"
+	@echo "make install-cli  symlink 'seyal' ('seyal-dev' for a dev build) to the bundle's seyal-term in ~/.local/bin"
 	@echo "make stop         stop the running service and all its shells (asks first)"
 	@echo "make clean-tools  delete .tools/"
 

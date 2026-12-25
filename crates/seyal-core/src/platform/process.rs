@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
+use std::path::PathBuf;
 
 #[cfg(target_os = "macos")]
 fn process_info<const N: usize>(pid: u32, flavor: libc::c_int) -> Option<[u8; N]> {
@@ -287,22 +288,34 @@ pub(crate) fn pids() -> Option<Vec<i32>> {
     None
 }
 
-/// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one
-/// (the app that embeds the runtime sets it), else a `seyalctl` next to this program.
+/// Absolute path of the command-line client: `SEYAL_CLI` when the daemon was started with one,
+/// else a `seyalctl` next to this program. A daemon started from inside a pane inherited that
+/// pane's `SEYAL_CLI`, which may belong to another install, so its own `seyalctl` comes first.
 pub(crate) fn cli_path() -> Option<String> {
-    let given = std::env::var_os("SEYAL_CLI").map(std::path::PathBuf::from);
-    if let Some(p) = given.filter(|p| p.is_absolute() && p.is_file()) {
-        return p.to_str().map(String::from);
-    }
-    let exe = std::env::current_exe().ok()?;
-    let dir = exe.parent()?;
-    // Test and bench binaries live one level down (`deps/`).
-    [Some(dir), dir.parent()]
-        .into_iter()
-        .flatten()
-        .map(|d| d.join("seyalctl"))
-        .find(|p| p.is_file())
-        .and_then(|p| p.to_str().map(String::from))
+    let given = std::env::var_os("SEYAL_CLI").map(PathBuf::from);
+    let sibling = std::env::current_exe().ok().and_then(|exe| {
+        let dir = exe.parent()?;
+        // Test and bench binaries live one level down (`deps/`).
+        [Some(dir), dir.parent()]
+            .into_iter()
+            .flatten()
+            .map(|d| d.join("seyalctl"))
+            .find(|p| p.is_file())
+    });
+    let from_pane = std::env::var_os("SEYAL_SESSION").is_some();
+    // Another app's client talks to that app's service: never hand it to our panes.
+    let given = given.filter(|_| !seyal_client::channel::in_foreign_pane());
+    choose_cli(given, sibling, from_pane)
+}
+
+fn choose_cli(given: Option<PathBuf>, sibling: Option<PathBuf>, from_pane: bool) -> Option<String> {
+    let given = given.filter(|p| p.is_absolute() && p.is_file());
+    let chosen = if from_pane {
+        sibling.or(given)
+    } else {
+        given.or(sibling)
+    };
+    chosen.and_then(|p| p.to_str().map(String::from))
 }
 
 /// Malloc arenas a service process keeps on Linux with glibc (see [`limit_allocator_arenas`]).
@@ -341,6 +354,19 @@ pub fn limit_allocator_arenas() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_daemon_started_from_a_pane_prefers_its_own_client() {
+        let me = std::env::current_exe().unwrap();
+        let other = PathBuf::from("/bin/sh");
+        let given = Some(other.clone());
+        let own = Some(me.clone());
+        let text = |p: &PathBuf| p.to_str().map(String::from);
+        assert_eq!(choose_cli(given.clone(), own.clone(), false), text(&other));
+        assert_eq!(choose_cli(given.clone(), own, true), text(&me));
+        assert_eq!(choose_cli(given, None, true), text(&other));
+        assert_eq!(choose_cli(Some("relative".into()), None, false), None);
+    }
 
     #[test]
     fn procargs_layout_yields_only_the_environment() {
