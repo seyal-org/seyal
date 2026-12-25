@@ -11,10 +11,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 export FUZZ_SCALE=${FUZZ_SCALE:-40}
-# The engine is built with safety checks here too (an out-of-bounds write is a panic, not silent
-# corruption); LIBGHOSTTY_VT_SYS_OPTIMIZE=Debug fuzzes it unoptimised.
-LIBGHOSTTY_VT_SYS_OPTIMIZE=${LIBGHOSTTY_VT_SYS_OPTIMIZE:-ReleaseSafe}
-export LIBGHOSTTY_VT_SYS_OPTIMIZE
+# The engine has its safety checks here too (an out-of-bounds write is a panic, not silent
+# corruption): a separate build of it is linked. SEYAL_ENGINE_OPTIMIZE=Debug fuzzes it unoptimised.
+# fuzz_terminal asks the linked engine for its mode and fails if it is not this one.
+SEYAL_ENGINE_EXPECT=${SEYAL_ENGINE_OPTIMIZE:-ReleaseSafe}
+# (A GHOSTTY_DIR for with-zig.sh only keeps it from building the ordinary engine as well.)
+GHOSTTY_DIR=$(GHOSTTY_DIR=unused sh crates/seyal-core/scripts/with-zig.sh sh scripts/engine-source.sh "$SEYAL_ENGINE_EXPECT")
+export SEYAL_ENGINE_EXPECT GHOSTTY_DIR
 export CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true
 if [ "$#" -gt 0 ]; then bins="$*"; else
     bins="fuzz_protocol fuzz_terminal fuzz_stores fuzz_text fuzz_paths fuzz_runtime fuzz_agents fuzz_browser"

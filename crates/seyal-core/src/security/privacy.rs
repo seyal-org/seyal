@@ -365,6 +365,18 @@ impl Runtime {
                 };
                 self.clipboard_apply(&a.text, remote, None)
             }
+            "clipboard.latest" => {
+                // The text a program or an agent put here is for the person's own client to
+                // place on the system clipboard; a grant never reads it back this way.
+                if crate::access::current().is_grant() {
+                    return Err(err(
+                        "denied",
+                        "the latest clipboard text is for the person's own client, not a grant",
+                    ));
+                }
+                let text = self.st.clipboard.locked().clone();
+                Ok(json!({"text": text, "bytes": text.as_ref().map_or(0, String::len)}))
+            }
             "link.validate" => {
                 #[derive(Deserialize)]
                 struct A {

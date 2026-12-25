@@ -41,6 +41,12 @@ pub const SPECS: &[ActionSpec] = &[
         params: "{kind, path, op?:'install'|'uninstall', confirm?}",
     },
     ActionSpec {
+        name: "integration.unregister",
+        description: "Remove Seyal's MCP server from an agent CLI with the mcp_remove form of its manifest entry. Without confirm:true it only shows the command. Removing needs mcp.grant on; an entry that starts another existing install is kept unless any_install:true",
+        scope: "approve",
+        params: "{kind, any_install?, confirm?}",
+    },
+    ActionSpec {
         name: "agent.view_save",
         description: "Save a named agent filter {kind?, parent?, state?, label?} for agent.rollup {view}; a view only projects, global counts and notifications are unchanged",
         scope: "control",
@@ -574,6 +580,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .or_else(|| profile_snippet(rt, kind))
                 .ok_or_else(|| err("unsupported", "no snippet for that kind"))
         }
+        "integration.unregister" => crate::agents::mcp_registration::unregister(rt, &p),
         "integration.hook_install" => {
             let kind = str_arg(&p, "kind")?;
             let Some(legacy) = legacy_hooks(rt, kind) else {

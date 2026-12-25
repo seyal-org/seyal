@@ -444,6 +444,8 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 basis: opt(&id["connection_basis"], 32),
                 cwd_verified: id["cwd_source"].as_str().map(|s| s == "process"),
                 stale: id["stale"] == true,
+                typed: opt(&id["typed"]["saved_label"], 64)
+                    .or_else(|| opt(&id["typed"]["destination"], 64)),
             };
             let a = &row["attention"];
             let attention = Attention {
@@ -505,7 +507,15 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 wait,
                 host: opt(&row["host"], 255),
                 endpoint_unknown: row["endpoint"] == "unknown",
-                environment: super::environment_tag::parse(&row["environment"]),
+                // The pane's own label is what protects it. A typed destination's label is
+                // shown too, and never as protected.
+                environment: super::environment_tag::parse(&row["environment"]).or_else(|| {
+                    let typed = &row["identity"]["typed"]["environment"];
+                    super::environment_tag::parse(typed).map(|tag| super::environment_tag::EnvTag {
+                        protected: false,
+                        ..tag
+                    })
+                }),
                 saved_host: row["saved_host"].as_object().and_then(|_| {
                     Some(super::connections::SavedLocation {
                         id: opt(&row["saved_host"]["id"], 32)?,

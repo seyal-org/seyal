@@ -186,7 +186,10 @@ impl App {
         let outcome = match self.strip_layout().and_then(|l| l.target(point)) {
             Some(Focus::Keep) => Outcome::Keep,
             Some(Focus::Close) => Outcome::Close,
-            Some(Focus::Link) => Outcome::Settings,
+            Some(Focus::Remember) => self
+                .strip
+                .as_mut()
+                .map_or(Outcome::Keep, |s| s.toggle_remember()),
             None if self.strip_layout().is_some_and(|l| l.contains(point)) => Outcome::Pending,
             // A click on the scrim counts as Cancel and is used up: the dialog is modal.
             None => Outcome::Keep,
@@ -212,6 +215,9 @@ impl App {
             Outcome::Keep => self.strip = None,
             Outcome::Close => {
                 if let Some(strip) = self.strip.take() {
+                    if strip.dont_ask {
+                        self.call("settings.set", json!({"key":"confirm.pane","value":false}));
+                    }
                     if strip.action == "pane.close" {
                         self.pending_undo = strip.toast.clone().map(|t| (t, Instant::now()));
                     }
@@ -220,13 +226,6 @@ impl App {
                         self.finish_pane_close(true);
                     }
                 }
-            }
-            Outcome::Settings => {
-                self.strip = None;
-                self.open_palette_for("settings.set");
-                self.param_values
-                    .insert("key".into(), json!("confirm.pane"));
-                self.param_index = 1;
             }
         }
         self.force_dirty = true;

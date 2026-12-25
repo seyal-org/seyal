@@ -4,38 +4,162 @@ pub(crate) struct ImageData {
     pub bytes: Vec<u8>,
 }
 
-pub(crate) trait Clipboard {
-    fn get_text(&mut self) -> Result<String, String>;
-    fn get_image(&mut self) -> Result<ImageData, String>;
-    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error>;
+/// Why the system clipboard could not be read or written, worded for the person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ClipboardError(String);
+
+impl ClipboardError {
+    pub(crate) fn new(message: impl Into<String>) -> Self {
+        Self(message.into())
+    }
 }
 
-pub(crate) struct RealClipboard;
+impl std::fmt::Display for ClipboardError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
 
-impl Clipboard for RealClipboard {
-    fn get_text(&mut self) -> Result<String, String> {
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
-        clipboard
-            .get_text()
-            .map_err(|e| format!("Failed to get text from clipboard: {e}"))
+pub(crate) trait Clipboard {
+    fn get_text(&mut self) -> Result<String, ClipboardError>;
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError>;
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError>;
+}
+
+/// The system clipboard, through one handle for the whole process. On X11 and Wayland the
+/// program that set the text keeps serving it, so a handle dropped after each write loses the
+/// text as soon as the next paste asks for it; on macOS and Windows a long-lived handle costs
+/// nothing. A handle that has gone stale (the display connection closed) is dropped and the
+/// call is tried once more on a new one.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) struct SystemClipboard;
+
+#[cfg_attr(test, allow(dead_code))]
+static SYSTEM: std::sync::Mutex<Option<arboard::Clipboard>> = std::sync::Mutex::new(None);
+
+#[cfg_attr(test, allow(dead_code))]
+impl SystemClipboard {
+    fn with<T>(
+        what: &str,
+        mut call: impl FnMut(&mut arboard::Clipboard) -> Result<T, arboard::Error>,
+    ) -> Result<T, ClipboardError> {
+        let mut held = SYSTEM
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut last = String::new();
+        for _ in 0..2 {
+            if held.is_none() {
+                match arboard::Clipboard::new() {
+                    Ok(clipboard) => *held = Some(clipboard),
+                    Err(error) => {
+                        last = error.to_string();
+                        continue;
+                    }
+                }
+            }
+            match held.as_mut().map(&mut call) {
+                Some(Ok(value)) => return Ok(value),
+                Some(Err(
+                    error @ (arboard::Error::ContentNotAvailable
+                    | arboard::Error::ConversionFailure),
+                )) => {
+                    // Nothing wrong with the handle: the clipboard holds no such content.
+                    return Err(ClipboardError::new(format!("{what}: {error}")));
+                }
+                Some(Err(error)) => {
+                    last = error.to_string();
+                    *held = None;
+                }
+                None => {}
+            }
+        }
+        Err(ClipboardError::new(format!("{what}: {last}")))
+    }
+}
+
+impl Clipboard for SystemClipboard {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
+        Self::with("Failed to get text from clipboard", |c| c.get_text())
     }
 
-    fn get_image(&mut self) -> Result<ImageData, String> {
-        let mut clipboard =
-            arboard::Clipboard::new().map_err(|e| format!("Failed to access clipboard: {e}"))?;
-        let arboard_image = clipboard
-            .get_image()
-            .map_err(|e| format!("Failed to get image from clipboard: {e}"))?;
-        Ok(ImageData {
-            width: arboard_image.width,
-            height: arboard_image.height,
-            bytes: arboard_image.bytes.to_vec(),
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
+        Self::with("Failed to get image from clipboard", |c| c.get_image()).map(|image| ImageData {
+            width: image.width,
+            height: image.height,
+            bytes: image.bytes.to_vec(),
         })
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error> {
-        arboard::Clipboard::new()?.set_text(text.to_owned())
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        Self::with("Failed to set the clipboard", |c| {
+            c.set_text(text.to_owned())
+        })
+    }
+}
+
+/// What the app uses. Tests get an in-memory stand-in per thread, so no test reads or replaces
+/// the person's clipboard; `SystemClipboard` has its own ignored test that does.
+#[cfg(not(test))]
+pub(crate) struct RealClipboard;
+
+#[cfg(not(test))]
+impl Clipboard for RealClipboard {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
+        SystemClipboard.get_text()
+    }
+
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
+        SystemClipboard.get_image()
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        SystemClipboard.set_text(text)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static STAND_IN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+    static STAND_IN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) struct RealClipboard;
+
+#[cfg(test)]
+impl RealClipboard {
+    /// The text the app last put on the stand-in clipboard on this thread.
+    pub(crate) fn peek() -> Option<String> {
+        STAND_IN.with(|text| text.borrow().clone())
+    }
+
+    /// Makes the stand-in refuse writes, as a system clipboard that is not reachable does.
+    pub(crate) fn refuse_writes(refuse: bool) {
+        STAND_IN_FAILS.with(|fails| fails.set(refuse));
+    }
+
+    pub(crate) fn reset() {
+        STAND_IN.with(|text| *text.borrow_mut() = None);
+        Self::refuse_writes(false);
+    }
+}
+
+#[cfg(test)]
+impl Clipboard for RealClipboard {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
+        Self::peek().ok_or_else(|| ClipboardError::new("No text in clipboard"))
+    }
+
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
+        Err(ClipboardError::new("No image in clipboard"))
+    }
+
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+        if STAND_IN_FAILS.with(std::cell::Cell::get) {
+            return Err(ClipboardError::new("the clipboard is not reachable"));
+        }
+        STAND_IN.with(|stored| *stored.borrow_mut() = Some(text.to_owned()));
+        Ok(())
     }
 }
 
@@ -94,19 +218,19 @@ pub struct FakeClipboard {
 
 #[cfg(test)]
 impl Clipboard for FakeClipboard {
-    fn get_text(&mut self) -> Result<String, String> {
+    fn get_text(&mut self) -> Result<String, ClipboardError> {
         self.text
             .take()
-            .ok_or_else(|| "No text in clipboard".to_string())
+            .ok_or_else(|| ClipboardError::new("No text in clipboard"))
     }
 
-    fn get_image(&mut self) -> Result<ImageData, String> {
+    fn get_image(&mut self) -> Result<ImageData, ClipboardError> {
         self.image
             .take()
-            .ok_or_else(|| "No image in clipboard".to_string())
+            .ok_or_else(|| ClipboardError::new("No image in clipboard"))
     }
 
-    fn set_text(&mut self, text: &str) -> Result<(), arboard::Error> {
+    fn set_text(&mut self, text: &str) -> Result<(), ClipboardError> {
         self.text = Some(text.to_owned());
         Ok(())
     }
@@ -145,6 +269,34 @@ mod tests {
         assert_eq!(retrieved.width, 2);
         assert_eq!(retrieved.height, 2);
         assert!(clipboard.get_image().is_err());
+    }
+}
+
+/// Real system clipboard round trip. It replaces what the person has copied, so it only runs when
+/// asked for: `cargo test -p seyal-term -- --ignored system_clipboard` on a machine with a
+/// desktop session (macOS, Windows, X11 or Wayland).
+#[cfg(test)]
+mod system_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "replaces the system clipboard; run with --ignored on a desktop session"]
+    fn system_clipboard_round_trips_multiline_unicode_text_through_one_handle() {
+        let text =
+            "line one\n\tTab, \u{e9}\u{65e5}\u{672c}\u{1f600}, trailing newline\n".repeat(200);
+        let mut clipboard = SystemClipboard;
+        clipboard
+            .set_text(&text)
+            .expect("the system clipboard accepts text");
+        // A second, unrelated handle sees it too: the text is on the system clipboard, not
+        // in this handle.
+        let read = arboard::Clipboard::new()
+            .and_then(|mut other| other.get_text())
+            .expect("another handle reads the text");
+        assert_eq!(read, text);
+        assert_eq!(clipboard.get_text().unwrap(), text);
+        clipboard.set_text("second").unwrap();
+        assert_eq!(clipboard.get_text().unwrap(), "second");
     }
 }
 

@@ -57,7 +57,7 @@ can do the same: `font.adjust`, `tab.broadcast`, `session.scroll`, `session.find
 ## Mouse
 
 - A plain click (no drag, no Shift) on the shell's command line moves the text cursor there by sending cursor keys, counting characters (wide characters, tabs, wrapped rows). It needs the prompt marks the shell integration reports (zsh, bash, fish 4) and does nothing on output rows, the prompt's own text, a full-screen program or a program that asked for the mouse; `terminal.click_to_move_cursor` (default on) turns it off. Core action: `session.click_cursor`. Shells in vi mode need their own bindings for the cursor keys.
-- Click for a cell, double-click a word, triple-click a line; drag selects; Shift+click extends.
+- Click for a cell, double-click a word (wide characters next to each other, such as Japanese text, count as one word), triple-click a line; drag selects; Shift+click extends.
 - Programs that ask for the mouse (vim `mouse=a`, htop, less) get clicks, drags and the wheel with their modifiers; hold **Shift** to select text instead.
 - Wheel scrolls the pane under the pointer.
 - Hold ⌘ (Linux Ctrl) over an `http`, `https` or existing local `file` address, or an OSC 8 link: it is underlined, the pointer becomes a hand, and a click opens it. Only `http`, `https` and `file` open (`link.validate` / `session.link_at`).

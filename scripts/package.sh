@@ -16,6 +16,7 @@ build() { # <package> <bins...>
     cp README.md "$stage/README.md"
   fi
   cp LICENSE "$stage/LICENSE"
+  python3 -I crates/seyal-core/scripts/supply-chain.py --engine-notices "$stage/ENGINE_NOTICES.txt"
   tar -C "$(dirname "$stage")" -czf "dist/$name.tar.gz" "$name"
   (cd dist && shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256")
   echo "dist/$name.tar.gz"

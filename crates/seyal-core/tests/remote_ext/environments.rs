@@ -451,3 +451,66 @@ fn broadcast_that_reaches_a_protected_pane_asks_and_names_it() {
     assert_eq!(sent["sent"].as_array().unwrap().len(), 2, "{sent}");
     wait_screen(&r, &session, "broadcast-confirmed");
 }
+
+/// `ssh` typed at a shell prompt: the real client against a listener that accepts and says
+/// nothing, so it stays in front without a server, a key or the network.
+#[test]
+fn a_typed_ssh_is_named_and_labelled_without_protecting_the_pane() {
+    let (r, _) = rt_in("env-typed");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    add(
+        &r,
+        "build box",
+        "mac-mini",
+        json!({"port": port, "environment": "prod"}),
+    );
+    let pane = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-i"]}));
+    let (pane, session) = (
+        pane["pane"].as_str().unwrap().to_owned(),
+        pane["session"].as_str().unwrap().to_owned(),
+    );
+    let typed = |wanted: bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            let state = ok(&r, "panel.state", json!({}));
+            let row = state["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|x| x["pane"] == pane.as_str())
+                .cloned()
+                .unwrap();
+            // Just after `ssh` exits Core may not have read the shell yet, so wait for
+            // "local" rather than only for the destination to go.
+            let settled = match wanted {
+                true => row["identity"]["typed"].is_object(),
+                false => row["identity"]["connection"] == "local",
+            };
+            if settled {
+                return row;
+            }
+            assert!(std::time::Instant::now() < end, "{row}");
+            thread::sleep(std::time::Duration::from_millis(50));
+        }
+    };
+    let line = format!("ssh -F /dev/null -o HostName=127.0.0.1 -p {port} mac-mini\n");
+    ok(
+        &r,
+        "session.send_text",
+        json!({"session": session, "text": line}),
+    );
+    let (connection, _) = listener.accept().unwrap();
+    let row = typed(true);
+    let to = &row["identity"]["typed"];
+    assert_eq!(to["destination"], "mac-mini", "{row}");
+    assert_eq!(to["saved_label"], "build box");
+    assert_eq!(to["environment"]["name"], "prod");
+    // A command line never sets what protects the pane.
+    assert_eq!(row["environment"], Value::Null);
+    assert_eq!(row["host"], Value::Null);
+
+    drop((connection, listener));
+    let row = typed(false);
+    assert_eq!(row["identity"]["typed"], Value::Null, "{row}");
+}

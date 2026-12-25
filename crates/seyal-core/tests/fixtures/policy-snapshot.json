@@ -132,6 +132,7 @@
     "checkpoint.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "checkpoint.restore": "scope=control effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "clipboard.consent": "scope=approve effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
+    "clipboard.latest": "scope=admin effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "clipboard.policy": "scope=admin effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "clipboard.request": "scope=input effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "clipboard.write": "scope=input effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -249,6 +250,7 @@
     "integration.hook_install": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "integration.hook_snippet": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "integration.inventory": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "integration.unregister": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "isolation.capabilities": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "isolation.run": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=untargeted targets=[] approvable=true schedulable=true family=-",
     "job.cancel": "scope=task effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -586,5 +588,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 19
+  "policy_revision": 21
 }

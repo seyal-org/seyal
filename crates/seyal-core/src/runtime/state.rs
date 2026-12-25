@@ -214,6 +214,12 @@ pub const SPECS: &[ActionSpec] = &[
         "{text, origin?:'local'|'remote'}",
     ),
     spec(
+        "clipboard.latest",
+        "The latest text that Seyal accepted for the clipboard, for the app to hand to the system clipboard. Only the person's own client can read it; any caller with limited authority is refused",
+        "admin",
+        "{}",
+    ),
+    spec(
         "link.validate",
         "Check a link before opening: only http, https and file are allowed",
         "read",
@@ -633,6 +639,7 @@ impl Runtime {
             m if m.starts_with("theme.") => self.theme_call(m, p),
             m if m.starts_with("privacy.")
                 || m == "clipboard.write"
+                || m == "clipboard.latest"
                 || m == "link.validate"
                 || m == "token.revoke_subject" =>
             {
