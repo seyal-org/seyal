@@ -3,6 +3,10 @@
 //! writer. Nothing is read from disk until the first action, diagnostic or privacy request that
 //! needs the store; an unused pack holds nothing.
 //!
+//! It also owns its `more/` file (`review.json`: gates, trusted repositories, worktree
+//! repositories; opened at start by `packs::store_files`) and the worktree leases (which agent a
+//! worktree was made for). Both are reachable with the pack off: core and Teamwork use them.
+//!
 //! ## The accessor interface tasks use
 //! The `task.*` actions (Teamwork pack) live in the same file and use the same store. They keep
 //! using it through exactly three `Runtime` methods, so Teamwork never names the Review pack:
@@ -15,17 +19,21 @@
 //! `freeze`, `thaw`, `store_status`, `privacy_delete`, `rollback`), never through the field.
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use super::ctx::PackRunCtx;
 use serde_json::{Value, json};
 
-use super::hooks::{PackHooks, StoreStatus};
+use super::{
+    hooks::{PackHooks, StoreStatus},
+    store_files::ReviewData,
+};
 use crate::{
     lockrank::Hooked,
-    runtime::{CallResult, POISONED, Runtime},
+    runtime::{CallResult, POISONED, Runtime, more_store::Pack},
     store_writer::Writer,
     sync::LockExt,
     work::Store,
@@ -65,14 +73,20 @@ pub(crate) struct ReviewPack {
     /// Held while the store is opened and while a freeze is recorded, so a handoff that lands
     /// during the first open cannot be missed.
     gate: Mutex<Gate>,
+    /// `more/review.json`.
+    file: Arc<Pack<ReviewData>>,
+    /// Worktree directory -> the one agent it was made for (provenance for attribution).
+    leases: Mutex<BTreeMap<String, String>>,
 }
 
 impl ReviewPack {
-    pub(crate) fn new(state_dir: Option<&Path>) -> ReviewPack {
+    pub(crate) fn new(state_dir: Option<&Path>, file: Arc<Pack<ReviewData>>) -> ReviewPack {
         ReviewPack {
             dir: state_dir.map(|d| d.join("work")),
             state: OnceLock::new(),
             gate: Mutex::new(Gate::default()),
+            file,
+            leases: Mutex::default(),
         }
     }
 
@@ -104,6 +118,16 @@ impl ReviewPack {
 }
 
 impl Runtime {
+    /// Review's `more/` file.
+    pub(crate) fn review_file(&self) -> &Pack<ReviewData> {
+        &self.packs.review().file
+    }
+
+    /// Which agent each leased worktree was made for (`attrib.lease`, `fan.start`).
+    pub(crate) fn leases(&self) -> &Mutex<BTreeMap<String, String>> {
+        &self.packs.review().leases
+    }
+
     /// The work store (see the module doc: the interface `task.*` keeps using).
     pub(crate) fn work(&self) -> &Hooked<Store> {
         &self.packs.review().state().store
@@ -196,6 +220,14 @@ impl PackHooks for ReviewPack {
                 .into_iter()
                 .collect(),
         }
+    }
+
+    /// The leases (under the name the lock had when it was core's). The work store and the `more/`
+    /// file stay poisoned: that keeps them frozen (see `POISONED`).
+    fn repair(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        crate::unpoison!(out, "more_live" => self.leases);
+        out
     }
 
     fn flush(&self) {

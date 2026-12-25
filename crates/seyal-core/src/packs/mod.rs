@@ -33,7 +33,10 @@ pub(crate) mod list;
 pub mod owners;
 pub(crate) mod plugins;
 pub(crate) mod remote;
+#[cfg(test)]
+mod repair_tests;
 pub(crate) mod review;
+pub(crate) mod store_files;
 pub(crate) mod teamwork;
 
 pub use gate::refusal_detail;

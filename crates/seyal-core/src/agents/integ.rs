@@ -194,8 +194,6 @@ pub(crate) fn saved_view(rt: &Runtime, view: &str) -> Option<Value> {
 #[derive(Default)]
 pub struct Live {
     pub adapters: BTreeMap<String, Value>,
-    /// Worktree directory -> the one agent it was made for (provenance for attribution).
-    pub leases: BTreeMap<String, String>,
 }
 
 /// Refuses agent-feature actions while agent features are disabled.

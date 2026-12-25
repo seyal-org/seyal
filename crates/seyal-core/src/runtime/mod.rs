@@ -516,6 +516,9 @@ impl Runtime {
             crate::settings::Settings::load_for_install(settings_file, existing_install);
         settings.install_locks(device_policy.values());
         let claimed = claim.is_some();
+        // The six `more/` files are opened together: the split of an older build's single file is
+        // atomic. Core keeps its own and the packs get theirs.
+        let (more, pack_files) = crate::packs::store_files::open(state_dir.clone());
         let rt = Arc::new(Runtime {
             life: lifecycle::Lifecycle::new(),
             extension_actions: Mutex::new(Default::default()),
@@ -569,7 +572,7 @@ impl Runtime {
             alerts: crate::lockrank::Ranked::with_default(crate::lockrank::rank::ALERTS, "alerts"),
             ext: crate::agents::Ext::new(agent_profiles),
             sx: crate::runtime::scripting::State::new(data_dir.clone()),
-            more: Arc::new(crate::runtime::families::State::new(state_dir.clone())),
+            more: Arc::new(more),
             next: Mutex::new(SessionIds {
                 next: next_session_id,
                 reserved: hwm,
@@ -594,7 +597,7 @@ impl Runtime {
             save_entered: std::sync::atomic::AtomicBool::new(false),
             session_wake: Mutex::new(None),
             screens: Default::default(),
-            packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone()),
+            packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone(), pack_files),
             device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
             detect_names: Mutex::new(HashMap::new()),
@@ -1050,13 +1053,11 @@ impl Runtime {
             "gate" => self.st.gate, "persist" => self.st.persist, "meta" => self.st.meta,
             "faults" => self.st.faults, "redact" => self.st.redact, "redact_store" => self.st.redact_store,
             "host_seen" => self.st.host_seen, "clipboard" => self.st.clipboard,
-            "more_live" => self.more.live, "more_plive" => self.more.plive,
-            "more_rlive" => self.more.rlive, "more_inflight" => self.more.inflight,
+            "more_live" => self.more.live, "more_rlive" => self.more.rlive,
             "more_observed" => self.more.observed,
         );
-        out.extend(self.packs.repair(self));
+        out.extend(self.packs.repair());
         out.extend(self.sx.repair());
-        out.extend(self.px_pack().repair());
         out
     }
 

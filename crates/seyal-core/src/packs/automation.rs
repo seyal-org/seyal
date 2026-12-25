@@ -5,13 +5,15 @@
 //! Owns the job table (allocated on the first job action, or at boot when job logs from an earlier
 //! run are on disk). The scheduler has no thread: while the pack is on, its tick (the supervisor's
 //! 100 ms) sweeps finished jobs and, every 500 ms, runs the scheduler driver, which does work only
-//! when a schedule or a subscription exists. Schedules, flows and tools keep their data in the
-//! shared `more` store for now.
+//! when a schedule or a subscription exists. Schedules, subscriptions and saved tools live in the
+//! pack's `more/` file (`automation.json`), opened at start with the other `more/` files; the flow
+//! roots are core's (they authorize paths for every pack).
 
 use std::{
+    collections::HashSet,
     path::PathBuf,
     sync::{
-        Mutex, OnceLock,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicU32, Ordering},
     },
     time::Duration,
@@ -20,26 +22,48 @@ use std::{
 use super::ctx::{PackCtx, PackRunCtx};
 use serde_json::{Value, json};
 
-use super::{Owner, PackState, hooks::PackHooks, owner_of};
+use super::{Owner, PackState, hooks::PackHooks, owner_of, store_files::AutomationData};
 use crate::{
     jobs::{Jobs, command_line},
-    runtime::{CallResult, Runtime, err},
+    runtime::{CallResult, Runtime, err, more_store::Pack},
     sync::LockExt,
 };
 
 /// The scheduler driver runs on every this-many supervisor ticks (100 ms each).
 const DRIVER_EVERY: u32 = 5;
 
-#[derive(Default)]
 pub(crate) struct AutomationPack {
     jobs: OnceLock<Mutex<Jobs>>,
     /// Where job logs are spooled (noted at boot), so a privacy delete reaches logs left on disk
     /// even while the pack never started or is off.
     spool: OnceLock<PathBuf>,
     ticks: AtomicU32,
+    /// `more/automation.json`.
+    file: Arc<Pack<AutomationData>>,
+    /// Schedules and subscriptions with a firing on the worker pool right now.
+    pub(super) inflight: Mutex<HashSet<String>>,
 }
 
 impl AutomationPack {
+    pub(crate) fn new(file: Arc<Pack<AutomationData>>) -> Self {
+        AutomationPack {
+            jobs: OnceLock::new(),
+            spool: OnceLock::new(),
+            ticks: AtomicU32::new(0),
+            file,
+            inflight: Mutex::default(),
+        }
+    }
+
+    /// Marks schedule or subscription `id` as firing; false when it already is.
+    pub(crate) fn mark_inflight(&self, id: &str) -> bool {
+        self.inflight.locked().insert(id.to_string())
+    }
+
+    pub(crate) fn clear_inflight(&self, id: &str) {
+        self.inflight.locked().remove(id);
+    }
+
     /// The job table, restoring spooled logs from an earlier run on first use.
     fn jobs(&self, ctx: &PackCtx) -> &Mutex<Jobs> {
         self.jobs.get_or_init(|| {
@@ -49,6 +73,13 @@ impl AutomationPack {
             }
             jobs
         })
+    }
+}
+
+impl Runtime {
+    /// Automation's `more/` file (schedules, subscriptions, saved tools).
+    pub(crate) fn automation_file(&self) -> &Pack<AutomationData> {
+        &self.packs.automation().file
     }
 }
 
@@ -111,6 +142,18 @@ impl PackHooks for AutomationPack {
     fn health(&self) -> Option<Value> {
         let bad = !self.write_failures().is_empty() || !self.locks(false).is_empty();
         Some(json!({"status": if bad { "degraded" } else { "ok" }}))
+    }
+
+    /// The job table is repaired through `locks`, whose names core reports first.
+    fn repair(&self) -> Vec<&'static str> {
+        let mut out = Vec::new();
+        crate::unpoison!(out, "more_inflight" => self.inflight);
+        out
+    }
+
+    fn standing_work(&self) -> bool {
+        let g = self.file.d.locked();
+        !g.sched.schedules.is_empty() || !g.sched.subs.is_empty()
     }
 
     fn locks(&self, repair: bool) -> Vec<&'static str> {

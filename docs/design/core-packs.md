@@ -104,7 +104,9 @@ Core defines a small set of extension points. Packs register; core iterates over
 | `on_event(event)` | Every emitted event going straight to plugin dispatch |
 | `on_session_end(session)` | Session end scanning the task table |
 | `tick(now)` with a declared interval | Supervisor and scheduler loops calling job, timeline and dispatch sweeps |
-| `health()`, `flush()`, `retry_saves()`, `repair()` | Persistence code naming each pack store |
+| `health()`, `flush()`, `retry_saves()` | Persistence code naming each pack store |
+| `repair()` | Core clearing a pack's locks after a contained panic. Asked of every pack, on or off |
+| `standing_work()` | `power.report` reading the schedules and the dispatch policy. Asked of every pack, on or off |
 | `freeze()`, `rollback(store)` | State-lock and rollback paths naming work and more |
 | `privacy_delete(kinds)` | The fixed list of stores privacy erases |
 | `shutdown()` | Shutdown naming jobs, power and more |

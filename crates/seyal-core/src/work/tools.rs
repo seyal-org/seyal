@@ -121,11 +121,11 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
         "tool.list" => Ok(list(rt)),
         "tool.remove" => {
             let n = str_arg(&p, "name")?;
-            let removed = rt.more.automation.edit()?.tools.tools.remove(n).is_some();
+            let removed = rt.automation_file().edit()?.tools.tools.remove(n).is_some();
             if !removed {
                 return Err(err("not_found", format!("no tool {n}")));
             }
-            rt.more.automation.commit()?;
+            rt.automation_file().commit()?;
             Ok(json!({"removed": n}))
         }
         "tool.discover" => discover(rt, &p),
@@ -280,14 +280,17 @@ fn register(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         discovered: None,
     };
     {
-        let mut g = rt.more.automation.edit()?;
+        let mut g = rt.automation_file().edit()?;
         if !g.tools.tools.contains_key(name) && g.tools.tools.len() >= MAX_TOOLS {
             return Err(err("busy", "too many tools; remove some"));
         }
         g.tools.tools.insert(name.into(), tool);
     }
-    rt.more.automation.commit()?;
-    Ok(view(name, &rt.more.automation.d.locked().tools.tools[name]))
+    rt.automation_file().commit()?;
+    Ok(view(
+        name,
+        &rt.automation_file().d.locked().tools.tools[name],
+    ))
 }
 
 fn view(name: &str, t: &Tool) -> Value {
@@ -296,7 +299,7 @@ fn view(name: &str, t: &Tool) -> Value {
 }
 
 fn list(rt: &Arc<Runtime>) -> Value {
-    let g = rt.more.automation.d.locked();
+    let g = rt.automation_file().d.locked();
     json!(
         g.tools
             .tools
@@ -307,8 +310,7 @@ fn list(rt: &Arc<Runtime>) -> Value {
 }
 
 fn get(rt: &Arc<Runtime>, name: &str) -> Result<Tool, crate::proto::ErrorBody> {
-    rt.more
-        .automation
+    rt.automation_file()
         .d
         .locked()
         .tools
@@ -693,10 +695,10 @@ fn discover(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         "version": clean_text(init["serverInfo"]["version"].as_str().unwrap_or(""), 50)},
         "advertises_tools": advertises, "tools": list, "at_ms": now_ms(),
         "missing_allowed": t.allow.iter().filter(|a| !list.iter().any(|x| x["name"] == a.as_str())).collect::<Vec<_>>()});
-    if let Some(x) = rt.more.automation.edit()?.tools.tools.get_mut(name) {
+    if let Some(x) = rt.automation_file().edit()?.tools.tools.get_mut(name) {
         x.discovered = Some(summary.clone());
     }
-    rt.more.automation.commit()?;
+    rt.automation_file().commit()?;
     Ok(summary)
 }
 

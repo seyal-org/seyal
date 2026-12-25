@@ -846,9 +846,165 @@ fn mutation_a_new_pack_file_or_a_new_call_to_as_runtime_is_caught() {
     assert!(stale.iter().any(|b| b.contains("lower it")), "{stale:?}");
 }
 
-/// `Runtime` fields that hold pack state (some mixed with core state) not yet moved to a pack. The list may
-/// only shrink: a moved field is taken off it, and no new pack state goes on `Runtime`.
-const PACK_STATE_ON_RUNTIME: &[&str] = &["ext", "more", "sx"];
+/// What a `Runtime` field that once held pack state (some mixed with core state) still holds: the
+/// field, the struct behind it (file and name) and every member of that struct with its type. The
+/// lists may only shrink: a member that moves to its pack is taken off, and nothing is added,
+/// renamed or given another type to hold more. A field that holds only core state may stay.
+type HeldOnRuntime = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static [&'static str],
+);
+const PACK_STATE_ON_RUNTIME: &[HeldOnRuntime] = &[
+    // Shared by core's agents and Teamwork's tasks under one lock.
+    (
+        "ext",
+        "agents/mod.rs",
+        "Ext",
+        &["inner: Mutex<Inner>", "pump: std::sync::atomic::AtomicBool"],
+    ),
+    (
+        "ext",
+        "agents/mod.rs",
+        "Inner",
+        &[
+            "per: HashMap<String, Per>",
+            "mail: HashMap<String, VecDeque<Mail>>",
+            "next_mail: u64",
+            "tasks: HashMap<String, Task>",
+            "next_task: u64",
+            "orch: task::OrchState",
+            "fans: HashMap<String, Fan>",
+            "comments: HashMap<(String, String), Vec<Comment>>",
+            "next_comment: u64",
+            "plans: HashMap<String, Plan>",
+            "next_plan: u64",
+            "manifest: manifest::Store",
+            "pane_parent: HashMap<String, String>",
+            "subagents: crate::activity::Subs",
+            "observed: HashMap<String, crate::activity::Obs>",
+            "approvals: approval::Routes",
+            "probes: HashMap<String, Option<String>>",
+        ],
+    ),
+    // Core's own file, live state, and all six files as `StoreFile` (no pack type).
+    (
+        "more",
+        "runtime/families.rs",
+        "State",
+        &[
+            "dir: Option<PathBuf>",
+            "marker: Mutex<crate::store_schema::StoreStatus>",
+            "core: Arc<Pack<CoreData>>",
+            "files: [Arc<dyn StoreFile>; 6]",
+            "power: crate::power::KeepAwake",
+            "live: Mutex<integ::Live>",
+            "rlive: Mutex<remote::Live>",
+            "observed: std::sync::RwLock<std::collections::HashMap<String, &'static str>>",
+            "history_gate: Mutex<()>",
+            "history_epoch: std::sync::atomic::AtomicU64",
+        ],
+    ),
+    (
+        "sx",
+        "runtime/scripting.rs",
+        "State",
+        &[
+            "dir: Option<PathBuf>",
+            "buffers: Mutex<paste::Buffers>",
+            "modes: Mutex<HashMap<String, copymode::CopyMode>>",
+            "recorders: Mutex<HashMap<String, Rec>>",
+            "captures: Mutex<HashMap<String, capture::Active>>",
+            "config_keys: crate::lockrank::Ranked<BTreeMap<String, (String, usize)>>",
+            "workspace_colors: Mutex<BTreeMap<String, String>>",
+            "environments: Mutex<BTreeMap<String, crate::remote::environments::Spec>>",
+            "config_stamp: Mutex<Option<(String, u128, u64, u64)>>",
+            "config_keys_pending: Mutex<bool>",
+            "config_issues: Mutex<Vec<Value>>",
+            "started: Instant",
+            "shutdown: Mutex<Option<Hook>>",
+        ],
+    ),
+];
+
+/// The members of `struct <name>` in `text`, each as `member: Type` with no visibility, attributes
+/// or line breaks.
+fn struct_members(text: &str, name: &str) -> Vec<String> {
+    let code = blank(text);
+    let head = format!("struct {name} {{");
+    let Some((_, rest)) = code.split_once(&head) else {
+        return vec![];
+    };
+    let (mut out, mut one, mut depth, mut prev) = (vec![], String::new(), 0i32, ' ');
+    for c in rest.chars() {
+        match c {
+            '}' if depth == 0 => break,
+            ',' if depth == 0 => out.push(std::mem::take(&mut one)),
+            _ => {
+                match c {
+                    '(' | '[' | '{' | '<' => depth += 1,
+                    ')' | ']' | '}' => depth -= 1,
+                    // `->` closes nothing.
+                    '>' if prev != '-' => depth -= 1,
+                    _ => {}
+                }
+                one.push(c);
+            }
+        }
+        prev = c;
+    }
+    out.push(one);
+    out.iter()
+        .map(|m| {
+            let mut m = m.trim();
+            while let Some(rest) = m.strip_prefix("#[") {
+                m = rest.split_once(']').map_or("", |(_, r)| r).trim_start();
+            }
+            if let Some(rest) = m.strip_prefix("pub") {
+                m = rest.trim_start();
+                if let Some(rest) = m.strip_prefix('(') {
+                    m = rest.split_once(')').map_or("", |(_, r)| r);
+                }
+            }
+            // Wrapped by rustfmt or on one line: the same member.
+            let one = m.split_whitespace().collect::<Vec<_>>().join(" ");
+            one.replace("< ", "<").replace(", >", ">")
+        })
+        .filter(|m| !m.is_empty())
+        .collect()
+}
+
+/// Differences between what `listed` allows and what the tree has.
+fn held_on_runtime_problems(listed: &[HeldOnRuntime], t: &Tree) -> Vec<String> {
+    let mut bad = vec![];
+    let found = pack_fields_on_runtime(&t["runtime/mod.rs"]);
+    let fields: BTreeSet<String> = listed.iter().map(|(f, ..)| f.to_string()).collect();
+    for f in found.difference(&fields) {
+        bad.push(format!(
+            "Runtime.{f}: new pack state on Runtime; give it to its pack"
+        ));
+    }
+    for f in fields.difference(&found) {
+        bad.push(format!(
+            "Runtime.{f} is gone or renamed: take it off the list"
+        ));
+    }
+    for (field, file, name, members) in listed {
+        let have = struct_members(t.get(*file).map_or("", |s| s.as_str()), name);
+        for m in have.iter().filter(|m| !members.contains(&m.as_str())) {
+            bad.push(format!(
+                "Runtime.{field}: {name} in {file} holds `{m}`, which is not listed; state a pack owns belongs in the pack"
+            ));
+        }
+        for m in members.iter().filter(|m| !have.iter().any(|h| h == *m)) {
+            bad.push(format!(
+                "Runtime.{field}: `{m}` is no longer in {name} ({file}); take it off the list"
+            ));
+        }
+    }
+    bad
+}
 
 /// Field names of `struct Runtime` whose type comes from a pack's own module.
 fn pack_fields_on_runtime(text: &str) -> BTreeSet<String> {
@@ -877,13 +1033,72 @@ fn pack_fields_on_runtime(text: &str) -> BTreeSet<String> {
 
 #[test]
 fn pack_state_on_runtime_is_a_listed_debt_that_only_shrinks() {
-    let tree = disk_tree();
-    let found = pack_fields_on_runtime(&tree["runtime/mod.rs"]);
-    let listed: BTreeSet<String> = PACK_STATE_ON_RUNTIME
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    assert_eq!(found, listed, "pack state on Runtime");
+    let bad = held_on_runtime_problems(PACK_STATE_ON_RUNTIME, &disk_tree());
+    assert!(bad.is_empty(), "pack state on Runtime: {bad:#?}");
+}
+
+#[test]
+fn mutation_a_new_renamed_or_widened_member_of_a_field_left_on_runtime_is_caught() {
+    const LISTED: &[HeldOnRuntime] = &[(
+        "more",
+        "runtime/families.rs",
+        "State",
+        &[
+            "core: Arc<Pack<CoreData>>",
+            "live: Mutex<HashMap<String, u8>>",
+        ],
+    )];
+    let check = |field: &str, body: &str| {
+        let t = mini(&[
+            (
+                "runtime/mod.rs",
+                &format!(
+                    "pub struct Runtime {{\n    pub(crate) {field}: Arc<crate::runtime::families::State>,\n}}\n"
+                ),
+            ),
+            (
+                "runtime/families.rs",
+                &format!("pub struct State {{\n{body}}}\n"),
+            ),
+        ]);
+        held_on_runtime_problems(LISTED, &t)
+    };
+    let core = "    /// Core's, not a pack's.\n    pub(crate) core: Arc<Pack<CoreData>>,\n";
+    let live =
+        "    #[allow(dead_code)]\n    pub live: Mutex<\n        HashMap<String, u8>,\n    >,\n";
+    // Formatting, comments, attributes and visibility are not changes.
+    let ok = check("more", &format!("{core}{live}"));
+    assert!(ok.is_empty(), "{ok:?}");
+    // A pack's file put back beside core's.
+    let added = check(
+        "more",
+        &format!(
+            "{core}    live: Mutex<HashMap<String, u8>>,\n    review: Arc<Pack<ReviewData>>,\n"
+        ),
+    );
+    assert!(
+        added
+            .iter()
+            .any(|b| b.contains("review: Arc<Pack<ReviewData>>")),
+        "{added:?}"
+    );
+    // The same data under another name, or the same name holding more.
+    let renamed = check(
+        "more",
+        &format!("{core}    leases: Mutex<HashMap<String, u8>>,\n"),
+    );
+    assert_eq!(renamed.len(), 2, "{renamed:?}");
+    let widened = check(
+        "more",
+        &format!("{core}    live: Mutex<(HashMap<String, u8>, Leases)>,\n"),
+    );
+    assert_eq!(widened.len(), 2, "{widened:?}");
+    // The field on Runtime under another name.
+    let field = check(
+        "store",
+        &format!("{core}    live: Mutex<HashMap<String, u8>>,\n"),
+    );
+    assert_eq!(field.len(), 2, "{field:?}");
 }
 
 #[test]

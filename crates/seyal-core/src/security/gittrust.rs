@@ -80,7 +80,7 @@ pub(crate) fn state_of(rt: &Arc<Runtime>, dir: &Path) -> &'static str {
 }
 
 fn state(rt: &Arc<Runtime>, path: &str, f: &gitsafe::Findings) -> &'static str {
-    match rt.more.review.d.locked().gittrust.trusted.get(path) {
+    match rt.review_file().d.locked().gittrust.trusted.get(path) {
         Some(fp) if *fp == f.fingerprint => "trusted",
         Some(_) => "changed_since_trusted",
         None => "untrusted",
@@ -106,7 +106,7 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
     let (path, f) = repo(rt, p)?;
     let want = p["trusted"].as_bool().unwrap_or(true);
     let changed = {
-        let mut g = rt.more.review.edit()?;
+        let mut g = rt.review_file().edit()?;
         let before = g.gittrust.trusted.get(&path).cloned();
         if want {
             if !g.gittrust.trusted.contains_key(&path) && g.gittrust.trusted.len() >= MAX_TRUSTED {
@@ -120,7 +120,7 @@ fn trust(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
         g.gittrust.trusted.get(&path) != before.as_ref()
     };
-    rt.more.review.commit()?;
+    rt.review_file().commit()?;
     if changed {
         rt.emit("git.trust", json!({"path": path, "trusted": want}));
     }

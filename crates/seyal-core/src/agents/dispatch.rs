@@ -168,7 +168,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 }
 
 fn policy_view(rt: &Arc<Runtime>) -> Value {
-    let g = rt.more.teamwork.d.locked();
+    let g = rt.teamwork_file().d.locked();
     json!({"policy": g.dispatch.policy, "launched": g.dispatch.launched.len(), "never": ["answers approvals", "restarts a task it launched before", "starts work while paused"]})
 }
 
@@ -176,7 +176,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "dispatch.policy" => {
             {
-                let mut g = rt.more.teamwork.edit()?;
+                let mut g = rt.teamwork_file().edit()?;
                 let pol = &mut g.dispatch.policy;
                 if let Some(mode) = p["mode"].as_str() {
                     if !matches!(mode, "manual" | "pull" | "auto") {
@@ -260,13 +260,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         .collect();
                 }
             }
-            rt.more.teamwork.commit()?;
+            rt.teamwork_file().commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.status" => Ok(policy_view(rt)),
         "dispatch.offer" => {
             let agent = str_arg(&p, "agent")?;
-            let mode = rt.more.teamwork.d.locked().dispatch.policy.mode.clone();
+            let mode = rt.teamwork_file().d.locked().dispatch.policy.mode.clone();
             let no = |why: &str| Ok(json!({"offered": false, "reason": why, "task": null}));
             if mode == "manual" {
                 return no("manual mode: pick a task yourself (task.list)");
@@ -297,8 +297,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 );
             }
             let ask = rt
-                .more
-                .teamwork
+                .teamwork_file()
                 .d
                 .locked()
                 .dispatch
@@ -319,20 +318,20 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             )
         }
         "dispatch.pause" => {
-            rt.more.teamwork.edit()?.dispatch.policy.paused = Some(clip(
+            rt.teamwork_file().edit()?.dispatch.policy.paused = Some(clip(
                 p["reason"].as_str().unwrap_or("paused by request"),
                 200,
             ));
-            rt.more.teamwork.commit()?;
+            rt.teamwork_file().commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.resume" => {
             {
-                let mut g = rt.more.teamwork.edit()?;
+                let mut g = rt.teamwork_file().edit()?;
                 g.dispatch.policy.paused = None;
                 g.dispatch.policy.consecutive_failures = 0;
             }
-            rt.more.teamwork.commit()?;
+            rt.teamwork_file().commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.provider_limit" => {
@@ -343,8 +342,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     .map(|x| format!(" by {}", clip(x, 40)))
                     .unwrap_or_default()
             );
-            rt.more.teamwork.edit()?.dispatch.policy.paused = Some(why);
-            rt.more.teamwork.commit()?;
+            rt.teamwork_file().edit()?.dispatch.policy.paused = Some(why);
+            rt.teamwork_file().commit()?;
             Ok(policy_view(rt))
         }
         "dispatch.report_outcome" => {
@@ -352,7 +351,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .as_bool()
                 .ok_or_else(|| err("invalid_params", "ok:bool"))?;
             let tripped = {
-                let mut g = rt.more.teamwork.edit()?;
+                let mut g = rt.teamwork_file().edit()?;
                 let pol = &mut g.dispatch.policy;
                 // A success report cannot zero the count unless a person makes it; only
                 // `dispatch.resume` (approve) clears failures otherwise (HNB-10).
@@ -373,9 +372,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     false
                 }
             };
-            rt.more.teamwork.commit()?;
+            rt.teamwork_file().commit()?;
             Ok(
-                json!({"consecutive_failures": rt.more.teamwork.d.locked().dispatch.policy.consecutive_failures, "tripped": tripped}),
+                json!({"consecutive_failures": rt.teamwork_file().d.locked().dispatch.policy.consecutive_failures, "tripped": tripped}),
             )
         }
         "dispatch.tick" => Ok(tick(rt, crate::access::tick_clock(&p)?)),
@@ -390,30 +389,30 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
 /// Runs one automatic dispatch pass on the worker pool (never on the scheduler thread), at
 /// most one at a time.
 pub fn auto_tick(rt: &Arc<Runtime>) {
-    if rt.more.teamwork.d.locked().dispatch.policy.mode != "auto" {
+    if rt.teamwork_file().d.locked().dispatch.policy.mode != "auto" {
         return;
     }
-    if !crate::runtime::families::mark_inflight(rt, "dispatch.auto") {
+    if !rt.packs.teamwork().begin_dispatch() {
         return;
     }
     let rt2 = rt.clone();
     if crate::pool::submit_in(crate::pool::Class::Dispatch, move || {
         tick(&rt2, now_ms());
-        crate::runtime::families::clear_inflight(&rt2, "dispatch.auto");
+        rt2.packs.teamwork().end_dispatch();
     })
     .is_err()
     {
-        crate::runtime::families::clear_inflight(rt, "dispatch.auto");
+        rt.packs.teamwork().end_dispatch();
     }
 }
 
 fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     let skip = |why: &str| json!({"launched": null, "skipped": why});
     // The launch could not be recorded, and the successor would start the same task again.
-    if rt.more.teamwork.handed_off() {
+    if rt.teamwork_file().handed_off() {
         return skip("this daemon has handed its state to a successor");
     }
-    let pol = rt.more.teamwork.d.locked().dispatch.policy.clone();
+    let pol = rt.teamwork_file().d.locked().dispatch.policy.clone();
     if pol.mode != "auto" {
         return skip("mode is not auto");
     }
@@ -432,8 +431,8 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         }
     }
     if pol.consecutive_failures >= pol.failure_cutoff {
-        rt.more.teamwork.d.locked().dispatch.policy.paused = Some("failure cutoff".into());
-        rt.more.teamwork.save();
+        rt.teamwork_file().d.locked().dispatch.policy.paused = Some("failure cutoff".into());
+        rt.teamwork_file().save();
         return skip("failure cutoff reached; paused until resumed");
     }
     let live: Vec<String> = rt
@@ -445,8 +444,7 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         .filter_map(|a| a["agent"].as_str().map(String::from))
         .collect();
     let active = rt
-        .more
-        .teamwork
+        .teamwork_file()
         .d
         .locked()
         .dispatch
@@ -475,8 +473,7 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         .and_then(|v| v.as_array().cloned())
         .unwrap_or_default();
     let launched_before: Vec<String> = rt
-        .more
-        .teamwork
+        .teamwork_file()
         .d
         .locked()
         .dispatch
@@ -507,13 +504,13 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
     );
     let fail = |why: String| {
         {
-            let mut g = rt.more.teamwork.d.locked();
+            let mut g = rt.teamwork_file().d.locked();
             g.dispatch.policy.consecutive_failures += 1;
             g.dispatch
                 .launched
                 .push(json!({"task": tid, "agent": null, "at_ms": now, "failed": why}));
         }
-        rt.more.teamwork.save();
+        rt.teamwork_file().save();
         json!({"launched": null, "failed": why, "cleaned_up": true})
     };
     let mut start = json!({"name": name, "kind": preset["kind"]});
@@ -536,14 +533,13 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         let _ = rt.call("agent.close", json!({"agent": name}));
         return fail(format!("prompt: {}", e.code));
     }
-    rt.more
-        .teamwork
+    rt.teamwork_file()
         .d
         .locked()
         .dispatch
         .launched
         .push(json!({"task": tid, "agent": name, "at_ms": now}));
-    rt.more.teamwork.save();
+    rt.teamwork_file().save();
     rt.emit("dispatch.launched", json!({"task": tid, "agent": name}));
     json!({"launched": {"task": tid, "agent": name}})
 }
@@ -667,7 +663,7 @@ fn publish_confirm(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
         _ => return Err(err("invalid_params", "step is commit|push")),
     }
-    let mut g = rt.more.plive.locked();
+    let mut g = rt.publish_confirms().locked();
     g.seq += 1;
     c.id = format!("pc{}", g.seq);
     let now = now_ms();
@@ -685,7 +681,7 @@ fn take_confirm(
     id: &str,
     step: &str,
 ) -> Result<Confirm, crate::proto::ErrorBody> {
-    let mut g = rt.more.plive.locked();
+    let mut g = rt.publish_confirms().locked();
     let i = g.confirms.iter().position(|c| c.id == id).ok_or_else(|| {
         err(
             "not_found",

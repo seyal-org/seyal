@@ -129,7 +129,7 @@ fn every_file_is_refused_and_left_alone_while_handed_off() {
         assert_eq!(e.code, "unavailable", "{m}: {e:?}");
     }
     // A background record is not refused, only not written.
-    rt.more.automation.d.locked().sched.next += 7;
+    rt.automation_file().d.locked().sched.next += 7;
     rt.more.save();
     rt.rx().save_hosts(&rt.rx().hosts.locked());
     rt.retry_failed_saves();
@@ -323,7 +323,7 @@ fn an_older_freeze_outlives_a_handoff() {
     assert_eq!(core.as_deref(), Some("rolled back"));
     let tokens = rt.tokens().store.frozen.clone();
     assert_eq!(tokens.as_deref(), Some("rolled back"));
-    assert_eq!(rt.more.review.store.locked().frozen, None);
+    assert_eq!(rt.review_file().store.locked().frozen, None);
 }
 
 /// Hosts first loaded while the directory is handed off are read and never written, and come back

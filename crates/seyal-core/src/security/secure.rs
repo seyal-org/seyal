@@ -1183,12 +1183,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             std::thread::sleep(Duration::from_millis(w));
             let b = self_cpu_secs();
             let used = a.zip(b).map(|(a, b)| (b - a).max(0.0));
-            let busy = {
-                let a = rt.more.automation.d.locked();
-                let auto = !a.sched.schedules.is_empty() || !a.sched.subs.is_empty();
-                drop(a);
-                auto || rt.more.teamwork.d.locked().dispatch.policy.mode == "auto"
-            };
+            let busy = rt.packs.standing_work();
             Ok(
                 json!({"at_ms": now_ms(), "window_ms": w, "daemon_cpu_seconds": used, "daemon_cpu_percent_of_one_core": used.map(|u| (u * 1000.0 / w as f64 * 100.0).round() / 100.0),
                 "source": "ps cputime of this daemon over the window, resolution about 10 ms",

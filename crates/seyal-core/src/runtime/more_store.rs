@@ -179,7 +179,7 @@ fn stored_id(file: &Path) -> Option<String> {
 
 /// What a store file needs from outside its owner: the freeze, status and write lock the
 /// runtime reads for health, drop reports and rollback.
-pub(crate) trait StoreFile: Sync {
+pub(crate) trait StoreFile: Send + Sync {
     fn name(&self) -> &'static str;
     fn store_status(&self) -> &Mutex<StoreStatus>;
     fn write_lock(&self) -> &Ranked<u64>;
@@ -399,7 +399,7 @@ impl<T: Serialize + DeserializeOwned + Default> Pack<T> {
     }
 }
 
-impl<T: Serialize + DeserializeOwned + Default + Send> StoreFile for Pack<T> {
+impl<T: Serialize + DeserializeOwned + Default + Send + 'static> StoreFile for Pack<T> {
     fn name(&self) -> &'static str {
         self.spec.name
     }

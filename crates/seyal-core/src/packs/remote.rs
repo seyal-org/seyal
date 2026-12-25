@@ -23,7 +23,7 @@
 
 use std::{
     path::PathBuf,
-    sync::{Mutex, OnceLock},
+    sync::{Arc, Mutex, OnceLock},
 };
 
 use super::ctx::PackRunCtx;
@@ -33,10 +33,11 @@ use super::{
     Owner,
     hooks::{BroadcastGroup, PackHooks, StoreStatus},
     owner_of,
+    store_files::RemoteData,
 };
 use crate::{
     remote::hosts::{Conn, State, exit_master},
-    runtime::{CallResult, Runtime, err, state::PaneOrigin},
+    runtime::{CallResult, Runtime, err, more_store::Pack, state::PaneOrigin},
     sync::LockExt,
 };
 
@@ -46,14 +47,17 @@ pub(crate) struct RemotePack {
     /// A freeze asked for before the state was loaded, applied when it is. Held while the state
     /// is loaded and while a freeze is recorded, so a handoff during the load is not missed.
     freeze: Mutex<Option<String>>,
+    /// `more/remote.json`, the composed items. Opened at start with the other `more/` files.
+    file: Arc<Pack<RemoteData>>,
 }
 
 impl RemotePack {
-    pub(crate) fn new(dir: Option<PathBuf>) -> Self {
+    pub(crate) fn new(dir: Option<PathBuf>, file: Arc<Pack<RemoteData>>) -> Self {
         RemotePack {
             dir,
             state: OnceLock::new(),
             freeze: Mutex::default(),
+            file,
         }
     }
 
@@ -96,6 +100,19 @@ impl Runtime {
             .typed::<RemotePack>("remote")
             .expect("the remote pack is registered")
             .state()
+    }
+
+    /// Remote's `more/` file, reached without loading the pack's state.
+    #[expect(
+        clippy::expect_used,
+        reason = "`builtin` registers the pack when the runtime is built"
+    )]
+    pub(crate) fn remote_file(&self) -> &Pack<RemoteData> {
+        &self
+            .packs
+            .typed::<RemotePack>("remote")
+            .expect("the remote pack is registered")
+            .file
     }
 
     /// The Remote pack's directory, known without loading its state (`None` for an in-memory
