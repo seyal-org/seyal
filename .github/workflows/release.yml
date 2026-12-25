@@ -151,7 +151,9 @@ jobs:
           name: seyal-release
           path: dist/
           if-no-files-found: error
-          retention-days: 7
+          # An approval can wait up to 30 days; a full re-run replaces the earlier upload.
+          retention-days: 30
+          overwrite: true
 
   # Holds the write token and the tap token. The `release` environment is where an owner adds required approval.
   publish:
@@ -177,6 +179,15 @@ jobs:
           path: dist
       - name: Check the files arrived intact
         run: cd dist && shasum -a 256 -c SHA256SUMS
+
+      # The cask goes to the tap with its write token, so render it here instead of trusting the build job's copy.
+      - name: Check the cask matches the archive
+        if: ${{inputs.channel != 'alpha'}}
+        env:
+          RELEASE_VERSION: ${{needs.build.outputs.version}}
+        run: |
+          python3 -I scripts/homebrew-cask.py "dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
+            --channel "$RELEASE_CHANNEL" | cmp - dist/seyal.rb
 
       - name: Check tap access and cask version
         id: tap

@@ -53,7 +53,7 @@ gh workflow run release.yml --ref main -f channel=stable -f tag=v0.1.0
 
 ## Release artifacts
 
-Each release ZIP contains only `Seyal.app`, with no source checkout or repository files. Every release includes `SHA256SUMS`. The beta and stable releases also include the generated cask file. The workflow updates the public tap cask only after the release is created. Alpha releases contain only the ZIP and checksum and do not update a tap.
+Each release ZIP contains only `Seyal.app`, with no source checkout or repository files. Every release includes `SHA256SUMS`. The beta and stable releases also include the generated cask file. Publishing runs in the `release` environment, so it waits for approval when that environment requires a reviewer. The workflow updates the public tap cask only after the release is created. Alpha releases contain only the ZIP and checksum and do not update a tap.
 
 The release workflow builds the Apple Silicon app. Linux build and test coverage is tracked in the [platform matrix](platforms.md).
 
