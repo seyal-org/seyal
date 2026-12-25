@@ -36,7 +36,10 @@ seyal-client = { path = "../seyal-client" }
 seyal-browser = { path = "../seyal-browser", optional = true }
 serde = { version = "1", features = ["derive"] }
 portable-pty = { version = "0.9", optional = true }
-libghostty-vt = { version = "=0.2.2", optional = true }
+# The binding for the engine version in engine-pin/ is not on crates.io yet, hence the commit (deny.toml,
+# scripts/supply-chain-exceptions.toml). Its version field was not raised from 0.2.1. `vendored` stays
+# off: it would download the engine during the build; scripts/engine-source.sh builds it instead.
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "2ebb50de3415da4fe3c473f3a10951347a268c87", version = "=0.2.1", optional = true }
 libc = "0.2"
 # Safe wrappers for the OS calls (uid, kill, flock, openat/statat, PTY size, descriptor passing).
 rustix = { version = "1", default-features = false, features = ["std", "fs", "process", "net", "termios", "event", "system"] }

@@ -73,6 +73,7 @@ fn osc(rng: &mut Rng) -> Vec<u8> {
         "104",
         "133",
         "777",
+        "99",
         "1337",
         "7501",
         "99999999999",
@@ -136,7 +137,7 @@ fn graphics(rng: &mut Rng) -> Vec<u8> {
     );
     let keys = format!(
         "a={},f={},s={w},v={h},i={},m={},c={},r={},t={}",
-        rng.pick(&["T", "t", "p", "d", "q", "x"]),
+        rng.pick(&["T", "t", "p", "d", "q", "x", "f", "a", "c"]),
         rng.pick(&["24", "32", "100", "7"]),
         rng.below(5),
         rng.below(2),
@@ -145,13 +146,27 @@ fn graphics(rng: &mut Rng) -> Vec<u8> {
         rng.pick(&["d", "f", "t", "s"]),
     );
     let payload = b64_encode(&rng.bytes_upto(4000));
-    format!("\x1b_G{keys};{payload}\x1b\\").into_bytes()
+    let mut s = format!("\x1b_G{keys};{payload}").into_bytes();
+    // Mostly ended; sometimes cancelled, or ended by a raw C1 byte.
+    s.extend_from_slice(rng.pick(&[
+        b"\x1b\\".as_slice(),
+        b"\x1b\\",
+        b"\x1b\\",
+        b"\x18",
+        b"\x1a",
+        b"\x9c",
+    ]));
+    s
 }
 
-/// An OSC whose capture the engine would keep growing: OSC 52, 66, 72 or 5522, many MiB, usually
-/// never terminated (ENG-06).
+/// An OSC whose capture the engine would keep growing: OSC 52, 66, 72, 99, 5522 or 7501, many
+/// MiB, usually never terminated (ENG-06).
 fn long_osc(rng: &mut Rng) -> Vec<u8> {
-    let mut s = format!("\x1b]{};", rng.pick(&["52", "66", "72", "5522"])).into_bytes();
+    let mut s = format!(
+        "\x1b]{};",
+        rng.pick(&["52", "66", "72", "99", "5522", "7501"])
+    )
+    .into_bytes();
     s.extend(std::iter::repeat_n(
         *rng.pick(b"aA=;:/"),
         rng.range(1 << 16, 6 << 20),
@@ -245,6 +260,17 @@ fn segment(rng: &mut Rng) -> Vec<u8> {
         11 => vec![0x1b, *rng.pick(b"cEHMNOZ78=>D")],
         12 => b"\x1b[?1049h\x1b[2J\x1b[?1049l\x1b[?2004h\x1b[?1000;1006h\x1b[?25l\x1bc".to_vec(),
         _ => b"hello world\r\n".repeat(rng.below(200)),
+    }
+}
+
+/// `scripts/fuzz.sh` names the optimize mode it built the engine in; the linked engine must say the
+/// same, or a campaign would run without the safety checks it is meant to have.
+#[test]
+fn the_linked_engine_has_the_mode_the_campaign_asked_for() {
+    let mode = seyal_core::engine::vt::engine_optimize_mode().expect("engine mode");
+    eprintln!("terminal engine: {mode}");
+    if let Ok(expected) = std::env::var("SEYAL_ENGINE_EXPECT") {
+        assert_eq!(mode, expected);
     }
 }
 
@@ -378,7 +404,7 @@ fn hostile_output_never_panics_and_keeps_the_screen_consistent() {
 fn an_open_osc_capture_stays_bounded() {
     let _serial = one_at_a_time();
     let chunk = vec![b'a'; 1 << 20];
-    for number in ["52", "66", "72", "5522"] {
+    for number in ["52", "66", "72", "99", "5522", "7501"] {
         let mut e = VtEngine::with_scrollback(80, 24, 1 << 20).expect("engine");
         let before = rss_bytes();
         e.feed(format!("\x1b]{number};").as_bytes());
