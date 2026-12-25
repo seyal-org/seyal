@@ -202,7 +202,8 @@ impl App {
         let mut clipboard_written = false;
         let mut program_refused = false;
         for e in items {
-            match e["kind"].as_str() {
+            let replayed = e["replayed"] == true;
+            match e["kind"].as_str().filter(|_| !replayed) {
                 Some("clipboard.written") => clipboard_written = true,
                 // A program's OSC 52 request the policy refused (an agent's own write gets
                 // its error from the call).

@@ -132,6 +132,31 @@ mod tests {
     }
 
     #[test]
+    fn core_events_deliver_the_newest_text_and_a_replayed_event_changes_nothing() {
+        let mut app = app();
+        app.rt
+            .call("clipboard.write", json!({"text": "fresh"}))
+            .unwrap();
+        app.apply_events(json!([
+            {"seq":1,"kind":"clipboard.written","data":{"bytes":5},"replayed":true}
+        ]));
+        assert_eq!(RealClipboard::peek(), None, "an old event is not acted on");
+        app.apply_events(json!([
+            {"seq":2,"kind":"clipboard.written","data":{"bytes":5,"origin":"local"}}
+        ]));
+        assert_eq!(RealClipboard::peek().as_deref(), Some("fresh"));
+        // Only a program's refused request (it names a session) is announced.
+        app.apply_events(json!([
+            {"seq":3,"kind":"clipboard.denied","data":{"origin":"remote","bytes":3,"session":null}}
+        ]));
+        assert_ne!(toast(&app), "Blocked a program");
+        app.apply_events(json!([
+            {"seq":4,"kind":"clipboard.denied","data":{"origin":"remote","bytes":3,"session":"s1"}}
+        ]));
+        assert!(toast(&app).starts_with("Blocked a program"));
+    }
+
+    #[test]
     fn a_refused_program_write_is_announced_and_an_allowed_one_is_not() {
         let mut app = app();
         app.clipboard_events(false, true);

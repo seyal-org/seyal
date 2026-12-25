@@ -1521,6 +1521,13 @@ fn a_drag_and_a_double_click_are_copied_on_release_only_when_the_setting_is_on()
     expect_selection(&mut app, &session, "1234");
     app.deliver_core_clipboard(&mut RealClipboard);
     assert_eq!(RealClipboard::peek().as_deref(), Some("1234"));
+    // A plain click selects nothing and must not replace what was copied.
+    let (cc, cr) = settled_output(&mut app, &pane, "0123456789abcdef");
+    let before = RealClipboard::peek();
+    ck!(app, cell_point(&app, &pane, cc + 8, cr));
+    std::thread::sleep(Duration::from_millis(200));
+    app.deliver_core_clipboard(&mut RealClipboard);
+    assert_eq!(RealClipboard::peek(), before);
     // A double click selects a word and copies it too, though it is no drag.
     type_line(&mut app, "echo one two");
     let (col, row) = settled_output(&mut app, &pane, "one two");

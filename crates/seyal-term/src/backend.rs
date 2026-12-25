@@ -518,7 +518,12 @@ fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
             let Some(seq) = event["seq"].as_u64() else {
                 continue;
             };
-            if event["kind"] == "alert.new" && seq <= *live_after {
+            // A replayed clipboard event must never put old text back on the clipboard.
+            if matches!(
+                event["kind"].as_str(),
+                Some("alert.new" | "clipboard.written" | "clipboard.denied")
+            ) && seq <= *live_after
+            {
                 event["replayed"] = Value::Bool(true);
             }
             *live_after = (*live_after).max(seq);
@@ -610,6 +615,22 @@ mod poll_tests {
         let replay = mark_replayed_alerts(alerts, &mut live_after);
         assert_eq!(replay[1]["replayed"], true);
         assert_eq!(live_after, 11);
+    }
+
+    #[test]
+    fn replayed_clipboard_events_are_marked_so_old_text_never_returns_to_the_clipboard() {
+        let mut live_after = 5;
+        let batch = mark_replayed_alerts(
+            json!([
+                {"seq": 4, "kind": "clipboard.written", "data": {"bytes": 3}},
+                {"seq": 5, "kind": "clipboard.denied", "data": {"session": "s1"}},
+                {"seq": 6, "kind": "clipboard.written", "data": {"bytes": 3}}
+            ]),
+            &mut live_after,
+        );
+        assert_eq!(batch[0]["replayed"], true);
+        assert_eq!(batch[1]["replayed"], true);
+        assert!(batch[2]["replayed"].is_null());
     }
 
     #[test]
