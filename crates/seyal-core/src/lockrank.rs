@@ -328,6 +328,27 @@ mod tests {
         assert_none_held("after release");
     }
 
+    /// `agents` > `ext.inner` > a pack's leaf: `ext.inner` is not ranked, so its takers ask.
+    #[test]
+    fn core_agent_state_is_not_taken_under_a_pack_leaf_nor_one_leaf_under_another() {
+        let rt = crate::runtime::Runtime::new();
+        rt.x_inner(|_| rt.x_team(|_| ()));
+        let inside = [
+            violation_message(std::panic::AssertUnwindSafe(|| {
+                rt.x_team(|_| rt.x_inner(|_| ()));
+            })),
+            violation_message(std::panic::AssertUnwindSafe(|| {
+                rt.x_drafts(|_| rt.x_per("a", "s", |_| ()));
+            })),
+            violation_message(std::panic::AssertUnwindSafe(|| {
+                rt.x_drafts(|_| rt.x_team(|_| ()));
+            })),
+        ];
+        assert!(inside[0].contains("taking ext.inner while holding teamwork.team"));
+        assert!(inside[1].contains("taking ext.inner while holding review.drafts"));
+        assert!(inside[2].contains("taking teamwork.team (rank 12)"));
+    }
+
     #[test]
     fn taking_locks_in_order_is_fine_and_release_order_does_not_matter() {
         let a = Ranked::new(rank::GATE, "a", 0);
