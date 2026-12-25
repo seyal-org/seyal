@@ -16,15 +16,15 @@ use serde_json::{Value, json};
 use crate::agents::manifest::{LegacyHooks, LegacyMechanism};
 use crate::childenv::run_bounded;
 use crate::platform::clip;
+use crate::platform::now_ms;
 use crate::redact::scrub;
 use crate::runtime::str_arg;
 use crate::runtime::{ActionSpec, CallResult, Runtime, err};
-use crate::work::now_ms;
 
 pub const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "integration.inventory",
-        description: "Known agent harnesses (source: builtin or manifest): installed path, optional version (versions:true runs `<exe> --version`), resume support, hook support. Nothing is marked qualified",
+        description: "Known agent harnesses (source: builtin or manifest): installed path, optional version (versions:true runs `<exe> --version` for a caller with control; a read caller gets the last answer kept), resume support, hook support. Nothing is marked qualified",
         scope: "read",
         params: "{versions?}",
     },
@@ -188,7 +188,7 @@ fn view_filter(f: &Value) -> Result<Value, crate::proto::ErrorBody> {
 
 /// The saved filter for `view`, if there is one.
 pub(crate) fn saved_view(rt: &Runtime, view: &str) -> Option<Value> {
-    rt.more.d.locked().integ.views.get(view).cloned()
+    rt.more.core.d.locked().integ.views.get(view).cloned()
 }
 
 #[derive(Default)]
@@ -209,7 +209,7 @@ pub fn intercept(rt: &Arc<Runtime>, m: &str) -> Option<CallResult> {
         || m.starts_with("fan.")
         || matches!(m, "review.comment" | "review.list" | "review.send")
         || m.starts_with("gate.");
-    (agentish && rt.more.d.locked().integ.disabled)
+    (agentish && rt.more.core.d.locked().integ.disabled)
         .then(|| Err(err("disabled", "agent features are disabled (agents.mode {enabled:true}); terminals and jobs still work")))
 }
 
@@ -556,7 +556,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     // Only a kind's own launch command is ever run for its version; a program
                     // named only by a process-name entry is detection data, so it is never executed.
                     let launch = exe.as_ref().filter(|_| versions && !km.command.is_empty());
-                    let version = launch.and_then(|e| run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096)).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100));
+                    let version = launch.and_then(|e| rt.probe_output(format!("version:{e}"), || run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100))));
                     // "builtin" while the kind still launches what the shipped manifest says;
                     // "manifest" for a user-defined kind or a user override of a built-in command.
                     let source = if shipped.kinds.get(k).is_some_and(|b| b.command == km.command) { "builtin" } else { "manifest" };
@@ -709,36 +709,36 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let f = view_filter(&p["filter"])?;
             {
-                let mut g = rt.more.d.locked();
+                let mut g = rt.more.core.d.locked();
                 if !g.integ.views.contains_key(name) && g.integ.views.len() >= MAX_VIEWS {
                     return Err(err("limit", "too many saved views"));
                 }
                 g.integ.views.insert(name.to_string(), f.clone());
             }
-            rt.more.save();
+            rt.more.core.save();
             Ok(json!({"name": name, "filter": f}))
         }
         "agent.view_list" => {
-            let g = rt.more.d.locked();
+            let g = rt.more.core.d.locked();
             Ok(
                 json!({"views": g.integ.views.iter().map(|(k, v)| json!({"name": k, "filter": v})).collect::<Vec<_>>()}),
             )
         }
         "agent.view_delete" => {
             let name = str_arg(&p, "name")?;
-            let had = rt.more.d.locked().integ.views.remove(name).is_some();
+            let had = rt.more.core.d.locked().integ.views.remove(name).is_some();
             if !had {
                 return Err(err("not_found", format!("no view {name}")));
             }
-            rt.more.save();
+            rt.more.core.save();
             Ok(json!({"deleted": name}))
         }
         "agents.mode" => {
             if let Some(e) = p["enabled"].as_bool() {
-                rt.more.d.locked().integ.disabled = !e;
-                rt.more.save();
+                rt.more.core.d.locked().integ.disabled = !e;
+                rt.more.core.save();
             }
-            Ok(json!({"enabled": !rt.more.d.locked().integ.disabled}))
+            Ok(json!({"enabled": !rt.more.core.d.locked().integ.disabled}))
         }
         "thread.append" => {
             let agent = str_arg(&p, "agent")?;
@@ -749,6 +749,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 return Err(err(
                     "invalid_params",
                     "source: reported|observed|typed; role: prompt|reply|edit|command",
+                ));
+            }
+            // Only a person may record what was observed or typed; any other caller reports (HNB-11).
+            if source != "reported" && !crate::access::current().has("approve") {
+                return Err(err(
+                    "denied",
+                    "thread.append from this caller records source reported only",
                 ));
             }
             let text = str_arg(&p, "text")?;
@@ -794,6 +801,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         "thread.recap" => {
             let a = str_arg(&p, "agent")?;
             let v = rt.call("agent.get", json!({"agent": a}))?;
+            if v["text_withheld"] == "private" {
+                return Err(err("private", "this agent's output is marked private"));
+            }
             Ok(
                 json!({"agent": a, "kind": "recap", "source": "observed", "text": clip(v["text"].as_str().unwrap_or(""), 8192),
                 "note": "what the screen shows now; it is not a transcript and may omit earlier turns"}),

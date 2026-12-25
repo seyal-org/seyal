@@ -1,0 +1,14 @@
+# Built-in profile for the `bob` kind (ADR-0006). Edit a copy in <config>/agents/bob.toml to override it.
+
+id = "bob"
+version = "2026.12.23.1"
+engine = 1
+display = "Bob"
+
+order = 9
+
+[detect]
+
+[launch]
+command = ["bob"]
+hide_presets = true

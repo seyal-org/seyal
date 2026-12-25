@@ -14,7 +14,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use super::{Task, manifest::redact, now_ms, req_str, sanitize};
+use super::{manifest::redact, now_ms, req_str, sanitize};
 use crate::runtime::{CallResult, Runtime, err};
 
 pub(super) const MAX_DEPTH: usize = 3;
@@ -43,7 +43,10 @@ fn counts(states: &[String]) -> Value {
 impl Runtime {
     pub(crate) fn orch_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
-            "agent.delegate" => self.x_delegate(p),
+            "agent.delegate" => {
+                let from = p["parent"].as_str().unwrap_or("client");
+                self.with_task_budget("agent.delegate", from, p, || self.x_delegate(p))
+            }
             "agent.delegation" => self.x_delegation(p),
             "agent.delegation_result" => self.x_delegation_result(p),
             "agent.children" => self.x_children(p),
@@ -69,12 +72,9 @@ impl Runtime {
         d
     }
 
-    fn x_delegate(self: &Arc<Self>, p: &Value) -> CallResult {
-        let parent = req_str(p, "parent")?;
-        let name = req_str(p, "name")?;
-        let (_, parent_session) = self.x_guard(parent, p["holder"].as_str())?;
-        let depth = self.depth_of(parent) + 1;
-        if depth > MAX_DEPTH {
+    /// Refuses a new child under `parent` past the depth or fan-out limit.
+    pub(super) fn check_spawn_limits(&self, parent: &str) -> Result<(), crate::proto::ErrorBody> {
+        if self.depth_of(parent) + 1 > MAX_DEPTH {
             return Err(err(
                 "limit_depth",
                 format!("delegation depth is limited to {MAX_DEPTH}"),
@@ -92,91 +92,79 @@ impl Runtime {
                 format!("an agent may have at most {MAX_FANOUT} children"),
             ));
         }
-        if self.x_inner(|i| i.tasks.len()) >= MAX_TASKS {
+        Ok(())
+    }
+
+    /// `agent.delegate` is an `agent.task` that starts a new child with the prompt as given; this
+    /// builds that request, starts it through `start_task`, and waits for the prompt to be taken.
+    fn x_delegate(self: &Arc<Self>, p: &Value) -> CallResult {
+        let parent = req_str(p, "parent")?;
+        let name = req_str(p, "name")?;
+        self.x_guard(parent, p["holder"].as_str())?;
+        self.check_spawn_limits(parent)?;
+        if self.x_inner(|i| {
+            super::task_table::evict_finished(i);
+            i.tasks.len()
+        }) >= MAX_TASKS
+        {
             return Err(err("busy", "too many delegation tasks"));
         }
-        let mut sp = json!({"name": name, "kind": p["kind"], "parent": parent});
+        let mut sp = json!({"name": name, "kind": p["kind"]});
         for k in ["argv", "workspace", "role", "lifetime"] {
             if !p[k].is_null() {
                 sp[k] = p[k].clone();
             }
         }
+        let req = json!({"task": p["prompt"], "from": parent, "holder": p["holder"], "new": sp,
+            "delivery_timeout_secs": super::READY_TIMEOUT_MS / 1000});
         let launch_started = Instant::now();
-        let launched = self.ext_call("agent.start", sp)?;
-        let child_session = req_str(&launched, "session")?;
-        let id = self.x_inner(|i| {
-            i.next_task += 1;
-            let id = format!("t{}", i.next_task);
-            i.tasks.insert(
-                id.clone(),
-                Task {
-                    parent: parent.into(),
-                    child: name.into(),
-                    parent_session,
-                    child_session: child_session.into(),
-                    depth,
-                    status: "running".into(),
-                    result: None,
-                    created_ms: now_ms(),
-                    summary: sanitize(
-                        p["prompt"]
-                            .as_str()
-                            .unwrap_or("")
-                            .lines()
-                            .next()
-                            .unwrap_or(""),
-                        120,
-                        false,
-                    ),
-                    delivery: "none".into(),
-                    kind: "delegate",
-                },
-            );
-            id
-        });
+        let started = self.start_task(&req, super::task_shape::Shape::Delegate)?;
+        let id = req_str(&started, "task")?.to_string();
+        let child_session = self
+            .x_inner(|i| i.tasks.get(&id).map(|t| t.child_session.clone()))
+            .ok_or_else(|| err("not_found", "task vanished"))?;
+        let depth = started["depth"].clone();
         self.emit(
             "agent.delegated",
             json!({"task": id, "parent": parent, "child": name}),
         );
-        let submitted = if let Some(text) = p["prompt"].as_str() {
-            let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS);
-            let session = self.get(child_session)?;
-            let grant = Self::grant_token();
+        let submitted = if p["prompt"].is_string() {
+            let end = Instant::now() + Duration::from_millis(super::READY_TIMEOUT_MS + 2_000);
+            let session = self.get(&child_session)?;
             loop {
-                let left = end.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    break Some(false);
+                let delivery = self
+                    .x_inner(|i| i.tasks.get(&id).map(|t| t.delivery.clone()))
+                    .unwrap_or_default();
+                match delivery.as_str() {
+                    "delivered" => break Some(true),
+                    "undelivered" | "refused" | "agent_gone" | "timed_out" | "person_draft" => {
+                        break Some(false);
+                    }
+                    _ => {}
                 }
-                let ready = self.wait_ready(name, child_session, (left.as_millis() as u64).max(1));
                 if session
                     .human_idle()
                     .is_some_and(|idle| idle <= launch_started.elapsed())
                 {
+                    // Nothing is typed over a person: the delivery is called off.
+                    self.x_inner(|i| {
+                        if let Some(t) = i.tasks.get_mut(&id)
+                            && !super::task::is_terminal(&t.status)
+                            && t.delivery != "delivered"
+                        {
+                            t.status = "running".into();
+                            t.delivery = "refused".into();
+                        }
+                    });
                     return Err(err(
                         "human_active",
                         "a person typed in the child session during startup",
                     ));
                 }
-                if ready["ready"] != true {
+                if Instant::now() >= end {
                     break Some(false);
                 }
-                let generation = session.generation();
-                match self.ext_prompt(
-                    json!({"agent": name, "text": text}),
-                    Some(child_session),
-                    true,
-                    grant.as_deref(),
-                ) {
-                    Err(e) if e.code == "human_active" => return Err(e),
-                    Err(e) if e.code == "not_ready" || super::transient_state_error(&e) => {
-                        session.wait_change(
-                            generation,
-                            end.saturating_duration_since(Instant::now())
-                                .min(Duration::from_millis(100)),
-                        );
-                    }
-                    result => break Some(result.is_ok()),
-                }
+                session.wait_change(session.generation(), Duration::from_millis(25));
             }
         } else {
             None
@@ -229,10 +217,10 @@ impl Runtime {
             })
         });
         Ok(
-            json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms() - created,
+            json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
             "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
-            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "at_ms": at})),
+            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
             "note": "the child finishing never marks the parent or the objective done"}),
         )
@@ -258,7 +246,7 @@ impl Runtime {
         let valid_token = self.x_inner(|i| {
             i.per
                 .get(&child)
-                .is_some_and(|per| per.session == sid && per.token == token)
+                .is_some_and(|per| per.session == sid && super::token_matches(&per.token, token))
         });
         if sid != child_session || !valid_token {
             return Err(err(
@@ -266,14 +254,31 @@ impl Runtime {
                 "token does not belong to the child of this task",
             ));
         }
-        self.x_inner(|i| {
-            if let Some(t) = i.tasks.get_mut(id) {
+        // One result per task: a second report for the same submission is ignored and logged.
+        let first = self.x_inner(|i| match i.tasks.get_mut(id) {
+            Some(t) if t.result.is_none() => {
                 t.result = Some((text.clone(), now_ms()));
                 if t.status == "running" || t.status == "cancel_requested" {
                     t.status = "result_ready".into();
                 }
+                true
             }
+            _ => false,
         });
+        if !first {
+            self.x_inner(|i| {
+                if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
+                    e.ignored_reports += 1;
+                }
+            });
+            self.emit(
+                "agent.result_ignored",
+                json!({"task": id, "child": child, "reason": "already_reported"}),
+            );
+            return Ok(
+                json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": "already_reported", "source": "claimed"}),
+            );
+        }
         // Return through authorized mail: the child must be allowed to write to its parent.
         let mail = self.mail_deliver(super::workflow::Outgoing {
             to: &parent,

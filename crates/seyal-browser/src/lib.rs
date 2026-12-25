@@ -7,7 +7,10 @@
 //! The crate decides nothing about who may use a browser: the embedding runtime owns callers,
 //! scopes and settings, and passes what it decided in [`Spec`].
 
-mod cdp;
+/// The protocol reader, public only so the fuzz target (`crates/seyal-core/tests/fuzz_browser.rs`)
+/// can drive the real reader; not part of the engine's interface.
+#[doc(hidden)]
+pub mod cdp;
 pub mod discover;
 mod feed;
 mod keys;

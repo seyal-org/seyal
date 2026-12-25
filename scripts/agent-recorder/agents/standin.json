@@ -1,0 +1,31 @@
+{
+  "_note": "STAND-IN, not a real agent: a POSIX shell script (standin/standin-agent.sh) used only by the recorder's end-to-end check. It emits hook calls shaped like a real agent's. Never counts as live evidence.",
+  "kind": "standin",
+  "standin": true,
+  "default": false,
+  "binary": "sh",
+  "version_cmd": ["sh", "-c", "echo standin-1"],
+  "hooks_agent": "standin",
+  "hooks_settings": [".standin-never", "settings.json"],
+  "hooks_preinstalled": true,
+  "start": {"kind": "claude", "name": "{name}", "cwd": "{repo}", "argv": ["sh", "{recorder_dir}/standin/standin-agent.sh"]},
+  "ready_text": ["standin-ready"],
+  "idle_text": ["^> $"],
+  "working_text": ["^working:"],
+  "approval_text": ["Allow this action"],
+  "login_text": ["standin-not-signed-in"],
+  "pause_for_person_text": ["standin-trust-dialog"],
+  "pause_hint": "Stand-in dialog; type keys such as `Enter`.",
+  "escape_keys": ["Escape"],
+  "interrupt_keys": ["ctrl+c"],
+  "settle_secs": 1,
+  "timeouts": {"ready": 20, "turn": 30, "long": 40, "approval": 15, "state": 15},
+  "prompts": {
+    "short": "short prompt",
+    "multiline": "line one\nline two\nline three",
+    "long_running": "long prompt that sleeps",
+    "queued_followup": "queued follow-up",
+    "approval_probe": "approval please",
+    "self_continuing": "self continuing prompt"
+  }
+}

@@ -59,6 +59,52 @@ pub const BASE_FLAGS: &[&str] = &[
 MediaRouter,AutofillServerCommunication,CertificateTransparencyComponentUpdater,InterestFeedContentSuggestions",
 ];
 
+/// Flags a setting may not add: they would move the profile out of its private directory, open a
+/// debugging port or load code, which undoes what the launch guarantees (BRW-09).
+const REFUSED_FLAGS: &[&str] = &[
+    "--user-data-dir",
+    "--remote-debugging",
+    "--remote-allow-origins",
+    "--load-extension",
+    "--disable-extensions-except",
+    "--disable-web-security",
+    "--single-process",
+    "--no-zygote",
+];
+
+/// What is wrong with `browser.extra_args`, if anything, before anything is started.
+pub fn extra_args_problem(args: &[String]) -> Option<String> {
+    for a in args {
+        let name = a.split('=').next().unwrap_or("").to_ascii_lowercase();
+        if REFUSED_FLAGS.iter().any(|f| name.starts_with(f)) {
+            return Some(format!(
+                "browser.extra_args may not contain {name}: it would undo the private profile or the pipe-only debugging"
+            ));
+        }
+    }
+    None
+}
+
+/// Whether the browser runs with its own sandbox: not when the caller turned it off, nor when
+/// `extra_args` did (BRW-09: what is reported is read from the final argument list).
+pub(crate) fn sandboxed(requested: bool, extra_args: &[String]) -> bool {
+    requested
+        && !extra_args.iter().any(|a| {
+            matches!(
+                a.as_str(),
+                "--no-sandbox" | "--disable-setuid-sandbox" | "--disable-gpu-sandbox"
+            )
+        })
+}
+
+/// Environment names that carry the daemon socket or a Seyal token.
+fn is_authority_var(name: &std::ffi::OsStr) -> bool {
+    name.to_str().is_some_and(|n| {
+        let n = n.to_ascii_uppercase();
+        n.starts_with("SEYAL_SOCK") || n == "SEYAL_TOKEN" || n == "SEYAL_PANE_TOKEN"
+    })
+}
+
 pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
     use std::os::fd::AsRawFd;
     // Both ends are close-on-exec; the child moves its two ends onto 3 and 4 just before exec.
@@ -81,20 +127,26 @@ pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
         .arg("about:blank")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .env_remove("SEYAL_SOCKET")
-        .env_remove("SEYAL_PANE_TOKEN");
+        .stderr(Stdio::piped());
+    // The browser (and every page script's renderer) gets no authority over the daemon by its
+    // environment: no socket location and no token (the rule `childenv::clean` states in Core).
+    for name in std::env::vars_os()
+        .map(|(k, _)| k)
+        .filter(|k| is_authority_var(k))
+    {
+        cmd.env_remove(name);
+    }
     // Its own process group, so closing ends every helper process it started.
     std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
     // SAFETY: the closure runs in the forked child before exec and calls only async-signal-safe
     // functions (fcntl, dup2) on `cin`/`cout`, which are open in the child: the parent keeps both
-    // open until `spawn` returns. Each is first copied to 10 or above, so the dup2 onto 3 and 4
+    // open until `spawn` returns. Each is first copied to 10 or above (close-on-exec, so only 3 and 4 survive exec), so the dup2 onto 3 and 4
     // never overwrites the other end and is never a no-op that would keep close-on-exec set.
     unsafe {
         cmd.pre_exec(move || {
             let (a, b) = (
-                libc::fcntl(cin, libc::F_DUPFD, 10),
-                libc::fcntl(cout, libc::F_DUPFD, 10),
+                libc::fcntl(cin, libc::F_DUPFD_CLOEXEC, 10),
+                libc::fcntl(cout, libc::F_DUPFD_CLOEXEC, 10),
             );
             if a < 0 || b < 0 || libc::dup2(a, 3) < 0 || libc::dup2(b, 4) < 0 {
                 return Err(std::io::Error::last_os_error());
@@ -128,7 +180,7 @@ pub(crate) fn launch(o: &Options) -> std::io::Result<Launched> {
         to_browser: File::from(std::os::fd::OwnedFd::from(we_write)),
         from_browser: File::from(std::os::fd::OwnedFd::from(we_read)),
         stderr_tail,
-        sandbox: o.sandbox,
+        sandbox: sandboxed(o.sandbox, o.extra_args),
     })
 }
 
@@ -164,5 +216,48 @@ pub fn profile_dir(base: &Path, id: &str) -> std::io::Result<PathBuf> {
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn flags_that_undo_the_launch_are_refused() {
+        // BRW-09
+        for bad in [
+            "--user-data-dir=/home/x",
+            "--remote-debugging-port=9222",
+            "--remote-allow-origins=*",
+            "--load-extension=/x",
+            "--disable-web-security",
+        ] {
+            assert!(
+                extra_args_problem(&args(&["--lang=en", bad])).is_some(),
+                "{bad}"
+            );
+        }
+        assert!(extra_args_problem(&args(&["--lang=en", "--force-dark-mode"])).is_none());
+    }
+
+    #[test]
+    fn sandbox_is_read_from_the_final_argument_list() {
+        assert!(sandboxed(true, &args(&["--lang=en"])));
+        assert!(!sandboxed(true, &args(&["--no-sandbox"])));
+        assert!(!sandboxed(false, &[]));
+    }
+
+    #[test]
+    fn authority_variables_are_recognised() {
+        use std::ffi::OsStr;
+        assert!(is_authority_var(OsStr::new("SEYAL_SOCKET")));
+        assert!(is_authority_var(OsStr::new("seyal_sock_path")));
+        assert!(is_authority_var(OsStr::new("SEYAL_TOKEN")));
+        assert!(!is_authority_var(OsStr::new("PATH")));
     }
 }

@@ -408,9 +408,10 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
         widen,
         [
             "access.rs",
-            "agents/handover.rs",
             "agents/lifecycle.rs",
             "agents/ops.rs",
+            // AGT-060: a task's own verify, close and cancel steps run as the runtime.
+            "agents/task.rs",
             // F09: cancelling the work of a revoked grant is the runtime acting for itself.
             "events/sched.rs",
             "grant_work.rs",
@@ -420,7 +421,14 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
     );
     assert_eq!(
         ident,
-        ["access.rs", "runtime/call.rs"],
+        [
+            "access.rs",
+            // Only skips a refusal for the embedding application, which already holds every scope.
+            "agents_api/blocked_input.rs",
+            "agents_api/blocked_input_faults_tests.rs",
+            "agents_api/blocked_input_tests.rs",
+            "runtime/call.rs"
+        ],
         "new embedder identity needs review"
     );
 }
@@ -1093,4 +1101,251 @@ fn the_session_id_mark_is_private_like_the_rest_of_the_state() {
         .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
         .collect();
     assert!(stray.is_empty(), "{stray:?}");
+}
+
+fn control_on(sessions: &[&str], panes: &[&str]) -> Caller {
+    Caller {
+        scopes: access::ALL_SCOPES.iter().map(|s| s.to_string()).collect(),
+        panes: Some(panes.iter().map(|s| s.to_string()).collect()),
+        ..reader(sessions)
+    }
+}
+
+#[test]
+fn history_restore_from_needs_the_second_session_too() {
+    // AUZ-02: the second id was never checked, so one session could read another's saved history.
+    let rt = Runtime::new();
+    let (mine, victim) = (sleeper(&rt), sleeper(&rt));
+    let c = control_on(&[&mine], &[]);
+    let e = access::with_caller(Some(c.clone()), || {
+        rt.call("history.restore", json!({"session": mine, "from": victim}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    // Its own session, named twice or not at all, is not denied by the gate (history is simply off).
+    let e = access::with_caller(Some(c), || {
+        rt.call("history.restore", json!({"session": mine, "from": mine}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "disabled");
+}
+
+#[test]
+fn a_restricted_caller_cannot_act_beyond_its_declared_panes() {
+    // HNA-01, HND-04: these reach other panes, focus or tabs, so a pane-limited caller is refused
+    // even when it names its own pane.
+    let rt = Runtime::new();
+    let c = control_on(&[], &["p1"]);
+    for (m, p) in [
+        ("pane.close_others", json!({"pane": "p1", "confirm": true})),
+        ("pane.cycle", json!({"pane": "p1", "direction": "next"})),
+        (
+            "pane.focus_directional",
+            json!({"pane": "p1", "direction": "left"}),
+        ),
+        ("pane.move", json!({"pane": "p1", "tab": "t2"})),
+        ("pane.reveal", json!({"pane": "p1"})),
+        ("pane.break_out", json!({"pane": "p1"})),
+    ] {
+        let e = rt.gate(&c, m, &p).unwrap_err();
+        assert_eq!(e.code, "denied", "{m}");
+    }
+    // A plain pane-targeted action on its own pane is still allowed by the gate.
+    rt.gate(&c, "pane.focus", &json!({"pane": "p1"})).unwrap();
+}
+
+#[test]
+fn an_action_with_an_effect_beyond_its_target_is_flagged() {
+    let mut specs: Vec<ActionSpec> = ACTIONS.to_vec();
+    specs.retain(|s| s.name != "pane.zoom");
+    specs.push(spec("pane.zoom", "control", "{pane, tab}"));
+    let p = policy::problems(&specs);
+    assert!(
+        p.iter().any(|m| m.contains("pane.zoom: takes a tab")),
+        "{p:?}"
+    );
+}
+
+#[test]
+fn a_restricted_caller_pastes_only_its_own_buffers_and_yank_force_needs_admin() {
+    // AUZ-06
+    let rt = Runtime::new();
+    let mine = sleeper(&rt);
+    rt.call(
+        "buffer.set",
+        json!({"name": "theirs", "text": "text", "owner": "alice"}),
+    )
+    .unwrap();
+    let c = control_on(&[&mine], &[]);
+    let e = access::with_caller(Some(c.clone()), || {
+        rt.call("buffer.paste", json!({"name": "theirs", "session": mine}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    // The unrestricted embedder still pastes it.
+    rt.call("buffer.paste", json!({"name": "theirs", "session": mine}))
+        .map(|_| ())
+        .or_else(|e| if e.code == "denied" { Err(e) } else { Ok(()) })
+        .unwrap();
+    // force on a yank is admin only.
+    let mut no_admin = c;
+    no_admin.scopes.retain(|s| s != "admin");
+    thread::sleep(Duration::from_millis(800));
+    access::with_caller(Some(no_admin.clone()), || {
+        rt.call("copymode.enter", json!({"session": mine}))
+    })
+    .unwrap();
+    let e = access::with_caller(Some(no_admin), || {
+        rt.call(
+            "copymode.yank",
+            json!({"session": mine, "name": "theirs", "force": true}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    assert!(e.message.contains("admin"), "{}", e.message);
+}
+
+#[test]
+fn a_request_cancel_needs_the_requester_or_approve_and_text_is_one_plain_line() {
+    // HNB-07, AGT-06
+    let rt = Runtime::new();
+    let made = rt
+        .call(
+            "request.create",
+            json!({"kind": "approve", "title": "pay\nnow\u{202E}x\u{200B}y", "detail": "a\u{202E}b\nc"}),
+        )
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let list = rt.call("request.list", json!({})).unwrap();
+    let seen = list
+        .as_array()
+        .or_else(|| list["requests"].as_array())
+        .and_then(|a| a.iter().find(|r| r["id"] == id))
+        .unwrap()
+        .clone();
+    assert_eq!(seen["title"], "paynowxy");
+    assert_eq!(seen["detail"], "ab\nc");
+    let mut c = control_on(&[], &[]);
+    c.scopes.retain(|s| s != "approve");
+    let e =
+        access::with_caller(Some(c), || rt.call("request.cancel", json!({"id": id}))).unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    rt.call("request.cancel", json!({"id": id})).unwrap();
+}
+
+#[test]
+fn a_secret_looking_setting_value_is_masked_when_read_back() {
+    // HNC-09: settings.get and config.print are readable by every profile.
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "mcp.tools_allow", "value": "ghp_abcdefghijklmnopqrstuvwxyz0123"}),
+    )
+    .unwrap();
+    let got = rt
+        .call("settings.get", json!({"key": "mcp.tools_allow"}))
+        .unwrap();
+    assert!(!got.to_string().contains("ghp_abcdef"), "{got}");
+    let printed = rt.call("config.print", json!({})).unwrap().to_string();
+    assert!(!printed.contains("ghp_abcdef"), "{printed}");
+}
+
+#[test]
+fn the_profile_preview_names_the_programs_it_can_run_and_the_dynamic_actions() {
+    // EXT-01, ARC-04, UIX-04: the preview says what the default mcp profile really grants.
+    let v = seyal_core::profiles::find("mcp").unwrap().view(false);
+    let runs = v["runs_programs"].to_string();
+    // EXT-01: job.start and script.exec run any argv, so the profile no longer resolves to them.
+    assert!(
+        !runs.contains("job.start") && !runs.contains("script.exec"),
+        "{runs}"
+    );
+    // isolation.run runs the caller's own argv (inside a sandbox), so the profile excludes it too.
+    assert!(!runs.contains("isolation.run"), "{runs}");
+    let excluded = v["excluded_programs"].to_string();
+    assert!(excluded.contains("job.start") && excluded.contains("isolation.run"));
+    assert!(v["dynamic_actions"].as_str().unwrap().contains("@dynamic"));
+    assert!(v["opt_in"].as_str().unwrap().contains("mcp.grant"));
+    assert!(v["tool_list"].as_str().unwrap().contains("not what"));
+}
+
+#[test]
+fn authority_actions_need_admin_or_approve_and_no_listed_action_is_unknown() {
+    // AUZ-03, ARC-09: an Authority effect below admin/approve is a registry problem, and every
+    // registered action is dispatched (none answers unknown_method for empty params).
+    let rt = Runtime::new();
+    let mut specs: Vec<ActionSpec> = ACTIONS.to_vec();
+    specs.retain(|s| s.name != "token.revoke");
+    specs.push(spec("token.revoke", "read", "{token_id}"));
+    let p = policy::problems(&specs);
+    assert!(
+        p.iter()
+            .any(|m| m.contains("token.revoke: changes who may do what")),
+        "{p:?}"
+    );
+    let mut unserved = vec![];
+    for a in ACTIONS.iter() {
+        if matches!(a.name, "core.stop" | "session.close") {
+            continue; // do not stop the runtime or depend on a session
+        }
+        if let Err(e) = rt.call(a.name, json!({}))
+            && e.code == "unknown_method"
+        {
+            unserved.push(a.name);
+        }
+    }
+    // These are answered by the connection itself (server.rs), not by `Runtime::call`.
+    unserved.retain(|n| !matches!(*n, "core.restrict" | "core.auth"));
+    assert!(unserved.is_empty(), "listed but not served: {unserved:?}");
+}
+
+#[test]
+fn arbitrary_program_actions_need_control_and_no_profile_reaches_them() {
+    // EXT-01: a caller-supplied argv is control authority, not task authority.
+    for n in seyal_core::profiles::ARBITRARY_PROGRAM {
+        let a = ACTIONS.iter().find(|a| a.name == *n).unwrap();
+        assert_eq!(a.scope, "control", "{n}");
+        for p in seyal_core::profiles::PROFILES {
+            assert!(
+                !p.actions_for(true).iter().any(|x| x == n),
+                "{} reaches {n}",
+                p.name
+            );
+        }
+    }
+    let rt = Runtime::new();
+    let mut task = reader(&[]);
+    task.scopes = vec!["read".into(), "input".into(), "task".into()];
+    task.sessions = None;
+    task.panes = None;
+    task.hosts = None;
+    for (n, p) in [
+        ("job.start", json!({"argv": ["/bin/true"]})),
+        (
+            "script.exec",
+            json!({"argv": ["/bin/true"], "host": "local"}),
+        ),
+    ] {
+        let e = access::with_caller(Some(task.clone()), || rt.call(n, p.clone())).unwrap_err();
+        assert_eq!(e.code, "denied", "{n}: {e:?}");
+    }
+}
+
+#[test]
+fn host_probes_that_log_in_with_the_users_keys_need_control() {
+    // EXT-06: host.check and host.ports open an ssh login; host.status (a local probe) stays read.
+    let scope = |n: &str| ACTIONS.iter().find(|a| a.name == n).unwrap().scope;
+    assert_eq!(scope("host.check"), "control");
+    assert_eq!(scope("host.ports"), "control");
+    assert_eq!(scope("host.status"), "read");
+    let rt = Runtime::new();
+    let mut c = reader(&[]);
+    c.sessions = None;
+    c.hosts = None;
+    for n in ["host.check", "host.ports"] {
+        let e = access::with_caller(Some(c.clone()), || rt.call(n, json!({"host_id": "h"})))
+            .unwrap_err();
+        assert_eq!(e.code, "denied", "{n}: {e:?}");
+    }
 }

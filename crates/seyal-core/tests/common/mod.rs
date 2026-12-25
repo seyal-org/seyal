@@ -7,6 +7,7 @@
 //! directory (unique per run, named by pid, time and counter) and removes exactly that directory again at exit. Child processes inherit the same environment.
 #![allow(dead_code, reason = "each test binary uses a subset of these helpers")]
 
+pub mod known_fault;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -370,4 +371,24 @@ impl Drop for Daemon {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// `agent.report` as a stand-in agent's report reaches Core in a test: from the embedding
+/// application, which acts for the person at the window (the one caller besides the agent's own
+/// token and its own pane that Core takes a state from). A test cannot read the token a started
+/// agent keeps in its environment, so the token and own-pane paths have their own tests
+/// (`agent_identity`); a test of an outsider must assert the refusal instead of using this.
+pub fn report_as(
+    rt: &std::sync::Arc<seyal_core::runtime::Runtime>,
+    params: serde_json::Value,
+) -> seyal_core::runtime::CallResult {
+    seyal_core::access::as_embedding(|| rt.call("agent.report", params))
+}
+
+/// [`report_as`] that must succeed, returning the reply.
+pub fn report_ok(
+    rt: &std::sync::Arc<seyal_core::runtime::Runtime>,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    report_as(rt, params).unwrap_or_else(|e| panic!("agent.report: {} {}", e.code, e.message))
 }

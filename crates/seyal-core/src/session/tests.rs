@@ -805,3 +805,110 @@ fn the_exit_check_under_a_table_lock_never_waits_for_the_child_lock() {
         thread::sleep(Duration::from_millis(10));
     }
 }
+
+/// Frames published by a flooding session in `span`, counted without counting as a reader.
+fn frames_in(session: &Session, span: Duration, mut read: impl FnMut()) -> u64 {
+    let first = internal(|| session.generation());
+    let until = Instant::now() + span;
+    while Instant::now() < until {
+        read();
+        std::thread::sleep(Duration::from_millis(4));
+    }
+    internal(|| session.generation()) - first
+}
+
+#[test]
+fn an_unread_flooding_session_rebuilds_its_screen_slowly_and_a_read_one_at_full_cadence() {
+    let session = Session::spawn(
+        &[
+            "/bin/sh".into(),
+            "-c".into(),
+            "while :; do echo xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx; sleep 0.002; done"
+                .into(),
+        ],
+        80,
+        24,
+        || {},
+    )
+    .unwrap();
+    // Nobody reads it: after the watch window it falls to the slow cadence.
+    std::thread::sleep(Duration::from_millis(2500));
+    let unwatched = frames_in(&session, Duration::from_secs(1), || {});
+    let watched = frames_in(&session, Duration::from_secs(1), || {
+        let _ = session.snapshot();
+    });
+    println!("frames in 1 s: unwatched {unwatched}, watched {watched}");
+    assert!(
+        unwatched <= 12,
+        "unwatched rebuilt {unwatched} times in 1 s"
+    );
+    assert!(
+        watched >= unwatched * 3 && watched >= 30,
+        "watched {watched} vs unwatched {unwatched}"
+    );
+}
+
+#[test]
+fn the_kernel_size_follows_the_grid_set_on_the_engine_thread() {
+    // SYS-03: the engine thread sets TIOCSWINSZ after engine.resize, so both end up the same.
+    let argv = ["/bin/sh".into(), "-c".into(), "echo ready; sleep 60".into()];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    assert!(wait_for(&session, "ready"));
+    session.resize(55, 9).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let grid = session.snapshot().screen;
+        let kernel = session.pty.locked().size();
+        if kernel == Some((55, 9)) && grid.cols == 55 && grid.rows.len() == 9 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "kernel {kernel:?}, grid {}",
+            grid.cols
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn input_a_child_does_not_read_is_counted_when_dropped() {
+    // SYS-02: a full input queue refuses chunks, and the session says how many.
+    let argv = [
+        "/bin/sh".into(),
+        "-c".into(),
+        "stty raw -echo; sleep 60".into(),
+    ];
+    let session = Session::spawn(&argv, 40, 5, || {}).unwrap();
+    thread::sleep(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while session.input_dropped() == 0 && Instant::now() < deadline {
+        session.write_raw(vec![b'x'; 8192]);
+        thread::sleep(Duration::from_millis(1));
+    }
+    assert!(
+        session.input_dropped() > 0,
+        "nothing was counted as dropped"
+    );
+}
+
+#[test]
+fn a_panic_in_the_engine_loop_ends_the_session_and_records_why() {
+    // SYS-05: the loop runs under containment. The wake callback runs inside it, so a callback
+    // that panics once stands in for any fault in the loop.
+    let argv = ["/bin/sh".into(), "-c".into(), "echo hello; sleep 60".into()];
+    let armed = std::sync::atomic::AtomicBool::new(true);
+    let session = Session::spawn(&argv, 40, 5, move || {
+        if armed.swap(false, Ordering::SeqCst) {
+            panic!("engine fault for the test");
+        }
+    })
+    .unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while !session.has_exited() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(session.has_exited(), "a dead engine must not look live");
+    let why = session.engine_fault().expect("the fault is recorded");
+    assert!(why.contains("engine fault for the test"), "{why}");
+}

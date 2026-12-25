@@ -286,7 +286,7 @@ impl Runtime {
                 })?;
                 // The rule's open forward goes with it (control connection only).
                 let open: Vec<_> = {
-                    let mut f = self.rx.fwd.locked();
+                    let mut f = self.rx().fwd.locked();
                     f.rule_errors.remove(&(host_id.clone(), rule_id.clone()));
                     let (g, keep): (Vec<_>, Vec<_>) = f.items.drain(..).partition(|x| {
                         x.host_id == host_id && x.rule_id.as_deref() == Some(&rule_id)
@@ -331,7 +331,7 @@ impl Runtime {
             .cloned()
             .ok_or_else(|| err("not_found", format!("no rule {rule_id} on {}", prof.id)))?;
         if let Some(x) = self
-            .rx
+            .rx()
             .fwd
             .locked()
             .items
@@ -367,7 +367,7 @@ impl Runtime {
         let mut out = vec![];
         for rule in prof.forward_rules.iter().filter(|r| r.auto_start) {
             let open = self
-                .rx
+                .rx()
                 .fwd
                 .locked()
                 .items
@@ -393,7 +393,7 @@ impl Runtime {
         v["host_id"] = json!(host_id);
         v["rule_id"] = json!(r.id);
         v["listen"] = json!(r.listen());
-        let f = self.rx.fwd.locked();
+        let f = self.rx().fwd.locked();
         if let Some(x) = f
             .items
             .iter()
@@ -416,7 +416,7 @@ impl Runtime {
         host_id: &str,
         f: impl FnOnce(&mut Vec<ForwardRule>) -> Result<T, crate::proto::ErrorBody>,
     ) -> Result<T, crate::proto::ErrorBody> {
-        let mut h = self.rx.hosts.locked();
+        let mut h = self.rx().hosts.locked();
         let prof = h
             .profiles
             .iter_mut()
@@ -426,7 +426,7 @@ impl Runtime {
         let out = f(&mut rules)?;
         validate_all(&rules).map_err(|e| err("invalid_params", e.0))?;
         prof.forward_rules = rules;
-        self.rx.save_hosts(&h);
+        self.rx().save_hosts(&h);
         Ok(out)
     }
 }

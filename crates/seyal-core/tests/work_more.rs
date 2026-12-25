@@ -1355,3 +1355,53 @@ fn the_board_is_plain_data_and_unfinished_cards_survive_a_restart() {
     ok(&r, "task.release", json!({"id": t["id"], "holder":"alice"}));
     assert!(ok(&r, "task.board", json!({}))["columns"][2]["cards"][0]["holder"].is_null());
 }
+
+/// HNB-09: `attachment.gc` keeps what a draft refers to. REL-04: a blob that no longer matches
+/// its hash is refused on read and rewritten when the same content is put again.
+#[test]
+fn gc_keeps_draft_attachments_and_a_torn_blob_is_repaired_on_put() {
+    let d = tmp("att-repair");
+    let r = Runtime::with_state(Some(d.join("layout.json")));
+    let att = ok(
+        &r,
+        "attachment.put",
+        json!({"name":"spec.txt","media_type":"text/plain","data":"aGVsbG8="}),
+    );
+    ok(
+        &r,
+        "task.draft_save",
+        json!({"key":"d1","prompt":"p","attachments":[att["sha256"]]}),
+    );
+    assert_eq!(ok(&r, "attachment.gc", json!({}))["removed"], 0);
+    let blob = d
+        .join("work")
+        .join("blobs")
+        .join(att["sha256"].as_str().unwrap());
+    std::fs::write(&blob, b"he").unwrap();
+    assert_eq!(
+        code(
+            &r,
+            "attachment.get",
+            json!({"sha256": att["sha256"], "download": true})
+        ),
+        "io_failed"
+    );
+    ok(
+        &r,
+        "attachment.put",
+        json!({"name":"spec.txt","media_type":"text/plain","data":"aGVsbG8="}),
+    );
+    assert_eq!(std::fs::read(&blob).unwrap(), b"hello");
+    // The durable write (temp file, fsync, rename, directory fsync) leaves only the blob itself.
+    // A real crash between those steps cannot be provoked here; the shared helper's fault
+    // injection covers each step.
+    let names: Vec<_> = std::fs::read_dir(blob.parent().unwrap())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(
+        names,
+        [att["sha256"].as_str().unwrap()],
+        "no temp file left"
+    );
+}

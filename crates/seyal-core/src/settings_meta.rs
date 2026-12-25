@@ -320,6 +320,9 @@ const SIDEBAR_STATE: &[(&str, &str)] = &[
 /// Points one stored sidebar width step takes (the sidebar width is stored in cells of this size;
 /// seyal-term's `SIDEBAR_CELL_WIDTH` is the same number, and a test there keeps them equal).
 pub(crate) const SIDEBAR_POINTS_PER_CELL: f32 = 174.0 / 28.0;
+/// What turning a pack back on means (shown before a person confirms it).
+const PACK_ON_MEANS: &str = "Its actions work again, and whatever it kept while it was off (hosts, schedules, plugins, records) takes effect. Nothing is deleted when a pack is turned off.";
+
 const TAB_PLACEMENT: &[(&str, &str)] = &[("sidebar", "Sidebar"), ("titlebar", "Title bar")];
 
 /// Settings with presentation. Order within a section is table order.
@@ -344,6 +347,13 @@ const META: &[Meta] = &[
     // general: Updates
     m("update.auto_check", "general", "Updates", "Check for updates", "Once a day, ask the release address if a newer Seyal exists. Nothing else is sent.").x("Once a day Seyal contacts the release address to ask whether a newer version exists. It sends nothing else. Turn it off to stop."),
     m("update.last_check_status", "general", "Updates", "Last update check", "Date of the latest automatic update check. A record, not a preference.").c(Control::ReadOnly),
+    // general: Packs
+    m("packs.review", "general", "Packs", "Review", "Turn the Review feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.remote", "general", "Packs", "Remote", "Turn the Remote feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.plugins", "general", "Packs", "Plugins", "Turn the Plugins feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.teamwork", "general", "Packs", "Teamwork", "Turn the Teamwork feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.automation", "general", "Packs", "Automation", "Turn the Automation feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
+    m("packs.browser", "general", "Packs", "Browser", "Turn the Browser feature group on or off. Off keeps its data and refuses its actions.").o(&[("on", "On"), ("off", "Off")]).c(Control::Select).x(PACK_ON_MEANS),
     // interface: Sidebar
     m("ui.tabs", "interface", "Tabs", "Tab placement", "Sidebar list, rail, or tabs in the title bar.").o(TAB_PLACEMENT).c(Control::Segmented).place(PLACEMENT),
     m("ui.sidebar", "interface", "Tabs", "Sidebar", "Hidden, a rail, or full rows.").o(SIDEBAR_STATE).hidden(),
@@ -440,14 +450,25 @@ const META: &[Meta] = &[
     m("agents.autodetect", "agents", "Agent panes", "Recognise agents in panes", "Notice an agent you start in a pane, so it shows its status and appears in the sidebar."),
     m("agents.auto_tab_cap", "agents", "Agent panes", "Panes per tab for new agents", "New agents split the pane until the tab holds this many, then open a tab. 0 never opens one."),
     m("agents.auto_scheme", "agents", "Agent panes", "Where new agents split", "Split the longer side of the focused pane, or follow the tab's own scheme.").o(&[("longest_side", "Longer side"), ("tab", "Tab scheme")]).hidden(),
+    m("agents.approval_rules", "agents", "Agent panes", "Answer a child agent's prompts by rule", "Rules (JSON list) that answer an approval prompt of an agent started below another one, without asking. Everything else asks you.").hidden(),
+    m("agents.command_path", "agents", "Agent panes", "Where to find agent programs", "Folders searched first for the program of an agent you start. Seyal also uses this app's folders and the ones your login shell reports.").hidden(),
     m("agents.spawn_max_children", "agents", "Limits for tools inside a pane", "Panes an agent may start", "Most panes a tool inside a pane may start below it. More needs your approval.").hidden(),
+    m("agents.max_parallel_turns", "agents", "Limits for tools inside a pane", "Tasks running at once", "Most tasks one orchestrating agent tree may have running at once. More needs your approval.").hidden(),
     m("agents.spawn_max_depth", "agents", "Limits for tools inside a pane", "Agent nesting depth", "Deepest spawn tree a tool may create. Deeper needs your approval.").hidden(),
     m("agent.human_grace_secs", "agents", "Limits for tools inside a pane", "Wait after you type", "Automation waits this long after you last typed.").u("s").hidden(),
+    m("budget.run_tokens", "agents", "Usage budgets", "Token budget per run", "Input plus output tokens an agent may use for one run. 0 is no budget.").u("tokens").hidden(),
+    m("budget.run_enforce", "agents", "Usage budgets", "When the run budget is reached", "Warn, ask before the next start, or refuse the next start. Running work is never ended.").o(&[("warn", "Warn"), ("ask", "Ask"), ("stop", "Stop")]).hidden(),
+    m("budget.team_tokens", "agents", "Usage budgets", "Token budget per team", "Input plus output tokens an agent may use for one team. 0 is no budget.").u("tokens").hidden(),
+    m("budget.team_enforce", "agents", "Usage budgets", "When the team budget is reached", "Warn, ask before the next start, or refuse the next start. Running work is never ended.").o(&[("warn", "Warn"), ("ask", "Ask"), ("stop", "Stop")]).hidden(),
+    m("budget.day_tokens", "agents", "Usage budgets", "Token budget per day", "Input plus output tokens an agent may use for one day. 0 is no budget.").u("tokens").hidden(),
+    m("budget.day_enforce", "agents", "Usage budgets", "When the day budget is reached", "Warn, ask before the next start, or refuse the next start. Running work is never ended.").o(&[("warn", "Warn"), ("ask", "Ask"), ("stop", "Stop")]).hidden(),
     m("mcp.profile", "agents", "Tool server", "Tools offered to agents", "Offer agents a short curated set of Seyal's actions, or every action.").o(&[("curated", "Short list"), ("full", "Everything")]).hidden(),
     m("integrations.auto_register", "agents", "Tool server", "Register with agent tools", "On start, register Seyal's tool server with the agent tools you have installed, while the integration is on.").hidden(),
     m("integrations.auto_register_status", "agents", "Tool server", "Last tool registration", "What the latest automatic registration reported. A record, not a preference.").c(Control::ReadOnly).hidden(),
     m("agent.report_ttl_secs", "agents", "Agent state and hooks", "How long an agent's own report counts", "How long what an agent reports about itself outranks what Seyal sees. Typical: 2 minutes.").u("s").hidden(),
     m("agent.wait_max_secs", "agents", "Agent state and hooks", "Longest an approval keeps an agent waiting", "After this long with no answer, an agent stops showing as waiting. Typical: 15 minutes.").u("s").hidden(),
+    m("agent.draft_wait_secs", "agents", "Agent state and hooks", "How long your unsent draft holds queued text", "Text queued for an agent waits while you have an unsent draft in its input. After this long its task shows it is waiting for you. Nothing is typed meanwhile. Typical: 2 minutes.").u("s").hidden(),
+    m("agent.task_wait_secs", "agents", "Agent state and hooks", "How long a task waits for its agent", "A task or handover waits this long for its agent to take the text, and one await call waits at most this long. When it runs out the task shows it timed out; the work already started is not stopped. A call can set its own. Typical: 10 minutes.").u("s").hidden(),
     m("agent.settle_ms", "agents", "Agent state and hooks", "How long a recognised prompt takes to settle", "A recognised idle prompt counts as idle after the screen has stopped changing for this long. Unrecognised output stays unknown. Typical: 1500 ms.").u("ms").hidden(),
     m("agent.hook_post_tool", "agents", "Agent state and hooks", "Clear answered approvals sooner", "Clears answered approvals at once. Costs one extra process per tool call.").hidden(),
     m("agents.detect_interval_ms", "agents", "Agent state and hooks", "How often to look for agents", "How often Seyal checks for newly started agents. 0 turns automatic detection off. Typical: 1000 ms.").u("ms").hidden(),
@@ -484,6 +505,9 @@ const META: &[Meta] = &[
     m("timeline.pane_bytes", "advanced", "Timeline limits", "History memory per pane", "The most memory one pane's history may use. The oldest saved screens go first. Typical: 4 MB.").c(Control::Select).o(BYTES_PANE),
     m("timeline.total_bytes", "advanced", "Timeline limits", "History memory, all panes", "The most memory all saved history may use. The oldest goes first. Typical: 32 MB.").c(Control::Select).o(BYTES_TOTAL),
     // advanced: Remote and jobs
+    m("core.max_sessions", "advanced", "Service limits", "Most sessions", "Most terminal sessions the service holds at once. More are refused as busy. Applies to the next session started.").hidden(),
+    m("core.max_connections", "advanced", "Service limits", "Most connections", "Most client connections the service holds at once. More are refused as busy. Applies to the next connection.").hidden(),
+    m("core.max_waiting", "advanced", "Service limits", "Most waiting requests", "Most requests that wait for an event, a screen change or a timeout at once. More are refused as busy. Applies to new connections.").hidden(),
     m("remote.activity_max_bytes", "advanced", "Remote and jobs", "Keep remote activity up to", "Largest size of the local record of what ran on other machines; the oldest entries go first. Typical: 4 MB.").u("bytes").hidden(),
     m("remote.transfer_max_bytes", "advanced", "Remote and jobs", "Largest file to upload or download", "A larger file is refused before anything is sent. Typical: 4 GB, the most one transfer can move.").u("bytes").hidden(),
     m("remote.activity_max_days", "advanced", "Remote and jobs", "Keep remote activity for", "Days the local record of what ran on other machines keeps an entry. Typical: 90 days.").u("days").hidden(),
@@ -513,8 +537,10 @@ const META: &[Meta] = &[
     m("ui.remote_programs", "advanced", "Configuration file only", "Programs that open another machine", "Programs that, when running in front of a pane's shell, show the pane as remote. Separate them with commas.").f(),
     m("agents.wrappers", "advanced", "Configuration file only", "Extra programs that start agents", "Launcher programs that start an agent, so Seyal still recognises it. Separate them with commas.").f(),
     m("activity.ignore", "advanced", "Configuration file only", "Programs to leave out of background activity", "Programs the inbox's Working group skips, such as helpers an agent starts. Separate them with commas.").f(),
-    m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas.").f(),
-    m("mcp.tools_deny", "advanced", "Configuration file only", "Tools to hide", "Tools to hide from agents, separated by commas.").f(),
+    m("state.backup_days", "advanced", "Configuration file only", "Keep old file copies for", "Old copies of saved files are removed after this many days. 0 keeps them. Typical: 90.").u("days").f(),
+    m("env.refused_names", "advanced", "Configuration file only", "Variables panes may not set", "Extra names a pane or workspace may not set, separated by commas. End one with * for a prefix.").f(),
+    m("mcp.tools_allow", "advanced", "Configuration file only", "Extra tools to offer", "Actions to add to the short list, separated by commas. Changes the list, not what agents may call.").f(),
+    m("mcp.tools_deny", "advanced", "Configuration file only", "Tools to hide", "Tools to hide from the list agents see, separated by commas. Not a block on calling them.").f(),
     m("browser.extra_args", "advanced", "Configuration file only", "Extra browser options", "Extra options for the agent browser, separated by spaces. For example, a proxy or a window size.").f(),
     m("browser.allowed_schemes", "advanced", "Configuration file only", "Addresses the agent browser may open", "Address kinds the agent browser may load, such as http and https. Add file for local files.").f(),
     m("term.theme_mode", "advanced", "Configuration file only", "Terminal theme follows", "Light or dark switches terminal themes with the appearance. The default names keep the app theme.").o(&[("fixed", "One theme"), ("auto", "Light or dark")]).f(),
@@ -770,8 +796,10 @@ mod tests {
 
     /// The config-file-only list the owner approved, plus the legacy single fallback font that
     /// `term.font_fallbacks` replaces in the window.
-    const CONFIG_ONLY: [&str; 21] = [
+    const CONFIG_ONLY: [&str; 23] = [
+        "state.backup_days",
         "remote.ssh_config_path",
+        "env.refused_names",
         "update.release_source",
         "palette.favorites",
         "ui.process_icons",
@@ -878,6 +906,18 @@ mod tests {
                 _ if !e.options.is_empty() => panic!("{} cannot have options", e.key),
                 _ => {}
             }
+        }
+    }
+
+    #[test]
+    fn every_pack_switch_says_what_turning_it_on_means() {
+        for d in DEFS.iter().filter(|d| d.key.starts_with("packs.")) {
+            let p = presentation(d);
+            assert!(
+                p["consequence"].as_str().is_some_and(|c| c.len() >= 40),
+                "{} needs a consequence in META",
+                d.key
+            );
         }
     }
 

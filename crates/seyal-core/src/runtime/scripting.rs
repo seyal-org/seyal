@@ -60,7 +60,6 @@ type Hook = Box<dyn Fn() + Send + Sync>;
 
 pub struct State {
     pub(crate) dir: Option<PathBuf>,
-    pub(crate) plugins: Arc<PluginHost>,
     pub(crate) buffers: Mutex<paste::Buffers>,
     pub(crate) modes: Mutex<HashMap<String, copymode::CopyMode>>,
     pub(crate) recorders: Mutex<HashMap<String, Rec>>,
@@ -94,7 +93,6 @@ impl State {
 
     pub fn new(dir: Option<PathBuf>) -> State {
         State {
-            plugins: Arc::new(PluginHost::new(dir.clone())),
             dir,
             buffers: Mutex::default(),
             modes: Mutex::default(),
@@ -179,6 +177,16 @@ impl Runtime {
             .get(key)
             .and_then(|v| v.as_str().map(String::from))
             .unwrap_or_default()
+    }
+
+    /// `term.scrollback_bytes`: the history each new pane keeps, in bytes.
+    pub(crate) fn setting_scrollback(&self) -> usize {
+        self.settings
+            .locked()
+            .get("term.scrollback_bytes")
+            .and_then(|v| v.as_u64())
+            .and_then(|n| usize::try_from(n).ok())
+            .unwrap_or(crate::engine::vt::MAX_SCROLLBACK)
     }
 
     pub(crate) fn record_input(&self, session: &str, bytes: Vec<u8>, typed: bool) {

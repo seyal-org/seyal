@@ -25,7 +25,7 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Every build and test command uses `--locked`. The terminal engine is built `ReleaseFast` by default (`LIBGHOSTTY_VT_SYS_OPTIMIZE`, set in `crates/seyal-core/.cargo/config.toml`); `scripts/fuzz.sh` builds it `ReleaseSafe` (Zig's safety checks) unless the variable is already set, and any build can set `ReleaseSafe` or `Debug` the same way.
 
 | CI step | Local command |
 | --- | --- |
@@ -85,6 +85,10 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --relea
 3. Run the make targets above. Ubuntu's default umask is 0002. `scripts/test-runner.sh` runs every test under umask 022, but the build is yours: build with umask 022, because the daemon refuses a live handoff to a successor binary that others or the group can write (`fr_c` fails with `handoff_failed` on a binary built under 002). Do not start a run under `nohup` unless a test is known to cope with an ignored SIGHUP.
 4. `make test-cross-uid` needs passwordless `sudo` and the `nobody` user (both exist in the VM).
 5. Soak budgets in `scripts/soak.sh` were measured on macOS; see [fuzzing and soak](fuzzing.md) for the Linux figures. See [GitHub Actions](https://github.com/seyal-org/seyal/actions) for hosted results.
+
+## Faster test loop (optional)
+
+`scripts/test-nextest.sh` runs the suite through `cargo-nextest` (one process per test, config in `.config/nextest.toml`). It points the cargo target runner at `scripts/test-runner.sh`, so every test process gets its own private HOME, state directory and socket. Install the tool once with `cargo install cargo-nextest --locked` (a development tool, not a dependency). Example: `scripts/test-nextest.sh -p seyal-core --test packs`. It is optional until measured: it has not been run on this repository yet, runs no doctests, and the per-test runner cost (`lsof` cleanup) is unmeasured. `scripts/test.sh` stays the reference and what CI uses.
 
 ## Supply chain
 

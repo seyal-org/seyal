@@ -135,6 +135,11 @@
       "permanent": true
     },
     {
+      "source": "/seyal/agents/usage/",
+      "destination": "/seyal/docs/agents/usage/",
+      "permanent": true
+    },
+    {
       "source": "/seyal/build/agent-reporting/",
       "destination": "/seyal/docs/build/agent-reporting/",
       "permanent": true
@@ -157,6 +162,11 @@
     {
       "source": "/seyal/configure/marketplace/",
       "destination": "/seyal/docs/configure/marketplace/",
+      "permanent": true
+    },
+    {
+      "source": "/seyal/configure/packs/",
+      "destination": "/seyal/docs/configure/packs/",
       "permanent": true
     },
     {

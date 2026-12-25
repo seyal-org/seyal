@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::json;
 use seyal_core::agents::manifest::{Manifest, Store};
-use seyal_core::integrations::{Outcome, register_in, registrable};
+use seyal_core::integrations::{Outcome, ensure_registered_in, register_in, registrable};
 
 /// Lines naming a built-in kind as a string literal.
 fn kind_lines(text: &str) -> usize {
@@ -98,10 +98,10 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     m.kinds.extend(extra.kinds);
     assert!(registrable(&m).contains(&"zeta".to_string()));
 
-    let launch = Some(vec!["/opt/seyal-mcp".to_string()]);
+    let launch = Some(vec!["/bin/sh".to_string()]);
     let (o, cmd) = register_in(&m, "zeta", true, launch.clone());
     assert_eq!(o, Outcome::Registered, "dry run reports the plan");
-    assert_eq!(cmd[1..], ["attach", "seyal", "--", "/opt/seyal-mcp"]);
+    assert_eq!(cmd[1..], ["attach", "seyal", "--", "/bin/sh"]);
     assert!(!state.exists(), "a dry run registers nothing");
 
     assert_eq!(
@@ -111,13 +111,87 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
     assert!(
         std::fs::read_to_string(&state)
             .unwrap()
-            .starts_with("seyal -- /opt/seyal-mcp")
+            .starts_with("seyal -- /bin/sh")
     );
     // The program lists what it was given, so a second run finds the server and does nothing.
     assert_eq!(
-        register_in(&m, "zeta", false, launch).0,
+        register_in(&m, "zeta", false, launch.clone()).0,
         Outcome::AlreadyRegistered
     );
+    // A server whose name only starts with ours is another server: ours is still to be added.
+    std::fs::write(&state, "seyal-other -- /bin/sh\n").unwrap();
+    assert_eq!(
+        register_in(&m, "zeta", false, launch.clone()).0,
+        Outcome::Registered
+    );
+    // A registration naming a program that is gone is reported, not taken for a working one.
+    std::fs::write(&state, "seyal -- /nonexistent-seyal-dir/seyal-mcp\n").unwrap();
+    let (stale, _) = register_in(&m, "zeta", false, launch.clone());
+    assert!(
+        matches!(&stale, Outcome::Failed(m) if m.contains("no longer exists")),
+        "{stale:?}"
+    );
+    // BIN-04: setup reports a registration naming another program that still exists; start-up
+    // does not. This install's forms are the explicit launch, `seyal-mcp` and `seyal-term --mcp`
+    // beside the running executable (the test binary's directory gets stand-ins for both).
+    let exe_dir = std::fs::canonicalize(std::env::current_exe().unwrap())
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    let (mcp, term) = (exe_dir.join("seyal-mcp"), exe_dir.join("seyal-term"));
+    // Removed when the test ends, also when an assertion fails.
+    struct Made(Vec<std::path::PathBuf>);
+    impl Drop for Made {
+        fn drop(&mut self) {
+            for f in &self.0 {
+                std::fs::remove_file(f).ok();
+            }
+        }
+    }
+    let _made = Made(
+        [&mcp, &term]
+            .into_iter()
+            .filter(|f| !f.exists())
+            .inspect(|f| std::fs::write(f, "").unwrap())
+            .cloned()
+            .collect(),
+    );
+    let set = |text: String| std::fs::write(&state, text).unwrap();
+    let setup = || register_in(&m, "zeta", false, launch.clone()).0;
+    set(format!("seyal -- {}\n", mcp.display()));
+    assert_eq!(setup(), Outcome::AlreadyRegistered, "seyal-mcp is current");
+    set(format!("seyal -- {} --mcp\n", term.display()));
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "seyal-term --mcp is current"
+    );
+    set(format!("seyal  {}  --mcp  -  enabled\n", term.display()));
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "a listing that aligns columns with runs of spaces still names this install"
+    );
+    set("seyal -- /bin/sh\n".into());
+    assert_eq!(
+        setup(),
+        Outcome::AlreadyRegistered,
+        "the explicit launch is current"
+    );
+    set("seyal -- /bin/echo\n".into());
+    assert!(
+        matches!(setup(), Outcome::Failed(ref t) if t.contains("/bin/echo")),
+        "another existing program is reported by setup"
+    );
+    let startup = ensure_registered_in(&m, false, launch.clone());
+    assert_eq!(
+        startup.iter().find(|(k, _)| k == "zeta").map(|(_, o)| o),
+        Some(&Outcome::AlreadyRegistered),
+        "start-up stays silent about it"
+    );
+    set("seyal -- /nonexistent-seyal-dir/seyal-mcp\n".into());
+    assert!(matches!(setup(), Outcome::Failed(ref t) if t.contains("no longer exists")));
     // A kind with no registration form fails plainly instead of guessing one.
     assert!(matches!(
         register_in(&m, "gemini", true, None).0,
@@ -217,6 +291,8 @@ fn setup_previews_the_active_profile_without_running_it_and_requires_consent() {
     let setup = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_seyalctl"))
             .env("SEYAL_SOCKET", &socket)
+            // The test binary sits in target/, which setup refuses by default.
+            .env("SEYAL_MCP_ALLOW_BUILD_PATH", "1")
             .env_remove("SEYAL_TOKEN")
             .env_remove("SEYAL_PANE_TOKEN")
             .args(["setup", "zeta"])
@@ -482,7 +558,7 @@ fn a_generic_entry_replaces_and_drops_shared_rules_and_rollback_restores_them() 
 fn a_kind_replaces_or_drops_generic_rules_for_itself_only() {
     let mut s = Store::default();
     let text = json!({"version": 1, "kinds": {
-        "zeta": {"rules": [{"id": "approve", "state": "idle", "contains": ["approve all"]}]},
+        "zeta": {"rules": [{"id": "approve", "state": "idle", "contains": ["approve? all"]}]},
         "eta": {"drop_rules": ["*"],
                 "rules": [{"id": "ready", "state": "idle", "last_line": ["eta>"]}]}
     }})
@@ -493,7 +569,7 @@ fn a_kind_replaces_or_drops_generic_rules_for_itself_only() {
         "screen rules are not a launch change"
     );
     s.load(&text, "inline", None).unwrap();
-    let screen = "approve all\n>";
+    let screen = "approve? all\n>";
     assert_eq!(
         read(&s, "zeta", screen),
         (State::Idle, Some("approve".into()))
@@ -538,7 +614,7 @@ fn last_line_and_drop_rules_are_bounded() {
     Manifest::builtin().validate().unwrap();
     assert_eq!(
         Manifest::builtin().kinds["generic"].rules.len(),
-        47,
+        49,
         "room is left for shared rules"
     );
 }
@@ -585,7 +661,7 @@ fn screen_markers_live_only_in_the_built_in_rules() {
     walk(&src, &mut files);
     for f in files {
         let rel = f.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-        if rel == "agents/manifest/generic_rules.rs" || rel.ends_with("tests.rs") {
+        if rel.ends_with("tests.rs") {
             continue;
         }
         let text = std::fs::read_to_string(&f).unwrap();

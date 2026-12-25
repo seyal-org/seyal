@@ -150,11 +150,29 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
         return Err(too_large(size, o.limit));
     }
     let part = format!("{remote}{PART}");
-    if !o.overwrite && remote_size(t, remote, o.timeout)?.is_some() {
-        return Err(format!(
-            "{remote} exists; pass overwrite:true to replace it"
-        ));
-    }
+    // What sits at the target: a folder is always refused, anything else unless `overwrite`.
+    // It is asked again right before the rename, since the host may change while bytes are sent.
+    let check_target = || -> R<()> {
+        // census: host.copy_to
+        let o_ = t.run(
+            &format!(
+                "if [ -d {p} ]; then echo dir; elif [ -e {p} ] || [ -L {p} ]; then echo other; else echo none; fi",
+                p = quote(remote)
+            ),
+            None,
+            o.timeout,
+        )?;
+        let o_ = ok(o_, "stat")?;
+        match String::from_utf8_lossy(&o_.stdout).trim() {
+            "dir" => Err(format!("{remote} is a folder; give the file's full path")),
+            "other" if !o.overwrite => Err(format!(
+                "{remote} exists; pass overwrite:true to replace it"
+            )),
+            "other" | "none" => Ok(()),
+            s => Err(format!("unexpected kind {s:?}")),
+        }
+    };
+    check_target()?;
     // Resume point: the partial's length, if its bytes match our prefix.
     let mut offset = match remote_size(t, &part, o.timeout)? {
         Some(n) if n <= size => {
@@ -213,6 +231,8 @@ pub fn upload_file(t: &dyn Transport, mut f: File, remote: &str, o: &Opts) -> R<
         let _ = t.run(&format!("rm -f {}", quote(&part)), None, o.timeout);
         return Err("checksum mismatch; partial discarded".into());
     }
+    // The host may have changed while the bytes were sent: look again right before the rename.
+    check_target()?;
     // census: host.copy_to
     ok(
         t.run(
@@ -383,6 +403,22 @@ mod tests {
             assert!(check_remote_path(bad).is_err(), "{bad:?}");
         }
         assert!(check_remote_path("/tmp/a b/c").is_ok());
+    }
+
+    #[test]
+    fn upload_onto_a_folder_is_refused_and_leaves_nothing_inside_it() {
+        let d = dir("updir");
+        let src = d.join("src.bin");
+        std::fs::write(&src, b"data").unwrap();
+        let target = d.join("folder");
+        std::fs::create_dir_all(&target).unwrap();
+        for overwrite in [false, true] {
+            let mut o = opts(None);
+            o.overwrite = overwrite;
+            let e = upload(&LocalTransport, &src, target.to_str().unwrap(), &o).unwrap_err();
+            assert!(e.contains("is a folder"), "{e}");
+        }
+        assert_eq!(std::fs::read_dir(&target).unwrap().count(), 0);
     }
 
     #[test]

@@ -33,7 +33,7 @@ fn report(r: &Arc<Runtime>, state: &str, stamp: &Value, reply: Option<&str>) {
     if !stamp.is_null() {
         args["submission"] = stamp.clone();
     }
-    ok(r, "agent.report", args);
+    common::report_ok(r, args);
 }
 
 fn until(what: &str, mut f: impl FnMut() -> bool) {
@@ -71,7 +71,7 @@ fn a_malformed_report_cannot_start_a_new_generation_or_consume_its_sequence() {
     ] {
         let mut params = json!({"agent":"late", "state":"working", "seq":14});
         params[field] = value;
-        let error = r.call("agent.report", params).unwrap_err();
+        let error = common::report_as(&r, params).unwrap_err();
         assert_eq!(error.code, "invalid_params");
         assert_eq!(
             ok(&r, "agent.get", json!({"agent":"late"}))["submission"],
@@ -79,9 +79,8 @@ fn a_malformed_report_cannot_start_a_new_generation_or_consume_its_sequence() {
         );
     }
     assert_eq!(
-        ok(
+        common::report_ok(
             &r,
-            "agent.report",
             json!({
                 "agent":"late", "state":"idle", "seq":14, "submission":stamp,
             })
@@ -194,18 +193,16 @@ fn a_reported_reply_is_masked_bounded_kept_and_returned_by_the_wait() {
     };
     let stamp = submission(&r, "rep", &Value::Null);
     // A reply belongs to a finished turn: it is refused with working.
-    let e = r
-        .call(
-            "agent.report",
-            json!({"agent": "rep", "state": "working", "reply": "early"}),
-        )
-        .expect_err("a reply with working");
+    let e = common::report_as(
+        &r,
+        json!({"agent": "rep", "state": "working", "reply": "early"}),
+    )
+    .expect_err("a reply with working");
     assert_eq!(e.code, "invalid_params");
     let secret = "api_key=sk-abcdefghijklmnopqrstuvwxyz0123456789";
     let long = format!("done: {secret} {}", "x".repeat(20_000));
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent": "rep", "state": "idle", "reply": long, "submission": stamp, "seq": 1}),
     );
     until("the wait to end", || waiter.is_finished());
@@ -288,7 +285,7 @@ fn correlated_completion_reaches_event_reader_once_without_sampling() {
     };
     let replies = || ok(&r, "thread.get", json!({"agent": "late", "role": "reply"}));
     report(&r, "working", &stamp, None);
-    let send = |p| ok(&r, "agent.report", p);
+    let send = |p| common::report_ok(&r, p);
     let mut idle =
         json!({"agent":"late","state":"idle","submission":stamp,"reply":"current reply"});
     let stale = json!({"applied":false,"reason":"stale seq"});
@@ -337,9 +334,8 @@ fn a_replacement_occupant_rejects_the_previous_sessions_stamp() {
     assert!(before["submission"].is_null());
     let after = r.last_seq();
     assert_eq!(
-        ok(
+        common::report_ok(
             &r,
-            "agent.report",
             json!({
                 "agent":"late","state":"done","submission":stamp,"seq":12,
                 "provider_session":"old-provider","message":"old state","reply":"old reply"
@@ -366,11 +362,7 @@ fn a_replacement_occupant_rejects_the_previous_sessions_stamp() {
     assert_eq!(wait["timed_out"], true, "{wait}");
     assert_ne!(wait["agents"][0]["state"], "done", "{wait}");
     assert_eq!(
-        ok(
-            &r,
-            "agent.report",
-            json!({"agent":"late","state":"working"})
-        ),
+        common::report_ok(&r, json!({"agent":"late","state":"working"})),
         json!({"applied":true})
     );
     assert_eq!(get()["lifecycle_state"], "working");
@@ -444,9 +436,8 @@ fn children_stay_unsettled_until_all_live_children_report_correlated_terminal_st
     };
     report(&r, "working", &stamp, None);
     report(&r, "done", &Value::Null, None);
-    ok(
+    common::report_ok(
         &r,
-        "agent.report",
         json!({"agent":"other","state":"idle","submission":other,"seq":1}),
     );
     assert_eq!(children()["all_children_settled"], false);

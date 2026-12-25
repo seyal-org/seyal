@@ -1,0 +1,14 @@
+# Built-in profile for the `amp` kind (ADR-0006). Edit a copy in <config>/agents/amp.toml to override it.
+
+id = "amp"
+version = "2026.12.23.1"
+engine = 1
+display = "Amp"
+
+order = 5
+
+[detect]
+
+[launch]
+command = ["amp"]
+hide_presets = true

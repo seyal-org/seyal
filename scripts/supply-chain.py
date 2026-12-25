@@ -307,7 +307,10 @@ def gitleaks_history(cwd=ROOT):
     """The secret scan over history. It must have scanned something: outside a git checkout (an
     exported tree, a copy) gitleaks logs "not a git repository", scans 0 commits and still exits
     0, which would pass the gate with nothing looked at."""
-    rc, out = run(["gitleaks", "git", "--no-banner", "--redact"], cwd=cwd)
+    # Only history reachable from the checked-out commit: the gate judges what is being merged.
+    # Without --log-opts gitleaks scans every ref CI fetched, so a secret-looking string on any
+    # other pushed branch would fail every PR and main.
+    rc, out = run(["gitleaks", "git", "--no-banner", "--redact", "--log-opts=HEAD"], cwd=cwd)
     plain = re.sub(r"\x1b\[[0-9;]*m", "", out)
     m = re.search(r"(\d+) commits? scanned", plain)
     scanned = int(m.group(1)) if m else 0
@@ -436,6 +439,19 @@ def gitleaks_history_fixtures(results, tmp):
         run(c, cwd=repo, env=env)
     rc, out = gitleaks_history(repo)
     results.append(("gitleaks history gate passes a clean repository", rc == 0, out[-300:] if rc else ""))
+    # A token on another branch is not part of this history; on this branch it is.
+    for c in (["git", "checkout", "-q", "-b", "other"],):
+        run(c, cwd=repo, env=env)
+    # Built at run time so this file never contains a token-shaped string itself.
+    token = "ghp_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(36))
+    (repo / "config.env").write_text("GITHUB_TOKEN=" + token + "\n")
+    for c in (["git", "add", "-A"], ["git", "commit", "-q", "-m", "token"], ["git", "checkout", "-q", "-"]):
+        run(c, cwd=repo, env=env)
+    rc, out = gitleaks_history(repo)
+    results.append(("gitleaks history gate ignores a token that only another branch holds", rc == 0, out[-300:] if rc else ""))
+    run(["git", "merge", "-q", "other"], cwd=repo, env=env)
+    rc, out = gitleaks_history(repo)
+    results.append(("gitleaks history gate fails a token in the checked-out history", rc != 0 and "leaks found" in out, out[-300:] if rc == 0 else ""))
 
 
 def gitleaks_fixtures(results, tmp):

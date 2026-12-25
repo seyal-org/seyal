@@ -977,7 +977,7 @@ pub fn inspect(dir: &Path) -> Findings {
                 continue;
             }
             h.update(format!("hook\0{name}\0"));
-            h.update(std::fs::read(e.path()).unwrap_or_default());
+            h.update(crate::private::read_regular(&e.path(), 8 << 20).unwrap_or_default());
             if !f.hooks.contains(&name) {
                 f.hooks.push(name);
             }
@@ -1473,19 +1473,9 @@ pub fn tree_state(dir: &str) -> Result<(String, String), ErrorBody> {
     h.update(head.as_bytes());
     h.update(git(dir, &["status", "--porcelain", "--untracked-files=all"])?.as_bytes());
     h.update(git(dir, &["diff", "HEAD"])?.as_bytes());
-    // Untracked files are not in the diff: include their content (bounded) so edits show.
-    for f in git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?
-        .split('\0')
-        .filter(|f| !f.is_empty())
-        .take(2000)
-    {
-        h.update(f.as_bytes());
-        if let Ok(mut file) = std::fs::File::open(Path::new(dir).join(f)) {
-            let mut buf = Vec::new();
-            let _ = (&mut file).take(1 << 20).read_to_end(&mut buf);
-            h.update(&buf);
-        }
-    }
+    // Untracked files are not in the diff: their content is part of the fingerprint.
+    let listed = git(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    crate::untracked::hash_untracked(&mut h, Path::new(dir), &listed)?;
     Ok((
         head,
         h.finalize().iter().map(|b| format!("{b:02x}")).collect(),

@@ -1,0 +1,182 @@
+# Built-in profile for the `claude` kind (ADR-0006). Edit a copy in <config>/agents/claude.toml to override it.
+
+id = "claude"
+version = "2026.12.23.1"
+engine = 1
+display = "Claude"
+
+order = 1
+
+[detect]
+process_names = ["claude"]
+identify = ["claude"]
+
+[[detect.rules]]
+id = "trust-folder"
+state = "blocked"
+contains = ["quick safety check", "enter to confirm"]
+deny_keys = ["Escape"]
+
+# The input box: a mark line between two rules, with a footer that changes with its mode. Work and
+# blocks outrank this rule (recorded screen, tests/fixtures/screens).
+[[detect.rules]]
+id = "composer-idle"
+state = "idle"
+contains = ["❯", "────────"]
+
+[launch]
+command = ["claude"]
+resume = ["claude", "--resume", "{session}"]
+model_args = ["--model", "{value}"]
+default_permission = "default"
+
+[[launch.permissions]]
+name = "default"
+args = []
+weakens = false
+about = "Asks before editing files or running commands"
+
+[[launch.permissions]]
+name = "plan"
+args = ["--permission-mode", "plan"]
+weakens = false
+about = "Reads and plans; changes nothing until you approve"
+
+[[launch.permissions]]
+name = "accept-edits"
+args = ["--permission-mode", "acceptEdits"]
+weakens = true
+about = "Edits files without asking; still asks before commands"
+
+[[launch.permissions]]
+name = "bypass"
+args = ["--dangerously-skip-permissions"]
+weakens = true
+about = "Never asks: edits files and runs any command"
+
+[mcp]
+register = ["claude", "mcp", "add", "--scope", "user", "{name}", "--", "{launch...}"]
+list = ["claude", "mcp", "list"]
+
+[capabilities]
+queue = true
+
+[integration]
+mechanism = "json-hooks"
+
+[integration.hooks]
+settings = [".claude", "settings.json"]
+transcript_field = "transcript_path"
+
+[[integration.hooks.events]]
+event = "UserPromptSubmit"
+report = "working"
+
+[[integration.hooks.events]]
+event = "Notification"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PermissionRequest"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Stop"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Interrupt"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "SessionEnd"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostToolUse"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "StopFailure"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PermissionDenied"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "SubagentStart"
+report = "subagent start"
+
+[[integration.hooks.events]]
+event = "SubagentStop"
+report = "subagent stop"
+
+[[integration.hooks.rules]]
+event = "Notification"
+when = { field = "notification_type", values = ["permission_prompt"] }
+out = { state = "blocked", wait = "approval" }
+
+[[integration.hooks.rules]]
+event = "Notification"
+when = { field = "notification_type", values = ["elicitation_dialog", "elicitation_url_dialog"] }
+out = { state = "blocked", wait = "input" }
+
+[[integration.hooks.rules]]
+event = "Notification"
+when = { field = "notification_type", values = ["elicitation_response", "elicitation_complete"] }
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Notification"
+when = { field = "notification_type", values = ["idle_prompt"] }
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "PermissionRequest"
+out = { state = "blocked", wait = "approval", detail = "tool_name" }
+
+[[integration.hooks.rules]]
+event = "Stop"
+out = { state = "idle", background = "background_tasks", reply = "last_assistant_message" }
+
+[[integration.hooks.rules]]
+event = "PostToolUse"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "StopFailure"
+out = { state = "failed", fields = ["error_details", "error"] }
+
+[[integration.hooks.rules]]
+event = "PermissionDenied"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Interrupt"
+out = { state = "idle" }
+
+[[integration.hooks.rules]]
+event = "SessionEnd"
+out = { state = "idle" }
+
+[integration.legacy]
+mechanism = "json"
+events = [["UserPromptSubmit", "working"], ["PermissionRequest", "blocked"], ["Stop", "idle"]]
+remove = ["Notification"]
+
+[transcript]
+roots = ["~/.claude/projects"]
+
+[transcript.select]
+path = ["message", "role"]
+equals = "assistant"
+
+[transcript.text]
+path = ["message", "content"]
+item_types = ["text"]
+field = "text"
+
+[instructions]
+mechanism = "skill_dir"
+path = [".claude", "skills", "seyal-orchestrator"]

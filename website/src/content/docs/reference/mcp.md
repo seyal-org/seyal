@@ -17,7 +17,7 @@ With [Seyal Core](/reference/headless/), configure the `seyal-mcp` executable wi
 seyalctl setup --dry-run
 ```
 
-With the daemon running and `mcp.grant` enabled, run `seyalctl setup` to register installed clients that have registration forms in the active manifest, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. **Not in release 2026.12.16**
+With the daemon running and `mcp.grant` enabled, run `seyalctl setup` to register installed clients that have registration forms in the active manifest, or `seyalctl setup codex` to register only Codex. An agent kind is registered through the `mcp_list` and `mcp_add` forms in its manifest entry (built in for Claude and Codex), so a kind you add with `agent.manifest_load` can declare its own; a kind without them is reported as not registrable, never guessed. Each installed agent gets its own result, and a failure for one is shown by name even when another registered. `seyalctl setup` also fails when the stored `seyal` registration names a different program that still exists (for example an older install) and tells you to remove it; the app's start-up registration stays silent about that. **Not in release 2026.12.16**
 
 See [Agent integrations](/agents/integrations/) for the individual agent setup paths.
 
@@ -57,7 +57,7 @@ Use the following command to enable the shared profile on the running service.
 seyal --ctl settings.set '{"key":"mcp.grant","value":true}'
 ```
 
-The shared profile permits reading, terminal input, task actions, and session control. It does not grant approval authority, secret access, clipboard access, or remote-host targets. Terminal execution runs under your local user account. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
+The shared profile permits reading, terminal input, task actions, and session control. It does not run a program of the caller's choosing (`job.start`, `script.exec`, `isolation.run`, `session.create`, `pane.new`, `pane.split`, `pane.split_auto`, `pane.restore`, `session.resume`, `tab.create`, `fan.start`, `fan.verify`, or an `argv` or `command` on `agent.start`, `agent.task` and `agent.handover`), close a pane, tab or session of its choosing (`pane.close`, `pane.close_others`, `pane.terminate`, `tab.close`, `tab.close_others`, `session.close`), or grant approval authority, secret access, clipboard access, or remote-host targets. Terminal execution runs under your local user account. It still starts agents by registered kind and ends them with `agent.close`. The profile preview (`token.issue` without `confirm`) lists what it leaves out as `excluded_programs` and `excluded_closing`. To allow one of these actions, issue a token that names the scopes and the actions without a profile (`token.issue` with `scopes` and `actions`); a person at the terminal or the CLI is not limited. Set `SEYAL_SCOPES=read` in a client's server environment to narrow that client's connection. A scope setting cannot expand an issued grant.
 
 ## Discover tools and verify
 

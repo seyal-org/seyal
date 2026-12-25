@@ -105,3 +105,40 @@ fn a_git_too_old_for_the_overrides_refuses_every_read() {
     assert!(read_refusal((2, 31)).is_none());
     assert!(read_refusal((3, 0)).is_none());
 }
+
+/// HNC-01: a repository's own FIFO, device or link is never read through; HNB-01: untracked
+/// contents are part of a fingerprint, and a tree that cannot be fingerprinted fails closed.
+#[test]
+fn untracked_contents_count_and_planted_entries_are_not_read_through() {
+    use sha2::{Digest, Sha256};
+    let d = crate::test_support::unique_dir("hnb01");
+    std::fs::write(d.join("a.txt"), "one").unwrap();
+    let fp = |d: &std::path::Path, list: &str| {
+        let mut h = Sha256::new();
+        crate::untracked::hash_untracked(&mut h, d, list).map(|()| h.finalize().to_vec())
+    };
+    let before = fp(&d, "a.txt\0").unwrap();
+    std::fs::write(d.join("a.txt"), "two").unwrap();
+    assert_ne!(
+        before,
+        fp(&d, "a.txt\0").unwrap(),
+        "content change not seen"
+    );
+
+    // A FIFO is not a regular file: refused without blocking.
+    let fifo = d.join("pipe");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(made.success(), "mkfifo failed");
+    assert!(crate::private::read_regular(&fifo, 10).is_none());
+    assert!(fp(&d, "pipe\0").is_err(), "fails closed");
+    // A link is refused by the reader, and hashed by its target text in a fingerprint.
+    std::os::unix::fs::symlink("/dev/zero", d.join("zero")).unwrap();
+    assert!(crate::private::read_regular(&d.join("zero"), 10).is_none());
+    assert!(fp(&d, "zero\0").is_ok());
+    // Past the file cap there is no fingerprint.
+    let names: String = (0..5001).map(|i| format!("f{i}\0")).collect();
+    assert_eq!(fp(&d, &names).unwrap_err().code, "too_large");
+}

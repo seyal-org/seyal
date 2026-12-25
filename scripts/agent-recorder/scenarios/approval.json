@@ -1,0 +1,16 @@
+{"id": "approval", "description": "Make the agent ask permission. Send a RAW Escape first (does it decline?), record what follows, and only then, if the request is still showing, answer deny through Seyal. Nothing is ever approved.",
+ "steps": [
+  {"verb": "start"}, {"verb": "wait_ready"}, {"verb": "marker", "label": "ready"},
+  {"verb": "prompt", "prompt": "approval_probe"},
+  {"verb": "wait_text", "field": "approval_text", "timeout": "approval", "optional": true},
+  {"verb": "wait_quiet", "secs": 2, "max": 6},
+  {"verb": "probe", "action": "agent.blocked"},
+  {"verb": "marker", "label": "raw Escape on the waiting approval (separate from answer deny)"},
+  {"verb": "keys", "keys_from": "escape_keys", "when": {"text": "approval_text"}},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "probe", "action": "agent.blocked"},
+  {"verb": "marker", "label": "after raw Escape: approval still showing? see the snapshots"},
+  {"verb": "answer", "choice": "deny", "when": {"text": "approval_text"}},
+  {"verb": "wait_quiet", "secs": "settle"},
+  {"verb": "probe", "action": "agent.get"},
+  {"verb": "close"}]}

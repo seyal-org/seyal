@@ -81,6 +81,15 @@ pub fn spawn(
     ] {
         command.env_remove(name);
     }
+    // A child never inherits another agent's identity from the daemon's own environment.
+    for (name, _) in std::env::vars_os() {
+        if name
+            .to_str()
+            .is_some_and(|n| n.to_ascii_uppercase().starts_with("SEYAL_AGENT_"))
+        {
+            command.env_remove(name);
+        }
+    }
     for (name, value) in env {
         command.env(name, value);
     }

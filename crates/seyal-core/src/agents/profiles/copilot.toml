@@ -1,0 +1,14 @@
+# Built-in profile for the `copilot` kind (ADR-0006). Edit a copy in <config>/agents/copilot.toml to override it.
+
+id = "copilot"
+version = "2026.12.23.1"
+engine = 1
+display = "Copilot"
+
+order = 8
+
+[detect]
+
+[launch]
+command = ["copilot"]
+hide_presets = true

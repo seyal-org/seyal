@@ -85,6 +85,10 @@ impl Runtime {
             }
         }
         crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))?;
-        Ok(json!({"pane": pane, "session": session}))
+        // What was chosen and what was defaulted, so a caller never has to guess.
+        Ok(json!({"pane": pane, "session": session,
+            "placed": if focus.is_some() && !a.tab { json!({"split": a.dir.as_deref().unwrap_or("right")}) } else { json!("tab") },
+            "runs": if a.argv.is_empty() { json!("login shell") } else { json!(a.argv) },
+            "focused": true}))
     }
 }

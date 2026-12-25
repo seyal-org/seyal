@@ -438,14 +438,12 @@ fn roots(rt: &Arc<Runtime>) -> Vec<Root> {
         );
     }
     let job_roots: Vec<i32> = rt
-        .jobs
-        .locked()
-        .map
-        .values()
-        .filter_map(|j| {
-            let g = j.0.locked();
-            (g.finished.is_none() && g.pid > 0).then_some(g.pid)
-        })
+        .packs
+        .live_objects()
+        .iter()
+        .filter(|o| o["kind"] == "job")
+        .filter_map(|o| o["pid"].as_i64().filter(|p| *p > 0))
+        .map(|p| p as i32)
         .collect();
     roots.extend(job_roots.into_iter().map(|pid| Root {
         origin: Origin::Job,

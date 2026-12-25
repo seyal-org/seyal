@@ -585,3 +585,46 @@ fn inbox_groups_and_protects_blocked_and_approvals() {
         "invalid_params"
     );
 }
+
+#[test]
+fn the_mcp_profile_still_verifies_with_the_command_a_person_configured() {
+    // EXT-01: no profile reaches job.start, but task.verify runs the stored command, not one the
+    // caller chose, so the shared profile keeps verifying its tasks.
+    use seyal_core::access::{self, Caller, Trust};
+    let d = repo("verify-profile");
+    let r = rt();
+    let dir = d.to_str().unwrap();
+    ok(&r, "files.roots", json!({"set": [dir]}));
+    let id = ok(&r, "task.create", json!({"title":"v","worktree":dir}))["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    ok(
+        &r,
+        "verify.configure",
+        json!({"argv":["sh","-c","test \"$(cat f.txt)\" = one"],"timeout_ms":10000}),
+    );
+    ok(&r, "task.claim", json!({"id":id,"holder":"a"}));
+    for stage in ["doing", "verify"] {
+        ok(&r, "task.stage", json!({"id":id,"stage":stage,"actor":"a"}));
+    }
+    let mut c = Caller {
+        trust: Trust::Managed,
+        scopes: ["read", "input", "task", "control", "approve", "admin"]
+            .map(String::from)
+            .to_vec(),
+        sessions: None,
+        panes: None,
+        hosts: None,
+        kube_contexts: None,
+        families: None,
+        actions: None,
+        token: None,
+        approved_for: None,
+        remote_grant: None,
+    };
+    seyal_core::profiles::find("mcp").unwrap().narrow(&mut c);
+    assert!(!c.actions.as_ref().unwrap().iter().any(|a| a == "job.start"));
+    let t = access::with_caller(Some(c), || r.call("task.verify", json!({"id":id}))).unwrap();
+    assert_eq!(t["verification"]["passed"], true, "{t}");
+}

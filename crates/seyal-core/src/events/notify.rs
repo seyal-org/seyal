@@ -25,7 +25,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::platform::clip;
-use crate::work::now_ms;
+use crate::platform::now_ms;
 use crate::{
     proto::Event,
     runtime::{ActionSpec, CallResult, Runtime, err},
@@ -171,7 +171,7 @@ fn view(d: &Data) -> Value {
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
         "notify.config" => {
-            let mut d = rt.more.d.locked();
+            let mut d = rt.more.core.d.locked();
             let n = &mut d.notify;
             if let Some(ts) = p.get("types") {
                 let ts: Vec<String> = serde_json::from_value(ts.clone())
@@ -202,11 +202,11 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             let v = view(n);
             drop(d);
-            rt.more.save();
+            rt.more.core.save();
             Ok(v)
         }
         "notify.test" => {
-            let cfg = rt.more.d.locked().notify.provider.clone();
+            let cfg = rt.more.core.d.locked().notify.provider.clone();
             let cfg = cfg.ok_or_else(|| err("not_configured", "no provider is configured"))?;
             let n = Notice {
                 kind: "test".into(),
@@ -218,7 +218,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let r = bounded(|| provider(&cfg)?.deliver(&n));
             Ok(json!({"ok": r.is_ok(), "error": r.err()}))
         }
-        "notify.log" => Ok(json!(rt.more.d.locked().notify.log)),
+        "notify.log" => Ok(json!(rt.more.core.d.locked().notify.log)),
         _ => Err(err("unknown_method", format!("no action {m}"))),
     }
 }
@@ -289,7 +289,7 @@ pub(crate) fn on_event(rt: &Runtime, ev: &Event) {
 /// Sends the notice for `ev` if outbound notifications want it.
 pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
     {
-        let d = rt.more.d.lock().unwrap_or_else(|e| e.into_inner());
+        let d = rt.more.core.d.lock().unwrap_or_else(|e| e.into_inner());
         if !d.notify.enabled || d.notify.provider.is_none() {
             return;
         }
@@ -298,7 +298,7 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
         return;
     };
     let cfg = {
-        let mut d = rt.more.d.lock().unwrap_or_else(|e| e.into_inner());
+        let mut d = rt.more.core.d.lock().unwrap_or_else(|e| e.into_inner());
         let n = &mut d.notify;
         if !n.types.iter().any(|t| t == kind) {
             return;
@@ -324,13 +324,13 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
     let more = rt.more.clone();
     crate::runtime::lifecycle::spawn_tracked_in(&rt.life, move || {
         let r = bounded(|| provider(&cfg)?.deliver(&notice));
-        let mut d = more.d.lock().unwrap_or_else(|e| e.into_inner());
+        let mut d = more.core.d.lock().unwrap_or_else(|e| e.into_inner());
         d.notify.log.push_back(json!({"type": kind, "id": id, "ok": r.is_ok(), "error": r.err(), "at_ms": notice.at_ms}));
         while d.notify.log.len() > MAX_LOG {
             d.notify.log.pop_front();
         }
         drop(d);
-        more.save();
+        more.core.save();
     });
 }
 

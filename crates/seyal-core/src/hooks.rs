@@ -533,7 +533,7 @@ impl HookOwnership {
             return Ok(Self::default());
         };
         let path = Self::path(state, target, parent)?;
-        let groups = match crate::private::read_bounded(&path, MAX_FILE) {
+        let groups = match crate::private::read_bounded_following(&path, MAX_FILE) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|e| err("io", format!("invalid hook ownership record: {e}")))?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
@@ -1219,7 +1219,7 @@ pub(crate) fn commit_locked_settings(
     let previous = ownership
         .as_ref()
         .map(
-            |(path, _)| match crate::private::read_bounded(path, MAX_FILE) {
+            |(path, _)| match crate::private::read_bounded_following(path, MAX_FILE) {
                 Ok(bytes) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
                 Err(e) => Err(err("io", format!("could not read hook ownership: {e}"))),
@@ -1264,7 +1264,8 @@ pub(crate) fn commit_locked_settings(
             Ok(())
         };
         if let (Some((path, bytes)), Some(previous)) = (ownership, previous)
-            && crate::private::read_bounded(&path, MAX_FILE).is_ok_and(|current| current == bytes)
+            && crate::private::read_bounded_following(&path, MAX_FILE)
+                .is_ok_and(|current| current == bytes)
         {
             let rollback = match previous {
                 Some(old) => crate::private::write_durable(&path, &old),

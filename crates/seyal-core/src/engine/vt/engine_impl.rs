@@ -12,6 +12,14 @@ impl VtEngine {
 
 impl Engine for VtEngine {
     fn feed(&mut self, bytes: &[u8]) {
+        // What reaches the engine is what the guard lets through (see `guard`).
+        let mut guard = std::mem::take(&mut self.guard);
+        let geometry = guard::Geometry {
+            cols: self.grid.0,
+            rows: self.grid.1,
+            cell: self.cell_px,
+        };
+        let bytes = guard.filter(bytes, geometry);
         self.other_keys.feed(bytes);
         // Each mark is read where the cursor is when it arrives, so the bytes
         // are handed over in pieces that end at one.
@@ -24,6 +32,7 @@ impl Engine for VtEngine {
             }
         }
         self.terminal.vt_write(&bytes[from..]);
+        self.guard = guard;
     }
 
     fn jump_prompt(&mut self, direction: i32) -> bool {

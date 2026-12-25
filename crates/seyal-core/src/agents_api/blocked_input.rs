@@ -70,7 +70,7 @@ impl Runtime {
     }
 
     /// Whether the agent in `sid` is blocked and not on a plain question. A sample that could not
-    /// settle (a report or the screen changed under it) counts as blocked; one with no agent to
+    /// settle (a report or the screen changed under it, or any other error) counts as blocked; one with no agent to
     /// sample does not.
     fn approval_pending(&self, sid: &str) -> bool {
         let Some(name) = self.agent_of_session(sid) else {
@@ -85,7 +85,9 @@ impl Runtime {
                         .and_then(|w| w["kind"].as_str())
                         .is_none_or(|k| k != "input")
             }
-            Err(e) => matches!(e.code.as_str(), "report_changed" | "screen_changed"),
+            // Any sample that cannot be taken is treated as blocked: input must not slip past a
+            // dialog because the state check failed.
+            Err(_) => true,
         }
     }
 }

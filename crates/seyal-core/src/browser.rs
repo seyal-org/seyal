@@ -107,16 +107,50 @@ pub const SPECS: &[ActionSpec] = &[
 /// reply stays inside a screen-class frame (`docs/limits.md`).
 const MAX_SNAPSHOT_LINES: usize = 10_000;
 
-pub fn handles(m: &str) -> bool {
+pub(crate) fn handles(m: &str) -> bool {
     m.starts_with("browser.")
 }
 
 #[derive(Default)]
 pub struct Browsers {
-    open: Mutex<BTreeMap<String, Arc<Browser>>>,
+    pub(crate) open: Mutex<BTreeMap<String, Arc<Browser>>>,
     next: Mutex<u64>,
     /// Reserved while starting, so the instance cap holds under concurrent opens.
     starting: Mutex<usize>,
+    /// Profiles left by a daemon that died have been swept (once, at the first open).
+    swept: std::sync::atomic::AtomicBool,
+    /// Panes seen open while owning a browser: only one that was seen and has since gone closes
+    /// its browsers (an owner that was never in the layout is left alone).
+    seen: Mutex<std::collections::BTreeSet<String>>,
+}
+
+/// Longest `browser.open` waits for its url to load: a page that never finishes must not pin an
+/// instance for long (BRW-06).
+const MAX_OPEN_WAIT_MS: u64 = 120_000;
+
+/// Removes profile directories whose daemon is gone. A name is `<id>-<pid>-<n>`; one whose pid
+/// still runs is another daemon's live browser and is left alone.
+fn sweep_stale_profiles(dir: &std::path::Path) -> usize {
+    let Ok(rd) = std::fs::read_dir(dir.join("profiles")) else {
+        return 0;
+    };
+    let mut removed = 0;
+    for entry in rd.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let mut parts = name.rsplitn(3, '-');
+        let (_n, pid) = (
+            parts.next(),
+            parts.next().and_then(|p| p.parse::<i32>().ok()),
+        );
+        let Some(pid) = pid else { continue };
+        if pid != std::process::id() as i32
+            && !crate::platform::sys::exists_any_owner(pid)
+            && std::fs::remove_dir_all(entry.path()).is_ok()
+        {
+            removed += 1;
+        }
+    }
+    removed
 }
 
 impl Drop for Browsers {
@@ -178,7 +212,46 @@ fn may_use(b: &Browser, panes: &Option<Vec<String>>) -> bool {
     }
 }
 
+impl Browsers {
+    /// Closes the browsers that died (so they stop holding an instance) and those whose pane is
+    /// gone (BRW-02, BRW-07). `pane_open` says whether a pane still exists.
+    pub(crate) fn reap(&self, pane_open: impl Fn(&str) -> bool) {
+        let gone: Vec<Arc<Browser>> = {
+            let mut open = self.open.locked();
+            let mut seen = self.seen.locked();
+            for owner in open.values().filter_map(|b| b.owner()) {
+                if pane_open(owner) {
+                    seen.insert(owner.to_string());
+                }
+            }
+            let ids: Vec<String> = open
+                .iter()
+                .filter(|(_, b)| {
+                    !b.alive() || b.owner().is_some_and(|o| !pane_open(o) && seen.contains(o))
+                })
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.iter().filter_map(|id| open.remove(id)).collect()
+        };
+        for b in gone {
+            b.close();
+        }
+    }
+}
+
 impl Runtime {
+    /// The pack's timer: closes what [`Browsers::reap`] says is finished.
+    pub(crate) fn browser_reap(&self, bs: &Browsers) {
+        let panes: Vec<String> = self
+            .model
+            .locked()
+            .panes
+            .iter()
+            .map(|p| p.id.clone())
+            .collect();
+        bs.reap(|pane| panes.iter().any(|p| p == pane));
+    }
+
     fn browser_dir(&self) -> PathBuf {
         let base = self.st.dir.clone().unwrap_or_else(|| {
             std::env::temp_dir().join(format!("seyal-{}", crate::remote::hosts::current_uid()))
@@ -186,19 +259,13 @@ impl Runtime {
         base.join("browser")
     }
 
-    fn browser_get(&self, id: &str) -> Result<Arc<Browser>, ErrorBody> {
-        let b = self
-            .browsers
-            .open
-            .locked()
-            .get(id)
-            .cloned()
-            .ok_or_else(|| {
-                err(
-                    "not_found",
-                    format!("no browser {id}; browser.list shows yours"),
-                )
-            })?;
+    fn browser_get(&self, bs: &Browsers, id: &str) -> Result<Arc<Browser>, ErrorBody> {
+        let b = bs.open.locked().get(id).cloned().ok_or_else(|| {
+            err(
+                "not_found",
+                format!("no browser {id}; browser.list shows yours"),
+            )
+        })?;
         if !may_use(&b, &caller_panes()) {
             // Same answer as a missing one: another pane's browser is not even disclosed.
             return Err(err(
@@ -209,11 +276,15 @@ impl Runtime {
         Ok(b)
     }
 
-    fn browser_open(self: &Arc<Self>, a: &A) -> CallResult {
+    fn browser_open(self: &Arc<Self>, bs: &Browsers, a: &A) -> CallResult {
+        self.browser_reap(bs);
+        if !bs.swept.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            sweep_stale_profiles(&self.browser_dir());
+        }
         let max = self.setting_int("browser.max_instances").max(1) as usize;
         {
-            let mut starting = self.browsers.starting.locked();
-            if self.browsers.open.locked().len() + *starting >= max {
+            let mut starting = bs.starting.locked();
+            if bs.open.locked().len() + *starting >= max {
                 return Err(err(
                     "limit",
                     format!(
@@ -229,7 +300,7 @@ impl Runtime {
                 *self.0.locked() -= 1;
             }
         }
-        let _release = Release(&self.browsers.starting);
+        let _release = Release(&bs.starting);
 
         let exe = discover::find(&self.setting_str("browser.executable")).map_err(|tried| {
             err(
@@ -241,7 +312,7 @@ impl Runtime {
             )
         })?;
         let id = {
-            let mut n = self.browsers.next.locked();
+            let mut n = bs.next.locked();
             *n += 1;
             format!("b{n}")
         };
@@ -286,17 +357,21 @@ impl Runtime {
         .map_err(e)?;
         let browser = Arc::new(browser);
         let mut out = browser.info();
+        // In the map before it navigates, so browser.close can end a load that never finishes.
+        bs.open.locked().insert(id.clone(), browser.clone());
+        self.browser_reap(bs);
         if let Some(url) = &a.url {
-            let timeout = Duration::from_millis(a.timeout_ms.unwrap_or(30_000));
+            let timeout =
+                Duration::from_millis(a.timeout_ms.unwrap_or(30_000).min(MAX_OPEN_WAIT_MS));
             match browser.navigate(url, timeout) {
                 Ok(c) => out["page"] = c,
                 Err(x) => {
+                    bs.open.locked().remove(&id);
                     browser.close();
                     return Err(e(x));
                 }
             }
         }
-        self.browsers.open.locked().insert(id.clone(), browser);
         self.emit(
             "browser.opened",
             json!({"browser": id, "owner_pane": owner, "headed": headed}),
@@ -305,15 +380,19 @@ impl Runtime {
         Ok(out)
     }
 
-    pub(crate) fn browser_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
+    pub(crate) fn browser_call(
+        self: &Arc<Self>,
+        bs: &Browsers,
+        method: &str,
+        p: Value,
+    ) -> CallResult {
         let a: A = params(p)?;
         let timeout = |d: u64| Duration::from_millis(a.timeout_ms.unwrap_or(d).min(600_000));
         match method {
-            "browser.open" => self.browser_open(&a),
+            "browser.open" => self.browser_open(bs, &a),
             "browser.list" => {
                 let panes = caller_panes();
-                let list: Vec<Arc<Browser>> =
-                    self.browsers.open.locked().values().cloned().collect();
+                let list: Vec<Arc<Browser>> = bs.open.locked().values().cloned().collect();
                 let infos: Vec<Value> = list
                     .iter()
                     .filter(|b| may_use(b, &panes))
@@ -323,14 +402,14 @@ impl Runtime {
             }
             "browser.close" => {
                 let id = need(&a.browser, "browser")?;
-                let b = self.browser_get(id)?;
-                self.browsers.open.locked().remove(id);
+                let b = self.browser_get(bs, id)?;
+                bs.open.locked().remove(id);
                 b.close();
                 self.emit("browser.closed", json!({"browser": id}));
                 Ok(json!({"closed": id}))
             }
             _ => {
-                let b = self.browser_get(need(&a.browser, "browser")?)?;
+                let b = self.browser_get(bs, need(&a.browser, "browser")?)?;
                 if !b.alive() && method != "browser.events" {
                     return Err(err(
                         "browser_closed",
@@ -372,5 +451,194 @@ impl Runtime {
                 .map_err(e)
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_profiles_of_dead_daemons_are_swept_and_live_ones_kept() {
+        // BRW-02: names are <id>-<pid>-<n>; pid 2^31-2 does not exist.
+        let dir = crate::test_support::unique_dir("browser-sweep");
+        let profiles = dir.join("profiles");
+        let dead = profiles.join("b1-2147483646-0");
+        let mine = profiles.join(format!("b2-{}-0", std::process::id()));
+        let odd = profiles.join("not-a-profile");
+        for d in [&dead, &mine, &odd] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        assert_eq!(sweep_stale_profiles(&dir), 1);
+        assert!(!dead.exists() && mine.exists() && odd.exists());
+    }
+
+    // ---- reap, close and shutdown against a fake browser (BRW-02, BRW-07) --------------------
+    //
+    // The fake is a bash script that speaks just enough of the protocol on descriptors 3 and 4
+    // for `Browser::open` to attach (it answers every call, with a page and a session where
+    // asked), keeps a helper process in its group, ignores `Browser.close`, and records the pids
+    // of itself and the helper. No real browser and no network.
+
+    const FAKE: &str = r#"#!/bin/bash
+here=$(dirname "$0")
+# The helper must not keep the pipe open (bash keeps copies of 3 and 4 at 10 and above).
+( for i in 3 4 10 11 12 13 14 15 16 17 18 19; do eval "exec $i>&-"; done; exec sleep 600 ) 2>/dev/null &
+echo $! > "$here/helper.pid"
+echo $$ > "$here/main.pid"
+while IFS= read -r -d '' m <&3; do
+  id=${m#*\"id\":}; id=${id%%,*}
+  case $m in
+    *Target.getTargets*) r='{"targetInfos":[{"type":"page","targetId":"T"}]}';;
+    *Target.attachToTarget*) r='{"sessionId":"S"}';;
+    *) r='{}';;
+  esac
+  printf '{"id":%s,"result":%s}\0' "$id" "$r" >&4
+done
+"#;
+
+    pub(crate) struct Fake {
+        dir: PathBuf,
+        exe: PathBuf,
+    }
+
+    pub(crate) fn fake(name: &str) -> Fake {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::unique_dir(name);
+        let exe = dir.join("fake-browser");
+        std::fs::write(&exe, FAKE).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Fake { dir, exe }
+    }
+
+    impl Fake {
+        pub(crate) fn open(&self, id: &str, owner: Option<&str>) -> Arc<Browser> {
+            let b = Browser::open(seyal_browser::Spec {
+                id,
+                owner: owner.map(String::from),
+                exe: &self.exe,
+                base_dir: &self.dir.join("state"),
+                headed: false,
+                sandbox: false,
+                extra_args: &[],
+                schemes: vec![],
+                emit: Arc::new(|_, _| {}),
+            });
+            Arc::new(b.unwrap_or_else(|(c, m)| panic!("fake browser did not open: {c} {m}")))
+        }
+        /// The pids the fake recorded: (browser, helper in its group).
+        pub(crate) fn pids(&self) -> (i32, i32) {
+            let read = |f: &str| {
+                std::fs::read_to_string(self.dir.join(f))
+                    .unwrap()
+                    .trim()
+                    .parse()
+                    .unwrap()
+            };
+            (read("main.pid"), read("helper.pid"))
+        }
+        pub(crate) fn profiles(&self) -> usize {
+            std::fs::read_dir(self.dir.join("state/profiles"))
+                .map(|d| d.count())
+                .unwrap_or(0)
+        }
+    }
+
+    pub(crate) fn gone(pid: i32) -> bool {
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while crate::platform::sys::exists_any_owner(pid) {
+            if std::time::Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        true
+    }
+
+    fn insert(bs: &Browsers, b: &Arc<Browser>) {
+        bs.open.locked().insert(b.id.clone(), b.clone());
+    }
+
+    fn ids(bs: &Browsers) -> Vec<String> {
+        bs.open.locked().keys().cloned().collect()
+    }
+
+    #[test]
+    fn closing_a_browser_ends_its_whole_process_group_and_removes_its_profile() {
+        let f = fake("browser-close");
+        let b = f.open("b1", None);
+        let (main, helper) = f.pids();
+        assert!(crate::platform::sys::exists_any_owner(helper));
+        assert_eq!(f.profiles(), 1);
+        b.close();
+        assert!(gone(main), "the browser process is gone");
+        assert!(gone(helper), "its helper process in the group is gone too");
+        assert_eq!(f.profiles(), 0, "the private profile is removed");
+        assert!(!b.alive());
+        b.close(); // a second close is harmless
+    }
+
+    #[test]
+    fn reap_closes_a_browser_that_died_and_frees_its_slot() {
+        let f = fake("browser-reap-dead");
+        let bs = Browsers::default();
+        let b = f.open("b1", None);
+        let live = {
+            let g = fake("browser-reap-live");
+            (g.open("b2", None), g)
+        };
+        insert(&bs, &b);
+        insert(&bs, &live.0);
+        let (main, helper) = f.pids();
+        rustix::process::kill_process(
+            rustix::process::Pid::from_raw(main).unwrap(),
+            rustix::process::Signal::KILL,
+        )
+        .unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(10);
+        while b.alive() && std::time::Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!b.alive(), "its pipe closed");
+        bs.reap(|_| true);
+        assert_eq!(ids(&bs), ["b2"], "only the dead one was closed and removed");
+        assert!(gone(helper), "and its helper ended");
+        assert_eq!(f.profiles(), 0);
+        assert!(live.0.alive());
+        assert_eq!(live.1.profiles(), 1, "the live one is untouched");
+    }
+
+    #[test]
+    fn reap_closes_browsers_of_a_pane_that_was_seen_and_has_gone() {
+        let f = fake("browser-reap-pane");
+        let bs = Browsers::default();
+        let seen_then_gone = f.open("b1", Some("p1"));
+        let still_open = f.open("b2", Some("p2"));
+        let never_seen = f.open("b3", Some("p3"));
+        let unowned = f.open("b4", None);
+        for b in [&seen_then_gone, &still_open, &never_seen, &unowned] {
+            insert(&bs, b);
+        }
+        // First sweep: p1 and p2 exist (seen); p3 was never in the layout.
+        bs.reap(|pane| pane != "p3");
+        assert_eq!(ids(&bs), ["b1", "b2", "b3", "b4"]);
+        // p1 closes: its browser goes. p3 never appeared, so its browser is left alone.
+        bs.reap(|pane| pane == "p2");
+        assert_eq!(ids(&bs), ["b2", "b3", "b4"]);
+        assert!(!seen_then_gone.alive(), "closed, not just forgotten");
+        assert!(still_open.alive() && never_seen.alive() && unowned.alive());
+    }
+
+    #[test]
+    fn dropping_the_registry_closes_every_browser() {
+        let f = fake("browser-drop-all");
+        let bs = Browsers::default();
+        let b = f.open("b1", None);
+        insert(&bs, &b);
+        let (main, helper) = f.pids();
+        drop(bs);
+        assert!(!b.alive());
+        assert!(gone(main) && gone(helper));
+        assert_eq!(f.profiles(), 0);
     }
 }

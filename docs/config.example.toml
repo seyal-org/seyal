@@ -22,7 +22,7 @@ version = 1
 # Behavior when the last tab closes (one of keep_empty, close_session)
 # last_tab_behavior = "keep_empty"
 # When the program in a pane exits (for example `exit` at a shell prompt): close the pane after any exit (`always`), only after exit code 0 (`clean`), or leave it showing its output (`never`). Only default shells close this way, never agent panes or commands started with their own program (one of always, clean, never)
-# close_on_exit = "always"
+# close_on_exit = "clean"
 # Seconds to retain closed pane sessions for undo (whole number 0 to 300)
 # undo_close_secs = 10
 # Minimum width and height for pane resize operations (whole number 1 to 200)
@@ -149,6 +149,12 @@ version = 1
 # spawn_max_children = 4
 # Deepest spawn tree a tool inside a pane may create; deeper needs a person's approval (whole number 1 to 4)
 # spawn_max_depth = 2
+# Most tasks one orchestrating root may have delivered and running at once; more needs a person's approval (whole number 1 to 32)
+# max_parallel_turns = 4
+# Directories (comma-separated or JSON array of absolute paths) searched first for an agent's program, before this app's PATH and the PATH your login shell reports (text)
+# command_path = ""
+# JSON list of rules that answer an agent-started agent's approval prompt without asking (see docs); only a person can change it (text)
+# approval_rules = ""
 # Wrapper process names (comma-separated or JSON array) to merge with manifest defaults for automatic agent detection (text)
 # wrappers = ""
 # Automatically create agent records when processes matching the manifest appear in a pane (true or false)
@@ -256,14 +262,42 @@ version = 1
 # Extra command-line flags for the agent browser (space separated), e.g. a proxy or window size (text)
 # extra_args = ""
 
+[budget]
+# Token budget (input plus output, reported or estimated) for one run. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced (whole number 0 to 1000000000000)
+# run_tokens = 0
+# What happens when the run token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended (one of warn, ask, stop)
+# run_enforce = "warn"
+# Token budget (input plus output, reported or estimated) for one team. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced (whole number 0 to 1000000000000)
+# team_tokens = 0
+# What happens when the team token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended (one of warn, ask, stop)
+# team_enforce = "warn"
+# Token budget (input plus output, reported or estimated) for one day. 0 is no budget, the default. Usage the agent does not report is not counted and cannot be enforced (whole number 0 to 1000000000000)
+# day_tokens = 0
+# What happens when the day token budget is reached: warn (an event), ask (the next start asks first) or stop (the next start is refused and says why). Running work is never ended (one of warn, ask, stop)
+# day_enforce = "warn"
+
+[packs]
+# Review: work items, receipts, artifacts, verification, review comments, shipping, worktrees, checkpoints and git helpers. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
+# review = "on"
+# Remote: saved hosts, remote execution and files, port forwards, compose and services. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
+# remote = "on"
+# Plugins: plugins, the marketplace, skills, bridges, compatibility verbs, blocks and views, and every plugin-registered action. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
+# plugins = "on"
+# Teamwork: agent-to-agent work (delegation, handover, results, mail, fan-out, dispatch, tasks, threads and context). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
+# teamwork = "on"
+# Automation: jobs, schedules, scripts, tapes, captures, background work, flows, isolation, tools and job secrets. on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
+# automation = "on"
+# Browser: the agent browser (browser.* actions). on (default) or off. Off refuses every action of the pack with code disabled (detail pack_off), keeps its stored data, and is refused while another pack that is on requires it. Only a person may change it: a caller without scope approve is denied, and a change in the config file is held for approval. packs.list shows each pack's state (one of on, off)
+# browser = "on"
+
 [mcp]
-# Tools the MCP server offers agents: a short curated set, or every action (one of curated, full)
+# Tools the MCP server lists for agents: a short curated set, or every action. It shapes the list only; what a call may do is decided by the grant (see mcp.grant) (one of curated, full)
 # profile = "curated"
 # Let installed agents use Seyal through the MCP adapter (the mcp profile: observe, type into panes, run tasks and control layout; approvals, settings, secrets and tokens stay out of reach). On by default for a fresh install; an existing install keeps its earlier choice. Off, an adapter without a token holds nothing (true or false)
 # grant = true
-# Extra action names (comma separated) to expose as MCP tools in the curated profile (text)
+# Extra action names (comma separated) to list as MCP tools in the curated profile. List only: it does not widen what the grant allows (text)
 # tools_allow = ""
-# MCP tool names (comma separated) to hide from agents (text)
+# MCP tool names (comma separated) to leave out of the tool list. List only, not a block: a call by name is still governed by the grant, not by this list (text)
 # tools_deny = ""
 
 [agent]
@@ -275,6 +309,10 @@ version = 1
 # settle_ms = 1500
 # Install an agent hook that runs after every tool call, so an answered approval ends at once (one process per tool call; any finished tool ends a pending approval; reinstall hooks after changing it) (true or false)
 # hook_post_tool = false
+# How long a person's unsent draft in an agent's input holds queued text before the task shows it is waiting for the person (whole number 1 to 3600)
+# draft_wait_secs = 120
+# How long a task or handover waits for its agent to take the text, and the longest one agent.await call. A call can set its own (delivery_timeout_secs, timeout_ms). On expiry the task reads timed_out; the work itself is not stopped (whole number 1 to 3600)
+# task_wait_secs = 600
 # Automation waits this long after a person last typed (whole number 0 to 60)
 # human_grace_secs = 3
 
@@ -341,6 +379,12 @@ version = 1
 # restore = "on"
 # After a restart that brought programs' panes back, ask once whether to start each program that can be resumed (nothing starts unless you choose it) (true or false)
 # restore_card = true
+# Most terminal sessions the service holds at once; a new one past it is refused with busy (applies to the next session started) (whole number 1 to 1024)
+# max_sessions = 256
+# Most client connections the service holds at once, one thread each; a new one past it is refused with busy (applies to the next connection) (whole number 1 to 1024)
+# max_connections = 128
+# Most requests the service serves at once that wait for an event, a screen change or a timeout; one past it is refused with busy (applies to new connections) (whole number 1 to 512)
+# max_waiting = 96
 
 [clipboard]
 # Allow clipboard writes that come from a remote origin (true or false)
@@ -385,6 +429,14 @@ version = 1
 [shell]
 # Shell to start (empty: login shell) (text)
 # program = ""
+
+[state]
+# Days Seyal keeps the older copies it leaves beside its saved files (.vN.bak, .corrupt-*, .prev and the pre-split copy) before removing them, at start and every hour. 0 keeps them for ever. The saved files themselves are never removed (whole number 0 to 3650)
+# backup_days = 90
+
+[env]
+# Environment variable names (comma-separated or JSON array; a trailing * means every name starting with it) that a workspace's env and terminal.pane_env may not set, in addition to the fixed list Seyal always refuses (SEYAL_*, LD_*, DYLD_*, PATH, shell and runtime start-up variables) (text)
+# refused_names = ""
 
 [connections]
 # Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show (true or false)

@@ -29,6 +29,8 @@ On the development branch, Core suppresses an agent’s alerts when a focused wi
 
 The development default `notify.channel = "in_app"` shows agent pop-ups at the bottom right without waiting for `notify.delay_ms`. With `notify.channel = "system"`, the background service can notify when an agent needs you, fails or finishes. It also skips an emitted alert if the agent’s pane is active in a focused window when the service receives it. The default delay of zero sends eligible alerts immediately. With a positive `notify.delay_ms`, the service waits and sends only if the alert is still unread. A window with its own embedded runtime sends eligible system alerts immediately. (**Not in release 2026.12.16**)
 
+When an open Seyal window is behind another app or minimized, a new alert asking for input or approval can bounce the Dock icon once on macOS or mark the window as urgent on Linux. On Wayland this depends on compositor support for `xdg_activation_v1`. The cue is immediate and leaves focus where it is. Set `notify.channel = "off"` or `ui.toasts = "off"` to silence the cue. (**Not in release 2026.12.16**)
+
 ## Answer a request or approval
 
 **Not in release 2026.12.16.** The cards below are on the development branch; the released window shows a smaller approval box.

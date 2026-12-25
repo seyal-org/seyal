@@ -312,25 +312,23 @@ fn a_pending_handover_is_not_delivered_after_its_grant_ends() {
     let rt = Runtime::new();
     let go = common::unique_dir("handover").join("go");
     busy_until(&rt, "to", &go);
-    ok(
-        &rt,
-        "agent.start",
-        json!({"name": "from", "kind": "fake", "argv": ["sleep", "60"]}),
-    );
     let (gone, id) = granted(&rt);
     let (live, _) = granted(&rt);
-    let hand = |c: &Caller, task: &str| {
+    // A handover is sent as the caller's own agent (HNB-11): each grant starts its sender.
+    let hand = |c: &Caller, from: &str, task: &str| {
+        let start = json!({"name": from, "kind": "fake", "argv": ["sleep", "60"]});
+        as_caller(&rt, c, "agent.start", start).unwrap();
         as_caller(
             &rt,
             c,
             "agent.handover",
-            json!({"from": "from", "to": "to", "task": task}),
+            json!({"from": from, "to": "to", "task": task}),
         )
         .unwrap()["task"]
             .clone()
     };
-    let refused = hand(&gone, "revoked-task");
-    let delivered = hand(&live, "live-task");
+    let refused = hand(&gone, "from-gone", "revoked-task");
+    let delivered = hand(&live, "from-live", "live-task");
     ok(&rt, "token.revoke", json!({"token_id": id}));
     std::fs::write(&go, "").unwrap();
     let delivery = |t: &Value| ok(&rt, "agent.handovers", json!({"task": t}))["delivery"].clone();
@@ -409,13 +407,11 @@ fn a_queued_reply_and_a_handover_are_dropped_when_their_grant_expires() {
     let (go_q, go_to) = (dir.join("go-q"), dir.join("go-to"));
     busy_until(&rt, "q", &go_q);
     busy_until(&rt, "to", &go_to);
-    ok(
-        &rt,
-        "agent.start",
-        json!({"name": "from", "kind": "fake", "argv": ["sleep", "60"]}),
-    );
     let (c, id) = short_lived(&rt, 3);
     let issued = Instant::now();
+    // A handover is sent as the caller's own agent (HNB-11): the grant starts its sender.
+    let start = json!({"name": "from", "kind": "fake", "argv": ["sleep", "60"]});
+    as_caller(&rt, &c, "agent.start", start).unwrap();
     let reply = json!({"agent": "q", "text": "from-expired"});
     as_caller(&rt, &c, "agent.queue_reply", reply).unwrap();
     let task = json!({"from": "from", "to": "to", "task": "expired-task"});

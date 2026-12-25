@@ -36,7 +36,8 @@ impl Runtime {
             // Durable state is written while the sessions still know their directories.
             self.flush_durable();
             self.more.power.stop();
-            report.jobs_stopped = self.stop_jobs(JOB_GRACE.min(bound / 8));
+            report.jobs_stopped = self.packs.stop_work(self, JOB_GRACE.min(bound / 8));
+            self.packs.shutdown(self);
             report.sessions_closed = self.close_sessions();
             // A refused admission bumps the counter for an instant, so the count is read only
             // when the drain timed out, not after it succeeded.
@@ -52,6 +53,7 @@ impl Runtime {
     fn flush_durable(&self) {
         self.save_layout();
         self.more.save();
+        self.packs.flush(self);
         self.retry_failed_saves();
     }
 
@@ -69,9 +71,33 @@ impl Runtime {
             *self.orphans.locked() = crate::runtime::Orphans::default();
             (active, closing)
         };
-        for s in active.iter().map(|(_, s)| s).chain(&closing) {
-            s.terminate();
+        // SIGHUP everyone, wait once for the lot, then SIGKILL the survivors: the wait is shared,
+        // so many panes cost one grace period, not one each (CNC-03).
+        let all: Vec<&Arc<Session>> = active.iter().map(|(_, s)| s).chain(&closing).collect();
+        for s in &all {
+            s.hangup();
         }
+        let grace = std::time::Instant::now() + HANGUP_GRACE;
+        while std::time::Instant::now() < grace && !all.iter().all(|s| s.child_gone()) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        // Each kill and terminate waits for its own child (about 100 ms on a loaded machine), so
+        // they run side by side in a few threads; a panic in one session never skips the others.
+        let per_thread = all.len().div_ceil(KILL_THREADS).max(1);
+        std::thread::scope(|scope| {
+            for chunk in all.chunks(per_thread) {
+                scope.spawn(move || {
+                    for s in chunk {
+                        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            if !s.child_gone() {
+                                s.kill_now();
+                            }
+                            s.terminate();
+                        }));
+                    }
+                });
+            }
+        });
         let ids = active.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
         self.drop_sessions_env(&ids);
         for id in &ids {
@@ -86,6 +112,12 @@ impl Runtime {
         n
     }
 }
+
+/// The most threads that kill and terminate sessions at once.
+const KILL_THREADS: usize = 8;
+
+/// How long shutdown waits, once for all panes together, after SIGHUP before it kills what is left.
+const HANGUP_GRACE: std::time::Duration = std::time::Duration::from_millis(1000);
 
 #[cfg(test)]
 mod tests {
@@ -403,6 +435,29 @@ mod tests {
         assert!(done.load(Ordering::SeqCst), "the short helper was joined");
         assert_eq!(report.abandoned_threads, 1, "{report:?}");
         drop(block_tx);
+    }
+
+    #[test]
+    fn many_panes_that_ignore_hangup_cost_one_grace_period() {
+        // CNC-03: the old loop paid the per-session kill wait (up to 200 ms) one after another.
+        let rt = Runtime::new();
+        for _ in 0..24 {
+            rt.call(
+                "pane.new",
+                json!({"argv":["/bin/sh", "-c", "trap '' HUP; sleep 30"]}),
+            )
+            .unwrap();
+        }
+        let started = std::time::Instant::now();
+        let report = rt.shutdown(Duration::from_secs(5));
+        assert_eq!(report.sessions_closed, 24);
+        // The grace period is 1 s. The serial loop this guards against costs another 24 x 200 ms
+        // on top of it; 3 s tells them apart yet leaves room for a loaded CI runner.
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
     }
 
     #[test]
