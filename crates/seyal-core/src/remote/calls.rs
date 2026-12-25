@@ -751,20 +751,24 @@ impl Runtime {
             }
             "token.revoke" => {
                 let id = need(&p, "token_id")?;
-                let again = {
+                let (again, persisted) = {
                     let mut t = self.tokens();
-                    if crate::security::held::is_remote(id) {
+                    let again = if crate::security::held::is_remote(id) {
                         !t.remote.end(id)
                     } else {
+                        // The successor holds the grant now and would never learn of this.
+                        t.refuse_if_handed_off()?;
                         let again = t.is_revoked(id);
                         if !t.revoke(id) {
                             return Err(err("not_found", format!("no token {id}")));
                         }
                         again
-                    }
+                    };
+                    // Under the same lock as the change: a handoff right after it says nothing
+                    // about whether this revocation reached the disk.
+                    (again, t.durable())
                 };
                 let stopped = self.stop_work_of(&[id.to_string()]);
-                let persisted = self.tokens().durable();
                 if !again {
                     self.emit("token.revoked", json!({"token_id": id, "stopped": stopped}));
                 }

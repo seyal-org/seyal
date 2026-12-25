@@ -238,6 +238,9 @@ impl Runtime {
                 if a.what.iter().any(|w| w == "settings") {
                     self.require_consent_for_stored_settings()?;
                 }
+                if a.what.iter().any(|w| w == "tokens") {
+                    self.tokens().refuse_if_handed_off()?;
+                }
                 let mut done = vec![];
                 let mut failed: Vec<Value> = vec![];
                 for w in &a.what {
@@ -381,6 +384,7 @@ impl Runtime {
                 let a: A = params(p)?;
                 let (ids, persisted) = {
                     let mut t = self.tokens();
+                    t.refuse_if_handed_off()?;
                     let mut ids = t.revoke_subject_ids(&a.subject);
                     if a.subject == "*" {
                         ids.extend(t.remote.end_all());

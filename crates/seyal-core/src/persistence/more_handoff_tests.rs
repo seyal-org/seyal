@@ -1,6 +1,6 @@
-//! The `more/` files and the saved hosts across a state-directory handoff (ADR-0004): once the
-//! directory is released this runtime never writes them again, a change is refused instead of
-//! acknowledged, and a handoff that does not happen gives everything back.
+//! The `more/` files, the saved hosts and the grants across a state-directory handoff (ADR-0004):
+//! once the directory is released this runtime never writes them again, a change is refused
+//! instead of acknowledged, and a handoff that does not happen gives everything back.
 
 use std::{
     path::Path,
@@ -316,10 +316,13 @@ fn an_older_freeze_outlives_a_handoff() {
     let d = dir("more-handoff-other");
     let rt = open(&d);
     rt.more.core.store.locked().frozen = Some("rolled back".into());
+    rt.tokens().store.frozen = Some("rolled back".into());
     rt.release_state_lock();
     rt.retake_state_lock();
     let core = rt.more.core.store.locked().frozen.clone();
     assert_eq!(core.as_deref(), Some("rolled back"));
+    let tokens = rt.tokens().store.frozen.clone();
+    assert_eq!(tokens.as_deref(), Some("rolled back"));
     assert_eq!(rt.more.review.store.locked().frozen, None);
 }
 
@@ -368,4 +371,142 @@ fn what_is_due_stays_due_while_handed_off() {
     rt.retake_state_lock();
     let out = crate::events::sched::tick(&rt, later, true);
     assert_eq!(out["ran"][0]["outcome"]["ok"], true, "{out}");
+}
+
+const TOKENS: &str = "ext/tokens.json";
+
+/// A grant a person issued; its id and secret.
+fn grant(rt: &Runtime, n: usize, single_use: bool) -> (String, String) {
+    rt.tokens()
+        .issue_with(
+            &format!("g{n}"),
+            "device",
+            &format!("who{n}"),
+            vec!["read".into()],
+            (None, None, None),
+            600,
+            crate::security::token::Extras {
+                single_use,
+                ..Default::default()
+            },
+        )
+        .unwrap()
+}
+
+fn stored_grants(d: &Path) -> crate::security::token::Tokens {
+    crate::security::token::Tokens::load(Some(d.join(TOKENS)))
+}
+
+/// The grants are the successor's too: a revocation it would never learn of is refused instead of
+/// acknowledged, a single-use grant is not burnt here and accepted there, nothing is written, and a
+/// handoff that does not happen gives the table back with what was retired meanwhile.
+#[test]
+fn grants_are_refused_and_left_alone_while_handed_off() {
+    let d = dir("tokens-handoff");
+    let rt = open(&d);
+    let (id, _) = grant(&rt, 1, false);
+    let (_, once) = grant(&rt, 2, true);
+    let pane = rt
+        .tokens()
+        .issue_pane(
+            "session s9",
+            "pane-session:s9",
+            vec!["read".into()],
+            (Some(vec!["s9".into()]), None, None),
+            600,
+            "s9",
+        )
+        .unwrap()
+        .0;
+    let before = std::fs::read(d.join(TOKENS)).unwrap();
+    rt.release_state_lock();
+    for (m, p) in [
+        ("token.revoke", json!({"token_id": id})),
+        ("token.revoke_subject", json!({"subject": "*"})),
+        (
+            "privacy.delete",
+            json!({"what": ["tokens"], "confirm": "delete"}),
+        ),
+        ("core.auth", json!({"token": once})),
+    ] {
+        let e = rt.call(m, p).expect_err(m);
+        assert_eq!(e.code, "unavailable", "{m}: {e:?}");
+    }
+    let refused = rt
+        .tokens()
+        .issue("late", "device", "x", vec!["read".into()], None, 600)
+        .unwrap_err();
+    assert_eq!(refused.0, "unavailable");
+    assert!(!rt.tokens().is_revoked(&id), "refused, yet it took effect");
+    // An ended pane's credential is retired in memory whatever happens to the file.
+    assert_eq!(rt.tokens().remove_pane_session("s9"), 1);
+    rt.retry_failed_saves();
+    assert_eq!(
+        std::fs::read(d.join(TOKENS)).unwrap(),
+        before,
+        "a handed-off runtime wrote the grants"
+    );
+    let h = rt.call("core.health", json!({})).unwrap();
+    assert!(
+        h["frozen_stores"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["store"] == "tokens" && f["reason"] == "handed_off"),
+        "{h}"
+    );
+    // The handoff did not happen.
+    rt.retake_state_lock();
+    let kept = stored_grants(&d);
+    assert!(kept.items.iter().any(|g| g.id == id && !g.revoked));
+    assert!(
+        kept.items.iter().all(|g| g.id != pane),
+        "the retired credential came back"
+    );
+    rt.call("core.auth", json!({"token": once})).unwrap();
+    rt.call("core.auth", json!({"token": once})).unwrap_err();
+    let r = rt.call("token.revoke", json!({"token_id": id})).unwrap();
+    assert_eq!(r["persisted"], true, "{r}");
+    assert!(stored_grants(&d).is_revoked(&id));
+}
+
+/// Revocations race the release: each one acknowledged is on disk for the successor to read, and
+/// the old runtime writes nothing over the file afterwards.
+#[test]
+fn a_revocation_racing_the_handoff_is_kept_or_refused() {
+    let d = dir("tokens-handoff-race");
+    let rt = open(&d);
+    let ids: Vec<String> = (0..60).map(|n| grant(&rt, n, false).0).collect();
+    let started = Arc::new(AtomicBool::new(false));
+    let revoker = {
+        let (rt, ids, started) = (rt.clone(), ids.clone(), started.clone());
+        std::thread::spawn(move || {
+            let mut acked = vec![];
+            for (n, id) in ids.into_iter().enumerate() {
+                match rt.call("token.revoke", json!({"token_id": id})) {
+                    Ok(r) => {
+                        assert_eq!(r["persisted"], true, "{r}");
+                        acked.push(id);
+                    }
+                    Err(e) => assert_eq!(e.code, "unavailable", "{e:?}"),
+                }
+                started.store(n >= 3, SeqCst);
+            }
+            acked
+        })
+    };
+    let t = Instant::now();
+    while !started.load(SeqCst) {
+        assert!(t.elapsed() < DEADLINE, "the revocations never started");
+        std::thread::yield_now();
+    }
+    rt.release_state_lock();
+    let successor = std::fs::read(d.join(TOKENS)).unwrap();
+    let acked = revoker.join().unwrap();
+    rt.retry_failed_saves();
+    assert_eq!(std::fs::read(d.join(TOKENS)).unwrap(), successor);
+    let on_disk = stored_grants(&d);
+    for id in &ids {
+        assert_eq!(on_disk.is_revoked(id), acked.contains(id), "{id}");
+    }
 }
