@@ -5,6 +5,23 @@ Status: proposed, for owner review. Nothing changes until the owner approves (pl
 **[verified]** (seen in code, the registry source or upstream on 2026-12-23) or **[assumed]**
 (to be confirmed in the spike, step 1 below).
 
+## Decision (2026-12-24): backport first, upgrade later
+
+The move to the vt-1.x binding (section 4) is not done and stays open. It needs an unreleased git
+dependency (which `deny.toml` refuses), Zig 0.17, an API rewrite and golden images checked on
+Apple GPU hardware. Done instead, on the unchanged `libghostty-vt =0.2.2` and Zig 0.15.2: three upstream fixes applied
+to the pinned engine source (`crates/seyal-core/engine-patches/`, prepared by
+`crates/seyal-core/scripts/engine-source.sh`). They cover ENG-01, ENG-03 and a page-growth pointer
+fault. The input guard keeps every filter: none of the patches touches the input table, stream or
+OSC parser it depends on. Not backported: `727b8a02f` (ENG-06, conflicts; the guard's cap stays),
+`83a98fa82`, and the OSC 8 fix `9313d580c` with its follow-ups `65ff54c67` and `e257bb45e`: on the
+pinned commit, `9313d580c` made `fuzz_terminal` (`FUZZ_SCALE=400`, `ReleaseSafe`, case
+`0x4d2b2596387350d4`) abort on input the unpatched engine handles, and the follow-ups did not stop
+it. The OSC 8 long-run crash therefore stays (ignored test in `engine/vt/tests.rs`). Rollback is a
+revert of that change.
+
+The sections below are the original upgrade proposal.
+
 ## 1. What is wrong today
 
 The engine is pinned at libghostty-vt `=0.2.2` (`crates/seyal-core/Cargo.toml:39`). Its

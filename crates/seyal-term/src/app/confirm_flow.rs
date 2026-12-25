@@ -248,6 +248,7 @@ impl App {
             request: None,
             close_label: card.label.clone(),
             can_skip: false,
+            dont_ask: false,
             irreversible: false,
             focus: Focus::Keep,
             params: card.accepted_params(),
