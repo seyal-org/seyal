@@ -11,16 +11,19 @@ VERSION=0.15.2
 [ -n "${GHOSTTY_SOURCE_DIR:-}" ] || sh scripts/engine-source.sh
 
 # Zig 0.15.2 cannot link against the macOS SDK that ships with Xcode or the
-# Command Line Tools 26.4 and later (ziglang/zig#31658). Say so up front.
+# Command Line Tools 26.4 and later (ziglang/zig#31658): its .tbd files list only
+# arm64e-macos where Zig needs arm64-macos. Say so up front.
 if [ "$(uname -s)" = Darwin ]; then
     sdk=$(xcrun --show-sdk-version 2>/dev/null || true)
     case "$sdk" in
         26.[4-9]* | 26.[1-9][0-9]* | 2[7-9]* | [3-9][0-9]*)
             cat >&2 <<MSG
 ==> warning: the active macOS SDK is $sdk. Zig $VERSION fails to link against SDK 26.4
-    and later with "undefined symbol: _abort / __availability_version_check".
+    and later with "undefined symbol: _abort / __availability_version_check",
+    because the SDK's .tbd files list arm64e-macos but not arm64-macos.
     If the build fails that way, use Xcode or Command Line Tools 26.3 or older:
       DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer make run
+    or a patched copy of the SDK: docs/engineering.md, "macOS SDK 26.4+ and Zig 0.15.2".
     See https://codeberg.org/ziglang/zig/issues/31658
 MSG
             ;;

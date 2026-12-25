@@ -25,7 +25,7 @@ Rust conventions (lints, unsafe, panics, visibility, secrets, queues, file size)
 
 ## Reproducible checks (macOS and Linux)
 
-Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig (see `crates/seyal-core/scripts/with-zig.sh`). Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Run `make setup` once before calling `cargo` directly: it also prepares the patched engine source (`crates/seyal-core/scripts/engine-source.sh`, again after a change to `engine-patches/`), which the cargo config requires. Every build and test command uses `--locked`. The terminal engine is built `ReleaseFast` by default (`LIBGHOSTTY_VT_SYS_OPTIMIZE`, set in `crates/seyal-core/.cargo/config.toml`); `scripts/fuzz.sh` builds it `ReleaseSafe` (Zig's safety checks) unless the variable is already set, and any build can set `ReleaseSafe` or `Debug` the same way.
+Prerequisites: Rust 1.100.1 (rust-toolchain.toml; installs rustfmt and clippy), Python 3.11 or later, git; Zig 0.15.2 is installed into `.tools/` on demand (`make setup`). macOS needs Command Line Tools SDK 26.3 or older for Zig, or the [patched SDK copy](#macos-sdk-264-and-zig-0152) below. Linux building `seyal-term` also needs `build-essential pkg-config fonts-noto-color-emoji mesa-vulkan-drivers libvulkan1` (same as CI). Run `make setup` once before calling `cargo` directly: it also prepares the patched engine source (`crates/seyal-core/scripts/engine-source.sh`, again after a change to `engine-patches/`), which the cargo config requires. Every build and test command uses `--locked`. The terminal engine is built `ReleaseFast` by default (`LIBGHOSTTY_VT_SYS_OPTIMIZE`, set in `crates/seyal-core/.cargo/config.toml`); `scripts/fuzz.sh` builds it `ReleaseSafe` (Zig's safety checks) unless the variable is already set, and any build can set `ReleaseSafe` or `Debug` the same way.
 
 | CI step | Local command |
 | --- | --- |
@@ -81,6 +81,34 @@ sh crates/seyal-core/scripts/with-zig.sh sh -c "cd /s && scripts/test.sh --relea
 ## Faster test loop (optional)
 
 `scripts/test-nextest.sh` runs the suite through `cargo-nextest` (one process per test, config in `.config/nextest.toml`). It points the cargo target runner at `scripts/test-runner.sh`, so every test process gets its own private HOME, state directory and socket. Install the tool once with `cargo install cargo-nextest --locked` (a development tool, not a dependency). Example: `scripts/test-nextest.sh -p seyal-core --test packs`. It is optional until measured: it has not been run on this repository yet, runs no doctests, and the per-test runner cost (`lsof` cleanup) is unmeasured. `scripts/test.sh` stays the reference and what CI uses.
+
+## macOS SDK 26.4+ and Zig 0.15.2
+
+Zig 0.15.2 cannot link against the macOS 26.4 or later SDK: its `.tbd` files list the target `arm64e-macos` but not `arm64-macos` ([ziglang/zig#31658](https://codeberg.org/ziglang/zig/issues/31658)). With no older SDK installed, build against a patched copy. The installed SDK is not changed.
+
+```sh
+dir="$HOME/.local/share/seyal-zig-sdk"
+sdk="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+mkdir -p "$dir/shim"
+cp -cR "$(cd "$sdk" && pwd -P)" "$dir/MacOSX.sdk"
+find "$dir/MacOSX.sdk" -name '*.tbd' -type f -exec sed -i '' 's/arm64e-macos/arm64-macos, arm64e-macos/g' {} +
+cat > "$dir/shim/xcrun" <<'SHIM'
+#!/bin/sh
+for a in "$@"; do
+    [ "$a" = --show-sdk-path ] && { echo "$HOME/.local/share/seyal-zig-sdk/MacOSX.sdk"; exit 0; }
+done
+exec /usr/bin/xcrun "$@"
+SHIM
+chmod +x "$dir/shim/xcrun"
+```
+
+Then put the shim first on `PATH` for builds:
+
+```sh
+PATH="$HOME/.local/share/seyal-zig-sdk/shim:$PATH" make bundle
+```
+
+Run the `cp` once. To rebuild the copy after an SDK update, remove `MacOSX.sdk` in that folder first. `with-zig.sh` still prints its SDK warning, because the version number is unchanged.
 
 ## Development and release channels
 
