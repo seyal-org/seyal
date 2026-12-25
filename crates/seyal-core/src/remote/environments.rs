@@ -404,8 +404,8 @@ impl crate::runtime::Runtime {
             return Ok(());
         }
         for session in sessions {
-            // A pane's own credential reaches its own labelled pane, never a machine someone
-            // typed `ssh` to from it.
+            // A pane's own credential reaches its own pane when that pane carries the protected
+            // label, and not when only a typed `ssh` protects it.
             let labelled = self
                 .session_environment(session)
                 .is_some_and(|name| self.label_protected(&name));
@@ -508,6 +508,46 @@ impl crate::runtime::Runtime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_panes_own_token_does_not_reach_a_machine_typed_ssh_points_at() {
+        use crate::access::Caller;
+        let rt = crate::runtime::Runtime::new();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port().to_string();
+        rt.call(
+            "host.add",
+            json!({"label": "db", "host": "127.0.0.1", "environment": "prod"}),
+        )
+        .unwrap();
+        let pane = rt
+            .call(
+                "pane.new",
+                json!({"argv": ["ssh", "-F", "/dev/null", "-p", port, "127.0.0.1"]}),
+            )
+            .unwrap();
+        let session = pane["session"].as_str().unwrap().to_owned();
+        let _held = listener.accept().unwrap();
+        let scopes = vec!["read".to_owned(), "input".to_owned()];
+        let (token, _) = rt
+            .tokens()
+            .issue_pane(
+                "pane",
+                "pane-session:t",
+                scopes.clone(),
+                (None, None, None),
+                600,
+                &session,
+            )
+            .unwrap();
+        let mut own = Caller::full();
+        own.scopes = scopes;
+        own.token = Some(token);
+        let e = rt
+            .protected_gate(&own, "session.send_text", &json!({"session": session}))
+            .unwrap_err();
+        assert_eq!(e.code, "protected_target", "{e:?}");
+    }
 
     /// The protected-target gate (#449 review): agent input, a pane's own credential, an approved
     /// call, and a grant turning broadcast on.

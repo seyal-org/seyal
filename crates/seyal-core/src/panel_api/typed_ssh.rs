@@ -58,7 +58,8 @@ pub(super) fn parse(argv: &[String]) -> Option<Destination> {
                     if let Some((key, v)) = value.trim().split_once(gap)
                         && key.eq_ignore_ascii_case("hostname")
                     {
-                        hostname = plain(v.trim_matches(gap));
+                        // ssh keeps the first value it is given.
+                        hostname = hostname.or_else(|| plain(v.trim_matches(gap)));
                     }
                 }
                 _ => {}
@@ -271,6 +272,8 @@ mod tests {
     #[test]
     fn arguments_keep_their_spaces_and_hostname_is_followed() {
         let argv = |a: &[&str]| parse(&a.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+        let twice = argv(&["ssh", "-o", "HostName=first", "-oHostName=second", "jump"]).unwrap();
+        assert_eq!(twice.hostname.as_deref(), Some("first"));
         for a in [
             &["ssh", "-o", "ServerAliveInterval 30", "prod"][..],
             &["ssh", "-i", "/Users/a/my keys", "prod"],
