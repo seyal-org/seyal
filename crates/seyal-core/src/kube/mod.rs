@@ -39,9 +39,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::{
-    session::Session,
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err, params},
+    session::Session,
     sync::LockExt,
 };
 
@@ -157,14 +157,12 @@ impl PanelView {
         if self.tools.is_empty() {
             return;
         }
-        let program =
-            front.and_then(|g| crate::platform::process::foreground_executable(g, g));
+        let program = front.and_then(|g| crate::platform::process::foreground_executable(g, g));
         if program.is_some_and(|name| {
-                self.tools
-                    .iter()
-                    .any(|t| pane::base(t) == pane::base(&name))
-            })
-        {
+            self.tools
+                .iter()
+                .any(|t| pane::base(t) == pane::base(&name))
+        }) {
             row["kube_tool"] = json!(true);
         }
     }
