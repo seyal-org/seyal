@@ -1,0 +1,4 @@
+# For builds run from the workspace root; crates/seyal-core/.cargo/config.toml has the same entry.
+[env]
+# The engine source with the fixes in engine-patches/, prepared by scripts/engine-source.sh.
+GHOSTTY_SOURCE_DIR = { value = "crates/seyal-core/.tools/engine-src-1bd69c06afba", relative = true }
