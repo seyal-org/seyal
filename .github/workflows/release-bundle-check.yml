@@ -1,0 +1,37 @@
+name: release bundle check
+# Builds the app bundle the way release.yml does, and on the next image, so an image change shows up here
+# before it breaks a release. Nothing is published.
+on:
+  schedule:
+    - cron: '41 4 * * 3'
+  workflow_dispatch:
+
+concurrency:
+  group: release-bundle-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - os: macos-15
+            xcode: '16.4'
+          - os: macos-26
+            xcode: '26.3'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - name: Build and verify the bundle
+        env:
+          DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
+        run: |
+          test -d "$DEVELOPER_DIR"
+          make bundle
+          codesign --verify --strict target/Seyal.app
