@@ -1369,23 +1369,29 @@ impl Runtime {
         self.detect_names
             .locked()
             .retain(|sid, _| live.contains(sid));
-        let mut observed = self.observed_agents.locked();
-        let prev: Vec<String> = observed.values().cloned().collect();
-        let curr: Vec<&String> = detected.values().collect();
-        for agent_name in prev {
-            if !curr.contains(&&agent_name) {
-                self.agents.locked().remove(&agent_name);
-                observed.remove(&agent_name);
-                self.emit(
-                    "agent.removed",
-                    json!({
-                        "agent": agent_name,
-                        "source": "observed",
-                    }),
-                );
-            }
+        let gone: Vec<(String, String)> = {
+            let mut observed = self.observed_agents.locked();
+            let gone = observed
+                .iter()
+                .filter(|(_, name)| !detected.values().any(|n| n == *name))
+                .map(|(sid, name)| (sid.clone(), name.clone()))
+                .collect();
+            *observed = detected;
+            gone
+        };
+        for (sid, agent_name) in gone {
+            // The same cleanup as any other ending, so its mail and tasks do not pass to a later
+            // agent of this name. An error means the record is already closed, or the name is now
+            // another session's agent: neither is ours to remove.
+            let _ = self.finish_agent(&agent_name, &sid, "process_ended");
+            self.emit(
+                "agent.removed",
+                json!({
+                    "agent": agent_name,
+                    "source": "observed",
+                }),
+            );
         }
-        *observed = detected;
     }
 }
 
