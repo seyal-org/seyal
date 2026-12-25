@@ -187,7 +187,7 @@ Today each source file is mapped to a domain, and the documented layer order put
 The architecture test sees only imports. It states that calls through `Runtime` methods defined in another domain's file are invisible to it. Enforcement therefore needs both of these:
 
 - Pack state leaves the `Runtime` struct for per-pack slots that core holds as opaque values, so a core file cannot reach a pack field.
-- A test profile runs the core suite with every pack off. This is the real proof that core does not depend on a pack.
+- A test profile runs the core suite with every pack off. This is the real proof that core does not depend on a pack. `scripts/test-core-only.sh` is that profile (see `docs/engineering.md`).
 
 Known core-to-pack edges at the baseline, grouped by fix:
 

@@ -96,6 +96,20 @@ jobs:
       - name: Agent scale gate (100 stand-in agents)
         run: cargo test --release --locked -p seyal-core --test agent_scale_smoke -- --ignored --nocapture
 
+  core-only:
+    # The seyal-core tests with all six packs locked off, in a private mount namespace (sudo).
+    # A test that fails for any reason but a listed pack refusal fails the job.
+    name: Core with every pack off
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/setup-native
+      - run: scripts/test-core-only.sh
+
   package:
     if: github.event_name == 'workflow_dispatch' && inputs.packages
     needs: [repository-hygiene, native, security, soak-smoke]

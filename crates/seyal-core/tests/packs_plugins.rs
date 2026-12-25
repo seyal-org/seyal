@@ -63,6 +63,7 @@ fn set(r: &Arc<Runtime>, v: &str, confirm: bool) -> Result<Value, seyal_core::pr
 #[test]
 fn on_works_off_refuses_and_a_plugin_survives_off_then_on() {
     let (r, d) = runtime("cycle");
+    set(&r, "on", false).unwrap();
     assert_eq!(pack(&r)["state"], "idle");
     let out = d.join("hook-ran");
     let hook = script(

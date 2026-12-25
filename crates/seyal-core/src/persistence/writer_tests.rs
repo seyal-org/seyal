@@ -108,7 +108,7 @@ fn a_slow_work_write_holds_no_data_lock_and_the_reply_waits_for_it() {
     rt.work_w().set_inject(Some(slow.clone()));
     let first = {
         let rt = rt.clone();
-        std::thread::spawn(move || rt.call("task.create", json!({"title": "a"})).map(|_| ()))
+        std::thread::spawn(move || _ = rt.call("task.create", json!({"title": "a"})).unwrap())
     };
     slow.wait_entered();
     // The file write is in progress: the store's lock is free for readers and writers, and the
@@ -117,7 +117,7 @@ fn a_slow_work_write_holds_no_data_lock_and_the_reply_waits_for_it() {
     assert_eq!(finishes(move || r.work().locked().tasks.len()), 1);
     let second = {
         let rt = rt.clone();
-        std::thread::spawn(move || rt.call("task.create", json!({"title": "b"})).map(|_| ()))
+        std::thread::spawn(move || _ = rt.call("task.create", json!({"title": "b"})).unwrap())
     };
     // The second change is in memory at once (readers see it) ...
     let t = Instant::now();
@@ -133,8 +133,8 @@ fn a_slow_work_write_holds_no_data_lock_and_the_reply_waits_for_it() {
     // ... but neither call has replied: a reply means the change is on disk.
     assert!(!first.is_finished() && !second.is_finished());
     slow.release();
-    first.join().unwrap().unwrap();
-    second.join().unwrap().unwrap();
+    first.join().unwrap();
+    second.join().unwrap();
     // Both replies returned, so both changes are on disk, with no flush by the test.
     assert_eq!(tasks_on_disk(&d), 2);
 }
@@ -663,6 +663,10 @@ fn after_a_handoff_changes_are_refused_not_acknowledged() {
         })
     };
     while rt.work().locked().tasks.len() < 50 {
+        assert!(
+            !writer.is_finished(),
+            "the writer gave up (its panic says why)"
+        );
         std::thread::yield_now();
     }
     rt.release_state_lock();

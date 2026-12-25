@@ -47,6 +47,7 @@ fn row(r: &Arc<Runtime>) -> Value {
 #[test]
 fn with_the_pack_on_tasks_the_ledger_and_mail_policy_work_as_before() {
     let r = runtime("on");
+    set(&r, "on", false).unwrap();
     assert_eq!(row(&r)["state"], "idle");
     let t = ok(&r, "task.create", json!({"title": "a"}));
     assert!(t.is_object());

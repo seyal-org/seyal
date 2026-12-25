@@ -153,3 +153,27 @@ fn core_works_with_every_pack_off_and_the_choice_survives_a_restart() {
     ok(&r, "usage.summary", json!({}));
     let _ = common::remove_own(&dir);
 }
+
+/// The first step of `scripts/test-core-only.sh`: the machine policy it places is in force, so a
+/// later pass is a pass without packs.
+#[test]
+#[ignore = "run by scripts/test-core-only.sh, which places the policy it checks"]
+fn the_machine_policy_locks_every_pack_off() {
+    let dir = common::unique_dir("core-only-policy");
+    let r = open(&dir);
+    let list = ok(&r, "packs.list", json!({}));
+    let rows = list["packs"].as_array().unwrap();
+    let mut ids: Vec<&str> = rows.iter().map(|p| p["id"].as_str().unwrap()).collect();
+    ids.sort_unstable();
+    let mut want = PACKS.map(|(id, _)| id);
+    want.sort_unstable();
+    assert_eq!(ids, want);
+    for p in rows {
+        assert!(p["state"] == "off" && p["locked"] == true, "{p}");
+    }
+    for (id, action) in PACKS {
+        let e = r.call(action, json!({})).unwrap_err();
+        assert_eq!(e.code, "locked", "{id}: {}", e.message);
+    }
+    let _ = common::remove_own(&dir);
+}

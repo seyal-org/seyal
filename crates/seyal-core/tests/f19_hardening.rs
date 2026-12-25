@@ -19,7 +19,7 @@ fn rt(name: &str) -> (Arc<Runtime>, PathBuf) {
 }
 
 fn code(r: Result<Value, seyal_core::proto::ErrorBody>) -> String {
-    r.expect_err("expected a refusal").code
+    common::code(r.expect_err("expected a refusal"))
 }
 
 fn limited(drop: &[&str]) -> Caller {

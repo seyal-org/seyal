@@ -119,7 +119,7 @@ fn an_action_declaring_no_parameters_rejects_unknown_ones() {
         // And the same through the runtime's own gate for the ones it can answer without setup.
         if a.name == "task.reap" {
             let r = rt.call("task.reap", json!({"older_than_ms": 1}));
-            assert_eq!(r.unwrap_err().code, "invalid_params");
+            assert_eq!(common::code(r.unwrap_err()), "invalid_params");
         }
     }
     assert!(none.contains(&"pane.reopen") && none.contains(&"artifact.prune"));

@@ -1041,7 +1041,7 @@ fn a_headless_driver_is_refused_plainly_and_auto_falls_back() {
     let e = rt
         .call("agent.task", json!({"new": n, "task": "x"}))
         .unwrap_err();
-    assert_eq!(e.code, "unsupported_driver");
+    assert_eq!(common::code(e), "unsupported_driver");
     let mut n = tab_child("hd2");
     n["driver"] = json!("auto");
     let r = ok(&rt, "agent.task", json!({"new": n, "task": "x"}));

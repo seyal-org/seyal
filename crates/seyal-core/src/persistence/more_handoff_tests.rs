@@ -187,6 +187,10 @@ fn race(rt: &Arc<Runtime>, during: impl FnOnce()) -> Vec<u64> {
     };
     let t = Instant::now();
     while rt.more.core.d.locked().clipboard.hosts.len() < 20 {
+        assert!(
+            !writer.is_finished(),
+            "the writer gave up (its panic says why)"
+        );
         assert!(t.elapsed() < DEADLINE, "the writer never started");
         std::thread::yield_now();
     }
@@ -290,6 +294,10 @@ fn a_release_landing_while_a_change_waits_is_never_acknowledged() {
     };
     let t = Instant::now();
     while rt.more.core.d.locked().clipboard.hosts.len() < 2 {
+        assert!(
+            !change.is_finished(),
+            "the change was answered before its write"
+        );
         assert!(t.elapsed() < DEADLINE, "the change never arrived");
         std::thread::yield_now();
     }
