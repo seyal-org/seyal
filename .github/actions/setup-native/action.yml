@@ -5,6 +5,23 @@ runs:
   steps:
     - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
       with: { version: 0.15.2 }
+    - name: Terminal engine source (pinned commit plus crates/seyal-core/engine-patches)
+      shell: bash
+      run: sh crates/seyal-core/scripts/engine-source.sh
+    # Zig 0.15.2 cannot link against a macOS SDK of 26.4 or later (see scripts/with-zig.sh), so a
+    # fresh engine build needs an older one. Use the newest installed Xcode that still works.
+    - name: SDK the pinned Zig can link (macOS)
+      if: runner.os == 'macOS'
+      shell: bash
+      run: |
+        found=$(for d in /Applications/Xcode*.app/Contents/Developer; do
+          v=$(DEVELOPER_DIR="$d" xcrun --sdk macosx --show-sdk-version 2>/dev/null) || continue
+          echo "$v $d"
+        done | sort -V)
+        echo "$found"
+        pick=$(echo "$found" | awk '{ split($1, v, "."); if (v[1] < 26 || (v[1] == 26 && v[2] < 4)) print }' | tail -1)
+        [ -n "$pick" ] || { echo "no installed Xcode has a macOS SDK older than 26.4" >&2; exit 1; }
+        echo "DEVELOPER_DIR=${pick#* }" >> "$GITHUB_ENV"
     - name: System packages (Linux)
       if: runner.os == 'Linux'
       shell: bash
