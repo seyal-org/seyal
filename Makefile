@@ -65,6 +65,7 @@ check:
 	@$(ZIG) cargo clippy --release --locked -p seyal-term --no-default-features -- -D warnings
 	@$(ZIG) cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
 	@$(ZIG) cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
+	@python3 -I scripts/macos-main-report.py --self-test >/dev/null
 	@python3 -I scripts/supply-chain.py static
 	@python3 -I scripts/check-ci-coverage.py --self-test >/dev/null && python3 -I scripts/check-ci-coverage.py
 	@python3 -I scripts/check-standards-counts.py --self-test >/dev/null && python3 -I scripts/check-standards-counts.py

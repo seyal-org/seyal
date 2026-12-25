@@ -4,7 +4,7 @@ Starting reference: `full-implementation` `3063abcd28153ba7604da0e6f5581eaed458b
 
 ## Pinned environment and clean-checkout build
 
-- Toolchain: `rust-toolchain.toml` pins rustc/cargo **1.100.1** (rustfmt, clippy). Zig **0.15.2** is also required (libghostty-vt build); `sh crates/seyal-core/scripts/with-zig.sh` uses the one on PATH if exact, else downloads a checksummed copy into `.tools/`. Target: macOS arm64 (Apple Silicon). Linux and x86_64 are not verified. Caveat: with a macOS SDK 26.4 or later, Zig 0.15.2 may fail to link (the wrapper warns); see [macOS SDK 26.4+ and Zig 0.15.2](engineering.md#macos-sdk-264-and-zig-0152).
+- Toolchain: `rust-toolchain.toml` pins rustc/cargo **1.100.1** (rustfmt, clippy). Zig **0.15.2** is also required (libghostty-vt build); `sh crates/seyal-core/scripts/with-zig.sh` uses the one on PATH if exact, else downloads a checksummed copy into `.tools/`. Target: macOS arm64 (Apple Silicon). Linux and x86_64 are not verified. Caveat: with a macOS SDK 26.4 or later, Zig 0.15.2 may fail to link (the wrapper warns; see [macOS SDK 26.4 and later](engineering.md#macos-sdk-264-and-later) for the workaround).
 - An exported `RUSTUP_TOOLCHAIN` overrides `rust-toolchain.toml`; unset it, or set it to 1.100.1.
 - Dependencies: `Cargo.lock` is committed; always pass `--locked`. Profile: `release` with cargo defaults (no custom `[profile.release]`).
 
