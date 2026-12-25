@@ -273,3 +273,22 @@ fn every_path_that_writes_the_clipboard_checks_the_grant() {
         "ok"
     );
 }
+
+#[test]
+fn only_the_person_reads_the_latest_text_to_place_it_on_the_system_clipboard() {
+    let (rt, sock) = setup();
+    // The person's own client gets what was written, whole; the event never carries it.
+    let mut me = client(&sock, None);
+    let latest = me.call("clipboard.latest", json!({})).unwrap();
+    assert_eq!(latest["text"], format!("pw={SECRET} and more"));
+    assert_eq!(latest["bytes"], latest["text"].as_str().unwrap().len());
+    // Every kind of grant is refused, whatever clipboard direction it holds.
+    for dirs in [vec![], vec!["read"], vec!["write"], vec!["read", "write"]] {
+        let mut c = client(&sock, Some(&grant(&rt, &dirs)));
+        assert_eq!(
+            code(&mut c, "clipboard.latest", json!({})),
+            "denied",
+            "{dirs:?}"
+        );
+    }
+}
