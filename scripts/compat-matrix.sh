@@ -26,7 +26,7 @@ else
 fi
 echo "- Platform: $(uname -srm)"
 echo "- rustc: $(rustc --version)"
-echo "- VT engine: libghostty-vt $(awk '/name = "libghostty-vt"$/{getline; gsub(/[^0-9.]/,"",$3); print $3; exit}' Cargo.lock) (Cargo.lock)"
+echo "- VT engine: libghostty-vt $(cat crates/seyal-core/engine-pin/VERSION) (crates/seyal-core/engine-pin)"
 echo "- Input method: scripted (session actions and winit-level IME commits); no OS input method or keyboard layout was exercised"
 echo
 echo "| Program | Version |"

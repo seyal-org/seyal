@@ -1,0 +1,4 @@
+# Public keys this build trusts to sign release manifests, in OpenSSH allowed_signers format:
+#   seyal-release namespaces="seyal-release" ssh-ed25519 AAAA...
+# PUBLIC KEYS ONLY. The private key never goes into this repository. How to make one and add its
+# public line: docs/release-signing.md. With no line here, update.check needs `allowed_signers`.

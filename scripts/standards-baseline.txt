@@ -1,7 +1,7 @@
 # Measured debt counts (see scripts/check-standards-counts.py and docs/rust-standards.md).
 # The source must equal these numbers. A number may only go UP together with a new
 # `growth-approved: <reason>` line in the same change (compared with the merge base).
-result-string=152
+result-string=148
 unsafe-blocks=25
 growth-approved: agent browser launch needs one pre_exec block (fcntl/dup2) to place the DevTools pipe on fds 3 and 4
 growth-approved: opt-in latency bench helper (feature latency-bench, macOS) needs 17 FFI blocks for ScreenCaptureKit, CGEvent, CoreVideo pixel locking and an AppKit calibration window; objc2 exposes these calls only as unsafe and no safe wrapper exists

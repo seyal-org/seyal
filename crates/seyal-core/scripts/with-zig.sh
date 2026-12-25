@@ -1,47 +1,34 @@
 #!/bin/sh
-# Runs a command with Zig 0.15.2 on PATH and the engine source prepared. Uses the zig already on PATH if it is
-# that exact version; otherwise installs one inside the repo (.tools/), checked
-# against the official checksum. Nothing is installed system-wide.
+# Runs a command with Zig 0.17.1 on PATH and the terminal engine built. Uses the zig already on
+# PATH if it is that exact version; otherwise installs one inside the repo (.tools/), checked
+# against a pinned checksum. Nothing is installed system-wide.
 set -eu
 cd "$(dirname "$0")/.."
-VERSION=0.15.2
+VERSION=0.17.1
 
-# The engine source with Seyal's patches (see engine-patches/). A GHOSTTY_SOURCE_DIR set by the
-# caller replaces it, patches included.
-[ -n "${GHOSTTY_SOURCE_DIR:-}" ] || sh scripts/engine-source.sh
-
-# Zig 0.15.2 cannot link against the macOS SDK that ships with Xcode or the
-# Command Line Tools 26.4 and later (ziglang/zig#31658). Say so up front.
-if [ "$(uname -s)" = Darwin ]; then
-    sdk=$(xcrun --show-sdk-version 2>/dev/null || true)
-    case "$sdk" in
-        26.[4-9]* | 26.[1-9][0-9]* | 2[7-9]* | [3-9][0-9]*)
-            cat >&2 <<MSG
-==> warning: the active macOS SDK is $sdk. Zig $VERSION fails to link against SDK 26.4
-    and later with "undefined symbol: _abort / __availability_version_check".
-    The SDK's .tbd files list arm64e-macos but not arm64-macos. If the build fails that way,
-    either use Xcode or Command Line Tools 26.3 or older:
-      DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer make run
-    or use a patched copy of the SDK (no download): see "macOS SDK 26.4 and later" in
-    docs/engineering.md.
-    See https://codeberg.org/ziglang/zig/issues/31658
-MSG
-            ;;
-    esac
-fi
+# The engine Seyal links (see engine-pin/). A GHOSTTY_DIR set by the caller replaces it.
+engine() { [ -n "${GHOSTTY_DIR:-}" ] || sh scripts/engine-source.sh >/dev/null; }
 
 if command -v zig >/dev/null 2>&1 && [ "$(zig version)" = "$VERSION" ]; then
+    engine
     exec "$@"
 fi
 
 case "$(uname -s)" in Darwin) os=macos ;; Linux) os=linux ;; *) echo "unsupported OS: $(uname -s)" >&2; exit 1 ;; esac
 case "$(uname -m)" in arm64 | aarch64) arch=aarch64 ;; x86_64 | amd64) arch=x86_64 ;; *) echo "unsupported CPU: $(uname -m)" >&2; exit 1 ;; esac
 name="zig-$arch-$os-$VERSION"
+# Zig's own binaries, from the `ziglang` $VERSION wheels on PyPI. A wheel is
+# a zip archive; these are the SHA-256 sums PyPI lists for them.
+base=https://files.pythonhosted.org/packages
 case "$arch-$os" in
-    aarch64-macos) sum=3cc2bab367e185cdfb27501c4b30b1b0653c28d9f73df8dc91488e66ece5fa6b ;;
-    x86_64-macos) sum=375b6909fc1495d16fc2c7db9538f707456bfc3373b14ee83fdd3e22b3d43f7f ;;
-    aarch64-linux) sum=958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f ;;
-    x86_64-linux) sum=02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239 ;;
+    aarch64-macos) sum=09953b6af7f64168b915180a42774f520f92d86ef6331b28e33915c7e1f0bb23
+        path=ea/e1/4a9a97324fcf2d292c14a2e0121ea0df86c01d0c307ea24fa35aebaccd15/ziglang-0.17.1-py3-none-macosx_13_0_arm64.whl ;;
+    x86_64-macos) sum=4e0b4b9c02b8d0d220e9948010f860b62ff11d96abb39762eca5fa2ef3f7bc97
+        path=17/f6/f4dfc8cf0e510980fda251a8edf99823b9446f5d7a2a6a24801e55e09c28/ziglang-0.17.1-py3-none-macosx_13_0_x86_64.whl ;;
+    aarch64-linux) sum=b7c5f02fccd40f89b999ee16a1f5ddced56e6182370f8affe494bcf8a28cf07e
+        path=91/72/bb7c4f098ba3e535fa2ebefd9f26327ba63fb0672562959255cb5dd37aff/ziglang-0.17.1-py3-none-manylinux_2_17_aarch64.manylinux2014_aarch64.musllinux_1_1_aarch64.whl ;;
+    x86_64-linux) sum=ea6cc5d87b033cf0aedfbc8f9549a908cae6c50ac31f1698188fa48a74524b54
+        path=59/e3/2a34676370a11c36b7cd04ffb2439c1089c0530cf4b01408c77cf7f8d9c3/ziglang-0.17.1-py3-none-manylinux_2_12_x86_64.manylinux2010_x86_64.musllinux_1_1_x86_64.whl ;;
 esac
 
 # An existing install is used only if this script installed it from the pinned archive (the
@@ -57,18 +44,25 @@ fi
 if [ ! -x ".tools/$name/zig" ]; then
     echo "==> installing Zig $VERSION into .tools/ (one time)" >&2
     mkdir -p .tools
-    archive=".tools/$name.tar.xz"
-    curl -fL --retry 5 --retry-all-errors --progress-bar -o "$archive" "https://ziglang.org/download/$VERSION/$name.tar.xz"
-    if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$archive" | cut -d' ' -f1); else got=$(sha256sum "$archive" | cut -d' ' -f1); fi
+    new=$(mktemp -d "$PWD/.tools/zig.XXXXXX")
+    trap 'rm -rf "$new"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    curl -fL --retry 5 --retry-all-errors --progress-bar -o "$new/zig.whl" "$base/$path"
+    if command -v shasum >/dev/null 2>&1; then got=$(shasum -a 256 "$new/zig.whl" | cut -d' ' -f1); else got=$(sha256sum "$new/zig.whl" | cut -d' ' -f1); fi
     if [ "$got" != "$sum" ]; then
-        echo "checksum mismatch for $archive (got $got); not using it" >&2
-        rm -f "$archive"
+        echo "checksum mismatch for $base/$path (got $got); not using it" >&2
         exit 1
     fi
-    tar -xf "$archive" -C .tools
-    printf '%s\n' "$sum" > ".tools/$name/.archive-sha256"
-    rm -f "$archive"
+    python3 -I -m zipfile -e "$new/zig.whl" "$new/wheel"
+    chmod 755 "$new/wheel/ziglang/zig"
+    printf '%s\n' "$sum" > "$new/wheel/ziglang/.archive-sha256"
+    rm -rf ".tools/$name"
+    mv "$new/wheel/ziglang" ".tools/$name"
+    rm -rf "$new"
+    trap - EXIT INT TERM
 fi
 PATH="$PWD/.tools/$name:$PATH"
 export PATH
+engine
 exec "$@"

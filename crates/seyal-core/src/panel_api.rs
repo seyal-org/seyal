@@ -25,6 +25,7 @@ mod attention;
 mod identity;
 mod process;
 pub(crate) mod project;
+mod typed_ssh;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
@@ -317,6 +318,7 @@ impl Runtime {
                 row["saved_host"] = t["saved_host"].clone();
             }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
+            let mut typed = None;
             let (mut marks, mut phase, mut exit_code) = (0, None, None);
             if let Some(session) = session {
                 // One reading of the shell's phase, exit and mark count serves the status, the
@@ -350,6 +352,16 @@ impl Runtime {
                         .filter(|name| !name.trim().is_empty())
                 {
                     row["process"] = json!(name);
+                    if name.rsplit('/').next() == Some("ssh")
+                        && let (Some(group), Some(rows)) = (foreground, table)
+                    {
+                        typed = process::leader(
+                            rows,
+                            group,
+                            members.get().and_then(|m| m.get(&group)).copied(),
+                        )
+                        .and_then(|row| typed_ssh::parse(&crate::activity::redact(&row.args)));
+                    }
                     // Only a program that is not the shell can be a launcher.
                     if foreground
                         .zip(child)
@@ -433,6 +445,13 @@ impl Runtime {
                 },
                 &remote_programs,
             );
+            // A typed `ssh` says where it was told to go. `identity` only: the pane's own
+            // `environment` is what protects it, and a command line must not set that.
+            if row["identity"]["connection_basis"] == "program_name"
+                && let Some(to) = typed
+            {
+                row["identity"]["typed"] = self.typed_destination(&to);
+            }
             rows.push(row);
         }
         // Which keyed attentions a person cleared or snoozed (`inbox.dismiss`/`inbox.snooze`).

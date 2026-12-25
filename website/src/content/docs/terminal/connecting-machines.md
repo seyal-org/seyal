@@ -28,7 +28,7 @@ Left and Right choose among a row's actions, Enter runs the chosen one, and typi
 
 For **Host key rejected**, verify the host key and update `known_hosts` as described below before choosing **Retry**. For **Failed**, check the sign-in, network or timeout error before retrying. (**Not in release 2026.12.16**)
 
-A pane opened from a saved profile shows the saved name as its location; the separate managed connection state remains in the popover. A plain `ssh` command in a local pane does not add a remote location. After a cold restart, a saved-profile pane restores as a local shell and shows **Last saved** location history; it does not reconnect automatically. (**Not in release 2026.12.16**)
+A pane opened from a saved profile shows the saved name as its location; the separate managed connection state remains in the popover. While a plain `ssh` command you typed is running in a local pane, the location chip reads **name (likely)**: the saved host’s name when exactly one saved host matches what you typed, and otherwise the destination from the command. A matched host’s environment label shows too. Seyal reads this from the command alone, so it does not treat the connection as confirmed: no forwards or files are offered for it, and a protected label does not protect the pane or ask before anything runs there. The chip goes back when `ssh` exits. Commands that only forward ports or query settings, and commands Seyal cannot read with certainty, add no location. (**Not in release 2026.12.16**) After a cold restart, a saved-profile pane restores as a local shell and shows **Last saved** location history; it does not reconnect automatically. (**Not in release 2026.12.16**)
 
 ### Find a host: search, favorites, recents and groups
 

@@ -214,7 +214,10 @@ const TOP: &[(&str, N)] = &[
         "input",
         T(&[("marks", Leaf), ("borders", Leaf), ("placeholders", Leaf)]),
     ),
-    ("mcp", T(&[("register", Leaf), ("list", Leaf)])),
+    (
+        "mcp",
+        T(&[("register", Leaf), ("list", Leaf), ("remove", Leaf)]),
+    ),
     (
         "capabilities",
         T(&[
@@ -408,6 +411,8 @@ struct Mcp {
     register: Vec<String>,
     #[serde(default)]
     list: Vec<String>,
+    /// Absent keeps the built-in form; an empty list removes it.
+    remove: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -461,6 +466,7 @@ pub struct ProfileMeta {
 pub struct Named {
     pub resume: bool,
     pub mcp: bool,
+    pub mcp_remove: bool,
     pub hooks: bool,
     pub legacy_hooks: bool,
     pub transcript: bool,
@@ -604,8 +610,9 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
             ));
         }
     }
-    let (mut mcp_add, mut mcp_list) = (vec![], vec![]);
+    let (mut mcp_add, mut mcp_list, mut mcp_remove) = (vec![], vec![], vec![]);
     let named_mcp = mcp.is_some();
+    let named_remove = mcp.as_ref().is_some_and(|m| m.remove.is_some());
     if let Some(m) = mcp {
         let program = launch.command.first();
         if !m.register.is_empty() {
@@ -625,6 +632,15 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
                 return Err(invalid("mcp.list", "must start with launch.command[0]"));
             }
             mcp_list = m.list[1..].to_vec();
+        }
+        if let Some(r) = m.remove.filter(|r| !r.is_empty()) {
+            if Some(&r[0]) != program || r[1..].iter().filter(|a| *a == "{name}").count() != 1 {
+                return Err(invalid(
+                    "mcp.remove",
+                    "must start with launch.command[0] and take \"{name}\" as exactly one argument",
+                ));
+            }
+            mcp_remove = r[1..].to_vec();
         }
     }
     let rules = detect
@@ -682,6 +698,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
     let named = Named {
         resume: !resume.is_empty(),
         mcp: named_mcp,
+        mcp_remove: named_remove,
         hooks: hooks.is_some(),
         legacy_hooks: legacy.is_some(),
         transcript: transcript.is_some(),
@@ -696,6 +713,7 @@ fn convert(doc: Doc) -> Result<Parsed, ProfileError> {
         resume,
         mcp_list,
         mcp_add,
+        mcp_remove,
         hide_presets: launch.hide_presets,
         order: doc.order,
         models: launch.models,

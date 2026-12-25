@@ -408,6 +408,39 @@ fn osc52_writes_obey_policy_and_hostile_payloads_are_not_written() {
     assert!(events(&r2, "clipboard.written").is_empty());
 }
 
+#[test]
+fn a_programs_osc52_write_reaches_clipboard_latest_only_when_allowed_and_never_in_part() {
+    // Off by default: refused, recorded, and nothing for the window to place.
+    let off = Runtime::new();
+    let _ = run(&off, "printf '\\033]52;c;aGVsbG8=\\007'", 40, 4);
+    until_denied(&off);
+    assert_eq!(ok(&off, "clipboard.latest", json!({}))["text"], Value::Null);
+    // On: the text arrives whole, and an over-limit request after it replaces nothing.
+    let on = Runtime::new();
+    ok(
+        &on,
+        "settings.set",
+        json!({"key": "clipboard.remote_write", "value": true}),
+    );
+    let big = "head -c 1600000 /dev/zero | tr '\\0' A | base64 | tr -d '\\n'";
+    let _ = run(
+        &on,
+        &format!(
+            "printf '\\033]52;c;aGVsbG8gd29ybGQ=\\007'; sleep 1; printf '\\033]52;c;'; {big}; printf '\\007'; sleep 1; printf '\\033]52;c;bWFya2Vy\\007'"
+        ),
+        40,
+        4,
+    );
+    probe::until("the marker write", || {
+        ok(&on, "clipboard.latest", json!({}))["text"] == "marker"
+    });
+    let written: Vec<u64> = events(&on, "clipboard.written")
+        .iter()
+        .map(|e| e["data"]["bytes"].as_u64().unwrap())
+        .collect();
+    assert_eq!(written, [11, 6], "the over-limit write was dropped whole");
+}
+
 fn until_denied(r: &Arc<Runtime>) {
     probe::until("clipboard.denied", || {
         !events(r, "clipboard.denied").is_empty()

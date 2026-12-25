@@ -1,4 +1,3 @@
 [env]
-LIBGHOSTTY_VT_SYS_OPTIMIZE = "ReleaseFast"
-# The engine source with the fixes in engine-patches/, prepared by scripts/engine-source.sh.
-GHOSTTY_SOURCE_DIR = { value = ".tools/engine-src-1bd69c06afba", relative = true }
+# The terminal engine library, built by scripts/engine-source.sh.
+GHOSTTY_DIR = { value = ".tools/engine-75925b1882f4-zig0.17.1-ReleaseFast", relative = true }

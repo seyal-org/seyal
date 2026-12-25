@@ -48,7 +48,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `term.line_height` | `100` | Row height as a percentage of the font's own. |
 | `term.cursor_style` | `"block"` | Default text cursor shape. On the development branch, changes reapply the default in existing panes. Programs can set their own shape again. Unfocused panes draw an outline when the program’s cursor is visible. (**Not in release 2026.12.16** applies to live changes and the unfocused cursor.) |
 | `term.cursor_blink` | `true` | Default text cursor blink. On the development branch, changes reapply the default in existing panes. Programs can set their own blink behavior again. (**Not in release 2026.12.16**) |
-| `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer. |
+| `term.copy_on_release` | `false` | Copy the selection to the clipboard as soon as you release the pointer, after a drag, a double click or a triple click. |
 | `term.paste_warning` | `"unsafe"` | Ask before pasting several lines or control characters when bracketed paste is off. `never` skips the prompt. |
 | `terminal.click_to_move_cursor` | `true` | A plain click on the shell's command line moves the text cursor there. |
 | `terminal.shell_integration` | `true` | Let zsh, bash and fish report prompts and command results. Needed for command status. |
@@ -162,7 +162,7 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `update.last_check_status` | `""` | The UTC date recorded for the latest automatic update check. |
 | `update.auto_check` | `false` | Once a day at startup, check the release address for a newer Seyal. Direct changes with `settings.set` require the `approve` scope. The development branch holds configuration-file changes for approval. (**Not in release 2026.12.16** applies to file approval.) |
 | `mcp.grant` | `true` | Allow local MCP adapters without a token to use the shared profile. Release 2026.12.16 defaults to off. On the development branch, fresh installs default to on and existing installations keep their approved choice. Change it under **Settings > Agents > Integrate with installed agents**. Changes made through the config file require your approval. (**Not in release 2026.12.16**) Scoped tokens have their own grants. |
-| `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host. |
+| `clipboard.remote_write` | `false` | Allow clipboard writes that come from a remote host or any program in a terminal (OSC 52), up to 1 MiB, all or nothing. While it is off, a program's request changes nothing and Seyal says it was blocked. Reading the clipboard is never possible from a terminal program. |
 
 ### Keyboard
 

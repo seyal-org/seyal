@@ -1,0 +1,9 @@
+[
+ {"name": "ghostty", "role": "linked", "license": "MIT", "texts": ["ghostty.txt"], "url": "https://github.com/ghostty-org/ghostty"},
+ {"name": "simdutf", "version": "9.0.0", "role": "linked", "license": "Apache-2.0 OR MIT", "texts": ["simdutf-MIT.txt", "simdutf-Apache-2.0.txt"], "url": "https://github.com/simdutf/simdutf"},
+ {"name": "highway", "version": "1.2.0", "role": "linked", "license": "Apache-2.0 OR BSD-3-Clause", "texts": ["highway-BSD-3-Clause.txt", "highway-Apache-2.0.txt"], "package": "highway-"},
+ {"name": "wuffs", "version": "0.4.0-alpha.10", "role": "linked", "license": "Apache-2.0 OR MIT", "texts": ["wuffs-MIT.txt", "wuffs-Apache-2.0.txt"], "package": "wuffs-"},
+ {"name": "uucode", "version": "0.2.0", "role": "linked", "license": "MIT AND Unicode-3.0", "texts": ["uucode-MIT.txt", "uucode-Unicode-3.0.txt", "uucode-utf8-decoder.txt"], "package": "uucode-"},
+ {"name": "translate_c", "version": "2.0.0", "role": "linked", "license": "MIT", "texts": ["translate_c-MIT.txt"], "package": "translate_c-"},
+ {"name": "aro", "version": "0.0.0", "role": "build", "license": "MIT AND Unicode-3.0", "texts": [], "package": "aro-"}
+]

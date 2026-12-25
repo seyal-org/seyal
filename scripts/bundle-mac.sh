@@ -21,6 +21,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/seyal-term "$app/Contents/MacOS/seyal-term"
 cp target/release/seyalctl "$app/Contents/MacOS/seyalctl"
 cp LICENSE "$app/Contents/Resources/LICENSE"
+python3 -I crates/seyal-core/scripts/supply-chain.py --engine-notices "$app/Contents/Resources/ENGINE_NOTICES.txt"
 
 # Icon: drawn by scripts/make-icon.py, then iconutil.
 set_icon=0

@@ -285,6 +285,10 @@ pub struct KindManifest {
     /// the last argument separates the server's own command, which is appended.
     #[serde(default)]
     pub mcp_add: Vec<String>,
+    /// Arguments (after the program) that unregister an MCP server; `{name}`, the whole of exactly
+    /// one argument, is the server name. Empty means Seyal cannot remove its registration.
+    #[serde(default)]
+    pub mcp_remove: Vec<String>,
     /// Keep this kind out of `agent.presets` (it only has a launch command, no preset options).
     #[serde(default)]
     pub hide_presets: bool,
@@ -446,6 +450,7 @@ impl Manifest {
                 .chain(&m.resume)
                 .chain(&m.mcp_list)
                 .chain(&m.mcp_add)
+                .chain(&m.mcp_remove)
             {
                 s(x, "string")?;
             }
@@ -453,6 +458,7 @@ impl Manifest {
                 || m.resume.len() > MAX_ARGV
                 || m.mcp_list.len() > MAX_ARGV
                 || m.mcp_add.len() > MAX_ARGV
+                || m.mcp_remove.len() > MAX_ARGV
             {
                 return Err(format!(
                     "{k}: command, resume and mcp arguments take at most {MAX_ARGV} each"
@@ -460,6 +466,16 @@ impl Manifest {
             }
             if !m.mcp_add.is_empty() && (m.command.is_empty() || m.mcp_list.is_empty()) {
                 return Err(format!("{k}: mcp_add needs a command and mcp_list"));
+            }
+            if !m.mcp_remove.is_empty() {
+                if m.command.is_empty() || m.mcp_list.is_empty() {
+                    return Err(format!("{k}: mcp_remove needs a command and mcp_list"));
+                }
+                if m.mcp_remove.iter().filter(|a| *a == "{name}").count() != 1 {
+                    return Err(format!(
+                        "{k}: mcp_remove needs exactly one {{name}} argument"
+                    ));
+                }
             }
             if m.resume.iter().any(|a| a.contains("{}")) {
                 return Err(format!(
@@ -814,6 +830,7 @@ fn exec_differs(a: &KindManifest, b: &KindManifest) -> bool {
         || a.effort_args != b.effort_args
         || a.mcp_list != b.mcp_list
         || a.mcp_add != b.mcp_add
+        || a.mcp_remove != b.mcp_remove
         || a.default_permission != b.default_permission
         || perms(a) != perms(b)
         || a.hooks != b.hooks
@@ -923,10 +940,11 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
 
 /// The capability fields added after the first manifest release. An entry that omits one keeps
 /// what the kind already has; an entry that names it (an empty list, `null`) replaces it.
-const CAPABILITY_FIELDS: [&str; 6] = [
+const CAPABILITY_FIELDS: [&str; 7] = [
     "resume",
     "mcp_list",
     "mcp_add",
+    "mcp_remove",
     "hooks",
     "legacy_hooks",
     "transcript",
@@ -962,6 +980,8 @@ impl Store {
                 Box::new(move |_, field| match field {
                     "resume" => n.resume,
                     "mcp_list" | "mcp_add" => n.mcp,
+                    // Tracked apart: an `[mcp]` table written before `remove` keeps it.
+                    "mcp_remove" => n.mcp_remove,
                     "hooks" => n.hooks,
                     "legacy_hooks" => n.legacy_hooks,
                     _ => n.transcript,
@@ -979,7 +999,15 @@ impl Store {
                 continue;
             };
             let named = |field: &str| named(name.as_str(), field);
-            let [resume, mcp_list, mcp_add, hooks, legacy_hooks, transcript] = CAPABILITY_FIELDS;
+            let [
+                resume,
+                mcp_list,
+                mcp_add,
+                mcp_remove,
+                hooks,
+                legacy_hooks,
+                transcript,
+            ] = CAPABILITY_FIELDS;
             if !named(resume) {
                 kind.resume = active.resume.clone();
             }
@@ -989,6 +1017,10 @@ impl Store {
                 }
                 if !named(mcp_add) {
                     kind.mcp_add = active.mcp_add.clone();
+                }
+                // An entry that emptied its listing opted out; a remove form needs the listing.
+                if !named(mcp_remove) && !kind.mcp_list.is_empty() {
+                    kind.mcp_remove = active.mcp_remove.clone();
                 }
             }
             if !named(hooks) {
