@@ -1033,11 +1033,9 @@ fn a_graphics_command_hidden_behind_another_string_introducer_is_limited_like_an
     }
 }
 
-/// A known engine fault, not fixed here: printing far past one page with a hyperlink open leaves
-/// the engine's page state inconsistent. A safety-checked engine aborts the process. Run with
-/// `LIBGHOSTTY_VT_SYS_OPTIMIZE=ReleaseSafe ... -- --ignored` after an engine change.
+/// Printing far past one page with a hyperlink open left the page state of the engine before 1.1
+/// inconsistent; a safety-checked engine aborted the process.
 #[test]
-#[ignore = "known engine fault; aborts the test process under ReleaseSafe"]
 fn a_long_run_inside_an_open_hyperlink_does_not_corrupt_the_engine() {
     let mut e = VtEngine::new(80, 24).unwrap();
     e.feed(b"\x1b]8;;https://example.com/a\x1b\\");
@@ -1047,4 +1045,179 @@ fn a_long_run_inside_an_open_hyperlink_does_not_corrupt_the_engine() {
     e.feed(b"\x1b]8;;\x1b\\\r\ndone");
     let s = e.screen().unwrap();
     assert!((0..24).any(|y| text(&s, y) == "done"));
+}
+
+/// Everything the engine gives back for these reads: the screen, the history, the replies and
+/// the clipboard.
+fn outcome(reads: &[&[u8]]) -> (Vec<Vec<Cell>>, String, String, Vec<String>) {
+    let mut e = VtEngine::new(40, 10).unwrap();
+    e.set_cell_size(10, 20).unwrap();
+    for read in reads {
+        e.feed(read);
+    }
+    let rows = e.screen().unwrap().rows;
+    let history = e.history_text(0, 1000, true, false).unwrap().0;
+    let replies = String::from_utf8_lossy(&e.take_replies()).into_owned();
+    (rows, history, replies, e.take_clipboard())
+}
+
+#[test]
+fn the_same_bytes_give_the_same_result_however_they_are_read() {
+    let pieces: [&[u8]; 34] = [
+        b"text ",
+        "\u{65e5}\u{672c}\u{fe0e}\u{1f468}\u{200d}\u{1f469}".as_bytes(),
+        b"\r\n",
+        b"\x1b[31mred\x1b[0m",
+        b"\x1b[5;5H",
+        b"\x1b[2J",
+        b"\x1b[c",
+        b"\x1b[6n",
+        b"\x1b[?2026$p",
+        b"\x1b[>q",
+        b"\x1b]52;c;aGk=\x07",
+        b"\x1b]52;c;aGk=\x18",
+        b"\x1b]99;i=1;title\x1b\\",
+        b"\x1b]7501;state=working\x07",
+        b"\x1b]5522;type=read;Lg==\x1b\\",
+        b"\x1b]66;s=2;big\x07",
+        b"\x1b]72;t=a;x\x07",
+        b"\x1b]2;a title\x07",
+        b"\x1b]8;;https://example.com\x07link\x1b]8;;\x07",
+        b"\x1bP$qm\x1b\\",
+        b"\x1bP$q\x9d52;c;aGk=\x1b\\",
+        b"\x1bP+q544e\x1b\\",
+        b"\x1b_Ga=T,f=24,s=1,v=1,i=3;/wAA\x1b\\",
+        b"\x1b_Ga=t,f=24,s=1,v=1,i=4,m=1;/w\x1b\\",
+        b"\x1b_Gm=0;AA\x1b\\",
+        b"\x1b_Gm=0;AA\x18",
+        b"\x1b_Ga=t,f=24,s=1,v=1,i=5;/wAA\x1a",
+        b"\x1b_Ga=f,i=3,s=1,v=1;/wAA\x1b\\",
+        b"\x1b_Ga=p,i=3,r=99999\x1b\\",
+        b"\x1b_unknown\x9c",
+        b"\x9d",
+        b"\x90q",
+        b"\x1b",
+        b"\xf0\x9f",
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move |bound: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % bound as u64) as usize
+    };
+    for case in 0..300 {
+        let all: Vec<u8> = (0..1 + next(16))
+            .flat_map(|_| pieces[next(pieces.len())])
+            .copied()
+            .collect();
+        let whole = outcome(&[&all]);
+        let single: Vec<&[u8]> = all.chunks(1).collect();
+        assert_eq!(outcome(&single), whole, "case {case}, by byte: {all:?}");
+        let (mut split, mut rest) = (Vec::new(), &all[..]);
+        while !rest.is_empty() {
+            let (read, tail) = rest.split_at(1 + next(rest.len()));
+            split.push(read);
+            rest = tail;
+        }
+        assert_eq!(outcome(&split), whole, "case {case}, split: {all:?}");
+    }
+}
+
+#[test]
+fn features_seyal_does_not_offer_put_nothing_in_the_programs_input() {
+    let quiet: [&[u8]; 22] = [
+        // Clipboard reads, and the newer clipboard protocol in both directions.
+        b"\x1b]52;c;?\x07",
+        b"\x1b]5522;type=read;Lg==\x1b\\",
+        b"\x1b]5522;type=write\x1b\\\x1b]5522;type=wdata:mime=dGV4dC9wbGFpbg==;aGk=\x1b\\\x1b]5522;type=wdata\x1b\\",
+        // Notifications, drag and drop, text sizing, program status.
+        b"\x1b]99;i=1:p=?;\x1b\\",
+        b"\x1b]99;i=1;hello\x1b\\",
+        b"\x1b]9;hello\x07",
+        b"\x1b]777;notify;a;b\x07",
+        b"\x1b]72;t=a:x=1;text/plain\x1b\\",
+        b"\x1b]66;s=2;x\x07",
+        b"\x1b]7501;?\x1b\\",
+        // The title, and what is on the screen or in memory.
+        b"\x1b]2;echo hi;\x07\x1b[21t",
+        b"secret\x1b[1;1;1;1;1;6*y",
+        b"\x1b[?63;1n",
+        // Settings and capabilities of the engine's own terminal entry.
+        b"\x1bP$qm\x1b\\",
+        b"\x1bP$q q\x1b\\",
+        b"\x1bP+q544e;524742;4d73\x1b\\",
+        // Window changes, visibility, colour scheme, animation.
+        b"\x1b[8;50;100t",
+        b"\x1b[?998n",
+        b"\x1b[?2033h",
+        b"\x1b[?996n",
+        b"\x1b_Ga=f,i=1,s=1,v=1;/wAA\x1b\\",
+        b"\x1b_Ga=a,i=1,s=3\x1b\\",
+    ];
+    for bytes in quiet {
+        let mut e = VtEngine::new(80, 24).unwrap();
+        e.set_cell_size(10, 20).unwrap();
+        e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=1,q=2;/wAA\x1b\\");
+        e.feed(bytes);
+        let shown = String::from_utf8_lossy(bytes).into_owned();
+        assert_eq!(
+            String::from_utf8_lossy(&e.take_replies()),
+            "",
+            "{shown:?} was answered"
+        );
+        assert_eq!(e.take_clipboard(), Vec::<String>::new(), "{shown:?}");
+        assert_eq!((e.grid.0, e.grid.1), (80, 24), "{shown:?}");
+        // The engine is back in its ground state.
+        e.feed(b"\x1b[6n");
+        assert!(e.take_replies().ends_with(b"R"), "{shown:?}");
+    }
+    // Asked whether it knows them, it says no.
+    for mode in [2033, 5522, 9001] {
+        let mut e = VtEngine::new(80, 24).unwrap();
+        e.feed(format!("\x1b[?{mode}h\x1b[?{mode}$p").as_bytes());
+        assert_eq!(e.take_replies(), format!("\x1b[?{mode};0$y").as_bytes());
+    }
+}
+
+#[test]
+fn a_cancelled_graphics_command_loads_nothing() {
+    for end in ["\x18", "\x1a"] {
+        let mut e = VtEngine::new(80, 24).unwrap();
+        e.feed(format!("\x1b_Ga=t,f=24,s=1,v=1,i=5;/wAA{end}after").as_bytes());
+        assert!(e.image(5).is_none());
+        assert_eq!(text(&e.screen().unwrap(), 0), "after");
+        // Halfway through a chunked load: the load goes on with the next chunk.
+        e.feed(b"\x1b_Ga=t,f=24,s=1,v=1,i=6,m=1;/wAA\x1b\\");
+        e.feed(format!("\x1b_Gm=0;AAAA{end}").as_bytes());
+        assert!(e.image(6).is_none());
+        e.feed(b"\x1b_Gm=0;\x1b\\");
+        assert_eq!(e.image(6).unwrap().rgba, [255, 0, 0, 255]);
+    }
+}
+
+#[test]
+fn a_program_cannot_have_the_engine_read_a_file() {
+    // The name the protocol asks of a temporary file, which an engine that reads it deletes.
+    let path =
+        std::env::temp_dir().join(format!("tty-graphics-protocol-{}.rgb", std::process::id()));
+    std::fs::write(&path, [255, 0, 0]).unwrap();
+    let name = seyal_protocol::screen_sync::b64_encode(path.to_str().unwrap().as_bytes());
+    for medium in ["f", "t", "s"] {
+        let mut e = VtEngine::new(80, 24).unwrap();
+        e.feed(format!("\x1b_Ga=t,t={medium},f=24,s=1,v=1,i=5;{name}\x1b\\").as_bytes());
+        assert!(e.image(5).is_none(), "medium {medium}");
+        assert!(path.exists(), "medium {medium} deleted the file");
+    }
+    std::fs::remove_file(&path).unwrap();
+}
+
+#[test]
+fn styled_history_is_text_and_styles_with_the_columns_kept() {
+    let mut e = VtEngine::new(20, 3).unwrap();
+    e.feed(b"\x1b[1mname\x1b[0m\x1b[1;12H\x1b]8;;https://host.example/x\x1b\\size\x1b]8;;\x1b\\");
+    let (styled, _) = e.history_text(0, 3, true, false).unwrap();
+    assert!(styled.contains("\x1b[1mname"), "{styled:?}");
+    assert!(styled.contains("       size"), "{styled:?}");
+    assert!(!styled.contains("host.example"), "{styled:?}");
 }

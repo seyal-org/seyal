@@ -82,7 +82,7 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
               Build from source
             </h2>
             <p>
-              Needs Rust (pinned by <code>rust-toolchain.toml</code>), Python 3.11 or later and Zig 0.15.2 for libghostty-vt.{' '}
+              Needs Rust (pinned by <code>rust-toolchain.toml</code>), Python 3.11 or later and Zig 0.17.1 for libghostty-vt.{' '}
               <code>make setup</code> installs Zig into <code>.tools/</code> when the one on PATH is not exact. From a checkout of
               the repository:
             </p>

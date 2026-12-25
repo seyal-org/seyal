@@ -2,6 +2,7 @@
 """SBOM, third-party notices and build provenance for seyal-core, from the exact dependency
 graph cargo resolved (Cargo.lock). Offline. Usage:
   supply-chain.py --out DIR [--bin PATH]... [--check]
+  supply-chain.py --engine-notices FILE     only the licence texts of the terminal engine
 Writes DIR/SBOM.cdx.json (CycloneDX 1.5), DIR/THIRD_PARTY_NOTICES.txt, DIR/PROVENANCE.json.
 --check exits 1 when a component has no declared license or only a copyleft one (needs review).
 Code fetched at build time (the native terminal core) and the pinned build toolchain are listed too.
@@ -97,12 +98,64 @@ def needs_review(lic):
     return all(any(b in a for b in BAD) for a in alts)
 
 
+def named(c):
+    """Name and version for the notices; a commit is shortened."""
+    v = c["version"]
+    return f"{c['name']} {v[:12] if len(v) == 40 else v}"
+
+
+def engine_components():
+    """The terminal engine and what is built into it, from engine-pin/: (component, licence texts)."""
+    pin = HERE / "engine-pin"
+    commit, tree = ((pin / n).read_text().strip() for n in ("COMMIT", "TREE"))
+    packages = [l.split() for l in (pin / "PACKAGES").read_text().splitlines() if l and not l.startswith("#")]
+    out = []
+    for e in json.loads((pin / "components.json").read_text()):
+        props = [{"name": "role", "value": "part of the terminal engine library" if e["role"] == "linked"
+                  else "used to build the terminal engine, not in the binaries"}]
+        version, url, sums = e.get("version", commit), e.get("url"), []
+        if e["name"] == "ghostty":
+            props += [{"name": "source", "value": f"{url} (built by scripts/engine-source.sh)"},
+                      {"name": "release", "value": (pin / "VERSION").read_text().strip()},
+                      {"name": "git-tree", "value": tree}]
+        elif "package" in e:
+            name, sha, _ = next(p for p in packages if p[0].startswith(e["package"]))
+            url, sums = "https://deps.files.ghostty.org/" + name, [{"alg": "SHA-256", "content": sha}]
+        else:
+            props.append({"name": "source", "value": "vendored in the engine's own source"})
+        c = {"type": "library", "bom-ref": f"engine:{e['name']}@{version}", "name": e["name"], "version": version,
+             "scope": "required" if e["role"] == "linked" else "excluded", "licenses": [{"expression": e["license"]}],
+             "properties": props, "externalReferences": [{"type": "vcs" if e["name"] == "ghostty" else "distribution" if sums else "website", "url": url}]}
+        if sums:
+            c["hashes"] = sums
+        texts = [(pin / "licenses" / t).read_text() for t in e["texts"]]
+        if e["role"] == "linked" and not texts:
+            sys.exit(f"engine-pin/components.json: {e['name']} is linked but has no licence text")
+        out.append((c, texts))
+    return out
+
+
+def engine_notices():
+    lines = ["Licences of the terminal engine library and what is built into it.\n"]
+    for c, texts in engine_components():
+        if c["scope"] == "required":
+            for t in texts:
+                lines.append("=" * 78 + f"\n{named(c)} ({c['licenses'][0]['expression']})\n" + "=" * 78 + "\n" + t.strip() + "\n")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
+    ap.add_argument("--engine-notices")
     ap.add_argument("--bin", action="append", default=[])
     ap.add_argument("--check", action="store_true")
     a = ap.parse_args()
+    if a.engine_notices:
+        pathlib.Path(a.engine_notices).write_text(engine_notices())
+        return 0
+    if not a.out:
+        ap.error("--out or --engine-notices is required")
     out = pathlib.Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     root, pkgs, kinds = closure()
@@ -132,38 +185,21 @@ def main():
             if f.is_file() and n.startswith(("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")) and f.stat().st_size < 200_000:
                 text = f.read_text(errors="replace")
                 notices.setdefault(hashlib.sha256(text.encode()).hexdigest(), [text, []])[1].append(f"{p['name']} {p['version']}")
-    # Code that is fetched or downloaded at build time sits outside Cargo.lock: list it too.
+    # Code that is fetched and built outside cargo sits outside Cargo.lock: list it too.
     import re
-    for i, p in pkgs.items():
-        if p["name"].endswith("-sys"):
-            bs = pathlib.Path(p["manifest_path"]).parent / "build.rs"
-            if bs.exists():
-                t = bs.read_text(errors="replace")
-                repo = re.search(r'const\s+\w*REPO\w*\s*:\s*&str\s*=\s*"([^"]+)"', t)
-                commit = re.search(r'const\s+\w*COMMIT\w*\s*:\s*&str\s*=\s*"([0-9a-f]{40})"', t)
-                if repo and commit:
-                    comps.append({"type": "library", "bom-ref": f"git:{repo.group(1)}@{commit.group(1)}", "name": repo.group(1).rstrip("/").split("/")[-1].removesuffix(".git"),
-                                  "version": commit.group(1), "licenses": [],
-                                  "properties": [{"name": "source", "value": f"{repo.group(1)} (fetched by {p['name']} build.rs at build time)"},
-                                                 {"name": "license-note", "value": "not declared in Cargo metadata: confirm from the upstream repository at this commit"}],
-                                  "externalReferences": [{"type": "vcs", "url": repo.group(1)}]})
-                    review.append({"name": comps[-1]["name"], "version": commit.group(1)[:12], "license": "UNDECLARED (fetched at build time)"})
+    for c, texts in engine_components():
+        comps.append(c)
+        # What takes part in the build only is not in the binaries: no notice to ship.
+        for text in texts if c["scope"] == "required" else []:
+            notices.setdefault(hashlib.sha256(text.encode()).hexdigest(), [text, []])[1].append(f"{named(c)}")
     ws = (HERE / "scripts" / "with-zig.sh").read_text()
     zv = re.search(r"^VERSION=(\S+)", ws, re.M)
     if zv:
         sums = dict(re.findall(r"(\w+-\w+)\) sum=([0-9a-f]{64})", ws))
         comps.append({"type": "application", "bom-ref": f"zig@{zv.group(1)}", "name": "zig", "version": zv.group(1), "scope": "excluded",
                       "licenses": [{"expression": "MIT"}],
-                      "properties": [{"name": "role", "value": "build toolchain, downloaded by scripts/with-zig.sh and checked against pinned SHA-256"}] +
+                      "properties": [{"name": "role", "value": "build toolchain, downloaded by scripts/with-zig.sh as a PyPI wheel and checked against pinned SHA-256"}] +
                                     [{"name": f"sha256-{k}", "value": v} for k, v in sorted(sums.items())]})
-    # The engine source is patched before it is built (scripts/engine-source.sh).
-    patches = sorted((HERE / "engine-patches").glob("*.patch"))
-    if patches:
-        comps.append({"type": "library", "bom-ref": "engine-patches", "name": "ghostty-engine-patches",
-                      "version": (HERE / "engine-patches" / "TREE").read_text().strip(), "licenses": [{"expression": "MIT"}],
-                      "properties": [{"name": "base-commit", "value": (HERE / "engine-patches" / "COMMIT").read_text().strip()},
-                                     {"name": "version-is", "value": "git tree hash of the patched engine source"}] +
-                                    [{"name": f"sha256-{f.name}", "value": sha256(f)} for f in patches]})
     lock_hash = sha256(HERE / "Cargo.lock")
     rootp = pkgs[root]
     sbom = {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
@@ -174,7 +210,7 @@ def main():
                                         {"name": "target", "value": target() or "all platforms"}]},
             "components": comps}
     (out / "SBOM.cdx.json").write_text(json.dumps(sbom, indent=1, sort_keys=True) + "\n")
-    lines = [f"Third-party components of {rootp['name']} {rootp['version']} ({len(comps)} crates). Generated from Cargo.lock {lock_hash}.\n"]
+    lines = [f"Third-party components of {rootp['name']} {rootp['version']} ({len(comps)} components). Generated from Cargo.lock {lock_hash} and engine-pin/.\n"]
     for _, (text, who) in sorted(notices.items(), key=lambda kv: sorted(kv[1][1])[0]):
         lines.append("=" * 78 + "\nUsed by: " + ", ".join(sorted(who)) + "\n" + "=" * 78 + "\n" + text.strip() + "\n")
     (out / "THIRD_PARTY_NOTICES.txt").write_text("\n".join(lines))

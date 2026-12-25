@@ -120,7 +120,7 @@ font set in the file with `ui.font` is shown under Settings › Terminal with **
 in any format accepted by `theme.import`. Default ANSI palettes are tested for 4.5:1 contrast on the default background.
 
 Ghostty-format colour files support RGB foreground, background and cursor, named colours, all 256 palette indices,
-and `palette-generate` / `palette-harmonious` through the pinned libghostty-vt 0.2.2 API. Explicit palette entries
+and `palette-generate` / `palette-harmonious` through the pinned terminal engine. Explicit palette entries
 take precedence over generated ones. Cursor colours that depend on the cell and other UI-specific options are
 outside the terminal colour import. [Ghostty colour option reference](https://ghostty.org/docs/config/reference#palette)
 

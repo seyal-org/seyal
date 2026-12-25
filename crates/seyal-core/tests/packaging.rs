@@ -606,21 +606,35 @@ fn every_archive_carries_an_sbom_notices_and_provenance_that_match_what_it_ships
             );
         }
     }
-    // Code fetched at build time, outside Cargo.lock, is listed and flagged for review.
-    let g = comps
-        .iter()
-        .find(|c| c["name"] == "ghostty")
-        .expect("the natively built terminal core is listed");
-    assert_eq!(g["version"].as_str().unwrap().len(), 40);
+    // The terminal engine and the code built into it, outside Cargo.lock, are listed with a pinned
+    // identity, and the licence texts of what is linked are shipped.
+    let notices = std::fs::read_to_string(a.join("THIRD_PARTY_NOTICES.txt")).unwrap();
+    let engine = |name: &str| {
+        comps
+            .iter()
+            .find(|c| c["name"] == name)
+            .unwrap_or_else(|| panic!("{name}, part of the terminal engine, is not listed"))
+    };
+    assert_eq!(engine("ghostty")["version"].as_str().unwrap().len(), 40);
+    for name in ["ghostty", "simdutf", "highway", "wuffs", "uucode"] {
+        let version = engine(name)["version"].as_str().unwrap();
+        let shown = if version.len() == 40 {
+            &version[..12]
+        } else {
+            version
+        };
+        let used = format!("{name} {shown}");
+        assert!(notices.contains(&used), "no licence text for {used}");
+    }
+    for name in ["highway", "wuffs", "uucode"] {
+        assert_eq!(
+            engine(name)["hashes"][0]["content"].as_str().unwrap().len(),
+            64,
+            "{name}"
+        );
+    }
     let prov: Value =
         serde_json::from_slice(&std::fs::read(a.join("PROVENANCE.json")).unwrap()).unwrap();
-    assert!(
-        prov["review"]["components_needing_license_review"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|c| c["name"] == "ghostty")
-    );
     assert!(
         prov["review"]["independent_review"]
             .as_str()

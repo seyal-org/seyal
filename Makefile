@@ -7,7 +7,7 @@ APP := target/Seyal.app
 .PHONY: help setup build run test test-full test-cross-uid load-runs fuzz audit soak soak-smoke coverage check docs-check site-blog-check site-e2e site-quality verify-release-docs bundle package install-cli stop clean-tools
 
 help:
-	@echo "make setup        install Zig 0.15.2 into .tools/ if the one on PATH is not exact"
+	@echo "make setup        install Zig 0.17.1 into .tools/ if the one on PATH is not exact"
 	@echo "make build        release build of seyal-core and seyal-term"
 	@echo "make run          release build, then start seyal-term"
 	@echo "make test         fast tier: unit + light integration tests of both products (hermetic)"

@@ -4,6 +4,7 @@ use std::{
     cell::{Cell as Cell_, RefCell},
     collections::HashMap,
     rc::Rc,
+    sync::OnceLock,
 };
 
 use super::api::{
@@ -13,33 +14,58 @@ use super::api::{
     WheelEvent,
 };
 use libghostty_vt::{
-    RenderState, Terminal, TerminalOptions,
+    RenderState, Terminal,
     alloc::{Allocator, Bytes},
-    fmt::Format,
+    color::{Palette, PaletteIndex, PaletteMask, Rgb as RgbColor},
+    fmt::{Extras, Format, Formatter},
+    grid_ref::{GridRef, TrackedGridRef},
     key,
-    kitty::graphics::{self, DecodePng, DecodedImage, ImageFormat, Layer, PlacementIterator},
+    kitty::graphics::{self, ImageFormat, Layer, PlacementIterator},
+    mode::Mode,
     mouse, paste,
-    render::{CellIterator, CursorVisualStyle, RowIterator},
-    screen::{CellWide, GridRef, Screen as ActiveScreen, TrackedGridRef},
-    selection::{FormatOptions, SelectLineOptions, SelectWordOptions, Selection},
-    style::{Palette, PaletteIndex, PaletteMask, RgbColor, StyleColor, Underline},
-    terminal::{
-        ConformanceLevel, CursorStyle, DeviceAttributeFeature, DeviceAttributes, DeviceType, Mode,
-        Point, PointCoordinate, PointSpace, PrimaryDeviceAttributes, ScrollViewport,
-        SecondaryDeviceAttributes, SizeReportSize, TertiaryDeviceAttributes,
-    },
+    point::{Coordinate, Point, Space},
+    render::{CellIterator, RowIterator},
+    report::SizeReportSize,
+    screen::{CellWide, Screen as ActiveScreen},
+    selection::Selection,
+    style::{StyleColor, Underline},
+    sys::{DecodePng, DecodedImage, PNG_DECODER},
+    terminal::{CursorStyle, ScrollViewport},
 };
 
 use super::marks;
 
+use host::Host;
 use marks::{Event, Scanner, ShellPhase};
 
+/// Installs the PNG decoder. The engine takes it once per process and only before it is used for
+/// anything else, so everything here that calls the engine without a terminal comes through this
+/// first. The error repeats for every caller: without the decoder no terminal is made.
+fn prepare() -> Result<()> {
+    static READY: OnceLock<bool> = OnceLock::new();
+    static DECODER: PngDecoder = PngDecoder;
+    if *READY.get_or_init(|| PNG_DECODER.install(&DECODER).is_ok()) {
+        Ok(())
+    } else {
+        Err("the terminal engine was used before its image decoder was installed".into())
+    }
+}
+
+/// The Zig optimize mode of the engine this binary is linked to, as the engine itself reports it:
+/// `ReleaseSafe` and `Debug` keep the engine's own safety checks. Fuzzing asserts it.
+pub fn engine_optimize_mode() -> Result<String> {
+    prepare()?;
+    Ok(format!("{:?}", libghostty_vt::build_info::optimize_mode()?))
+}
+
 pub(crate) fn parse_color(value: &str) -> Option<Rgb> {
+    prepare().ok()?;
     let rgb = RgbColor::parse(value).ok()?;
     Some(Rgb(rgb.r, rgb.g, rgb.b))
 }
 
 pub(crate) fn parse_palette_entry(value: &str) -> Option<(u8, Rgb)> {
+    prepare().ok()?;
     let (index, rgb) = Palette::parse_palette_entry(value).ok()?;
     Some((index.0, Rgb(rgb.r, rgb.g, rgb.b)))
 }
@@ -49,9 +75,9 @@ const MAX_PROMPTS: usize = 1000;
 
 /// A prompt the shell announced.
 struct Prompt {
-    at: TrackedGridRef,
+    at: TrackedGridRef<'static>,
     /// Where the command line starts (OSC 133;B), once the shell said so.
-    input: Option<TrackedGridRef>,
+    input: Option<TrackedGridRef<'static>>,
     /// Its command has started running.
     ran: bool,
     exit: Option<i32>,
@@ -61,7 +87,7 @@ struct Prompt {
 pub const MAX_SCROLLBACK: usize = 10_000_000;
 
 pub struct VtEngine {
-    terminal: Terminal<'static, 'static>,
+    terminal: Terminal<'static>,
     render: RenderState<'static>,
     row_iter: RowIterator<'static>,
     cell_iter: CellIterator<'static>,
@@ -71,7 +97,7 @@ pub struct VtEngine {
     bell: Rc<Cell_<bool>>,
     clipboard: Rc<RefCell<Vec<String>>>,
     /// Where the current selection drag began.
-    anchor: Option<(TrackedGridRef, SelectUnit, ActiveScreen)>,
+    anchor: Option<(TrackedGridRef<'static>, SelectUnit, ActiveScreen)>,
     /// Option plus a letter sends Escape and the letter, not what Option types.
     option_as_alt: bool,
     scanner: Scanner,
@@ -96,15 +122,6 @@ pub struct VtEngine {
 
 /// Most bytes one APC sequence may buffer.
 const APC_MAX_BYTES: usize = 1024 * 1024;
-/// What `CSI > q` answers: Seyal's own name, never another product's.
-const XTVERSION: &str = concat!("seyal ", env!("CARGO_PKG_VERSION"));
-
-/// The answer to CSI 21 t is the window title as `ESC ] l <title> ESC \`: text a program chose,
-/// which must never be typed into the PTY (it could hold a command line).
-fn is_title_report(reply: &[u8]) -> bool {
-    matches!(reply, [0x1b, b']', b'l' | b'L', ..])
-}
-
 /// Most image data kept per pane, in bytes.
 const IMAGE_STORAGE: u64 = 64 * 1024 * 1024;
 /// Largest image sent to the window, in pixels (48 MB as RGBA, under the protocol's message limit).
@@ -115,7 +132,7 @@ struct PngDecoder;
 
 impl DecodePng for PngDecoder {
     fn decode_png<'alloc>(
-        &mut self,
+        &self,
         alloc: &'alloc Allocator<'_>,
         data: &[u8],
     ) -> Option<DecodedImage<'alloc>> {
@@ -155,7 +172,7 @@ fn decode<'alloc>(alloc: &'alloc Allocator<'_>, data: &[u8]) -> Option<DecodedIm
             png::ColorType::Grayscale => pixels.iter().flat_map(|&g| [g, g, g, 255]).collect(),
             png::ColorType::Indexed => return None,
         };
-        let mut bytes = Bytes::new_with_alloc(alloc, rgba.len()).ok()?;
+        let mut bytes = Bytes::new_zeroed_in(alloc, rgba.len()).ok()?;
         bytes.copy_from_slice(&rgba);
         Some(DecodedImage {
             width: frame.width,
@@ -172,74 +189,46 @@ impl VtEngine {
 
     /// `scrollback` is the most history to keep, in bytes.
     pub fn with_scrollback(cols: u16, rows: u16, scrollback: usize) -> Result<Self> {
-        let mut terminal = Terminal::new(TerminalOptions {
-            cols: cols.max(1),
-            rows: rows.max(1),
-            max_scrollback: scrollback.max(100_000),
-        })?;
+        prepare()?;
+        let mut terminal = Terminal::new(cols.max(1), rows.max(1))?;
+        // The engine's own history default is one page, so the limit is always set.
+        terminal.set_scrollback_max_bytes(scrollback.max(100_000))?;
         // Emoji sequences, flags and combining marks are one cell, as modern programs expect; a
         // program that does not want this can turn the mode off (DEC 2027).
         terminal.set_mode(Mode::GRAPHEME_CLUSTER, true)?;
-        let replies = Rc::new(RefCell::new(Vec::new()));
         // The unused glyph protocol would let output hold hundreds of MB per pane, and one APC
         // is bounded well under that: nothing in Seyal sends either.
-        terminal.set_glyph_protocol_enabled(false)?;
-        terminal.set_apc_max_bytes(Some(APC_MAX_BYTES))?;
-        let sink = Rc::clone(&replies);
-        terminal.on_pty_write(move |_, data| {
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if !is_title_report(data) {
-                    sink.borrow_mut().extend_from_slice(data);
-                }
-            }));
-        })?;
-        terminal.on_xtversion(|_| Some(XTVERSION))?;
+        terminal.enable_glyph_protocol(false)?;
+        terminal.set_apc_max_bytes(APC_MAX_BYTES)?;
+        // Answers made of text the program chose, or of what is on the screen, are never typed
+        // into the PTY. Off by default in the engine; said here so a new default cannot turn
+        // them on.
+        terminal.enable_title_report(false)?;
+        terminal.enable_xt_checksum_report(false)?;
+        let replies = Rc::new(RefCell::new(Vec::new()));
         let bell = Rc::new(Cell_::new(false));
-        let rang = Rc::clone(&bell);
-        terminal.on_bell(move |_| rang.set(true))?;
         let clipboard = Rc::new(RefCell::new(Vec::new()));
-        let queue = Rc::clone(&clipboard);
-        terminal.on_clipboard_write(move |_, write| {
-            // A panic must not unwind into the library's C frames.
-            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                use libghostty_vt::terminal::ClipboardLocation;
-                if write.location() != ClipboardLocation::Standard {
-                    return;
-                }
-                for c in write.contents() {
-                    let mut q = queue.borrow_mut();
-                    if c.mime == "text/plain"
-                        && !c.data.is_empty()
-                        && c.data.len() <= super::api::MAX_CLIPBOARD_BYTES
-                        && q.len() < super::api::MAX_CLIPBOARD_QUEUE
-                    {
-                        q.push(c.data.to_owned());
-                    }
-                }
-            }));
-            Ok(())
-        })?;
-        // Full-screen programs such as vim wait for this reply at start-up.
-        terminal.on_device_attributes(|_| {
-            Some(DeviceAttributes {
-                primary: PrimaryDeviceAttributes::new(
-                    ConformanceLevel::VT220,
-                    &[DeviceAttributeFeature::ANSI_COLOR],
-                ),
-                secondary: SecondaryDeviceAttributes {
-                    device_type: DeviceType::VT220,
-                    firmware_version: 1,
-                    rom_cartridge: 0,
-                },
-                tertiary: TertiaryDeviceAttributes { unit_id: 0 },
-            })
-        })?;
         // Window size queries answer from the grid and the cell size the window last reported.
         let size_report = Rc::new(Cell_::new(None));
-        let size = Rc::clone(&size_report);
-        terminal.on_size(move |_| size.get())?;
-        // The decoder and storage limit switch the kitty graphics protocol on.
-        graphics::set_png_decoder(Some(Box::new(PngDecoder)))?;
+        // Only these reach Seyal. Clipboard reads, notifications, window resizes, progress and
+        // program status are not registered, so the engine ignores or refuses them.
+        terminal
+            .register_effects(Host {
+                replies: Rc::clone(&replies),
+                bell: Rc::clone(&bell),
+                clipboard: Rc::clone(&clipboard),
+                size: Rc::clone(&size_report),
+            })?
+            .with_on_pty_write()?
+            .with_on_xtversion()?
+            .with_on_bell()?
+            .with_on_clipboard_write()?
+            .with_on_device_attributes()?
+            .with_on_size()?;
+        // Images come in the terminal's own stream: a program (or a remote host) must not name a
+        // file or shared memory of this machine for the engine to read.
+        terminal.allow_kitty_image_from_file(false)?;
+        terminal.allow_kitty_image_from_shared_mem(false)?;
         terminal.set_kitty_image_storage_limit(IMAGE_STORAGE)?;
         Ok(Self {
             terminal,
@@ -319,7 +308,7 @@ impl VtEngine {
         let Ok(y) = self.terminal.cursor_y() else {
             return;
         };
-        let here = Point::Active(PointCoordinate {
+        let here = Point::Active(Coordinate {
             x: 0,
             y: u32::from(y),
         });
@@ -356,7 +345,7 @@ impl VtEngine {
         let (Ok(x), Ok(y)) = (self.terminal.cursor_x(), self.terminal.cursor_y()) else {
             return;
         };
-        let here = Point::Active(PointCoordinate { x, y: u32::from(y) });
+        let here = Point::Active(Coordinate { x, y: u32::from(y) });
         let Some(prompt) = self.prompts.last_mut().filter(|p| !p.ran) else {
             return;
         };
@@ -368,7 +357,7 @@ impl VtEngine {
     /// Where the command line being typed starts, in viewport cells.
     fn input_cell(&mut self) -> Option<Cursor> {
         let prompt = self.prompts.last().filter(|p| !p.ran && p.exit.is_none())?;
-        let at = prompt.input.as_ref()?.point(PointSpace::Viewport).ok()??;
+        let at = prompt.input.as_ref()?.point(Space::Viewport).ok()??;
         Some(Cursor {
             x: at.x,
             y: u16::try_from(at.y).ok()?,
@@ -379,11 +368,11 @@ impl VtEngine {
     fn prompt_rows(&mut self) -> Vec<u32> {
         // History the scrollback limit has dropped takes its marks with it.
         self.prompts
-            .retain(|p| p.at.point(PointSpace::Screen).is_ok_and(|p| p.is_some()));
+            .retain(|p| p.at.point(Space::Screen).is_ok_and(|p| p.is_some()));
         let mut rows: Vec<u32> = self
             .prompts
             .iter()
-            .filter_map(|p| p.at.point(PointSpace::Screen).ok().flatten())
+            .filter_map(|p| p.at.point(Space::Screen).ok().flatten())
             .map(|p| p.y)
             .collect();
         rows.sort_unstable();
@@ -406,7 +395,11 @@ impl VtEngine {
         // this linear however many placements a program makes.
         let mut grids: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
         let mut first_grid: HashMap<u32, (u32, u32)> = HashMap::new();
-        for layer in [Layer::BelowBg, Layer::BelowText, Layer::AboveText] {
+        for layer in [
+            Layer::BELOW_BACKGROUND,
+            Layer::BELOW_TEXT,
+            Layer::ABOVE_TEXT,
+        ] {
             let mut placements = self.placements.update(&graphics)?;
             placements.set_layer(layer)?;
             while let Some(p) = placements.next() {
@@ -422,27 +415,26 @@ impl VtEngine {
                 let Some(image) = graphics.image(id) else {
                     continue;
                 };
-                let info = p.placement_render_info(&image, &self.terminal)?;
-                if !info.viewport_visible || info.pixel_width == 0 || info.pixel_height == 0 {
+                let info = p.render_info(&image, &self.terminal)?;
+                let (size, source) = (info.pixel_size, info.source_rect);
+                let Some(at) = info.viewport else {
+                    continue;
+                };
+                if size.width == 0 || size.height == 0 {
                     continue;
                 }
                 out.push(ImagePlacement {
                     id,
                     generation: image.generation()?,
-                    col: info.viewport_col,
-                    row: info.viewport_row,
+                    col: at.col,
+                    row: at.row,
                     x_offset: p.x_offset()?,
                     y_offset: p.y_offset()?,
-                    width: info.pixel_width,
-                    height: info.pixel_height,
-                    cols: info.grid_cols,
-                    rows: info.grid_rows,
-                    source: [
-                        info.source_x,
-                        info.source_y,
-                        info.source_width,
-                        info.source_height,
-                    ],
+                    width: size.width,
+                    height: size.height,
+                    cols: info.grid_size.cols,
+                    rows: info.grid_size.rows,
+                    source: [source.x, source.y, source.width, source.height],
                     z: p.z()?,
                 });
             }
@@ -502,21 +494,17 @@ impl VtEngine {
 }
 
 /// First and last cell, in whole-screen coordinates, of the unit at `at`.
-fn span(
-    terminal: &Terminal<'_, '_>,
-    at: GridRef<'_>,
-    unit: SelectUnit,
-) -> Result<[PointCoordinate; 2]> {
-    let place = |r: &GridRef<'_>| -> Result<PointCoordinate> {
+fn span(terminal: &Terminal<'_>, at: GridRef<'_>, unit: SelectUnit) -> Result<[Coordinate; 2]> {
+    let place = |r: &GridRef<'_>| -> Result<Coordinate> {
         Ok(terminal
-            .point_from_grid_ref(r, PointSpace::Screen)?
-            .unwrap_or(PointCoordinate { x: 0, y: 0 }))
+            .point_from_grid_ref(*r, Space::Screen)?
+            .unwrap_or(Coordinate { x: 0, y: 0 }))
     };
     let here = place(&at)?;
     let selection = match unit {
         SelectUnit::Cell => None,
-        SelectUnit::Word => terminal.select_word(SelectWordOptions::new(at))?,
-        SelectUnit::Line => terminal.select_line(SelectLineOptions::new(at))?,
+        SelectUnit::Word => terminal.select_word(at).finish()?,
+        SelectUnit::Line => terminal.select_line(at).finish()?,
     };
     // A blank cell has no word; it stands for itself.
     Ok(match selection {
@@ -532,6 +520,7 @@ fn rgb(c: RgbColor) -> Rgb {
 mod diacritics;
 mod engine_impl;
 mod guard;
+mod host;
 mod keys;
 mod placeholder;
 #[cfg(test)]
