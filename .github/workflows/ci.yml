@@ -11,16 +11,53 @@ on:
   merge_group:
 
 concurrency:
-  # Pull request runs share a group per ref, so a newer commit cancels the superseded run. Each
-  # push to main gets its own group: a shared one would drop the waiting run when a third arrives.
-  group: ci-quick-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Pull request runs share a group per ref, so a newer commit cancels the superseded run. Merge queue runs
+  # share one group, so a rebuilt queue entry cancels the run it replaces. That is safe ONLY while the ruleset's
+  # merge queue build concurrency is 1; with more, queued pull requests would cancel each other.
+  # Each push to main gets its own group: a shared one would drop the waiting run when a third arrives.
+  group: ci-quick-${{ github.event_name == 'pull_request' && github.ref || github.event_name == 'merge_group' && 'merge-queue' || github.sha }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: "0"
 
 jobs:
+  plan:
+    # Decides what is due. It fails open: whatever cannot be worked out runs.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      macos: ${{ steps.plan.outputs.macos }}
+      website: ${{ steps.plan.outputs.website }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false, fetch-depth: 0 }
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'macos') }}
+          BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          macos=true
+          if [ "$EVENT" = pull_request ] && [ "$LABELLED" != true ]; then
+            macos=false
+          elif [ "$EVENT" = push ]; then
+            # A commit that the merge queue already tested is not tested again.
+            queued=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$GITHUB_SHA&event=merge_group&status=success" --jq .total_count) || queued=0
+            [ "$queued" -gt 0 ] 2>/dev/null && macos=false
+          fi
+          website=true
+          if changed=$(git diff --name-only "$BASE_REF...$GITHUB_SHA"); then
+            grep -qE '^(website/|docs/|\.github/|scripts/|Makefile$)' <<< "$changed" || website=false
+          fi
+          echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
+          echo "website=$website" | tee -a "$GITHUB_OUTPUT"
+
   hygiene:
     runs-on: ubuntu-latest
     permissions:
@@ -34,7 +71,9 @@ jobs:
 
   test:
     name: test (macos-15)
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')
+    needs: plan
+    # Also runs when `plan` failed, so a broken plan never skips the tests.
+    if: "!cancelled() && needs.plan.outputs.macos != 'false'"
     runs-on: macos-15
     timeout-minutes: 25
     permissions:
@@ -42,13 +81,21 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with: { persist-credentials: false }
-      - uses: ./.github/actions/setup-native
-      - run: cargo clippy --release --locked --workspace --lib --bins -- -D warnings -D unreachable_pub
-      - run: cargo clippy --release --locked -p seyal-term --features latency-bench --all-targets -- -D warnings
-      - run: cargo clippy --release --locked -p seyal-term --features latency-bench --bins -- -D warnings -D unreachable_pub
-      - run: scripts/test.sh --release --locked --no-fail-fast --workspace --lib --bins
-      - run: scripts/test.sh --release --locked --no-fail-fast -p seyal-core --test workspace_names
-      - run: scripts/test.sh --release --locked -p seyal-term --features latency-bench --bin seyal-latency-bench
+      - uses: ./.github/actions/macos-tests
+
+  test-retry:
+    # One retry when GitHub cancels the macOS job (no runner, or the job timeout). A failing test is never retried.
+    name: test (macos-15) retry
+    needs: test
+    if: "!cancelled() && needs.test.result == 'cancelled'"
+    runs-on: macos-15
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: ./.github/actions/macos-tests
 
   test-linux:
     # Early signal on pull requests while the macOS job waits for the merge queue: the same lints and tests on Linux.
@@ -90,6 +137,8 @@ jobs:
       - run: make site-blog-check
 
   site-e2e:
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.website != 'false'"
     # Browser checks for the website: CSP, keyboard, palette, axe, analytics variants.
     # Playwright runs with retries 0 and failOnFlakyTests (playwright.config.ts): a test that passes only on a retry fails.
     # Home screenshots are not re-encoded here: `node scripts/make-images.mjs --check` is verified on macOS only (ASSETS.md).
@@ -134,6 +183,8 @@ jobs:
           retention-days: 7
 
   site-quality:
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.website != 'false'"
     # Heavy website checks: Lighthouse gates on the production build, WebKit and Firefox smoke, and the visual-regression
     # run in the pinned Playwright container. The baselines are linux/amd64 (website/README.md, "Visual regression"), which is
     # what this runner is. Lighthouse and the visual baselines are lab measurements on a shared runner: read the artifacts
@@ -186,9 +237,8 @@ jobs:
       contents: read
 
   ci-gate:
-    # Fails unless each blocking job passed. The only skip accepted is the macOS job on a pull request without the
-    # `macos` label. `always()` keeps the gate from being skipped itself, which GitHub would report as a pass.
-    needs: [hygiene, test, docs, security]
+    # Fails unless each blocking job passed. The only skip accepted is the macOS job when `plan` says it is not due. `always()` keeps the gate from being skipped itself, which GitHub would report as a pass.
+    needs: [plan, hygiene, test, test-retry, docs, security]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -199,9 +249,10 @@ jobs:
         env:
           HYGIENE: ${{ needs.hygiene.result }}
           MACOS_TEST: ${{ needs.test.result }}
+          MACOS_RETRY: ${{ needs.test-retry.result }}
           DOCS: ${{ needs.docs.result }}
           SECURITY: ${{ needs.security.result }}
-          MACOS_EXPECTED: ${{ github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos') }}
+          MACOS_EXPECTED: ${{ needs.plan.outputs.macos != 'false' }}
         run: |
           failed=0
           require() {
@@ -212,7 +263,9 @@ jobs:
           require docs "$DOCS"
           require security "$SECURITY"
           if [ "$MACOS_EXPECTED" = false ] && [ "$MACOS_TEST" = skipped ]; then
-            echo "test (macos-15): not due on this pull request"
+            echo "test (macos-15): not due for this run"
+          elif [ "$MACOS_TEST" = cancelled ]; then
+            require "test (macos-15) retry" "$MACOS_RETRY"
           else
             require "test (macos-15)" "$MACOS_TEST"
           fi

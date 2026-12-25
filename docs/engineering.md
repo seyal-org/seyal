@@ -42,8 +42,10 @@ workspace-name action regression tests and shipped-code lints) is scarce, so it 
 Linux for early signal (not required; it omits the latency-bench run). Add the `macos` label to a pull request to run
 the real macOS job on it, on that and every later push. Adding or removing any label restarts the pull request's CI.
 A merge that bypasses the queue lands without any earlier macOS run unless the pull request carried the label, so
-add it before such a merge. A newer commit cancels the previous run for that pull request; runs for pushes to `main`
-and merge queue runs are never cancelled. The release workflow refuses to build unless both required checks
+add it before such a merge. A newer commit cancels the previous run for that pull request, and a rebuilt merge queue entry cancels the run it
+replaces (this needs merge queue build concurrency 1); runs for pushes to `main` are never cancelled. A push to `main`
+skips the macOS job when the merge queue already passed that commit. A cancelled macOS job is retried once. Website
+browser jobs run only when website, docs, script or workflow files changed. The release workflow refuses to build unless both required checks
 succeeded for the released commit (`REQUIRED_CHECKS` in `release.yml`).
 
 [Extended CI](../.github/workflows/ci-extended.yml) runs Mondays at 03:23 UTC and on manual dispatch.

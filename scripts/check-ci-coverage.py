@@ -90,6 +90,8 @@ def ci_commands(ci, workflows=None, visited=None):
         # Only the bare expression, or that expression widened with `|| ...`, qualifies: `&& false` never runs.
         cond_job = job_keys.get("if", "")
         queue_job = cond_job == "github.event_name != 'pull_request'" or cond_job.startswith("github.event_name != 'pull_request' || ")
+        # ci.yml's macOS job: `plan` turns it off only where the commit is tested elsewhere, and a failed plan runs it.
+        queue_job = queue_job or cond_job == "!cancelled() && needs.plan.outputs.macos != 'false'"
         if job_keys.get("continue-on-error", "").lower() == "true" or ("if" in job_keys and not queue_job):
             continue
         follow(job_keys.get("uses", ""))
@@ -236,6 +238,8 @@ def self_test():
     assert f(block) == [], f(block)
     queue = ok.replace("    runs-on: x\n", "    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'macos')\n    runs-on: x\n")
     assert f(queue) == [], f(queue)
+    planned = ok.replace("    runs-on: x\n", "    if: \"!cancelled() && needs.plan.outputs.macos != 'false'\"\n    runs-on: x\n")
+    assert f(planned) == [], f(planned)
     platform = ok.replace("      - run: sh scripts/a.sh", "      - if: runner.os == 'Linux'\n        run: sh scripts/a.sh")
     assert f(platform) == [], f(platform)
     assert problems("all:\n\t@x\n", ok, W), "a Makefile without a check recipe must fail"
