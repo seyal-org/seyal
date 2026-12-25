@@ -105,15 +105,7 @@ impl Fixture {
             _ => unreachable!(),
         };
         std::fs::write(home.join(rc.0), rc.1).unwrap();
-        // SAFETY: every test that reads or writes these variables holds ENV_LOCK.
-        unsafe {
-            std::env::set_var("SHELL", shell);
-            std::env::set_var("HOME", &home);
-            std::env::remove_var("ZDOTDIR");
-            // The runner may itself be inside a Seyal pane or another terminal that sets it.
-            std::env::remove_var("TERM_PROGRAM");
-            std::env::set_var("SEYAL_CLI", env!("CARGO_BIN_EXE_seyalctl"));
-        }
+        use_shell(shell, &home);
         let rt = Runtime::with_state(Some(root.join("state/terminal-runtime.json")));
         let ws = s(&ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"]);
         let t = ok(
@@ -144,6 +136,20 @@ impl Fixture {
 
     fn prompts(&self, sid: &str) -> Value {
         ok(&self.rt, "session.prompts", json!({"session": sid}))
+    }
+}
+
+/// Points the next panes at `shell` with `home` as the home directory. The caller holds ENV_LOCK.
+fn use_shell(shell: &str, home: &Path) {
+    // SAFETY: every test that reads or writes these variables holds ENV_LOCK.
+    unsafe {
+        std::env::set_var("SHELL", shell);
+        std::env::set_var("HOME", home);
+        std::env::remove_var("ZDOTDIR");
+        std::env::remove_var("XDG_CONFIG_HOME");
+        // The runner may itself be inside a Seyal pane or another terminal that sets it.
+        std::env::remove_var("TERM_PROGRAM");
+        std::env::set_var("SEYAL_CLI", env!("CARGO_BIN_EXE_seyalctl"));
     }
 }
 
@@ -791,13 +797,7 @@ fn a_kube_pane_reports_a_changed_kubeconfig_in_real_shells() {
             format!("function _h --on-event fish_prompt\n  test -e '{flag}'; and set -gx KUBECONFIG /from/hook\nend\n"),
         )
         .unwrap();
-        // SAFETY: every test that reads or writes these variables holds ENV_LOCK.
-        unsafe {
-            std::env::set_var("SHELL", shell);
-            std::env::set_var("HOME", &home);
-            std::env::remove_var("ZDOTDIR");
-            std::env::remove_var("XDG_CONFIG_HOME");
-        }
+        use_shell(shell, &home);
         let kubectl = root.join("kubectl");
         std::fs::write(
             &kubectl,
