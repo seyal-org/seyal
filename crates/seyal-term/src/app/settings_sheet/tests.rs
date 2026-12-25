@@ -754,32 +754,34 @@ fn command_chords_never_type_and_keep_their_meaning() {
     assert!(app.overlay == Overlay::None);
 }
 
-/// The settings that keep "Reset all…" available, so a failure names them.
-fn resettable(app: &App) -> Vec<String> {
-    sheet(app)
-        .model
-        .settings
-        .iter()
-        .filter(|s| s.changed && !s.consent)
-        .map(|s| format!("{} = {}", s.key, value(app, &s.key)))
-        .collect()
+// Font widths differ by platform, so "Reset all…" is not always on screen at the end of the list.
+fn scroll_to_reset_all(app: &mut App) {
+    let last = app.settings_built().unwrap().last_item;
+    for item in (0..=last).rev() {
+        let sheet = app.settings_sheet.as_mut().unwrap();
+        sheet.scroll = item;
+        sheet.scroll_px = 0.0;
+        let (tree, _) = app.settings_tree();
+        if tree.iter().any(|h| h.label == "Reset all…") {
+            return;
+        }
+    }
+    panic!("Reset all is not shown at any scroll position");
 }
 
 #[test]
 fn reset_all_is_unavailable_when_nothing_changed() {
     let mut app = open();
-    let reset_all = Target::Config(model::ConfigAction::ResetAll);
     let enabled = |app: &App| {
         let (tree, _) = app.settings_tree();
         tree.iter()
             .any(|h| h.target == Target::Config(model::ConfigAction::ResetAll) && !h.disabled)
     };
-    scroll_to_end(&mut app);
-    assert!(!enabled(&app), "changed: {:?}", resettable(&app));
+    scroll_to_reset_all(&mut app);
+    assert!(!enabled(&app));
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
-    scroll_to_end(&mut app);
+    scroll_to_reset_all(&mut app);
     assert!(enabled(&app));
-    let _ = reset_all;
 }
 
 #[test]
@@ -1025,21 +1027,17 @@ fn a_pasted_line_is_cut_to_the_room_in_the_field_and_loses_hidden_characters() {
 #[test]
 fn reset_all_looks_and_is_disabled_when_nothing_changed() {
     let mut app = open();
-    scroll_to_end(&mut app);
+    scroll_to_reset_all(&mut app);
     let (tree, _) = app.settings_tree();
     let b = tree.iter().find(|h| h.label == "Reset all…").unwrap();
-    assert!(
-        b.disabled && b.description.contains("Unavailable"),
-        "changed: {:?}",
-        resettable(&app)
-    );
+    assert!(b.disabled && b.description.contains("Unavailable"));
     assert!(
         !app.settings_hits()
             .iter()
             .any(|h| h.target == Target::Config(model::ConfigAction::ResetAll))
     );
     app.settings_activate(Target::Toggle("term.cursor_blink".into()));
-    scroll_to_end(&mut app);
+    scroll_to_reset_all(&mut app);
     let (tree, _) = app.settings_tree();
     assert!(
         !tree
@@ -1050,7 +1048,7 @@ fn reset_all_looks_and_is_disabled_when_nothing_changed() {
     );
     // And the accessibility node says so.
     let mut app = open();
-    scroll_to_end(&mut app);
+    scroll_to_reset_all(&mut app);
     let (hits, _) = app.settings_tree();
     let mut ids = accessibility::AccessibilityIds::default();
     let update = accessibility::accessibility_tree(
