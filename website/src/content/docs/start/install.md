@@ -3,7 +3,7 @@ title: "Install Seyal"
 description: "Install, verify, update, and remove the Apple Silicon desktop app."
 ---
 
-Seyal currently has no public release available. The alpha build is a contributor-only draft on GitHub; public beta and stable downloads will be available after their release gates are complete. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
+Beta builds are early test releases, listed as pre-releases on the [GitHub releases page](https://github.com/seyal-org/seyal/releases) once published. They are not signed with an Apple Developer ID or notarized, so macOS blocks them on first launch; read the release notes before installing. There is no stable release yet. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
 
 ## Check your Mac
 
@@ -30,7 +30,7 @@ A matching checksum shows that your download is the same file as the one publish
 
 ## Homebrew
 
-**Not in a public release yet.** Beta and stable releases will have separate casks. Alpha is distributed only as a contributor-only draft ZIP.
+Beta and stable releases have separate casks; there is no stable release yet. Alpha is distributed only as a contributor-only draft ZIP.
 
 Beta:
 
