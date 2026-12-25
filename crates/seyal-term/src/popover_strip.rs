@@ -1,6 +1,6 @@
 //! Drawing of the pane-close dialog and the undo toast (see `pane_close.rs`), on the kit.
 
-use super::{Colors, text};
+use super::{Colors, remember_box, text};
 use crate::app::App;
 use crate::app::gpu::{UiScene, UiShape};
 use crate::app::kit::{
@@ -116,15 +116,13 @@ fn draw_dialog(app: &App, scene: &mut UiScene, l: &Layout, colors: &Colors) {
         None,
         colors.chrome,
     );
-    if let Some(link) = l.link {
-        pill_button(
+    if let Some(rect) = l.remember {
+        remember_box(
             scene,
-            link,
-            "Don\u{2019}t ask again",
-            ButtonKind::Plain,
-            state(Focus::Link),
-            None,
-            colors.chrome,
+            rect,
+            strip.dont_ask,
+            strip.focus == Focus::Remember,
+            colors,
         );
     }
     // The entry: the scrim fades, the panel drops in on the spring (the design's `drop`).

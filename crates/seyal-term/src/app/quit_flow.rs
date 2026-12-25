@@ -227,12 +227,8 @@ impl App {
             }
             quit::Outcome::Settings => {
                 self.close_quit_dialog();
-                // The setting is edited in Settings; until that window is the one place, the
-                // palette's parameter prompt edits the same key.
-                self.open_palette_for("settings.set");
-                self.param_values
-                    .insert("key".into(), json!("quit.behavior"));
-                self.param_index = 1;
+                // Settings, searched to the setting that decides what quitting does.
+                self.open_settings(Some("quit.behavior"));
             }
         }
         self.force_dirty = true;
