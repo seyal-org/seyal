@@ -8,6 +8,8 @@
 
 use std::ffi::OsStr;
 
+use crate::ClientError;
+
 const fn equals(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
@@ -59,17 +61,28 @@ pub fn in_foreign_pane() -> bool {
     foreign(
         RELEASE,
         std::env::var_os(PANE_CHANNEL_VAR).as_deref(),
-        std::env::var_os("SEYAL_PANE_TOKEN").is_some()
-            || std::env::var_os("SEYAL_SESSION").is_some(),
+        std::env::var_os("SEYAL_SESSION").is_some(),
     )
 }
 
 /// Whether a refusal of `token` is expected and to be ignored: it is the token of another
-/// app's pane, which only that app's service knows. The program then goes on as one that holds
-/// no pane token. The token is always presented first, so a tool that was handed only the token
-/// of one of our own panes keeps that pane's limits.
-pub fn refused_elsewhere(token: &str) -> bool {
-    in_foreign_pane() && std::env::var("SEYAL_PANE_TOKEN").is_ok_and(|pane| pane == token)
+/// app's pane, which only that app's service knows, so the program goes on as one outside any
+/// pane. Only the service's `auth_failed` counts, never a busy reply or a broken link. A token
+/// is always presented first, and one handed on without its pane's session keeps failing as
+/// it did.
+pub fn refused_elsewhere(token: &str, error: &ClientError) -> bool {
+    matches!(error, ClientError::Service(e) if e.code == "auth_failed")
+        && in_foreign_pane()
+        && std::env::var("SEYAL_PANE_TOKEN").is_ok_and(|pane| pane == token)
+}
+
+/// The pane this program runs in, if it is one of this build's app: pane ids are per service,
+/// so another app's id would name an unrelated pane here.
+pub fn pane_id() -> Option<String> {
+    if in_foreign_pane() {
+        return None;
+    }
+    std::env::var("SEYAL_PANE").ok()
 }
 
 fn foreign(release: bool, marker: Option<&OsStr>, in_pane: bool) -> bool {

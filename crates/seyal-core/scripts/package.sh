@@ -3,7 +3,8 @@
 # .sha256 beside it. The archive holds the binaries, SHA256SUMS of every file, VERSION and the
 # SBOM.cdx.json, THIRD_PARTY_NOTICES.txt, PROVENANCE.json and the offline install.sh / uninstall.sh. Unsigned: signing and notarization are a release step.
 #   package.sh [--bin-dir DIR] [--out DIR] [--version V]
-# --bin-dir uses already built binaries instead of building.
+# --bin-dir uses already built binaries instead of building. For a release they must have been
+# built with SEYAL_CHANNEL=release: the channel is compiled in.
 set -eu
 # A distributable archive is the released install, not a development build.
 export SEYAL_CHANNEL=release

@@ -205,7 +205,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                 && let Ok(token) =
                     std::env::var("SEYAL_TOKEN").or_else(|_| std::env::var("SEYAL_PANE_TOKEN"))
                 && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
-                && !seyal_client::channel::refused_elsewhere(&token)
+                && !seyal_client::channel::refused_elsewhere(&token, &e)
             {
                 return Err(e.into());
             }
@@ -406,7 +406,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         "agent" if args.as_slice().first().is_some_and(|a| a == "report") => {
             // seyalctl agent report <state> [message...]: this pane's own status (needs $SEYAL_PANE).
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(state), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
+            let (Some(state), Some(pane)) = (rest.first(), seyal_client::channel::pane_id()) else {
                 eprintln!(
                     "usage: seyalctl agent report <working|idle|blocked|done|failed> [message]  (run inside a Seyal pane)"
                 );
@@ -435,7 +435,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
             // about state (most notification types) changes nothing and exits 0.
             let rest: Vec<String> = args.skip(1).collect();
             let (Some(kind), Some(event), Some(pane)) =
-                (rest.first(), rest.get(1), std::env::var("SEYAL_PANE").ok())
+                (rest.first(), rest.get(1), seyal_client::channel::pane_id())
             else {
                 eprintln!(
                     "usage: seyalctl agent hook <kind> <event>  (hook JSON on stdin; inside a Seyal pane)"
@@ -495,7 +495,7 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
         "agent" if args.as_slice().first().is_some_and(|a| a == "subagent") => {
             // seyalctl agent subagent start|stop: an agent hook's JSON arrives on stdin.
             let rest: Vec<String> = args.skip(1).collect();
-            let (Some(event), Some(pane)) = (rest.first(), std::env::var("SEYAL_PANE").ok()) else {
+            let (Some(event), Some(pane)) = (rest.first(), seyal_client::channel::pane_id()) else {
                 eprintln!(
                     "usage: seyalctl agent subagent <start|stop>  (hook JSON on stdin; inside a Seyal pane)"
                 );
@@ -666,7 +666,7 @@ fn connect_with(
     // Inside a pane: the pane's own token limits this connection to that pane and session.
     if let Some(token) = std::env::var_os("SEYAL_PANE_TOKEN").and_then(|t| t.into_string().ok())
         && let Err(e) = c.call("core.auth", serde_json::json!({"token": token}))
-        && !seyal_client::channel::refused_elsewhere(&token)
+        && !seyal_client::channel::refused_elsewhere(&token, &e)
     {
         eprintln!("{e}");
         std::process::exit(4)

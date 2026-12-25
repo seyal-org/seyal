@@ -56,7 +56,8 @@ A build from source is a **development build** unless you ask otherwise (not in 
 2026.12.16). It runs beside an installed Seyal and shares none of its shells or settings: the app is
 "Seyal Dev" (`dev.seyal.term.dev`, amber icon), and it uses `seyal-dev` for its socket and config
 directories, `~/.local/state/seyal-dev-next` for state and `seyal-dev` for the command-line link.
-It does not register itself with agents; `seyalctl setup` adds it as `seyal-dev` if you want that.
+It does not register itself with agents. If you want that, run `make build`, start Seyal Dev, then
+`SEYAL_MCP_ALLOW_BUILD_PATH=1 ./target/release/seyalctl setup` adds it as `seyal-dev`.
 To start from your own settings, copy `~/.config/seyal/config.toml` to
 `~/.config/seyal-dev/config.toml`. To build Seyal itself from source, add `CHANNEL=release`
 (`make bundle CHANNEL=release`), or set `SEYAL_CHANNEL=release` when calling `cargo` directly.

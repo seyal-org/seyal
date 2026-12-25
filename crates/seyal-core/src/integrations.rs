@@ -563,7 +563,7 @@ fn adapter_call(
                 if let Some(t) = &token {
                     match c.call("core.auth", serde_json::json!({"token": t})) {
                         Ok(granted) => authenticated = Some(granted),
-                        Err(_) if seyal_client::channel::refused_elsewhere(t) => token = None,
+                        Err(e) if seyal_client::channel::refused_elsewhere(t, &e) => token = None,
                         Err(e) => return Err(e.to_string()),
                     }
                 }
