@@ -570,7 +570,7 @@ fn remember_box(scene: &mut UiScene, rect: UiRect, ticked: bool, focused: bool, 
             scene,
             inset(boxed, 2.0, -1.0),
             "✓",
-            tokens::ON_LENS,
+            tokens::on_fill(colors.chrome.accent).0,
             11.0,
             true,
         );
