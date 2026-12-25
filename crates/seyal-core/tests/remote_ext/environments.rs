@@ -529,3 +529,74 @@ fn a_typed_ssh_to_a_protected_host_protects_the_pane_until_it_exits() {
     let after = ok(&r, "session.paste", paste);
     assert_ne!(after["protected"]["name"], "prod", "{after}");
 }
+
+/// Another user or port is still that machine; a label can come from the group; broadcast asks;
+/// the switch turns it off; and an unsaved host protects nothing.
+#[test]
+fn a_typed_ssh_protects_by_machine_and_only_saved_protected_ones() {
+    let (r, d) = rt_in("env-typed-machine");
+    let f = d.join("config.toml");
+    std::fs::write(
+        &f,
+        "version = 1\n[environments.prod]\ngroups = [\"Live\"]\n",
+    )
+    .unwrap();
+    ok(&r, "config.reload", json!({"path": f}));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    add(
+        &r,
+        "db",
+        "db-host",
+        json!({"user": "deploy", "group": "Live"}),
+    );
+    let shell = || {
+        let pane = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-i"]}));
+        (
+            pane["pane"].as_str().unwrap().to_owned(),
+            pane["session"].as_str().unwrap().to_owned(),
+        )
+    };
+    let run = |session: &str, name: &str| {
+        let line = format!("ssh -F /dev/null -o HostName=127.0.0.1 -p {port} root@{name}\n");
+        ok(
+            &r,
+            "session.send_text",
+            json!({"session": session, "text": line}),
+        );
+        listener.accept().unwrap().0
+    };
+    let paste = |session: &str| {
+        ok(
+            &r,
+            "session.paste",
+            json!({"session": session, "text": "one\ntwo\n"}),
+        )
+    };
+
+    let (pane, session) = shell();
+    let (_, other) = shell();
+    let _unsaved = run(&other, "elsewhere");
+    assert_ne!(paste(&other)["protected"]["name"], "prod");
+
+    let _saved = run(&session, "db-host.");
+    let asked = paste(&session);
+    assert_eq!(asked["protected"]["name"], "prod", "{asked}");
+
+    let tab = ok(&r, "panel.state", json!({}))["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["pane"] == pane.as_str())
+        .unwrap()["tab"]
+        .clone();
+    let asked = ok(&r, "tab.broadcast", json!({"tab": tab, "on": true}));
+    assert_eq!(asked["needs_confirm"], true, "{asked}");
+
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "connections.protection", "value": false}),
+    );
+    assert_eq!(paste(&session)["protected"], Value::Null);
+}

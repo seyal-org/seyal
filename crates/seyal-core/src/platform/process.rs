@@ -200,7 +200,10 @@ fn environ_bytes(pid: u32) -> Option<Vec<u8>> {
 /// `KERN_PROCARGS2`: the argument count (a native `int`), the executable path, NUL padding, the
 /// arguments, then the environment entries up to the first empty one.
 #[cfg(any(target_os = "macos", test))]
-fn procargs_env(raw: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+type ProcArgs<'a> = (Vec<&'a [u8]>, Vec<&'a [u8]>);
+
+#[cfg(any(target_os = "macos", test))]
+fn procargs(raw: &[u8]) -> Option<ProcArgs<'_>> {
     const INT: usize = 4;
     let argc = usize::try_from(i32::from_ne_bytes(raw.get(..INT)?.try_into().ok()?)).ok()?;
     let rest = &raw[INT..];
@@ -210,10 +213,16 @@ fn procargs_env(raw: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
         at += 1;
     }
     let mut fields = rest[at..].split(|&b| b == 0);
+    let mut args = Vec::new();
     for _ in 0..argc {
-        fields.next()?;
+        args.push(fields.next()?);
     }
-    Some(fields.take_while(|e| !e.is_empty()))
+    Some((args, fields.take_while(|e| !e.is_empty()).collect()))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn procargs_env(raw: &[u8]) -> Option<impl Iterator<Item = &[u8]>> {
+    procargs(raw).map(|(_, env)| env.into_iter())
 }
 
 #[cfg(target_os = "macos")]
@@ -228,6 +237,42 @@ fn environ_bytes(_pid: u32) -> Option<Vec<u8>> {
 
 #[cfg(not(any(target_os = "macos", target_os = "linux")))]
 fn environ_entries(_raw: &[u8]) -> Option<std::iter::Empty<&[u8]>> {
+    None
+}
+
+/// The arguments `pid` was started with, program first, each as the process received it (a command
+/// line joined by `ps` cannot be split back). Untrusted text that may hold credentials. `None`
+/// when the process is gone or the system refuses the read.
+#[cfg(target_os = "linux")]
+pub(crate) fn argv(pid: u32) -> Option<Vec<String>> {
+    use std::io::Read;
+    let mut raw = Vec::new();
+    std::fs::File::open(format!("/proc/{pid}/cmdline"))
+        .ok()?
+        .take(MAX_ENVIRON_BYTES as u64)
+        .read_to_end(&mut raw)
+        .ok()?;
+    let raw = raw.strip_suffix(&[0]).unwrap_or(&raw);
+    (!raw.is_empty()).then(|| {
+        raw.split(|&b| b == 0)
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect()
+    })
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn argv(pid: u32) -> Option<Vec<String>> {
+    let raw = environ_bytes(pid)?;
+    let (args, _) = procargs(&raw)?;
+    Some(
+        args.iter()
+            .map(|a| String::from_utf8_lossy(a).into_owned())
+            .collect(),
+    )
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn argv(_pid: u32) -> Option<Vec<String>> {
     None
 }
 

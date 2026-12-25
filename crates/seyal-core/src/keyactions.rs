@@ -369,16 +369,6 @@ pub(crate) fn foreground_of(session: &crate::session::Session) -> (bool, Option<
     (busy, front.filter(|_| busy).and_then(command_name))
 }
 
-/// The command line of a process group leader. Untrusted text, possibly holding credentials:
-/// redact before reading it, and never show it.
-pub(crate) fn command_line(pgid: i32) -> Option<String> {
-    let mut c = crate::childenv::command("ps");
-    c.args(["-ww", "-o", "args=", "-p", &pgid.to_string()]);
-    let out = crate::childenv::run_output(c, crate::childenv::PS_TIMEOUT, 1 << 16).ok()?;
-    (out.success() && out.complete)
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-}
-
 /// The command name of a process group leader, as `ps` reports it (no path), made printable and
 /// bounded: what a process calls itself is untrusted text.
 pub(crate) fn command_name(pgid: i32) -> Option<String> {

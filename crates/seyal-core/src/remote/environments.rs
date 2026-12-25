@@ -404,8 +404,13 @@ impl crate::runtime::Runtime {
             return Ok(());
         }
         for session in sessions {
-            if let Some(label) = self.session_protection(session)
-                && !self.reaches_protected(caller, Some(session))
+            // A pane's own credential reaches its own labelled pane, never a machine someone
+            // typed `ssh` to from it.
+            let labelled = self
+                .session_environment(session)
+                .is_some_and(|name| self.label_protected(&name));
+            if !self.reaches_protected(caller, labelled.then_some(session.as_str()))
+                && let Some(label) = self.session_protection(session)
             {
                 return Err(Self::protected_refusal(method, session, &label));
             }

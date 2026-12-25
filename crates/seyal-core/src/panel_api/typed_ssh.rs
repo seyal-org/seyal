@@ -13,27 +13,20 @@ pub(super) struct Destination {
     pub host: String,
     pub user: Option<String>,
     pub port: Option<u16>,
+    /// `-o HostName=`: where the connection goes instead of `host`.
+    pub hostname: Option<String>,
 }
 
 /// Options that take no argument.
-const FLAGS: &str = "46AaCfgKkMNnqsTtvXxYy";
+const FLAGS: &str = "46AaCfgKkMnqsTtvXxYy";
 /// Options that take one.
 const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpRSw";
-/// `-o` keys whose value is a command line: its words cannot be told apart from ssh's own once
-/// the process table has joined them.
-const COMMAND_OPTIONS: [&str; 4] = [
-    "proxycommand",
-    "localcommand",
-    "remotecommand",
-    "knownhostscommand",
-];
-
-/// The destination of an `ssh` command line (program first). `None` for a call that opens no
-/// session of its own (`-G`, `-V`, `-Q`, `-W`, `-O`), for an option this does not know, and for a
-/// destination that is not a plain name or address.
-pub(super) fn parse(line: &str) -> Option<Destination> {
-    let mut words = line.split_whitespace().skip(1);
-    let (mut target, mut user, mut port) = (None, None, None);
+/// The destination of an `ssh` argument list (program first). `None` for a call that opens no
+/// session in this terminal (`-G`, `-N`, `-V`, `-Q`, `-W`, `-O`), for an option this does not
+/// know, and for a destination that is not a plain name or address.
+pub(super) fn parse(argv: &[String]) -> Option<Destination> {
+    let mut words = argv.iter().skip(1).map(String::as_str);
+    let (mut target, mut user, mut port, mut hostname) = (None, None, None, None);
     let mut options = true;
     while let Some(word) = words.next() {
         if options && word == "--" {
@@ -51,7 +44,7 @@ pub(super) fn parse(line: &str) -> Option<Destination> {
             if FLAGS.contains(letter) {
                 continue;
             }
-            if !WITH_VALUE.contains(letter) || letter == 'O' {
+            if !WITH_VALUE.contains(letter) || matches!(letter, 'O' | 'Q' | 'W') {
                 return None;
             }
             let rest = &letters[at + letter.len_utf8()..];
@@ -60,9 +53,12 @@ pub(super) fn parse(line: &str) -> Option<Destination> {
                 'l' => user = Some(value.to_owned()),
                 'p' => port = Some(value.parse().ok()?),
                 'o' => {
-                    let key = value.split('=').next().unwrap_or("").to_ascii_lowercase();
-                    if COMMAND_OPTIONS.contains(&key.as_str()) {
-                        return None;
+                    // `Key=value`, `Key value` and `Key = value` are all accepted by ssh.
+                    let gap = |c: char| c == '=' || c.is_whitespace();
+                    if let Some((key, v)) = value.trim().split_once(gap)
+                        && key.eq_ignore_ascii_case("hostname")
+                    {
+                        hostname = plain(v.trim_matches(gap));
                     }
                 }
                 _ => {}
@@ -95,16 +91,28 @@ pub(super) fn parse(line: &str) -> Option<Destination> {
             target = host;
         }
     }
-    let plain = !target.is_empty()
-        && target.len() <= 255
-        && target
-            .chars()
-            .all(|c| c.is_alphanumeric() || ".-_:%".contains(c));
-    plain.then(|| Destination {
-        host: target.to_owned(),
+    Some(Destination {
+        host: plain(target)?,
         user,
         port,
+        hostname,
     })
+}
+
+/// A host name or address, without the trailing dot of a fully qualified name.
+fn plain(host: &str) -> Option<String> {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let ok = !host.is_empty()
+        && host.len() <= 255
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || ".-_:%".contains(c));
+    ok.then(|| host.to_owned())
+}
+
+fn names(p: &crate::remote::profile::Profile, host: &str) -> bool {
+    p.ssh_alias.as_deref() == Some(host)
+        || p.host.trim_end_matches('.').eq_ignore_ascii_case(host)
 }
 
 impl crate::runtime::Runtime {
@@ -119,8 +127,7 @@ impl crate::runtime::Runtime {
             .profiles
             .iter()
             .filter(|p| {
-                (p.ssh_alias.as_deref() == Some(d.host.as_str())
-                    || p.host.eq_ignore_ascii_case(&d.host))
+                names(p, &d.host)
                     && (d.user.is_none() || p.user.is_none() || d.user == p.user)
                     && d.port.is_none_or(|port| port == p.port.unwrap_or(22))
             })
@@ -135,44 +142,70 @@ impl crate::runtime::Runtime {
             .collect()
     }
 
-    /// The environment of the matched hosts, a protected one first.
-    fn matched_environment(&self, matches: &[(String, Option<String>)]) -> Option<String> {
-        let names = || matches.iter().filter_map(|(_, env)| env.as_deref());
-        names()
-            .find(|name| self.label_protected(name))
-            .or_else(|| names().next())
-            .map(str::to_owned)
+    /// The protected label of any saved host on the machine a typed destination names. Another
+    /// user or port is still that machine, so neither lifts the protection.
+    fn protected_destination(&self, d: &Destination) -> Option<String> {
+        let labels = self.labels();
+        let found: Vec<String> = self
+            .rx()
+            .hosts
+            .locked()
+            .profiles
+            .iter()
+            .filter(|p| {
+                names(p, &d.host) || d.hostname.as_deref().is_some_and(|h| names(p, h))
+            })
+            .filter_map(|p| {
+                crate::remote::environments::for_host(
+                    &labels,
+                    p.environment.as_deref(),
+                    p.group.as_deref(),
+                )
+            })
+            .collect();
+        found.into_iter().find(|name| self.label_protected(name))
     }
 
-    /// The identity fields for a typed `ssh`: the destination, and the label and environment of the
-    /// saved host it matches.
+    /// The identity fields for a typed `ssh`: the destination, the label of the saved host it
+    /// matches, and the environment: a protected one of that machine first.
     pub(super) fn typed_destination(&self, d: &Destination) -> Value {
         let matches = self.saved_matches(d);
-        // Two saved hosts for one destination: name neither, but never hide a protected label.
+        // Two saved hosts for one destination: name neither.
         let label = match matches.as_slice() {
             [(label, _)] => Some(label.clone()),
             _ => None,
         };
+        let environment = self
+            .protected_destination(d)
+            .or_else(|| matches.iter().find_map(|(_, env)| env.clone()));
         json!({
             "destination": d.host,
             "saved_label": label,
-            "environment": self.matched_environment(&matches).map(|name| self.label_view(&name)),
+            "environment": environment.map(|name| self.label_view(&name)),
         })
     }
 
     /// The protected label an `ssh` in front of `session` was told to reach, read now (CONN-004).
-    /// The process table is asked only when the program in front is `ssh`.
+    /// Read from the system with no process started. A pane Seyal opened on a host carries its
+    /// own label and is left to it.
     pub(crate) fn typed_ssh_protection(&self, session: &str) -> Option<String> {
+        if self
+            .st
+            .meta
+            .locked()
+            .get(session)
+            .is_some_and(|m| m.host.is_some())
+        {
+            return None;
+        }
         let group = self.get(session).ok()?.pids().1?;
         let pid = u32::try_from(group).ok()?;
         let program = crate::platform::process::foreground_executable(pid, pid)?;
         if program.rsplit('/').next() != Some("ssh") {
             return None;
         }
-        let line = crate::keyactions::command_line(group)?;
-        let destination = parse(&crate::activity::redact(&line))?;
-        self.matched_environment(&self.saved_matches(&destination))
-            .filter(|name| self.label_protected(name))
+        let destination = parse(&crate::platform::process::argv(pid)?)?;
+        self.protected_destination(&destination)
     }
 }
 
@@ -181,7 +214,11 @@ mod tests {
     use super::*;
 
     fn to(line: &str) -> Option<(String, Option<String>, Option<u16>)> {
-        parse(line).map(|d| (d.host, d.user, d.port))
+        destination(line).map(|d| (d.host, d.user, d.port))
+    }
+
+    fn destination(line: &str) -> Option<Destination> {
+        parse(&line.split(' ').map(str::to_owned).collect::<Vec<_>>())
     }
 
     fn host(h: &str) -> Option<(String, Option<String>, Option<u16>)> {
@@ -220,14 +257,39 @@ mod tests {
             "ssh -G mac-mini",
             "ssh -W host:22 jump",
             "ssh -O exit mac-mini",
-            "ssh -o ProxyCommand=ssh -W %h:%p jump mac-mini",
-            "ssh -i /home/a b/key mac-mini",
+            "ssh -N -L 8080:localhost:80 mac-mini",
+            "ssh -Q cipher",
             "ssh -p many mac-mini",
             "ssh ssh://me:secret@mac-mini",
             "ssh $(whoami)",
             "ssh -p",
         ] {
             assert_eq!(to(line), None, "{line}");
+        }
+    }
+
+    #[test]
+    fn arguments_keep_their_spaces_and_hostname_is_followed() {
+        let argv = |a: &[&str]| parse(&a.iter().map(|w| (*w).to_owned()).collect::<Vec<_>>());
+        for a in [
+            &["ssh", "-o", "ServerAliveInterval 30", "prod"][..],
+            &["ssh", "-i", "/Users/a/my keys", "prod"],
+            &["ssh", "-o", "ProxyCommand=nc %h %p", "prod"],
+            &["ssh", "prod."],
+        ] {
+            assert_eq!(argv(a).unwrap().host, "prod", "{a:?}");
+        }
+        for a in [
+            &["ssh", "-o", "HostName=db.example", "jump"][..],
+            &["ssh", "-oHostName db.example.", "jump"],
+            &["ssh", "-o", "hostname = db.example", "jump"],
+        ] {
+            let d = argv(a).unwrap();
+            assert_eq!(
+                (d.host.as_str(), d.hostname.as_deref()),
+                ("jump", Some("db.example")),
+                "{a:?}"
+            );
         }
     }
 }
