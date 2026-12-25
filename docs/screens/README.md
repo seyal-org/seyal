@@ -4,6 +4,8 @@ Every image the capture script makes is 3840×2160 (4K UHD), a 1280×720 window 
 
 Sidebar "Agents & processes" before/after evidence: [sidebar-agents/](sidebar-agents/README.md).
 
+Typed `ssh` to a protected host, before/after: [typed-ssh/](typed-ssh/README.md).
+
 ```sh
 cargo build --release -p seyal-term
 docs/screens/capture.sh

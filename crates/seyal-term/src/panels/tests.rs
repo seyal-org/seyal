@@ -1023,7 +1023,7 @@ fn a_plain_pane_says_failed_or_exited_in_words_only_for_a_stated_outcome() {
 }
 
 #[test]
-fn a_typed_ssh_row_is_named_and_its_label_is_never_shown_as_protected() {
+fn a_typed_ssh_row_is_named_and_a_protected_destination_shows_as_protected() {
     use super::pane_rows;
     let prod = json!({"name": "prod", "display": "prod", "color": "#c0392f", "protected": true});
     let typed = |label: Value, env: &Value| {
@@ -1036,13 +1036,16 @@ fn a_typed_ssh_row_is_named_and_its_label_is_never_shown_as_protected() {
         {"pane": "p2", "identity": typed(Value::Null, &Value::Null)},
         {"pane": "p3", "identity": typed(Value::Null, &prod),
             "environment": {"name": "prod", "protected": true}},
+        {"pane": "p4", "identity": typed(Value::Null, &prod),
+            "environment": {"name": "staging", "protected": false}},
     ]}));
     assert_eq!(rows[0].identity.typed.as_deref(), Some("prod-db"));
     let tag = rows[0].environment.as_ref().unwrap();
-    assert_eq!((tag.name.as_str(), tag.protected), ("prod", false));
+    assert_eq!((tag.name.as_str(), tag.protected), ("prod", true));
     assert_eq!(rows[1].identity.typed.as_deref(), Some("10.0.0.4"));
     assert!(rows[1].environment.is_none());
     assert!(rows[1].identity.note().unwrap().contains("ssh command"));
-    // A label the pane itself carries wins, protection included.
+    // The pane's own label wins, unless only the typed destination is protected.
     assert!(rows[2].environment.as_ref().unwrap().protected);
+    assert_eq!(rows[3].environment.as_ref().unwrap().name, "prod");
 }
