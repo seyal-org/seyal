@@ -1217,7 +1217,9 @@ fn styled_history_is_text_and_styles_with_the_columns_kept() {
     let mut e = VtEngine::new(20, 3).unwrap();
     e.feed(b"\x1b[1mname\x1b[0m\x1b[1;12H\x1b]8;;https://host.example/x\x1b\\size\x1b]8;;\x1b\\");
     let (styled, _) = e.history_text(0, 3, true, false).unwrap();
-    assert!(styled.contains("\x1b[1mname"), "{styled:?}");
-    assert!(styled.contains("       size"), "{styled:?}");
+    assert!(
+        styled.contains("\x1b[1mname       \x1b[0msize"),
+        "{styled:?}"
+    );
     assert!(!styled.contains("host.example"), "{styled:?}");
 }

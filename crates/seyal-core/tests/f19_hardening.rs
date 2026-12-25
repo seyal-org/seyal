@@ -204,16 +204,19 @@ fn repo_file(rel: &str) -> String {
 }
 
 #[test]
-fn the_download_fallback_uses_a_private_directory_not_a_predictable_path() {
-    let script = repo_file("crates/seyal-core/scripts/build.sh");
-    assert!(
-        script.contains("mktemp -d"),
-        "build.sh must make a private directory"
-    );
-    assert!(
-        !script.contains("${TMPDIR:-/tmp}/seyal-dep-"),
-        "a predictable name in a shared directory can be a planted link"
-    );
+fn build_downloads_go_to_a_private_directory_not_a_predictable_path() {
+    for name in ["with-zig.sh", "engine-source.sh"] {
+        let script = repo_file(&format!("crates/seyal-core/scripts/{name}"));
+        assert!(script.contains("curl"), "{name} no longer downloads");
+        assert!(
+            script.contains("mktemp -d"),
+            "{name} must make a private directory"
+        );
+        assert!(
+            !script.contains("/tmp/") && !script.contains("TMPDIR"),
+            "{name}: a predictable name in a shared directory can be a planted link"
+        );
+    }
 }
 
 #[test]
