@@ -13,6 +13,10 @@ use crate::{
 
 pub(super) fn off(rt: &Arc<Runtime>, packs: &[&str]) {
     for p in packs {
+        // Already off when a device policy locks it (scripts/test-core-only.sh).
+        if rt.pack_state(p) == crate::packs::PackState::Off {
+            continue;
+        }
         rt.call(
             "settings.set",
             json!({"key": format!("packs.{p}"), "value": "off", "confirm": true}),

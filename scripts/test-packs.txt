@@ -237,6 +237,8 @@ lib grant_work::tests::sessions_do_not_use_up_the_room_for_jobs_and_each_kind_is
 lib grant_work::tests::the_sweep_stops_and_forgets_the_work_of_an_expired_grant automation fixture
 lib kube::tests::open_pane_waits_for_no_handoff remote subject
 lib packs::remote::tests::nothing_is_loaded_until_the_first_remote_action remote subject
+lib packs::session_records::tests::a_recording_outlives_the_switch_and_a_close_ends_it_with_the_pack_off automation subject
+lib packs::session_records::tests::input_takes_no_lock_while_nothing_is_recorded automation subject
 lib persistence::lifecycle::tests::a_panic_holding_core_locks_is_repaired_and_the_daemon_keeps_serving automation fixture
 lib persistence::lifecycle::tests::work_more_hosts_and_tokens_announce_their_dropped_changes teamwork fixture
 lib persistence::more_handoff_tests::a_racing_writer_never_overwrites_the_successor review fixture

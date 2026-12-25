@@ -212,7 +212,7 @@ mod tests {
     fn recorded_input_does_not_wait_for_the_settings_lock() {
         let rt = Runtime::new();
         let s = session(&rt);
-        rt.call("tape.record_start", json!({"session": s})).unwrap();
+        rt.session_records().start(&s).unwrap();
         let held = rt.settings.locked();
         let (tx, rx) = std::sync::mpsc::channel();
         let (rt2, s2) = (rt.clone(), s.clone());
@@ -224,7 +224,7 @@ mod tests {
         drop(held);
         t.join().unwrap();
         assert!(r.is_ok(), "the input hook waited for the settings lock");
-        assert_eq!(stop(&rt, &s)["steps"], 1);
+        assert_eq!(rt.session_records().stop(&s).unwrap().items.len(), 1);
     }
 
     /// As when core held them: a recording that runs when the pack is switched off goes on, and a
@@ -275,7 +275,7 @@ mod tests {
     fn poisoned_records_are_repaired_with_the_pack_off_and_the_recording_goes_on() {
         let rt = Runtime::new();
         let s = session(&rt);
-        rt.call("tape.record_start", json!({"session": s})).unwrap();
+        rt.session_records().start(&s).unwrap();
         off(&rt, &["automation"]);
         contain(&rt, "test", || {
             let _r = rt.session_records().recorders.locked();

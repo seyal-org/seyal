@@ -291,7 +291,7 @@ Migration: a script generates the declarations from today's lists and a test pro
 |---|---|
 | Six packs on hooks | Met |
 | No pack field on `Runtime` | Not met: `ext` (agent state, one lock shared by core and Teamwork) remains. `more` and `sx` are still fields but hold only core state: core's own `more/` file and live state; configuration, buffers and copy mode (with the `[environments]` tables, which the protected-paste check reads). Each pack holds its own `more/` file, and Automation the tape recordings and captures. `tests/architecture.rs` lists every member of these fields with its type; the lists may only shrink |
-| Core suite passes with every pack off | No failure outside a pack refusal: `scripts/test-core-only.sh` runs the suite with all six locked off, weekly on Linux, and `scripts/test-packs.txt` lists the 573 tests a locked pack refuses. 410 of them test that pack. The other 163 test something else and need a pack on the way, so they do not check core in this run; moving them off the pack is open. `tests/packs_core_only.rs` checks the core functions with all six off |
+| Core suite passes with every pack off | No failure outside a pack refusal: `scripts/test-core-only.sh` runs the suite with all six locked off, weekly on Linux, and `scripts/test-packs.txt` lists the 575 tests a locked pack refuses. 412 of them test that pack. The other 163 test something else and need a pack on the way, so they do not check core in this run; moving them off the pack is open. `tests/packs_core_only.rs` checks the core functions with all six off |
 
 Phase 5 touches `server.rs`, the protocol and term; it can run beside phases 3 and 4. Phase 2's test work can run beside phase 1. Phases 3 and 4 are strictly ordered.
 
