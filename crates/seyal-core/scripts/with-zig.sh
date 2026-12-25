@@ -1,10 +1,14 @@
 #!/bin/sh
-# Runs a command with Zig 0.15.2 on PATH. Uses the zig already on PATH if it is
+# Runs a command with Zig 0.15.2 on PATH and the engine source prepared. Uses the zig already on PATH if it is
 # that exact version; otherwise installs one inside the repo (.tools/), checked
 # against the official checksum. Nothing is installed system-wide.
 set -eu
 cd "$(dirname "$0")/.."
 VERSION=0.15.2
+
+# The engine source with Seyal's patches (see engine-patches/). A GHOSTTY_SOURCE_DIR set by the
+# caller replaces it, patches included.
+[ -n "${GHOSTTY_SOURCE_DIR:-}" ] || sh scripts/engine-source.sh
 
 # Zig 0.15.2 cannot link against the macOS SDK that ships with Xcode or the
 # Command Line Tools 26.4 and later (ziglang/zig#31658). Say so up front.
