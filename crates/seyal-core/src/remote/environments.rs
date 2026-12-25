@@ -262,10 +262,16 @@ impl crate::runtime::Runtime {
         })
     }
 
-    /// The label view of a session whose label protects it now; `None` when it is not protected.
+    /// The label view of what protects a session now: its own label, else that of a protected
+    /// saved host an `ssh` in front of it was told to reach. `None` when it is not protected.
     pub(crate) fn session_protection(&self, session: &str) -> Option<Value> {
-        let name = self.session_environment(session)?;
-        self.label_protected(&name).then(|| self.label_view(&name))
+        if !self.protection_on() {
+            return None;
+        }
+        self.session_environment(session)
+            .filter(|name| self.label_protected(name))
+            .or_else(|| self.typed_ssh_protection(session))
+            .map(|name| self.label_view(&name))
     }
 
     /// Whether the label `name` protects its targets now.

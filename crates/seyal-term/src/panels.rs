@@ -415,6 +415,17 @@ fn opt(value: &Value, max: usize) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+/// The label a pane row shows: the pane's own, unless only the destination of a typed `ssh`
+/// protects it.
+fn pane_environment(row: &Value) -> Option<super::environment_tag::EnvTag> {
+    let own = super::environment_tag::parse(&row["environment"]);
+    let typed = super::environment_tag::parse(&row["identity"]["typed"]["environment"]);
+    match (own, typed) {
+        (Some(own), Some(typed)) if typed.protected && !own.protected => Some(typed),
+        (own, typed) => own.or(typed),
+    }
+}
+
 pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
     state["rows"]
         .as_array()
@@ -507,15 +518,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 wait,
                 host: opt(&row["host"], 255),
                 endpoint_unknown: row["endpoint"] == "unknown",
-                // The pane's own label is what protects it. A typed destination's label is
-                // shown too, and never as protected.
-                environment: super::environment_tag::parse(&row["environment"]).or_else(|| {
-                    let typed = &row["identity"]["typed"]["environment"];
-                    super::environment_tag::parse(typed).map(|tag| super::environment_tag::EnvTag {
-                        protected: false,
-                        ..tag
-                    })
-                }),
+                environment: pane_environment(row),
                 saved_host: row["saved_host"].as_object().and_then(|_| {
                     Some(super::connections::SavedLocation {
                         id: opt(&row["saved_host"]["id"], 32)?,

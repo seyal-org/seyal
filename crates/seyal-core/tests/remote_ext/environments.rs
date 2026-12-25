@@ -455,7 +455,7 @@ fn broadcast_that_reaches_a_protected_pane_asks_and_names_it() {
 /// `ssh` typed at a shell prompt: the real client against a listener that accepts and says
 /// nothing, so it stays in front without a server, a key or the network.
 #[test]
-fn a_typed_ssh_is_named_and_labelled_without_protecting_the_pane() {
+fn a_typed_ssh_to_a_protected_host_protects_the_pane_until_it_exits() {
     let (r, _) = rt_in("env-typed");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -506,11 +506,26 @@ fn a_typed_ssh_is_named_and_labelled_without_protecting_the_pane() {
     assert_eq!(to["destination"], "mac-mini", "{row}");
     assert_eq!(to["saved_label"], "build box");
     assert_eq!(to["environment"]["name"], "prod");
-    // A command line never sets what protects the pane.
+    // A command line never becomes the pane's own label or host: it only adds caution.
     assert_eq!(row["environment"], Value::Null);
     assert_eq!(row["host"], Value::Null);
+    let paste = json!({"session": session, "text": "one\ntwo\n"});
+    let asked = ok(&r, "session.paste", paste.clone());
+    assert_eq!(asked["needs_confirm"], true, "{asked}");
+    assert_eq!(asked["protected"]["name"], "prod", "{asked}");
+    // An agent's grant without protected targets is refused.
+    let refused = as_agent(
+        &agent(&r, false),
+        &r,
+        "session.send_text",
+        json!({"session": session, "text": "x"}),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code, "protected_target", "{refused:?}");
 
     drop((connection, listener));
     let row = typed(false);
     assert_eq!(row["identity"]["typed"], Value::Null, "{row}");
+    let after = ok(&r, "session.paste", paste);
+    assert_ne!(after["protected"]["name"], "prod", "{after}");
 }

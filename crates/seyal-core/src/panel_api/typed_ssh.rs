@@ -1,6 +1,7 @@
 //! Where a typed `ssh` in a local pane points, read from the command line of the program in front.
-//! It labels the pane and nothing else: a command line is not proof of a connection, so it grants,
-//! refuses and protects nothing. Whatever cannot be read unambiguously gives no destination.
+//! A command line is not proof of a connection, so it grants nothing and offers no remote action.
+//! It only ever adds caution: while `ssh` to a saved host with a protected label is in front, the
+//! pane is protected. Whatever cannot be read unambiguously gives no destination.
 
 use serde_json::{Value, json};
 
@@ -107,13 +108,12 @@ pub(super) fn parse(line: &str) -> Option<Destination> {
 }
 
 impl crate::runtime::Runtime {
-    /// The identity fields for a typed `ssh`: the destination, and the label and environment of the
-    /// saved host it matches. A host matches by its ssh alias or host name, and not when the typed
-    /// user or port says something else than the saved one.
-    pub(super) fn typed_destination(&self, d: &Destination) -> Value {
+    /// The saved hosts a typed destination means, each with its label and environment. A host
+    /// matches by its ssh alias or host name, and not when the typed user or port says something
+    /// else than the saved one.
+    fn saved_matches(&self, d: &Destination) -> Vec<(String, Option<String>)> {
         let labels = self.labels();
-        let matches: Vec<(String, Option<String>)> = self
-            .rx()
+        self.rx()
             .hosts
             .locked()
             .profiles
@@ -132,21 +132,47 @@ impl crate::runtime::Runtime {
                 );
                 (p.label.clone(), env)
             })
-            .collect();
+            .collect()
+    }
+
+    /// The environment of the matched hosts, a protected one first.
+    fn matched_environment(&self, matches: &[(String, Option<String>)]) -> Option<String> {
+        let names = || matches.iter().filter_map(|(_, env)| env.as_deref());
+        names()
+            .find(|name| self.label_protected(name))
+            .or_else(|| names().next())
+            .map(str::to_owned)
+    }
+
+    /// The identity fields for a typed `ssh`: the destination, and the label and environment of the
+    /// saved host it matches.
+    pub(super) fn typed_destination(&self, d: &Destination) -> Value {
+        let matches = self.saved_matches(d);
         // Two saved hosts for one destination: name neither, but never hide a protected label.
         let label = match matches.as_slice() {
             [(label, _)] => Some(label.clone()),
             _ => None,
         };
-        let environments = || matches.iter().filter_map(|(_, env)| env.as_deref());
-        let environment = environments()
-            .find(|name| self.label_protected(name))
-            .or_else(|| environments().next());
         json!({
             "destination": d.host,
             "saved_label": label,
-            "environment": environment.map(|name| self.label_view(name)),
+            "environment": self.matched_environment(&matches).map(|name| self.label_view(&name)),
         })
+    }
+
+    /// The protected label an `ssh` in front of `session` was told to reach, read now (CONN-004).
+    /// The process table is asked only when the program in front is `ssh`.
+    pub(crate) fn typed_ssh_protection(&self, session: &str) -> Option<String> {
+        let group = self.get(session).ok()?.pids().1?;
+        let pid = u32::try_from(group).ok()?;
+        let program = crate::platform::process::foreground_executable(pid, pid)?;
+        if program.rsplit('/').next() != Some("ssh") {
+            return None;
+        }
+        let line = crate::keyactions::command_line(group)?;
+        let destination = parse(&crate::activity::redact(&line))?;
+        self.matched_environment(&self.saved_matches(&destination))
+            .filter(|name| self.label_protected(name))
     }
 }
 
