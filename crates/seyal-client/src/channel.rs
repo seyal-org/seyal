@@ -64,12 +64,12 @@ pub fn in_foreign_pane() -> bool {
     )
 }
 
-/// The token of the pane this program runs in, to present to this build's service.
-pub fn pane_token() -> Option<String> {
-    if in_foreign_pane() {
-        return None;
-    }
-    std::env::var("SEYAL_PANE_TOKEN").ok()
+/// Whether a refusal of `token` is expected and to be ignored: it is the token of another
+/// app's pane, which only that app's service knows. The program then goes on as one that holds
+/// no pane token. The token is always presented first, so a tool that was handed only the token
+/// of one of our own panes keeps that pane's limits.
+pub fn refused_elsewhere(token: &str) -> bool {
+    in_foreign_pane() && std::env::var("SEYAL_PANE_TOKEN").is_ok_and(|pane| pane == token)
 }
 
 fn foreign(release: bool, marker: Option<&OsStr>, in_pane: bool) -> bool {

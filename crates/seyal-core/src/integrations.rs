@@ -394,7 +394,7 @@ pub fn ensure_running(
 fn env_token() -> Option<String> {
     std::env::var("SEYAL_TOKEN")
         .ok()
-        .or_else(seyal_client::channel::pane_token)
+        .or_else(|| std::env::var("SEYAL_PANE_TOKEN").ok())
 }
 
 /// What the MCP client narrowed itself to with `core.restrict`, and the token it bound itself to
@@ -559,12 +559,17 @@ fn adapter_call(
                 };
                 // Inside a pane, its own token (the one the CLI uses) binds this adapter too.
                 let mut authenticated = None;
-                if let Some(t) = env_token() {
-                    authenticated = Some(
-                        c.call("core.auth", serde_json::json!({"token": t}))
-                            .map_err(|e| e.to_string())?,
-                    );
-                } else if let Some(auth) = &in_band {
+                let mut token = env_token();
+                if let Some(t) = &token {
+                    match c.call("core.auth", serde_json::json!({"token": t})) {
+                        Ok(granted) => authenticated = Some(granted),
+                        Err(_) if seyal_client::channel::refused_elsewhere(t) => token = None,
+                        Err(e) => return Err(e.to_string()),
+                    }
+                }
+                if token.is_none()
+                    && let Some(auth) = &in_band
+                {
                     // The token the MCP client presented in-band, first, as the routine connection
                     // holds it: nothing on this connection runs on the wider shared grant.
                     if let Err(e) = c.call("core.auth", auth.clone()) {
