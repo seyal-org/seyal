@@ -4,7 +4,9 @@
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::time::Duration;
+use std::time::SystemTime;
 
 /// Wall-clock start of this boot, for distinguishing stale sockets left by an OS restart.
 #[cfg(target_os = "macos")]
@@ -24,6 +26,11 @@ pub(crate) fn boot_time() -> Option<SystemTime> {
 pub(crate) fn boot_time() -> Option<SystemTime> {
     let uptime = rustix::system::sysinfo().uptime.try_into().ok()?;
     SystemTime::now().checked_sub(Duration::from_secs(uptime))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn boot_time() -> Option<SystemTime> {
+    None
 }
 
 #[cfg(target_os = "macos")]
