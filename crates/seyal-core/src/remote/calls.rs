@@ -27,6 +27,44 @@ pub(crate) fn holds_every_scope() -> bool {
     crate::access::acts_for_person(&crate::access::current())
 }
 
+/// A scoped grant must not reconfigure a host's identity or label through `host.edit` (CONN-004):
+/// changing the environment/label, or repointing host/user/port/proxy/agent-forwarding, would
+/// strip a protected label or aim the host at another machine and so escape the protected-target
+/// gate that otherwise refuses the grant. Only a person (or an admin-equivalent caller) may change
+/// these; a grant may still edit benign fields (tags, favorite, keepalive).
+fn reject_grant_host_reconfig(p: &Value) -> Result<(), crate::proto::ErrorBody> {
+    const LOCKED: &[&str] = &[
+        "host",
+        "user",
+        "port",
+        "ssh_alias",
+        "identity_file",
+        "proxy_jump",
+        "forward_agent",
+        "identities_only",
+        "environment",
+        "group",
+        "label",
+    ];
+    if crate::access::current().is_grant() {
+        let touched: Vec<&str> = LOCKED
+            .iter()
+            .copied()
+            .filter(|k| p.get(*k).is_some_and(|v| !v.is_null()))
+            .collect();
+        if !touched.is_empty() {
+            return Err(err(
+                "denied",
+                format!(
+                    "a grant cannot change host connection or label fields ({}); a person must",
+                    touched.join(", ")
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Runtime {
     /// The host, token, port and copy actions; a remote action writes its one record of remote
     /// activity (`remote::audit`) when it finishes.
@@ -94,6 +132,7 @@ impl Runtime {
             }
             "host.edit" => {
                 let old = self.host(need(&p, "host_id")?)?;
+                reject_grant_host_reconfig(&p)?;
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
                 {

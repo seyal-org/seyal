@@ -1007,6 +1007,46 @@ fn as_token<T>(token: &str, f: impl FnOnce() -> T) -> T {
 }
 
 #[test]
+fn a_grant_cannot_relabel_or_repoint_a_host_via_host_edit() {
+    let (r, _d) = rt_in("h7edit");
+    let hid = add(&r, "db", "prod.example", json!({"environment": "prod"}));
+    let tok = ok(
+        &r,
+        "token.issue",
+        json!({"label":"a","kind":"agent","subject":"bot","scopes":["read","control"],
+            "hosts":[hid.clone()],"ttl_secs":600}),
+    )["token"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // A grant must not strip the protected label, repoint the host, or turn on agent forwarding.
+    for field in [
+        json!({"environment": "dev"}),
+        json!({"host": "other.example"}),
+        json!({"forward_agent": true}),
+        json!({"label": "renamed"}),
+    ] {
+        let mut p = json!({"host_id": hid});
+        for (k, v) in field.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        let e = as_token(&tok, || r.call("host.edit", p.clone()))
+            .expect_err("grant reconfig must be refused");
+        assert_eq!(e.code, "denied", "field {p}");
+    }
+    // A benign field is still allowed for the grant, and a person can still reconfigure.
+    as_token(&tok, || {
+        r.call("host.edit", json!({"host_id": hid, "favorite": true}))
+    })
+    .expect("benign edit allowed for a grant");
+    ok(
+        &r,
+        "host.edit",
+        json!({"host_id": hid, "environment": "dev"}),
+    );
+}
+
+#[test]
 fn every_ssh_run_is_hardened_including_the_legacy_remote_actions() {
     let (r, _d) = rt_in("hardened");
     let host = "legacy.ok";
