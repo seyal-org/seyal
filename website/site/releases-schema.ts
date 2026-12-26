@@ -4,7 +4,9 @@ import { z } from 'zod';
 // Download state machine and the build description in the footer. Pure and framework free, so the
 // build script, the pages and the tests all use this one module. Erasable TypeScript only: Node runs it.
 
-export const TAG_PATTERN = /^v\d{4}\.\d{2}\.\d{2}$/;
+export const DATE_TAG_PATTERN = /^v\d{4}\.\d{2}\.\d{2}$/;
+export const PUBLIC_TAG_PATTERN = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?$/;
+export const TAG_PATTERN = /^v(?:\d{4}\.\d{2}\.\d{2}|(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-beta\.(?:0|[1-9]\d*))?)$/;
 
 /**
  * Where a tag stands. Only `beta` and `stable` are public and installable; every other state is a fact
@@ -34,6 +36,13 @@ export const releaseSchema = z
 
 export type Release = z.infer<typeof releaseSchema>;
 
+const tagOrder = new Intl.Collator('en', { numeric: true });
+
+/** Compare by commit date, then by the numeric parts of the tag. */
+export function compareReleaseOrder(a: Release, b: Release): number {
+  return a.date.localeCompare(b.date) || tagOrder.compare(a.tag, b.tag) || a.tag.localeCompare(b.tag);
+}
+
 export const releasesSchema = z
   .strictObject({
     schema: z.literal(1),
@@ -43,7 +52,7 @@ export const releasesSchema = z
     releases: z.array(releaseSchema),
   })
   .refine((d) => new Set(d.releases.map((r) => r.tag)).size === d.releases.length, { message: 'duplicate tag' })
-  .refine((d) => d.releases.every((r, i, a) => i === 0 || (a[i - 1] as Release).tag > r.tag), {
+  .refine((d) => d.releases.every((r, i, a) => i === 0 || compareReleaseOrder(a[i - 1] as Release, r) > 0), {
     message: 'releases must be sorted newest first',
   });
 

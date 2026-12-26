@@ -43,22 +43,15 @@ GOOD_PAGES_WF = """name: pages
 on:
   workflow_dispatch:
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Upload to Cloudflare Pages
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
         with:
-          persist-credentials: false
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 """
 
 
@@ -95,12 +88,6 @@ def check_workflow(name, text):
             deploy_lines = range(start, end)
         if name == "ci-macos.yml" and job == "report":
             report_lines = range(start, end)
-    if deploy_lines:
-        block = [code[k].strip() for k in deploy_lines if code[k].strip()]
-        steps = [b for b in block if b.startswith("- ")]
-        uses = [b for b in block if b.startswith("uses:") or b.startswith("- uses:")]
-        if len(steps) != 1 or len(uses) != 1 or "actions/deploy-pages@" not in uses[0] or any(b.startswith(("run:", "- run:")) for b in block):
-            bad.append(f"{name}: the deploy job holds pages: write and may only run actions/deploy-pages")
     for i, l in enumerate(code):
         if re.match(r"^\s*-\s*\{", l) or re.match(r"^\s*permissions:\s*\{", l):
             bad.append(f"{name}:{i + 1}: flow-style step or permissions are not checked; use block style: {l.strip()}")
@@ -113,21 +100,24 @@ def check_workflow(name, text):
                     break
                 if k in publish_lines and len(pm.group(1)) == 4 and code[k] == "      contents: write":
                     continue
-                # GitHub Pages deployment needs exactly these two scopes, only in pages.yml's deploy job.
-                if k in deploy_lines and len(pm.group(1)) == 4 and code[k] in ("      pages: write", "      id-token: write"):
-                    continue
                 # The issue about failing macOS tests on main needs this one scope, only in ci-macos.yml's report job.
                 if k in report_lines and len(pm.group(1)) == 4 and code[k] == "      issues: write":
                     continue
                 if re.match(r"^\s*[\w-]+:\s*(?!read\b|none\b)\S", code[k]):
                     bad.append(f"{name}:{k + 1}: only read or none permissions allowed: {code[k].strip()}")
         # Issue #182's release-only tap update has one narrowly scoped cross-repository token.
-        # Keep every other custom secret rejected; this exact binding is stable-release-only.
+        # Keep every other custom secret rejected besides the Cloudflare Pages upload binding below.
         tap_secret = (
             name == "release.yml"
             and l.strip() == "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}"
         )
-        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not tap_secret:
+        pages_secret = (
+            i in deploy_lines and i - 2 in deploy_lines
+            and l == "          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}"
+            and code[i - 1] == "        with:"
+            and re.fullmatch(r"        uses: cloudflare/wrangler-action@[0-9a-f]{40}", code[i - 2])
+        )
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not (tap_secret or pages_secret):
             bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
         m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
         if m and not m.group(1).startswith("./"):
@@ -497,15 +487,14 @@ def self_test():
         ("cargo without --locked rejected", lambda t: t.replace("cargo test --locked", "cargo test"), "--locked"),
     ]:
         expect(label, check_workflow("bad.yml", mutate(GOOD_WF)), needle, results)
-    # the Pages deploy job may hold pages: write and id-token: write, and nothing else, nowhere else
-    results.append(("pages deploy job with its two scopes passes", check_workflow("pages.yml", GOOD_PAGES_WF) == [], str(check_workflow("pages.yml", GOOD_PAGES_WF))))
+    results.append(("Cloudflare token only on the Pages upload action", check_workflow("pages.yml", GOOD_PAGES_WF) == [], str(check_workflow("pages.yml", GOOD_PAGES_WF))))
     for label, name, mutate, needle in [
-        ("pages: write outside pages.yml rejected", "other.yml", lambda t: t, "only read or none"),
-        ("pages: write in the build job rejected", "pages.yml", lambda t: t.replace("      contents: read\n", "      contents: read\n      pages: write\n", 1), "only read or none"),
-        ("contents: write in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      contents: write\n"), "only read or none"),
-        ("another write scope in the deploy job rejected", "pages.yml", lambda t: t.replace("      pages: write\n", "      pages: write\n      issues: write\n"), "only read or none"),
-        ("extra step in the deploy job rejected", "pages.yml", lambda t: t + "      - run: echo hi\n", "may only run actions/deploy-pages"),
-        ("id-token: write in a differently named job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  publish:"), "only read or none"),
+        ("Cloudflare token in another workflow rejected", "other.yml", lambda t: t, "secrets other than"),
+        ("Cloudflare token in another job rejected", "pages.yml", lambda t: t.replace("  deploy:", "  build:"), "secrets other than"),
+        ("Cloudflare token on another action rejected", "pages.yml", lambda t: t.replace("cloudflare/wrangler-action", "another/action"), "secrets other than"),
+        ("Cloudflare token in a run step rejected", "pages.yml", lambda t: t + "      - run: echo ${{ secrets.CLOUDFLARE_API_TOKEN }}\n", "secrets other than"),
+        ("GitHub Pages write scope rejected", "pages.yml", lambda t: t.replace("contents: read", "pages: write"), "only read or none"),
+        ("OIDC write scope rejected", "pages.yml", lambda t: t.replace("contents: read", "id-token: write"), "only read or none"),
     ]:
         expect(label, check_workflow(name, mutate(GOOD_PAGES_WF)), needle, results)
     # the macOS report job may hold issues: write, and nothing else, nowhere else

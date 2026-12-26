@@ -202,7 +202,7 @@ jobs:
             echo "::error::HOMEBREW_TAP_TOKEN is required for beta and stable releases."
             exit 1
           fi
-          gh api repos/seyal-org/homebrew-tap --jq .permissions.push | grep -qx true
+          test "$(gh api repos/seyal-org/homebrew-tap --jq .permissions.push)" = true
           cask_path=Casks/seyal.rb
           if [ "$RELEASE_CHANNEL" = "beta" ]; then
             cask_path='Casks/seyal@beta.rb'
@@ -346,3 +346,13 @@ jobs:
               -f content="$(base64 < dist/seyal.rb | tr -d '\n')" \
               -f branch=main
           fi
+
+  website:
+    needs: publish
+    if: inputs.channel != 'alpha'
+    permissions:
+      contents: read
+      issues: read
+    uses: ./.github/workflows/pages.yml
+    with:
+      release_tag: ${{ inputs.tag }}
