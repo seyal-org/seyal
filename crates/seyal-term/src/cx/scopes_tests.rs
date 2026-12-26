@@ -832,7 +832,7 @@ fn a_held_return_is_dropped_by_an_edit_an_arrow_esc_or_close() {
 
 #[test]
 fn hosts_that_cannot_be_read_are_not_an_empty_ssh_pill() {
-    let gone = seyal_core::proto::ErrorBody::new("unavailable", "gone");
+    let gone = seyal_protocol::ErrorBody::new("unavailable", "gone");
     let mut stub = hosts(&[]);
     stub.replies.insert("host.list".into(), Err(gone));
     let said = |app: &App| {
