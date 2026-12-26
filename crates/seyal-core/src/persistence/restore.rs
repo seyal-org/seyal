@@ -10,7 +10,7 @@ use crate::platform::on_path;
 use crate::sync::LockExt;
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard},
 };
 
 use serde::{Deserialize, Serialize};
@@ -219,19 +219,46 @@ fn deleted_through(rt: &Runtime) -> std::io::Result<u64> {
     }
 }
 
+/// Serializes saved-history mutations with handoff and invalidates in-flight snapshots.
+#[derive(Default)]
+pub(crate) struct History {
+    gate: Mutex<HistoryWrites>,
+}
+
+#[derive(Default)]
+struct HistoryWrites {
+    handed_off: bool,
+    epoch: u64,
+}
+
+impl History {
+    fn write(&self) -> Result<MutexGuard<'_, HistoryWrites>, crate::proto::ErrorBody> {
+        let guard = self.gate.locked();
+        if guard.handed_off {
+            return Err(crate::runtime::handoff_refusal());
+        }
+        Ok(guard)
+    }
+
+    pub(crate) fn set_handed_off(&self, handed_off: bool) {
+        let mut guard = self.gate.locked();
+        guard.handed_off = handed_off;
+        if handed_off {
+            guard.epoch = guard.epoch.wrapping_add(1);
+        }
+    }
+}
+
 impl Runtime {
     /// Deletes saved text and durably suppresses automatic saves for every session ID issued so far.
     /// IDs are monotonic and never reused, including after restart (session-hwm).
     pub(crate) fn delete_saved_history(&self) -> std::io::Result<()> {
-        let _guard = self
-            .more
-            .history_gate
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut history = self
+            .history
+            .write()
+            .map_err(|e| std::io::Error::other(e.message))?;
         let max_assigned = self.last_assigned_session_id();
-        self.more
-            .history_epoch
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        history.epoch = history.epoch.wrapping_add(1);
         let Some(marker) = history_deleted_through(self) else {
             return Ok(());
         };
@@ -280,10 +307,7 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
             "history is off; enable with history.policy {enabled:true}",
         ));
     }
-    let epoch = rt
-        .more
-        .history_epoch
-        .load(std::sync::atomic::Ordering::Acquire);
+    let epoch = rt.history.write()?.epoch;
     let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
     if !explicit && session_number(session).is_some_and(|n| n <= through) {
         return Err(err(
@@ -309,17 +333,30 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let skip = lines.len().saturating_sub(max);
     let lines: Vec<String> = lines.into_iter().skip(skip).collect();
     let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
-    let _guard = rt
-        .more
-        .history_gate
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    if rt
-        .more
-        .history_epoch
-        .load(std::sync::atomic::Ordering::Acquire)
-        != epoch
-    {
+    commit_history(
+        rt,
+        session,
+        explicit,
+        epoch,
+        &file,
+        doc.to_string().as_bytes(),
+    )?;
+    Ok(
+        json!({"session": session, "lines": lines.len(), "saved_at_ms": doc["saved_at_ms"], "source": "observed"}),
+    )
+}
+
+/// A snapshot can wait here while authority changes. Hold the gate through the durable write.
+fn commit_history(
+    rt: &Runtime,
+    session: &str,
+    explicit: bool,
+    epoch: u64,
+    file: &Path,
+    bytes: &[u8],
+) -> Result<(), crate::proto::ErrorBody> {
+    let history = rt.history.write()?;
+    if history.epoch != epoch {
         return Err(err("conflict", "history changed during save"));
     }
     let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
@@ -329,10 +366,7 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
             "automatic history saving is suppressed after privacy deletion",
         ));
     }
-    write_durable(&file, doc.to_string().as_bytes()).map_err(|e| err("io", e.to_string()))?;
-    Ok(
-        json!({"session": session, "lines": lines.len(), "saved_at_ms": doc["saved_at_ms"], "source": "observed"}),
-    )
+    write_durable(file, bytes).map_err(|e| err("io", e.to_string()))
 }
 
 fn load(file: &Path) -> Option<Value> {
@@ -601,14 +635,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             if p["confirm"] != "clear" {
                 return Err(err("confirm_required", "repeat with confirm:\"clear\""));
             }
-            let _guard = rt
-                .more
-                .history_gate
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            rt.more
-                .history_epoch
-                .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            let mut history = rt.history.write()?;
+            history.epoch = history.epoch.wrapping_add(1);
             let mut n = 0;
             if p["all"].as_bool() == Some(true) {
                 if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))
@@ -919,3 +947,6 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
         other => Err(err("unknown_method", other.to_string())),
     }
 }
+
+#[cfg(test)]
+mod tests;

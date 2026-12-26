@@ -69,7 +69,7 @@ Open the pane’s **Configure Recovery** action from the palette row menu, or fi
 | `seyalctl resume.recovery '{"pane":"p1","argv":["npm","run","dev"],"cwd":"/path/to/project","confirm":true}'` | **Not in release 2026.12.16** |
 | `seyalctl resume.recovery '{"pane":"p1","kind":"codex","id":"your-conversation-id","cwd":"/path/to/project","confirm":true}'` | **Not in release 2026.12.16** |
 
-The program and folder are saved in private local state. A native conversation requires a supported agent profile and its real saved ID. A pane whose agent has no saved ID can still be recovered as a shell. If a recovery start was interrupted, Seyal opens a fresh shell and offers the reason instead of trying the command again. Review and save the choice again to permit a retry. (**Not in release 2026.12.16**)
+The program and folder are saved in private local state. Seyal rejects arguments it recognizes as credentials. Use the program’s usual sign-in or credential store for secrets. A native conversation requires a supported agent profile and its real saved ID. A pane whose agent has no saved ID can still be recovered as a shell. If a recovery start was interrupted, Seyal opens a fresh shell and offers the reason instead of trying the command again. Review and save the choice again to permit a retry. (**Not in release 2026.12.16**)
 
 When you enable terminal history persistence, Seyal saves redacted pane output about once a minute and on an orderly stop. After reboot, a pane restored as a fresh shell can show the last saved output. An automatically started program displays its new output. (**Not in release 2026.12.16** applies to periodic checkpoints and automatic program recovery.)
 

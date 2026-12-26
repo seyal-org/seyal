@@ -104,7 +104,7 @@ pub(crate) fn refuse_if_handed_off(frozen: &Option<String>) -> Result<(), ErrorB
     Ok(())
 }
 
-fn handoff_refusal() -> ErrorBody {
+pub(crate) fn handoff_refusal() -> ErrorBody {
     err(
         "unavailable",
         "this daemon has handed its state to a successor; retry against the new one",
@@ -164,6 +164,7 @@ pub struct Runtime {
     /// Keeps the state directory ours (see `statelock`); released when the runtime is dropped.
     /// None: not claimed (`with_state`, or no state directory).
     pub(crate) state_lock: Mutex<Option<crate::statelock::Claim>>,
+    pub(crate) history: crate::persistence::restore::History,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
     /// Serialises writes of that mark; see `layout_ids`.
@@ -584,6 +585,7 @@ impl Runtime {
             }),
             ids_blocked,
             state_lock: Mutex::new(claim),
+            history: Default::default(),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
             mark_w: layout_ids::mark_writer(),
             layout_ids_blocked,
@@ -873,6 +875,9 @@ impl Runtime {
                 .get_or_insert_with(|| HANDED_OFF.into());
             self.set_layout_mark_handed_off(true);
         }
+        // Finish any history commit before dropping the claim, and invalidate snapshots
+        // prepared under this claim even if the handoff is later aborted.
+        self.history.set_handed_off(true);
         // A task record that passed its ownership check is written before ownership ends.
         crate::runs_io::exclusive(|| *self.state_lock.locked() = None);
     }
@@ -919,6 +924,7 @@ impl Runtime {
         let Some(dir) = &self.st.dir else { return };
         match crate::statelock::acquire(dir) {
             Ok(c) => {
+                let held = matches!(&c, crate::statelock::Claim::Held(_));
                 *self.state_lock.locked() = Some(c);
                 // Ours again: lift the freeze and write what memory holds (a change that was
                 // refused or dropped while handed off may have reached memory first).
@@ -948,6 +954,11 @@ impl Runtime {
                 self.retry_save_there();
                 // Decisions recorded meanwhile were not written. The tasks: Teamwork's thaw.
                 self.persist_all_approvals();
+                // A best-effort, unprotected startup is allowed. Reopening history writes
+                // after a handoff requires actually getting the state directory back.
+                if held {
+                    self.history.set_handed_off(false);
+                }
             }
             Err(e) => {
                 eprintln!("seyal: {}", e.message);

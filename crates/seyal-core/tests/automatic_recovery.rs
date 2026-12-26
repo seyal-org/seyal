@@ -56,6 +56,46 @@ fn launches(dir: &Path, count: usize) -> Vec<String> {
 }
 
 #[test]
+fn recovery_refuses_credentials_in_a_separate_flag_argument() {
+    let dir = common::unique_dir("automatic-recovery-credential");
+    let executable = script(&dir);
+    let store = dir.join("more/program-recovery.json");
+    let credentials = json!([executable, "--password", "fixture-credential"]);
+    let session;
+    {
+        let rt = runtime(&dir);
+        let p = pane(&rt);
+        session = p["session"].as_str().unwrap().to_owned();
+        let mut request = json!({"pane":p["pane"],"argv":credentials,"cwd":dir,"confirm":true});
+        let error = rt.call("resume.recovery", request.clone()).unwrap_err();
+        assert_eq!(error.code, "invalid_params");
+        assert!(error.message.contains("protected value"));
+        assert!(!store.exists());
+        request["argv"] = json!([executable, "approved"]);
+        action(&rt, "resume.recovery", request);
+        rt.shutdown(Duration::from_secs(5));
+    }
+
+    // A recipe saved by an older build still has to pass the current check on cold start.
+    let mut saved: Value = serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
+    saved["plans"][&session]["launch"]["argv"] = credentials;
+    std::fs::write(&store, serde_json::to_vec(&saved).unwrap()).unwrap();
+
+    let rt = runtime(&dir);
+    rt.cold_restore();
+    let sessions = action(&rt, "session.list", json!({}));
+    let restored = &sessions.as_array().unwrap()[0];
+    assert_eq!(restored["session"], session);
+    assert_eq!(restored["origin"], "restored");
+    assert_eq!(
+        restored["recovery_error"],
+        "recovery arguments or folder contain a protected value"
+    );
+    assert!(!dir.join("launches").exists());
+    rt.shutdown(Duration::from_secs(5));
+}
+
+#[test]
 fn cold_restore_starts_selected_programs_and_the_exact_native_conversation() {
     let dir = common::unique_dir("automatic-recovery");
     let executable = script(&dir);

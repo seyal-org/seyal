@@ -185,7 +185,7 @@ impl Recovery {
         } else {
             Vec::new()
         };
-        if executable(rt, &launch.argv, &launch.cwd, &dirs).as_ref() != Ok(&launch.executable) {
+        if executable(rt, &launch.argv, &launch.cwd, &dirs)? != launch.executable {
             return Err("saved executable or working directory changed or is unavailable");
         }
         let mut argv = launch.argv.clone();
@@ -235,8 +235,11 @@ fn executable(
 ) -> Result<Executable, &'static str> {
     crate::agents::launch::check_argv(argv).map_err(|_| "invalid recovery arguments")?;
     if argv[0].is_empty()
-        || argv.iter().any(|arg| rt.redact_text(arg) != *arg)
-        || rt.redact_text(cwd) != cwd
+        || argv[1..]
+            .windows(2)
+            .any(|pair| crate::redact::is_secret_flag(&pair[0]))
+        || argv.iter().any(|arg| rt.scrub_text(arg) != *arg)
+        || rt.scrub_text(cwd) != cwd
     {
         return Err("recovery arguments or folder contain a protected value");
     }
