@@ -96,3 +96,5 @@ qualification (needs a real Bob install) → T-runs. Briefs in `docs/tasks/agent
   channel); qualification follows REMOTE work.
 
 Managed child runs and native subagents are distinct identities and authority domains (ADR-0007/0008); missing evidence remains unknown, not ready. [Portable agent teams and optional workflows](agent-teams.md) is a proposed post-Foundation design refinement over these same actions, not another runtime: configurable local teams, arbitrary roles and member bindings, optional recipes, bounded ad hoc orchestration. No profession or lead is required; no changed acceptance or delivery order.
+
+The [architecture diagrams](agent-orchestration-completion.md#architecture-diagrams--audited-packaging-and-intended-runtime-boundaries) visualize the **actual current five-crate graph**, the intended logical domain/authority boundary inside today's single runtime, and the delegation sequence. The [implementation dependency diagram and PR contracts](agent-orchestration-completion.md#10-implementation-handoff--small-pr-contracts) are the handoff for the existing acceptance work; no new physical architecture prerequisite.

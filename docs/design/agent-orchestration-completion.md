@@ -1,6 +1,6 @@
 # Local agent orchestration and task-aware execution — completion plan
 
-**Status:** implementation plan for maintainer review; not a shipped capability, new milestone, or release authorization. **Audit base:** main `0ee69b1bb305293f75dce13a44de63e9feb864f9` (2026-12-26); source and existing issue/PR inspection only, no new runtime tests. Requirement owners: #89 (integrated local journey), #388 (P0 lifecycle contract), #134 (scale/liveness), #467 (objective context), existing AGT requirements below. ADR-0005 (amended), ADR-0007 and ADR-0008 govern domain ownership and authority; [agent architecture](agent-architecture.md) supplies the approved reducer and recorder build order; [agent orchestration](agent-orchestration.md) supplies the action contract. This plan integrates those documents instead of restarting their design.
+**Status:** implementation plan for maintainer review; not a shipped capability, new milestone, or release authorization. **Audit base:** main `0ee69b1bb305293f75dce13a44de63e9feb864f9` (2026-12-26); source and existing issue/PR inspection only, no new runtime tests. Requirement owners: #89 (integrated local journey), #388 (P0 lifecycle contract), #134 (scale/liveness), #467 (objective context), existing AGT requirements below. ADR-0005 (amended), ADR-0007 and ADR-0008 govern domain ownership and authority; [agent architecture](agent-architecture.md) supplies the approved reducer and recorder build order; [agent orchestration](agent-orchestration.md) supplies the action contract. This plan integrates those documents instead of restarting their design. For a quick implementation handoff see [section 10 — dependency diagram and PR contracts](#10-implementation-handoff--small-pr-contracts); the [architecture diagrams](#architecture-diagrams--audited-packaging-and-intended-runtime-boundaries) distinguish the present Cargo graph, logical runtime boundary and delegation sequence.
 
 ## 1. Product outcome and non-goals
 
@@ -127,6 +127,51 @@ First pick #388 / #134 / #89 evidence; preflight #622 before managed-worker laun
 
 The following is the proposed execution breakdown of O0–O6, not additional requirements or a commitment to change existing milestone dates. Pick up one row at a time; the parent issue remains open until all its acceptance is evidenced. Paths below are existing files/directories on the audited base unless explicitly called proposed. Use `git log`, open PR diffs and the actual integrated candidate to avoid fixing a finding twice. A related PR is not evidence of acceptance.
 
+### Delivery dependency and parallel-work diagram
+
+This is the **integration order**, not a new roadmap, calendar or requirement closure order. Solid arrows indicate minimum integration dependencies. Dashed lines mean preparation can occur without expanding implementation before the gate. O1a–e may be split into more focused existing-issue PRs; this is the safe default merge order, not artificial serialization. Independent installer-only or fixture fixes may run in parallel if exact changed paths and contracts are disjoint; shared reducer, guard and task-store changes must have a single writer. All finite acceptance evidence converges at O1f. O5/O6 full AGT dependencies remain in the existing issues; prerequisite minimum run identity/reducer work belongs in the earlier slices that consume it and full dependency acceptance precedes closing dependent issues.
+
+```mermaid
+flowchart TD
+    O0["O0 Reconcile exact main, open PRs and failing evidence"]
+    A["O1a Safe launch and occupancy"]
+    B["O1b One turn reducer and recorder replay"]
+    C["O1c Input authority and handoff"]
+    D["O1d Fan admission, settlement and history"]
+    E["O1e Profile parity and installer safety"]
+    F["O1f Finite #388 evidence"]
+    G{"Required Foundation owner handoff"}
+    P["Context design / fixture preparation only"]
+    Q["O2a Scoped task admission, durability and correlation"]
+    R["O2b Results, dependencies and verification"]
+    S["O3a Manual context independent of Teamwork"]
+    T["O3b Task projection, attention and correct Changes"]
+    U["O4 Qualified local PTY journey"]
+    V["O5a ACP protocol seam"]
+    W["O5b Provider qualification and takeover"]
+    X["O6 Complete run/evidence acceptance"]
+    Z["#86 Physical boundary evaluation — separate, evidence-gated"]
+    O0 --> A --> B --> C --> D --> E --> F --> G
+    O0 -. "prepare only" .-> P
+    G --> Q --> R --> T
+    G --> S --> T
+    P -. "reuse after handoff" .-> S
+    T --> U --> V --> W --> X
+    G -. "separate decision, never a prerequisite" .-> Z
+```
+
+**Parallelization:** after O0, start isolated fixture/recording work and context UX preparation while one owner handles the shared lifecycle/authority path. An independently owned installer-only O1e repair can run alongside that path if it does not touch shared prompt/profile/reducer behavior. Do not parallelize overlapping edits to agent records/reducer/task driver or stores. After the required owner handoff, O3a (manual layout/context) can work independently of O2a/b if the paths and action contracts do not overlap; integration of O3b waits for both. O5/O6 evidence and schema preparation can proceed only within allowed scope, but no earlier checkpoint requires full ACP/run-archive delivery. Do not create new tickets, milestones or a packaging refactor lane to implement this graph.
+
+### Implementation execution checklist (first and subsequent PRs)
+
+1. **Ready to pick:** choose the earliest incomplete allowed row below, verify exact current main and existing PRs/issue comments, identify one accountable source owner and one independent reviewer, select one failing observable behavior and its negative test. O1a preflights #622 before any automatic worker launch; if an existing PR owns the fix, review/retest instead of duplicating it.
+2. **Ready to code in a later authorized session:** state the owned state/effect seam, write the deterministic regression first, preserve public action schema and default behavior; identify any owner decision or prerequisite still blocking that slice. No changes to running user sessions or account state.
+3. **Ready for independent review:** targeted tests on the exact candidate, pack-off and normal-path invariants, failure/uncertainty and security checks where affected; record observed evidence, touched website/customer docs when behavior changes, and applicable engineering gates. Fix findings and re-review the final SHA; no inferred PASS.
+4. **Ready to integrate:** only maintainer-approved PR after checks; recompute dependencies on latest main before the next row. A merged partial PR is not acceptance of an entire issue. The existing requirement issue remains the source of truth; record exact SHA, evidence and residuals there. No automatic roadmap/release change.
+5. **Ready for O4 checkpoint:** demonstrate one human/lead + two independently scoped workers, one failed/blocked/cancelled case and successful evidence-qualified follow-up, with independent unrelated work, manual context, correct Changes and reconnect. Repeat the real local acceptance journey and report user experience and measured resource impact; retain existing scale/provider gate obligations. No unsupported capability claim when an account/hardware is unavailable.
+
+No implementation is authorized by this documentation update. Exact pickup assignments, branch names and estimates should be checked against current source and concurrent activity rather than invented now. The existing rows are the implementation contracts.
+
 **Start-of-session card (O0):** record main SHA, issue IDs and dependency state, active overlapping PRs/owners, reproduction command and observed result; identify the first smallest failing scenario. Attach the evidence to the existing owning issue. Inspect #672 before touching a shared task/verification path; do not cherry-pick or duplicate its work. Re-run previously fixed guards, including closed #470; do not reopen unless regression reproduced. If an owner or prerequisite is missing, report it and select independent fixture/review work instead.
 
 | Slice / merge order | Existing issue ownership | Code seam and smallest change | Failing-to-passing check |
@@ -197,25 +242,138 @@ The workspace has five packages: `seyal-protocol`, `seyal-client`, `seyal-browse
 | `agents/mod.rs::ext_prompt`, `agents_api.rs` report intake, `agents/integ.rs::thread_push` | Core agent conversation history still gets prompt/reply writes even though `thread.*` is Teamwork-owned | Off is not proof of no history collection. Preserve current reply retention pending owner decision; isolate minimum turn correlation evidence from optional history when touching O1/O2, never copy transcripts or silently change retention. |
 | `ownership.txt`, `tests/architecture.rs`, `tests/architecture/pack_state.rs`, `scripts/check-boundaries.py`, `scripts/check-independence.sh` | Existing per-file owner/debt, Runtime state ratchet, pack-context escape ratchet and crate/service-only import gates. Static scanner cannot see cross-domain calls through inherent Runtime methods; independence script checks sibling allowlist and GUI/client separation, not absent Teamwork | Keep and tighten existing checks per touched seam; add functional regression for the missing behavior, not a second lint system. Do not update allowlists to hide new coupling |
 
-### Target within the current runtime
+### Architecture diagrams — audited packaging and intended runtime boundaries
 
-```text
-Native desktop / CLI / MCP / embedded or socket client
-                      |
-         one versioned Core action + security boundary
-                      |
-   explicit registered first-party domain actions / hooks
-        |              |                 |               |
-   Teamwork         Review            Remote         Automation,
-   coordination     evidence          SSH/Kube       Browser, Plugins
-        |              |                 |               |
-        +-------- authorized execution/evidence actions -+
-                      |
- Core: process, session, PTY, layout, admission, events, persistence,
-       basic agent control and protected human input/approval
+**A. Current physical dependency graph (main at audit base).** Arrows point from a Cargo package to a dependency. This is the actual package layout, not a proposal for new packages. The default Core runtime compiles the pack/agent modules; switching Teamwork off does not remove that code from the binary. The service-only terminal build omits the embedded Core dependency. The CLI, MCP server and daemon entry points are built from the existing Core runtime, not separate domain services.
+
+```mermaid
+flowchart TD
+    TERM["seyal-term<br/>Native GPU terminal"]
+    CLIENT["seyal-client<br/>Typed client"]
+    PROTO["seyal-protocol<br/>Wire contract"]
+    CORE["seyal-core<br/>Headless runtime and built-in packs"]
+    BROWSER["seyal-browser<br/>Browser engine"]
+    TERM --> CLIENT
+    TERM --> PROTO
+    TERM -. "optional embedded feature (default)" .-> CORE
+    CORE --> CLIENT
+    CORE --> PROTO
+    CORE -. "runtime feature (default)" .-> BROWSER
+    CLIENT --> PROTO
 ```
 
-The diagram shows responsibilities and requests, not Cargo edges. Agent profile/driver/turn logic is a distinct internal domain; basic individual-agent controls remain active without Teamwork. Teamwork consumes authorized facts/requests, owns its scheduling and persistence, and does not drive SSH/Kubernetes/terminal or Review internals. Workflows compose typed actions (and refuse unavailable dependencies); do not add a global mandatory dependency on another pack simply because one task can use it. Core's one registry, protocol, caller/target gates and process ownership remain the authority. No second daemon, plugin execution engine, mandatory harness, new packages or feature flags. Separate ownership from physical packaging; future compiler-enforced no-orchestration dependency is a #86 design/measurement gate, not a prerequisite to the finite PTY fixes or O2–O4.
+There is no `seyal-agents` package today. A future compiler-enforced boundary is a #86 measurement and architecture decision; the current implementation packages need no crate or manifest change. A runtime without a mandatory orchestration implementation dependency is the extraction target if separately approved, not a claim about the present binary.
+
+**B. Target logical component/authority diagram within today's single runtime.** Solid arrows are authorized request/effect paths, dashed arrows are bounded facts/events/projections. They are not Cargo imports. The six first-party packs are existing logical domain owners; labels describe responsibilities, not new services, registries or APIs.
+
+```mermaid
+flowchart TB
+    HUMAN["Human operator"]
+    LEAD["Lead or independent agent"]
+    EXT["Authorized automation or workflow client"]
+    UI["Native desktop / CLI / MCP / socket or embedded client"]
+    HUMAN --> UI
+    LEAD --> UI
+    EXT --> UI
+
+    subgraph R["One Seyal headless runtime — existing composition"]
+        subgraph K["Core execution and authorization"]
+            GATE["Single typed action registry<br/>Caller, target, permission and pack gates"]
+            EFFECT["Process / PTY / session / layout<br/>Guarded input, request and approval"]
+            EVENT["Versioned facts and projections<br/>Events, basic session and attention state"]
+        end
+
+        subgraph A["Agent integration domain — existing agent modules"]
+            PROFILE["Profiles / capability validation"]
+            DRIVER["Visible PTY adapter<br/>ACP after qualification"]
+            REDUCE["Correlated turn evidence<br/>One lifecycle reducer target"]
+            PROFILE --> DRIVER
+            DRIVER -. "source evidence" .-> REDUCE
+        end
+
+        subgraph T["Teamwork pack — optional coordination"]
+            TASK["Task identity, reservations,<br/>dependencies, dispatch, cancel and wake"]
+            RECORD["Existing Teamwork task state<br/>and runs/tasks.jsonl receipts"]
+            TASK --> RECORD
+        end
+
+        subgraph P["Other existing independent packs"]
+            REVIEW["Review — work and verification evidence"]
+            REMOTE["Remote — SSH / Kubernetes"]
+            AUTOMATION["Automation — jobs / schedules"]
+            BROW["Browser — managed browser"]
+            PLUGIN["Plugins — optional contributions"]
+        end
+
+        GATE -->|"basic shell and individual agent actions"| EFFECT
+        GATE -->|"eligible agent action"| PROFILE
+        DRIVER -->|"authorized process or input effect"| EFFECT
+        GATE -->|"Teamwork action when enabled"| TASK
+        TASK -->|"authorized nested action"| GATE
+        GATE --> REVIEW
+        GATE --> REMOTE
+        GATE --> AUTOMATION
+        GATE --> BROW
+        GATE --> PLUGIN
+        EFFECT -. "session facts" .-> REDUCE
+        REDUCE -. "correlated turn state" .-> TASK
+        REDUCE -.-> EVENT
+        EFFECT -.-> EVENT
+        TASK -. "scoped task projection" .-> EVENT
+        REVIEW -. "bound evidence projection" .-> EVENT
+    end
+
+    UI --> GATE
+    EVENT -. "versioned projection / response" .-> UI
+```
+
+The gate-to-Teamwork and Teamwork-to-gate arrows are request/response interactions at different steps, not a dependency cycle or permission bypass. Only the existing Core authority can perform managed operations; Teamwork cannot grant itself or directly drive the other pack internals. Existing Review acceptance and Teamwork task receipts remain separate. The agent-domain reducer provides evidence, not authority. Generic session operations do not require a Teamwork record or scheduler. Workflow definitions, if adopted later, request the same actions with local owner-confirmed bindings; they install no new authority.
+
+**C. Representative local delegation sequence — intended acceptance path, not a claim of current behavior.** The sequence groups internal steps conceptually; it does not define new wire verbs. For an existing worker, skip launch; the same readiness/identity and guarded input checks apply.
+
+```mermaid
+sequenceDiagram
+    actor H as Human / lead agent
+    participant G as Core gate and effects
+    participant T as Teamwork
+    participant A as Agent domain / driver
+    participant W as Worker PTY
+    participant V as Review evidence
+    H->>G: agent.task with target and scope
+    G->>G: Validate caller, pack state and authorization
+    alt Refused or needs person
+        G-->>H: Explicit refusal or existing approval request
+    else Eligible
+        G->>T: Reserve bounded task and record intent
+        T->>G: Request authorized launch or existing target
+        G->>A: Resolve profile, target and current occupancy
+        G->>W: Launch if needed, preserve human control
+        A-->>G: Qualified readiness for same occupancy
+        T->>G: Request guarded delivery
+        G->>G: Recheck grant, pack, identity and draft
+        alt Delivery not permitted or uncertain
+            G-->>T: Refused or uncertain, never blindly resend
+            T-->>H: Task status and reconciliation required
+        else Eligible delivery
+            G->>W: Submit once
+            W-->>A: Correlated source events or bounded reply
+            A-->>T: Provisional end / settled turn evidence
+            Note over A,T: Early result is not turn settlement
+            H->>G: agent.await
+            G->>T: Scoped bounded wait or read
+            opt Verification requested / dependency gated
+                T->>G: Authorized verification request
+                G->>V: Check exact candidate and approved scope
+                V-->>G: Pass, fail or inconclusive evidence
+                G-->>T: Bound evidence reference
+            end
+            T-->>G: Labelled result / outcome / verification
+            G-->>H: Scoped response and attention projection
+        end
+    end
+```
+
+A bounded await is a separate caller action; it does not block unrelated reads or cancellation and a completed task does not mean verified business acceptance. On lost delivery evidence or restart, retain identifiable uncertainty and reconcile, not replay. On Teamwork off, refuse new coordination and reconcile already-admitted effects safely; never silently release an uncertain writer or disable Core's protected human approval/input. Underlying ordinary PTYs and basic agent controls remain usable. On restore, task records are history/evidence unless their existing live authority is actually proven. No new daemon, plugin execution engine, mandatory harness, packages or feature flags.
 
 ### Implementation and evidence additions (reuse existing issues)
 
