@@ -116,7 +116,7 @@ fn agent_rows_keep_status_in_the_pill_and_preserve_manual_titles() {
         ("⠏ Build recovery", None, "⠏ Build recovery"),
     ] {
         let rows = pane_rows(&json!({"rows":[
-            {"pane":"p1","title":title,"agent_title":agent_title}
+            {"pane":"p1","title":title,"agent_title":agent_title,"cwd":"/"}
         ]}));
         state.replace_pane_rows(rows);
         assert_eq!(state.agent_labels()[index], expected);

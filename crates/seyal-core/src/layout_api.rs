@@ -725,6 +725,8 @@ impl Runtime {
                         .as_ref()
                         .filter(|_| md.is_some_and(|m| m.endpoint() == "local"))
                         .and_then(|s| crate::runtime::state::verified_cwd(s));
+                    // panel.state can reuse this lookup when it builds the folder row.
+                    row["verified_cwd"] = json!(verified);
                     let folder = verified.as_deref().unwrap_or(&cwd);
                     if !task.trim().is_empty()
                         && std::path::Path::new(folder)

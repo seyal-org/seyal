@@ -438,7 +438,16 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             let real = opt(&row["title"], 120).filter(|title| title != &pane);
             let titled = real.is_some() && row["title_source"].as_str() != Some("none");
             let title = real.unwrap_or_else(|| "Terminal".into());
-            let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
+            let agent_title = row["agent_title"].as_str().map(|title| plain(title, 120));
+            // The general row fallback is its title. For a cleaned agent title, that would
+            // put the terminal's spinner or repeated location back during disambiguation.
+            let folder = opt(&row["folder"], 120).unwrap_or_else(|| {
+                if agent_title.is_some() {
+                    String::new()
+                } else {
+                    title.clone()
+                }
+            });
             let wait = Wait::parse(&row["agent"]["wait"]);
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
@@ -483,7 +492,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 pane,
                 title,
                 titled,
-                agent_title: row["agent_title"].as_str().map(|title| plain(title, 120)),
+                agent_title,
                 folder,
                 agent,
                 process: opt(&row["process"], 128),

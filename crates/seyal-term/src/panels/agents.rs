@@ -161,7 +161,6 @@ impl PanelsState {
                     .place
                     .as_ref()
                     .and_then(|place| self.pane_metadata(&place.pane))
-                    .filter(|row| row.folder != row.title || row.cwd.is_some())
                     .map(|row| row.folder.clone())
                     .filter(|folder| !folder.is_empty())
                     .filter(|_| seen[label.as_str()] > 1);
