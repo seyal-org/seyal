@@ -239,7 +239,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "remote.open_typed",
         Session,
         "ssh <your words>",
-        "the ssh command line the person typed or pasted, run in a pane; nothing is added",
+        "the ssh command line the person typed or pasted, run in a pane; nothing is added. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] -- <host>`, from the fields kept of a remembered typed host",
     ),
     row(
         "host.install_key",

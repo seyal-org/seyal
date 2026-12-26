@@ -428,6 +428,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "a typed line of at most 4096 bytes; the reply holds fields cut from it (at most 16 other options of 64 characters): control frame",
     ),
     (
+        "host.typed_list",
+        "metadata listing: at most 50 remembered hosts of bounded fields (names of at most 255 bytes, jump 512, two paths of 1024): control frame",
+    ),
+    (
         "remote.open_typed",
         "a typed line of at most 4096 bytes: control frame",
     ),

@@ -47,6 +47,8 @@ impl Runtime {
             "remote.open_session" => self.remote_open_session(p),
             "remote.open_typed" => self.remote_open_typed(p),
             "host.read_address" => self.host_read_address(p),
+            "host.typed_list" => self.host_typed_list(p),
+            "host.typed_remove" => self.host_typed_remove(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
             "host.install_key" => self.host_install_key(p),

@@ -129,6 +129,11 @@ fn word(s: &str, max: usize) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// A user name a saved or remembered host may hold.
+pub(crate) fn valid_user(u: &str) -> bool {
+    word(u, 64)
+}
+
 fn plain_host(h: &str) -> bool {
     valid_host(h) && !h.contains('@')
 }

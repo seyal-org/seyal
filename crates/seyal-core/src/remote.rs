@@ -28,6 +28,7 @@ pub mod ssh_config;
 mod ssh_import;
 pub(crate) mod ssh_text;
 pub mod sshkeys;
+pub(crate) mod typed_hosts;
 pub mod version;
 
 use std::{

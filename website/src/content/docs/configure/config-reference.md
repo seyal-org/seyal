@@ -217,6 +217,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 | --- | --- | --- |
 | `connections.revoke_close_panes` | `false` | When you revoke an agent's grant (or it ends), also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because you may be working in one; the port forwards it opened always close. **Not in release 2026.12.16.** |
 | `connections.protection` | `true` | **Settings > General > Connections > Protect production targets.** On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent needs a grant that includes protected targets. Typing is never intercepted. Off turns every protection off; the labels still show. **Not in release 2026.12.16.** |
+| `connections.remember_typed` | `true` | **Settings > General > Connections > Remember hosts I type.** On: an `ssh` you typed that stays for 30 seconds is remembered on this computer (user, host, port, jump host and the paths of a key or config file). Off records nothing and hides what was remembered; it deletes nothing. **Not in release 2026.12.16.** |
 
 ### Kubernetes
 

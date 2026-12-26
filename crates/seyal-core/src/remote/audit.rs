@@ -395,6 +395,10 @@ impl Runtime {
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
         let text = match (command, m, r) {
             (Some(command), _, _) => command,
+            // Looked up only for a call that ran: a refused one learns nothing about the id.
+            (None, "remote.open_typed", Ok(_)) if p["typed_id"].is_string() => {
+                self.typed_command(&text(p, "typed_id"))
+            }
             // The command was built (and shown) by the action itself, with the key's fingerprint.
             (None, "host.install_key", Ok(v)) => {
                 v["command"].as_str().unwrap_or_default().to_string()

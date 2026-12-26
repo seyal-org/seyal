@@ -1,5 +1,6 @@
 //! `host.read_address` reads a typed address or ssh line back as fields; `remote.open_typed`
-//! opens a pane running exactly that ssh. Nothing is saved and nothing is added to the words.
+//! opens a pane running exactly that ssh, or ssh rebuilt from a remembered typed host. Nothing
+//! is added to the words and no host is saved.
 
 use std::sync::{Arc, MutexGuard};
 
@@ -72,7 +73,8 @@ impl Runtime {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Open {
-            text: String,
+            text: Option<String>,
+            typed_id: Option<String>,
             pane: String,
             placement: String,
             dir: Option<String>,
@@ -81,17 +83,31 @@ impl Runtime {
         if a.pane.is_empty() {
             return Err(err("invalid_params", "pane is required"));
         }
-        let read = ssh_text::parse(&a.text).map_err(refused)?;
+        // The words for ssh, what to call the pane and what they point at.
+        let (words, display, to) = match (&a.text, &a.typed_id) {
+            (Some(text), None) => {
+                let read = ssh_text::parse(text).map_err(refused)?;
+                let (display, to) = (read.display(), destination(&read));
+                let home = super::ssh_config::home();
+                (expand_config(read.words, home.as_deref()), display, to)
+            }
+            (None, Some(id)) => {
+                let route = self.typed_entry(id)?.route;
+                (route.words(), route.display(), route.destination())
+            }
+            _ => {
+                return Err(err(
+                    "invalid_params",
+                    "give exactly one of text or typed_id",
+                ));
+            }
+        };
         let placement = PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
         let (_handoff, session) = self.placed_session_ready(&a.pane)?;
-        let display = read.display();
-        let environment = self.protected_destination(&destination(&read));
+        let environment = self.protected_destination(&to);
         // census: remote.open_typed
         let mut argv = vec![super::ssh::program()];
-        argv.extend(expand_config(
-            read.words,
-            super::ssh_config::home().as_deref(),
-        ));
+        argv.extend(words);
         let result = self.spawn_placed_session(
             &session,
             &argv,
@@ -99,9 +115,13 @@ impl Runtime {
             crate::runtime::state::SessMeta {
                 host: Some(display.clone()),
                 environment,
+                typed_open: true,
                 ..Default::default()
             },
         )?;
+        if let Some(id) = &a.typed_id {
+            self.typed_opened(id);
+        }
         let reply = json!({"session": session, "pane": result.pane, "tab": result.tab,
             "display": display, "placement": a.placement});
         let mut event = reply.clone();

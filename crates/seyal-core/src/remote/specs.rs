@@ -36,6 +36,18 @@ pub const SPECS: &[ActionSpec] = &[
         "{host_id}",
     ),
     spec(
+        "host.typed_list",
+        "The hosts you reached by typing ssh in a pane, kept on this computer only (no network access): user, host, port, jump host and the paths of a key or config file",
+        "read",
+        "{}",
+    ),
+    spec(
+        "host.typed_remove",
+        "Forget one remembered typed host, or all of them; give exactly one of id or all:true",
+        "control",
+        "{id?, all?:bool}",
+    ),
+    spec(
         "host.list",
         "Saved hosts with their last known connection state, group, tags, favorite and last opened time (no network access); every filter given must match",
         "read",
@@ -61,9 +73,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "remote.open_typed",
-        "Open a pane running exactly the ssh command line or address you typed; nothing is added and no host is saved. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh unchanged, and an ssh option can start a local program",
+        "Open a pane running exactly the ssh command line or address you typed (text), or ssh rebuilt from the fields of a remembered typed host (typed_id); give exactly one. Nothing is added and no host is saved. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh unchanged, and an ssh option can start a local program",
         "control",
-        "{text, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+        "{text?, typed_id?, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
     ),
     spec(
         "host.connect",

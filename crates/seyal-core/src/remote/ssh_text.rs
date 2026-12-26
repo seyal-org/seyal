@@ -121,6 +121,17 @@ pub(crate) fn keyword(value: &str) -> Option<(&str, &str)> {
         .map(|(key, v)| (key, v.trim_matches(gap)))
 }
 
+/// A host name or address, without the trailing dot of a fully qualified name.
+pub(crate) fn plain_name(host: &str) -> Option<String> {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    let ok = !host.is_empty()
+        && host.len() <= 255
+        && host
+            .chars()
+            .all(|c| c.is_alphanumeric() || ".-_:%".contains(c));
+    ok.then(|| host.to_owned())
+}
+
 /// A destination word taken apart: `[user@]host`, or `ssh://[user@]host[:port][/]`.
 pub(crate) struct Target<'a> {
     pub uri: bool,

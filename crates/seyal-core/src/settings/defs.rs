@@ -1095,6 +1095,12 @@ pub const DEFS: &[Def] = &[
         default: || json!(true),
         description: "Protect panes opened on a protected label (shipped: only `prod`; labels are the `[environments.<name>]` tables of the config file): a multi-line paste or broadcast into one asks first, and an agent's input or commands there need a grant that includes protected targets (`token.issue {protected:true}`). Ordinary typing is never intercepted. Off turns every protection off; labels still show",
     },
+    Def {
+        key: "connections.remember_typed",
+        kind: Kind::Bool,
+        default: || json!(true),
+        description: "Remember the hosts you connect to by typing ssh in a pane (user, host, port, jump host and the paths of a key or config file, on this computer only), so Quick Connect can offer them again. An ssh that ends within 30 seconds is skipped. Off records nothing and hides what was remembered; remove entries with host.typed_remove",
+    },
     // ---- agent access scoped to hosts and contexts (CONN-012)
     Def {
         key: "connections.revoke_close_panes",

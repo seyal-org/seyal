@@ -55,6 +55,8 @@ pub struct State {
     pub(crate) ctl_live: std::sync::OnceLock<PathBuf>,
     ctl_init: Mutex<()>,
     pub(crate) hosts: Mutex<Hosts>,
+    /// The hosts a person typed into `ssh` (`typed-hosts.json`).
+    pub(crate) typed: Mutex<super::typed_hosts::TypedHosts>,
     pub(crate) fwd: Mutex<Forwards>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
@@ -178,6 +180,10 @@ impl State {
                 profiles,
                 next,
             }),
+            typed: Mutex::new(super::typed_hosts::TypedHosts::load(
+                dir.as_deref(),
+                handed_off,
+            )),
             fwd: Mutex::new(Forwards::default()),
             transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
@@ -215,6 +221,7 @@ impl State {
             let _writes = crate::sync::LockExt::locked(&self.hosts);
             crate::sync::LockExt::locked(&self.hosts_frozen).get_or_insert_with(|| reason.into());
         }
+        crate::sync::LockExt::locked(&self.typed).freeze(reason);
         crate::sync::LockExt::locked(&self.reached).freeze(reason);
     }
 
@@ -234,6 +241,7 @@ impl State {
                 }
             }
         }
+        crate::sync::LockExt::locked(&self.typed).thaw(reason);
         crate::sync::LockExt::locked(&self.reached).thaw(reason);
     }
 

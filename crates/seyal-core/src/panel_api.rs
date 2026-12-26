@@ -25,6 +25,7 @@ mod attention;
 mod identity;
 mod process;
 pub(crate) mod project;
+mod typed_record;
 mod typed_ssh;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
@@ -242,6 +243,7 @@ impl Runtime {
         let remote_programs = identity::parse_programs(&self.setting_str("ui.remote_programs"));
         let kube = self.kube_panel_view();
         let mut rows = Vec::with_capacity(pane_ids.len());
+        let mut fronts = Vec::new();
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
                 continue;
@@ -327,6 +329,7 @@ impl Runtime {
                 (phase, exit_code, marks) = (Some(shell), exit.filter(|_| !remote), finished);
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 inspected = inspect && !remote && foreground.is_some();
+                fronts.extend(self.typed_front(sid, &session, table));
                 exited = !remote && exit.is_some();
                 if inspect
                     && let Some(name) = foreground
@@ -488,6 +491,7 @@ impl Runtime {
             }
         }
         let activity = self.activity_view_with_table(&agents, background.then_some(table));
+        self.remember_typed_ssh(&fronts);
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }
 

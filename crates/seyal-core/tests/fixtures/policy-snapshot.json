@@ -244,6 +244,8 @@
     "host.read_address": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "host.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true family=-",
     "host.status": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true family=status",
+    "host.typed_list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "host.typed_remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "inbox.dismiss": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "inbox.list": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "inbox.restore": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",

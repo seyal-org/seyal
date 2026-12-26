@@ -180,7 +180,7 @@ fn an_address_opens_a_new_tab_and_a_split() {
     assert_eq!(opened[0]["data"]["host_id"], Value::Null);
     assert_eq!(opened[0]["data"]["display"], "deploy@tab.example");
 
-    // The next package adds `typed_id`; until then it is refused.
+    // Exactly one of `text` and `typed_id`.
     let e = r
         .call(
             "remote.open_typed",

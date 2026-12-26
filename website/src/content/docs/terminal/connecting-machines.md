@@ -193,6 +193,15 @@ Host build.example.com
 ```
 
 The first pane signs in and later panes reuse its connection until `ControlPersist` runs out. End it early with `ssh -O exit build.example.com`. Keep the `ControlPath` short: a Unix socket path must stay under about 100 characters. (**Not in release 2026.12.16**)
+## Hosts you type
+
+On the development branch, when you run `ssh` yourself in a local pane, or open an address you typed, and it stays up for 30 seconds, Seyal remembers it so you can open it again. This is on by default. (**Not in release 2026.12.16**)
+
+- **Kept:** user, host, port, jump host and the paths of a key (`-i`) or config (`-F`) file, in one file on this computer. At most 50.
+- **Never kept:** key contents, passwords, the remote command and other options. An entry says when you used others.
+- **Missed:** ssh inside a script, `sudo`, `tmux` or another host, and anything that ends within 30 seconds or happens while no window is looking.
+- **Your control:** turn it off under **Settings > General > Connections > Remember hosts I type** (`connections.remember_typed`), which hides the list and records nothing more. `seyal --ctl host.typed_list` shows the entries, and `seyal --ctl host.typed_remove '{"all":true}'` deletes them.
+
 ## Environment labels and protected targets
 
 The development branch labels a pane with the environment it works on and protects the ones that matter. (**Not in release 2026.12.16**)

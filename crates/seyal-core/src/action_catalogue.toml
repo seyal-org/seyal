@@ -657,6 +657,20 @@ group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "address", "parse"]
 
+["host.typed_list"]
+title = "List Typed Hosts"
+description = "Hosts you reached by typing ssh in a pane."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "recent", "typed"]
+
+["host.typed_remove"]
+title = "Forget Typed Host"
+description = "Forget one remembered typed host, or all of them."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "recent", "typed", "privacy"]
+
 ["remote.open_typed"]
 title = "Connect to an Address…"
 description = "Open a pane running the ssh command line you typed; nothing is saved."

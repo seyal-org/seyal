@@ -5,7 +5,8 @@
 
 use serde_json::{Value, json};
 
-use crate::remote::ssh_text::{Destination, keyword, scan, split_target};
+use crate::remote::profile::valid_user;
+use crate::remote::ssh_text::{Destination, keyword, plain_name as plain, scan, split_target};
 use crate::sync::LockExt;
 
 /// The destination of an `ssh` argument list (program first). `None` for a call that opens no
@@ -49,17 +50,6 @@ pub(super) fn parse(argv: &[String]) -> Option<Destination> {
         port,
         hostname,
     })
-}
-
-/// A host name or address, without the trailing dot of a fully qualified name.
-fn plain(host: &str) -> Option<String> {
-    let host = host.strip_suffix('.').unwrap_or(host);
-    let ok = !host.is_empty()
-        && host.len() <= 255
-        && host
-            .chars()
-            .all(|c| c.is_alphanumeric() || ".-_:%".contains(c));
-    ok.then(|| host.to_owned())
 }
 
 fn names(p: &crate::remote::profile::Profile, host: &str) -> bool {
@@ -127,11 +117,19 @@ impl crate::runtime::Runtime {
         let environment = self
             .protected_destination(d)
             .or_else(|| matches.iter().find_map(|(.., env)| env.clone()));
-        json!({
+        let mut to = json!({
             "destination": d.host,
             "saved_label": label,
             "environment": environment.map(|name| self.label_view(&name)),
-        })
+        });
+        // What a client needs to write the address again; a value that is not plain is left out.
+        if let Some(user) = d.user.as_deref().filter(|u| valid_user(u)) {
+            to["user"] = json!(user);
+        }
+        if let Some(port) = d.port.filter(|p| *p != 0) {
+            to["port"] = json!(port);
+        }
+        to
     }
 
     /// The protected label an `ssh` in front of `session` was told to reach, read now (CONN-004).

@@ -4215,6 +4215,19 @@
         "type": "any"
       }
     ],
+    "host.typed_list": [],
+    "host.typed_remove": [
+      {
+        "name": "id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "bool"
+      }
+    ],
     "inbox.dismiss": [
       {
         "name": "key",
@@ -6212,7 +6225,12 @@
     "remote.open_typed": [
       {
         "name": "text",
-        "required": true,
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "typed_id",
+        "required": false,
         "type": "any"
       },
       {

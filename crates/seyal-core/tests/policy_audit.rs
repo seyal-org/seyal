@@ -256,6 +256,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["host.read_address"],
     ),
     (
+        "host.typed_list: reads typed-hosts.json on this computer (the user, host, port, jump host and key or config paths of an ssh the person typed); runs no program and contacts nothing; untargeted, so a host- or pane-limited grant is denied",
+        &["host.typed_list"],
+    ),
+    (
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",
