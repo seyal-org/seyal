@@ -1,5 +1,7 @@
 # Agent platform architecture (AGT-052..079; ADR-0005..0008)
 
+> **Delivery reconciliation (2026-12-26):** [Local orchestration implementation handoff](agent-orchestration-completion.md#10-implementation-handoff--small-pr-contracts) governs the proposed incremental delivery sequence under existing gates. The A1–A6 sequence below describes complete platform requirements, not a reason to delay finite PTY correctness until ACP. A partial PTY checkpoint after Foundation acceptance is not closure of A3/A4/A5 or the original AGT dependencies. Module names below were proposed; use actual Core ownership, no new crate without separate review.
+
 Seyal's product claim: run many agents of any kind, see exactly what each is doing, let any of them
 orchestrate others, and keep an audit-grade record of what happened. This note is the map; the
 linked notes hold the contracts.
