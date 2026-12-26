@@ -2,7 +2,7 @@
 mod common;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -50,13 +50,18 @@ fn call(c: &mut Client, m: &str, p: Value) -> Value {
 }
 
 /// A plain shell pane (no agent in it) and a client holding only its pane token.
-fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
+fn orchestrator(rt: &Arc<Runtime>, sock: &Path) -> (Value, Client) {
     let pane = ok(
         rt,
         "pane.new",
         json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
     );
-    let token = until("token printed", || {
+    let client = pane_caller(rt, sock, &pane);
+    (pane, client)
+}
+
+fn pane_caller(rt: &Arc<Runtime>, sock: &Path, pane: &Value) -> Client {
+    let token = until("pane credential is available", || {
         let t = ok(rt, "session.read", json!({"session": pane["session"]}));
         t["text"]
             .as_str()?
@@ -68,7 +73,7 @@ fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
     });
     let mut c = Client::connect(sock).unwrap();
     c.call("core.auth", json!({"token": token})).unwrap();
-    (pane, c)
+    c
 }
 
 #[test]
@@ -249,18 +254,7 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
         "pane.new",
         json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; exec -a claude sleep 600"]}),
     );
-    let token = until("token printed", || {
-        let t = ok(&rt, "session.read", json!({"session": pane["session"]}));
-        t["text"]
-            .as_str()?
-            .split("TOK=")
-            .nth(1)
-            .and_then(|x| x.split_whitespace().next())
-            .filter(|x| x.starts_with("syt_"))
-            .map(String::from)
-    });
-    let mut c = Client::connect(&sock).unwrap();
-    c.call("core.auth", json!({"token": token})).unwrap();
+    let mut c = pane_caller(&rt, &sock, &pane);
     let detected = until("the pane's agent is recorded", || {
         ok(&rt, "agent.list", json!({}))
             .as_array()?
@@ -300,6 +294,66 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
         json!({"pane":again["pane"],"confirm":true}),
     );
     let _ = kid;
+}
+
+#[test]
+fn activity_places_detected_agents_under_their_pane_creator() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let lead = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"lead", "kind":"standin", "argv":standin(), "placement":"tab"}),
+    );
+    let mut lead_caller = pane_caller(&rt, &sock, &lead);
+    let intermediate = call(&mut lead_caller, "pane.new", json!({"argv":standin()}));
+    let mut intermediate_caller = pane_caller(&rt, &sock, &intermediate);
+
+    // The same known launcher is used in both panes. An intervening shell and the agent kind
+    // say nothing about who opened either pane.
+    let launcher = common::root().join("codex");
+    std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
+    let argv = json!([launcher, "-c", "sleep 600; :"]);
+    let child = call(
+        &mut intermediate_caller,
+        "pane.split",
+        json!({"pane":intermediate["pane"], "dir":"down", "argv":argv}),
+    );
+    let manual = ok(&rt, "pane.new", json!({"argv":argv}));
+    let (child_agent, manual_agent) = until("both pane agents are detected", || {
+        let agents = ok(&rt, "agent.list", json!({}));
+        let agent = |pane: &Value| {
+            agents
+                .as_array()?
+                .iter()
+                .find(|a| a["pane"] == pane["pane"] && a["kind"] == "codex")
+                .and_then(|a| a["agent"].as_str())
+                .map(String::from)
+        };
+        Some((agent(&child)?, agent(&manual)?))
+    });
+    for (action, agents_key) in [
+        ("activity.state", "/agents"),
+        ("panel.state", "/activity/agents"),
+    ] {
+        let state = ok(&rt, action, json!({"processes":false}));
+        let rows = state.pointer(agents_key).unwrap().as_array().unwrap();
+        let row = |name: &str| rows.iter().find(|a| a["agent"] == name).unwrap();
+        assert_eq!(row(&child_agent)["parent"], "lead");
+        assert!(row(&manual_agent)["parent"].is_null());
+    }
+    let child_record = ok(&rt, "agent.get", json!({"agent":child_agent}));
+    assert!(child_record["parent"].is_null());
+
+    ok(&rt, "agent.close", json!({"agent":"lead", "confirm":true}));
+    let state = ok(&rt, "activity.state", json!({"processes":false}));
+    let child_row = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["agent"] == child_agent)
+        .unwrap();
+    assert!(child_row["parent"].is_null());
 }
 
 #[test]
