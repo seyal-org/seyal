@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+use rustix::process::Signal;
 use serde_json::json;
 
 use super::Runtime;
@@ -127,8 +128,15 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
     let dir = crate::test_support::unique_dir("autodetect-mail");
     std::fs::create_dir_all(&dir).unwrap();
     let link = known_program_link(&dir);
-    // A shell with job control runs the program in front and stays when it goes.
-    let mut argv = vec!["/bin/sh", "-c", "set -m; \"$0\" \"$@\"; sleep 30; :"];
+    // macOS sh needs interactive job control to take the terminal back from a stopped job.
+    // A second foreground job keeps the shell alive and lets it reap the first job when killed.
+    let mut argv = vec![
+        "/usr/bin/env",
+        "ENV=/dev/null",
+        "/bin/sh",
+        "-ic",
+        "\"$0\" \"$@\"; sleep 30; :",
+    ];
     argv.push(link.to_str().unwrap());
     argv.extend(link_target().1);
     let sid = rt
@@ -150,18 +158,15 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
         json!({"to": name, "body": "for the first"}),
     )
     .expect("mail");
-    let program = rt.get(&sid).unwrap().pids().1.unwrap();
-    let signal = |name: &str| {
-        let status = std::process::Command::new("kill")
-            .args([name, &program.to_string()])
-            .status()
-            .unwrap();
-        assert!(status.success());
-    };
-    // Suspended, the shell is in front: the process lives, so the record and its mail stay.
-    signal("-STOP");
-    wait_until("the shell takes the terminal back", || {
-        rt.get(&sid).unwrap().pids().1 != Some(program)
+    let (shell, foreground) = rt.get(&sid).unwrap().pids();
+    let shell = i32::try_from(shell.expect("shell PID")).expect("valid shell PID");
+    let program = foreground.expect("foreground job");
+    assert_ne!(program, shell, "agent runs in its own foreground group");
+
+    // The live, suspended group moves out of the foreground and keeps its record and mail.
+    crate::platform::sys::signal_group(program, Signal::STOP).expect("suspend the agent job");
+    wait_until("the suspended agent gives up the foreground", || {
+        rt.get(&sid).unwrap().pids().1.is_some_and(|fg| fg != program)
     });
     for _ in 0..3 {
         sweep(&rt);
@@ -173,7 +178,7 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
         kept.to_string().contains("for the first"),
         "a suspended agent keeps its mail: {kept}"
     );
-    signal("-KILL");
+    crate::platform::sys::signal_group(program, Signal::KILL).expect("end the agent job");
     wait_until("the record goes with the program", || {
         sweep(&rt);
         !rt.agents.locked().contains_key(&name)
