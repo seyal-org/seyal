@@ -7,11 +7,11 @@ description: Get help, report vulnerabilities, and find Seyal's local data.
 
 Use the [Seyal issue tracker](https://github.com/seyal-org/seyal/issues) for reproducible non-security issues. Include your release, platform, installation method, the steps you took, and the error you observed. Redact tokens, terminal contents, project paths, and customer data.
 
-For a vulnerability, use the [private reporting instructions](https://github.com/seyal-org/seyal/blob/v2026.12.16/SECURITY.md).
+For a vulnerability, use the [private reporting instructions](https://github.com/seyal-org/seyal/blob/main/SECURITY.md).
 
 ## Local data and privacy
 
-The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. The app collects no telemetry or analytics and makes no background network calls except the update check, which runs only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day at startup). It is one HTTPS GET with a generic User-Agent and no other identifier. The website has its own privacy page, `/privacy/`, which says separately from the app whether and how the website counts visits. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/security.md).
+The default runtime state directory is `~/.local/state/seyal-next`. The default configuration file is `~/.config/seyal/config.toml`. The app collects no telemetry or analytics and makes no background network calls except the update check, which runs only when you ask for it or turn on `update.auto_check` (off by default; then at most once a day at startup). It is one HTTPS GET with a generic User-Agent and no other identifier. The website has its own privacy page, `/privacy/`, which says separately from the app whether and how the website counts visits. A window update check uses `update.release_source` or the project’s GitHub address. A CLI check uses the built-in GitHub address unless you pass a `source` argument. See [Update Seyal](/help/updates/). Commands, agents, plugins, hooks, browser sessions, and configured integrations can make network requests. See the [security and data reference](https://github.com/seyal-org/seyal/blob/main/docs/security.md).
 
 Check [troubleshooting](/help/troubleshooting/) and [updates](/help/updates/) for recovery steps.
 

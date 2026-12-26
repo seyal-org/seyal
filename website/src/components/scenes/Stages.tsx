@@ -30,14 +30,14 @@ export function AsksVisual() {
   );
 }
 
-/** "Hand a task to another agent." Drag a task to the receiving agent. Captures of two stand-in agents. */
+/** "Hand a task to another agent." Hand off a task to the receiving agent. Captures of two stand-in agents. */
 export function Handover() {
   return (
     <section id="handover" className={section.section} aria-labelledby="handover-title">
       <div className={`${styles.stage} ${styles.flip}`}>
         <div className={styles.copy}>
           <h2 id="handover-title">Hand a task to another agent.</h2>
-          <p>Drop a task on an agent. Seyal waits until it is idle, delivers the task, and tells you when it is done.</p>
+          <p>Hand off a task to an agent. Seyal waits until it is idle, delivers the task, and tells you when it is done.</p>
         </div>
         <HandoverVisual />
       </div>

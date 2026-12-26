@@ -4,7 +4,11 @@ import { z } from 'zod';
 // Download state machine and the build description in the footer. Pure and framework free, so the
 // build script, the pages and the tests all use this one module. Erasable TypeScript only: Node runs it.
 
-export const TAG_PATTERN = /^v\d{4}\.\d{2}\.\d{2}$/;
+// The three tag shapes the release workflow (.github/workflows/release.yml) actually produces:
+//   alpha  vYYYY.MM.DD                 beta  vMAJOR.MINOR.PATCH-beta.N                stable  vMAJOR.MINOR.PATCH
+// Mirrors the SemVer check in .github/workflows/release-docs-verify.yml. Leading zeros are rejected on
+// SemVer numeric fields (so `v01.2.3` is junk), while the calendar form keeps its fixed-width digits.
+export const TAG_PATTERN = /^v(\d{4}\.\d{2}\.\d{2}|(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-beta\.(0|[1-9]\d*))?)$/;
 
 /**
  * Where a tag stands. Only `beta` and `stable` are public and installable; every other state is a fact

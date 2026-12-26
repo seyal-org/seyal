@@ -115,6 +115,6 @@ seyal --ctl settings.set '{"key":"mcp.grant","value":false}'
 
 Revoke individually issued tokens with `token.revoke` and the token ID. Work the token started after you approved a request for it stops too, as does work it started on another machine through `host.api`, and messages it left waiting are not sent. (**Not in release 2026.12.16**: there, work started through an approval or on another machine keeps running.) Change or remove the client's server configuration if it should no longer launch the adapter.
 
-Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md) for the complete shared profile and token behavior.
+Replace `seyal --ctl` with `seyalctl` for a Core runtime. See the [permission policy](https://github.com/seyal-org/seyal/blob/main/docs/mcp-permissions.md) for the complete shared profile and token behavior.
 
 **Not in release 2026.12.16.** Cancelling a wait after dispatching an action that can change state can return `outcome_unknown`. Inspect the target before retrying. For example, `agent.get` can show the submission stamp of a prompt that was already sent.

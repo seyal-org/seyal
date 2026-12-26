@@ -25,7 +25,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |
 | Inspect effective shortcuts | Cmd+? |
 
-Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md).
+Use the palette for actions such as resizing or choosing a layout. See [moving a running terminal](/terminal/layout/#move-a-running-terminal) to move a pane to another tab. See the [complete keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md).
 
 **Not in release 2026.12.16.** Hold **Cmd** on macOS or **Ctrl+Shift** elsewhere for about half a second. Badges appear on visible tabs 1–9 of the active workspace, workspaces with quick slots, and the Sidebar, Changes, Notifications and New Tab controls when shown. Press another key, click, or switch away to hide them. Turn them off with `ui.shortcut_hints`.
 
@@ -58,4 +58,4 @@ In release 2026.12.16, the Keymap shows action IDs and Search Panes starts with 
 
 ## Inspect and customize
 
-Press **Cmd+?** to see the effective bindings. Release 2026.12.16 installs default sequences such as **Ctrl+B**, then **D**, for each configured prefix. On the development branch, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) for other defaults and platform differences.
+Press **Cmd+?** to see the effective bindings. Release 2026.12.16 installs default sequences such as **Ctrl+B**, then **D**, for each configured prefix. On the development branch, search the palette for and choose the prefix preset under **Keyboard Shortcut Style…**. It installs sequences for the first configured prefix and replaces any previous preset, including Modal. Add explicit bindings for any additional prefixes you still use. (**Not in release 2026.12.16** applies to the preset.) See [configuration](/configure/configuration/) to override a binding and the [full keyboard reference](https://github.com/seyal-org/seyal/blob/main/docs/term-keys.md) for other defaults and platform differences.

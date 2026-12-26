@@ -43,5 +43,5 @@ Terminal tabs end with their window, and it is hard to tell which of several pan
 
 - [Install Seyal](/start/install/) and follow the [quick start](/start/quick-start/).
 - Check [platform support](/help/platforms/), [release status](/help/release-status/), and [updates](/help/updates/).
-- Get [support](/help/support/). Report vulnerabilities privately through the [security policy](https://github.com/seyal-org/seyal/blob/v2026.12.16/SECURITY.md).
+- Get [support](/help/support/). Report vulnerabilities privately through the [security policy](https://github.com/seyal-org/seyal/blob/main/SECURITY.md).
 - Read the [source and license](https://github.com/seyal-org/seyal). Developer internals live in the repository’s `docs/` directory and are not part of this site.
