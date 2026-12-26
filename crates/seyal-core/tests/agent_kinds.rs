@@ -716,8 +716,10 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
         file(
             &login,
             &format!(
-                "#!/bin/sh\nexport PATH='{}':\"$PATH\"\nfor arg do script=$arg; done\nexec /bin/sh -c \"$script\"\n",
-                home_bin.display()
+                "#!/bin/sh\nprintf 'probe\\n' >> '{bin}/probes'\n\
+                 for arg do\n  if test \"$arg\" = -i; then export PATH='{bin}':\"$PATH\"; fi\n  script=$arg\ndone\n\
+                 exec /bin/sh -c \"$script\"\n",
+                bin = home_bin.display()
             ),
         );
         file(
@@ -761,6 +763,37 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
     }}});
     call("agent.manifest_load", json!({"json": fixture.to_string()}));
 
+    let home_bin = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+    let mut reader = seyal_core::access::Caller::full();
+    reader.scopes = vec!["read".into()];
+    let read_inventory = || {
+        seyal_core::access::with_caller(Some(reader.clone()), || {
+            call("integration.inventory", json!({}))
+        })
+    };
+    let read_presets = seyal_core::access::with_caller(Some(reader.clone()), || {
+        call("agent.presets", json!({"verify": true}))
+    });
+    assert!(
+        read_presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "zeta" && row["installed"] == false)
+    );
+    let cold = read_inventory();
+    assert!(
+        cold["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "zeta" && row["installed"] == false)
+    );
+    assert!(
+        !home_bin.join("probes").exists(),
+        "read scope ran the shell"
+    );
+
     let inventory = call("integration.inventory", json!({}));
     let row = inventory["harnesses"]
         .as_array()
@@ -768,8 +801,15 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
         .iter()
         .find(|row| row["kind"] == "zeta")
         .unwrap();
-    let expected = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap()).join(TOOL);
-    assert_eq!(row["path"], json!(expected));
+    assert_eq!(row["path"], json!(home_bin.join(TOOL)));
+    let warm = read_inventory();
+    assert!(
+        warm["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "zeta" && row["installed"] == true)
+    );
 
     let presets = call("agent.presets", json!({"verify": true}));
     let preset = presets

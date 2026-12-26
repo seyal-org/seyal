@@ -552,17 +552,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 .map(|(k, km)| {
                     let k = k.as_str();
                     let program = km.command.first().or(km.process_names.first());
-                    let exe = program.and_then(|p| crate::agent_path::find(p, &setting));
+                    let exe = program.and_then(|p| crate::agent_path::find_for_inventory(p, &setting));
                     // Only a kind's own launch command is ever run for its version; a program
                     // named only by a process-name entry is detection data, so it is never executed.
                     let launch = exe.as_ref().filter(|_| versions && !km.command.is_empty());
                     let version = launch.and_then(|e| rt.probe_output(format!("version:{}", e.display()), || {
-                        let path = crate::agent_path::child_path(&setting);
-                        let mut cmd = crate::agent_path::command(e, path.as_deref());
-                        cmd.arg("--version");
-                        crate::childenv::run_output(cmd, Duration::from_secs(3), 4096).ok()
-                            .filter(|out| out.success() && out.complete)
-                            .map(|out| clip(out.stdout_text().lines().next().unwrap_or("").trim(), 100))
+                        crate::agent_path::probe(e, &["--version"], &setting, Duration::from_secs(3), 4096)
+                            .map(|out| clip(out.lines().next().unwrap_or("").trim(), 100))
                     }));
                     // "builtin" while the kind still launches what the shipped manifest says;
                     // "manifest" for a user-defined kind or a user override of a built-in command.

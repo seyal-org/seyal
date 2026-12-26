@@ -319,18 +319,13 @@ impl Runtime {
         kinds.sort_by_key(|(k, _)| (*k).clone());
         let setting = self.setting_str("agents.command_path");
         json!(kinds.into_iter().map(|(k, km)| {
-            let executable = agent_path::find(&km.command[0], &setting);
+            let executable = agent_path::find_for_inventory(&km.command[0], &setting);
             let installed = executable.is_some();
             let help = executable.filter(|_| verify).map(|exe| {
                 let args = &km.command[1..];
                 self.probe_output(format!("help:{}\u{1f}{}", exe.display(), args.join("\u{1f}")), || {
-                    let path = agent_path::child_path(&setting);
-                    let mut cmd = agent_path::command(&exe, path.as_deref());
-                    cmd.args(args).arg("--help");
-                    crate::childenv::run_output(cmd, std::time::Duration::from_secs(8), 256 * 1024)
-                        .ok()
-                        .filter(|out| out.success() && out.complete)
-                        .map(|out| out.stdout_text())
+                    let probe_args: Vec<&str> = args.iter().map(String::as_str).chain(["--help"]).collect();
+                    agent_path::probe(&exe, &probe_args, &setting, std::time::Duration::from_secs(8), 256 * 1024)
                         .filter(|h| h.len() > 40)
                 })
             });
