@@ -11,7 +11,7 @@
 //! that repeats its parent's name is dropped, and only elements an agent would act on or orient by
 //! get a ref. Pure: the caller decides what a ref is called.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
@@ -134,19 +134,38 @@ struct Walk<'a, F> {
     out: Vec<String>,
     refs: usize,
     truncated: bool,
+    /// Node ids on the current root-to-node path: bounds recursion depth and breaks `childIds`
+    /// cycles, so a hostile or malformed tree cannot overflow the stack (it can nest tens of
+    /// thousands deep).
+    path: HashSet<&'a str>,
 }
+
+/// Hard cap on accessibility-tree nesting. Real pages nest at most a few dozen; far beyond that is
+/// malformed or hostile. Bounds the recursion so the walk cannot overflow the thread stack.
+const MAX_DEPTH: usize = 1000;
 
 impl<'a, F: FnMut(i64) -> Option<String>> Walk<'a, F> {
     fn children(&mut self, node: &'a Value, depth: usize, parent_name: &str) {
         let Some(ids) = node["childIds"].as_array() else {
             return;
         };
+        if self.path.len() >= MAX_DEPTH {
+            self.truncated = true;
+            return;
+        }
         for id in ids {
             if self.truncated {
                 return;
             }
-            if let Some(child) = id.as_str().and_then(|i| self.by_id.get(i).copied()) {
+            let Some(i) = id.as_str() else { continue };
+            // A childId that points back to an ancestor on the current path would recurse forever.
+            if self.path.contains(i) {
+                continue;
+            }
+            if let Some(child) = self.by_id.get(i).copied() {
+                self.path.insert(i);
                 self.node(child, depth, parent_name);
+                self.path.remove(i);
             }
         }
     }
@@ -250,6 +269,7 @@ pub fn render(
         out: vec![],
         refs: 0,
         truncated: false,
+        path: HashSet::new(),
     };
     if let Some(root) = root {
         w.node(root, 0, "");
@@ -335,5 +355,59 @@ mod tests {
         );
         assert_eq!(r.text, "- button \"Save \\\"now\\\"\" [disabled] [ref=e40]");
         assert!(r.truncated);
+    }
+
+    #[test]
+    fn a_very_deep_or_cyclic_tree_cannot_overflow_the_stack() {
+        // A chain far deeper than MAX_DEPTH: the walk must stop at the cap, not recurse to the end.
+        let depth = MAX_DEPTH + 500;
+        let mut nodes = vec![n("0", None, "RootWebArea", "Page", &["1"], 0)];
+        for i in 1..depth {
+            let child = (i + 1).to_string();
+            let mut v = n(
+                Box::leak(i.to_string().into_boxed_str()),
+                Some(Box::leak((i - 1).to_string().into_boxed_str())),
+                "button",
+                "x",
+                &[],
+                i as i64,
+            );
+            if i + 1 < depth {
+                v["childIds"] = json!([child]);
+            }
+            nodes.push(v);
+        }
+        let r = render(
+            &nodes,
+            &Opts {
+                interactive_only: false,
+                max_lines: usize::MAX,
+            },
+            |b| Some(format!("e{b}")),
+        );
+        assert!(r.truncated, "a tree deeper than the cap is truncated");
+        assert!(
+            r.lines <= MAX_DEPTH + 1,
+            "recursion stopped at the cap: {} lines",
+            r.lines
+        );
+
+        // A childIds cycle must not loop forever.
+        let cyc = vec![
+            n("a", None, "RootWebArea", "Page", &["b"], 1),
+            n("b", Some("a"), "button", "B", &["a"], 2),
+        ];
+        let r = render(
+            &cyc,
+            &Opts {
+                interactive_only: false,
+                max_lines: 100,
+            },
+            |b| Some(format!("e{b}")),
+        );
+        assert!(
+            r.text.contains("button"),
+            "the cycle rendered its one real node and stopped"
+        );
     }
 }
