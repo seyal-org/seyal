@@ -238,6 +238,9 @@ impl Runtime {
                 if a.what.iter().any(|w| w == "settings") {
                     self.require_consent_for_stored_settings()?;
                 }
+                if a.what.iter().any(|w| w == "layout") {
+                    self.refuse_layout_if_handed_off()?;
+                }
                 if a.what.iter().any(|w| w == "tokens") {
                     self.tokens().refuse_if_handed_off()?;
                 }
@@ -269,7 +272,14 @@ impl Runtime {
                         "layout" => {
                             // Frozen first, under the layout write lock (see `core.stop discard`).
                             let _writes = self.save_written.locked();
+                            self.refuse_layout_if_handed_off()?;
                             self.st.persist.locked().frozen = Some("deleted".into());
+                            if let Err(error) = crate::persistence::auto_restore::delete(self) {
+                                problems.push(format!(
+                                    "layout: recovery choices could not be removed ({:?})",
+                                    error.kind()
+                                ));
+                            }
                             if let Some(f) = &self.state_file {
                                 let _ = std::fs::remove_file(f);
                                 // Its backups, set-aside copies and last-good snapshot too.

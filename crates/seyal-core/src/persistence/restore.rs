@@ -91,6 +91,12 @@ pub const SPECS: &[ActionSpec] = &[
         params: "{}",
     },
     ActionSpec {
+        name: "resume.recovery",
+        description: "Set or review automatic recovery for a local pane. Choose explicit argv, a native kind and conversation id, or a validated resume record. Confirm to save or turn off",
+        scope: "approve",
+        params: "{pane, argv?:[string], cwd?, kind?, id?, record?:string, off?:bool, confirm?:true}",
+    },
+    ActionSpec {
         name: "resume.run",
         description: "Run a resume record in a restored pane via session.resume; needs confirm:true",
         scope: "control",
@@ -459,7 +465,36 @@ fn allowed(d: &Data, exe: &str) -> Option<Vec<String>> {
         .map(|a| a.flags.clone())
 }
 
-fn canon_dir(cwd: &str) -> Result<String, crate::proto::ErrorBody> {
+pub(super) fn validate_reported_record(
+    d: &Data,
+    record: &Record,
+) -> Result<(), crate::proto::ErrorBody> {
+    if record.expires_ms <= now_ms() {
+        return Err(err("expired", "the resume record has expired"));
+    }
+    let exe = record
+        .argv
+        .first()
+        .ok_or_else(|| err("denied", "the resume executable is missing"))?;
+    let flags = allowed(d, exe).filter(|_| exe_ok(exe)).ok_or_else(|| {
+        err(
+            "denied",
+            "executable is no longer allowlisted or no longer exists",
+        )
+    })?;
+    let args = &record.argv[1..];
+    if args.len() > 16
+        || args
+            .iter()
+            .any(|a| !arg_ok(a) || (a.starts_with('-') && !flags.iter().any(|f| f == flag_name(a))))
+    {
+        return Err(err("denied", "resume arguments are no longer allowed"));
+    }
+    canon_dir(&record.cwd)?;
+    Ok(())
+}
+
+pub(super) fn canon_dir(cwd: &str) -> Result<String, crate::proto::ErrorBody> {
     if !Path::new(cwd).is_absolute() {
         return Err(err("invalid_params", "cwd must be absolute"));
     }
@@ -491,6 +526,7 @@ pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
 
 fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
     match m {
+        "resume.recovery" => super::auto_restore::configure(rt, p),
         "history.policy" => {
             let mut g = rt.more.core.edit()?;
             if let Some(e) = p["enabled"].as_bool() {
@@ -859,11 +895,12 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             }
             {
                 let g = rt.more.core.d.locked();
-                let ok = r.source == "detected" || allowed(&g.restore, &r.argv[0]).is_some();
-                if !ok || !exe_ok(&r.argv[0]) {
+                if r.source == "reported" {
+                    validate_reported_record(&g.restore, &r)?;
+                } else if r.source != "detected" || !r.argv.first().is_some_and(|exe| exe_ok(exe)) {
                     return Err(err(
                         "denied",
-                        "executable is no longer allowlisted or no longer exists",
+                        "the resume executable is no longer available",
                     ));
                 }
             }

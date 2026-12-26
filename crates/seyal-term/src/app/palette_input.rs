@@ -683,11 +683,7 @@ impl App {
         if name == "worktree.remove" {
             worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
         }
-        form.confirm = row["args"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|a| a["name"] == "confirm");
+        form.confirm = form_build::asks_confirmation(row);
         if name == "agent.handover"
             && let Some(from) = self.agent_status.get(&self.focused).map(|a| a.0.clone())
         {
@@ -723,7 +719,7 @@ impl App {
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
         }
-        let (name, params) = if let Some(started) = agent_form::submit(&form) {
+        let (name, mut params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
             let mut values = Value::Object(form.values());
@@ -760,8 +756,13 @@ impl App {
             self.agent_task_started.push_back(form.clone());
         }
         if form.confirm {
-            self.open_confirm(&name, params);
-            return;
+            if name != "resume.recovery" {
+                self.open_confirm(&name, params);
+                return;
+            }
+            // Save Recovery confirms from the form where every argument can be read and edited.
+            self.row_item_words = None;
+            params["confirm"] = json!(true);
         }
         // Closed first: a task that fails at once (no event loop) reopens its form.
         self.set_overlay(Overlay::None);

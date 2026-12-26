@@ -99,12 +99,16 @@ pub(crate) const HANDED_OFF: &str = "handed off to a successor";
 /// acknowledged (an acknowledgement would be a lie: the change could not reach the disk).
 pub(crate) fn refuse_if_handed_off(frozen: &Option<String>) -> Result<(), ErrorBody> {
     if frozen.as_deref() == Some(HANDED_OFF) {
-        return Err(err(
-            "unavailable",
-            "this daemon has handed its state to a successor; retry against the new one",
-        ));
+        return Err(handoff_refusal());
     }
     Ok(())
+}
+
+fn handoff_refusal() -> ErrorBody {
+    err(
+        "unavailable",
+        "this daemon has handed its state to a successor; retry against the new one",
+    )
 }
 const EVENT_HISTORY: usize = 4096;
 
@@ -826,6 +830,10 @@ impl Runtime {
     /// Layout changes (and the session ids they issue) are refused, like settings and work
     /// changes, once the state directory has been handed to a successor.
     pub(crate) fn refuse_layout_if_handed_off(&self) -> Result<(), ErrorBody> {
+        // A pre-existing freeze reason survives handoff, while the layout mark always records it.
+        if self.layout_mark_handed_off() {
+            return Err(handoff_refusal());
+        }
         refuse_if_handed_off(&self.st.persist.locked().frozen)
     }
 

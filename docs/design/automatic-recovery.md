@@ -1,0 +1,11 @@
+# Automatic pane recovery
+
+[Issue #171](https://github.com/seyal-org/seyal/issues/171) extends the saved layout with an optional, private recovery choice for each local pane. The choice records the pane and session IDs. Core makes every launch decision before a window attaches. Live reattach and adopted sessions during a handoff use their existing processes.
+
+An unrestricted user can choose an explicit command, a native conversation identified by its agent profile and ID, or the exact command in a validated resume report. The approval is for that choice in that pane. Saving the choice runs no program. The Core action needs confirmation to change or remove it. Reports and the existing resume allowlist still support manual recovery without granting automatic execution.
+
+Core keeps the command and folder in an owner-only file separate from the layout exposed to clients. Deleting or discarding the saved layout removes its recovery choices. Core checks the saved IDs, local ownership, executable, working directory, active native resume form, and any applicable report identity, permissions and expiry before launch. It uses the user's command path for executable and interpreter lookup. It does not copy a prior shell's environment, terminal text, or permission grants. Saved-host panes and panes associated with an execution environment start through their existing recovery paths. Layout recovery from a damaged fallback does not launch saved programs.
+
+Core durably reserves each start before spawning the child. A crash before it records the outcome leaves the choice pending and the pane reopens with a fresh shell. The user can review and save the choice again to permit a retry. A successful start runs a new process and arms the next cold restore. A failed start leaves the layout and a fresh shell available, with a pane notice and the reason in `session.list`. Reports that expire or lose permission require a newly approved choice. Turning off layout restoration also turns off these starts.
+
+Terminal history remains opt-in through the existing redaction and size policy. With that policy enabled, the background service checkpoints history at one-minute intervals and on an orderly stop. Fresh shells can show the last saved output across a restart. A relaunched program starts with its own terminal output.

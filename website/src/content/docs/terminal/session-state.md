@@ -33,17 +33,17 @@ Named runtimes have their own service, layout, and socket. Open a named runtime 
 
 ## What survives
 
-Seyal never runs a command again for you after a restart, and a restored pane is never shown as the old program running. A restored pane is a new shell in the folder the old one was in.
+By default, a restored pane opens a fresh shell in its saved folder. You can choose a program or an agent conversation to start automatically in that pane. (**Not in release 2026.12.16** applies to automatic program recovery.)
 
 | Event | Shells and programs | Layout | After it |
 | --- | --- | --- | --- |
 | Close a window while the service runs | Keep running with the same processes. | Same. | Reopen the window and the panes are as you left them. |
 | Quit with **Keep running** | Keep running. | Same. | As above. |
-| Quit with **Stop everything**, or stop the service | End. | Saved. | The next start brings the layout back with new shells. |
-| The service crashes or restarts | End: their terminal goes with the service. | Restored from the saved layout. | New shells in the saved folders. Nothing is run again. |
+| Quit with **Stop everything**, or stop the service | End. | Saved. | The next start restores the layout. Programs selected for [automatic recovery](#choose-what-reopens-in-a-pane) can start again. Other panes open fresh shells. (**Not in release 2026.12.16** applies to automatic program recovery.) |
+| The service crashes or restarts | End. | Restored from the saved layout. | Fresh shells in the saved folders. Programs you selected for [automatic recovery](#choose-what-reopens-in-a-pane) can start again. (**Not in release 2026.12.16** applies to automatic program recovery.) |
 | Restart the Mac | End. | Restored when the service next starts. | As for a service restart. The service starts again when you next open Seyal, or from a login unit you installed yourself (`seyald --print-unit`). |
 | An SSH pane when the service restarts | The connection ends. | The pane returns with its last saved location shown. | The new shell is local. Connecting again starts a new session; it never continues the old one. |
-| An agent or other program that can be resumed | Ends. | Its pane returns with a new shell. | Resuming starts it again only when you choose it; see below. |
+| An agent or other program that can be resumed | Ends. | Its pane returns. | Seyal offers **Resume** for a valid saved record. If you already approved automatic recovery for that pane, it can start again when the service starts. (**Not in release 2026.12.16** applies to these options.) |
 | `core.restore` is `"off"` | End. | Not recreated by the service. | The window starts a fresh shell for each saved pane that has none. |
 
 ## After a restart
@@ -58,7 +58,20 @@ When a program that ended can be resumed, each window asks once while it is open
 
 A pane where a new process now runs after the original ended (a fresh shell, or a program you chose to resume) shows "Restarted here · a new process, not the original one". (**Not in release 2026.12.16**)
 
-Each pane's state is on `session.list` as `continuity`: `live`, `restored_layout`, `restarted_shell` or `agent_unavailable`. `restore.summary` counts them, counts panes with no shell in `failed_panes`, and says in `layout.outcome` what became of the saved layout. Both are read only. (**Not in release 2026.12.16**)
+Each pane's state is on `session.list` as `continuity`. An automatically started program has `origin: "recovered_program"`. A pane that fell back to a fresh shell includes `recovery_error`. `restore.summary` counts automatic starts in `recovered_programs`, panes without a shell in `failed_panes`, and reports what became of the saved layout in `layout.outcome`. (**Not in release 2026.12.16** applies to recovery choices and these fields.)
+
+### Choose what reopens in a pane
+
+Open the pane’s **Configure Recovery** action from the palette row menu, or find **Configure Pane Recovery** in the palette. For a command, enter its arguments as a JSON array such as `["npm", "run", "dev"]`. You can choose a folder or use the pane’s saved folder. For an agent conversation, enter a supported agent type and its conversation ID. You can also enter the ID of a trusted resume record reported for that pane. Fill in one choice, review it in the form, then choose **Save Recovery**. Opening Seyal after a service stop or reboot recreates the pane and starts the selected program. To stop automatic recovery for the pane, open the same action, enable **Turn Off**, and choose **Save Recovery**. (**Not in release 2026.12.16**)
+
+| Example | Availability |
+| --- | --- |
+| `seyalctl resume.recovery '{"pane":"p1","argv":["npm","run","dev"],"cwd":"/path/to/project","confirm":true}'` | **Not in release 2026.12.16** |
+| `seyalctl resume.recovery '{"pane":"p1","kind":"codex","id":"your-conversation-id","cwd":"/path/to/project","confirm":true}'` | **Not in release 2026.12.16** |
+
+The program and folder are saved in private local state. A native conversation requires a supported agent profile and its real saved ID. A pane whose agent has no saved ID can still be recovered as a shell. If a recovery start was interrupted, Seyal opens a fresh shell and offers the reason instead of trying the command again. Review and save the choice again to permit a retry. (**Not in release 2026.12.16**)
+
+When you enable terminal history persistence, Seyal saves redacted pane output about once a minute and on an orderly stop. After reboot, a pane restored as a fresh shell can show the last saved output. An automatically started program displays its new output. (**Not in release 2026.12.16** applies to periodic checkpoints and automatic program recovery.)
 
 ## When something could not be restored
 
