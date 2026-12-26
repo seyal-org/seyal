@@ -239,7 +239,7 @@ impl ApplicationHandler<UserEvent> for App {
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
                         && (self.cx_accessible_click(request.target_node)
-                            || self.accessible_connections_click(request.target_node)) => {}
+                            || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -532,20 +532,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
-                if name == "remote.session" && value.get("error").is_none() {
-                    self.ssh_session_opened(&value);
-                }
-                if name.starts_with("host.") {
-                    self.hosts_answered(&name, &value);
-                }
-                if name == "token.revoke" {
-                    self.agents_answered();
-                }
-                if name.starts_with("forward.") {
-                    self.forwards_answered();
-                }
-                if name == "sshkey.list" {
-                    self.keys_listed(&value);
+                // The host chip counts hosts' states and open forwards.
+                if name.starts_with("host.") || name.starts_with("forward.") {
+                    self.hosts_answered(&name);
                 }
                 self.settings_action_done(&name, &value);
                 // A failed task is shown in its reopened form, not as a second notice.

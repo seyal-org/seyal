@@ -205,7 +205,6 @@ impl App {
                 Overlay::WorkspaceMenu
                     | Overlay::Bell
                     | Overlay::Workspaces
-                    | Overlay::Connections
                     | Overlay::Sessions
                     | Overlay::ConnectionsView
             )
@@ -868,7 +867,7 @@ impl App {
                 host,
                 &self.host_chip(),
                 self.panels.rail_shown(),
-                self.overlay == Overlay::Connections
+                self.overlay == Overlay::ConnectionsView
                     || (self.overlay == Overlay::None && super::scene::contains(host, pointer)),
                 colors,
             );
@@ -1013,8 +1012,6 @@ impl App {
                     viewport,
                     if self.popover_drop() {
                         gpu::Anchor::Center
-                    } else if self.overlay == Overlay::Connections {
-                        gpu::Anchor::BottomLeft
                     } else {
                         gpu::Anchor::TopLeft
                     },
@@ -1191,7 +1188,7 @@ impl App {
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
         }
-        if let Some(panel) = self.cx_or_connections_accessible() {
+        if let Some(panel) = self.cx_or_recovery_accessible() {
             panel_nodes.push(panel);
         }
         if geometry

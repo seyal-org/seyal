@@ -21,6 +21,25 @@ pub(super) const ROW: f32 = 48.0;
 const BELOW: f32 = 34.0;
 const LINE: f32 = 30.0;
 pub(super) const NOTE: f32 = 90.0;
+
+/// The first-run note on one or two lines of a card row `width` wide.
+pub(super) fn note_lines(width: f32) -> Vec<String> {
+    let room = width - 24.0;
+    if kit::text_width_w(rows::NOTE, 13.0, kit::Weight::Regular) <= room {
+        vec![rows::NOTE.to_owned()]
+    } else {
+        kit::wrap_lines(rows::NOTE, room, 13.0, 2)
+    }
+}
+
+/// Where its button sits, under however many lines there are.
+pub(super) fn note_button_top(width: f32) -> f32 {
+    if note_lines(width).len() > 1 {
+        50.0
+    } else {
+        42.0
+    }
+}
 const EMPTY: f32 = 134.0;
 const BOTTOM: f32 = 6.0;
 pub(super) const TILE: f32 = 24.0;
@@ -308,7 +327,12 @@ pub(super) fn layout(app: &App, list: &[Item]) -> Layout {
             Item::Note => {
                 let width = kit::button_width(rows::SAVE_THESE, None, false);
                 hits.push((
-                    [rect[0] + 12.0, rect[1] + 42.0, width, kit::BUTTON_HEIGHT],
+                    [
+                        rect[0] + 12.0,
+                        rect[1] + note_button_top(rect[2]),
+                        width,
+                        kit::BUTTON_HEIGHT,
+                    ],
                     Hit::SaveThese,
                 ));
             }

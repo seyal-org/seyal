@@ -332,7 +332,7 @@ impl App {
                 self.form = None;
                 self.set_overlay(Overlay::None);
                 super::pages::changed(self);
-                self.forwards_answered();
+                self.refresh_hosts();
                 if open && let Some(rule_id) = rule["rule_id"].as_str() {
                     let rule_id = rule_id.to_owned();
                     super::pages::turn_on(self, &host_id, &rule_id);

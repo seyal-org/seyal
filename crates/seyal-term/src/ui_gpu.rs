@@ -168,7 +168,6 @@ struct Command {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Anchor {
     TopLeft,
-    BottomLeft,
     Center,
 }
 
@@ -406,7 +405,6 @@ impl UiScene {
         }
         match (origin, far, anchor) {
             (Some(o), Some(f), Anchor::Center) => Some([(o[0] + f[0]) * 0.5, (o[1] + f[1]) * 0.5]),
-            (Some(o), Some(f), Anchor::BottomLeft) => Some([o[0], f[1]]),
             _ => origin,
         }
     }

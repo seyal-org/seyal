@@ -43,6 +43,9 @@ pub(super) mod view;
 #[cfg(test)]
 #[path = "guard_tests.rs"]
 mod guard_tests;
+#[cfg(test)]
+#[path = "sweep_tests.rs"]
+mod sweep_tests;
 
 /// The accessibility ids of the two overlays and the chip menu; each takes its own block.
 pub(super) const A11Y_CX: u64 = 0x7900_0000;
@@ -418,6 +421,10 @@ impl App {
 
     /// The overlay is being left, by whatever way (`set_overlay`).
     pub(super) fn cx_closed(&mut self) {
+        // What the view changed shows in the host chip and pane headers.
+        if self.overlay == Overlay::ConnectionsView {
+            self.refresh_hosts();
+        }
         panel::closed(self);
         cards::closed(self);
         self.cx.request = None;
@@ -545,8 +552,12 @@ impl App {
                 // land on another row than the one pressed, so it only closes.
                 let moved = self.cx_sidebar_yields(width).is_some()
                     && geometry.left_panel.is_some_and(|r| contains(r, point));
+                // The host chip closes the view it opened, and nothing opens it again.
+                let chip = geometry
+                    .left_panel
+                    .is_some_and(|r| contains(self.panels.sidebar_view(r).host, point));
                 self.cx_close();
-                return moved;
+                return moved || chip;
             }
             view::click(self);
         }
@@ -655,12 +666,10 @@ impl App {
         }
     }
 
-    /// The one accessibility panel of these parts and of the Connections popover.
-    pub(super) fn cx_or_connections_accessible(&self) -> Option<panels::AccessiblePanel> {
+    /// The one accessibility panel of these parts.
+    pub(super) fn cx_or_recovery_accessible(&self) -> Option<panels::AccessiblePanel> {
         if self.cx_open() {
             Some(self.cx_accessible())
-        } else if self.overlay == Overlay::Connections {
-            Some(self.accessible_connections())
         } else {
             self.recovery_accessible()
         }
@@ -682,6 +691,8 @@ impl App {
                     }
                 }
             }
+        } else if node.0 == super::connections::A11Y_HOST_CHIP {
+            self.cx_close();
         } else if self.overlay == Overlay::ConnectionsView && self.outside_the_view(node) {
             self.cx_close();
             return false;
@@ -696,7 +707,6 @@ impl App {
         self.accessibility_ids.navigation_target(node).is_some()
             || self.accessibility_ids.tab_of_node(node).is_some()
             || node == super::accessibility::A11Y_NEW_TAB
-            || node.0 == super::connections::A11Y_HOST_CHIP
     }
 
     /// A key on a pane whose saved-host ssh has ended, before it would be sent to the session.

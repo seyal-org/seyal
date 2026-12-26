@@ -28,8 +28,13 @@ pub(super) struct Stub {
 
 impl Stub {
     pub(super) fn call(&mut self, name: &str, params: Value) -> CallResult {
+        // A setting is answered by its key.
+        let asked = match params["key"].as_str() {
+            Some(key) => format!("{name} {key}"),
+            None => name.to_owned(),
+        };
         self.sent.push((name.to_owned(), params));
-        self.replies.get(name).cloned().unwrap_or(Ok(Value::Null))
+        self.replies.get(&asked).cloned().unwrap_or(Ok(Value::Null))
     }
 
     fn with(mut self, name: &str, reply: Value) -> Self {

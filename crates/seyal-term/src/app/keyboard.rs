@@ -569,8 +569,6 @@ impl App {
         };
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("p"))
         {
-            // Saved hosts are palette rows ("Open SSH: ..."); read them as the list opens.
-            self.refresh_hosts();
             self.set_overlay(Overlay::Palette);
             self.force_dirty = true;
             self.query.clear();
@@ -804,10 +802,6 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-            return;
-        }
-        if self.overlay == Overlay::Connections {
-            self.connections_key(&key, input.text.as_deref());
             return;
         }
         if self.overlay == Overlay::Workspaces {
@@ -1307,10 +1301,7 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-        } else if matches!(
-            self.overlay,
-            Overlay::Sessions | Overlay::Workspaces | Overlay::Connections
-        ) {
+        } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
             self.query.push_str(&t);
             self.selected = 0;
             self.overflow_first = 0;

@@ -276,36 +276,6 @@ fn each_failed_task_reopens_its_own_form() {
 }
 
 #[test]
-fn open_ssh_pane_here_asks_for_a_host_and_opens_the_session_beside_the_focused_pane() {
-    let mut app = opened();
-    let before = app.views.len();
-    app.open_palette_for("remote.session");
-    app.settle_palette();
-    let form = app.form.as_ref().expect("the remote.session form");
-    assert_eq!(form.action, "remote.session");
-    assert!(
-        form.fields.iter().any(|f| f.key == "host"),
-        "it asks for the host"
-    );
-    for ch in "example.invalid".chars() {
-        app.form_key(&WinitKey::Character(ch.to_string().into()));
-    }
-    app.form_key(&WinitKey::Named(NamedKey::Enter));
-    assert!(app.form.is_none(), "the form was submitted");
-    app.refresh_layout();
-    assert_eq!(
-        app.views.len(),
-        before + 1,
-        "a pane now holds the ssh session"
-    );
-    let hosts = app.call("panel.state", json!({}));
-    assert!(
-        hosts.to_string().contains("example.invalid"),
-        "the new pane is marked as running on that host: {hosts}"
-    );
-}
-
-#[test]
 fn escape_cancels_a_form_and_closes_the_palette() {
     let mut app = opened();
     app.open_palette_for("agent.start");
@@ -1324,7 +1294,7 @@ fn row_of(app: &mut App, query: &str, name: &str) -> (usize, Value) {
 fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_does_not_run() {
     let mut app = opened();
     // On: the row is available and Enter starts it (its form opens).
-    let (at, row) = row_of(&mut app, "add remote host", "host.add");
+    let (at, row) = row_of(&mut app, "rename", "host.rename_group");
     assert_eq!(row["available"], true);
     let before = app.prep_seq;
     app.run_palette_entry(at);
@@ -1339,7 +1309,7 @@ fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_d
         "settings.set",
         json!({"key": "packs.remote", "value": "off"}),
     );
-    let (at, row) = row_of(&mut app, "add remote host", "host.add");
+    let (at, row) = row_of(&mut app, "rename", "host.rename_group");
     assert_eq!(row["available"], false, "listed, not hidden");
     assert_eq!(row["code"], "pack_off", "Core's code");
     let reason = row["reason"].as_str().unwrap();
@@ -1358,7 +1328,7 @@ fn an_action_of_a_pack_that_is_off_is_listed_unavailable_with_cores_reason_and_d
         "{shown:?}"
     );
     // The selection skips it and Enter on it runs nothing.
-    assert!(!matches!(app.filtered.get(app.selected), Some(r) if r["name"] == "host.add"));
+    assert!(!matches!(app.filtered.get(app.selected), Some(r) if r["name"] == "host.rename_group"));
     let before = app.prep_seq;
     app.run_palette_entry(at);
     assert_eq!(app.prep_seq, before, "an unavailable row does not start");

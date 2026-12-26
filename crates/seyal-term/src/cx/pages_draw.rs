@@ -5,7 +5,7 @@ use super::super::{App, UiRect, UiScene, contains};
 use super::{Body, Cmd, Control, Line, Look, Popup, Record, Tone};
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
-use crate::app::connections_list::Outcome as RecordOutcome;
+use crate::app::connections_activity::Outcome as RecordOutcome;
 use crate::app::gpu::{UiColor, UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
 use crate::app::tokens;
@@ -175,10 +175,18 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
                 Body::Tools => {
                     let mut at = x;
                     let search = line.controls.iter().any(|c| c.look == Look::Search);
+                    // Where its own words would be cut, the search takes a line to itself and
+                    // the filters the next.
+                    let mut drop = 0.0;
                     if search {
                         let wide = (w * 0.3).min(230.0);
-                        controls.push([x, y + 12.0, wide, 32.0]);
-                        at += wide + 10.0;
+                        if wide < kit::text_width(super::FIND, 13.0) + 44.0 {
+                            controls.push([x, y + 12.0, w, 32.0]);
+                            drop = 40.0;
+                        } else {
+                            controls.push([x, y + 12.0, wide, 32.0]);
+                            at += wide + 10.0;
+                        }
                     }
                     // The segments are one track of equal parts.
                     let each = line
@@ -193,7 +201,7 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
                         .iter()
                         .filter(|c| matches!(c.look, Look::Segment(_)))
                     {
-                        controls.push([at, y + 14.0, each, SMALL]);
+                        controls.push([at, y + drop + 14.0, each, SMALL]);
                         at += each;
                     }
                     let mut end = w;
@@ -202,14 +210,14 @@ pub(super) fn place(lines: &[Line], area: UiRect, scroll: f32) -> Vec<Placed> {
                         // Where the filters leave no room, the button takes the next line.
                         wrapped_button = at + 8.0 + button_w(export) > right;
                         if wrapped_button {
-                            controls.push([x, y + 52.0, button_w(export), SMALL]);
+                            controls.push([x, y + drop + 52.0, button_w(export), SMALL]);
                         } else {
-                            controls.push(at_right(export, y + 14.0));
+                            controls.push(at_right(export, y + drop + 14.0));
                             end = right - button_w(export) - x;
                         }
                     }
                     let taken = at - x;
-                    if !wrapped_button && promise_beside(w, end - taken) {
+                    drop + if !wrapped_button && promise_beside(w, end - taken) {
                         56.0
                     } else {
                         let top = if wrapped_button { 88.0 } else { 50.0 };
@@ -793,6 +801,12 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
     let mut segments: Vec<(UiRect, &str, bool)> = Vec::new();
     let mut end = x;
     let mut export = x + w;
+    // A search that has a line to itself pushes everything else down one.
+    let drop = at
+        .controls
+        .first()
+        .filter(|search| search[2] >= w)
+        .map_or(0.0, |_| 40.0);
     for (rect, control) in at.controls.iter().zip(&line.controls) {
         match control.look {
             Look::Search => {
@@ -818,7 +832,7 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
                 segments.push((*rect, control.label.as_str(), on));
                 end = rect[0] + rect[2] + 2.0;
             }
-            _ if rect[1] <= y + 20.0 => export = rect[0],
+            _ if rect[1] <= y + drop + 20.0 => export = rect[0],
             _ => {}
         }
     }
@@ -838,9 +852,9 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
     let below = at
         .controls
         .last()
-        .is_some_and(|button| button[1] > y + 20.0);
+        .is_some_and(|button| button[1] > y + drop + 20.0);
     if !below && promise_beside(w, export - end) {
-        let rect = [export - wide - 12.0, y + 14.0, wide, SMALL];
+        let rect = [export - wide - 12.0, y + drop + 14.0, wide, SMALL];
         text(
             scene,
             rect,
@@ -851,7 +865,7 @@ fn tools(app: &App, scene: &mut UiScene, line: &Line, at: &Placed, colors: Chrom
             false,
         );
     } else {
-        let top = y + if below { 88.0 } else { 50.0 };
+        let top = y + drop + if below { 88.0 } else { 50.0 };
         for (i, row) in wrapped(super::PRIVATE, w).iter().enumerate() {
             let rect = [x, top + i as f32 * 18.0, w, 18.0];
             text(scene, rect, row, 11.5, second, Weight::Regular, false);

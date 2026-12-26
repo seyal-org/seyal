@@ -1076,7 +1076,6 @@ fn run(app: &mut App, act: Act, split: bool) {
     let shown = pods::View {
         context: read.context.clone(),
         namespace: read.namespace.clone(),
-        ..pods::View::default()
     };
     if act == Act::Forward {
         let mut form = pods::forward_form(&shown, &row.name);
@@ -1088,7 +1087,6 @@ fn run(app: &mut App, act: Act, split: bool) {
     }
     let named = pods::Row {
         name: row.name.clone(),
-        ..pods::Row::default()
     };
     if let Some((name, params)) = pods::pane_call(&shown, &named, act, !split) {
         // The new pane would be hidden under the view.

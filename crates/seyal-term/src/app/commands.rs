@@ -67,10 +67,6 @@ impl App {
         if self.cx_answered(name, &reply) {
             return;
         }
-        if name == "sshkey.list" {
-            // The Keys view would otherwise wait on its Loading state.
-            self.keys_listed(&reply);
-        }
         // A Settings page waiting for this action gets its answer, so it comes back.
         self.settings_action_done(name, &reply);
         if self.task_answered(name, &reply) || self.worktree_form_complete(name, &reply) {

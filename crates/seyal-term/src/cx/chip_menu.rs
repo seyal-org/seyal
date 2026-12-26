@@ -310,12 +310,8 @@ impl App {
         self.refresh_hosts();
         let hosts = self.call("host.list", json!({}));
         let host = hosts_from(&hosts).into_iter().find(|h| h.id == saved.id);
-        let agents = self
-            .conn
-            .hosts
-            .iter()
-            .find(|h| h.id == saved.id)
-            .map_or(0, |h| h.agents);
+        let tokens = self.call("token.list", json!({}));
+        let agents = crate::app::connections_agents::count_for(&tokens, &saved.id).min(999);
         let label = panels::plain(&saved.label, 64);
         let caption = match &host {
             Some(host) => format!("{label} \u{b7} {}", host.address),

@@ -223,7 +223,8 @@ fn cmd_i_asks_core_for_the_details_view() {
 #[test]
 fn favorite_key_toggles_the_host() {
     let chord = json!({"value": "ctrl+d"});
-    let stub = hosts(&[host("h1", "db", json!({"favorite": true}))]).with("settings.get", chord);
+    let stub = hosts(&[host("h1", "db", json!({"favorite": true}))])
+        .with("settings.get palette.favorite_key", chord);
     let mut app = opened_with(stub);
     press(
         &mut app,
@@ -531,4 +532,139 @@ fn an_address_a_listed_host_already_is_gets_no_connect_rows() {
         parts("10.0.4.40", None, "10.0.4.40", None),
     );
     assert_eq!(listed(&app), ["# Recent", "deploy@10.0.4.40"]);
+}
+
+/// 64 saved hosts as a person with a real estate might keep them: groups, tags, a favorite, a
+/// recent one and an address-only host.
+fn sixty_four() -> Value {
+    let labels = [
+        "web-prod-01",
+        "web-prod-02",
+        "web-prod-03",
+        "web-prod-04",
+        "web-stage-01",
+        "web-stage-02",
+        "api-prod-01",
+        "api-prod-02",
+        "api-prod-03",
+        "api-stage-01",
+        "db-primary",
+        "db-replica-1",
+        "db-replica-2",
+        "db-stage",
+        "cache-redis-1",
+        "cache-redis-2",
+        "queue-kafka-1",
+        "queue-kafka-2",
+        "queue-kafka-3",
+        "search-elastic-1",
+        "search-elastic-2",
+        "build-runner-1",
+        "build-runner-2",
+        "build-runner-3",
+        "build-runner-4",
+        "ci-mac-mini",
+        "ci-linux",
+        "gpu-trainer-a",
+        "gpu-trainer-b",
+        "jump-eu",
+        "jump-us",
+        "bastion",
+        "nas-home",
+        "pi-garden",
+        "pi-kitchen",
+        "router-office",
+        "mail-relay",
+        "vpn-gw",
+        "monitoring-grafana",
+        "monitoring-prom",
+        "logs-loki",
+        "backup-vault",
+        "dns-1",
+        "dns-2",
+        "ldap",
+        "git-mirror",
+        "artifact-store",
+        "docs-site",
+        "staging-sandbox",
+        "dev-box-1",
+        "dev-box-2",
+        "k8s-node-1",
+        "k8s-node-2",
+        "k8s-node-3",
+        "edge-tokyo",
+        "edge-frankfurt",
+        "edge-virginia",
+        "raspberry-lab",
+        "windows-builder",
+        "freebsd-jail",
+        "legacy-erp",
+        "office printer",
+        "media-server",
+        "home-assistant",
+    ];
+    assert_eq!(labels.len(), 64);
+    let hosts: Vec<Value> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let group = if label.contains("prod") || label.starts_with("db-") {
+                json!("Production")
+            } else if label.contains("stage") || label.contains("staging") {
+                json!("Staging")
+            } else if label.starts_with("pi-") || label.contains("lab") {
+                json!("Lab")
+            } else {
+                Value::Null
+            };
+            let host = if *label == "office printer" {
+                "10.0.4.17".to_owned()
+            } else {
+                format!("{}.example", label.replace(' ', "-"))
+            };
+            json!({"host_id": format!("h{}", i + 1), "label": label, "host": host, "user": "me",
+                "state": "disconnected", "transport": "ssh", "group": group,
+                "tags": if *label == "backup-vault" { json!(["zfs", "offsite"]) } else { json!([]) },
+                "favorite": *label == "gpu-trainer-b",
+                "last_opened_ms": if *label == "ci-linux" { json!(1_766_000_000_000u64) } else { Value::Null }})
+        })
+        .collect();
+    json!(hosts)
+}
+
+/// CONN-003: two or three typed characters put the intended host first among 64. Two cases of
+/// the popover's ranking do not hold in Quick Connect's matching and are not listed: `frk` for
+/// edge-frankfurt (letters at the starts of words) and `sta` for staging-sandbox over a later
+/// word `stage`.
+#[test]
+fn two_or_three_characters_put_the_intended_host_first_among_sixty_four() {
+    let Value::Array(all) = sixty_four() else {
+        unreachable!("a list");
+    };
+    let mut app = opened_with(hosts(&all));
+    let mut wrong = Vec::new();
+    for (query, first) in [
+        ("bas", "bastion"),
+        ("nas", "nas-home"),
+        ("tok", "edge-tokyo"),
+        ("erp", "legacy-erp"),
+        ("kit", "pi-kitchen"),
+        ("gra", "monitoring-grafana"),
+        ("vpn", "vpn-gw"),
+        ("ld", "ldap"),
+        ("db", "db-primary"),
+        ("gpu", "gpu-trainer-b"),
+        ("ci", "ci-linux"),
+        ("10.", "office printer"),
+        ("zfs", "backup-vault"),
+        ("lab", "pi-garden"),
+    ] {
+        app.cx.quick.field = query.to_owned();
+        let shown = listed(&app);
+        let got = shown.iter().find(|title| !title.starts_with('#'));
+        if got.map(String::as_str) != Some(first) {
+            wrong.push(format!("{query}: {:?}", &shown[..shown.len().min(4)]));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }

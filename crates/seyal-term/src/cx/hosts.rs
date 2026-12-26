@@ -18,10 +18,7 @@ pub(in crate::app) struct HostEntry {
     pub label: String,
     /// The ssh destination, `user@host` (what `remote.session` takes and a pane row names).
     pub destination: String,
-    pub transport: String,
     pub link: Link,
-    /// Why the host is not connected, from Core's typed error code.
-    pub reason: Option<String>,
     pub group: Option<String>,
     pub tags: Vec<String>,
     pub favorite: bool,
@@ -30,27 +27,6 @@ pub(in crate::app) struct HostEntry {
     /// Forwards open on the host now, and its saved forward rules (CONN-005).
     pub forwards_open: usize,
     pub forward_rules: usize,
-    /// Active agent grants that name the host (`connections_agents.rs`).
-    pub agents: usize,
-}
-
-/// The short reason a typed failure code stands for.
-fn reason_for(code: &str, message: &str) -> String {
-    match code {
-        "host_key" => "Host key unknown or changed".to_owned(),
-        "connection_dropped" => "The connection was lost".to_owned(),
-        "auth_failed" => "Sign-in failed".to_owned(),
-        "network" => "Host unreachable".to_owned(),
-        "timeout" => "Timed out".to_owned(),
-        _ => {
-            let text = plain(message, 80);
-            if text.is_empty() {
-                "Connection failed".to_owned()
-            } else {
-                text
-            }
-        }
-    }
 }
 
 fn parse_entry(host: &Value) -> Option<HostEntry> {
@@ -61,19 +37,14 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
         None => name.clone(),
     };
     let label = plain(host["label"].as_str().unwrap_or(""), 64);
-    let code = host["error"]["code"].as_str().unwrap_or("");
-    let (link, reason) = match host["state"].as_str() {
-        Some("connected") => (Link::Connected, None),
-        Some("failed" | "auth_failed") => {
-            let link = match code {
-                "host_key" => Link::KeyRejected,
-                "connection_dropped" => Link::Lost,
-                _ => Link::Failed,
-            };
-            let message = host["error"]["message"].as_str().unwrap_or("");
-            (link, Some(reason_for(code, message)))
-        }
-        _ => (Link::Saved, None),
+    let link = match host["state"].as_str() {
+        Some("connected") => Link::Connected,
+        Some("failed" | "auth_failed") => match host["error"]["code"].as_str() {
+            Some("host_key") => Link::KeyRejected,
+            Some("connection_dropped") => Link::Lost,
+            _ => Link::Failed,
+        },
+        _ => Link::Saved,
     };
     let text = |key: &str, max: usize| {
         host[key]
@@ -82,16 +53,10 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
             .filter(|s| !s.is_empty())
     };
     Some(HostEntry {
-        label: if label.is_empty() {
-            name.clone()
-        } else {
-            label
-        },
+        label: if label.is_empty() { name } else { label },
         id,
         destination,
-        transport: plain(host["transport"].as_str().unwrap_or("ssh"), 16),
         link,
-        reason,
         group: text("group", 48),
         tags: host["tags"]
             .as_array()
@@ -106,7 +71,6 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
         last_opened: host["last_opened_ms"].as_u64(),
         forwards_open: host["forwards_open"].as_u64().unwrap_or(0).min(999) as usize,
         forward_rules: host["forward_rules"].as_u64().unwrap_or(0).min(999) as usize,
-        agents: 0,
     })
 }
 

@@ -211,6 +211,55 @@ fn ssh_gw_stays_a_host_and_the_offer_is_only_the_first_row() {
 }
 
 #[test]
+fn typing_a_hosts_name_lists_it_and_return_follows_the_quick_connect_rule() {
+    let mut app = palette_with(hosts(&[
+        host("h1", "orders-db", json!({"environment_label": prod()})),
+        host("h2", "backup-vault", json!({"tags": ["offsite"]})),
+    ]));
+    typing(&mut app, "back");
+    assert_eq!(captions(&app)[0], "Hosts");
+    assert_eq!(titles(&app)[0], "backup-vault");
+    assert_eq!(app.selected, 0);
+    // Found by a tag too; a word that names no host adds nothing.
+    let mut app = palette_with(
+        hosts(&[host("h2", "backup-vault", json!({"tags": ["offsite"]}))])
+            .with("actions.search", host_menu()),
+    );
+    typing(&mut app, "offsite");
+    assert!(titles(&app).iter().any(|t| t == "backup-vault"));
+    key(&mut app, NamedKey::Tab);
+    assert_eq!(pills(&app), ["SSH \u{203a}", "backup-vault \u{203a}"]);
+    let mut app = palette();
+    typing(&mut app, "split");
+    assert!(
+        !captions(&app).iter().any(|c| c == "Hosts"),
+        "{:?}",
+        titles(&app)
+    );
+    let mut app = palette();
+    typing(&mut app, "ssh-gw");
+    key(&mut app, NamedKey::Enter);
+    let opened = sent(&app).iter().find(|(n, _)| n == "remote.open_session");
+    assert_eq!(opened.expect("a new tab").1["placement"], "new_tab");
+}
+
+#[test]
+fn disconnect_is_in_a_hosts_actions_only_while_it_is_connected() {
+    for (state, listed) in [("disconnected", false), ("connected", true)] {
+        let mut app = palette_with(
+            hosts(&[host("h1", "orders-db", json!({"state": state}))])
+                .with("actions.search", host_menu()),
+        );
+        typing(&mut app, "ssh ");
+        select(&mut app, "orders-db");
+        actions_key(&mut app);
+        typing(&mut app, "disc");
+        let found = titles(&app).iter().any(|t| t == "Disconnect Host");
+        assert_eq!(found, listed, "{state}: {:?}", titles(&app));
+    }
+}
+
+#[test]
 fn typing_ssh_space_address_goes_straight_through() {
     let mut app = palette();
     typing(&mut app, "ssh deploy@10.0.4.41");

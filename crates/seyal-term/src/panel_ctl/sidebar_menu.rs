@@ -411,7 +411,7 @@ impl App {
                 Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
-                Some(SidebarHit::Host) => self.toggle_connections(),
+                Some(SidebarHit::Host) => self.open_connections_at_focus(),
                 _ => {
                     self.panels.focus = Some(PanelFocus::Sidebar);
                     self.panels.keyboard_focus = false;

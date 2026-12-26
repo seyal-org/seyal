@@ -61,11 +61,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Interrupt Agent | Agents | — | — | `agent.interrupt` |
 | Go to Agent That Needs You | Agents | — | ⌘J / Ctrl+Shift+J | `attention.jump` |
 | Show / Hide Panel | View | — | — | `panel.toggle` |
-| Add Remote Host… | Connections | ssh, connection, remote, server, save host | — | `host.add` |
-| Connect to Host… | Connections | ssh, connection, remote, server, connect | — | `host.connect` |
-| Disconnect Host | Connections | — | — | `host.disconnect` |
-| Connections | Connections | ssh, host, server, remote, kubernetes, quick connect | — | `connections.show` |
-| Manage Connections | Connections | — | — | `connections.show#Manage Connections` |
+| Connections | Connections | ssh, host, server, remote, kubernetes, quick connect | ⇧⌘K / Ctrl+Shift+K | `connections.show` |
+| Manage Connections | Connections | — | ⌥⇧⌘K / Ctrl+Alt+Shift+K | `connections.show#Manage Connections` |
 | Reset Settings… | Settings | preferences, options, defaults | — | `settings.reset` |
 | Keep Mac Awake | Settings | — | — | `power.keep_awake` |
 | Choose Terminal Theme… | Appearance | — | — | `theme.apply` |

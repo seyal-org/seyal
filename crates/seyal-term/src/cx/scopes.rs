@@ -262,7 +262,12 @@ fn mark(action: &str, preset: &Value) -> Mark {
 pub(in crate::app) struct HostNow {
     pub panes: usize,
     pub forwards_open: usize,
+    /// The host's managed connection is up.
+    pub connected: bool,
 }
+
+/// Core's action for closing a host's managed connection, listed only while one is up.
+pub(in crate::app) const DISCONNECT: &str = "host.disconnect";
 
 /// How many of Core's items show before `N more`: the first ones, and the one `⌘I` opens.
 const FIRST_ITEMS: usize = 4;
@@ -289,6 +294,10 @@ pub(in crate::app) fn action_items(
         all.push((true, line(Target::GoPane, Mark::Prompt, "Go to Pane", cap)));
     }
     for (i, entry) in menu.items.iter().enumerate() {
+        // There is nothing to disconnect while no managed connection is up.
+        if entry.action == DISCONNECT && !host.connected {
+            continue;
+        }
         let preset = Value::Object(entry.preset.clone());
         let mark = mark(&entry.action, &preset);
         let details = mark == Mark::Pen;
@@ -568,6 +577,8 @@ pub(in crate::app) struct Active {
     pub rules: Vec<Rule>,
     /// The palette's lists were read since it opened.
     pub loaded: bool,
+    /// The saved hosts, at least, were read since it opened.
+    pub hosts_read: bool,
     /// Core's commands for the typed word, their rows to run them by, and the word asked for.
     pub commands: Vec<Command>,
     pub command_rows: Vec<Value>,

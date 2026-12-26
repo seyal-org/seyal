@@ -376,9 +376,9 @@ fn plain_words_find_the_everyday_tasks() {
         ("rename", &["tab.rename", "pane.title", "workspace.rename"]),
         ("find", &["session.find", "session.search"]),
         ("search", &["session.search", "session.find"]),
-        ("ssh", &["host.connect", "host.add"]),
-        ("connection", &["host.connect", "host.add"]),
-        ("remote", &["host.connect", "host.add"]),
+        ("ssh", &["connections.show"]),
+        ("connection", &["connections.show"]),
+        ("remote", &["connections.show"]),
         ("settings", &["settings.set", "settings.reset"]),
         ("preferences", &["settings.set", "settings.reset"]),
         ("recover", &["pane.reopen", "checkpoint.restore"]),
@@ -567,6 +567,7 @@ fn a_host_row_menu_lists_the_host_actions_in_order() {
             ("Activity", "connections.show"),
             ("Agent Access", "connections.show"),
             ("Test Connection", "host.check"),
+            ("Disconnect Host", "host.disconnect"),
             ("Remove Host", "host.remove"),
         ]
     );
@@ -575,7 +576,7 @@ fn a_host_row_menu_lists_the_host_actions_in_order() {
         json!({"placement": "split", "dir": "right"})
     );
     assert_eq!(rows[5]["row"]["preset"], json!({"favorite": true}));
-    assert_eq!(rows[11]["row"]["destructive"], true);
+    assert_eq!(rows[12]["row"]["destructive"], true);
     // Without a host in the context, an action that needs one is not offered as runnable.
     let s = ok(&r, "actions.search", json!({"query": "remove host"}));
     let row = s["results"]
@@ -594,7 +595,7 @@ fn a_host_limited_grant_sees_only_what_it_may_run() {
     let mut caller = seyal_core::access::Caller::full();
     caller.hosts = Some(vec!["h1".into()]);
     let rows = seyal_core::access::with_caller(Some(caller.clone()), || host_menu(&r));
-    assert_eq!(rows.len(), 12);
+    assert_eq!(rows.len(), 13);
     let mut denied = vec![];
     for row in rows {
         let id = row["id"].as_str().unwrap();

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use super::super::view::{self, How};
 use super::{App, Card, Ctl, Pen, UiRect, UiScene, card_column, card_surface, words};
 use crate::app::appearance::Status;
+use crate::app::gpu::UiColor;
 use crate::app::kit::{self, ButtonKind, Weight};
 use crate::app::menu_glyphs::{self, Glyph};
 
@@ -256,6 +257,58 @@ fn ready(platform: &str) -> String {
     }
 }
 
+/// `Uses a password? Connect in a Pane and ssh will ask you there.` as one sentence with its
+/// link inside: what does not fit after the link goes on to the next line, word by word. Returns
+/// the height used.
+fn password_line(pen: &mut Pen<'_>, [left, top, width]: [f32; 3], ink: UiColor) -> f32 {
+    const LINE: f32 = 18.0;
+    let say = |pen: &mut Pen<'_>, at: [f32; 2], words: &str| {
+        let w = kit::text_width(words, 12.0);
+        pen.text(
+            [at[0], at[1], w + 4.0, 17.0],
+            words,
+            12.0,
+            ink,
+            Weight::Regular,
+        );
+    };
+    say(pen, [left, top + 5.0], ASKS_PASSWORD);
+    let asks = kit::text_width(ASKS_PASSWORD, 12.0);
+    // The link keeps a word's space and a little room for its hover ground on each side.
+    let link = kit::text_width_w(CONNECT_PANE, 12.5, Weight::Medium) + 8.0;
+    let mut row = 0.0;
+    let mut x = asks;
+    if x + link > width {
+        (row, x) = (LINE + 8.0, 0.0);
+    }
+    pen.button(
+        Ctl::ConnectPane,
+        [left + x, top + row, link, 28.0],
+        CONNECT_PANE,
+        ButtonKind::Plain,
+        false,
+    );
+    x += link;
+    let mut first = String::new();
+    let mut words = WILL_ASK.split_whitespace().peekable();
+    while let Some(word) = words.peek() {
+        let longer = format!("{first} {word}");
+        if x + kit::text_width(&longer, 12.0) > width {
+            break;
+        }
+        first = longer;
+        words.next();
+    }
+    say(pen, [left + x, top + row + 5.0], &first);
+    let rest = words.collect::<Vec<_>>().join(" ");
+    let below = if rest.is_empty() {
+        0.0
+    } else {
+        pen.para([left, top + row + 5.0 + LINE, width], &rest, 12.0, ink)
+    };
+    row + below + 28.0
+}
+
 /// Whether the failure can be got round by signing in by hand (never past a host key).
 fn password_offered(failed: Option<usize>) -> bool {
     matches!(failed, Some(i) if i != 1)
@@ -414,38 +467,7 @@ fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
     at += 13.0;
     let inner = w - 2.0 * SIDE;
     if password_offered(failed) {
-        let asks = kit::text_width(ASKS_PASSWORD, 12.0);
-        pen.text(
-            [x + SIDE, at + 5.0, asks + 4.0, 17.0],
-            ASKS_PASSWORD,
-            12.0,
-            second,
-            Weight::Regular,
-        );
-        let link = kit::button_width(CONNECT_PANE, None, true);
-        let rect = [x + SIDE + asks + 4.0, at, link, 28.0];
-        pen.button(
-            Ctl::ConnectPane,
-            rect,
-            CONNECT_PANE,
-            ButtonKind::Plain,
-            false,
-        );
-        let after = rect[0] + rect[2] + 4.0;
-        let tail = kit::text_width(WILL_ASK, 12.0);
-        if after + tail <= x + w - SIDE {
-            pen.text(
-                [after, at + 5.0, tail + 4.0, 17.0],
-                WILL_ASK,
-                12.0,
-                second,
-                Weight::Regular,
-            );
-            at += 32.0;
-        } else {
-            at += 30.0;
-            at += pen.para([x + SIDE, at, inner], WILL_ASK, 12.0, second) + 4.0;
-        }
+        at += password_line(pen, [x + SIDE, at, inner], second);
         at += pen.para([x + SIDE, at, inner], INSTALL_HELPS, 12.0, second) + 10.0;
     }
     let right = x + w - SIDE;

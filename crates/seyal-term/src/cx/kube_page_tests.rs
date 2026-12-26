@@ -288,26 +288,6 @@ fn a_missing_kubectl_says_so() {
 }
 
 #[test]
-fn the_old_pods_popover_rectangle_is_unchanged() {
-    let mut app = app();
-    for (width, height) in [(1280.0_f32, 720.0_f32), (440.0, 720.0), (1488.0, 846.0)] {
-        app.viewport_size = (width as u32, height as u32);
-        app.scale = 1.0;
-        let anchor = app.host_anchor();
-        let x = anchor[0].min((width - 560.0 - 8.0).max(8.0)).max(8.0);
-        let bottom = (anchor[1] - 6.0).min(height - 8.0);
-        let top = crate::app::scene::TITLE_HEIGHT + 8.0;
-        assert_eq!(
-            pods::popover_area(&app, width, height),
-            [x, top, 560.0, bottom - top]
-        );
-        let panel = pods::layout(&app, &pods::View::default(), width, height).panel;
-        assert!((panel[1] + panel[3] - bottom).abs() < 0.01, "{panel:?}");
-        assert_eq!(panel[2], 560.0);
-    }
-}
-
-#[test]
 fn hostile_pod_and_context_names_are_cleaned() {
     let mut app = app_with(json!({"contexts": [
         {"name": "ev\u{202e}il\u{7}", "cluster": "c\nx", "namespace": "ok", "current": true}]}));

@@ -287,6 +287,8 @@ pub(super) struct Host {
     pub user: String,
     pub address: String,
     pub connected: bool,
+    /// The last connect failed.
+    pub failed: bool,
 }
 
 /// What the records say about hosts, forwards and grants.
@@ -407,6 +409,8 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
         app.cx.pages.0.borrow_mut().keys = Some(reply);
         app.force_dirty = true;
     } else if name == "host.connect" {
+        // The reply of a failure names no host: nothing is connecting any more.
+        app.conn.connecting.clear();
         let pending = std::mem::take(&mut app.cx.pages.0.borrow_mut().pending);
         changed(app);
         if failed || pending.is_empty() {
@@ -437,7 +441,9 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
     }
 }
 
-/// Opens a saved rule, signing in to its host first when it is not connected.
+/// Opens a saved rule, signing in to its host first when it is not connected. The press is the
+/// person asking again, so a host whose sign-in failed is tried again (`force`; it trusts
+/// nothing).
 pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
     if data(app).hosts.iter().any(|h| h.id == host && h.connected) {
         launch(
@@ -451,7 +457,14 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
             state.pending.retain(|(h, r)| h != host || r != rule);
             state.pending.push((host.to_owned(), rule.to_owned()));
         }
-        launch(app, "host.connect", json!({"host_id": host}));
+        let failed = data(app).hosts.iter().any(|h| h.id == host && h.failed);
+        let params = if failed {
+            json!({"host_id": host, "force": true})
+        } else {
+            json!({"host_id": host})
+        };
+        app.conn.connecting.insert(host.to_owned());
+        launch(app, "host.connect", params);
     }
     app.force_dirty = true;
 }
@@ -471,6 +484,7 @@ fn read_data(app: &App) -> Data {
             user: more.and_then(|h| h.user.clone()).unwrap_or_default(),
             address: more.map(|h| h.host.clone()).unwrap_or_default(),
             connected: entry.link == Link::Connected,
+            failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
         });
         if entry.forward_rules == 0 && entry.forwards_open == 0 {
             continue;

@@ -12,6 +12,7 @@ use super::{
     App, How, Overlay, call, connect, current_hosts, focus_pane, hosts, items, launch, now,
     read_address, recent_pane, rows, show,
 };
+use crate::app::connections::Link;
 use crate::app::connections_forwards::add_form;
 use crate::app::kit;
 use crate::app::row_actions::{Menu, Subject};
@@ -69,18 +70,59 @@ fn load(app: &mut App) {
     app.cx.quick.picked = None;
     app.cx.quick.read = rows::Read::Nothing;
     app.cx.quick.error = None;
-    if let Ok(list) = call(app, "host.list", json!({})) {
-        app.cx.quick.data.hosts = hosts::hosts_from(&list);
-    }
+    load_hosts(app);
     super::read_typed(app);
-    if let Ok(reply) = call(app, "connections.environments", json!({})) {
-        app.cx.quick.data.contexts = rows::context_labels(&reply);
-    }
     app.cx.quick.awaiting_contexts = true;
     launch(app, "kube.contexts", json!({}));
     if app.cx.quick.data.hosts.is_empty() {
         super::read_config(app);
     }
+}
+
+/// The saved hosts and their labels: local records.
+fn load_hosts(app: &mut App) {
+    if app.scopes.hosts_read {
+        return;
+    }
+    app.scopes.hosts_read = true;
+    if let Ok(list) = call(app, "host.list", json!({})) {
+        app.cx.quick.data.hosts = hosts::hosts_from(&list);
+    }
+    if let Ok(reply) = call(app, "connections.environments", json!({})) {
+        app.cx.quick.data.contexts = rows::context_labels(&reply);
+    }
+}
+
+/// A search that names saved hosts lists them under `Hosts`: Return follows Quick Connect's rule,
+/// `⇥` and the actions key open the host's own list. They lead when what is typed starts a
+/// host's name, else they follow the commands.
+fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
+    app.scopes.items.clear();
+    let query = app.query.trim().to_lowercase();
+    if query.is_empty() || scopes::is_command_line(&app.query) {
+        return;
+    }
+    load_hosts(app);
+    let data = Data {
+        hosts: current_hosts(app),
+        only: Some(Only::UnderOffer),
+        ..Data::default()
+    };
+    let leads = data
+        .hosts
+        .iter()
+        .any(|h| h.label.to_lowercase().starts_with(&query));
+    let list = rows::build(&data, &query, &rows::Read::Nothing, &[], now());
+    let at = if leads {
+        0
+    } else {
+        commands
+            .iter()
+            .position(|r| r["more"] == true)
+            .unwrap_or(commands.len())
+    };
+    commands.splice(at..at, values(&list));
+    app.scopes.items = list;
 }
 
 // ---------------------------------------------------------------- the list
@@ -167,10 +209,12 @@ fn host_now(app: &App, id: &str) -> HostNow {
         HostNow {
             panes: 0,
             forwards_open: 0,
+            connected: false,
         },
         |h| HostNow {
             panes: h.panes.len(),
             forwards_open: h.forwards_open,
+            connected: h.state == Link::Connected,
         },
     )
 }
@@ -181,8 +225,15 @@ pub(super) fn count(app: &App) -> usize {
         None => 0,
         Some(Level::Hosts | Level::ForwardHosts) => app.cx.quick.data.hosts.len(),
         Some(Level::HostActions { host_id, .. }) => {
-            let goto = usize::from(host_now(app, host_id).panes > 0);
-            app.scopes.menu.as_ref().map_or(0, |m| m.items.len()) + goto
+            let now = host_now(app, host_id);
+            let goto = usize::from(now.panes > 0);
+            let listed = app.scopes.menu.as_ref().map_or(0, |m| {
+                m.items
+                    .iter()
+                    .filter(|i| now.connected || i.action != scopes::DISCONNECT)
+                    .count()
+            });
+            listed + goto
         }
         Some(Level::Contexts) => app.scopes.contexts.as_ref().map_or(0, Vec::len),
         Some(Level::Namespaces { .. }) => items(app)
@@ -245,7 +296,9 @@ fn read_commands(app: &mut App, query: &str) {
                 .flatten()
                 .filter_map(Value::as_str)
                 .any(|k| k.starts_with(&lowered));
-        if (name.starts_with("sshkey.") || name.starts_with("host.")) && named {
+        // Host actions kept out of the palette need a host or have their own page.
+        let host = name.starts_with("host.") && shown["visibility"] != "automation";
+        if (name.starts_with("sshkey.") || host) && named {
             let command = rows::Command {
                 name: name.to_owned(),
                 title: title.to_owned(),
@@ -974,6 +1027,7 @@ impl App {
             return;
         }
         let Some(kind) = offered(self) else {
+            hosts_in_search(self, rows);
             return;
         };
         load(self);
@@ -991,8 +1045,6 @@ impl App {
                 &[],
                 now(),
             ));
-            // The hosts are listed above; their commands would say the same twice.
-            rows.retain(|r| r["run"]["action"] != "remote.open_session");
         }
         let mut all = values(&list);
         all.append(rows);

@@ -70,7 +70,7 @@ pub(super) enum Stop {
 
 #[derive(Default)]
 pub(in crate::app) struct State {
-    stop: Stop,
+    pub(super) stop: Stop,
     /// The text field that had the keyboard when input was last handled, by host.
     active: Option<(String, Field)>,
     /// The host shown when input was last handled.

@@ -626,19 +626,33 @@ pub(in crate::app) fn draw_line(
                 12.0,
                 tokens::tray(colors.dark),
             );
-            words(
-                scene,
-                [x + 12.0, y + 14.0, (w - 24.0).max(0.0), 18.0],
-                kit::fit_end(rows::NOTE, 13.0, Weight::Regular, w - 24.0),
-                13.0,
-                colors.text,
-                Weight::Regular,
-            );
+            let lines = super::draw::note_lines(w);
+            let top = if lines.len() > 1 { 10.0 } else { 14.0 };
+            for (i, line) in lines.iter().enumerate() {
+                words(
+                    scene,
+                    [
+                        x + 12.0,
+                        y + top + i as f32 * 18.0,
+                        (w - 24.0).max(0.0),
+                        18.0,
+                    ],
+                    line.clone(),
+                    13.0,
+                    colors.text,
+                    Weight::Regular,
+                );
+            }
             let width = kit::button_width(rows::SAVE_THESE, None, false);
             button(
                 app,
                 scene,
-                [x + 12.0, y + 42.0, width, kit::BUTTON_HEIGHT],
+                [
+                    x + 12.0,
+                    y + super::draw::note_button_top(w),
+                    width,
+                    kit::BUTTON_HEIGHT,
+                ],
                 rows::SAVE_THESE,
                 colors,
             );

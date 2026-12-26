@@ -532,8 +532,8 @@ impl App {
                 );
             }
             // Keep the public typed action discoverable while routing its required host pick
-            // through the existing Connections UI instead of exposing an incomplete form.
-            "remote.open_session" => return self.toggle_connections(),
+            // through Quick Connect instead of exposing an incomplete form.
+            "remote.open_session" => return self.cx_request(crate::app::cx::View::Quick),
             _ => {}
         }
         // A tab, agent or preset entry runs its own action at once.

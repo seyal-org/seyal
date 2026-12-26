@@ -109,8 +109,6 @@ mod connections_forwards;
 mod connections_keys;
 #[path = "connections_kube.rs"]
 mod connections_kube;
-#[path = "connections_list.rs"]
-mod connections_list;
 #[path = "connections_pods.rs"]
 mod connections_pods;
 #[cfg(test)]
@@ -420,8 +418,6 @@ enum Overlay {
     Settings,
     /// The title-bar workspace dropdown (`workspaces`).
     Workspaces,
-    /// The Connections popover from the sidebar footer (`connections`).
-    Connections,
     /// Quick Connect (`cx`).
     QuickConnect,
     /// The Connections view, over the pane area (`cx`).

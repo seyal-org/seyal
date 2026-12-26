@@ -151,34 +151,6 @@ fn key(app: &mut App, page: Page, key: NamedKey) -> bool {
 }
 
 #[test]
-fn the_old_popover_rectangle_is_unchanged_by_the_area_refactor() {
-    let mut app = app();
-    for (width, height) in [(1280.0, 720.0), (440.0, 720.0), (1488.0, 846.0)] {
-        app.viewport_size = (width as u32, height as u32);
-        app.scale = 1.0;
-        let anchor = app.host_anchor();
-        let bottom = (anchor[1] - 6.0).min(height - 8.0);
-        let top = crate::app::scene::TITLE_HEIGHT + 8.0;
-        for (area, wide) in [
-            (forwards::popover_area(&app, width, height), 420.0_f32),
-            (agents::popover_area(&app, width, height), 420.0),
-            (
-                keys::popover_area(&app, width, height),
-                crate::app::connections::WIDTH,
-            ),
-        ] {
-            let x = anchor[0].min((width - wide - 8.0).max(8.0)).max(8.0);
-            assert_eq!(area, [x, top, wide, bottom - top], "{width}x{height}");
-        }
-        // The wrapper hangs the panel where it did: its bottom at the anchor's.
-        let view = forwards::View::default();
-        let panel = forwards::layout(&app, &view, width, height).panel;
-        assert!((panel[1] + panel[3] - bottom).abs() < 0.01, "{panel:?}");
-        assert_eq!(panel[2], 420.0);
-    }
-}
-
-#[test]
 fn a_page_lists_every_host_and_a_tab_only_its_own() {
     let app = app();
     let all = words(&page(&app, Page::Forwards));
@@ -285,6 +257,57 @@ fn the_switch_opens_and_closes_the_rule() {
             json!({"host_id": "h2", "rule_id": "r2"})
         )
     );
+}
+
+/// A switch pressed on a host whose sign-in failed is the person asking again; while the sign-in
+/// runs, the host says so everywhere.
+#[test]
+fn a_switch_on_a_host_that_failed_signs_in_again_with_force() {
+    let failed = json!([{"host_id": "h2", "label": "staging-web", "host": "staging-web.example",
+        "user": "ops", "state": "auth_failed", "forward_rules": 2, "forwards_open": 0,
+        "error": {"code": "auth_failed", "message": "denied"}}]);
+    let mut app = app_with(stub().with("host.list", failed));
+    let lines = page(&app, Page::Forwards);
+    press(&mut app, &lines, "SOCKS 1080, switch, off");
+    assert_eq!(
+        launched(&app),
+        [(
+            "host.connect".to_owned(),
+            json!({"host_id": "h2", "force": true})
+        )]
+    );
+    assert!(app.conn.connecting.contains("h2"));
+    let error = json!({"error": {"code": "auth_failed", "message": "denied"}});
+    answered(&mut app, "host.connect", &error);
+    assert!(app.conn.connecting.is_empty());
+}
+
+/// The Activity page shows what Core recorded, through the real action: a refused open is
+/// recorded too, and no ssh runs for it.
+#[test]
+fn the_activity_page_reads_the_record_through_core() {
+    let dir = crate::test_support::unique_dir("activity-page");
+    std::fs::create_dir_all(&dir).unwrap();
+    let rt = crate::app::Runtime::with_state(Some(dir.join("layout.json")));
+    let mut app = App::with_runtime(None, rt);
+    app.reduced_motion = true;
+    let refused = app.call(
+        "remote.open_session",
+        json!({"host_id": "missing-profile", "pane": "missing-pane", "placement": "split"}),
+    );
+    assert!(
+        refused.get("error").is_some() || refused.is_null(),
+        "{refused}"
+    );
+    let lines = words(&page(&app, Page::Activity));
+    assert!(
+        lines
+            .iter()
+            .any(|w| w.starts_with("You, ") && w.contains("Opened a pane, Failed")),
+        "{lines:?}"
+    );
+    drop(app);
+    let _ = crate::test_support::remove_own(&dir);
 }
 
 #[test]

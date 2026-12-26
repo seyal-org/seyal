@@ -215,7 +215,7 @@ pub(in crate::app) struct State {
     /// A typed host on its way to being saved: its id and address.
     saving: Option<(String, String)>,
     #[cfg(test)]
-    stub: Option<tests::Stub>,
+    pub(in crate::app::cx) stub: Option<tests::Stub>,
 }
 
 // ---------------------------------------------------------------- what the panel and pages read
@@ -457,12 +457,10 @@ pub(super) fn opened(app: &mut App) {
         stub: before.stub,
         ..State::default()
     };
-    // The favorite chord is the palette's; read the live setting.
-    if let Ok(reply) = call(app, "settings.get", json!({"key": "palette.favorite_key"}))
-        && let Some(chord) = reply["value"].as_str().filter(|chord| !chord.is_empty())
-    {
-        app.palette_favorite_key = chord.to_owned();
-    }
+    app.read_list_keys(|app, key| {
+        let reply = call(app, "settings.get", json!({"key": key})).ok()?;
+        reply["value"].as_str().map(str::to_owned)
+    });
     read_hosts(app);
     read_typed(app);
     read_labels(app);

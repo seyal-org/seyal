@@ -176,12 +176,10 @@ pub(super) fn opened(app: &mut App) {
     app.scopes_reset();
     app.scopes.loaded = true;
     flow::words(app);
-    // The favorite chord is the palette's; read the live setting.
-    if let Ok(reply) = call(app, "settings.get", json!({"key": "palette.favorite_key"}))
-        && let Some(chord) = reply["value"].as_str().filter(|chord| !chord.is_empty())
-    {
-        app.palette_favorite_key = chord.to_owned();
-    }
+    app.read_list_keys(|app, key| {
+        let reply = call(app, "settings.get", json!({"key": key})).ok()?;
+        reply["value"].as_str().map(str::to_owned)
+    });
     app.cx.quick.data.workspaces = app.last_layout["model"]["workspaces"]
         .as_array()
         .map_or(0, Vec::len);
@@ -214,10 +212,6 @@ fn read_address(app: &mut App) {
 /// A reply to one of the slow reads. True when it was one of this card's, which is then shown
 /// nowhere else: a missing kubectl or an address that does not read is no error to report.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
-    // The Connections popover asks the same of Core for itself.
-    if app.overlay == Overlay::Connections {
-        return false;
-    }
     let state = &mut app.cx.quick;
     match name {
         "host.read_address" if state.reads > 0 => {
@@ -293,6 +287,8 @@ fn current_hosts(app: &App) -> Vec<hosts::Host> {
     }
     list
 }
+/// Under this width a row's buttons do not fit beside its words.
+const NARROW_CARD: f32 = 520.0;
 
 fn items(app: &App) -> Vec<Item> {
     let state = &app.cx.quick;
@@ -311,7 +307,21 @@ fn items(app: &App) -> Vec<Item> {
         ..state.data.clone()
     };
     let panes: Vec<String> = app.panels.rows.iter().map(|r| r.pane.clone()).collect();
-    let list = rows::build(&data, flow::field(app), &state.read, &panes, now());
+    let mut list = rows::build(&data, flow::field(app), &state.read, &panes, now());
+    // In a narrow card a row's buttons would cut what it says, so they go on a line under it.
+    let [_, _, width, height] = app.geometry().viewport;
+    if quick_rect(width, height)[2] < NARROW_CARD {
+        for item in &mut list {
+            if let Item::Row(row) = item
+                && !row.buttons.is_empty()
+                && !row.buttons_below
+            {
+                row.buttons_below = true;
+                // `⏎` still runs the row; its word would take the room just made.
+                (row.action, row.return_mark) = (None, false);
+            }
+        }
+    }
     match offered {
         Some(kind) if app.overlay == Overlay::QuickConnect => {
             let offer = Item::Row(Box::new(flow::offer_row(app, kind)));

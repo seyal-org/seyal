@@ -660,7 +660,7 @@ row = [{ kind = "host", rank = 1, title = "New Tab", description = "Connect in a
 title = "Check Host"
 description = "Test reachability, sign-in and host trust for a saved host."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 row = [{ kind = "host", rank = 11, title = "Test Connection", description = "Check that the host can be reached and signed in to." }]
 
 ["host.rename_group"]
@@ -680,7 +680,7 @@ keywords = ["scope", "words", "palette", "filter"]
 title = "Add Remote Host…"
 description = "Save a host you connect to."
 group = "Connections"
-visibility = "primary"
+visibility = "automation"
 keywords = ["ssh", "connection", "remote", "server", "save host"]
 submit = "Add Host"
 fields = ["user", "port"]
@@ -757,21 +757,22 @@ keywords = ["upload", "download", "stop"]
 title = "Connect to Host…"
 description = "Open a terminal on a saved host."
 group = "Connections"
-visibility = "primary"
+visibility = "automation"
 keywords = ["ssh", "connection", "remote", "server", "connect"]
 
 ["host.disconnect"]
 title = "Disconnect Host"
 description = "Close the connection to a host."
 group = "Connections"
-visibility = "primary"
+visibility = "automation"
+row = [{ kind = "host", rank = 12, title = "Disconnect Host", description = "Close the connection to the host." }]
 
 ["host.edit"]
 row = [{ kind = "host", rank = 6, title = "Add to Favorites", description = "Keep the host at the top of the lists.", preset = { favorite = true } }]
 title = "Edit Host…"
 description = "Change a saved host."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 
 # Environment labels and protected targets (CONN-004).
 ["connections.environments"]
@@ -782,24 +783,24 @@ visibility = "automation"
 keywords = ["prod", "production", "staging", "protected", "label", "environment"]
 
 ["host.remove"]
-row = [{ kind = "host", rank = 12, title = "Remove Host", description = "Forget the saved host." }]
+row = [{ kind = "host", rank = 13, title = "Remove Host", description = "Forget the saved host." }]
 title = "Remove Host…"
 description = "Forget a saved host."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 
 ["forward.open"]
 title = "Forward a Port…"
 description = "Reach a remote port from this computer."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 submit = "Open Forward"
 
 ["forward.close"]
 title = "Stop Port Forward"
 description = "Close a port forward."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 
 ["settings.set"]
 title = "Change Setting…"

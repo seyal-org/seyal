@@ -1,6 +1,7 @@
 //! The panel's menus: all a host can do (⌘K, `···` and a right press; Core describes the rows),
 //! where the primary button's chevron opens, and the lists a field is chosen from.
 
+use crate::app::connections::Link;
 use serde_json::{Value, json};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
@@ -125,6 +126,10 @@ fn host_rows(app: &App, host: &Host, core: &row_actions::Menu) -> Vec<Row> {
         ranked.push((0, go));
     }
     for (i, item) in core.items.iter().enumerate() {
+        // There is nothing to disconnect while no managed connection is up.
+        if item.action == crate::app::cx::scopes::DISCONNECT && host.state != Link::Connected {
+            continue;
+        }
         let preset = |key: &str| item.preset.get(key).and_then(Value::as_str).unwrap_or("");
         use Lead::{Glyph as G, Icon as I};
         let (rank, title, hint, leading, act) = match (item.action.as_str(), preset("tab")) {
@@ -159,6 +164,9 @@ fn host_rows(app: &App, host: &Host, core: &row_actions::Menu) -> Vec<Row> {
             ("host.check", _) => (12, None, None, G(Glyph::Check), Act::Test),
             ("connections.show", "activity") => (13, None, None, G(Glyph::Clock), Act::Tab(2)),
             ("connections.show", "agents") => (14, None, None, G(Glyph::Robot), Act::Tab(3)),
+            (crate::app::cx::scopes::DISCONNECT, _) => {
+                (20, None, None, I(Icon::Close), Act::Core(i))
+            }
             ("host.remove", _) => (30, None, None, G(Glyph::Trash), Act::Remove),
             _ => (20, None, None, G(Glyph::Lines), Act::Core(i)),
         };

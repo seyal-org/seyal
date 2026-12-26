@@ -517,14 +517,14 @@ fn each_overlay_is_named_in_the_accessibility_tree() {
         let (mut app, _) = app_with_real_tabs(1);
         app.reduced_motion = true;
         show(&mut app, view);
-        let panel = app.cx_or_connections_accessible().expect("a panel");
+        let panel = app.cx_or_recovery_accessible().expect("a panel");
         assert_eq!(panel.label, name);
         assert!(owns(panel.id) && !panel.rows.is_empty());
         // A reader's press on a pane stops at the overlay.
         assert!(app.cx_accessible_click(accesskit::NodeId(12_345)));
         assert!(app.overlay == view.overlay());
         app.cx_close();
-        assert!(app.cx_or_connections_accessible().is_none());
+        assert!(app.cx_or_recovery_accessible().is_none());
     }
 }
 
@@ -547,7 +547,7 @@ fn each_overlay_draws_its_title() {
         }
         // Quick Connect shows no title of its own: it is named to a screen reader.
         if view == View::Quick {
-            let panel = app.cx_or_connections_accessible().expect("a panel");
+            let panel = app.cx_or_recovery_accessible().expect("a panel");
             assert_eq!(panel.label, "Quick Connect");
         }
     }
@@ -782,7 +782,7 @@ fn the_pane_hooks_do_nothing_until_filled() {
     assert!(app.selection_to_finish.is_some(), "a press still selects");
     app.left_release();
     assert!(!app.chip_menu_open() && !app.cx_open());
-    assert!(app.cx_or_connections_accessible().is_none());
+    assert!(app.cx_or_recovery_accessible().is_none());
     press(app, WinitKey::Character("q".into()), Some("q"));
     assert_eq!(rec.received(), format!("q{SENTINEL}"));
 }

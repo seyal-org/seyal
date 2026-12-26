@@ -437,13 +437,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.sync();
                 continue;
             }
-            if app.overlay == Overlay::Connections {
-                app.query.push_str(step["text"].as_str().unwrap_or(""));
-                app.selected = 0;
-                app.force_dirty = true;
-                app.sync();
-                continue;
-            }
             if app.overlay == Overlay::Palette {
                 let typed = step["text"].as_str().unwrap_or("");
                 if app.form.is_some() {
@@ -564,12 +557,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 }
             }
             if let Some(named) = named
-                && app.overlay == Overlay::Connections
-            {
-                app.connections_key(&WinitKey::Named(named), None);
-                continue;
-            }
-            if let Some(named) = named
                 && app.overlay == Overlay::Bell
             {
                 app.bell_key(&WinitKey::Named(named));
@@ -601,8 +588,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 app.open_bell();
             } else if key.eq_ignore_ascii_case("Workspaces") {
                 app.toggle_workspaces();
-            } else if key.eq_ignore_ascii_case("Connections") {
-                app.toggle_connections();
             } else if key.eq_ignore_ascii_case("Keymap") {
                 app.open_keymap();
             } else if key.eq_ignore_ascii_case("SearchPanes") {
@@ -843,20 +828,6 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 // As the window does when the request event arrives.
                 app.open_attention_if_allowed();
             }
-        } else if let Some(path) = step["ssh_import"].as_str() {
-            // "Import from SSH Config…" of the Connections popover, reading this config file
-            // (relative to the working directory) through Core's dry run.
-            let path =
-                std::fs::canonicalize(path).map_err(|e| format!("ssh_import {path}: {e}"))?;
-            if app.overlay != Overlay::Connections {
-                app.toggle_connections();
-            }
-            app.start_ssh_import(Some(path.display().to_string()));
-        } else if let Some(destination) = step["open_host_pane"].as_str() {
-            // The Open Pane path of the Connections popover, for a fixture host.
-            app.open_host_pane(destination);
-            app.refresh_layout();
-            app.refresh_hosts();
         } else if let Some(path) = step["snapshot"].as_str() {
             app.refresh_agent_status();
             // A window looks again every few seconds; a capture looks right now.

@@ -159,18 +159,6 @@ impl App {
         }
         let point = self.logical_pointer();
         let [_, _, width, height] = self.geometry().viewport;
-        if self.overlay == Overlay::Connections {
-            let chip = self
-                .geometry()
-                .left_panel
-                .map(|rect| self.panels.sidebar_view(rect).host);
-            if chip.is_some_and(|host| host[2] > 0.0 && contains(host, point)) {
-                self.toggle_connections();
-                self.sync();
-                return true;
-            }
-            return self.connections_click();
-        }
         if self.overlay == Overlay::Workspaces {
             let dropdown = super::workspaces::Dropdown::new(self, width, height);
             if let Some(target) = dropdown.hit(point) {
@@ -256,7 +244,7 @@ impl App {
             // The same palette the menu's Command Palette item and its shortcut open.
             Tool::Jump => self.open_palette_list(""),
             // Tooltip targets of the rail: never in the bar, so never hit there.
-            Tool::RailEmpty | Tool::RailHost => return false,
+            Tool::RailEmpty | Tool::HostChip => return false,
             Tool::TabClose(id) => self.confirm_action("tab.close", "tab", id),
             Tool::Tab(id) => {
                 let target = accessibility::NavigationTarget::Tab(id.clone());
@@ -1079,11 +1067,7 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if self.cx_wheel(delta)
-            || self.scroll_title_tabs(delta)
-            || self.scroll_overflow(delta)
-            || self.connections_wheel(delta)
-        {
+        if self.cx_wheel(delta) || self.scroll_title_tabs(delta) || self.scroll_overflow(delta) {
             return;
         }
         let geometry = self.geometry();
@@ -1159,23 +1143,11 @@ impl App {
     /// Hovering a row of a list that has a selection lens (the palette, the workspace dropdown,
     /// the tab overflow) moves the selection there, so the lens follows the pointer.
     pub(super) fn hover_selects_row(&mut self) {
-        if self.overlay == Overlay::Connections && self.conn.agents.is_some() {
-            return self.agents_hover();
-        }
-        if self.overlay == Overlay::Connections && self.conn.forwards.is_some() {
-            return self.forwards_hover();
-        }
-        if self.overlay == Overlay::Connections && self.conn.pods.is_some() {
-            return self.pods_hover();
-        }
         let [_, _, width, height] = self.geometry().viewport;
         let point = self.logical_pointer();
         let picked = match self.overlay {
             Overlay::Sessions => super::popover::overflow::row_at(self, width, height, point),
             Overlay::Workspaces => super::workspaces::row_at(self, width, height, point),
-            Overlay::Connections => {
-                super::connections::Popover::new(self, width, height).row_at(point)
-            }
             Overlay::Palette if self.form.is_none() && self.pending_action.is_none() => {
                 match super::popover::palette_hit(self, width, height, point) {
                     Some(super::popover::PaletteHit::Row(index)) => Some(index),
