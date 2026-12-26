@@ -933,11 +933,12 @@ impl App {
         });
         if let Some(message) = banner {
             chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
-            if Some(message) == self.restart_banner() {
-                self.service_interruption
-                    .set(restore_flow::InterruptionNotice::Shown);
-            }
         }
+        let scene_interruption = self
+            .service_interruption
+            .as_ref()
+            .filter(|_| banner.is_some() && banner == self.restart_banner())
+            .map(|notice| notice.boot.clone());
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
@@ -1051,6 +1052,7 @@ impl App {
             self.cell_offsets = cell_offsets;
             self.underlay = underlay;
             self.chrome = chrome;
+            self.scene_interruption = scene_interruption;
             self.cursor_transform = cursor_transform;
             self.screen = Some(s);
             if let Some(pane) = accessible_panes.iter().find(|pane| pane.id == self.focused)
@@ -1402,6 +1404,7 @@ impl App {
         let swap_fade = self.fading_in();
         let popover_origin = self.popover_origin;
         let mut clipped = false;
+        let mut presented = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
                 w,
@@ -1420,11 +1423,23 @@ impl App {
                 },
                 &mut self.profiler,
             ) {
-                Ok(()) => clipped = g.painter.approval_clipped(),
+                Ok(did_present) => {
+                    presented = did_present;
+                    clipped = g.painter.approval_clipped();
+                }
                 Err(e) => eprintln!("terminal frame failed: {e}"),
             }
         }
         self.note_frame_clipped(clipped);
+        if presented && let Some(boot) = self.interruption_presented() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || {
+                let _ = rt.call_background(
+                    "notice.claim",
+                    json!({"notice":"service-interruption","expected_boot":boot}),
+                );
+            });
+        }
         self.profiler.frame_end();
     }
 }

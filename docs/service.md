@@ -28,8 +28,8 @@
 | `--local` | old behaviour: the window hosts its own runtime (shells end with it). Used by tests, `--bench`, `--snapshot`. |
 
 The window's first screen epoch establishes the connection. A later epoch change invalidates
-screen caches. After a same-boot service crash, Core detects the stale socket and queues one
-notification if it restores panes with fresh shells. The window claims it through `notice.claim`.
+screen caches. After a same-boot service crash, Core detects the stale socket and records the
+interruption. The window acknowledges it through `notice.claim` after presenting the banner.
 An orderly service stop removes the socket. A reboot or a live handoff also needs no restart banner.
 Automatic pane recovery checks that the expected shell is still missing under Core's layout
 mutation lock. Older services without that guard can still serve live panes.

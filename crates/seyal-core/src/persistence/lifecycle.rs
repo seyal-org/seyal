@@ -584,7 +584,7 @@ impl Runtime {
                     json!({"status": if degraded {"degraded"} else {"ok"}, "faults": faults,
                     "poisoned_locks": poisoned, "frozen_stores": frozen, "write_failures": failing, "quarantined": aside.iter().take(64).collect::<Vec<_>>(), "quarantined_total": aside.len(),
                     "restore_failed_panes": failed_panes,
-                    "service_interruption_pending": self.st.service_interruption.load(std::sync::atomic::Ordering::Relaxed),
+                    "service_interruption": self.st.service_interruption.load(std::sync::atomic::Ordering::Relaxed).then_some(&self.st.boot),
                     "action": if !poisoned.is_empty() { json!("restart the daemon: core.stop {restart:true}") }
                         else if faults.iter().any(|f| f["repaired_locks"].as_array().is_some_and(|a| !a.is_empty())) {
                             json!("locks were repaired after a panic; what the failed operation half-did is not undone, so restart when convenient: core.stop {restart:true}")

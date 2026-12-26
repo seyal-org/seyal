@@ -178,11 +178,17 @@ fn shells_outlive_clients_and_a_crashed_service_restores_the_layout() {
     assert_eq!(layout["model"]["workspaces"][0]["tabs"][0]["name"], "Build");
     let restored = shell_pid(&mut c, panes[0]["session"].as_str().unwrap());
     assert_ne!(restored, pid, "a fresh shell, not the old one");
+    let health = c.call("core.health", json!({})).unwrap();
+    let boot = health["service_interruption"].as_str().unwrap();
+    drop(c);
+    let mut c = env.connect();
     assert_eq!(
-        c.call("core.health", json!({})).unwrap()["service_interruption_pending"],
-        true
+        c.call("core.health", json!({})).unwrap()["service_interruption"],
+        boot
     );
-    let notice = json!({"notice":"service-interruption"});
+    let notice = json!({"notice":"service-interruption","expected_boot":boot});
+    let previous = json!({"notice":"service-interruption","expected_boot":"previous-service"});
+    assert_eq!(c.call("notice.claim", previous).unwrap()["first"], false);
     assert_eq!(
         c.call("notice.claim", notice.clone()).unwrap()["first"],
         true
@@ -210,11 +216,21 @@ fn shells_outlive_clients_and_a_crashed_service_restores_the_layout() {
             .len(),
         2
     );
-    assert_eq!(
-        c.call("core.health", json!({})).unwrap()["service_interruption_pending"],
-        false
-    );
+    assert!(c.call("core.health", json!({})).unwrap()["service_interruption"].is_null());
     assert_eq!(c.call("notice.claim", notice).unwrap()["first"], false);
+    c.call(
+        "settings.set",
+        json!({"key": "core.restore", "value": "off"}),
+    )
+    .unwrap();
+    drop(c);
+    service.kill().unwrap();
+    service.wait().unwrap();
+
+    let mut service = env.service();
+    let mut c = env.connect();
+    assert_eq!(c.call("session.list", json!({})).unwrap(), json!([]));
+    assert!(c.call("core.health", json!({})).unwrap()["service_interruption"].is_string());
     assert!(env.command(&["--stop-all"]).status().unwrap().success());
     assert!(service.wait().unwrap().success());
 }

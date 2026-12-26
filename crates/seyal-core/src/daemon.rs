@@ -103,13 +103,6 @@ pub fn run(
     server::serve_after_bind(rt, &socket, others, move |rt| {
         eprintln!("seyald listening on {}", shown.display());
         let restored = rt.cold_restore();
-        if restored["restored"].as_array().is_none_or(Vec::is_empty) {
-            // Failures already have their own health notice. A successful cold restore gives
-            // the interruption notice something definite to report.
-            rt.st
-                .service_interruption
-                .store(false, std::sync::atomic::Ordering::Relaxed);
-        }
         eprintln!("restore: {restored}");
     })
 }

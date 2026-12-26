@@ -468,15 +468,13 @@ impl ApplicationHandler<UserEvent> for App {
                 self.complete_input_transition(keep_input);
                 self.sync();
             }
-            UserEvent::Health { data, interruption } => {
+            UserEvent::Health(health) => {
                 self.health_pending = false;
-                if self.health.update(Instant::now(), data.as_ref()) {
+                if self.health.update(Instant::now(), health.as_ref()) {
                     self.force_dirty = true;
                 }
-                if interruption {
-                    self.service_interruption
-                        .set(restore_flow::InterruptionNotice::Pending);
-                    self.force_dirty = true;
+                if let Some(health) = health {
+                    self.observe_service_interruption(health["service_interruption"].as_str());
                 }
             }
             UserEvent::OsAppearance(dark) => {
@@ -748,16 +746,10 @@ impl ApplicationHandler<UserEvent> for App {
             self.health_pending = true;
             let rt = self.rt.clone();
             std::thread::spawn(move || {
-                let data = health_banner::read(|m| rt.call_background(m, json!({})).ok());
-                let interruption = data
-                    .as_ref()
-                    .is_some_and(|h| h["service_interruption_pending"] == true)
-                    && rt
-                        .call_background("notice.claim", json!({"notice":"service-interruption"}))
-                        .is_ok_and(|reply| reply["first"] == true);
+                let health = health_banner::read(|m| rt.call_background(m, json!({})).ok());
                 let restarts = rt.restarts();
                 let _ = proxy.send_event(UserEvent::Continuity(restarts, restore_poll(&rt)));
-                let _ = proxy.send_event(UserEvent::Health { data, interruption });
+                let _ = proxy.send_event(UserEvent::Health(health));
             });
         }
         self.poll_os_appearance();

@@ -3,11 +3,16 @@
 
 use super::*;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum InterruptionNotice {
-    Hidden,
+#[derive(PartialEq, Eq)]
+enum NoticePhase {
     Pending,
     Shown,
+    Dismissed,
+}
+
+pub(super) struct InterruptionNotice {
+    pub(super) boot: String,
+    phase: NoticePhase,
 }
 
 impl App {
@@ -76,15 +81,50 @@ impl App {
         }
     }
 
-    /// Core reports an unexpected interruption after it has restored panes with fresh shells.
+    pub(super) fn observe_service_interruption(&mut self, boot: Option<&str>) {
+        let current = self.service_interruption.as_ref();
+        match boot {
+            Some(boot) if current.is_none_or(|notice| notice.boot != boot) => {
+                self.service_interruption = Some(InterruptionNotice {
+                    boot: boot.to_owned(),
+                    phase: NoticePhase::Pending,
+                });
+                self.force_dirty = true;
+            }
+            None if current.is_some_and(|notice| notice.phase == NoticePhase::Pending) => {
+                // Another window may have presented and acknowledged it first.
+                self.service_interruption = None;
+                self.force_dirty = true;
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
-        (self.service_interruption.get() != InterruptionNotice::Hidden)
-            .then_some("Service restarted · shells ended · layout restored")
+        self.service_interruption
+            .as_ref()
+            .filter(|notice| notice.phase != NoticePhase::Dismissed)
+            .map(|_| "Background service stopped unexpectedly")
+    }
+
+    /// Acknowledge only after the surface presented a frame containing this incident.
+    pub(super) fn interruption_presented(&mut self) -> Option<String> {
+        let notice = self.service_interruption.as_mut()?;
+        if notice.phase == NoticePhase::Pending
+            && self.scene_interruption.as_deref() == Some(notice.boot.as_str())
+        {
+            notice.phase = NoticePhase::Shown;
+            Some(notice.boot.clone())
+        } else {
+            None
+        }
     }
 
     pub(super) fn dismiss_restart_banner(&mut self) {
-        if self.service_interruption.get() == InterruptionNotice::Shown {
-            self.service_interruption.set(InterruptionNotice::Hidden);
+        if let Some(notice) = self.service_interruption.as_mut()
+            && notice.phase == NoticePhase::Shown
+        {
+            notice.phase = NoticePhase::Dismissed;
             self.force_dirty = true;
         }
     }

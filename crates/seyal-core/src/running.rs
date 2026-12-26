@@ -19,9 +19,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "notice.claim",
-        description: "Record that a one-time notice (letters, digits, - or _) is being shown: first is true for the first caller only, kept in Seyal's state directory. Without a state directory first is always true. The service-interruption notice is pending only after a cold restore following a service crash and can be claimed once for that service run",
+        description: "Record a one-time notice (letters, digits, - or _) after showing it. For service-interruption, pass the expected_boot from core.health to acknowledge that incident. Other notices are kept in state and first is always true without a state directory",
         scope: "control",
-        params: "{notice}",
+        params: "{notice, expected_boot?:string}",
     },
 ];
 
@@ -44,6 +44,7 @@ struct Running {
 #[serde(deny_unknown_fields)]
 struct Notice {
     notice: String,
+    expected_boot: Option<String>,
 }
 
 fn valid_notice(name: &str) -> bool {
@@ -69,11 +70,18 @@ impl Runtime {
                     ));
                 }
                 if a.notice == "service-interruption" {
-                    let first = self
-                        .st
-                        .service_interruption
-                        .swap(false, std::sync::atomic::Ordering::Relaxed);
+                    let first = a.expected_boot.as_deref() == Some(self.st.boot.as_str())
+                        && self
+                            .st
+                            .service_interruption
+                            .swap(false, std::sync::atomic::Ordering::Relaxed);
                     return Ok(json!({"first": first, "kept": false}));
+                }
+                if a.expected_boot.is_some() {
+                    return Err(err(
+                        "invalid_params",
+                        "expected_boot is for service-interruption",
+                    ));
                 }
                 let Some(dir) = self
                     .state_file

@@ -208,20 +208,26 @@ fn the_card_can_be_turned_off_and_a_pane_already_typed_into_is_not_offered() {
 #[test]
 fn an_interruption_notice_survives_input_until_drawn() {
     let (mut app, _session) = restored_window();
-    app.service_interruption
-        .set(restore_flow::InterruptionNotice::Pending);
+    app.observe_service_interruption(Some("current-service"));
+    app.scene_interruption = Some("previous-service".into());
+    assert_eq!(app.interruption_presented(), None);
     app.dismiss_restart_banner();
     assert_eq!(
         app.restart_banner(),
-        Some("Service restarted · shells ended · layout restored")
+        Some("Background service stopped unexpectedly")
     );
     // It goes before a loss, which is still there once this one is dismissed.
     let health = json!({"status": "degraded", "restore_failed_panes": 1});
     app.health.update(Instant::now(), Some(&health));
     assert!(app.restart_banner().is_some());
-    app.service_interruption
-        .set(restore_flow::InterruptionNotice::Shown);
+    app.scene_interruption = Some("current-service".into());
+    assert_eq!(
+        app.interruption_presented().as_deref(),
+        Some("current-service")
+    );
+    assert_eq!(app.interruption_presented(), None);
     app.dismiss_restart_banner();
+    app.observe_service_interruption(Some("current-service"));
     assert_eq!(app.restart_banner(), None);
     assert!(app.health.text().unwrap().starts_with("1 pane could not"));
 }
