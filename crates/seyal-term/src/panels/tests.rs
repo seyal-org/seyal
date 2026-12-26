@@ -361,9 +361,9 @@ fn screen_readers_get_changed_file_names() {
         path: "a.rs".into(),
         status: 'M',
     }];
-    let panels = accessible_panels(&state, true);
+    let panels = accessible_panels(&state, true, &mut Default::default());
     assert_eq!(panels[0].rows[0].1, "Modified a.rs");
-    assert!(accessible_panels(&state, false).is_empty());
+    assert!(accessible_panels(&state, false, &mut Default::default()).is_empty());
 }
 
 #[test]
@@ -759,7 +759,7 @@ fn activity_draws_agent_and_background_rows_under_captions() {
         let texts = texts_of(&scene);
         for want in [
             "Agents",
-            "Background",
+            "Processes & jobs",
             "release",
             "Approval",
             "docs",

@@ -61,7 +61,7 @@ pub const DEFS: &[Def] = &[
         key: "ui.sidebar",
         kind: Kind::Choice(&["hidden", "collapsed", "expanded"]),
         default: || json!("expanded"),
-        description: "The sidebar: hidden, a rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents and background processes below the tabs",
+        description: "The sidebar: hidden, a rail of tab tiles (`collapsed`), or full rows. Shown, it always lists agents below the tabs",
     },
     Def {
         key: "ui.project_markers",
@@ -79,7 +79,7 @@ pub const DEFS: &[Def] = &[
         key: "ui.tabs",
         kind: Kind::Choice(&["sidebar", "titlebar"]),
         default: || json!("sidebar"),
-        description: "Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. With the tabs in the title bar the sidebar stays and shows only agents and background processes. They are in the title bar whenever the sidebar is hidden or does not fit",
+        description: "Where the active workspace's tabs are listed: in the sidebar, or as tabs in the title bar. With the tabs in the title bar the sidebar stays and shows the Agents section. They are in the title bar whenever the sidebar is hidden or does not fit",
     },
     Def {
         key: "ui.right_panel",
@@ -121,13 +121,13 @@ pub const DEFS: &[Def] = &[
         key: "ui.agents_height",
         kind: Kind::Int(0, 4000),
         default: || json!(224),
-        description: "Height in points of the sidebar's Agents & processes section; drag its divider to change it. The window keeps it within what fits",
+        description: "Height in points of the sidebar's Agents section; drag its divider to change it. The window keeps it within what fits",
     },
     Def {
         key: "ui.agents_collapsed",
         kind: Kind::Bool,
         default: || json!(false),
-        description: "Fold the sidebar's Agents & processes section to its header; click the header to fold or open it",
+        description: "Fold the sidebar's Agents section to its header; click the header to fold or open it",
     },
     Def {
         key: "ui.shortcut_hints",

@@ -1,5 +1,5 @@
-//! The sidebar's pinned "Agents & processes" section: every agent with its state, tab and folder,
-//! and the background processes that run, always on screen. It sits under the tab list with a
+//! The sidebar's pinned Agents section: every tracked agent with its state, tab and folder.
+//! It sits under the tab list with a
 //! draggable divider, folds to its header, and never goes away. With the tabs in the title bar
 //! it is the whole sidebar; on the compact rail its agents are small status tiles.
 //!
@@ -19,20 +19,20 @@ pub(in crate::app) const AGENTS_HEADER: f32 = 34.0;
 /// least it keeps (for as much content) when the tab list is long. A section at this height is
 /// "automatic": it follows its content. Any other saved height was dragged and is kept.
 pub(in crate::app) const AGENTS_DEFAULT: f32 = 224.0;
-/// The least the open section shows under its header: one two-line row.
-const MIN_BODY: f32 = 56.0;
-const ROW: f32 = 46.0;
+/// The least the open section keeps: an agent row, the Activity link and padding.
+const MIN_BODY: f32 = AGENT_ROW + ACTIVITY_LINK + PAD;
 /// An agent row has a third line (workspace and branch, then the folder), so it is taller.
 const AGENT_ROW: f32 = 62.0;
-const CAPTION: f32 = 24.0;
+const ACTIVITY_LINK: f32 = 30.0;
+pub(in crate::app) const VIEW_ACTIVITY: &str = "View activity";
 const PAD: f32 = 8.0;
 /// A rail item: a 28 pt tile with room around it.
 const RAIL_ROW: f32 = 44.0;
-/// The most the rail's section keeps while the tab list is long (agents, processes, "+N").
+/// The most the rail's section keeps while the tab list is long (agents and "+N").
 const RAIL_MIN_ROWS: usize = 4;
 /// The least the tab list keeps, whatever the section wants: a heading and two rows.
 const TABS_KEEP: f32 = 130.0;
-/// The rail's least: three items, the "+N" tile and the "+", so its agents and processes (two
+/// The rail's least: three items, the "+N" tile and the "+", so its agents (two
 /// items and their own "+N" tile) share a short window with the tabs instead of taking it.
 const RAIL_TABS_KEEP: f32 = 306.0;
 /// The line under an overflowing list that says how many rows are out of view.
@@ -41,16 +41,7 @@ const MORE_CUE: f32 = 20.0;
 const GRAB: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(in crate::app) enum Item {
-    Agent(usize),
-    Process(usize),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Entry {
-    Caption(&'static str),
-    Row(Item),
-}
+pub(in crate::app) struct Item(pub usize);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(in crate::app) struct AgentsLayout {
@@ -60,13 +51,13 @@ pub(in crate::app) struct AgentsLayout {
     /// The header; a click on it folds or opens the section (empty on the rail).
     pub header: Rect,
     pub rows: Vec<(Rect, Item)>,
-    pub captions: Vec<(Rect, &'static str)>,
+    pub activity_link: Option<Rect>,
     /// Where the "nothing running" text (or the rail's empty tile) goes.
     pub empty: Option<Rect>,
     /// The "N more" cue under a list that overflows (the rail's "+N" tile): where, and how many
     /// rows are out of view.
     pub more: Option<(Rect, usize)>,
-    /// How many entries (rows and captions) there are, and how many are shown.
+    /// How many rows there are, and how many are shown.
     pub entries: usize,
     pub visible: usize,
     pub rail: bool,
@@ -75,22 +66,7 @@ pub(in crate::app) struct AgentsLayout {
 /// How far a lineage child is indented under its parent, per level.
 const INDENT: f32 = 14.0;
 
-fn entry_height(entry: &Entry) -> f32 {
-    match entry {
-        Entry::Caption(_) => CAPTION,
-        Entry::Row(Item::Agent(_)) => AGENT_ROW,
-        Entry::Row(Item::Process(_)) => ROW,
-    }
-}
-
 impl PanelsState {
-    /// The agents that are listed: all of them, in every workspace and tab. An agent started by
-    /// another (it has a `parent`) runs in a pane of its own and is as much an agent as the one
-    /// that started it; only a claimed in-process subagent nests, and those are not rows.
-    fn listed_agents(&self) -> Vec<usize> {
-        self.activity.tree.clone()
-    }
-
     /// What an agent row is called before telling same-named rows apart: the agent's own name,
     /// else the title somebody or something set on the pane it runs in, else the name derived
     /// from its kind. A pane with no title (Core's `title_source` is `none`) names nothing.
@@ -185,72 +161,35 @@ impl PanelsState {
         self.agent_labels().swap_remove(at)
     }
 
-    fn entries(&self) -> Vec<Entry> {
-        let mut out = Vec::new();
-        let agents = self.listed_agents();
-        if !agents.is_empty() {
-            out.push(Entry::Caption("Agents"));
-            out.extend(agents.into_iter().map(|i| Entry::Row(Item::Agent(i))));
-        }
-        if !self.activity.owned.is_empty() {
-            out.push(Entry::Caption("Processes"));
-            out.extend((0..self.activity.owned.len()).map(|i| Entry::Row(Item::Process(i))));
-        }
-        out
-    }
-
-    /// Every listed item with a key that stays the same while it lives (for a screen reader).
+    /// Every agent row with a key that stays the same while it lives (for a screen reader).
     pub(in crate::app) fn activity_items(&self) -> Vec<(String, Item)> {
-        let agents = self.listed_agents().into_iter().map(|i| {
-            (
-                format!("agent:{}", self.activity.agents[i].name),
-                Item::Agent(i),
-            )
-        });
-        // A process key names its owner and program and counts repeats, so it does not change
-        // when a folded row's label goes from `zsh` to `2 shells`.
-        let processes = self.activity.owned.iter().enumerate().map(|(i, bg)| {
-            // Core's own id keeps the key through reordering. A folded row stands for several
-            // shells that come and go, so it is keyed by its agent and program instead.
-            let key = match (&bg.id, bg.count) {
-                (Some(id), 1) => format!("process:{id}"),
-                _ => format!(
-                    "process:{}:{}",
-                    bg.owner.as_deref().unwrap_or(""),
-                    bg.program
-                ),
-            };
-            (key, Item::Process(i))
-        });
-        agents.chain(processes).collect()
-    }
-
-    /// What the rail lists: the agents, then the processes, each a small tile.
-    fn rail_items(&self) -> Vec<Item> {
-        self.listed_agents()
-            .into_iter()
-            .map(Item::Agent)
-            .chain((0..self.activity.owned.len()).map(Item::Process))
+        self.activity
+            .tree
+            .iter()
+            .map(|&index| {
+                (
+                    format!("agent:{}", self.activity.agents[index].name),
+                    Item(index),
+                )
+            })
             .collect()
     }
 
-    /// The height the section's content wants.
     fn agents_content_height(&self) -> f32 {
+        let count = self.agents_count();
         if self.rail_shown() {
-            return self.rail_items().len().max(1) as f32 * RAIL_ROW + 14.0;
+            return count.max(1) as f32 * RAIL_ROW + 14.0;
         }
-        let entries = self.entries();
-        let body: f32 = if entries.is_empty() {
+        let body = if count == 0 {
             40.0
         } else {
-            entries.iter().map(entry_height).sum()
+            count as f32 * AGENT_ROW
         };
-        AGENTS_HEADER + body + PAD
+        AGENTS_HEADER + body + ACTIVITY_LINK + PAD
     }
 
-    /// How many things the section lists (the header's count).
     pub(in crate::app) fn agents_count(&self) -> usize {
-        self.listed_agents().len() + self.activity.owned.len()
+        self.activity.tree.len()
     }
 
     /// Splits the sidebar into the tab list on top and the section under it. The section is the
@@ -307,16 +246,15 @@ impl PanelsState {
 
     pub(in crate::app) fn agents_layout(&self, section: Rect) -> AgentsLayout {
         let [x, y, w, h] = section;
-        let entries = self.entries();
+        let agents = &self.activity.tree;
         let mut layout = AgentsLayout {
             section,
-            entries: entries.len(),
+            entries: agents.len(),
             rail: self.rail_shown(),
             ..Default::default()
         };
         if self.rail_shown() {
-            let items = self.rail_items();
-            if items.is_empty() {
+            if agents.is_empty() {
                 layout.empty = Some([
                     x + (w - crate::app::icon_metrics::TILE_RAIL) * 0.5,
                     y + 10.0,
@@ -326,7 +264,7 @@ impl PanelsState {
                 return layout;
             }
             let room = (((h - 10.0) / RAIL_ROW).floor() as usize).max(1);
-            let total = items.len();
+            let total = agents.len();
             // A list that does not fit gives its last slot to a "+N" tile.
             let overflow = total > room && room > 1;
             let shown = if overflow { room - 1 } else { room };
@@ -339,8 +277,8 @@ impl PanelsState {
                     RAIL_ROW,
                 ]
             };
-            for (slot, item) in items.into_iter().skip(first).take(shown).enumerate() {
-                layout.rows.push((slot_rect(slot), item));
+            for (slot, &index) in agents.iter().skip(first).take(shown).enumerate() {
+                layout.rows.push((slot_rect(slot), Item(index)));
             }
             layout.visible = layout.rows.len();
             if overflow {
@@ -360,61 +298,44 @@ impl PanelsState {
             return layout;
         }
         let body_top = y + AGENTS_HEADER;
-        let body_bottom = y + h - PAD;
-        if entries.is_empty() {
-            layout.empty = Some([x + 14.0, body_top + 4.0, (w - 28.0).max(0.0), 36.0]);
-            return layout;
-        }
-        // A list that fits whole starts at the top; one that does not keeps a line for its
-        // "N more" cue.
-        let total: f32 = entries.iter().map(entry_height).sum();
-        let overflow = total > body_bottom - body_top;
-        let body_bottom = if overflow {
-            body_bottom - MORE_CUE
+        let body_bottom = (y + h - PAD).max(body_top);
+        let link_height = if body_bottom - body_top >= ACTIVITY_LINK {
+            ACTIVITY_LINK
         } else {
-            body_bottom
+            0.0
         };
-        // The scroll position counts entries; keep it inside the list.
-        let first = if overflow {
-            self.agents_first.min(entries.len().saturating_sub(1))
-        } else {
-            0
-        };
+        let rows_bottom = body_bottom - link_height;
+        let row_rect = |top, height| [x + PAD, top, (w - 2.0 * PAD).max(0.0), height];
         let mut cursor = body_top;
-        let mut shown_rows = 0;
-        for (at, entry) in entries.iter().enumerate().skip(first) {
-            let height = entry_height(entry);
-            // A caption needs the first row of its group under it, or it hangs alone.
-            let needs = match (entry, entries.get(at + 1)) {
-                (Entry::Caption(_), Some(next)) => height + entry_height(next),
-                _ => height,
+        if agents.is_empty() {
+            let height = (rows_bottom - cursor).min(40.0);
+            if height >= 20.0 {
+                layout.empty = Some([x + 14.0, cursor + 4.0, (w - 28.0).max(0.0), height - 4.0]);
+                cursor += height;
+            }
+        } else {
+            let room = rows_bottom - body_top;
+            let total = agents.len();
+            let overflow = total as f32 * AGENT_ROW > room;
+            let cue = if overflow && room >= AGENT_ROW + MORE_CUE {
+                MORE_CUE
+            } else {
+                0.0
             };
-            if cursor + needs > body_bottom {
-                break;
+            let shown = (((room - cue) / AGENT_ROW).floor() as usize).min(total);
+            let first = self.agents_first.min(total.saturating_sub(shown));
+            for &index in agents.iter().skip(first).take(shown) {
+                layout.rows.push((row_rect(cursor, AGENT_ROW), Item(index)));
+                cursor += AGENT_ROW;
             }
-            let rect = [x + PAD, cursor, (w - 2.0 * PAD).max(0.0), height];
-            match entry {
-                Entry::Caption(text) => layout.captions.push((rect, text)),
-                Entry::Row(item) => {
-                    layout.rows.push((rect, *item));
-                    shown_rows += 1;
-                }
+            layout.visible = layout.rows.len();
+            if cue > 0.0 {
+                layout.more = Some((row_rect(cursor, cue), total - layout.visible));
+                cursor += cue;
             }
-            layout.visible += 1;
-            cursor += height;
         }
-        if overflow {
-            let rows = entries
-                .iter()
-                .filter(|entry| matches!(entry, Entry::Row(_)))
-                .count();
-            let hidden = rows.saturating_sub(shown_rows);
-            if hidden > 0 {
-                layout.more = Some((
-                    [x + PAD, body_bottom, (w - 2.0 * PAD).max(0.0), MORE_CUE],
-                    hidden,
-                ));
-            }
+        if link_height > 0.0 {
+            layout.activity_link = Some(row_rect(cursor, link_height));
         }
         layout
     }
@@ -458,36 +379,6 @@ impl PanelsState {
             .unwrap_or_default()
     }
 
-    /// The tab a thing runs in, then its folder.
-    fn place_detail(&self, place: Option<&Place>) -> String {
-        let Some(place) = place else {
-            return String::new();
-        };
-        let tab = self
-            .navigator
-            .iter()
-            .find_map(|row| match row {
-                NavigatorRow::Tab(tab) if tab.id == place.tab => Some(tab.title.as_str()),
-                _ => None,
-            })
-            .or_else(|| {
-                self.workspace_names
-                    .get(&place.workspace)
-                    .map(String::as_str)
-            })
-            .unwrap_or_default();
-        let path = self
-            .pane_metadata(&place.pane)
-            .and_then(|row| row.cwd.as_deref())
-            .map(tabstrip::tilde_path);
-        match (tab.is_empty(), path) {
-            (false, Some(path)) => format!("{tab}{}{path}", super::SEPARATOR),
-            (true, Some(path)) => path,
-            (false, None) => tab.to_owned(),
-            (true, None) => String::new(),
-        }
-    }
-
     /// Where a thing runs, as the person names it: workspace, tab and pane.
     pub(in crate::app) fn place_trail(&self, place: &Place) -> String {
         let tab = self.navigator.iter().find_map(|row| match row {
@@ -507,34 +398,6 @@ impl PanelsState {
         .flatten()
         .collect::<Vec<_>>()
         .join(" \u{203a} ")
-    }
-
-    #[cfg(test)]
-    pub(in crate::app) fn process_detail(&self, item: &BgItem) -> String {
-        self.process_detail_with(item, &self.agent_labels())
-    }
-
-    /// `process_detail` with the agents' row labels already worked out (`agent_labels`).
-    fn process_detail_with(&self, item: &BgItem, labels: &[String]) -> String {
-        let age = super::bell::age_text(item.secs);
-        // Whose it is, as the agent's own row names it.
-        let owner = item.owner.as_deref().map(|name| {
-            self.activity
-                .agents
-                .iter()
-                .position(|agent| agent.name == name)
-                .and_then(|at| labels.get(at).cloned())
-                .unwrap_or_else(|| name.to_owned())
-        });
-        [
-            owner.unwrap_or_default(),
-            self.place_detail(item.place.as_ref()),
-            age,
-        ]
-        .into_iter()
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join(super::SEPARATOR)
     }
 
     /// The word a tab row shows: its most urgent agent's own chip word, so a tab and the agent
@@ -609,54 +472,39 @@ impl PanelsState {
             let at = self.activity.agents.iter().position(|a| a.name == name)?;
             labels.get(at).cloned()
         };
-        match item {
-            Item::Agent(index) => {
-                let agent = self.activity.agents.get(index)?;
-                let (word, status) = chip_word(agent);
-                let state = if status.needs_you() {
-                    status.label()
-                } else {
-                    word
-                };
-                let detail = self.agent_detail(agent);
-                let path = self.agent_path(agent);
-                let parent = agent
-                    .parent
-                    .as_deref()
-                    .and_then(label_of)
-                    .map(|label| format!("started by {label}"))
-                    .unwrap_or_default();
-                Some(
-                    [
-                        format!("Agent {}", labels.get(index).map_or("", String::as_str)).as_str(),
-                        parent.as_str(),
-                        state.as_str(),
-                        detail.as_str(),
-                        path.as_str(),
-                    ]
-                    .into_iter()
-                    .filter(|part| !part.is_empty())
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                )
-            }
-            Item::Process(index) => {
-                let item = self.activity.owned.get(index)?;
-                Some(format!(
-                    "Process {}, {}, {}",
-                    item.label,
-                    Status::Running.tag(),
-                    self.process_detail_with(item, labels)
-                ))
-            }
-        }
+        let index = item.0;
+        let agent = self.activity.agents.get(index)?;
+        let (word, status) = chip_word(agent);
+        let state = if status.needs_you() {
+            status.label()
+        } else {
+            word
+        };
+        let detail = self.agent_detail(agent);
+        let path = self.agent_path(agent);
+        let parent = agent
+            .parent
+            .as_deref()
+            .and_then(label_of)
+            .map(|label| format!("started by {label}"))
+            .unwrap_or_default();
+        Some(
+            [
+                format!("Agent {}", labels.get(index).map_or("", String::as_str)).as_str(),
+                parent.as_str(),
+                state.as_str(),
+                detail.as_str(),
+                path.as_str(),
+            ]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(", "),
+        )
     }
 
     pub(in crate::app) fn item_place(&self, item: Item) -> Option<&Place> {
-        match item {
-            Item::Agent(index) => self.activity.agents.get(index)?.place.as_ref(),
-            Item::Process(index) => self.activity.owned.get(index)?.place.as_ref(),
-        }
+        self.activity.agents.get(item.0)?.place.as_ref()
     }
 }
 
@@ -713,7 +561,7 @@ pub(in crate::app) fn draw_agents(
         }
         if let Some(rect) = layout.empty {
             // Nothing runs: a faint tile with a quiet glyph marks where agents will appear. It
-            // says so on hover ("No agents or processes running") and to a screen reader.
+            // says so on hover ("No agents to show") and to a screen reader.
             let hot = contains(rect, pointer);
             shape(
                 scene,
@@ -741,7 +589,7 @@ pub(in crate::app) fn draw_agents(
             NONE,
         );
     }
-    let title = "Agents & processes";
+    let title = "Agents";
     let title_w = crate::app::kit::text_width_w(title, 11.5, crate::app::kit::Weight::Semibold);
     label(
         scene,
@@ -772,25 +620,8 @@ pub(in crate::app) fn draw_agents(
         },
         t3,
     );
-    for &(rect, text) in &layout.captions {
-        label(
-            scene,
-            [rect[0] + 6.0, rect[1] + 6.0, rect[2] - 12.0, 14.0],
-            text,
-            11.0,
-            t2,
-            true,
-        );
-    }
     if let Some(rect) = layout.empty {
-        label(
-            scene,
-            rect,
-            "No agents or processes running",
-            12.0,
-            t2,
-            false,
-        );
+        label(scene, rect, "No agents to show", 12.0, t2, false);
     }
     let labels = state.agent_labels();
     for &(rect, item) in &layout.rows {
@@ -809,6 +640,21 @@ pub(in crate::app) fn draw_agents(
             t2,
             false,
         );
+    }
+    if let Some(rect) = layout.activity_link {
+        if contains(rect, pointer) {
+            shape(scene, rect, 7.0, tokens::row_hover(colors.dark), NONE);
+        }
+        let [x, y, w, h] = rect;
+        label(
+            scene,
+            [x + 6.0, y, w - 28.0, h],
+            VIEW_ACTIVITY,
+            11.5,
+            t2,
+            false,
+        );
+        icon(scene, [x + w - 12.0, y + h * 0.5], Icon::ChevronRight, t2);
     }
 }
 
@@ -852,21 +698,11 @@ fn draw_rail_agent(
     if contains(rect, pointer) {
         shape(scene, rect, 12.0, tokens::row_hover(colors.dark), NONE);
     }
-    let (process, status) = match item {
-        Item::Agent(index) => {
-            let Some(agent) = state.activity.agents.get(index) else {
-                return;
-            };
-            (agent_tile(state, agent), PanelsState::agent_status(agent))
-        }
-        // A process is a tile with the running dot, smaller company for the agents above it.
-        Item::Process(index) => {
-            let Some(bg) = state.activity.owned.get(index) else {
-                return;
-            };
-            (process_tile(state, bg), Some(Status::Running))
-        }
+    let Some(agent) = state.activity.agents.get(item.0) else {
+        return;
     };
+    let process = agent_tile(state, agent);
+    let status = PanelsState::agent_status(agent);
     let size = crate::app::icon_metrics::TILE_RAIL;
     let at = [
         rect[0] + (rect[2] - size) * 0.5,
@@ -909,47 +745,23 @@ fn draw_row(
         );
     }
     let t2 = tokens::text_secondary(colors.dark);
-    let (title, detail, path, chip_info, process) = match item {
-        Item::Agent(index) => {
-            let Some(agent) = state.activity.agents.get(index) else {
-                return;
-            };
-            (
-                labels.get(index).cloned().unwrap_or_default(),
-                state.agent_detail(agent),
-                Some(state.agent_path(agent)),
-                chip_word(agent),
-                Some(agent_tile(state, agent)),
-            )
-        }
-        Item::Process(index) => {
-            let Some(bg) = state.activity.owned.get(index) else {
-                return;
-            };
-            (
-                bg.label.clone(),
-                state.process_detail_with(bg, labels),
-                None,
-                (Status::Running.tag(), Status::Running),
-                Some(process_tile(state, bg)),
-            )
-        }
+    let Some(agent) = state.activity.agents.get(item.0) else {
+        return;
     };
+    let title = labels.get(item.0).cloned().unwrap_or_default();
+    let detail = state.agent_detail(agent);
+    let path = state.agent_path(agent);
+    let chip_info = chip_word(agent);
+    let process = agent_tile(state, agent);
     let tile_size = crate::app::icon_metrics::TILE_ROW;
-    // A child agent sits one step in under the agent that started it.
-    let indent = match item {
-        Item::Agent(index) if !state.rail_shown() => {
-            state.activity.agents.get(index).map_or(0, |a| a.depth) as f32 * INDENT
-        }
-        _ => 0.0,
-    };
+    let indent = agent.depth as f32 * INDENT;
     let tile_x = x + 8.0 + indent;
     // A row's state is its chip; the tile carries no dot.
     super::draw::tile(
         scene,
         [tile_x, y + (h - tile_size) * 0.5],
         tile_size,
-        process.as_deref(),
+        Some(&process),
         None,
         colors.sidebar,
         colors,
@@ -959,11 +771,10 @@ fn draw_row(
     let mut right = x + w - 8.0;
     // The state word is on every row, hovered or not, and takes its width first: the name and
     // the lines under it get what is left.
-    let name_h = if path.is_some() { 30.0 } else { h };
     let tag_w = tag_width(&chip_info.0);
     crate::app::chrome::status_pill_words(
         scene,
-        [right - tag_w, y, tag_w, name_h],
+        [right - tag_w, y, tag_w, 30.0],
         chip_info.1,
         &chip_info.0,
         colors,
@@ -972,8 +783,7 @@ fn draw_row(
     let text_w = (right - text_x).max(0.0);
     // The action of the row (the whole row does the same on a click) shows on its last line.
     let full_w = (x + w - 8.0 - text_x).max(0.0);
-    // A process row's chip is centred on the row, so its second line stops short of it.
-    let mut last_w = if path.is_some() { full_w } else { text_w };
+    let mut last_w = full_w;
     if hovered {
         let show = "Show";
         let show_w = crate::app::kit::text_width(show, 11.5) + 12.0;
@@ -1001,27 +811,20 @@ fn draw_row(
     });
     // The second line ends in an ellipsis; an agent's third line (the folder) is cut in the middle.
     scene.text(UiText {
-        rect: [
-            text_x,
-            y + 24.0,
-            if path.is_some() { full_w } else { last_w },
-            15.0,
-        ],
+        rect: [text_x, y + 24.0, full_w, 15.0],
         text: detail,
         color: muted,
         size: 11.0,
         ..UiText::default()
     });
-    if let Some(path) = path {
-        scene.text(UiText {
-            rect: [text_x, y + 40.0, last_w, 15.0],
-            text: path,
-            color: muted,
-            size: 11.0,
-            ellipsize_middle: true,
-            ..UiText::default()
-        });
-    }
+    scene.text(UiText {
+        rect: [text_x, y + 40.0, last_w, 15.0],
+        text: path,
+        color: muted,
+        size: 11.0,
+        ellipsize_middle: true,
+        ..UiText::default()
+    });
 }
 
 /// The tile token of an agent kind: the kind's own name when `manifest` has an entry for it, else
@@ -1054,22 +857,4 @@ pub(super) fn agent_tile(state: &PanelsState, agent: &AgentNode) -> String {
         .map(str::to_owned)
         .unwrap_or_else(|| agent.title.to_lowercase());
     crate::app::process_tile::agent_token(&token)
-}
-
-/// The tile a process row shows: the pane's own tile for the program in front of its shell, else
-/// the program's name (the manifest decides the glyph and hue).
-fn process_tile(state: &PanelsState, bg: &BgItem) -> String {
-    bg.place
-        .as_ref()
-        .filter(|_| bg.foreground)
-        .and_then(|place| state.pane_tile(&place.pane))
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            let program = if bg.program.is_empty() {
-                bg.label.split_whitespace().next().unwrap_or_default()
-            } else {
-                &bg.program
-            };
-            program.to_lowercase()
-        })
 }
