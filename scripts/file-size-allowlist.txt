@@ -3,5 +3,6 @@
 # Entries are debt, not exemptions: each names who splits it next.
 crates/seyal-core/tests/finish_core.rs 4050 integration tests sharing one fixture set; split owned by the clean-tests cleanup
 crates/seyal-core/tests/more.rs 2130 integration tests sharing one fixture set; split owned by the clean-tests cleanup
-crates/seyal-core/tests/agents_finish.rs 1960 integration tests sharing one fixture set; split owned by the clean-tests cleanup
+crates/seyal-core/tests/agents_finish.rs 2001 integration tests sharing one fixture set; split owned by the clean-tests cleanup
 crates/seyal-core/tests/state.rs 1730 integration tests sharing one fixture set; split owned by the clean-tests cleanup
+crates/seyal-core/src/gitsafe.rs 1520 SEC-021 git execution boundary; grows with each neutraliser; split with the packs refactor (Review pack)

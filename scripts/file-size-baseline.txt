@@ -38,13 +38,13 @@ crates/seyal-core/src/seyalctl.rs 535
 crates/seyal-core/src/workspace/keys.rs 656
 crates/seyal-core/src/runtime/state.rs 551
 crates/seyal-core/src/themes.rs 607
-crates/seyal-core/src/vcs/worktree.rs 586
+crates/seyal-core/src/vcs/worktree.rs 769
 crates/seyal-core/src/work_api.rs 1073
 crates/seyal-core/src/work/mod.rs 518
 crates/seyal-core/tests/agent_lifecycle.rs 1102
 crates/seyal-core/tests/agents_ext_ship.rs 501
 crates/seyal-core/tests/agents_ext.rs 1261
-crates/seyal-core/tests/agents_finish.rs 1957
+crates/seyal-core/tests/agents_finish.rs 2001
 crates/seyal-core/tests/daemon.rs 701
 crates/seyal-core/tests/finish_core.rs 4049
 crates/seyal-core/tests/fr_a.rs 1043
@@ -82,3 +82,4 @@ crates/seyal-term/src/panels/draw.rs 761
 crates/seyal-term/src/panels/tests.rs 522
 crates/seyal-term/src/popover.rs 1099
 crates/seyal-term/src/ui_gpu.rs 637
+crates/seyal-core/src/gitsafe.rs 1520

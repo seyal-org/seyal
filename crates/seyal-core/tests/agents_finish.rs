@@ -1576,11 +1576,18 @@ fn worktree_remove_refuses_while_it_contains_a_nested_worktree() {
             .as_str()
             .unwrap(),
     );
-    assert!(inner.starts_with(&outer), "inner nested under outer: {inner:?}");
+    assert!(
+        inner.starts_with(&outer),
+        "inner nested under outer: {inner:?}"
+    );
     std::fs::write(inner.join("precious.txt"), "unsaved work").unwrap();
     for force in [false, true] {
         assert_eq!(
-            code(&r, "worktree.remove", json!({"repo": d, "name": "outer", "force": force})),
+            code(
+                &r,
+                "worktree.remove",
+                json!({"repo": d, "name": "outer", "force": force})
+            ),
             "nested_worktree"
         );
         assert!(
@@ -1589,7 +1596,11 @@ fn worktree_remove_refuses_while_it_contains_a_nested_worktree() {
         );
     }
     // Removing the inner one first, then the outer, works.
-    ok(&r, "worktree.remove", json!({"repo": outer.to_str().unwrap(), "name": "inner", "force": true}));
+    ok(
+        &r,
+        "worktree.remove",
+        json!({"repo": outer.to_str().unwrap(), "name": "inner", "force": true}),
+    );
     ok(&r, "worktree.remove", json!({"repo": d, "name": "outer"}));
     assert!(!outer.exists(), "outer removed once empty");
 }
