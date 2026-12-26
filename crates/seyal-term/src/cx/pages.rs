@@ -401,12 +401,30 @@ pub(super) fn closed(app: &mut App) {
 /// A Core event that says what is listed may have changed.
 pub(super) fn core_event(app: &mut App, event: &Value) {
     let kind = event["kind"].as_str().unwrap_or("");
+    if kind == "host.state"
+        && event["data"]["cancelled"] == true
+        && let Some(host) = event["data"]["host_id"].as_str()
+    {
+        forget_connect(app, host);
+    }
     if ["host.", "forward.", "token."]
         .iter()
         .any(|prefix| kind.starts_with(prefix))
     {
         changed(app);
     }
+}
+
+/// A connect to `host` was cancelled: it is no longer running, and nothing follows it.
+pub(super) fn forget_connect(app: &mut App, host: &str) {
+    app.conn.connecting.remove(host);
+    app.cx
+        .pages
+        .0
+        .borrow_mut()
+        .pending
+        .retain(|(h, _)| h != host);
+    app.force_dirty = true;
 }
 
 /// An action answered. Never takes it from anyone else.

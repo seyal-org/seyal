@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::keyboard::KeyInput;
+use std::time::{Duration, Instant};
 
 fn words(app: &App) -> Value {
     app.rt.call("palette.scopes", json!({})).expect("words")
@@ -748,4 +749,119 @@ fn a_pasted_command_and_return_in_one_batch_run_that_command() {
         .find(|(n, _)| n == "remote.open_typed")
         .expect("ran what was pasted");
     assert_eq!(ran.1["text"], line);
+}
+
+/// Return as the key arrives: no settling, so the search for what was just typed is pending.
+fn press_unsettled(app: &mut App, key: NamedKey) {
+    let key = WinitKey::Named(key);
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: None,
+        repeat: false,
+    });
+}
+
+fn api_hosts() -> Stub {
+    hosts(&[
+        host("h1", "api-1", json!({})),
+        host("h10", "api-10", json!({})),
+    ])
+}
+
+fn opened_hosts(app: &App) -> Vec<Value> {
+    sent(app)
+        .iter()
+        .filter(|(n, _)| n == "remote.open_session")
+        .map(|(_, p)| p["host_id"].clone())
+        .collect()
+}
+
+#[test]
+fn a_return_while_the_search_is_pending_runs_the_answered_list_not_the_one_before() {
+    let mut app = palette_with(api_hosts());
+    typing(&mut app, "api-1");
+    assert_eq!(titles(&app)[0], "api-1");
+    app.push_palette_query("0");
+    app.refilter();
+    press_unsettled(&mut app, NamedKey::Enter);
+    assert!(opened_hosts(&app).is_empty(), "nothing from the stale list");
+    app.settle_palette();
+    assert_eq!(opened_hosts(&app), [json!("h10")]);
+}
+
+#[test]
+fn an_ordinary_command_does_not_run_from_a_stale_list() {
+    let mut app = palette_with(api_hosts());
+    typing(&mut app, "new tab");
+    app.query = "settings".to_owned();
+    app.refilter();
+    press_unsettled(&mut app, NamedKey::Enter);
+    assert_eq!(app.overlay, Overlay::Palette, "it waits for its own list");
+    app.settle_palette();
+    assert!(app.settings_open(), "{:?}", titles(&app));
+}
+
+#[test]
+fn a_held_return_is_dropped_by_an_edit_an_arrow_esc_or_close() {
+    let held = || {
+        let mut app = palette_with(api_hosts());
+        typing(&mut app, "api-1");
+        app.push_palette_query("0");
+        app.refilter();
+        press_unsettled(&mut app, NamedKey::Enter);
+        app
+    };
+    let mut app = held();
+    app.push_palette_query("x");
+    app.refilter();
+    app.settle_palette();
+    assert!(opened_hosts(&app).is_empty(), "edit");
+    for k in [NamedKey::ArrowDown, NamedKey::Escape] {
+        let mut app = held();
+        press_unsettled(&mut app, k);
+        app.settle_palette();
+        assert!(opened_hosts(&app).is_empty(), "{k:?}");
+    }
+    let mut app = held();
+    app.set_overlay(Overlay::None);
+    app.set_overlay(Overlay::Palette);
+    app.settle_palette();
+    assert!(opened_hosts(&app).is_empty(), "close");
+}
+
+#[test]
+fn hosts_that_cannot_be_read_are_not_an_empty_ssh_pill() {
+    let gone = seyal_core::proto::ErrorBody::new("unavailable", "gone");
+    let mut stub = hosts(&[]);
+    stub.replies.insert("host.list".into(), Err(gone));
+    let said = |app: &App| {
+        app.filtered
+            .iter()
+            .map(|r| format!("{} {}", r["title"], r["description"]))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let mut app = palette_with(stub);
+    typing(&mut app, "ssh");
+    assert!(!said(&app).contains("0 saved"), "{}", said(&app));
+    for text in [" ", "db"] {
+        typing(&mut app, text);
+        let shown = said(&app);
+        assert!(
+            shown.contains("Could not read your saved hosts: gone"),
+            "{shown}"
+        );
+        assert!(!shown.contains("No saved host matches"), "{shown}");
+    }
+    // Nor is a screen reader told of no hosts.
+    let spoken = super::super::flow::spoken(&app).expect("pill");
+    assert!(spoken.contains("Could not read"), "{spoken}");
+    // It is read again, and then listed.
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    let found = json!([host("h1", "db", json!({}))]);
+    stub.replies.insert("host.list".into(), Ok(found));
+    app.cx_tick(Instant::now() + Duration::from_secs(3));
+    assert!(titles(&app).iter().any(|t| t == "db"), "{}", said(&app));
+    assert!(!said(&app).contains("Could not read"));
 }

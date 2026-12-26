@@ -576,6 +576,10 @@ pub(in crate::app) struct Active {
     pub expanded: bool,
     /// The row the palette's list selected by itself; another one is the person's choice.
     pub defaulted: Option<usize>,
+    /// The query the palette's listed rows answer.
+    pub listed: String,
+    /// A Return pressed while the search for this query was still out, with the keys held.
+    pub held: Option<(String, winit::keyboard::ModifiersState)>,
     /// Wheel travel over the palette not yet a whole row.
     pub wheel: f32,
     /// Why the contexts listed are not what the kubeconfig holds now.

@@ -993,3 +993,34 @@ fn a_search_selects_the_exact_or_best_match_wherever_its_group_sits() {
     search(&mut app, "host-1");
     assert_eq!(chosen(&app), "h120", "equals go by the drawn order");
 }
+
+/// A full address no host equals selects nothing: Return must not connect to a longer one.
+#[test]
+fn a_full_address_no_host_equals_selects_nothing() {
+    let host = |id: &str, address: &str| json!({"host_id": id, "label": id, "host": address, "user": "ops"});
+    let mut app = opened_with(stub_with(vec![host("h41", "10.0.4.41")]));
+    let search = |app: &mut App, text: &str| {
+        app.cx.view.query = text.to_owned();
+        changed(app);
+    };
+    for text in ["10.0.4.4", "root@10.0.4.41", "10.0.4.41:2222"] {
+        search(&mut app, text);
+        assert_eq!(list::cursor(&app), None, "{text}");
+        let before = sent(&app).len();
+        named(&mut app, NamedKey::Enter);
+        assert_eq!(sent(&app).len(), before, "{text}: {:?}", sent(&app));
+        assert!(
+            launched(&app)
+                .iter()
+                .all(|(n, _)| !n.starts_with("remote."))
+        );
+    }
+    for text in ["10.0.4.41", "ops@10.0.4.41", "h4"] {
+        search(&mut app, text);
+        assert_eq!(
+            list::cursor(&app),
+            Some(Cursor::Host("h41".into())),
+            "{text}"
+        );
+    }
+}

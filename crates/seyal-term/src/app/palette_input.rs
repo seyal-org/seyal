@@ -321,6 +321,7 @@ impl App {
         }
         self.filtered = rows;
         self.force_dirty = true;
+        self.scopes_listed();
     }
 
     /// Adds the selected row to `palette.favorites`, or takes it out (`palette.favorite_key`).
@@ -376,6 +377,7 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.scopes.pills.0.clear();
+        self.scopes.held = None;
         // Whatever a search still in flight finds is no longer wanted.
         self.palette_latest.store(u64::MAX, Ordering::Release);
         self.palette_pending = false;
@@ -456,6 +458,7 @@ impl App {
     }
 
     pub(super) fn run_palette_entry(&mut self, index: usize) {
+        self.scopes.held = None;
         if self.pick.is_some() {
             return self.pick_choose(index);
         }

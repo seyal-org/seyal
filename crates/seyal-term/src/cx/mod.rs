@@ -696,6 +696,15 @@ impl App {
 
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
+        // A connect the person cancelled is not a failure: nothing is shown for it, and the
+        // reply names no host, so other connects are left as they are (the cancel's own host
+        // is forgotten at the press and at Core's event).
+        if name == "host.connect" && value["error"]["code"] == "cancelled" {
+            self.refresh_hosts();
+            pages::changed(self);
+            self.force_dirty = true;
+            return true;
+        }
         pages::answered(self, name, value);
         if kube_page::answered(self, name, value) {
             return true;

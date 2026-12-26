@@ -170,18 +170,20 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
     }
 }
 
+/// Cancel on a connect that is running.
+pub(in crate::app::cx) fn cancel_connect(app: &mut App, id: &str) {
+    // What was to follow the connect goes with it, whatever Core answers.
+    super::super::pages::forget_connect(app, id);
+    match call(app, "host.disconnect", json!({"host_id": id})) {
+        Ok(_) => read_hosts(app),
+        Err(e) => refused(app, &e),
+    }
+}
+
 pub(super) fn press_button(app: &mut App, target: &Target, button: Button) {
     app.cx.quick.error = None;
     match (target, button) {
-        (Target::Host(id), Button::Cancel) => {
-            match call(app, "host.disconnect", json!({"host_id": id})) {
-                Ok(_) => {
-                    app.conn.connecting.remove(id);
-                    read_hosts(app);
-                }
-                Err(e) => refused(app, &e),
-            }
-        }
+        (Target::Host(id), Button::Cancel) => cancel_connect(app, id),
         (Target::Host(id), Button::Retry | Button::ShowOutput) => {
             // The pane the ssh ended in, if it is still there.
             let ended = app

@@ -36,6 +36,8 @@ mod flow;
 mod tests;
 
 pub(super) use a11y::{accessible, accessible_click};
+#[cfg(test)]
+pub(super) use act::cancel_connect;
 use act::{How, connect, hit, open_actions, press_button, recent_pane};
 use draw::Hit;
 pub(super) use paint::draw;
@@ -325,6 +327,8 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
             read_hosts(app);
             read_typed(app);
             app.force_dirty = true;
+        } else if app.overlay == Overlay::Palette && app.cx.quick.data.unread.is_some() {
+            flow::reload_hosts(app);
         }
     }
     [app.cx.quick.read_due, app.cx.quick.retry]
@@ -333,9 +337,28 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
         .min()
 }
 
+/// The contexts arrived late, on a card nobody has typed in or moved on yet: the row Return
+/// would have acted on stays the one it acts on.
+fn keep_default(app: &mut App) {
+    let state = &app.cx.quick;
+    if app.overlay != Overlay::QuickConnect
+        || state.opening
+        || state.picked.is_some()
+        || !flow::field(app).is_empty()
+    {
+        return;
+    }
+    let items = items(app);
+    let shown = selected(app, &items).map(|(_, row)| row.target.clone());
+    app.cx.quick.picked = shown;
+}
+
 /// A reply to one of the slow reads. True when it was one of this card's, which is then shown
 /// nowhere else: a missing kubectl or an address that does not read is no error to report.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    if name == "kube.contexts" && app.cx.quick.awaiting_contexts {
+        keep_default(app);
+    }
     let state = &mut app.cx.quick;
     match name {
         "kube.open_pane" if state.opening_kube => {

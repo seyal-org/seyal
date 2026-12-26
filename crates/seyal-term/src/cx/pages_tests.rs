@@ -924,3 +924,43 @@ fn a_record_that_cannot_be_read_is_not_an_empty_record() {
     let shown = page(&app, Page::Forwards);
     assert!(says(&shown, "Could not read your saved hosts") && !says(&shown, NO_FORWARDS));
 }
+
+/// Cancel on a connect that a forward switch started: its rule is forgotten, the `cancelled`
+/// answer shows nothing and opens nothing, and another host's connect is left as it is.
+#[test]
+fn cancel_leaves_no_pending_forward_and_nothing_launches_on_the_answer() {
+    let cancelled = json!({"error": {"code": "cancelled", "message": "the connect was cancelled"}});
+    let connected = json!([host("h2", "staging-web", "connected", 2)]);
+    let mut app = app();
+    let lines = page(&app, Page::Forwards);
+    press(&mut app, &lines, "SOCKS 1080, switch, off");
+    app.conn.connecting.insert("h3".to_owned());
+    super::super::quick::cancel_connect(&mut app, "h2");
+    assert!(!app.conn.connecting.contains("h2"));
+    assert!(app.cx.pages.0.borrow().pending.is_empty());
+    assert!(
+        app.cx_answered("host.connect", &cancelled),
+        "no failure is shown"
+    );
+    assert!(
+        app.conn.connecting.contains("h3"),
+        "the other connect goes on"
+    );
+    let stub_up = |app: &mut App| {
+        let mut state = app.cx.pages.0.borrow_mut();
+        let stub = state.stub.as_mut().unwrap();
+        stub.replies
+            .insert("host.list".to_owned(), Ok(connected.clone()));
+    };
+    stub_up(&mut app);
+    answered(&mut app, "host.connect", &json!({"state": "connected"}));
+    assert_eq!(launched(&app).len(), 1, "{:?}", launched(&app));
+    // Cancelled from elsewhere: Core's event says which host.
+    let mut app = self::app();
+    let lines = page(&app, Page::Forwards);
+    press(&mut app, &lines, "SOCKS 1080, switch, off");
+    app.cx_event(&json!({"kind": "host.state",
+        "data": {"host_id": "h2", "state": "disconnected", "cancelled": true}}));
+    assert!(app.cx.pages.0.borrow().pending.is_empty());
+    assert!(app.conn.connecting.is_empty());
+}

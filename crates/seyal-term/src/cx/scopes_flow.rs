@@ -82,6 +82,12 @@ fn load(app: &mut App) {
     }
 }
 
+/// The hosts the palette could not read, read again.
+pub(super) fn reload_hosts(app: &mut App) {
+    load_hosts(app);
+    refresh(app);
+}
+
 /// The saved hosts and their labels: local records.
 fn load_hosts(app: &mut App) {
     if app.scopes.hosts_read {
@@ -93,7 +99,11 @@ fn load_hosts(app: &mut App) {
             app.cx.quick.data.hosts = hosts::hosts_from(&list);
             app.cx.quick.data.unread = None;
         }
-        Err(e) => app.cx.quick.data.unread = Some(super::super::unread("your saved hosts", &e)),
+        // Read again shortly (`quick::tick`).
+        Err(e) => {
+            app.cx.quick.data.unread = Some(super::super::unread("your saved hosts", &e));
+            app.cx.quick.retry = Some(std::time::Instant::now() + super::super::READ_RETRY);
+        }
     }
     if let Ok(reply) = call(app, "connections.environments", json!({})) {
         app.cx.quick.data.contexts = rows::context_labels(&reply);
@@ -152,7 +162,12 @@ pub(super) fn offer_row(app: &App, kind: Kind) -> Row {
     let palette = app.overlay == Overlay::Palette;
     let (tile, title, under) = match kind {
         Kind::Ssh => {
-            let saved = format!("{} saved", app.cx.quick.data.hosts.len());
+            // Unread is not none: "0 saved" would say there are no hosts.
+            let data = &app.cx.quick.data;
+            let saved = match &data.unread {
+                Some(why) if data.hosts.is_empty() => why.clone(),
+                _ => format!("{} saved", data.hosts.len()),
+            };
             let under = if palette {
                 saved
             } else {
@@ -274,6 +289,12 @@ pub(super) fn count(app: &App) -> usize {
 /// The field's spoken name while a pill is in.
 pub(super) fn spoken(app: &App) -> Option<String> {
     let pill = app.scopes.pills.0.last()?;
+    let data = &app.cx.quick.data;
+    if let (Level::Hosts | Level::ForwardHosts, Some(why)) = (&pill.level, &data.unread)
+        && data.hosts.is_empty()
+    {
+        return Some(format!("{}, filter. {why}", pill.title));
+    }
     Some(scopes::spoken(pill, count(app)))
 }
 
@@ -932,6 +953,23 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     }
     let row = row_at(app, app.selected).cloned();
     let enter = matches!(key, WinitKey::Named(NamedKey::Enter));
+    if matches!(
+        key,
+        WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Escape)
+    ) {
+        app.scopes.held = None;
+    }
+    // The rows shown answer another query than the one typed: Return waits for its own.
+    // (A pasted command line's rows are read at once, so they are never another query's.)
+    if enter
+        && app.palette_pending
+        && app.scopes.listed != app.query
+        && !app.scopes.pilled()
+        && !scopes::is_command_line(&app.query)
+    {
+        app.scopes.held = Some((app.query.clone(), app.modifiers));
+        return true;
+    }
     let tab = matches!(key, WinitKey::Named(NamedKey::Tab));
     if ((tab && !app.modifiers.shift_key()) || app.is_actions_key(key))
         && let Some((id, label)) = selected_host(row.as_ref())
@@ -1087,6 +1125,15 @@ impl App {
 
     /// The palette is about to search. True when a pill holds the list, which needs no search.
     pub(in crate::app) fn scopes_search(&mut self) -> bool {
+        // An edit takes back a Return that was waiting.
+        if self
+            .scopes
+            .held
+            .as_ref()
+            .is_some_and(|(q, _)| *q != self.query)
+        {
+            self.scopes.held = None;
+        }
         if self.overlay != Overlay::Palette || self.pending_action.is_some() {
             return false;
         }
@@ -1147,6 +1194,19 @@ impl App {
         all.append(rows);
         *rows = all;
         self.scopes.items = list;
+    }
+
+    /// The search answered `self.query`: a Return that waited for it runs what it selected.
+    pub(in crate::app) fn scopes_listed(&mut self) {
+        self.scopes.listed.clone_from(&self.query);
+        let Some((query, held)) = self.scopes.held.take() else {
+            return;
+        };
+        if query == self.query && self.overlay == Overlay::Palette {
+            let now = std::mem::replace(&mut self.modifiers, held);
+            self.run_palette_entry(self.selected);
+            self.modifiers = now;
+        }
     }
 
     /// A click or Return on row `index` of the palette. False when it is one of the palette's.

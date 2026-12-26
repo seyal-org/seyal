@@ -317,7 +317,13 @@ pub(in crate::app) fn build(
     now: u64,
 ) -> Vec<Item> {
     if let Some(only) = data.only {
-        return scoped::build(data, only, query.trim(), read, panes, now);
+        let mut out = scoped::build(data, only, query.trim(), read, panes, now);
+        // Hosts that could not be read are not hosts that do not exist.
+        if let Some(why) = &data.unread {
+            out.retain(|item| !matches!(item, Item::Message(_)));
+            out.insert(0, Item::Message(why.clone()));
+        }
+        return out;
     }
     let query = query.trim();
     let searching = !query.is_empty();
@@ -506,8 +512,7 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
             && !query.contains('@')
             && query.split_whitespace().next() != Some("ssh")
     };
-    let listed_already =
-        |a: &Address| rows(out).any(|(_, row)| names_exactly(data, &row.target, query, Some(a)));
+    let listed_already = |a: &Address| exact_line(out, data, query, Some(a)).is_some();
     match read {
         Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
             if a.command {
@@ -551,37 +556,61 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
     }
 }
 
-/// Whether the machine `target` stands for is exactly what was typed: its name, alias or
-/// address, whatever the case; or, once the text has been read, the same host with the same
-/// user and port where the text gives them.
-fn names_exactly(data: &Data, target: &Target, query: &str, address: Option<&Address>) -> bool {
+/// Whether `target` is exactly what was typed, and how: [`BY_NAME`] when its own name is the
+/// text, [`BY_ADDRESS`] when its alias or address is, or, once the text has been read, the same
+/// host with the same user and port where the text gives them; [`AS_CORE_READS`] when Core says
+/// the text is that saved host (it also knows its ssh alias and configured host name).
+fn names_exactly(
+    data: &Data,
+    target: &Target,
+    query: &str,
+    address: Option<&Address>,
+) -> Option<u8> {
     let is = |text: &str| text.eq_ignore_ascii_case(query);
     let bare = |host: &str| host.trim_end_matches('.').to_lowercase();
+    let address = address.filter(|a| a.plain);
+    let signs_in = |user: Option<&String>| {
+        address.is_none_or(|a| a.user.as_ref().is_none_or(|u| user == Some(u)))
+    };
     let parts = |host: &str, user: Option<&String>, port: u16| {
-        address.is_some_and(|a| {
-            a.plain
-                && bare(host) == bare(&a.host)
-                && a.user.as_ref().is_none_or(|u| user == Some(u))
-                && a.port.is_none_or(|p| port == p)
-        })
+        address.is_some_and(|a| bare(host) == bare(&a.host) && a.port.is_none_or(|p| port == p))
+            && signs_in(user)
     };
     match target {
-        Target::Host(id) => data.hosts.iter().any(|h| {
-            h.id == *id
-                && (is(&h.label) || is(&h.address) || parts(&h.host, h.user.as_ref(), h.port))
+        Target::Host(id) => data.hosts.iter().find(|h| h.id == *id).and_then(|h| {
+            if is(&h.label) {
+                Some(BY_NAME)
+            } else if is(&h.address) || parts(&h.host, h.user.as_ref(), h.port) {
+                Some(BY_ADDRESS)
+            } else {
+                // Never one that would sign in as another user than the one typed.
+                let saved = address.and_then(|a| a.saved_host_id.as_ref());
+                (saved == Some(id) && signs_in(h.user.as_ref())).then_some(AS_CORE_READS)
+            }
         }),
-        Target::Typed(id) => data
-            .typed
-            .iter()
-            .any(|t| t.id == *id && (is(&t.display) || parts(&t.host, t.user.as_ref(), t.port))),
-        Target::Config(alias) => {
-            is(alias)
-                || data.config.iter().any(|c| {
-                    c.alias == *alias && is(c.address.split(" \u{b7} ").next().unwrap_or_default())
-                })
-        }
-        _ => false,
+        Target::Typed(id) => data.typed.iter().find(|t| t.id == *id).and_then(|t| {
+            (is(&t.display) || parts(&t.host, t.user.as_ref(), t.port)).then_some(BY_ADDRESS)
+        }),
+        Target::Config(alias) => (is(alias)
+            || data.config.iter().any(|c| {
+                c.alias == *alias && is(c.address.split(" \u{b7} ").next().unwrap_or_default())
+            }))
+        .then_some(BY_ADDRESS),
+        Target::Kube { context, .. } => is(context).then_some(BY_NAME),
+        _ => None,
     }
+}
+
+const BY_NAME: u8 = 0;
+const BY_ADDRESS: u8 = 1;
+const AS_CORE_READS: u8 = 2;
+
+/// The line of the row the text names exactly, the closest way first.
+fn exact_line(list: &[Item], data: &Data, query: &str, address: Option<&Address>) -> Option<usize> {
+    rows(list)
+        .filter_map(|(line, r)| Some((names_exactly(data, &r.target, query, address)?, line)))
+        .min_by_key(|(how, _)| *how)
+        .map(|(_, line)| line)
 }
 
 /// Whether the text names one machine in full, rather than being some letters of a name.
@@ -601,9 +630,7 @@ pub(in crate::app) fn is_full(query: &str) -> bool {
 /// exactly (true is returned), else the best-ranked saved host.
 pub(in crate::app) fn named_first(list: &mut [Item], data: &Data, query: &str) -> bool {
     let query = query.trim();
-    let named = rows(list)
-        .find(|(_, r)| names_exactly(data, &r.target, query, None))
-        .map(|(line, _)| line);
+    let named = exact_line(list, data, query, None);
     let best = named.or_else(|| {
         rows(list)
             .filter_map(|(line, r)| {
@@ -640,8 +667,7 @@ pub(in crate::app) fn default_row(
         _ => None,
     };
     if !query.is_empty() {
-        let named = rows(list).find(|(_, r)| names_exactly(data, &r.target, query, address));
-        if let Some((line, _)) = named {
+        if let Some(line) = exact_line(list, data, query, address) {
             return Some(line);
         }
         if full_address(query, address) {

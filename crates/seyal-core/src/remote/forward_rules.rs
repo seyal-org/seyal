@@ -363,9 +363,16 @@ impl Runtime {
     /// Opens the host's auto-start rules that are not open yet. Called only by an explicit
     /// `host.connect`; a rule that fails is reported (and kept as the rule's last error), and does
     /// not fail the connection.
-    pub(crate) fn auto_start_forwards(self: &Arc<Self>, prof: &Profile) -> Vec<Value> {
+    pub(crate) fn auto_start_forwards(
+        self: &Arc<Self>,
+        prof: &Profile,
+        stop: &dyn Fn() -> bool,
+    ) -> Vec<Value> {
         let mut out = vec![];
         for rule in prof.forward_rules.iter().filter(|r| r.auto_start) {
+            if stop() {
+                break;
+            }
             let open = self
                 .rx()
                 .fwd

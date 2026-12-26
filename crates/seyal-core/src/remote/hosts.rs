@@ -45,6 +45,7 @@ pub(crate) struct Hosts {
     pub(crate) profiles: Vec<Profile>,
     pub(crate) next: u64,
     pub(crate) conns: std::collections::HashMap<String, Conn>,
+    pub(crate) connects: super::cancel::Connects,
 }
 
 pub struct State {
@@ -181,6 +182,7 @@ impl State {
             ctl_init: Mutex::new(()),
             hosts: Mutex::new(Hosts {
                 conns: Default::default(),
+                connects: Default::default(),
                 profiles,
                 next,
             }),

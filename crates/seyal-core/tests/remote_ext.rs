@@ -14,58 +14,7 @@ use std::{
 use serde_json::{Value, json};
 use seyal_core::{client::Client, runtime::Runtime, server};
 
-const FAKE_SSH: &str = r#"#!/bin/sh
-D="$(dirname "$0")"
-# A run with a very long command line (the remote activity tests send multi-kilobyte arguments)
-# is not logged: a long line is written in pieces and would interleave with the lines other
-# tests read from this shared log.
-line="$*"
-[ "${#line}" -le 1000 ] && printf '%s\n' "$line" >> "$D/log"
-PATH="$D:$PATH"
-ctl=""; op=""; master=0; fwd=""; interactive=0
-while [ $# -gt 0 ]; do
-  case "$1" in
-    --) shift; break;;
-    -o) case "$2" in ControlPath=*) ctl="${2#ControlPath=}";; ControlMaster=yes) master=1;; esac; shift 2;;
-    -O) op="$2"; shift 2;;
-    -tt) interactive=1; shift;;
-    -p|-i|-J) shift 2;;
-    -L|-R|-D) fwd="$2"; shift 2;;
-    *) shift;;
-  esac
-done
-dest="$1"; shift
-host="${dest#*@}"
-case "$host" in
-  denied.example) echo "$dest: Permission denied (publickey)." >&2; exit 255;;
-  hostkey.example) echo "Host key verification failed." >&2; exit 255;;
-  unknown.example) echo "No ED25519 host key is known for unknown.example and you have requested strict checking." >&2; echo "Host key verification failed." >&2; exit 255;;
-  changed.example) echo "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@" >&2; echo "Host key verification failed." >&2; exit 255;;
-  weird.example) echo "something odd happened" >&2; exit 255;;
-  down.example) echo "ssh: connect to host down.example port 22: Connection refused" >&2; exit 255;;
-esac
-if [ "$interactive" = 1 ] && [ $# -eq 0 ]; then
-  printf 'ENV host=%s token_present=%s pane_present=%s session_present=%s cli_present=%s\n' "$host" "${SEYAL_TOKEN+x}" "${SEYAL_PANE_TOKEN+x}" "${SEYAL_SESSION+x}" "${SEYAL_CLI+x}" >> "$D/env-log"
-  exec cat
-fi
-if [ -n "$op" ]; then
-  case "$op" in
-    check) [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
-    exit) rm -f "$ctl"; exit 0;;
-    forward) [ -e "$ctl" ] || exit 255
-      case "$fwd" in /*:/*) ln -sf "${fwd#*:}" "${fwd%%:*}";; esac; exit 0;;
-    cancel) [ -e "$ctl" ] || exit 255; exit 0;;
-  esac
-fi
-if [ "$master" = 1 ]; then touch "$ctl"; exit 0; fi
-case "$host" in drop*.example) dropping=1;; *) dropping=0;; esac
-if [ "$dropping" = 1 ]; then
-  # The request reaches the far side and runs; the link dies before the answer comes back.
-  sh -c "$1" >/dev/null 2>&1
-  echo "client_loop: send disconnect: Broken pipe" >&2; exit 255
-fi
-exec sh -c "$1"
-"#;
+const FAKE_SSH: &str = include_str!("remote_ext/fake_ssh.sh");
 
 const FAKE_SEYALCTL: &str = r#"#!/bin/sh
 case "$1" in
@@ -1301,6 +1250,8 @@ fn one_caller_cannot_fill_the_store_or_evict_anothers_completed_key() {
 // Revocation and forwarded-socket narrowing tests live in their own module.
 #[path = "remote_ext/groups.rs"]
 mod groups;
+#[path = "remote_ext/host_cancel.rs"]
+mod host_cancel;
 
 #[path = "remote_ext_grants/mod.rs"]
 mod grants;

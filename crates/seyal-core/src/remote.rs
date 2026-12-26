@@ -4,6 +4,7 @@
 
 pub(crate) mod audit;
 mod calls;
+pub(crate) mod cancel;
 pub mod census;
 mod conn;
 pub mod copy;

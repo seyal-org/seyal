@@ -4,6 +4,7 @@ use super::profile::MAX_PROFILES;
 use super::profile::Profile;
 use super::ssh::Fail;
 use crate::remote::Output;
+use crate::remote::cancel::Attempt;
 use crate::remote::hosts::Conn;
 use crate::remote::hosts::dur;
 use crate::remote::hosts::fail_err;
@@ -20,7 +21,6 @@ use serde_json::json;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
-use std::time::Instant;
 
 /// Whether the current caller is admin-equivalent: every scope and no target or action limit.
 pub(crate) fn holds_every_scope() -> bool {
@@ -118,6 +118,10 @@ impl Runtime {
                     if let Some(x) = h.profiles.iter_mut().find(|x| x.id == new.id) {
                         *x = new.clone();
                     }
+                    // Under the lock that saves: a connect either read the new host or stops.
+                    if profile::connection_changed(&old, &new) {
+                        h.cancel_connects(&new.id);
+                    }
                     self.rx().save_hosts(&h);
                 }
                 let dropped = profile::connection_changed(&old, &new)
@@ -139,6 +143,7 @@ impl Runtime {
                 self.disconnect(&prof);
                 let mut h = self.rx().edit_hosts()?;
                 h.profiles.retain(|x| x.id != prof.id);
+                h.cancel_connects(&prof.id);
                 h.conns.remove(&prof.id);
                 self.rx().save_hosts(&h);
                 drop(h);
@@ -157,33 +162,47 @@ impl Runtime {
                 ))
             }
             "host.connect" => {
-                let prof = self.host(need(&p, "host_id")?)?;
+                let id = self.host(need(&p, "host_id")?)?.id;
+                // Before the host is read: a later edit, disconnect or removal cancels this.
+                let attempt = Attempt::begin(self, &id);
+                let prof = self.host(&id)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 20_000);
+                let stop = || attempt.cancelled();
                 if prof.managed_control && self.master_alive(&prof) {
-                    self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                    if !attempt.mark_up() {
+                        return Err(attempt.abandon(&prof));
+                    }
                     self.tell_host(&prof.id);
                     let mut v = self.host_view(&prof);
-                    v["forwards"] = json!(self.auto_start_forwards(&prof));
+                    v["forwards"] = json!(self.auto_start_forwards(&prof, &stop));
+                    if attempt.cancelled() {
+                        return Err(attempt.abandon(&prof));
+                    }
                     return Ok(v);
                 }
                 self.grant_kind_admit("host")?;
                 self.note_remote_activity("connection", m, &prof.id);
                 let r = if prof.managed_control {
-                    let r = self.start_master(&prof, to);
+                    let r = self.start_master(&prof, to, &stop);
                     // The grant that brought the connection up owns it (revoking it disconnects).
-                    if r.is_ok() {
+                    if r.is_ok() && !attempt.cancelled() {
                         self.note_owned("host", &prof.id, None);
                     }
                     r
                 } else {
                     // Unmanaged: no shared connection; this is only a sign-in test, and it runs
                     // no remote command (#446).
-                    self.link_test(&prof, to)
+                    self.link_test(&prof, to, &stop)
                 };
+                if attempt.cancelled() {
+                    return Err(attempt.abandon(&prof));
+                }
                 match r {
                     Ok(()) => {
-                        self.set_conn(&prof.id, Conn::Up(Instant::now()));
+                        if !attempt.mark_up() {
+                            return Err(attempt.abandon(&prof));
+                        }
                         self.tell_host(&prof.id);
                         self.emit(
                             "host.state",
@@ -196,12 +215,17 @@ impl Runtime {
                         // CONN-005: the host's auto-start forward rules open with an explicit
                         // connect only (over the managed connection).
                         if prof.managed_control {
-                            v["forwards"] = json!(self.auto_start_forwards(&prof));
+                            v["forwards"] = json!(self.auto_start_forwards(&prof, &stop));
+                        }
+                        if attempt.cancelled() {
+                            return Err(attempt.abandon(&prof));
                         }
                         Ok(v)
                     }
                     Err((f, msg)) => {
-                        self.note_fail(&prof.id, f, &msg);
+                        if !attempt.mark_failed(f, &msg) {
+                            return Err(attempt.abandon(&prof));
+                        }
                         Err(fail_err(f, &msg))
                     }
                 }

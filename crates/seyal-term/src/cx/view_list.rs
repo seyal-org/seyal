@@ -301,9 +301,15 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
         rows()
             .filter_map(|line| Some((rank(line)?, line)))
             .min_by_key(|(rank, _)| *rank)
-            .and_then(|(_, line)| cursor_of(line))
     };
-    best.or_else(|| rows().find_map(cursor_of))
+    // An address typed in full that no host equals selects nothing: Return connects to the
+    // selected row, and must not reach another machine.
+    let full = query.contains(['@', '.', ':']) || query.starts_with('[');
+    if full && best.is_none_or(|(rank, _)| rank != 0) {
+        return None;
+    }
+    best.and_then(|(_, line)| cursor_of(line))
+        .or_else(|| rows().find_map(cursor_of))
         .or_else(|| lines.iter().find_map(cursor_of))
 }
 

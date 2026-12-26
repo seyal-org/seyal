@@ -322,6 +322,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "cx/mod.rs",
+        "host.connect",
+        1,
+        "handling the `cancelled` answer of a connect the person stopped (calls nothing)",
+    ),
+    (
+        "cx/mod.rs",
         "host.status",
         1,
         "Quick Connect or the Connections view opened: local `ssh -O check` on hosts that look connected; no remote command and no new connection",

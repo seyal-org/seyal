@@ -995,3 +995,68 @@ fn a_return_that_has_to_wait_is_kept_for_that_text_only() {
     answered(&mut app, "h0.example");
     assert!(acts(&app).is_empty());
 }
+
+/// Core knows a saved host by more than the row shows (its ssh alias), and says which host the
+/// text is. A host's own name still wins, and a context named exactly beats a longer host name.
+#[test]
+fn the_host_core_recognises_and_a_context_named_in_full_beat_a_partial_name() {
+    let tagged = |id: &str, label: &str, host: &str, user: Value| {
+        json!({"host_id": id, "label": label, "host": host, "user": user, "tags": ["db1"],
+            "favorite": true, "state": "disconnected"})
+    };
+    let opened = |fleet: &[Value], text: &str, saved: &str| {
+        let mut reply = read_of(text);
+        reply["saved_host_id"] = json!(saved);
+        let mut stub = hosts(fleet);
+        stub.replies.insert("host.read_address".into(), Ok(reply));
+        let mut app = opened_with(stub);
+        type_in(&mut app, text);
+        app
+    };
+    let fleet = [
+        tagged("h1", "db1-replica", "10.0.0.1", json!("deploy")),
+        tagged("h2", "orders", "10.0.0.2", json!("deploy")),
+    ];
+    let app = opened(&fleet, "db1", "h2");
+    assert_eq!(chosen(&app), Target::Host("h2".into()));
+    // The name the text equals wins over the host Core matched by its address.
+    let named = [
+        saved("h3", "cache", "10.0.0.3"),
+        saved("h4", "web", "cache"),
+    ];
+    let app = opened(&named, "cache", "h4");
+    assert_eq!(chosen(&app), Target::Host("h3".into()));
+    // Typed with a user the saved host does not sign in as: that host is not what was typed.
+    let other = [tagged("h5", "db1-replica", "10.0.0.5", Value::Null)];
+    let app = opened(&other, "root@10.0.0.5", "h5");
+    assert_eq!(chosen(&app), Target::Connect("root@10.0.0.5".into()));
+
+    let mut app = opened_with(hosts(&[saved("h6", "prod-db", "10.0.0.6")]));
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": [{"context": "prod", "namespace": null, "last_ms": 5}]}),
+    );
+    type_in(&mut app, "prod");
+    assert!(matches!(chosen(&app), Target::Kube { context, .. } if context == "prod"));
+}
+
+/// Return must not start to mean something else after the card is on screen.
+#[test]
+fn contexts_that_arrive_late_do_not_move_the_default_of_an_untouched_card() {
+    let mut app = opened_with(hosts(&[saved("h1", "bastion", "10.0.0.1")]));
+    assert_eq!(chosen(&app), Target::Host("h1".into()));
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": [{"context": "prod", "namespace": null, "last_ms": 5}]}),
+    );
+    assert!(
+        listed(&app).iter().any(|l| l == "prod"),
+        "{:?}",
+        listed(&app)
+    );
+    assert_eq!(chosen(&app), Target::Host("h1".into()));
+    enter(&mut app, ModifiersState::empty());
+    assert_eq!(acts(&app)[0].0, "remote.open_session");
+}
