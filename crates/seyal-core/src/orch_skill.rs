@@ -381,7 +381,10 @@ mod tests {
         std::fs::File::create(&standalone).unwrap();
         assert_eq!(
             term_mcp_launch(&standalone),
-            Some(vec![standalone.to_string_lossy().into_owned(), "--mcp".into()])
+            Some(vec![
+                standalone.to_string_lossy().into_owned(),
+                "--mcp".into()
+            ])
         );
     }
 
