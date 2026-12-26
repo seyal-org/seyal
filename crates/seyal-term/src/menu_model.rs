@@ -503,8 +503,9 @@ pub(crate) fn status_menu(state: &StatusState) -> Vec<StatusEntry> {
     out
 }
 
-/// The icon: a rounded frame holding a prompt (a chevron and a cursor bar), drawn as a template
-/// image (black with alpha) so the menu bar tints it for light and dark. `size` is in pixels.
+/// The icon: a rounded frame holding the "prompt S" of the app icon (a top line, a prompt and a
+/// cursor bar), drawn in one colour as a template image (black with alpha) so the menu bar tints it
+/// for light and dark. `size` is in pixels.
 pub(crate) fn glyph(size: u32) -> Vec<u8> {
     let n = size as f32;
     let mut rgba = vec![0u8; (size * size * 4) as usize];
@@ -529,18 +530,19 @@ pub(crate) fn glyph(size: u32) -> Vec<u8> {
             let cy = py.clamp(lo + radius, hi - radius);
             let frame = ((px - cx).powi(2) + (py - cy).powi(2)).sqrt() - radius;
             let mut a = (stroke * 0.5 + 0.5 - frame.abs()).clamp(0.0, 1.0);
-            // The chevron and the cursor bar.
-            let chev = seg(px, py, n * 0.34, n * 0.36, n * 0.50, n * 0.50).min(seg(
-                px,
-                py,
-                n * 0.50,
-                n * 0.50,
-                n * 0.34,
-                n * 0.64,
-            ));
-            a = a.max((stroke * 0.5 + 0.5 - chev).clamp(0.0, 1.0));
-            let bar = seg(px, py, n * 0.56, n * 0.64, n * 0.68, n * 0.64);
-            a = a.max((stroke * 0.5 + 0.5 - bar).clamp(0.0, 1.0));
+            // The top line and prompt as one path, then the cursor bar. The points are those of
+            // scripts/make-icon.py, scaled down to sit inside the frame.
+            const MARK: [((f32, f32), (f32, f32)); 4] = [
+                ((0.57, 0.27), (0.35, 0.41)),
+                ((0.35, 0.41), (0.57, 0.56)),
+                ((0.57, 0.56), (0.35, 0.71)),
+                ((0.62, 0.71), (0.70, 0.71)),
+            ];
+            let mark = MARK
+                .iter()
+                .map(|&((ax, ay), (bx, by))| seg(px, py, n * ax, n * ay, n * bx, n * by))
+                .fold(f32::MAX, f32::min);
+            a = a.max((stroke * 0.5 + 0.5 - mark).clamp(0.0, 1.0));
             if a > 0.0 {
                 set(x, y, a);
             }

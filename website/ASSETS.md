@@ -6,11 +6,12 @@ deterministic: running the generator again produces identical bytes.
 
 | File | Generator (run from the repo root) | Notes |
 |---|---|---|
-| `public/icon.svg` | `python3 -I scripts/make-icon.py --web-set website/public` | Rounded dark square, prompt chevron, cursor. Same geometry as the macOS app icon (`Seyal.icns`). |
+| `public/icon.svg` | `python3 -I scripts/make-icon.py --web-set website/public` | Rounded dark square, the "prompt S": green prompt and cursor with a white top line. Same geometry as the macOS app icon (`Seyal.icns`). |
 | `public/favicon-32.png` | same command | 32 px, transparent corners. Covers legacy browsers; there is no `favicon.ico`. |
+| `public/favicon.png` | same command | 48 px, transparent corners. |
 | `public/apple-touch-icon.png` | same command | 180 px, full bleed and opaque (iOS applies its own mask). |
 | `public/icon-192.png`, `public/icon-512.png` | same command | Web app manifest icons. |
-| `public/icon-maskable-512.png` | same command | Full bleed; the glyph sits well inside the 80 percent safe zone. |
+| `public/icon-maskable-512.png` | same command | Full bleed; the glyph is drawn at 88 percent to stay inside the 80 percent safe circle. |
 | `public/wordmark.svg` | `node website/scripts/make-wordmark.mjs` (or `cd website && node scripts/make-wordmark.mjs`) | "Seyal" as cells on a 5 by 8 bitmap grid defined in the script. No font involved. |
 | `public/og-base.svg` | same command | 1200 by 630 base for the Open Graph image (slice 8 adds the per-page text). |
 | `public/og/default.png`, `docs.png`, `blog.png` | `node website/scripts/make-og.mjs` (`--check` verifies) | 1200 by 630 Open Graph images: the wordmark cells on the panel colour with an accent bar; the docs and blog images add DOCS or BLOG in cells from a 5 by 7 bitmap in `site/og-svg.ts`. No font. `site/og-sources.json` holds the SVG hashes. Rendered with sharp (macOS), PNG bytes are not checked on other platforms. |
