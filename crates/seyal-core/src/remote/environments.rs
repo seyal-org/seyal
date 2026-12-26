@@ -385,11 +385,23 @@ impl crate::runtime::Runtime {
     /// protected one first when several match. `None` when no saved host has it.
     pub(crate) fn destination_environment(&self, dest: &str) -> Option<String> {
         let labels = self.labels();
+        // Host names and aliases ignore case here, as in `protected_destination`: only stricter.
+        let split = |d: &str| {
+            let (user, host) = d.rsplit_once('@').map_or((None, d), |(u, h)| (Some(u), h));
+            (
+                user.map(str::to_owned),
+                host.trim_end_matches('.').to_lowercase(),
+            )
+        };
+        let asked = split(dest);
         let h = self.rx().hosts.locked();
         let found: Vec<String> = h
             .profiles
             .iter()
-            .filter(|x| super::ssh::destination(x) == dest || x.host == dest)
+            .filter(|x| {
+                split(&super::ssh::destination(x)) == asked
+                    || asked.0.is_none() && split(&x.host) == asked
+            })
             .filter_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
             .collect();
         drop(h);

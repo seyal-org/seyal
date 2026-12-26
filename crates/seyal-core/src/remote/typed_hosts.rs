@@ -89,7 +89,8 @@ impl Route {
     }
 
     fn same(&self, o: &Route) -> bool {
-        self.host.eq_ignore_ascii_case(&o.host)
+        // As written: an ssh alias is case-sensitive.
+        self.host == o.host
             && (&self.user, self.port, &self.jump) == (&o.user, o.port, &o.jump)
             && (&self.identity_file, &self.config_file) == (&o.identity_file, &o.config_file)
             && self.hostname == o.hostname

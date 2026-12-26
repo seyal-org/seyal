@@ -60,7 +60,7 @@ purpose = "Your system ssh client, for saved hosts, remote commands and files, a
 trigger = "user action"
 default = "off"
 data_sent = "What you or an agent send to the host you named; Seyal adds nothing. A forward is a listener opened by ssh on this machine's loopback, on all interfaces only if `expose` is asked for (needs the approve permission)"
-data_kept = "Saved host entries and connection state, locally"
+data_kept = "Saved host entries, connection state and a record of remote actions (for an ssh line you typed in Quick Connect, only its destination, not the line), locally"
 turn_off = "Turn the Remote pack off (`packs.remote`), or do not connect"
 pack = "remote"
 

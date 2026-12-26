@@ -223,7 +223,7 @@ impl crate::runtime::Runtime {
             }
         }
         // A saved host is never listed twice.
-        if !self.saved_matches(&route.destination()).is_empty() {
+        if self.saved_exactly(&route.destination()) {
             return;
         }
         self.rx().typed.locked().note(route, other, replay, now);
