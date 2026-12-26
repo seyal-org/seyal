@@ -45,6 +45,8 @@ fn agents_across_tabs() -> PanelsState {
         saved_host: None,
         identity: Default::default(),
         attention: Default::default(),
+        typed_ssh: None,
+        ended: None,
         endpoint_unknown: false,
         environment: None,
         kube: None,

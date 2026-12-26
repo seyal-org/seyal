@@ -894,6 +894,15 @@ pub(super) fn accessibility_tree(
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
         group.set_label(safe_text(&panel.label, 120));
+        if super::cx::owns(panel.id) {
+            // An open overlay holds the keyboard: the reader is put on it.
+            let at = panel
+                .rows
+                .iter()
+                .find(|row| row.2)
+                .map_or(panel.id, |row| row.0);
+            focus = NodeId::from(at);
+        }
         let mut rows = Vec::new();
         for (row_id, text, selected) in &panel.rows {
             let row = NodeId::from(*row_id);

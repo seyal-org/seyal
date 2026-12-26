@@ -49,6 +49,9 @@ impl App {
 
     /// Files entered the window or moved over it.
     pub(super) fn drop_hover(&mut self) {
+        if self.cx_drop(None) {
+            return;
+        }
         let now = Instant::now();
         let since = self.drops.hovering.map_or(now, |(since, _)| since);
         self.drops.hovering = Some((since, now));
@@ -91,6 +94,9 @@ impl App {
 
     /// A file was dropped on the window.
     pub(super) fn dropped_file(&mut self, path: &Path) {
+        if self.cx_drop(Some(path)) {
+            return;
+        }
         self.drop_hover_ended();
         let Some(session) = self.drop_session() else {
             return;

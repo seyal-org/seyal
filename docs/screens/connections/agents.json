@@ -5,7 +5,7 @@
   {"action": "token.issue", "params": {"label": "log reader", "kind": "agent", "subject": "demo-agent", "ttl_secs": 1800, "scopes": ["read"], "hosts": ["h1", "h2"], "families": ["exec"]}},
   {"action": "token.issue", "params": {"label": "backup helper", "kind": "agent", "subject": "demo-agent", "ttl_secs": 172800, "scopes": ["read"], "hosts": ["h1"]}},
   {"action": "token.issue", "params": {"label": "other host only", "kind": "agent", "subject": "demo-agent", "ttl_secs": 3600, "scopes": ["read"], "hosts": ["h2"]}},
-  {"key": "Cmd+Shift+K"},
+  {"key": "Connections"},
   {"wait_ms": 200},
   {"key": "Down"},
   {"key": "Right"},

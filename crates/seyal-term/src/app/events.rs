@@ -238,7 +238,8 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && self.accessible_connections_click(request.target_node) => {}
+                        && (self.cx_accessible_click(request.target_node)
+                            || self.accessible_connections_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -464,7 +465,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.sync();
             }
             UserEvent::PasteReady(session, text, result) => {
-                let keep_input = self.finish_paste(session, text, result);
+                let keep_input = self.paste_answered(session, text, result);
                 self.complete_input_transition(keep_input);
                 self.sync();
             }
@@ -508,6 +509,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.worktree_form_complete(&name, &value) {
                     self.force_dirty = true;
                     return;
+                }
+                if self.cx_answered(&name, &value) {
+                    return self.sync();
                 }
                 if self.connection_read_answered(&name, &value) {
                     return self.sync();

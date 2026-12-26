@@ -41,6 +41,8 @@ mod confirm;
 mod confirm_flow;
 #[path = "confirm_generic.rs"]
 mod confirm_generic;
+#[path = "cx/mod.rs"]
+mod cx;
 #[path = "damage.rs"]
 mod damage;
 #[cfg(feature = "embedded")]
@@ -420,6 +422,10 @@ enum Overlay {
     Workspaces,
     /// The Connections popover from the sidebar footer (`connections`).
     Connections,
+    /// Quick Connect (`cx`).
+    QuickConnect,
+    /// The Connections view, over the pane area (`cx`).
+    ConnectionsView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -635,6 +641,8 @@ struct App {
     overflow_first: usize,
     /// Saved hosts, what is connecting, and the Connections list position.
     conn: connections::State,
+    /// Quick Connect, the Connections view and the pane hooks.
+    cx: cx::State,
     /// Wheel travel over the overflow list not yet worth a whole row.
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).

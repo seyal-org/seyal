@@ -242,6 +242,14 @@ fn strokes(name: &str) -> Vec<Stroke> {
             Line(6.5, 8.7, 5.0, 10.0),
             Line(8.0, 10.0, 11.0, 10.0),
         ],
+        // Two servers in a rack, each with its mark. A box's line is drawn inside it, so the
+        // boxes are larger than their outlines' centres to keep the slots open at small sizes.
+        SERVERS => vec![
+            Rect(1.9, 2.3, 12.2, 5.4, 1.8),
+            Rect(1.9, 8.3, 12.2, 5.4, 1.8),
+            Line(5.0, 5.0, 5.0, 5.0),
+            Line(5.0, 11.0, 5.0, 11.0),
+        ],
         "bell" => vec![
             Line(3.5, 11.5, 12.5, 11.5),
             Line(4.8, 11.5, 5.2, 6.8),
@@ -359,6 +367,9 @@ fn strokes(name: &str) -> Vec<Stroke> {
         ],
     }
 }
+
+/// The glyph of a saved host in the Connections surfaces (`TileKind::Servers`).
+pub(crate) const SERVERS: &str = "servers";
 
 /// Draws `name` centred on `centre`, filling a square of `extent` points.
 pub(crate) fn draw(

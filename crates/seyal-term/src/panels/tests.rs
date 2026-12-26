@@ -869,6 +869,8 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             kube_tool: false,
             identity: Default::default(),
             attention: Default::default(),
+            typed_ssh: None,
+            ended: None,
         })
         .collect();
     state

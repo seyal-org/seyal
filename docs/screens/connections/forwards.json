@@ -8,7 +8,7 @@
   {"action": "forward.rule_add", "params": {"host_id": "h1", "kind": "reverse", "listen_port": 49650, "target_port": 22, "label": "ssh back here"}},
   {"action": "host.connect", "params": {"host_id": "h1"}},
   {"wait_ms": 200},
-  {"key": "Cmd+Shift+K"},
+  {"key": "Connections"},
   {"wait_ms": 200},
   {"key": "Down"},
   {"key": "Right"},

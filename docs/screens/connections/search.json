@@ -22,7 +22,7 @@
   {"action": "host.add", "params": {"label": "media-server", "host": "media-server.example", "user": "me"}},
   {"action": "host.add", "params": {"label": "home-assistant", "host": "home-assistant.example", "user": "me"}},
   {"wait_ms": 200},
-  {"key": "Cmd+Shift+K"},
+  {"key": "Connections"},
   {"type": "text", "text": "db"},
   {"wait_ms": 200},
   {"snapshot": "docs/screens/connections/search.png"}

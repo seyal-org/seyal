@@ -5,7 +5,7 @@
   {"action": "remote.exec", "params": {"host": "me@web-prod-01.example", "command": "systemctl is-active nginx"}},
   {"action": "remote.exec", "params": {"host": "me@web-prod-01.example", "command": "df -h /var/www --password=hunter2"}},
   {"wait_ms": 200},
-  {"key": "Cmd+Shift+K"},
+  {"key": "Connections"},
   {"wait_ms": 200},
   {"snapshot": "docs/screens/connections/activity.png"}
 ]

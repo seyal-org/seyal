@@ -207,6 +207,7 @@ impl App {
                     | Overlay::Workspaces
                     | Overlay::Connections
                     | Overlay::Sessions
+                    | Overlay::ConnectionsView
             )
     }
     /// How long a popover takes to appear (240 ms, a dialog 300 ms, both on the spring) or to
@@ -500,27 +501,14 @@ impl App {
                     super::tokens::Elevation::Card
                 },
             );
-            let model_pane = self.last_layout["model"]["panes"]
-                .as_array()
-                .and_then(|panes| panes.iter().find(|pane| pane["id"] == view.pane));
-            let cwd = metadata
-                .and_then(|row| row.cwd.as_deref())
-                .or(snap.screen.cwd.as_deref())
-                .or_else(|| model_pane.and_then(|pane| pane["cwd"].as_str()));
-            let directory_name = cwd
-                .filter(|_| self.appearance.show_cwd)
-                .map(tabstrip::cwd_name);
-            let title = model_pane
-                .and_then(|pane| pane["title_override"].as_str())
-                .or(directory_name.as_deref())
-                .unwrap_or("Terminal");
+            let (title, cwd) = self.header_words(&view.pane, snap.screen.cwd.as_deref());
             accessible_panes.push(AccessiblePane {
                 id: view.pane.clone(),
                 screen: Arc::clone(&snap.screen),
                 header: pane.header,
                 pop_out: self.pop_out_state(&view.pane),
                 zoomed: self.zoomed(&view.pane),
-                title: title.to_owned(),
+                title: title.clone(),
                 tab: active_tab_title.clone(),
                 process_description: self.with_restore_words(&view.session, {
                     let process = metadata.and_then(|row| {
@@ -539,7 +527,6 @@ impl App {
                     }
                 }),
             });
-            let cwd = cwd.map(display_cwd).filter(|path| path != title);
             let location = self.header_location(metadata);
             let header_status = metadata.and_then(panels::PaneRow::header_status);
             chrome::header(
@@ -548,7 +535,7 @@ impl App {
                 view,
                 pane.header,
                 chrome::HeaderText {
-                    title,
+                    title: &title,
                     cwd: cwd.as_deref(),
                     process,
                     tile,
@@ -945,7 +932,7 @@ impl App {
             self.motion_allowed(),
         );
         self.draw_hints(&mut chrome, &toolbar, &geometry, colors);
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             s.cursor = None;
             draw_overlay(self, &mut chrome, logical_width, logical_height);
         } else if self.pane_drag.is_none()
@@ -1199,8 +1186,8 @@ impl App {
         if self.overlay == Overlay::Bell {
             panel_nodes.push(self.accessible_inbox());
         }
-        if self.overlay == Overlay::Connections {
-            panel_nodes.push(self.accessible_connections());
+        if let Some(panel) = self.cx_or_connections_accessible() {
+            panel_nodes.push(panel);
         }
         if geometry
             .left_panel

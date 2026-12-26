@@ -4,7 +4,7 @@
   {"action": "host.add", "params": {"label": "db-stage", "host": "db-stage.example", "user": "me", "group": "Staging"}},
   {"action": "host.connect", "params": {"host_id": "h1"}},
   {"wait_ms": 200},
-  {"key": "Cmd+Shift+K"},
+  {"key": "Connections"},
   {"wait_ms": 200},
   {"key": "Down"},
   {"key": "Right"},

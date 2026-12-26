@@ -355,7 +355,8 @@ impl App {
                 Err(e) => self.fail("attention.jump", &e.code, &e.message),
             },
             Command::ToggleInbox => self.show_notifications(),
-            Command::ToggleConnections => self.toggle_connections(),
+            Command::ToggleConnections => self.cx_request(super::cx::View::Quick),
+            Command::OpenConnections => self.cx_request(super::cx::View::Manage),
             Command::CompactSidebar => self.compact_sidebar(),
             Command::ToggleSidebar => self.toggle_panel("sidebar"),
             Command::ToggleChanges => self.toggle_panel("changes"),
@@ -574,6 +575,9 @@ impl App {
     /// A left press while the link modifier is held: a click opens the link under it, a drag
     /// (with the move gesture) moves the pane. Which one it is is only known on release.
     pub(super) fn press_with_modifier(&mut self) {
+        if self.cx_press() {
+            return;
+        }
         let pointer = self.logical_pointer();
         if self.overlay != Overlay::None {
             return;
@@ -613,7 +617,11 @@ impl App {
     pub(super) fn update_hover_link(&mut self) {
         let busy =
             self.pane_drag.is_some() || self.resize_drag.is_some() || self.selecting.is_some();
-        let found = if self.link_modifier_held() && self.overlay == Overlay::None && !busy {
+        let found = if self.link_modifier_held()
+            && self.overlay == Overlay::None
+            && !self.cx_open()
+            && !busy
+        {
             let point = self.logical_pointer();
             self.pane_at(point)
                 .filter(|(_, pane, p)| contains(pane.content, *p))
@@ -670,7 +678,7 @@ impl App {
         }
     }
 
-    fn clear_hover_link(&mut self) {
+    pub(super) fn clear_hover_link(&mut self) {
         self.link_probe = None;
         if self.hover_link.take().is_some() {
             self.set_link_cursor(false);

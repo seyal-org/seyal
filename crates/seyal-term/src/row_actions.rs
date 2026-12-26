@@ -14,7 +14,7 @@ const MAX_LABEL: usize = 24;
 
 /// The kinds of row Core has a menu for (its `row` catalogue entries); a pick list of any other
 /// kind (a folder, a session) shows no menu hint. A test asks Core for each.
-pub(super) const MENU_KINDS: [&str; 5] = ["layout", "agent", "tab", "pane", "workspace"];
+pub(super) const MENU_KINDS: [&str; 6] = ["layout", "agent", "tab", "pane", "workspace", "host"];
 
 /// What the menu is about: the highlighted row.
 #[derive(Clone, Debug, PartialEq)]

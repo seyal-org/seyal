@@ -61,6 +61,9 @@ impl App {
     /// by the action. A close that never ran leaves no undo to offer.
     pub(super) fn launch_failed(&mut self, name: &str, code: &str, message: String) {
         let reply = json!({"error": {"code": code, "message": message}});
+        if self.cx_answered(name, &reply) {
+            return;
+        }
         if name == "sshkey.list" {
             // The Keys view would otherwise wait on its Loading state.
             self.keys_listed(&reply);

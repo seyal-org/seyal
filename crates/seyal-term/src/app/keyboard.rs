@@ -117,6 +117,9 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.cx_open() {
+            return self.cx_paste();
+        }
         let Some(session) = self.active_session().map(str::to_owned) else {
             return;
         };
@@ -504,6 +507,9 @@ impl App {
         if self.is_quit_chord(base) {
             self.request_quit(quit::Verb::Quit);
             return;
+        }
+        if self.cx_open() {
+            return self.cx_input(input, base);
         }
         if self.strip_has_keys() {
             self.strip_key(&key);
@@ -1223,6 +1229,9 @@ impl App {
         {
             return;
         }
+        if self.recovery_takes(&key) {
+            return;
+        }
         let key = input::pressed_key(&key, &input.bare, self.modifiers);
         if let Some(p) = key_press(&key, self.modifiers, input.text.clone()) {
             self.send(&p);
@@ -1244,7 +1253,9 @@ impl App {
             self.popover_transition = None;
             self.force_dirty = true;
         }
-        if self.settings_open() {
+        if self.cx_open() {
+            self.cx_text(&t);
+        } else if self.settings_open() {
             self.settings_text(&t);
         } else if self.overlay == Overlay::Confirm {
             // Committed composed text goes into the typed word, cleaned and bounded.

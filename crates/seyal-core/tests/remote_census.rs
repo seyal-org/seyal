@@ -182,6 +182,36 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         1,
         "palette entry: opens the Connections popover, calls nothing",
     ),
+    (
+        "cx/quick_act.rs",
+        "remote.open_session",
+        1,
+        "Return, Cmd/Ctrl+Return, Alt+Return or a click on a saved host in Quick Connect, or Retry on a host whose pane is gone",
+    ),
+    (
+        "cx/quick_act.rs",
+        "remote.open_typed",
+        1,
+        "Return or a click on a typed address, a pasted ssh line, a remembered host or an SSH config host in Quick Connect",
+    ),
+    (
+        "cx/quick_act.rs",
+        "remote.reopen_session",
+        1,
+        "Retry pressed on an ended host in Quick Connect whose pane is still there",
+    ),
+    (
+        "cx/quick_act.rs",
+        "host.disconnect",
+        1,
+        "Cancel pressed on a host that is signing in, in Quick Connect",
+    ),
+    (
+        "cx/quick.rs",
+        "host.import_ssh_config",
+        1,
+        "Quick Connect opened with no saved host: a dry run that lists config aliases, local `ssh -G` only, no connection; nothing is saved",
+    ),
 ];
 
 fn crate_dir() -> PathBuf {

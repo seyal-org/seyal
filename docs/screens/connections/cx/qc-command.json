@@ -1,0 +1,11 @@
+[
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "environment": "prod"}},
+  {"action": "host.add", "params": {"label": "staging-web", "host": "web.staging.example", "user": "deploy", "environment": "staging"}},
+  {"action": "host.add", "params": {"label": "orders-api-1", "host": "10.0.4.31", "user": "ops", "environment": "prod"}},
+  {"action": "host.add", "params": {"label": "bastion-eu", "host": "bastion.example.com", "user": "me", "favorite": true}},
+  {"wait_ms": 200},
+  {"key": "Cmd+Shift+K"},
+  {"type": "text", "text": "ssh -i ~/.ssh/deploy_ed25519 -p 2222 ops@10.0.4.41"},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/qc-command.png"}
+]

@@ -43,8 +43,10 @@ pub(crate) enum Command {
     JumpToAttention,
     /// The bell's inbox: open it, or close it.
     ToggleInbox,
-    /// The Connections popover of the sidebar footer.
+    /// Quick Connect: open it, or close it.
     ToggleConnections,
+    /// The Connections view: open it, or close it.
+    OpenConnections,
     /// Full sidebar and compact rail, one after the other (the sidebar stays on screen).
     CompactSidebar,
     /// Shows or hides the sidebar.
@@ -138,6 +140,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
             (false, false, Key::Char('j')) => Some(JumpToAttention),
             (false, true, Key::Char('b')) => Some(ToggleInbox),
             (false, true, Key::Char('k')) => Some(ToggleConnections),
+            (true, true, Key::Char('k')) => Some(OpenConnections),
             (false, false, Key::Char('\\')) => Some(CompactSidebar),
             (true, false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, true, Key::Char('g')) => Some(ToggleChanges),
@@ -198,6 +201,7 @@ pub(crate) fn command(mac: bool, mods: Mods, key: Key) -> Option<Command> {
         return match (mods.shift, key) {
             (true, Key::Up) => Some(PreviousPrompt),
             (true, Key::Down) => Some(NextPrompt),
+            (true, Key::Char('k')) => Some(OpenConnections),
             (false, Key::Char('0')) => Some(Activity),
             (false, Key::Char('\\')) => Some(ToggleSidebar),
             (false, Key::Char('o')) => Some(PopOutPane),

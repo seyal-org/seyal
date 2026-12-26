@@ -521,7 +521,7 @@ fn mark_replayed_alerts(mut batch: Value, live_after: &mut u64) -> Value {
             // A replayed clipboard event must never put old text back on the clipboard.
             if matches!(
                 event["kind"].as_str(),
-                Some("alert.new" | "clipboard.written" | "clipboard.denied")
+                Some("alert.new" | "clipboard.written" | "clipboard.denied" | "connections.show")
             ) && seq <= *live_after
             {
                 event["replayed"] = Value::Bool(true);

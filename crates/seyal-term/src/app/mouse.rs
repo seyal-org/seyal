@@ -37,7 +37,7 @@ impl App {
         ))
     }
     pub(super) fn header_control_at(&self, pointer: Point) -> Option<(&str, Rect, PaneControl)> {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return None;
         }
         let (view, pane, point) = self.pane_at(pointer)?;
@@ -78,7 +78,7 @@ impl App {
     /// The pane whose header handle (its leading tile) is under `point`: the part of a header
     /// that says "grab here to move this pane". The whole header starts the same drag.
     pub(super) fn header_handle_at(&self, point: Point) -> Option<String> {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return None;
         }
         let (view, geometry, local) = self.pane_at(point)?;
@@ -87,7 +87,7 @@ impl App {
             .map(|_| view.pane.clone())
     }
     pub(super) fn divider_at_pointer(&self) -> Option<DividerHit> {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return None;
         }
         let pointer = self.logical_pointer();
@@ -133,7 +133,7 @@ impl App {
     }
     /// Middle-click on a tab closes it, after the usual confirmation.
     pub(super) fn middle_press(&mut self) {
-        if self.overlay != Overlay::None {
+        if self.overlay != Overlay::None || self.cx_open() {
             return;
         }
         let width = self.geometry().viewport[2];
@@ -433,6 +433,9 @@ impl App {
             return false;
         }
         let pane = view.pane.clone();
+        if self.chip_menu_click(&pane, (point[0], point[1])) {
+            return true;
+        }
         let pop_out = self.pop_out_state(&pane).is_some();
         if let Some((_, control)) = chrome::header_buttons(geometry.header, pop_out)
             .find(|(rect, _)| contains(*rect, point))
@@ -714,6 +717,9 @@ pub(super) fn drop_edge(x: f32, y: f32) -> &'static str {
 
 impl App {
     pub(super) fn left_press(&mut self) {
+        if self.cx_press() {
+            return;
+        }
         if self.toast_click() || self.strip_click() || self.restore_notice_click() {
             return;
         }
@@ -776,7 +782,10 @@ impl App {
             }
             return;
         }
-        if self.begin_float_drag() || self.begin_divider_drag() || self.begin_pane_drag_at_pointer()
+        if self.begin_float_drag()
+            || self.begin_divider_drag()
+            || self.begin_pane_drag_at_pointer()
+            || self.recovery_press()
         {
             return;
         }
@@ -845,6 +854,9 @@ impl App {
     pub(super) fn cursor_moved(&mut self, position: winit::dpi::PhysicalPosition<f64>) {
         self.move_pointer((position.x, position.y));
         self.hover_selects_row();
+        if self.cx_open() {
+            return self.cx_hover();
+        }
         if self.overlay == Overlay::Confirm {
             self.confirm_hover();
         }
@@ -1067,7 +1079,8 @@ impl App {
             return;
         }
         let point = self.logical_pointer();
-        if self.scroll_title_tabs(delta)
+        if self.cx_wheel(delta)
+            || self.scroll_title_tabs(delta)
             || self.scroll_overflow(delta)
             || self.connections_wheel(delta)
         {

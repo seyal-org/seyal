@@ -1,0 +1,500 @@
+//! What Quick Connect lists: its sections, rows and lines, built from what Core said. Pure:
+//! nothing here asks Core or draws.
+
+use super::super::hosts::{
+    self, Host, effect_words, matches, matches_fields, spoken, trouble_words,
+};
+use crate::app::connections::Link;
+use crate::app::environment_tag::EnvTag;
+
+/// The most rows under `Recent`.
+const RECENT_COUNT: usize = 5;
+
+pub(super) const CANCEL: &str = "Cancel";
+pub(super) const RETRY: &str = "Retry";
+pub(super) const SHOW_OUTPUT: &str = "Show Output";
+pub(super) const SAVE_AS: &str = "Save as Host\u{2026}";
+pub(super) const REMOVE: &str = "Remove";
+pub(super) const GO: &str = "Go to Pane";
+pub(super) const CONNECT: &str = "Connect";
+pub(super) const NOTE: &str = "These work now. Save them to add groups, labels and forwards.";
+pub(super) const SAVE_THESE: &str = "Save These Hosts\u{2026}";
+pub(super) const READING: &str = "Reading your SSH config\u{2026}";
+
+#[path = "quick_data.rs"]
+mod data;
+pub(super) use data::*;
+
+// ---------------------------------------------------------------- rows
+
+/// What a row stands for; also its identity while the list changes under it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    Host(String),
+    Typed(String),
+    Kube {
+        context: String,
+        namespace: Option<String>,
+    },
+    Config(String),
+    Local,
+    /// Connect to what is typed.
+    Connect(String),
+    /// Save what is typed as a host.
+    SaveAs(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tile {
+    Host,
+    Kube,
+    Local,
+    Connect,
+    Add,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Dot {
+    Open,
+    Ended,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Button {
+    Cancel,
+    Retry,
+    ShowOutput,
+    Save,
+    Remove,
+}
+
+impl Button {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Button::Cancel => CANCEL,
+            Button::Retry => RETRY,
+            Button::ShowOutput => SHOW_OUTPUT,
+            Button::Save => SAVE_AS,
+            Button::Remove => REMOVE,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Row {
+    pub target: Target,
+    pub tile: Tile,
+    pub dot: Option<Dot>,
+    pub spinner: bool,
+    pub title: String,
+    pub subtitle: String,
+    /// The second line while the row is selected, when it says something else then.
+    pub selected_subtitle: Option<String>,
+    pub env: Option<EnvTag>,
+    pub badge: Option<&'static str>,
+    /// The word of what Enter does, shown on the selected row.
+    pub action: Option<&'static str>,
+    /// Enter's mark alone, on the selected row.
+    pub return_mark: bool,
+    pub buttons: Vec<Button>,
+    /// The buttons sit on a line under the row, while it is selected.
+    pub buttons_below: bool,
+    /// What a screen reader says.
+    pub spoken: String,
+}
+
+impl Row {
+    fn new(target: Target, tile: Tile, title: String, subtitle: String) -> Self {
+        Row {
+            spoken: format!("{title}, {subtitle}"),
+            target,
+            tile,
+            dot: None,
+            spinner: false,
+            title,
+            subtitle,
+            selected_subtitle: None,
+            env: None,
+            badge: None,
+            action: None,
+            return_mark: false,
+            buttons: Vec::new(),
+            buttons_below: false,
+        }
+    }
+
+    fn acting(mut self, word: &'static str) -> Self {
+        self.action = Some(word);
+        self.spoken = format!("{}, {word}", self.spoken);
+        self
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Item {
+    Caption(&'static str),
+    /// `From your SSH config`, with the file's path.
+    ConfigCaption(String),
+    /// A line between sections that have no caption.
+    Rule,
+    ReadAs(Vec<String>),
+    Row(Box<Row>),
+    /// A quiet line that says something.
+    Message(String),
+    Reading,
+    /// The note under the config hosts, with its button.
+    Note,
+    /// No saved hosts, and nothing else to list.
+    Empty,
+}
+
+pub(super) const OPEN_NOW: &str = "Open now";
+pub(super) const RECENT: &str = "Recent";
+pub(super) const FAVORITES: &str = "Favorites";
+pub(super) const SAVED_HOSTS: &str = "Saved hosts";
+
+/// What this machine is called in the list.
+pub(super) fn local_name(mac: bool) -> &'static str {
+    if mac { "This Mac" } else { "This computer" }
+}
+pub(super) const FROM_CONFIG: &str = "From your SSH config";
+
+fn host_row(host: &Host, panes: &[String], now: u64) -> Row {
+    let open = !host.panes.is_empty();
+    let troubled = host.state == Link::Connecting || !open && host.last_end.is_some();
+    let subtitle = if troubled {
+        trouble_words(host, now)
+    } else {
+        effect_words(host)
+    }
+    .unwrap_or_else(|| host.address.clone());
+    let mut row = Row::new(
+        Target::Host(host.id.clone()),
+        Tile::Host,
+        host.label.clone(),
+        subtitle,
+    );
+    row.env = host.env.clone();
+    row.spoken = spoken(host);
+    if troubled && host.state == Link::Connecting {
+        row.spinner = true;
+        row.buttons = vec![Button::Cancel];
+    } else if troubled {
+        row.dot = Some(Dot::Ended);
+        row.buttons = vec![Button::Retry];
+        if host
+            .last_end
+            .as_ref()
+            .is_some_and(|end| panes.iter().any(|p| p == &end.pane))
+        {
+            row.buttons.push(Button::ShowOutput);
+        }
+    } else if open {
+        row.dot = Some(Dot::Open);
+    }
+    row.acting(if open { GO } else { CONNECT })
+}
+
+fn typed_row(typed: &Typed, now: u64) -> Row {
+    let idle = format!("You typed this, {}", hosts::ago(typed.last_ms, now));
+    let mut row = Row::new(
+        Target::Typed(typed.id.clone()),
+        Tile::Host,
+        typed.display.clone(),
+        idle,
+    );
+    let mut words = vec!["Typed".to_owned()];
+    words.extend(typed.key_name.as_ref().map(|k| format!("key {k}")));
+    words.extend(typed.config_file.as_ref().map(|c| format!("config {c}")));
+    if typed.other_options {
+        words.push("used other options".to_owned());
+    }
+    row.selected_subtitle = Some(words.join(" \u{b7} "));
+    row.badge = Some("Not saved");
+    row.buttons = vec![Button::Save, Button::Remove];
+    row.buttons_below = true;
+    row.spoken = format!("{}, not saved, {}", typed.display, row.subtitle);
+    row.acting(CONNECT)
+}
+
+fn kube_row(data: &Data, recent: &KubeRecent) -> Row {
+    let subtitle = match &recent.namespace {
+        Some(namespace) => format!("Kubernetes \u{b7} {namespace}"),
+        None => "Kubernetes".to_owned(),
+    };
+    let mut row = Row::new(
+        Target::Kube {
+            context: recent.context.clone(),
+            namespace: recent.namespace.clone(),
+        },
+        Tile::Kube,
+        recent.context.clone(),
+        subtitle,
+    );
+    row.env = data
+        .contexts
+        .iter()
+        .find(|(name, _)| *name == recent.context)
+        .map(|(_, tag)| tag.clone());
+    if let Some(env) = &row.env {
+        row.spoken = format!("{}, {}", row.spoken, env.words());
+    }
+    row.acting(CONNECT)
+}
+
+fn caption(out: &mut Vec<Item>, title: &'static str, rows: Vec<Row>) {
+    if rows.is_empty() {
+        return;
+    }
+    out.push(Item::Caption(title));
+    out.extend(rows.into_iter().map(|row| Item::Row(Box::new(row))));
+}
+
+/// Everything the list holds for `query`. `data.hosts` carry their panes and state; `panes` are
+/// the panes that exist.
+pub(super) fn build(
+    data: &Data,
+    query: &str,
+    read: &Read,
+    panes: &[String],
+    now: u64,
+) -> Vec<Item> {
+    let query = query.trim();
+    let searching = !query.is_empty();
+    let shown: Vec<(u8, &Host)> = data
+        .hosts
+        .iter()
+        .filter_map(|host| Some((matches(host, query)?, host)))
+        .collect();
+    let mut listed: Vec<&str> = Vec::new();
+    let mut out = Vec::new();
+
+    let open: Vec<Row> = shown
+        .iter()
+        .filter(|(_, host)| !host.panes.is_empty())
+        .map(|(_, host)| {
+            listed.push(&host.id);
+            host_row(host, panes, now)
+        })
+        .collect();
+    caption(&mut out, OPEN_NOW, open);
+
+    let mut recent: Vec<(u64, Option<&str>, Row)> = shown
+        .iter()
+        .filter(|(_, host)| host.panes.is_empty())
+        .filter_map(|(_, host)| {
+            Some((
+                host.last_opened_ms?,
+                Some(host.id.as_str()),
+                host_row(host, panes, now),
+            ))
+        })
+        .collect();
+    recent.extend(
+        data.typed
+            .iter()
+            .filter(|t| matches_fields(&[&t.display], query).is_some())
+            .map(|t| (t.last_ms, None, typed_row(t, now))),
+    );
+    recent.extend(
+        data.kube
+            .iter()
+            .filter(|k| {
+                let namespace = k.namespace.as_deref().unwrap_or("");
+                matches_fields(&[&k.context, namespace, "kubernetes"], query).is_some()
+            })
+            .map(|k| (k.last_ms, None, kube_row(data, k))),
+    );
+    recent.sort_by_key(|(when, ..)| std::cmp::Reverse(*when));
+    recent.truncate(RECENT_COUNT);
+    listed.extend(recent.iter().filter_map(|(_, id, _)| *id));
+    caption(
+        &mut out,
+        RECENT,
+        recent.into_iter().map(|(_, _, row)| row).collect(),
+    );
+
+    let favorites: Vec<Row> = shown
+        .iter()
+        .filter(|(_, host)| host.favorite && !listed.contains(&host.id.as_str()))
+        .map(|(_, host)| host_row(host, panes, now))
+        .collect();
+    listed.extend(
+        shown
+            .iter()
+            .filter(|(_, host)| host.favorite)
+            .map(|(_, host)| host.id.as_str()),
+    );
+    caption(&mut out, FAVORITES, favorites);
+
+    // Hosts saved and never opened (just imported, say) would otherwise leave the card empty.
+    if !searching && out.is_empty() {
+        let mut saved: Vec<&Host> = data.hosts.iter().collect();
+        saved.sort_by_key(|host| host.label.to_lowercase());
+        let saved = saved.into_iter().map(|host| host_row(host, panes, now));
+        caption(&mut out, SAVED_HOSTS, saved.collect());
+    }
+
+    let address = match read {
+        Read::Is(address) if searching => Some(address),
+        _ => None,
+    };
+    let saved = address.and_then(|a| a.saved_host_id.as_deref());
+    if searching {
+        let mut rest: Vec<(u8, &Host)> = shown
+            .iter()
+            .copied()
+            .filter(|(_, host)| !listed.contains(&host.id.as_str()))
+            .collect();
+        // The saved host the typed address names is listed even when its words do not match.
+        if let Some(host) = data.hosts.iter().find(|h| Some(h.id.as_str()) == saved)
+            && !shown.iter().any(|(_, h)| h.id == host.id)
+        {
+            rest.push((0, host));
+        }
+        rest.sort_by_key(|(rank, _)| *rank);
+        if !rest.is_empty() {
+            if !out.is_empty() {
+                out.push(Item::Rule);
+            }
+            out.extend(
+                rest.iter()
+                    .map(|(_, host)| Item::Row(Box::new(host_row(host, panes, now)))),
+            );
+        }
+    }
+
+    let first_run = data.hosts.is_empty();
+    if first_run {
+        if data.reading_config {
+            out.push(Item::Reading);
+        }
+        let config: Vec<Item> = data
+            .config
+            .iter()
+            .filter(|c| matches_fields(&[&c.alias, &c.address], query).is_some())
+            .map(|c| {
+                let row = Row::new(
+                    Target::Config(c.alias.clone()),
+                    Tile::Host,
+                    c.alias.clone(),
+                    c.address.clone(),
+                );
+                Item::Row(Box::new(row.acting(CONNECT)))
+            })
+            .collect();
+        if !config.is_empty() {
+            out.push(Item::ConfigCaption(data.config_path.clone()));
+            out.extend(config);
+            if !searching {
+                out.push(Item::Note);
+            }
+        }
+        if !searching && !out.is_empty() && !data.reading_config {
+            let workspaces = match data.workspaces {
+                1 => "1 workspace".to_owned(),
+                n => format!("{n} workspaces"),
+            };
+            let name = local_name(cfg!(target_os = "macos"));
+            let row = Row::new(Target::Local, Tile::Local, name.to_owned(), workspaces);
+            caption(&mut out, name, vec![row.acting(GO)]);
+        }
+        if !searching && out.is_empty() {
+            out.push(Item::Empty);
+        }
+    }
+
+    if searching && saved.is_none() {
+        let known = data
+            .hosts
+            .iter()
+            .flat_map(|h| [h.label.as_str(), h.address.as_str()])
+            .chain(data.config.iter().map(|c| c.alias.as_str()))
+            .any(|name| name.eq_ignore_ascii_case(query));
+        // Core reads a word and an option as ssh arguments without `ssh`. A line like that with
+        // nothing that says "a machine" is more likely a shell command typed here by mistake, so
+        // no row runs it.
+        let stray = |a: &Address| {
+            a.command
+                && !a.dotted
+                && !query.contains('@')
+                && query.split_whitespace().next() != Some("ssh")
+        };
+        let listed_already = |a: &Address| !a.command && names_a_listed_host(data, &out, a);
+        match read {
+            Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
+                if a.command {
+                    out.push(Item::ReadAs(a.chips.clone()));
+                }
+                let (title, under, save_under) = if a.command {
+                    (
+                        CONNECT.to_owned(),
+                        "Runs what you pasted, in a new tab",
+                        "With the port and key filled in",
+                    )
+                } else {
+                    (
+                        format!("Connect to {}", a.display),
+                        "Opens in a new tab",
+                        "Name it now, connect any time",
+                    )
+                };
+                let mut connect = Row::new(
+                    Target::Connect(query.to_owned()),
+                    Tile::Connect,
+                    title,
+                    under.to_owned(),
+                );
+                connect.return_mark = true;
+                // A command is saved from the whole line, so that its port and key come along.
+                let save = if a.command { query } else { &a.display };
+                let save = Row::new(
+                    Target::SaveAs(save.to_owned()),
+                    Tile::Add,
+                    SAVE_AS.to_owned(),
+                    save_under.to_owned(),
+                );
+                out.push(Item::Row(Box::new(connect)));
+                out.push(Item::Row(Box::new(save)));
+            }
+            Read::Refused(why) if !out.iter().any(|i| matches!(i, Item::Row(_))) => {
+                out.push(Item::Message(why.clone()));
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether a listed saved or typed host is what the address names: the same host, and the same
+/// user and port where the text gives them.
+fn names_a_listed_host(data: &Data, out: &[Item], address: &Address) -> bool {
+    let bare = |host: &str| host.trim_end_matches('.').to_lowercase();
+    let is = |host: &str, user: Option<&String>, port: u16| {
+        bare(host) == bare(&address.host)
+            && address.user.as_ref().is_none_or(|u| user == Some(u))
+            && address.port.is_none_or(|p| port == p)
+    };
+    rows(out).any(|(_, row)| match &row.target {
+        Target::Host(id) => data
+            .hosts
+            .iter()
+            .any(|h| h.id == *id && is(&h.host, h.user.as_ref(), h.port)),
+        Target::Typed(id) => data
+            .typed
+            .iter()
+            .any(|t| t.id == *id && is(&t.host, t.user.as_ref(), t.port)),
+        _ => false,
+    })
+}
+
+/// The rows of `items`, in order, each with its place in the list.
+pub(super) fn rows(items: &[Item]) -> impl Iterator<Item = (usize, &Row)> {
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(at, item)| match item {
+            Item::Row(row) => Some((at, row.as_ref())),
+            _ => None,
+        })
+}

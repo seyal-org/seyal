@@ -19,6 +19,7 @@ mod strip_draw;
 
 /// The inline close strip of a pane and the undo toast, over the terminal.
 pub(super) fn draw_pane_close(app: &App, scene: &mut UiScene, geometry: &super::scene::Geometry) {
+    app.recovery_draw_all(scene, geometry);
     if app.strip.is_some() || app.undo_toast.is_some() {
         strip_draw::draw(app, scene, geometry, &Colors::for_app(app));
     }
@@ -912,6 +913,13 @@ fn footer_keys(scene: &mut UiScene, rect: UiRect, keys: &[(&str, &str)], colors:
 }
 
 pub(super) fn draw_overlay(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    if app.cx_draws() && width > 0.0 && height > 0.0 {
+        app.cx_draw(scene, width, height);
+        return;
+    }
+    if app.cx_is_under() && width > 0.0 && height > 0.0 {
+        app.cx_draw_under(scene, width, height);
+    }
     if matches!(app.overlay, Overlay::None | Overlay::Find) || width <= 0.0 || height <= 0.0 {
         return;
     }

@@ -7,117 +7,14 @@
 
 use std::cmp::Reverse;
 
+#[cfg(test)]
 use serde_json::Value;
 
 use super::App;
 use super::chrome::LOCAL_HOST;
 use super::connections::Link;
+pub(super) use super::cx::hosts::{HostEntry, parse_hosts};
 use super::palette;
-
-/// One saved host as `host.list` reports it.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(super) struct HostEntry {
-    pub id: String,
-    pub label: String,
-    /// The ssh destination, `user@host` (what `remote.session` takes and a pane row names).
-    pub destination: String,
-    pub transport: String,
-    pub link: Link,
-    /// Why the host is not connected, from Core's typed error code.
-    pub reason: Option<String>,
-    pub group: Option<String>,
-    pub tags: Vec<String>,
-    pub favorite: bool,
-    /// When a pane was last opened from the profile (Unix ms).
-    pub last_opened: Option<u64>,
-    /// Forwards open on the host now, and its saved forward rules (CONN-005).
-    pub forwards_open: usize,
-    pub forward_rules: usize,
-    /// Active agent grants that name the host (`connections_agents.rs`).
-    pub agents: usize,
-}
-
-/// The short reason a typed failure code stands for.
-fn reason_for(code: &str, message: &str) -> String {
-    match code {
-        "host_key" => "Host key unknown or changed".to_owned(),
-        "connection_dropped" => "The connection was lost".to_owned(),
-        "auth_failed" => "Sign-in failed".to_owned(),
-        "network" => "Host unreachable".to_owned(),
-        "timeout" => "Timed out".to_owned(),
-        _ => {
-            let text = super::panels::plain(message, 80);
-            if text.is_empty() {
-                "Connection failed".to_owned()
-            } else {
-                text
-            }
-        }
-    }
-}
-
-pub(super) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|host| {
-            let id = super::panels::plain(host["host_id"].as_str()?, 32);
-            let name = super::panels::plain(host["host"].as_str()?, 255);
-            let destination = match host["user"].as_str().filter(|u| !u.is_empty()) {
-                Some(user) => format!("{}@{name}", super::panels::plain(user, 64)),
-                None => name.clone(),
-            };
-            let label = super::panels::plain(host["label"].as_str().unwrap_or(""), 64);
-            let code = host["error"]["code"].as_str().unwrap_or("");
-            let (link, reason) = match host["state"].as_str() {
-                Some("connected") => (Link::Connected, None),
-                Some("failed" | "auth_failed") => {
-                    let link = match code {
-                        "host_key" => Link::KeyRejected,
-                        "connection_dropped" => Link::Lost,
-                        _ => Link::Failed,
-                    };
-                    let message = host["error"]["message"].as_str().unwrap_or("");
-                    (link, Some(reason_for(code, message)))
-                }
-                _ => (Link::Saved, None),
-            };
-            let text = |key: &str, max: usize| {
-                host[key]
-                    .as_str()
-                    .map(|s| super::panels::plain(s, max))
-                    .filter(|s| !s.is_empty())
-            };
-            Some(HostEntry {
-                label: if label.is_empty() {
-                    name.clone()
-                } else {
-                    label
-                },
-                id,
-                destination,
-                transport: super::panels::plain(host["transport"].as_str().unwrap_or("ssh"), 16),
-                link,
-                reason,
-                group: text("group", 48),
-                tags: host["tags"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(|t| super::panels::plain(t, 24))
-                    .filter(|t| !t.is_empty())
-                    .take(8)
-                    .collect(),
-                favorite: host["favorite"].as_bool().unwrap_or(false),
-                last_opened: host["last_opened_ms"].as_u64(),
-                forwards_open: host["forwards_open"].as_u64().unwrap_or(0).min(999) as usize,
-                forward_rules: host["forward_rules"].as_u64().unwrap_or(0).min(999) as usize,
-                agents: 0,
-            })
-        })
-        .collect()
-}
 
 // ---------------------------------------------------------------- rows and actions
 
@@ -272,16 +169,7 @@ fn panes_on(app: &App, host: Option<&HostEntry>) -> Vec<String> {
     app.panels
         .rows
         .iter()
-        .filter(|row| {
-            row.host.is_some()
-                && (row
-                    .saved_host
-                    .as_ref()
-                    .is_some_and(|saved| saved.id == host.id)
-                    || (unambiguous
-                        && row.saved_host.is_none()
-                        && row.host.as_deref() == Some(host.destination.as_str())))
-        })
+        .filter(|row| super::cx::hosts::runs_on(row, &host.id, &host.destination, unambiguous))
         .map(|row| row.pane.clone())
         .collect()
 }
