@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use seyal_core::proto::ErrorBody;
+use seyal_protocol::ErrorBody;
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::list::{Cursor, Line};
@@ -924,7 +924,7 @@ fn hosts_the_view_cannot_read_again_stay_listed_with_the_reason() {
     let host = json!({"host_id": "h1", "label": "orders-db", "host": "orders.example"});
     let mut app = opened_with(stub_with(vec![host]));
     let stub = app.cx.view.stub.as_mut().expect("stub");
-    let gone = seyal_core::proto::ErrorBody::new("unavailable", "gone");
+    let gone = seyal_protocol::ErrorBody::new("unavailable", "gone");
     stub.replies.insert("host.list".into(), Err(gone));
     app.cx_event(&json!({"kind": "host.state", "data": {"host_id": "h1"}}));
     assert_eq!(app.cx.view.data.hosts.len(), 1);

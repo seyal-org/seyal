@@ -16,7 +16,7 @@ use super::{App, Overlay, TEXT_MAX, UiRect, contains, hosts, quick_rect};
 use crate::app::backend::CallResult;
 use crate::app::connections::Link;
 use crate::app::keyboard;
-use seyal_core::proto::ErrorBody;
+use seyal_protocol::ErrorBody;
 
 #[path = "quick_a11y.rs"]
 mod a11y;

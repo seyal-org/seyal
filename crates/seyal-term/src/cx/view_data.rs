@@ -140,7 +140,7 @@ pub(super) fn read_setting(app: &mut App) {
 }
 
 /// A read failed: what was shown stays, the page says so, and it is read again shortly.
-fn could_not_read(app: &mut App, what: &str, error: &seyal_core::proto::ErrorBody) {
+fn could_not_read(app: &mut App, what: &str, error: &seyal_protocol::ErrorBody) {
     app.cx.view.data.unread = Some(super::super::unread(what, error));
     app.cx.view.retry = Some(Instant::now() + super::super::READ_RETRY);
 }

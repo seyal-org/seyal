@@ -215,7 +215,7 @@ fn cores_refusal_keeps_the_form() {
     let mut stub = stub();
     stub.replies.insert(
         "host.add".into(),
-        Err(seyal_core::proto::ErrorBody::new(
+        Err(seyal_protocol::ErrorBody::new(
             "conflict",
             "label web is already used",
         )),

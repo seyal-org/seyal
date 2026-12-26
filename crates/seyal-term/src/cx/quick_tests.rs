@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use serde_json::{Value, json};
-use seyal_core::proto::ErrorBody;
+use seyal_protocol::ErrorBody;
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::super::Show;

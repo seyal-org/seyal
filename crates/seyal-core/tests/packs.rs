@@ -295,6 +295,12 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
         "visibility?:[string], limit?, offset?, brief?}",
         "visibility?:[string], catalogued?, limit?, offset?, brief?, row?}",
     ),
+    // A cold restore names the session it found missing (#684).
+    (
+        "pane.restore",
+        "aspect_sensitive}",
+        "aspect_sensitive, expected_missing_session?:string}",
+    ),
     ("pane.multifocus", "selected}", "selected, confirm?:bool}"),
     ("tab.broadcast", "on?}", "on?, confirm?:bool}"),
     (

@@ -36,6 +36,7 @@ pub(super) mod recovery;
 #[path = "scopes.rs"]
 pub(super) mod scopes;
 #[path = "script.rs"]
+#[cfg(feature = "embedded")]
 mod script;
 #[path = "view.rs"]
 pub(super) mod view;
@@ -64,7 +65,7 @@ pub(super) const STATUS: &str = "host.status";
 pub(super) const READ_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// What a list says when Core did not answer it: never an empty list in its place.
-pub(super) fn unread(what: &str, error: &seyal_core::proto::ErrorBody) -> String {
+pub(super) fn unread(what: &str, error: &seyal_protocol::ErrorBody) -> String {
     format!(
         "Could not read {what}: {}",
         panels::plain(&error.message, 200)

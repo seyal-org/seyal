@@ -11,7 +11,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use seyal_core::proto::ErrorBody;
+use seyal_protocol::ErrorBody;
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
 use super::{

@@ -10,7 +10,7 @@ use super::{
     App, Overlay, call, current_hosts, flow, focus_pane, launch, read_hosts, read_typed, refused,
     show,
 };
-use seyal_core::proto::ErrorBody;
+use seyal_protocol::ErrorBody;
 
 /// Which pane a connect asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

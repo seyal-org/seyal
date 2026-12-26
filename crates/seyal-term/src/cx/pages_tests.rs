@@ -877,7 +877,7 @@ fn a_click_on_a_switch_in_a_host_tab_toggles_it() {
 fn failing(app: &App, name: &str) {
     let mut state = app.cx.pages.0.borrow_mut();
     let stub = state.stub.as_mut().expect("stub");
-    let busy = seyal_core::proto::ErrorBody::new("busy", "the service is busy");
+    let busy = seyal_protocol::ErrorBody::new("busy", "the service is busy");
     stub.replies.insert(name.to_owned(), Err(busy));
 }
 

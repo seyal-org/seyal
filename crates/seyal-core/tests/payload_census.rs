@@ -818,6 +818,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // Test-only file: it waits for a restored pane's program.
+    ("runtime/restore_no_shell_tests.rs", &[]),
     // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
     ("agents_api/prompt.rs", &["agent.prompt"]),
     ("childenv.rs", &[]),
