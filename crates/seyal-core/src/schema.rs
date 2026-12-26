@@ -80,7 +80,7 @@ fn infer(name: &str) -> Ty {
         "index" | "ttl_secs" | "listen_port" | "target_port" | "cols" | "rows" | "slot"
         | "percent" | "cells" | "available_cells" | "min_cells" | "limit" | "offset"
         | "gap_cells" | "timeout_ms" | "window_ms" | "now_ms" | "lines" | "count" | "min"
-        | "max" | "version" | "versions" | "port" | "pid" | "n" => Ty::Int,
+        | "max" | "version" | "port" | "pid" | "n" => Ty::Int,
         "on" | "selected" | "collapsed" | "replace" | "repeat" | "wrap" | "dry_run" | "last"
         | "unavailable" | "cancel" | "approve" | "write" | "all" | "takeover" | "deliver"
         | "case_sensitive" | "regex" => Ty::Bool,

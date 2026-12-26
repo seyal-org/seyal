@@ -1,11 +1,12 @@
 //! An agent CLI's registration of Seyal's MCP server: reading its listing, and removing the entry
 //! (`integration.unregister`). Registration itself lives in `integrations`, a layer above.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
 use crate::{
+    agent_path,
     agents::manifest::Manifest,
     runtime::{CallResult, Runtime, err, str_arg},
 };
@@ -114,9 +115,14 @@ pub fn app_launch(exe: &std::path::Path) -> std::io::Result<Vec<String>> {
 
 /// The agent CLI's listing of its MCP servers. Anything but a complete successful run is an
 /// outcome, so nothing is added or removed on a partial list.
-pub(crate) fn list_registrations(program: &str, args: &[String]) -> Result<String, Outcome> {
-    let mut list = crate::childenv::command(program);
+pub(crate) fn list_registrations(
+    executable: &Path,
+    args: &[String],
+    path: Option<&str>,
+) -> Result<String, Outcome> {
+    let mut list = agent_path::command(executable, path);
     list.args(args);
+    let program = executable.display();
     match crate::childenv::run_output(list, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
         Ok(o) if o.success() && o.complete => Ok(String::from_utf8_lossy(&o.stdout).to_string()),
         Ok(o) if o.timed_out => Err(Outcome::Failed(format!(
@@ -182,6 +188,16 @@ pub fn unregister_in(
     any_install: bool,
     preview: bool,
 ) -> (Removal, Vec<String>) {
+    unregister_on_path(manifest, agent, any_install, preview, "")
+}
+
+fn unregister_on_path(
+    manifest: &Manifest,
+    agent: &str,
+    any_install: bool,
+    preview: bool,
+    command_path: &str,
+) -> (Removal, Vec<String>) {
     let Some(km) = manifest
         .kinds
         .get(agent)
@@ -196,7 +212,11 @@ pub fn unregister_in(
     if preview {
         return (Removal::Preview, cmd);
     }
-    let entry = || match list_registrations(&program, &km.mcp_list) {
+    let Some(executable) = agent_path::find(&program, command_path) else {
+        return (Removal::NotInstalled, vec![]);
+    };
+    let path = agent_path::child_path(command_path);
+    let entry = || match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
         Ok(listed) => Ok(listed.lines().find(|l| names_entry(l)).map(str::to_string)),
         Err(Outcome::NotInstalled) => Err(Removal::NotInstalled),
         Err(Outcome::Failed(why)) => Err(Removal::Failed(why)),
@@ -216,7 +236,7 @@ pub fn unregister_in(
     if !any_install && !ours_or_gone(&line, &forms) {
         return (Removal::OtherInstall, cmd);
     }
-    let mut remove = crate::childenv::command(&cmd[0]);
+    let mut remove = agent_path::command(&executable, path.as_deref());
     remove.args(&cmd[1..]);
     let ran = crate::childenv::run_output(remove, crate::childenv::LOCAL_TIMEOUT, 1 << 20);
     let outcome = match ran {
@@ -251,7 +271,13 @@ pub(crate) fn unregister(rt: &Runtime, p: &Value) -> CallResult {
             "removing an MCP registration needs consent (mcp.grant). While it is off the shared mcp profile grants nothing; `seyalctl setup <kind> --remove --dry-run` shows the command to run yourself",
         ));
     }
-    let (removal, command) = unregister_in(&manifest, kind, p["any_install"] == true, !confirm);
+    let (removal, command) = unregister_on_path(
+        &manifest,
+        kind,
+        p["any_install"] == true,
+        !confirm,
+        &rt.setting_str("agents.command_path"),
+    );
     let mut out = json!({"kind": kind, "outcome": removal.name(), "command": command,
         "removable": removal != Removal::NotRemovable});
     if let Removal::Failed(why) = &removal {
