@@ -14,7 +14,6 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Stop the service from the palette | In release 2026.12.16, select `app.quit_all` and confirm. On the development branch, search for and choose **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card even if the running list is empty. (**Not in release 2026.12.16** applies to the development command.) Stopping ends the shells and keeps the saved layout. |
 | Restart the service or Mac | Seyal restores the saved layout and working folders. [Programs selected for automatic recovery](#choose-what-reopens-in-a-pane) can start again. Other panes open fresh shells. (**Not in release 2026.12.16** applies to automatic program recovery.) |
 
-
 On macOS, a newly started background service stays out of the Dock and app switcher. Reopen Seyal from Finder or the Dock to return to the live shells in the default runtime. This applies after the previous service hands off or stops. (**Not in release 2026.12.16**.) If an older service still appears in the Dock, quitting that entry ends its shells.
 
 ## Confirm a pane, tab, or workspace close
@@ -35,7 +34,7 @@ Named runtimes have their own service, layout, and socket. Open a named runtime 
 
 ## What survives
 
-By default, a restored pane opens a fresh shell in its saved folder. You can choose a program or an agent conversation to start automatically in that pane. (**Not in release 2026.12.16** applies to automatic program recovery.)
+After a service restart, Seyal can restore the layout and working directories with fresh shells. On the development branch, you can also choose a program or an agent conversation to start automatically in a saved pane. (**Not in release 2026.12.16** applies to automatic program recovery.)
 
 | Event | Shells and programs | Layout | After it |
 | --- | --- | --- | --- |

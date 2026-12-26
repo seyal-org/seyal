@@ -72,6 +72,21 @@ impl App {
         restore_notice::area_above(geometry.workspace, strips)
     }
 
+    pub(super) fn draw_workspace_banner(
+        &self,
+        scene: &mut gpu::UiScene,
+        geometry: &scene::Geometry,
+        colors: chrome::ChromeColors,
+        banner: Option<&str>,
+    ) -> Option<String> {
+        let message = banner?;
+        chrome::banner(scene, self.banner_area(geometry), colors, message);
+        self.service_interruption
+            .as_ref()
+            .filter(|_| Some(message) == self.restart_banner())
+            .map(|notice| notice.boot.clone())
+    }
+
     /// The strips of restored panes, over each pane's bottom edge.
     pub(super) fn draw_restore_strips(
         &self,
@@ -124,6 +139,13 @@ impl App {
             Some(notice.boot.clone())
         } else {
             None
+        }
+    }
+
+    pub(super) fn acknowledge_presented_interruption(&mut self, presented: bool) {
+        if presented && let Some(boot) = self.interruption_presented() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || acknowledge_interruption(&rt, &boot));
         }
     }
 

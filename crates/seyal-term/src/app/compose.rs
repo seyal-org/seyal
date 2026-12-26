@@ -931,14 +931,7 @@ impl App {
                     .or(self.update_notice.as_deref())
             }
         });
-        if let Some(message) = banner {
-            chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
-        }
-        let scene_interruption = self
-            .service_interruption
-            .as_ref()
-            .filter(|_| banner.is_some() && banner == self.restart_banner())
-            .map(|notice| notice.boot.clone());
+        let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
@@ -1440,10 +1433,7 @@ impl App {
             }
         }
         self.note_frame_clipped(clipped);
-        if presented && let Some(boot) = self.interruption_presented() {
-            let rt = self.rt.clone();
-            std::thread::spawn(move || restore_flow::acknowledge_interruption(&rt, &boot));
-        }
+        self.acknowledge_presented_interruption(presented);
         self.profiler.frame_end();
     }
 }
