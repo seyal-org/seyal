@@ -28,6 +28,7 @@ fn agents_across_tabs() -> PanelsState {
         workspace: "w1".into(),
         title: title.into(),
         titled: !title.is_empty(),
+        agent_title: None,
         folder: "f".into(),
         cwd: None,
         repo: None,
@@ -98,6 +99,34 @@ fn agent_rows_tell_sessions_apart_by_pane_title_not_the_shared_tab_title() {
     );
     let unique: std::collections::HashSet<_> = titles.iter().collect();
     assert_eq!(unique.len(), titles.len());
+}
+
+#[test]
+fn agent_rows_keep_status_in_the_pill_and_preserve_manual_titles() {
+    let mut state = agents_across_tabs();
+    let index = state
+        .activity
+        .agents
+        .iter()
+        .position(|a| a.name == "claude-1111")
+        .unwrap();
+    for (title, agent_title, expected) in [
+        ("⠏ Build recovery", Some("Build recovery"), "Build recovery"),
+        ("⠏", Some(""), "Claude"),
+        ("⠏ Build recovery", None, "⠏ Build recovery"),
+    ] {
+        let rows = pane_rows(&json!({"rows":[
+            {"pane":"p1","title":title,"agent_title":agent_title,"cwd":"/"}
+        ]}));
+        state.replace_pane_rows(rows);
+        assert_eq!(state.agent_labels()[index], expected);
+        assert!(
+            state
+                .item_description(super::agents::Item::Agent(index))
+                .unwrap()
+                .starts_with(&format!("Agent {expected}, Working"))
+        );
+    }
 }
 
 #[test]
@@ -263,25 +292,22 @@ fn each_agent_kind_has_its_own_icon_from_data_and_unknown_kinds_share_one() {
     use crate::app::process_manifest::Manifest;
     let shipped = Manifest::shipped();
     let kinds = [
-        "claude", "codex", "copilot", "opencode", "gemini", "amp", "droid", "pi",
+        ("claude", "monogram-cl"),
+        ("codex", "monogram-cx"),
+        ("copilot", "monogram-cp"),
+        ("opencode", "monogram-oc"),
+        ("gemini", "monogram-gm"),
+        ("amp", "monogram-am"),
+        ("droid", "monogram-dr"),
+        ("pi", "monogram-pi"),
     ];
     let glyph = |m: &Manifest, kind: &str| {
         m.lookup(&super::agents::kind_tile(m, kind).to_lowercase())
             .map(|icon| icon.glyph)
     };
-    let glyphs: std::collections::HashSet<_> =
-        kinds.iter().filter_map(|k| glyph(&shipped, k)).collect();
-    assert_eq!(
-        glyphs.len(),
-        kinds.len(),
-        "a distinct glyph per kind, not only a hue"
-    );
-    assert!(
-        glyphs
-            .iter()
-            .all(|g| !["agent", "run"].contains(&g.as_str())),
-        "none of them is the common glyph"
-    );
+    for (kind, expected) in kinds {
+        assert_eq!(glyph(&shipped, kind).as_deref(), Some(expected));
+    }
     // Kinds in no line share the one common agent glyph: a name no entry has, and the names of
     // editors that are not Core agent kinds.
     for kind in ["someone-elses-agent", "custom", "cursor", "bob"] {
@@ -452,7 +478,7 @@ fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
         assert!(
             words
                 .iter()
-                .any(|w| w == "Alpha workspace \u{b7} claude \u{b7} feat/x"),
+                .any(|w| w == "Claude in Alpha workspace \u{b7} feat/x"),
             "{pointer:?}: {words:?}"
         );
         assert!(
@@ -460,7 +486,7 @@ fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
             "{words:?}"
         );
         assert!(
-            words.iter().any(|w| w == "Needs input"),
+            words.iter().any(|w| w == "Needs you"),
             "the state word stays on a hovered row: {words:?}"
         );
     }
@@ -479,7 +505,7 @@ fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered
     let rect = [0.0, 0.0, 210.0, 700.0];
     let cases = [
         (Dot::Approval, "Needs you"),
-        (Dot::Blocked, "Needs input"),
+        (Dot::Blocked, "Needs you"),
         (Dot::Working, "Working"),
         (Dot::Background, "Background"),
         (Dot::Failed, "Failed"),
@@ -525,7 +551,7 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
         ("working", false, Value::Null, "Working"),
         ("idle", false, json!({"kind":"background"}), "Background"),
         ("blocked", false, json!({"kind":"approval"}), "Needs you"),
-        ("blocked", false, json!({"kind":"input"}), "Needs input"),
+        ("blocked", false, json!({"kind":"input"}), "Needs you"),
     ];
     for (agent_state, unseen, wait, word) in cases {
         let mut state = agents_across_tabs();
@@ -613,6 +639,7 @@ fn a_thousand_agents_with_one_title_are_told_apart_in_one_pass() {
                 pane: format!("p{i}"),
                 title: "Claude Code".into(),
                 titled: true,
+                agent_title: None,
                 folder: format!("dir{i}"),
                 ..base.clone()
             })
@@ -659,6 +686,11 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
         Some("Approval".to_owned())
     );
     assert_eq!(Status::Approval.tag(), "Needs you");
+    assert_eq!(
+        state.tab_spoken_word(&tab(Some(Status::AwaitingInput))),
+        Some("Needs input".to_owned())
+    );
+    assert_eq!(Status::AwaitingInput.tag(), "Needs you");
     // The short tag is for the visible pill only.
     assert_eq!(Status::Background(Some(3)).tag(), "Background");
 }

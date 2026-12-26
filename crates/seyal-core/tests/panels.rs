@@ -421,3 +421,57 @@ fn panel_rows_say_where_a_pane_title_came_from() {
     .unwrap();
     assert_eq!(source(&rt), "manual");
 }
+
+#[test]
+fn agent_row_title_cleans_only_the_terminal_title_substitution() {
+    let dir = repo("agent-title");
+    let folder = dir.file_name().unwrap().to_str().unwrap();
+    let rt = Runtime::new();
+    let agent = rt
+        .call(
+            "agent.start",
+            json!({"name":"worker", "kind":"standin", "placement":"tab", "cwd":dir,
+                "argv":["/bin/sh","-c",r#"while IFS= read -r title; do printf '\033]0;%s\007' "$title"; done"#]}),
+        )
+        .unwrap();
+    let pane = agent["pane"].as_str().unwrap();
+    let session = rt.session(agent["session"].as_str().unwrap()).unwrap();
+    rt.call("pane.title", json!({"pane":pane})).unwrap();
+    rt.call(
+        "settings.set",
+        json!({"key":"term.title_template","value":"✻ {tab}: {title}"}),
+    )
+    .unwrap();
+
+    for (terminal_title, task) in [
+        (format!("⠏ Build recovery | {folder}"), "Build recovery"),
+        (
+            "✳ Build recovery | details".to_owned(),
+            "Build recovery | details",
+        ),
+    ] {
+        session.write_raw(format!("{terminal_title}\n").into_bytes());
+        let title = format!("✻ worker: {terminal_title}");
+        let row = wait_for_row(&rt, pane, |row| row["title"] == title);
+        assert_eq!(row["agent_title"], format!("✻ worker: {task}"));
+        let titles = rt.call("pane.titles", json!({})).unwrap();
+        let raw = titles
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["pane"] == pane)
+            .unwrap();
+        assert_eq!(raw["terminal_title"], terminal_title);
+        assert!(raw.get("agent_title").is_none());
+    }
+
+    rt.call(
+        "pane.title",
+        json!({"pane":pane,"title":format!("⠏ Manual | {folder}")}),
+    )
+    .unwrap();
+    let row = wait_for_row(&rt, pane, |row| row["title_source"] == "manual");
+    assert_eq!(row["title"], format!("⠏ Manual | {folder}"));
+    assert!(row.get("agent_title").is_none());
+    let _ = common::remove_own(dir);
+}
