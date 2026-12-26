@@ -22,18 +22,28 @@ pub(crate) struct TypedSsh {
     pub plain: bool,
 }
 
+/// A value that is run again: never cut.
+fn whole(value: &Value) -> Option<String> {
+    value.as_str().map(super::name).filter(|s| !s.is_empty())
+}
+
 impl TypedSsh {
     pub(super) fn parse(typed: &Value) -> Option<Self> {
         let typed_id = typed["typed_id"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 64)
             .map(str::to_owned);
+        let user = match typed["user"].as_str().filter(|user| !user.is_empty()) {
+            // Without the user it would be another sign-in, so the whole address goes.
+            Some(_) => Some(whole(&typed["user"])?),
+            None => None,
+        };
         Some(Self {
             typed_id,
             replay: typed["replay"] != false,
             plain: typed["plain"] == true,
-            destination: opt(&typed["destination"], 255)?,
-            user: opt(&typed["user"], 64),
+            destination: whole(&typed["destination"])?,
+            user,
             port: typed["port"]
                 .as_u64()
                 .and_then(|port| u16::try_from(port).ok())
@@ -76,14 +86,22 @@ mod tests {
     #[test]
     fn a_row_parses_typed_ssh_and_ended_bounded() {
         let typed = TypedSsh::parse(
-            &json!({"destination": "h.example\u{1b}[31m", "user": "x".repeat(500),
+            &json!({"destination": "h.example\u{1b}[31m", "user": "x\u{1b}",
             "port": 70000, "saved_label": null}),
         )
         .unwrap();
         assert!(!typed.destination.contains('\u{1b}'));
-        assert!(typed.user.is_some_and(|u| u.chars().count() <= 65));
+        assert!(typed.user.is_some_and(|u| !u.contains('\u{1b}')));
         assert_eq!((typed.port, typed.saved_label), (None, None));
         assert_eq!(TypedSsh::parse(&json!({"user": "me"})), None);
+        // Never cut, and never without the user it named.
+        let long = "x".repeat(256);
+        for row in [
+            json!({"destination": long}),
+            json!({"destination": "h.example", "user": long}),
+        ] {
+            assert_eq!(TypedSsh::parse(&row), None);
+        }
         let ended =
             Ended::parse(&json!({"reason": "no_answer", "at_ms": 5, "host_id": "h1"})).unwrap();
         assert_eq!((ended.reason.as_str(), ended.at_ms), ("no_answer", 5));

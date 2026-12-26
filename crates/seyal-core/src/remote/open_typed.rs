@@ -34,7 +34,7 @@ impl Runtime {
             let hosts = self.rx().hosts.locked();
             ssh_text::suggested_name(&read.host, |n| hosts.profiles.iter().any(|x| x.label == n))
         };
-        let saved_host_id = match self.saved_matches(&destination(&read)).as_slice() {
+        let saved_host_id = match self.saved_matches(&destination(&read), true).as_slice() {
             [(id, ..)] => Some(id.clone()),
             _ => None,
         };

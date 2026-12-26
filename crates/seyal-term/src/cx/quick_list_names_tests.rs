@@ -27,6 +27,36 @@ fn saved_hosts_that_differ_only_in_case_are_never_picked_for_each_other() {
     );
 }
 
+/// ssh reads a bare word as an alias, exactly as written: `Db` and `db` are two machines. A DNS
+/// name is one in any case.
+#[test]
+fn saved_hosts_whose_bare_addresses_differ_only_in_case_are_told_apart() {
+    let fleet = [saved("h1", "one", "Db"), saved("h2", "two", "db")];
+    for pill in [false, true] {
+        for (text, want) in [
+            ("Db", Some("h1")),
+            ("db", Some("h2")),
+            ("DB", None),
+            ("deploy@db", Some("h2")),
+            ("deploy@DB", None),
+        ] {
+            let mut app = typed_into(hosts(&fleet), pill, text);
+            let got = match default_of(&app) {
+                Some(Target::Host(id)) => Some(id),
+                _ => None,
+            };
+            assert_eq!(got.as_deref(), want, "{text} {pill}");
+            if want.is_none() {
+                enter(&mut app, ModifiersState::empty());
+                assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+            }
+        }
+    }
+    let dns = [saved("h1", "one", "Db.example")];
+    let app = typed_into(hosts(&dns), false, "deploy@dB.example");
+    assert_eq!(default_of(&app), Some(Target::Host("h1".into())));
+}
+
 #[test]
 fn config_aliases_and_contexts_that_differ_only_in_case_are_told_apart() {
     let config = json!({"candidates": [

@@ -1075,6 +1075,18 @@ fn a_search_between_names_that_differ_only_in_case_follows_the_exact_one() {
     }
 }
 
+#[test]
+fn a_search_between_bare_addresses_that_differ_only_in_case_follows_the_exact_one() {
+    let host = |id: &str, name: &str| json!({"host_id": id, "label": id, "host": name});
+    let mut app = opened_with(stub_with(vec![host("h1", "Db"), host("h2", "db")]));
+    for (text, want) in [("db", Some("h2")), ("Db", Some("h1")), ("DB", None)] {
+        app.cx.view.query = text.to_owned();
+        changed(&mut app);
+        let want = want.map(|id| Cursor::Host(id.into()));
+        assert_eq!(list::cursor(&app), want, "{text}");
+    }
+}
+
 /// Core reads a group whole and without regard to case, beyond ASCII too: so does the question
 /// before a change takes a protection away.
 #[test]

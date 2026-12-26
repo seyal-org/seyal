@@ -208,6 +208,22 @@ pub(crate) struct Context {
     pub cluster: Option<String>,
     pub user: Option<String>,
     pub namespace: Option<String>,
+    /// Why nothing may be opened or read on it: one of its names is over [`MAX_NAME`]. Using it
+    /// without that name would silently take another cluster, user or namespace.
+    pub unusable: Option<&'static str>,
+}
+
+impl Context {
+    /// Refuses a context that cannot be used as written.
+    fn usable(&self) -> Result<(), crate::proto::ErrorBody> {
+        match self.unusable {
+            None => Ok(()),
+            Some(why) => Err(err(
+                "invalid_params",
+                format!("context {} cannot be used: {why}", self.name),
+            )),
+        }
+    }
 }
 
 /// What Seyal keeps of `kubectl config view -o json`.
@@ -215,13 +231,17 @@ pub(crate) struct Context {
 pub(crate) struct View {
     pub current: Option<String>,
     pub contexts: Vec<Context>,
-    /// Contexts left out: beyond the count cap, or named longer than the name cap.
+    /// Contexts left out: beyond the count cap.
     pub omitted: usize,
 }
 
 impl View {
+    /// The context called `name`, a usable one first.
     fn context(&self, name: &str) -> Option<&Context> {
-        self.contexts.iter().find(|c| c.name == name)
+        let named = || self.contexts.iter().filter(|c| c.name == name);
+        named()
+            .find(|c| c.unusable.is_none())
+            .or_else(|| named().next())
     }
 }
 
@@ -254,18 +274,31 @@ pub(crate) fn parse_view(bytes: &[u8], limit: usize) -> Option<View> {
     let total = all.iter().filter(|c| !c.name.is_empty()).count();
     let contexts: Vec<Context> = all
         .into_iter()
-        .filter(|c| !c.name.is_empty() && c.name.len() <= MAX_NAME)
+        .filter(|c| !c.name.is_empty())
         .take(limit)
         .map(|c| {
             let ctx = c.context;
             let (cluster, user, namespace) = ctx
                 .map(|x| (x.cluster, x.user, x.namespace))
                 .unwrap_or_default();
+            let over = |s: &Option<String>| s.as_ref().is_some_and(|s| s.len() > MAX_NAME);
+            let unusable = if c.name.len() > MAX_NAME {
+                Some("its name is over 253 bytes")
+            } else if over(&cluster) {
+                Some("its cluster name is over 253 bytes")
+            } else if over(&user) {
+                Some("its user name is over 253 bytes")
+            } else if over(&namespace) {
+                Some("its namespace is over 253 bytes")
+            } else {
+                None
+            };
             Context {
-                name: c.name,
+                name: shown(c.name),
                 cluster: name(cluster),
                 user: name(user),
                 namespace: name(namespace),
+                unusable,
             }
         })
         .collect();
@@ -274,6 +307,20 @@ pub(crate) fn parse_view(bytes: &[u8], limit: usize) -> Option<View> {
         omitted: total - contexts.len(),
         contexts,
     })
+}
+
+/// A context's name as listed. One over the limit is cut for display only: its context is
+/// unusable, so the cut name never reaches kubectl.
+fn shown(mut name: String) -> String {
+    if name.len() > MAX_NAME {
+        let mut end = MAX_NAME - '\u{2026}'.len_utf8();
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        name.truncate(end);
+        name.push('\u{2026}');
+    }
+    name
 }
 
 /// Where the kubeconfig list came from.
@@ -356,11 +403,18 @@ fn contexts_reply(
     let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.exists()).collect();
     json!({
         "current_context": view.current,
-        "contexts": view.contexts.iter().map(|c| json!({
-            "name": c.name, "cluster": c.cluster, "user": c.user,
-            "namespace": c.namespace,
-            "current": view.current.as_deref() == Some(c.name.as_str()),
-        })).collect::<Vec<_>>(),
+        "contexts": view.contexts.iter().map(|c| {
+            let mut row = json!({
+                "name": c.name, "cluster": c.cluster, "user": c.user,
+                "namespace": c.namespace,
+                "current": view.current.as_deref() == Some(c.name.as_str()),
+            });
+            if let Some(why) = c.unusable {
+                row["unusable"] = json!(why);
+            }
+            row
+        }).collect::<Vec<_>>(),
+        "unusable": view.contexts.iter().filter(|c| c.unusable.is_some()).count(),
         "kubeconfig": paths,
         "kubeconfig_source": source.name(),
         "missing": missing,
@@ -520,7 +574,10 @@ impl Runtime {
         }
         let a: Open = params(p)?;
         if a.context.is_empty() || a.context.len() > MAX_NAME || a.context.contains('\0') {
-            return Err(err("invalid_params", "context must name a context"));
+            return Err(err(
+                "invalid_params",
+                "context must name a context, at most 253 bytes",
+            ));
         }
         if let Some(ns) = &a.namespace
             && !namespace_ok(ns)
@@ -543,6 +600,7 @@ impl Runtime {
                 format!("no context {} in your kubeconfig", a.context),
             )
         })?;
+        ctx.usable()?;
         if a.namespace.is_some() && (ctx.cluster.is_none() || ctx.user.is_none()) {
             return Err(err(
                 "invalid_params",
@@ -718,13 +776,15 @@ mod tests {
                     name: "dev".into(),
                     cluster: Some("c".into()),
                     user: Some("u".into()),
-                    namespace: Some("a".into())
+                    namespace: Some("a".into()),
+                    unusable: None
                 },
                 Context {
                     name: "bare".into(),
                     cluster: None,
                     user: None,
-                    namespace: None
+                    namespace: None,
+                    unusable: None
                 },
             ]
         );
@@ -749,6 +809,7 @@ mod tests {
                     cluster: Some(long.clone()),
                     user: Some(long.clone()),
                     namespace: Some(long.clone()),
+                    unusable: Some("its namespace is over 253 bytes"),
                 })
                 .collect(),
             omitted: usize::MAX,

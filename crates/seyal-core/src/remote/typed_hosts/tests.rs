@@ -34,8 +34,8 @@ fn fifty_entries_at_most_newest_first_and_a_repeat_only_moves_up() {
     assert!(!names(&t).contains(&"h0"), "the oldest is dropped");
     let (id, first) = (t.entries[49].id.clone(), t.entries[49].first_ms);
     assert!(valid_id(&id), "{id}");
-    // The same host in another case is the same entry.
-    t.note(route("H1"), true, true, 5000);
+    // The same name moves up; in another case it is another ssh alias.
+    t.note(route("h1"), true, true, 5000);
     assert_eq!(t.entries.len(), 50);
     assert_eq!(t.entries[0].id, id);
     assert_eq!((t.entries[0].first_ms, t.entries[0].last_ms), (first, 5000));

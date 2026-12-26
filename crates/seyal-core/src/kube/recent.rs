@@ -74,7 +74,10 @@ impl Runtime {
     /// The remembered items whose context `view` still lists.
     pub(super) fn kube_recent(&self, view: &View) -> Vec<Item> {
         let mut items = items(&self.rx().kube_recent.locked().1);
-        items.retain(|i| view.context(&i.context).is_some());
+        items.retain(|i| {
+            view.context(&i.context)
+                .is_some_and(|c| c.unusable.is_none())
+        });
         items
     }
 }
@@ -128,11 +131,14 @@ mod tests {
         assert_eq!(r.1.len(), 30);
         assert_eq!(pairs(&r)[0], pair("c30", None));
         assert!(!pairs(&r).contains(&pair("c0", None)), "the oldest went");
+        // A context that differs only in case is another one.
+        note(&mut r, "C5", None, 99);
+        assert!(pairs(&r).contains(&pair("c5", None)));
         note(&mut r, "c5", None, 100);
         note(&mut r, "c5", Some("web"), 101);
         assert_eq!(
             pairs(&r)[..3],
-            [pair("c5", Some("web")), pair("c5", None), pair("c30", None)]
+            [pair("c5", Some("web")), pair("c5", None), pair("C5", None)]
         );
         assert_eq!(r.1.len(), 30);
         assert_eq!(load(&d, None).1, r.1);

@@ -280,15 +280,15 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
 fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
     let query = app.cx.view.query.trim();
     let lower = query.to_lowercase();
-    // A label that differs from the text only in case.
+    // A name or an address that differs from the text only in case. Asked only when nothing is
+    // the text itself.
     let other_case = |line: &Line| match line {
         Line::Host(h) => {
-            h.label != query
-                && h.label.to_lowercase() == lower
-                && !hosts::another_user(query, h.user.as_deref())
-                && !hosts::same_address(query, &h.address)
-                && !h.host.eq_ignore_ascii_case(query)
+            h.label.to_lowercase() == lower && !hosts::another_user(query, h.user.as_deref())
+                || h.host.to_lowercase() == lower
+                || hosts::near_address(query, &h.address)
         }
+        Line::Typed(t) => hosts::near_address(query, &t.display),
         _ => false,
     };
     let rank = |line: &Line| -> Option<u8> {
@@ -296,7 +296,7 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
             Line::Host(h) => {
                 if h.label == query && !hosts::another_user(query, h.user.as_deref())
                     || hosts::same_address(query, &h.address)
-                    || h.host.eq_ignore_ascii_case(query)
+                    || hosts::same_host(query, &h.host)
                 {
                     return Some(0);
                 }

@@ -414,7 +414,7 @@ fn a_local_pane_and_an_unknown_location_have_no_menu() {
 #[test]
 fn hostile_destinations_are_cleaned() {
     let (mut app, _) = window();
-    let long = format!("a\u{1b}]0;x\u{7}\u{202e}{}", "b".repeat(900));
+    let long = format!("a\u{1b}]0;x\u{7}\u{202e}{}", "b".repeat(200));
     typed(&mut app, &long, Some("de\u{2066}ploy"), None);
     assert!(press_chip(&mut app));
     let said = format!(

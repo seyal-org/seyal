@@ -573,3 +573,39 @@ fn a_typed_line_is_plain_only_with_nothing_beyond_user_host_and_port() {
         assert!(!plain(argv), "{argv:?}");
     }
 }
+
+#[test]
+fn names_that_differ_only_in_case_are_two_entries_and_bind_their_own_pane() {
+    let (r, _) = runtime("case");
+    r.remember_typed(&front("s1", 31, &["ssh", "Web"]));
+    let mut second = front("s2", 40, &["ssh", "web"]);
+    second.row.pid = SSH + 1;
+    second.group = SSH + 1;
+    r.remember_typed(&second);
+    let list = hosts(&r);
+    let mut names: Vec<&str> = list.iter().map(|e| e["host"].as_str().unwrap()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Web", "web"], "{list:?}");
+    for name in ["Web", "web"] {
+        let (id, ..) = r.typed_route_fields(&words(&["ssh", name]));
+        let entry = list.iter().find(|e| e["host"] == name).unwrap();
+        assert_eq!(id.as_deref(), entry["id"].as_str(), "{name}");
+    }
+    assert_eq!(r.typed_route_fields(&words(&["ssh", "WEB"])).0, None);
+}
+
+#[test]
+fn a_saved_alias_in_another_case_does_not_stop_a_name_being_remembered() {
+    let (r, _) = runtime("case-saved");
+    r.call("host.add", json!({"label": "w", "host": "web"}))
+        .unwrap();
+    r.remember_typed(&front("s1", 31, &["ssh", "Web"]));
+    assert_eq!(hosts(&r)[0]["host"], "Web");
+}
+
+#[test]
+fn long_names_are_kept_whole() {
+    let long = format!("{}.example", "a".repeat(247));
+    let e = remembered("long", &["ssh", &long]);
+    assert_eq!(e["host"], long.as_str());
+}

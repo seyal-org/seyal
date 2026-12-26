@@ -317,14 +317,40 @@ pub(in crate::app) fn another_user(text: &str, user: Option<&str>) -> bool {
         .is_some_and(|(typed, _)| user != Some(typed))
 }
 
-/// `[user@]host[:port]` against the same: the user and the port exactly, the host without regard
-/// to case.
+/// The same host: a DNS name or a number in any case, a bare word only as written, since ssh
+/// reads it as an alias.
+pub(in crate::app) fn same_host(a: &str, b: &str) -> bool {
+    let a = a.trim_end_matches('.');
+    let b = b.trim_end_matches('.');
+    a == b || a.contains(['.', ':']) && a.to_lowercase() == b.to_lowercase()
+}
+
+/// `[user@]host[:port]` against the same: the user and the port exactly, the host as
+/// [`same_host`].
 pub(in crate::app) fn same_address(typed: &str, address: &str) -> bool {
-    let parts = |text: &str| match text.rsplit_once('@') {
-        Some((user, host)) => (Some(user.to_owned()), host.to_lowercase()),
-        None => (None, text.to_lowercase()),
+    compare(typed, address, same_host)
+}
+
+/// The same address but for the case of its host.
+pub(in crate::app) fn near_address(typed: &str, address: &str) -> bool {
+    compare(typed, address, |a, b| a.to_lowercase() == b.to_lowercase())
+}
+
+fn compare(a: &str, b: &str, host: fn(&str, &str) -> bool) -> bool {
+    let parts = |text: &str| {
+        let (user, rest) = match text.rsplit_once('@') {
+            Some((user, rest)) => (Some(user.to_owned()), rest),
+            None => (None, text),
+        };
+        // `name:22`; more than one colon is an IPv6 address.
+        let (name, port) = match rest.split_once(':') {
+            Some((name, port)) if !port.contains(':') => (name, Some(port.to_owned())),
+            _ => (rest, None),
+        };
+        (user, port, name.to_owned())
     };
-    parts(typed) == parts(address)
+    let (a, b) = (parts(a), parts(b));
+    (a.0, a.1) == (b.0, b.1) && host(&a.2, &b.2)
 }
 
 /// Whether every word of `query` is in one of `fields`: 0 when each starts one (or starts a word

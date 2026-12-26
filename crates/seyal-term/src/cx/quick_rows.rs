@@ -583,14 +583,20 @@ fn names_exactly(
     query: &str,
     address: Option<&Address>,
 ) -> Option<u8> {
-    let bare = |host: &str| host.trim_end_matches('.').to_lowercase();
     let address = address.filter(|a| a.plain);
     let signs_in = |user: Option<&String>| {
         address.is_none_or(|a| a.user.as_ref().is_none_or(|u| user == Some(u)))
     };
-    let parts = |host: &str, user: Option<&String>, port: u16| {
-        address.is_some_and(|a| bare(host) == bare(&a.host) && a.port.is_none_or(|p| port == p))
-            && signs_in(user)
+    // How the text gives `shown`, or the same host, user and port once it has been read.
+    let addressed = |shown: &str, host: &str, user: Option<&String>, port: u16| {
+        let read = address.filter(|a| a.port.is_none_or(|p| port == p) && signs_in(user));
+        if hosts::same_address(query, shown)
+            || read.is_some_and(|a| hosts::same_host(&a.host, host))
+        {
+            return Some(BY_ADDRESS);
+        }
+        let near = |a: &Address| a.host.to_lowercase() == host.to_lowercase();
+        (hosts::near_address(query, shown) || read.is_some_and(near)).then_some(OTHER_CASE)
     };
     // A name is the text itself; one that differs only in case is told apart ([`named_line`]).
     let lower = query.to_lowercase();
@@ -610,20 +616,22 @@ fn names_exactly(
             if name == Some(BY_NAME) {
                 return name;
             }
-            if hosts::same_address(query, &h.address) || parts(&h.host, h.user.as_ref(), h.port) {
-                return Some(BY_ADDRESS);
+            let by_address = addressed(&h.address, &h.host, h.user.as_ref(), h.port);
+            if by_address == Some(BY_ADDRESS) {
+                return by_address;
             }
             // Never one that would sign in as another user than the one typed.
             let saved = address.and_then(|a| a.saved_host_id.as_ref());
             if saved == Some(id) && signs_in(h.user.as_ref()) {
                 return Some(AS_CORE_READS);
             }
-            name
+            name.or(by_address)
         }),
-        Target::Typed(id) => data.typed.iter().find(|t| t.id == *id).and_then(|t| {
-            (hosts::same_address(query, &t.display) || parts(&t.host, t.user.as_ref(), t.port))
-                .then_some(BY_ADDRESS)
-        }),
+        Target::Typed(id) => data
+            .typed
+            .iter()
+            .find(|t| t.id == *id)
+            .and_then(|t| addressed(&t.display, &t.host, t.user.as_ref(), t.port)),
         Target::Config(alias, _) => data
             .config
             .iter()

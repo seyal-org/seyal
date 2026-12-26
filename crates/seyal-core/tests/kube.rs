@@ -915,3 +915,58 @@ fn a_label_goes_when_the_pane_leaves_its_context_and_a_protected_one_stays() {
         });
     }
 }
+
+#[test]
+fn a_context_with_a_name_over_the_limit_is_listed_unusable_and_refused() {
+    let d = dir("over-limit");
+    let r = recent_rt(&d, &[]);
+    let long = "x".repeat(254);
+    let entry = |name: &str, cluster: &str, user: &str, namespace: &str| json!({"name": name, "context": {"cluster": cluster, "user": user, "namespace": namespace}});
+    let listing = json!({"contexts": [
+        entry("fine", "c", "u", "own"),
+        entry("ns", "c", "u", &long),
+        entry("cl", &long, "u", "own"),
+        entry("us", "c", &long, "own"),
+        entry(&long, "c", "u", "own"),
+    ]});
+    std::fs::write(d.join("cfg.yaml.view"), listing.to_string()).unwrap();
+    let v = ok(&r, "kube.contexts", json!({}));
+    let rows = v["contexts"].as_array().unwrap();
+    assert_eq!(rows.len(), 5, "{v}");
+    assert_eq!((&v["unusable"], &v["omitted"]), (&json!(4), &json!(0)));
+    assert!(rows[0].get("unusable").is_none(), "{v}");
+    for (row, word) in rows[1..]
+        .iter()
+        .zip(["namespace", "cluster", "user", "name"])
+    {
+        let why = row["unusable"].as_str().unwrap_or_default();
+        assert!(why.contains(word) && why.contains("253"), "{row}");
+    }
+    let shown = rows[4]["name"].as_str().unwrap();
+    assert!(shown.len() <= 253 && shown.ends_with('\u{2026}'), "{shown}");
+    let panes = |r: &Arc<Runtime>| ok(r, "session.list", json!({})).as_array().unwrap().len();
+    let before = panes(&r);
+    for name in ["ns", "cl", "us", shown, &long] {
+        for (action, p) in [
+            ("kube.open_pane", json!({"context": name})),
+            (
+                "kube.open_pane",
+                json!({"context": name, "namespace": "given"}),
+            ),
+            ("kube.pods", json!({"context": name})),
+            ("kube.exec_pane", json!({"context": name, "pod": "web-0"})),
+            ("kube.logs_pane", json!({"context": name, "pod": "web-0"})),
+            (
+                "kube.port_forward",
+                json!({"context": name, "target": "pod/web-0", "ports": ["8080:80"]}),
+            ),
+        ] {
+            let e = r.call(action, p).unwrap_err();
+            assert_eq!(e.code, "invalid_params", "{action} {name}: {}", e.message);
+            assert!(e.message.contains("253"), "{action}: {}", e.message);
+        }
+    }
+    assert_eq!(panes(&r), before, "nothing was started");
+    let log = std::fs::read_to_string(d.join("kubectl.log")).unwrap();
+    assert!(!log.contains("get pods"), "{log}");
+}
