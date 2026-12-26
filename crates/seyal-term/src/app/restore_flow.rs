@@ -15,6 +15,13 @@ pub(super) struct InterruptionNotice {
     phase: NoticePhase,
 }
 
+pub(super) fn acknowledge_interruption(rt: &Backend, boot: &str) {
+    let _ = rt.call_background(
+        "notice.claim",
+        json!({"notice":"service-interruption","expected_boot":boot}),
+    );
+}
+
 impl App {
     /// A click on a restored pane's strip: Dismiss clears it, the rest of the strip is used up so
     /// the click does not reach the terminal beneath. True when the click was the strip's.
@@ -118,6 +125,13 @@ impl App {
         } else {
             None
         }
+    }
+
+    pub(super) fn presented_interruption(&self) -> Option<&str> {
+        self.service_interruption
+            .as_ref()
+            .filter(|notice| notice.phase != NoticePhase::Pending)
+            .map(|notice| notice.boot.as_str())
     }
 
     pub(super) fn dismiss_restart_banner(&mut self) {

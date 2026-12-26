@@ -1433,12 +1433,7 @@ impl App {
         self.note_frame_clipped(clipped);
         if presented && let Some(boot) = self.interruption_presented() {
             let rt = self.rt.clone();
-            std::thread::spawn(move || {
-                let _ = rt.call_background(
-                    "notice.claim",
-                    json!({"notice":"service-interruption","expected_boot":boot}),
-                );
-            });
+            std::thread::spawn(move || restore_flow::acknowledge_interruption(&rt, &boot));
         }
         self.profiler.frame_end();
     }

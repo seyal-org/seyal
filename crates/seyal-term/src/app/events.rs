@@ -745,8 +745,18 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.health_pending = true;
             let rt = self.rt.clone();
+            let presented = self.presented_interruption().map(str::to_owned);
             std::thread::spawn(move || {
                 let health = health_banner::read(|m| rt.call_background(m, json!({})).ok());
+                // Retry if the acknowledgment sent on presentation did not reach Core.
+                if let Some(boot) = presented
+                    && health
+                        .as_ref()
+                        .and_then(|h| h["service_interruption"].as_str())
+                        == Some(boot.as_str())
+                {
+                    restore_flow::acknowledge_interruption(&rt, &boot);
+                }
                 let restarts = rt.restarts();
                 let _ = proxy.send_event(UserEvent::Continuity(restarts, restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));

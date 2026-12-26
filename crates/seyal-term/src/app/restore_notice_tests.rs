@@ -211,6 +211,7 @@ fn an_interruption_notice_survives_input_until_drawn() {
     app.observe_service_interruption(Some("current-service"));
     app.scene_interruption = Some("previous-service".into());
     assert_eq!(app.interruption_presented(), None);
+    assert_eq!(app.presented_interruption(), None);
     app.dismiss_restart_banner();
     assert_eq!(
         app.restart_banner(),
@@ -229,6 +230,11 @@ fn an_interruption_notice_survives_input_until_drawn() {
     app.dismiss_restart_banner();
     app.observe_service_interruption(Some("current-service"));
     assert_eq!(app.restart_banner(), None);
+    assert_eq!(
+        app.presented_interruption(),
+        Some("current-service"),
+        "a failed acknowledgment can still be retried"
+    );
     assert!(app.health.text().unwrap().starts_with("1 pane could not"));
 }
 
