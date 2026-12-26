@@ -70,8 +70,8 @@ export function CellField() {
     setLayer('static');
     if (decideMode({ webgl2: typeof WebGL2RenderingContext !== 'undefined', motion: motionRef.current, lost: false }) === 'fallback') return;
     void whenReady(host, () => cancelled)
-      .then(() => Promise.all([import('./renderer'), import('@site/langs.ts')]))
-      .then(([{ CellFieldRenderer: Renderer }, { LANGS }]) => {
+      .then(() => Promise.all([import('./renderer'), import('@site/public-langs.ts')]))
+      .then(([{ CellFieldRenderer: Renderer }, { PUBLIC_LANGS }]) => {
         if (cancelled) return;
         const cv = document.createElement('canvas');
         cv.className = styles.herogl ?? '';
@@ -84,7 +84,7 @@ export function CellField() {
           host,
           canvas: cv,
           tip: tipRef.current,
-          langs: LANGS,
+          langs: PUBLIC_LANGS,
           motion: motionRef.current,
           onDrawn: () => setLayer('canvas'),
           onLost: () => {

@@ -178,9 +178,13 @@ test.describe('keyboard and structure', () => {
     await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
     await expect(page.getByRole('navigation', { name: 'Footer' })).toBeVisible();
     await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
-    // `main @ <sha>` when the build had Git metadata, the documented fallback `main` when it had none.
-    const { buildCommit } = JSON.parse(readFileSync(join(process.cwd(), 'site', 'generated', 'releases.json'), 'utf8')) as { buildCommit: string | null };
-    await expect(page.getByText(buildCommit ? `Describes build: main @ ${buildCommit}` : 'Describes build: main', { exact: true })).toBeVisible();
+    const { buildCommit, releases } = JSON.parse(readFileSync(join(process.cwd(), 'site', 'generated', 'releases.json'), 'utf8')) as {
+      buildCommit: string | null;
+      releases: { tag: string; state: string }[];
+    };
+    const publicRelease = releases.find((release) => release.state === 'stable' || release.state === 'beta');
+    const label = publicRelease?.tag ?? (buildCommit ? `main @ ${buildCommit}` : 'main');
+    await expect(page.getByText(`Describes build: ${label}`, { exact: true })).toBeVisible();
   });
 
   test('targets are at least 44px and nothing overflows at 390px', async ({ page }) => {

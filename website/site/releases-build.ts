@@ -1,5 +1,5 @@
 import { RELEASE_TABLE, parseStateTable, type StateTable } from './release-states.ts';
-import { TAG_PATTERN, parseReleases, type Release, type ReleasesData } from './releases-schema.ts';
+import { TAG_PATTERN, compareReleaseOrder, parseReleases, type Release, type ReleasesData } from './releases-schema.ts';
 
 // Builds the release data from what Git reports. Pure: scripts/make-releases.mjs supplies the Git reader,
 // tests supply fakes. The output depends only on the tags, their commits and the committed state table,
@@ -42,7 +42,7 @@ export function buildReleasesData(
     );
   }
   const releases: Release[] = [];
-  for (const tag of [...gitTags].sort().reverse()) {
+  for (const tag of gitTags) {
     const info = git.tagInfo(tag);
     if (!info) throw new Error(`cannot resolve tag ${tag}`);
     const entry = table[tag];
@@ -55,5 +55,6 @@ export function buildReleasesData(
       ...(entry.notes && entry.notes.length > 0 ? { notes: [...entry.notes] } : {}),
     });
   }
+  releases.sort((a, b) => compareReleaseOrder(b, a));
   return parseReleases({ schema: 1, buildCommit: git.head(), releases });
 }
