@@ -490,8 +490,19 @@ pub(super) fn accessibility_tree(
                 focus_node = Some(run);
             }
             nodes.push((cancel, c));
+            members.push(cancel);
+            if let Some(label) = &form.also {
+                let id = take();
+                let mut also = Node::new(Role::Button);
+                also.set_label(safe_text(label, 80));
+                if Some(form.focus) == form.also_stop() {
+                    focus_node = Some(id);
+                }
+                nodes.push((id, also));
+                members.push(id);
+            }
             nodes.push((run, r));
-            members.extend([cancel, run]);
+            members.push(run);
             let mut dialog = Node::new(Role::Dialog);
             dialog.set_label(safe_text(&form.title, 200));
             dialog.set_children(members);

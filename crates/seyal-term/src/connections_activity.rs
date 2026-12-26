@@ -133,6 +133,131 @@ impl State {
     }
 }
 
+/// One record as the Activity page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Line {
+    /// `You`, the grant's label, or `Seyal`.
+    pub who: String,
+    pub agent: bool,
+    pub host: String,
+    pub what: String,
+    /// The command itself, not words about it.
+    pub command: bool,
+    pub outcome: String,
+    pub kind: Outcome,
+    pub time_ms: u64,
+}
+
+fn leaf(path: &str) -> &str {
+    path.trim_end_matches('/')
+        .rsplit('/')
+        .next()
+        .unwrap_or(path)
+}
+
+fn folder(path: &str) -> &str {
+    match path.rsplit_once('/') {
+        Some(("", _)) => "/",
+        Some((folder, _)) => folder,
+        None => path,
+    }
+}
+
+/// The listen port in the ssh flag words of a `forward.open` record.
+fn forward_port(command: &str) -> Option<u16> {
+    let spec = command.split_whitespace().nth(1)?;
+    let mut parts = spec.split(':');
+    let first = parts.next()?;
+    first.parse().ok().or_else(|| parts.next()?.parse().ok())
+}
+
+/// What a record says was done: words for what Seyal does itself, else the command.
+fn what_words(action: &str, command: &str) -> (String, bool) {
+    let words = match action {
+        "host.copy_to" => command.strip_prefix("upload ").and_then(|c| {
+            let (from, to) = c.split_once(" -> ")?;
+            // A target that names the file says its folder; a folder says itself.
+            let into = if leaf(to) == leaf(from) {
+                folder(to)
+            } else {
+                to
+            };
+            Some(format!("Uploaded {} to {into}", leaf(from)))
+        }),
+        "host.copy_from" => command.strip_prefix("download ").and_then(|c| {
+            let (from, _) = c.split_once(" -> ")?;
+            Some(format!("Downloaded {}", leaf(from)))
+        }),
+        "forward.open" => forward_port(command).map(|p| format!("Turned on forward {p}")),
+        "forward.close" => Some("Turned off a forward".to_owned()),
+        "remote.open_session"
+        | "remote.open_typed"
+        | "remote.reopen_session"
+        | "remote.session" => Some("Opened a pane".to_owned()),
+        "host.check" => Some("Tested the connection".to_owned()),
+        "host.install_key" => Some("Installed a key".to_owned()),
+        "host.ports" => Some("Listed the ports".to_owned()),
+        _ => None,
+    };
+    match words {
+        Some(words) => (words, false),
+        None if command.is_empty() => (action.to_owned(), false),
+        None => (command.to_owned(), true),
+    }
+}
+
+/// The page's rows of an `activity.remote_list` answer. `labels` names grants by their id. Only
+/// the fields named here are read: output and pane input are never shown.
+pub(super) fn page_lines(value: &Value, labels: &[(String, String)]) -> Vec<Line> {
+    let records = parse(value, 0);
+    let entries = value["entries"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    records
+        .into_iter()
+        .filter_map(|record| {
+            let entry = entries
+                .iter()
+                .find(|e| e["seq"].as_u64() == Some(record.seq))?;
+            let caller = &entry["caller"];
+            let grant = || {
+                let id = caller["grant"].as_str().unwrap_or("");
+                labels
+                    .iter()
+                    .find(|(token, _)| token == id)
+                    .map_or_else(|| plain(id, 48), |(_, label)| label.clone())
+            };
+            let (who, agent) = match caller["kind"].as_str() {
+                Some("person") => ("You".to_owned(), false),
+                Some("agent") => (grant(), true),
+                Some("remote_grant") => ("Another machine".to_owned(), true),
+                Some("system") => ("Seyal".to_owned(), false),
+                _ => ("Unknown".to_owned(), false),
+            };
+            let outcome = match record.outcome {
+                Outcome::Done => "Done".to_owned(),
+                Outcome::Uncertain => "Uncertain".to_owned(),
+                Outcome::Failed => match entry["outcome"]["status"].as_i64() {
+                    Some(status) => format!("Failed, exit {status}"),
+                    None => "Failed".to_owned(),
+                },
+            };
+            let (what, command) = what_words(&record.action, &record.command);
+            Some(Line {
+                who,
+                agent,
+                host: record.host,
+                what,
+                command,
+                outcome,
+                kind: record.outcome,
+                time_ms: entry["time_ms"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect()
+}
+
 /// The activity rows, before sections or a search sort them: the newest [`COUNT`] when nothing
 /// is typed. A search looks through the newest [`COUNT`] of each host, so typing a host's name
 /// lists what ran there under it.

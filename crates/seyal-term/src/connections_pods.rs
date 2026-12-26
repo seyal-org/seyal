@@ -254,6 +254,70 @@ impl View {
     }
 }
 
+// ---------------------------------------------------------------- the page's words
+
+/// One pod as the Kubernetes page shows it: the status, and the rest of its line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct PageRow {
+    pub name: String,
+    pub status: String,
+    pub rest: String,
+}
+
+/// An age in the page's words: `5 days`, `3 hours`, `12 min`.
+fn age_words(short: &str) -> String {
+    let (n, unit) = short.split_at(short.len().saturating_sub(1));
+    let one = n == "1";
+    match unit {
+        "d" => format!("{n} day{}", if one { "" } else { "s" }),
+        "h" => format!("{n} hour{}", if one { "" } else { "s" }),
+        "m" => format!("{n} min"),
+        _ => format!("{n} sec"),
+    }
+}
+
+/// The rows of a `kube.pods` answer for the page, and how many Core left out.
+pub(super) fn page_rows(value: &Value, now: i64) -> (Vec<PageRow>, u64) {
+    let rows = value["pods"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(MAX_ROWS)
+        .filter_map(|pod| {
+            let name = plain(pod["name"].as_str()?, 253);
+            if name.is_empty() {
+                return None;
+            }
+            let status = plain(pod["status"].as_str().unwrap_or("Unknown"), 48);
+            let restarts = pod["restarts"].as_u64().unwrap_or(0);
+            let failed = status_of(&status) == Status::Failed;
+            let done = matches!(status.as_str(), "Completed" | "Succeeded");
+            let mut parts = Vec::new();
+            // A pod that keeps failing says how often; a finished one is not "ready".
+            if !done
+                && !(failed && restarts > 0)
+                && let Some(ready) = pod["ready"].as_str()
+            {
+                parts.push(format!("{} ready", plain(ready, 16).replace('/', " of ")));
+            }
+            match restarts {
+                0 => {}
+                1 => parts.push("1 restart".to_owned()),
+                n => parts.push(format!("{n} restarts")),
+            }
+            if let Some(age) = pod["created"].as_str().and_then(|c| age(c, now)) {
+                parts.push(age_words(&age));
+            }
+            Some(PageRow {
+                name,
+                status,
+                rest: parts.join(" \u{b7} "),
+            })
+        })
+        .collect();
+    (rows, value["omitted"].as_u64().unwrap_or(0))
+}
+
 // ---------------------------------------------------------------- layout and drawing
 
 /// Where each action's word sits in a row.
@@ -299,11 +363,23 @@ fn slots(row: UiRect) -> Slots {
         .collect()
 }
 
-pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
+/// The room the popover has: from under the title bar down to the host chip it hangs from.
+pub(super) fn popover_area(app: &App, width: f32, height: f32) -> UiRect {
     let anchor = app.host_anchor();
     let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
     let bottom = (anchor[1] - 6.0).min(height - 8.0);
     let top_limit = super::scene::TITLE_HEIGHT + 8.0;
+    [x, top_limit, WIDTH, bottom - top_limit]
+}
+
+pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
+    layout_in(app, view, popover_area(app, width, height))
+}
+
+/// The same, hung from the bottom of `area`.
+pub(super) fn layout_in(_app: &App, view: &View, area: UiRect) -> Layout {
+    let [x, top_limit, wide, tall] = area;
+    let bottom = top_limit + tall;
     let note = view.note();
     let fixed = PAD * 2.0
         + kit::CAPTION_HEIGHT
@@ -321,7 +397,7 @@ pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout 
     let body = if blank { EMPTY } else { shown as f32 * ROW };
     let panel_h = fixed + body;
     let y = (bottom - panel_h).max(top_limit);
-    let inner = WIDTH - 2.0 * PAD;
+    let inner = wide - 2.0 * PAD;
     let mut top = y + PAD;
     let header = [x + PAD, top, inner, kit::CAPTION_HEIGHT];
     top += kit::CAPTION_HEIGHT;
@@ -350,7 +426,7 @@ pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout 
     }
     top += PAD;
     Layout {
-        panel: [x, y, WIDTH, top - y],
+        panel: [x, y, wide, top - y],
         header,
         rows,
         empty,
@@ -413,8 +489,12 @@ fn dot(status: &str, colors: ChromeColors) -> Leading<'static> {
 }
 
 pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, height: f32) {
+    draw_in(app, view, scene, popover_area(app, width, height));
+}
+
+pub(super) fn draw_in(app: &App, view: &View, scene: &mut UiScene, area: UiRect) {
     let colors = app.chrome_colors();
-    let lay = layout(app, view, width, height);
+    let lay = layout_in(app, view, area);
     kit::popover_surface(scene, lay.panel, kit::Radius::Popover, colors);
     let place = format!("Pods \u{b7} {} \u{b7} {}", view.context, view.namespace);
     kit::section_header(
@@ -493,7 +573,7 @@ pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, heig
             false,
         );
     }
-    kit::menu_rule(scene, lay.panel[0], lay.rule, WIDTH, colors);
+    kit::menu_rule(scene, lay.panel[0], lay.rule, lay.panel[2], colors);
     let n = view.rows.len();
     for (i, (title, icon)) in [
         ("Namespace\u{2026}", Icon::Add),
@@ -704,7 +784,20 @@ impl App {
 
     /// Runs a submitted form of this view. A bad value stays on its field; nothing is asked.
     pub(super) fn pods_form_run(&mut self, form: Form) {
-        let Some(view) = self.conn.pods.clone() else {
+        let asked = |key: &str| {
+            let value = form.preset.get(key).and_then(Value::as_str);
+            value.unwrap_or("").to_owned()
+        };
+        // The Kubernetes page asks with this form too: its pod is in the preset.
+        let from_page = self.conn.pods.is_none() && form.action == FORWARD_FORM;
+        let shown = self.conn.pods.clone().or_else(|| {
+            from_page.then(|| View {
+                context: asked("context"),
+                namespace: asked("namespace"),
+                ..View::default()
+            })
+        });
+        let Some(view) = shown else {
             self.form = None;
             return;
         };
@@ -771,7 +864,13 @@ impl App {
             return false;
         }
         self.form = None;
-        self.set_overlay(super::Overlay::Connections);
+        // Over the Kubernetes page there is no popover to go back to.
+        let back = if self.conn.pods.is_some() {
+            super::Overlay::Connections
+        } else {
+            super::Overlay::None
+        };
+        self.set_overlay(back);
         true
     }
 

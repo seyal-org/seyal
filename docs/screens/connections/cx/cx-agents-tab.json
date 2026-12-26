@@ -1,0 +1,9 @@
+[
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "group": "Production", "environment": "prod"}},
+  {"action": "host.add", "params": {"label": "staging-web", "host": "web.staging.example", "user": "deploy", "group": "Staging", "environment": "staging"}},
+  {"action": "host.add", "params": {"label": "bastion-eu", "host": "bastion.example", "user": "me"}},
+  {"action": "token.issue", "params": {"label": "deploy-bot", "kind": "agent", "subject": "deploy-bot", "scopes": ["control"], "hosts": ["h1"], "families": ["exec", "forward"], "protected": true, "ttl_secs": 2900}},
+  {"action": "connections.show", "params": {"view": "manage", "host_id": "h1", "tab": "agents"}},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/cx-agents-tab.png"}
+]

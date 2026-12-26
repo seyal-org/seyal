@@ -277,7 +277,7 @@ fn row_capacity(height: f32, fixed_height: f32, row: f32, max_rows: usize) -> us
 }
 
 #[path = "form_ui.rs"]
-mod form_ui;
+pub(super) mod form_ui;
 #[path = "palette_ui.rs"]
 mod palette_ui;
 pub(super) use form_ui::Hit as FormHit;

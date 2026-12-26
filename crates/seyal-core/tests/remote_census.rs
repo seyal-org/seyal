@@ -39,6 +39,102 @@ const NEAR: usize = 5;
 /// Every one is an explicit person's action except `host.status`, which runs no remote command.
 const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
+        "connections_activity.rs",
+        "forward.close",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "forward.open",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "host.check",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "host.copy_from",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "host.copy_to",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "host.install_key",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "host.ports",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "remote.open_session",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "remote.open_typed",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "remote.reopen_session",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "connections_activity.rs",
+        "remote.session",
+        1,
+        "names a recorded action to word it on the Activity page (calls nothing)",
+    ),
+    (
+        "cx/pages.rs",
+        "forward.open",
+        2,
+        "a forward's switch pressed, or Save and Turn On: the open, and the open after that sign-in",
+    ),
+    (
+        "cx/pages.rs",
+        "forward.close",
+        1,
+        "an open forward's switch pressed",
+    ),
+    (
+        "cx/pages.rs",
+        "host.connect",
+        2,
+        "a switch pressed on a host that is not connected, and the answer's handling",
+    ),
+    (
+        "cx/pages.rs",
+        "sshkey.list",
+        1,
+        "handling the answer to the view's own read for the keys page (calls nothing)",
+    ),
+    (
+        "cx/pages.rs",
+        "token.revoke",
+        2,
+        "Stop Access pressed, then the card's own button; and the answer's handling",
+    ),
+    (
         "connections.rs",
         "host.connect",
         3,

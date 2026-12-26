@@ -229,6 +229,30 @@ fn problem(code: &str, message: &str) -> String {
     }
 }
 
+// ---------------------------------------------------------------- the page's words
+
+/// The word beside a key's name on the SSH Keys page.
+pub(super) fn state_word(key: &KeyRow) -> &'static str {
+    match (key.in_agent, key.passphrase) {
+        (true, _) => "Loaded",
+        (false, Passphrase::None) => "No passphrase",
+        (false, _) => "Not loaded",
+    }
+}
+
+/// `Used by 8 hosts \u{b7} has a passphrase`; the second part only when there is one.
+pub(super) fn used_by(key: &KeyRow) -> String {
+    let used = match key.hosts {
+        0 => "Used by no host".to_owned(),
+        1 => "Used by 1 host".to_owned(),
+        n => format!("Used by {n} hosts"),
+    };
+    match key.passphrase {
+        Passphrase::Set => format!("{used} \u{b7} has a passphrase"),
+        _ => used,
+    }
+}
+
 // ---------------------------------------------------------------- state
 
 #[derive(Default)]
@@ -265,15 +289,27 @@ pub(super) struct Layout {
     pub capacity: usize,
 }
 
+/// The room the popover has: from under the title bar down to the host chip it hangs from.
+pub(super) fn popover_area(app: &App, width: f32, height: f32) -> UiRect {
+    let anchor = app.host_anchor();
+    let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
+    let bottom = (anchor[1] - 6.0).min(height - 8.0);
+    let top_limit = super::scene::TITLE_HEIGHT + 8.0;
+    [x, top_limit, WIDTH, bottom - top_limit]
+}
+
 impl Layout {
     pub(super) fn new(app: &App, width: f32, height: f32) -> Self {
+        Self::new_in(app, popover_area(app, width, height))
+    }
+
+    /// The same, hung from the bottom of `area`.
+    pub(super) fn new_in(app: &App, area: UiRect) -> Self {
         let state = &app.conn.keys;
         let keys = state.list.as_ref().map_or(0, |list| list.keys.len());
         let agents = state.list.as_ref().map_or(0, |list| list.agents.len());
-        let anchor = app.host_anchor();
-        let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
-        let bottom = (anchor[1] - 6.0).min(height - 8.0);
-        let top_limit = super::scene::TITLE_HEIGHT + 8.0;
+        let [x, top_limit, wide, tall] = area;
+        let bottom = top_limit + tall;
         let error_h = if state.error.is_some() { ROW } else { 0.0 };
         let show_empty = keys == 0 && state.list.is_some() && state.error.is_none();
         let fixed = PAD * 2.0
@@ -290,7 +326,7 @@ impl Layout {
         let body = shown as f32 * ROW + if show_empty { EMPTY } else { 0.0 };
         let panel_h = fixed + body;
         let y = (bottom - panel_h).max(top_limit);
-        let inner = WIDTH - 2.0 * PAD;
+        let inner = wide - 2.0 * PAD;
         let mut top = y + PAD;
         let header = [x + PAD, top, inner, kit::CAPTION_HEIGHT];
         top += kit::CAPTION_HEIGHT;
@@ -317,7 +353,7 @@ impl Layout {
         let back = [x + PAD, top, inner, LINE];
         top += LINE + PAD;
         Self {
-            panel: [x, y, WIDTH, top - y],
+            panel: [x, y, wide, top - y],
             header,
             agents: lines,
             error,
@@ -362,8 +398,12 @@ fn fit(text: &str, size: f32, weight: kit::Weight, width: f32) -> String {
 // ---------------------------------------------------------------- drawing
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
+    draw_in(app, scene, popover_area(app, width, height));
+}
+
+pub(super) fn draw_in(app: &App, scene: &mut UiScene, area: UiRect) {
     let colors: ChromeColors = app.chrome_colors();
-    let layout = Layout::new(app, width, height);
+    let layout = Layout::new_in(app, area);
     let state = &app.conn.keys;
     let pointer = app.logical_pointer();
     let keys = state.list.as_ref().map_or(0, |list| list.keys.len());
@@ -458,7 +498,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             [
                 layout.panel[0] + PAD,
                 layout.rows.first().map_or(0.0, |(rect, _)| rect[1]),
-                WIDTH - 2.0 * PAD,
+                layout.panel[2] - 2.0 * PAD,
                 layout.rows.len() as f32 * ROW,
             ],
             layout.first,
@@ -486,7 +526,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             colors,
         );
     }
-    kit::menu_rule(scene, layout.panel[0], layout.rule, WIDTH, colors);
+    kit::menu_rule(scene, layout.panel[0], layout.rule, layout.panel[2], colors);
     for (rect, title, icon, hint, index) in [
         (layout.create, CREATE, Some(Icon::Add), None, keys),
         (layout.back, "Back to Hosts", None, Some("Esc"), keys + 1),

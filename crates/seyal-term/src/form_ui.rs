@@ -83,7 +83,7 @@ fn list_window(field: &Field, room: f32) -> (usize, usize) {
 }
 
 /// Where one field's parts are.
-pub(super) struct FieldBox {
+pub(in crate::app) struct FieldBox {
     pub index: usize,
     pub label: UiRect,
     pub control: UiRect,
@@ -98,12 +98,14 @@ pub(super) struct FieldBox {
     pub note: UiRect,
 }
 
-pub(super) struct Layout {
+pub(in crate::app) struct Layout {
     pub panel: UiRect,
     pub back: UiRect,
     pub fields: Vec<FieldBox>,
     pub cancel: UiRect,
     pub run: UiRect,
+    /// The form's second button, when it has one.
+    pub also: Option<UiRect>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,6 +113,8 @@ pub(in crate::app) enum Hit {
     Back,
     Cancel,
     Run,
+    /// The form's second button.
+    Also,
     /// A text, number or folder box, a toggle, or an option (`Some`) of a choice or picker.
     Field(usize, Option<usize>),
     Choose(usize),
@@ -214,6 +218,9 @@ fn first_field(form: &Form, room: f32) -> usize {
 }
 
 pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
+    if matches!(form.kind, Kind::Forward(_)) {
+        return crate::app::cx::forward_form::layout(form, width, height);
+    }
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let head = header(form);
     let room_total = (height - 2.0 * MARGIN).max(head + FOOTER + 60.0);
@@ -317,6 +324,7 @@ pub(super) fn layout(form: &Form, width: f32, height: f32) -> Layout {
             34.0,
         ],
         run: [panel[0] + w - 20.0 - 110.0, foot_y + 14.0, 110.0, 34.0],
+        also: None,
         // `inner` keeps text clear of the panel edge on both sides.
     }
 }
@@ -354,6 +362,9 @@ pub(super) fn hit(app: &App, width: f32, height: f32, p: crate::app::scene::Poin
     }
     if inside(l.run) {
         return Some(Hit::Run);
+    }
+    if l.also.is_some_and(inside) {
+        return Some(Hit::Also);
     }
     for f in &l.fields {
         if f.aux.is_some_and(inside) {
@@ -428,6 +439,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
     let Some(form) = &app.form else {
         return;
     };
+    if matches!(form.kind, Kind::Forward(_)) {
+        return crate::app::cx::forward_form::draw(app, scene, form, width, height);
+    }
     let l = layout(form, width, height);
     super::dialog_surface(scene, l.panel, colors);
     let left = if form.can_back {

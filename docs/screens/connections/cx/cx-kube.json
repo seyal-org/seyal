@@ -1,0 +1,5 @@
+[
+  {"action": "connections.show", "params": {"view": "manage", "page": "kubernetes", "group": "staging"}},
+  {"wait_ms": 500},
+  {"snapshot": "docs/screens/connections/cx/cx-kube.png"}
+]

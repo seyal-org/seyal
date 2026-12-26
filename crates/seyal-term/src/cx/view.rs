@@ -15,8 +15,8 @@ use seyal_core::proto::ErrorBody;
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
 use super::{
-    App, Overlay, TEXT_MAX, UiRect, UiScene, Width, contains, hosts, pages, panel, panels,
-    view_rect, width_of,
+    App, Overlay, TEXT_MAX, UiRect, UiScene, Width, contains, hosts, kube_page, pages, panel,
+    panels, view_rect, width_of,
 };
 use crate::app::backend::CallResult;
 use crate::app::connections::Link;
@@ -472,7 +472,8 @@ pub(super) fn opened(app: &mut App) {
             Some(page) => page,
             None => group.clone().map_or(Page::All, Page::Group),
         };
-        if !request.new_host {
+        // On the Kubernetes page `text` names a context to show, not a search.
+        if !request.new_host && view.page != Page::Kubernetes {
             view.query = request.text.clone().unwrap_or_default();
         }
         if let Some(id) = request.host_id {
@@ -1172,6 +1173,34 @@ fn enter(app: &mut App) {
             }
         }
     }
+}
+
+/// The raised surface of a selected row, as the list draws it.
+pub(super) fn raised_row(rect: UiRect, radius: f32, dark: bool) -> crate::app::gpu::UiShape {
+    list::raised(rect, radius, dark)
+}
+
+/// Typed or pasted text: the page's own field when it has one that wants it, else the search.
+pub(super) fn typed(app: &mut App, line: &str) {
+    if !page_text(app, line) {
+        text(app, line);
+    }
+}
+
+/// True when a page's own field took the text.
+fn page_text(app: &mut App, line: &str) -> bool {
+    let page = app.cx.view.page.clone();
+    app.cx.view.menu.is_none()
+        && match page {
+            Page::Kubernetes => kube_page::text(app, line),
+            page => pages::text(app, page, line),
+        }
+}
+
+/// A screen reader's press on a node of a page that is not a list of hosts.
+pub(super) fn page_accessible_click(app: &mut App, node: accesskit::NodeId) -> bool {
+    let page = app.cx.view.page.clone();
+    app.cx.view.menu.is_none() && !page.lists_hosts() && pages::accessible_click(app, page, node.0)
 }
 
 pub(super) fn text(app: &mut App, line: &str) {

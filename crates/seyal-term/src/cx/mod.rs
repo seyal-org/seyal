@@ -19,6 +19,8 @@ pub(super) mod cards;
 pub(super) mod chip_menu;
 #[path = "chip_rect.rs"]
 mod chip_rect;
+#[path = "forward_form.rs"]
+pub(super) mod forward_form;
 #[path = "hosts.rs"]
 pub(super) mod hosts;
 #[path = "kube_page.rs"]
@@ -65,6 +67,8 @@ pub(super) fn owns(panel: u64) -> bool {
 pub(super) struct State {
     pub quick: quick::State,
     pub view: view::State,
+    pub pages: pages::State,
+    pub kube: kube_page::State,
     #[allow(dead_code, reason = "a chip menu keeps its state here")]
     pub chip: chip_menu::State,
     #[allow(dead_code, reason = "the recovery cards keep their state here")]
@@ -312,6 +316,7 @@ impl App {
             quick::hosts_changed(self, event);
         }
         view::core_event(self, event);
+        pages::core_event(self, event);
         if event["kind"] != "connections.show" {
             return;
         }
@@ -414,6 +419,8 @@ impl App {
         panel::closed(self);
         self.cx.request = None;
         self.preedit.clear();
+        pages::closed(self);
+        kube_page::closed(self);
     }
 
     /// A key while one of these is up: the toggles first, everything else to the open one. No
@@ -493,7 +500,7 @@ impl App {
         let line = super::form::clean_line(text, TEXT_MAX);
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
-            Overlay::ConnectionsView => view::text(self, &line),
+            Overlay::ConnectionsView => view::typed(self, &line),
             _ => {}
         }
         self.force_dirty = true;
@@ -607,6 +614,10 @@ impl App {
 
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
+        pages::answered(self, name, value);
+        if kube_page::answered(self, name, value) {
+            return true;
+        }
         let listed = quick::answered(self, name, value);
         self.scopes_answered(name, value);
         listed
@@ -661,7 +672,11 @@ impl App {
         } else if owns(node.0) {
             match self.overlay {
                 Overlay::QuickConnect => quick::accessible_click(self, node),
-                _ => view::accessible_click(self, node),
+                _ => {
+                    if !view::page_accessible_click(self, node) {
+                        view::accessible_click(self, node);
+                    }
+                }
             }
         } else if self.overlay == Overlay::ConnectionsView && self.outside_the_view(node) {
             self.cx_close();

@@ -9,12 +9,13 @@
 //! connection and run nothing on the host. "Browser" opens `http://127.0.0.1:<port>/` of a local
 //! forward in the default browser, only when the person asks for it.
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use super::App;
 use super::appearance::{ChromeColors, Status};
 use super::chrome::Icon;
-use super::form::{Choice, Control, Field, Form};
+use super::cx::forward_form;
+use super::form::Form;
 use super::gpu::{UiRect, UiScene};
 use super::kit::{self, Leading, RowSpec, RowState};
 use super::process_tile::TileKind;
@@ -310,11 +311,23 @@ fn words(acts: &[Act]) -> String {
         .join("   ")
 }
 
-pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
+/// The room the popover has: from under the title bar down to the host chip it hangs from.
+pub(super) fn popover_area(app: &App, width: f32, height: f32) -> UiRect {
     let anchor = app.host_anchor();
     let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
     let bottom = (anchor[1] - 6.0).min(height - 8.0);
     let top_limit = super::scene::TITLE_HEIGHT + 8.0;
+    [x, top_limit, WIDTH, bottom - top_limit]
+}
+
+pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
+    layout_in(app, view, popover_area(app, width, height))
+}
+
+/// The same, hung from the bottom of `area`.
+pub(super) fn layout_in(_app: &App, view: &View, area: UiRect) -> Layout {
+    let [x, top_limit, wide, tall] = area;
+    let bottom = top_limit + tall;
     let fixed = PAD * 2.0 + kit::CAPTION_HEIGHT + kit::RULE_HEIGHT + 2.0 * MENU;
     let room = (bottom - top_limit - fixed).max(ROW);
     let capacity = ((room / ROW).floor() as usize).max(1);
@@ -329,7 +342,7 @@ pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout 
     };
     let panel_h = fixed + body;
     let y = (bottom - panel_h).max(top_limit);
-    let inner = WIDTH - 2.0 * PAD;
+    let inner = wide - 2.0 * PAD;
     let mut top = y + PAD;
     let header = [x + PAD, top, inner, kit::CAPTION_HEIGHT];
     top += kit::CAPTION_HEIGHT;
@@ -355,7 +368,7 @@ pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout 
     let back = [x + PAD, top, inner, MENU];
     top += MENU + PAD;
     Layout {
-        panel: [x, y, WIDTH, top - y],
+        panel: [x, y, wide, top - y],
         header,
         rows,
         empty,
@@ -421,8 +434,12 @@ fn dot(state: State, colors: ChromeColors) -> Leading<'static> {
 }
 
 pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, height: f32) {
+    draw_in(app, view, scene, popover_area(app, width, height));
+}
+
+pub(super) fn draw_in(app: &App, view: &View, scene: &mut UiScene, area: UiRect) {
     let colors = app.chrome_colors();
-    let lay = layout(app, view, width, height);
+    let lay = layout_in(app, view, area);
     kit::popover_surface(scene, lay.panel, kit::Radius::Popover, colors);
     kit::section_header(
         scene,
@@ -491,7 +508,7 @@ pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, heig
             colors,
         );
     }
-    kit::menu_rule(scene, lay.panel[0], lay.rule, WIDTH, colors);
+    kit::menu_rule(scene, lay.panel[0], lay.rule, lay.panel[2], colors);
     let n = view.rows.len();
     for (rect, title, icon, index) in [
         (lay.add, "Add Forward\u{2026}", Icon::Add, n),
@@ -567,118 +584,71 @@ pub(super) fn draw_chip_badge(
     w + 6.0
 }
 
+// ---------------------------------------------------------------- the page's words
+
+/// The route of a forward as a sentence, for a host's tab and the Forwards page.
+pub(super) fn route_words(row: &Row, host: &str, address: &str) -> String {
+    let machine = forward_form::this_machine();
+    let inside = forward_form::this_machine_inside();
+    let rule = &row.rule;
+    let port = |v: &Value| v.as_u64().map(|p| p.to_string()).unwrap_or_default();
+    let listen = port(&rule["listen_port"]);
+    // A forward no rule opened has only what `forward.list` says.
+    if rule.is_null() {
+        let listen = row
+            .listen_port
+            .map_or_else(|| row.detail.clone(), |p| p.to_string());
+        return match row.kind.as_str() {
+            "dynamic" => format!("SOCKS proxy on {inside} {listen}, through {host}"),
+            _ => row.detail.clone(),
+        };
+    }
+    let target = text(rule, "target_host", 255);
+    let to = port(&rule["target_port"]);
+    let itself = matches!(target.as_str(), "" | "127.0.0.1" | "localhost" | "::1")
+        || target == host
+        || target == address;
+    match row.kind.as_str() {
+        "dynamic" => format!("SOCKS proxy on {inside} {listen}, through {host}"),
+        "reverse" if itself => format!("{host} {listen} \u{2192} {inside} {to}"),
+        "reverse" => {
+            format!("{host} {listen} \u{2192} {target} port {to}, by way of {inside}")
+        }
+        _ if itself => format!("{machine} {listen} \u{2192} {host} {to}"),
+        _ => format!("{machine} {listen} \u{2192} {target} port {to}, by way of {host}"),
+    }
+}
+
+/// Why a rule's port could not be opened here, from Core's words: the port and, when Core names
+/// one, the program holding it and its process id.
+pub(super) fn port_in_use(row: &Row) -> Option<(u16, Option<(String, u32)>)> {
+    let said = row.rule["last_error"].as_str()?;
+    let rest = said.strip_prefix("local port ")?;
+    let port: u16 = rest.split(' ').next()?.parse().ok()?;
+    if !rest.contains("in use") && !rest.contains("is held by") {
+        return None;
+    }
+    let holder = rest
+        .split_once(" is already in use by ")
+        .and_then(|(_, by)| {
+            let (name, pid) = by.rsplit_once(" (pid ")?;
+            let pid = pid.strip_suffix(')')?.parse().ok()?;
+            Some((super::panels::plain(name, 64), pid))
+        });
+    Some((port, holder))
+}
+
 // ---------------------------------------------------------------- forms
 
-fn number(key: &str, label: &str, value: Option<u64>, optional: bool) -> Field {
-    let mut f = Field::new(
-        key,
-        label,
-        Control::Number {
-            min: Some(1.0),
-            max: Some(65535.0),
-            integer: true,
-        },
-    );
-    f.text = value.map(|v| v.to_string()).unwrap_or_default();
-    f.optional = optional;
-    f
-}
-
-fn text_field(key: &str, label: &str, value: &str, placeholder: &str) -> Field {
-    let mut f = Field::new(key, label, Control::Text);
-    f.text = value.to_owned();
-    f.optional = true;
-    f.placeholder = (!placeholder.is_empty()).then(|| placeholder.to_owned());
-    f
-}
-
-fn toggle(key: &str, label: &str, on: bool) -> Field {
-    let mut f = Field::new(key, label, Control::Toggle);
-    f.on = on;
-    // Always sent, so an edit can turn it off.
-    f.optional = false;
-    f
-}
-
-/// The Add Forward form: a `forward.rule_add` for `host_id`.
+/// The New Forward form of a host (`cx/forward_form.rs`), before the host's name is known.
 pub(super) fn add_form(host_id: &str) -> Form {
-    let mut kind = Field::new(
-        "kind",
-        "Kind",
-        Control::Choice(vec![
-            Choice::new("local", "Local"),
-            Choice::new("dynamic", "SOCKS"),
-            Choice::new("reverse", "Remote"),
-        ]),
-    );
-    kind.optional = false;
-    kind.help = Some(
-        "Local reaches a port on the host from here. SOCKS proxies connections through the host. Remote reaches a port here from the host."
-            .into(),
-    );
-    let mut target = text_field("target_host", "Target host", "", "127.0.0.1");
-    target.help = Some("Not used for SOCKS.".into());
-    let fields = vec![
-        kind,
-        number("listen_port", "Listen port", None, false),
-        target,
-        number("target_port", "Target port", None, true),
-        text_field("label", "Name", "", "web"),
-        toggle("auto_start", "Open when connected", false),
-    ];
-    let mut form = Form::new("forward.rule_add", "Add Forward", "Save", fields);
-    form.description = Some(
-        "Saved with the host. Local and SOCKS listen on this machine's loopback, Remote on the host's. Opening it uses the host's ssh connection and runs nothing on the host."
-            .into(),
-    );
-    form.preset = Map::from_iter([("host_id".to_owned(), json!(host_id))]);
-    form
+    super::cx::forward_form::new_form(host_id, "")
 }
 
-/// The Edit form of a saved rule (`forward.rule_edit`), filled with what it holds now. The kind
-/// stays: a different kind is a new rule.
+/// The Edit form of a saved rule (`forward.rule_edit`): the same sentence, filled with what the
+/// rule holds. The kind stays: a different kind is a new rule.
 pub(super) fn edit_form(host_id: &str, row: &Row) -> Option<Form> {
-    let rule_id = row.rule_id.as_deref()?;
-    let r = &row.rule;
-    let mut fields = vec![number(
-        "listen_port",
-        "Listen port",
-        r["listen_port"].as_u64(),
-        false,
-    )];
-    if row.kind != "dynamic" {
-        fields.push(text_field(
-            "target_host",
-            "Target host",
-            r["target_host"].as_str().unwrap_or(""),
-            "127.0.0.1",
-        ));
-        fields.push(number(
-            "target_port",
-            "Target port",
-            r["target_port"].as_u64(),
-            false,
-        ));
-    }
-    fields.push(text_field(
-        "label",
-        "Name",
-        r["label"].as_str().unwrap_or(""),
-        "web",
-    ));
-    fields.push(toggle("auto_start", "Open when connected", row.auto_start));
-    let mut form = Form::new(
-        "forward.rule_edit",
-        &format!("Edit {}", row.title),
-        "Save",
-        fields,
-    );
-    form.description = Some("An open forward keeps its settings until it is opened again.".into());
-    form.preset = Map::from_iter([
-        ("host_id".to_owned(), json!(host_id)),
-        ("rule_id".to_owned(), json!(rule_id)),
-    ]);
-    Some(form)
+    super::cx::forward_form::edit(host_id, "", row)
 }
 
 // ---------------------------------------------------------------- the app side
@@ -742,7 +712,7 @@ impl App {
         match target {
             Target::Back => self.conn.forwards = None,
             Target::Add => {
-                self.form = Some(add_form(&view.host_id));
+                self.form = Some(forward_form::named(add_form(&view.host_id), &view.label));
                 self.set_overlay(super::Overlay::Palette);
             }
             Target::Run { index, act } => {
@@ -776,7 +746,7 @@ impl App {
                     }
                     Act::Edit => {
                         if let Some(form) = edit_form(&view.host_id, row) {
-                            self.form = Some(form);
+                            self.form = Some(forward_form::named(form, &view.label));
                             self.set_overlay(super::Overlay::Palette);
                         }
                     }

@@ -353,7 +353,7 @@ pack = "browser"
 [[entry]]
 id = "open a link or file location"
 kind = "program"
-where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-term/src/connections_forwards.rs", "crates/seyal-core/src/remote/modes.rs"]
+where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-term/src/connections_forwards.rs", "crates/seyal-term/src/cx/pages.rs", "crates/seyal-core/src/remote/modes.rs"]
 finds = ["spawn:program", "program:xdg-open", "program:rundll32", "program:open", "url:http://127.0.0.1", "url:https://seyal-org.github.io"]
 purpose = "Hand an http(s) link, a help page, or a folder to the system opener (`open`, `xdg-open`). Your browser then makes the request"
 trigger = "user action"

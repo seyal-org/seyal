@@ -129,6 +129,76 @@ pub(super) fn parse_rows(list: &Value, host_id: &str, now: u64) -> Vec<Row> {
         .collect()
 }
 
+// ---------------------------------------------------------------- the page's words
+
+/// `48 min left`, from the expiry and the current time (both Unix seconds).
+pub(super) fn left_words(expires: u64, now: u64) -> String {
+    let left = expires.saturating_sub(now);
+    match left {
+        0 => "expired".to_owned(),
+        1..=59 => "under a minute left".to_owned(),
+        60..=3599 => format!("{} min left", left / 60),
+        3600..=86_399 => format!("{} h left", left / 3600),
+        86_400..=172_799 => "1 day left".to_owned(),
+        _ => format!("{} days left", left / 86_400),
+    }
+}
+
+fn may(grant: &Value, user: &str) -> String {
+    let has = |family: &str| {
+        grant["families"]
+            .as_array()
+            .is_none_or(|all| all.iter().any(|f| f.as_str() == Some(family)))
+    };
+    let run = if user.is_empty() {
+        "run any command".to_owned()
+    } else {
+        format!("run any command as {user}")
+    };
+    let parts: Vec<String> = [
+        ("exec", run),
+        ("open_pane", "open panes".to_owned()),
+        ("forward", "use forwards".to_owned()),
+        ("copy", "copy files".to_owned()),
+    ]
+    .into_iter()
+    .filter(|(family, _)| has(family))
+    .map(|(_, words)| words)
+    .collect();
+    match parts.as_slice() {
+        [] => "Can look at its connection only".to_owned(),
+        [one] => format!("Can {one}"),
+        [first, last] => format!("Can {first}, and {last}"),
+        [rest @ .., last] => format!("Can {}, and {last}", rest.join(", ")),
+    }
+}
+
+/// The grants that reach `host_id` as `(token_id, label, what it may do)`.
+pub(super) fn access_rows(
+    list: &Value,
+    host_id: &str,
+    user: &str,
+    now: u64,
+) -> Vec<(String, String, String)> {
+    let rows = parse_rows(list, host_id, now);
+    let all = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    rows.into_iter()
+        .filter_map(|row| {
+            let grant = all
+                .iter()
+                .find(|g| g["token_id"].as_str() == Some(row.token_id.as_str()))?;
+            let mut detail = may(grant, user);
+            if grant["protected"].as_bool().unwrap_or(false) {
+                detail.push_str(" \u{b7} allowed on Protected");
+            }
+            if let Some(expires) = grant["expires"].as_u64() {
+                detail.push_str(&format!(" \u{b7} {}", left_words(expires, now)));
+            }
+            Some((row.token_id, row.title, detail))
+        })
+        .collect()
+}
+
 /// What a press or Enter runs.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Target {
@@ -147,11 +217,23 @@ pub(super) struct Layout {
     pub first: usize,
 }
 
-pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
+/// The room the popover has: from under the title bar down to the host chip it hangs from.
+pub(super) fn popover_area(app: &App, width: f32, height: f32) -> UiRect {
     let anchor = app.host_anchor();
     let x = anchor[0].min((width - WIDTH - 8.0).max(8.0)).max(8.0);
     let bottom = (anchor[1] - 6.0).min(height - 8.0);
     let top_limit = super::scene::TITLE_HEIGHT + 8.0;
+    [x, top_limit, WIDTH, bottom - top_limit]
+}
+
+pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout {
+    layout_in(app, view, popover_area(app, width, height))
+}
+
+/// The same, hung from the bottom of `area`.
+pub(super) fn layout_in(_app: &App, view: &View, area: UiRect) -> Layout {
+    let [x, top_limit, wide, tall] = area;
+    let bottom = top_limit + tall;
     let fixed = PAD * 2.0 + kit::CAPTION_HEIGHT + kit::RULE_HEIGHT + MENU;
     let room = (bottom - top_limit - fixed).max(ROW);
     let capacity = ((room / ROW).floor() as usize).max(1);
@@ -166,7 +248,7 @@ pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout 
     };
     let panel_h = fixed + body;
     let y = (bottom - panel_h).max(top_limit);
-    let inner = WIDTH - 2.0 * PAD;
+    let inner = wide - 2.0 * PAD;
     let mut top = y + PAD;
     let header = [x + PAD, top, inner, kit::CAPTION_HEIGHT];
     top += kit::CAPTION_HEIGHT;
@@ -193,7 +275,7 @@ pub(super) fn layout(app: &App, view: &View, width: f32, height: f32) -> Layout 
     let back = [x + PAD, top, inner, MENU];
     top += MENU + PAD;
     Layout {
-        panel: [x, y, WIDTH, top - y],
+        panel: [x, y, wide, top - y],
         header,
         rows,
         empty,
@@ -228,8 +310,12 @@ impl Layout {
 }
 
 pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, height: f32) {
+    draw_in(app, view, scene, popover_area(app, width, height));
+}
+
+pub(super) fn draw_in(app: &App, view: &View, scene: &mut UiScene, area: UiRect) {
     let colors = app.chrome_colors();
-    let lay = layout(app, view, width, height);
+    let lay = layout_in(app, view, area);
     kit::popover_surface(scene, lay.panel, kit::Radius::Popover, colors);
     kit::section_header(
         scene,
@@ -279,7 +365,7 @@ pub(super) fn draw(app: &App, view: &View, scene: &mut UiScene, width: f32, heig
             colors,
         );
     }
-    kit::menu_rule(scene, lay.panel[0], lay.rule, WIDTH, colors);
+    kit::menu_rule(scene, lay.panel[0], lay.rule, lay.panel[2], colors);
     let n = view.rows.len();
     let hot = super::scene::contains(lay.back, pointer);
     kit::menu_row(

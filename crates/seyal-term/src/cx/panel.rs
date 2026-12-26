@@ -12,7 +12,7 @@ use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedK
 use super::cards::Card;
 use super::hosts::Host;
 use super::view::{self, Column, How};
-use super::{App, Overlay, UiRect, UiScene, contains, panels};
+use super::{App, Overlay, UiRect, UiScene, contains, pages, panels};
 use crate::app::confirm::{Confirm, Rich};
 
 #[path = "panel_draw.rs"]
@@ -56,6 +56,8 @@ pub(super) enum Stop {
     Download,
     Dots,
     Tabs,
+    /// The controls of the Forwards, Activity or Agents tab (`pages.rs` steps through them).
+    Content,
     CardOpen,
     CardEdit,
     Field(Field),
@@ -161,7 +163,22 @@ pub(super) fn stops(app: &App) -> Vec<Stop> {
         Stop::Dots,
         Stop::Tabs,
     ]);
+    if shown_tab(app).is_some_and(|(host, tab)| pages::host_tab_controls(app, &host, tab) > 0) {
+        out.push(Stop::Content);
+    }
     out
+}
+
+/// The host and the name of the tab that lists what a page does, when one shows.
+fn shown_tab(app: &App) -> Option<(String, &'static str)> {
+    let (_, record) = shown(app)?;
+    let tab = tab_of(app);
+    (tab != 0).then(|| (record.id, TABS[tab]))
+}
+
+/// Whether the keyboard is among a tab's controls, so its focus ring shows.
+pub(super) fn in_tab(app: &App) -> bool {
+    app.cx.panel.stop == Stop::Content && view::focus(app) == Column::Panel && view::ring(app)
 }
 
 /// The text field with the keyboard, when the panel has it.
@@ -572,7 +589,7 @@ fn activate(app: &mut App, stop: Stop) {
                 commit(app, &record.id, field);
             }
         },
-        Stop::None => {}
+        Stop::Content | Stop::None => {}
     }
     app.force_dirty = true;
 }
@@ -585,11 +602,21 @@ fn go(app: &mut App, stop: Stop) {
     draw::reveal(app);
 }
 
+/// Tab moved onto a stop: into a tab's controls it starts at their first, or their last.
+fn arrive(app: &mut App, stop: Stop, back: bool) {
+    go(app, stop);
+    if stop == Stop::Content
+        && let Some((host, tab)) = shown_tab(app)
+    {
+        pages::host_tab_enter(app, &host, tab, back);
+    }
+}
+
 /// Tab came to the panel from the view.
 pub(super) fn entered(app: &mut App, back: bool) {
     let all = stops(app);
     let stop = if back { all.last() } else { all.first() };
-    go(app, stop.copied().unwrap_or_default());
+    arrive(app, stop.copied().unwrap_or_default(), back);
 }
 
 /// ⌘I: the panel's Address (or the first thing that can be edited).
@@ -632,6 +659,15 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
         Stop::Field(field) if field.typed() && at.is_some() => Some(field),
         _ => None,
     };
+    // A tab's controls (and a menu one of them opened) take their keys first.
+    if stop == Stop::Content
+        && !chorded
+        && let Some((id, tab)) = shown_tab(app)
+        && pages::host_tab_key(app, &id, tab, key)
+    {
+        app.force_dirty = true;
+        return true;
+    }
     let WinitKey::Named(named) = key else {
         return false;
     };
@@ -647,7 +683,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
             let Some(next) = next.and_then(|i| all.get(i)) else {
                 return false;
             };
-            go(app, *next);
+            arrive(app, *next, back);
         }
         NamedKey::Enter if primary => connect(app, &host.id, How::NewTab),
         NamedKey::Enter if mods.alt_key() => connect(app, &host.id, How::SplitRight),
@@ -841,6 +877,13 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) {
     if shown(app).is_none() {
         return;
     }
+    if let Some((host, tab)) = shown_tab(app)
+        && draw::in_body(app, &host, point)
+        && pages::host_tab_click(app, &host, tab, point)
+    {
+        app.cx.panel.stop = Stop::Content;
+        return;
+    }
     let Some((stop, tab)) = draw::stop_at(app, point) else {
         app.cx.panel.stop = Stop::None;
         return;
@@ -878,7 +921,11 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
         MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
         MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
     };
-    draw::scroll_by(app, by);
+    if tab_of(app) == 0 {
+        draw::scroll_by(app, by);
+    } else {
+        pages::host_tab_wheel(app, delta);
+    }
     true
 }
 

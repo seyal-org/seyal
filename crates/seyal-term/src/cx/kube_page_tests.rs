@@ -1,0 +1,362 @@
+//! The Kubernetes page against a stand-in for Core: every call asked is recorded, so no test
+//! runs kubectl.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+
+use super::*;
+use crate::app::backend::CallResult;
+use crate::app::ui_tests::app_with_real_tabs;
+
+#[derive(Default)]
+pub(super) struct Stub {
+    pub replies: HashMap<String, CallResult>,
+    pub sent: Vec<(String, Value)>,
+    pub launched: Vec<(String, Value)>,
+}
+
+impl Stub {
+    pub(super) fn call(&mut self, name: &str, params: Value) -> CallResult {
+        self.sent.push((name.to_owned(), params));
+        self.replies.get(name).cloned().unwrap_or(Ok(Value::Null))
+    }
+}
+
+const AREA: UiRect = [300.0, 90.0, 1000.0, 700.0];
+
+fn contexts() -> Value {
+    let day = 86_400_000;
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    json!({"contexts": [
+        {"name": "prod-eu", "cluster": "prod-eu-1", "namespace": "payments", "current": false},
+        {"name": "staging-eu", "cluster": "staging-eu-1", "namespace": "payments",
+         "current": false},
+        {"name": "dev-local", "cluster": "kind", "namespace": null, "current": true}
+    ], "omitted": 0, "recent": [
+        {"context": "staging-eu", "namespace": "ledger", "last_ms": now - 5 * day},
+        {"context": "staging-eu", "namespace": "web", "last_ms": now - 2 * day},
+        {"context": "prod-eu", "namespace": "other", "last_ms": now}
+    ]})
+}
+
+fn pods_reply() -> Value {
+    let created = "2026-12-01T10:00:00Z";
+    json!({"pods": [
+        {"name": "api-x7k2p", "status": "Running", "ready": "2/2", "restarts": 0,
+         "created": created},
+        {"name": "cache-0", "status": "CrashLoopBackOff", "ready": "0/1", "restarts": 14,
+         "created": created}
+    ], "omitted": 120, "as_of": "14:20"})
+}
+
+fn app_with(contexts: Value) -> App {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1488, 846);
+    app.cell = (8.0, 16.0);
+    app.reduced_motion = true;
+    app.animations = false;
+    let mut stub = Stub::default();
+    stub.replies.insert(
+        "connections.environments".to_owned(),
+        Ok(json!({"labels": [
+            {"name": "staging", "display": "staging", "protected": false,
+             "contexts": ["staging-eu"]},
+            {"name": "prod", "display": "prod", "protected": true, "contexts": ["prod-eu"]}
+        ]})),
+    );
+    app.cx.kube.0.borrow_mut().stub = Some(stub);
+    take_contexts(&app, &contexts);
+    app.cx.kube.0.borrow_mut().area = AREA;
+    app
+}
+
+fn app() -> App {
+    app_with(contexts())
+}
+
+fn said(app: &App) -> Vec<String> {
+    accessible(app, Page::Kubernetes)
+        .into_iter()
+        .map(|r| r.1)
+        .collect()
+}
+
+fn launched(app: &App) -> Vec<(String, Value)> {
+    let state = app.cx.kube.0.borrow();
+    state.stub.as_ref().unwrap().launched.clone()
+}
+
+fn press(app: &mut App, key: NamedKey) -> bool {
+    super::key(app, Page::Kubernetes, &WinitKey::Named(key))
+}
+
+fn pick_context(app: &mut App, name: &str) {
+    choose(app, name);
+}
+
+/// The panel is drawn, then `words` pressed where the layout put it.
+fn click_at(app: &mut App, rect: UiRect) {
+    let [x, y, w, h] = rect;
+    assert!(super::click(
+        app,
+        Page::Kubernetes,
+        [x + w * 0.5, y + h * 0.5]
+    ));
+}
+
+#[test]
+fn contexts_list_with_namespace_default_and_label() {
+    let app = app();
+    let all = said(&app);
+    assert!(
+        all.contains(&"prod-eu, namespace payments, prod, protected".to_owned()),
+        "{all:?}"
+    );
+    assert!(all.contains(&"staging-eu, namespace payments, staging".to_owned()));
+    assert!(all.contains(&"dev-local, namespace default, your default".to_owned()));
+    // The current context is the one shown first.
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
+}
+
+#[test]
+fn opening_the_page_asks_no_cluster() {
+    let mut app = app();
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, AREA, None);
+    said(&app);
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::ArrowUp);
+    assert!(launched(&app).is_empty());
+    let state = app.cx.kube.0.borrow();
+    for (name, _) in &state.stub.as_ref().unwrap().sent {
+        assert_eq!(name, "connections.environments");
+    }
+}
+
+#[test]
+fn show_pods_asks_once_and_refresh_asks_again() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    let load = places(&app, AREA).load;
+    click_at(&mut app, load);
+    click_at(&mut app, load);
+    let ask = (
+        "kube.pods".to_owned(),
+        json!({"context": "staging-eu", "namespace": "payments"}),
+    );
+    assert_eq!(
+        launched(&app),
+        std::slice::from_ref(&ask),
+        "one read on its way"
+    );
+    assert!(answered(&mut app, "kube.pods", &pods_reply()));
+    let refresh = places(&app, AREA).load;
+    click_at(&mut app, refresh);
+    assert_eq!(launched(&app), [ask.clone(), ask]);
+}
+
+#[test]
+fn the_heading_says_when_it_was_asked() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    assert!(said(&app).contains(&"Pods, heading".to_owned()));
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    let all = said(&app);
+    let head = all
+        .iter()
+        .find(|w| w.starts_with("Pods, as of "))
+        .expect("heading");
+    assert_eq!(head, "Pods, as of 14:20, heading", "Core's local time");
+    assert!(all.contains(&"and 120 more; narrow with a label".to_owned()));
+    // Another namespace has not been asked about.
+    text_in_namespace(&mut app, "web");
+    assert!(said(&app).contains(&"Pods, heading".to_owned()));
+}
+
+fn text_in_namespace(app: &mut App, value: &str) {
+    focus_on(app, Focus::Namespace);
+    app.cx.kube.0.borrow_mut().typed = None;
+    assert!(text(app, value));
+}
+
+#[test]
+fn open_shell_uses_the_typed_namespace_and_rejects_a_bad_one() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    assert!(press(&mut app, NamedKey::Enter));
+    text_in_namespace(&mut app, "Web_1");
+    press(&mut app, NamedKey::Enter);
+    assert!(said(&app).contains(&format!("Namespace, invalid. {NAMESPACE_RULE}")));
+    text_in_namespace(&mut app, "web");
+    app.modifiers = ModifiersState::ALT;
+    press(&mut app, NamedKey::Enter);
+    app.modifiers = ModifiersState::empty();
+    // Unset and untouched, the namespace is left to the context.
+    pick_context(&mut app, "dev-local");
+    focus_on(&app, Focus::List);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(
+        launched(&app),
+        [
+            (
+                "kube.open_pane".to_owned(),
+                json!({"context": "staging-eu", "namespace": "payments", "tab": true})
+            ),
+            (
+                "kube.open_pane".to_owned(),
+                json!({"context": "staging-eu", "namespace": "web", "dir": "right"})
+            ),
+            (
+                "kube.open_pane".to_owned(),
+                json!({"context": "dev-local", "tab": true})
+            ),
+        ]
+    );
+}
+
+#[test]
+fn recent_namespaces_are_suggested_newest_first() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    let context = selected(&app).unwrap();
+    let all = suggestions(&app, &context);
+    let names: Vec<&str> = all.iter().map(|s| s.0.as_str()).collect();
+    assert_eq!(names, ["payments", "web", "ledger"]);
+    assert_eq!(all[1].1, "Used 2 days ago");
+    focus_on(&app, Focus::Namespace);
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(namespace(&app, &context), "web");
+    assert!(launched(&app).is_empty(), "picking opens nothing");
+}
+
+#[test]
+fn shell_logs_and_forward_call_their_actions_for_the_selected_pod() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    focus_on(&app, Focus::Pods(0));
+    press(&mut app, NamedKey::ArrowDown);
+    press(&mut app, NamedKey::Enter);
+    focus_on(&app, Focus::Pods(1));
+    press(&mut app, NamedKey::Enter);
+    let pod = json!({"context": "staging-eu", "namespace": "payments", "pod": "cache-0",
+        "tab": true});
+    let mut logs = pod.clone();
+    logs["follow"] = json!(true);
+    assert_eq!(
+        launched(&app)[1..],
+        [
+            ("kube.exec_pane".to_owned(), pod),
+            ("kube.logs_pane".to_owned(), logs)
+        ]
+    );
+    focus_on(&app, Focus::Pods(2));
+    press(&mut app, NamedKey::Enter);
+    let form = app.form.as_ref().expect("the ports form");
+    assert_eq!(form.description.as_deref(), Some(FORWARD_HELP));
+    assert_eq!(form.preset["target"], "pod/cache-0");
+    assert_eq!(form.preset["context"], "staging-eu");
+}
+
+#[test]
+fn tab_goes_round_the_panel_and_then_leaves() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    for want in [Focus::Namespace, Focus::Open, Focus::Load] {
+        assert!(press(&mut app, NamedKey::Tab));
+        assert_eq!(app.cx.kube.0.borrow().focus, want);
+    }
+    assert!(!press(&mut app, NamedKey::Tab));
+}
+
+#[test]
+fn a_missing_kubectl_says_so() {
+    let app = app_with(json!({"error": {"code": "invalid_state",
+        "message": "kubectl was not found"}}));
+    let all = said(&app);
+    assert_eq!(all[1], format!("{NONE_TITLE}. {NONE_DETAIL}"));
+    let none = app_with(json!({"contexts": []}));
+    assert_eq!(said(&none)[1], format!("{NONE_TITLE}. {NONE_DETAIL}"));
+}
+
+#[test]
+fn the_old_pods_popover_rectangle_is_unchanged() {
+    let mut app = app();
+    for (width, height) in [(1280.0_f32, 720.0_f32), (440.0, 720.0), (1488.0, 846.0)] {
+        app.viewport_size = (width as u32, height as u32);
+        app.scale = 1.0;
+        let anchor = app.host_anchor();
+        let x = anchor[0].min((width - 560.0 - 8.0).max(8.0)).max(8.0);
+        let bottom = (anchor[1] - 6.0).min(height - 8.0);
+        let top = crate::app::scene::TITLE_HEIGHT + 8.0;
+        assert_eq!(
+            pods::popover_area(&app, width, height),
+            [x, top, 560.0, bottom - top]
+        );
+        let panel = pods::layout(&app, &pods::View::default(), width, height).panel;
+        assert!((panel[1] + panel[3] - bottom).abs() < 0.01, "{panel:?}");
+        assert_eq!(panel[2], 560.0);
+    }
+}
+
+#[test]
+fn hostile_pod_and_context_names_are_cleaned() {
+    let mut app = app_with(json!({"contexts": [
+        {"name": "ev\u{202e}il\u{7}", "cluster": "c\nx", "namespace": "ok", "current": true}]}));
+    let name = selected(&app).unwrap().name;
+    assert!(
+        !name.chars().any(|c| c.is_control() || c == '\u{202e}'),
+        "{name:?}"
+    );
+    load(&mut app);
+    answered(
+        &mut app,
+        "kube.pods",
+        &json!({"pods": [{"name": "p\u{202e}od\u{1b}[2J", "status": "Run\u{7}ning"}]}),
+    );
+    for words in said(&app) {
+        assert!(
+            !words.chars().any(|c| c.is_control() || c == '\u{202e}'),
+            "{words:?}"
+        );
+    }
+}
+
+#[test]
+fn rows_are_announced() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    let all = said(&app);
+    let pod = all
+        .iter()
+        .find(|w| w.starts_with("api-x7k2p, "))
+        .expect("pod");
+    assert!(
+        pod.starts_with("api-x7k2p, Running, 2 of 2 ready, "),
+        "{pod}"
+    );
+    let cache = all
+        .iter()
+        .find(|w| w.starts_with("cache-0, "))
+        .expect("pod");
+    assert!(
+        cache.starts_with("cache-0, CrashLoopBackOff, 14 restarts, "),
+        "{cache}"
+    );
+    for button in ["Shell: api-x7k2p", "Logs: api-x7k2p", "Forward: api-x7k2p"] {
+        assert!(all.contains(&button.to_owned()), "{button}: {all:?}");
+    }
+    let at = all.iter().position(|w| w == "Refresh").unwrap();
+    accessible_click(&mut app, at);
+    assert_eq!(launched(&app).len(), 2);
+}

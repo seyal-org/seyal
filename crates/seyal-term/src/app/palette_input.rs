@@ -731,6 +731,9 @@ impl App {
         if form.kind == form::Kind::Pods {
             return self.pods_form_run(form);
         }
+        if matches!(form.kind, form::Kind::Forward(_)) {
+            return self.forward_form_run(form);
+        }
         let (name, params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
@@ -1052,7 +1055,10 @@ impl App {
             match super::popover::form_hit(self, width, height, pointer) {
                 Some(FormHit::Back) => self.form_back(),
                 Some(FormHit::Cancel) => self.form_outcome(Outcome::Cancel),
-                Some(FormHit::Run) => {
+                Some(hit @ (FormHit::Run | FormHit::Also)) => {
+                    if let Some(form) = self.form.as_mut() {
+                        form.choose_also(hit == FormHit::Also);
+                    }
                     let outcome = if self.form.as_mut().is_some_and(|f| f.validate()) {
                         Outcome::Submit
                     } else {

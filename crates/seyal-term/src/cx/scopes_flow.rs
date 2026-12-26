@@ -534,7 +534,9 @@ fn new_forward(app: &mut App, there: u16) {
     let Some(Level::ForwardPort { host_id, .. }) = app.scopes.pills.level().cloned() else {
         return;
     };
-    let mut form = add_form(&host_id);
+    let name = app.cx.quick.data.hosts.iter().find(|h| h.id == host_id);
+    let name = name.map(|h| h.label.clone()).unwrap_or_default();
+    let mut form = crate::app::cx::forward_form::named(add_form(&host_id), &name);
     for field in &mut form.fields {
         match field.key.as_str() {
             "listen_port" => field.text = scopes::local_port(there).to_string(),

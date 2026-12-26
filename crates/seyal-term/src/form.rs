@@ -195,6 +195,8 @@ pub(super) enum Kind {
     /// A form of the Connections Pods view (`connections_pods.rs`): it checks its own values and
     /// Cancel returns to the view.
     Pods,
+    /// The sentence that saves a port forward (`cx/forward_form.rs`).
+    Forward(Box<super::cx::forward_form::Sheet>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,6 +230,8 @@ pub(super) struct Form {
     pub wheel: f32,
     /// Run with ⌥⏎: open beside the focused pane rather than in a new tab.
     pub split: bool,
+    /// A second way to run the form, a button between Cancel and the submit button.
+    pub also: Option<String>,
 }
 
 /// The most a paste adds to one field.
@@ -276,6 +280,7 @@ impl Form {
             cancel: "Cancel".into(),
             wheel: 0.0,
             split: false,
+            also: None,
         }
     }
 
@@ -283,8 +288,19 @@ impl Form {
         self.fields.len()
     }
 
+    pub(super) fn also_stop(&self) -> Option<usize> {
+        self.also.as_ref().map(|_| self.fields.len() + 1)
+    }
+
     pub(super) fn submit_stop(&self) -> usize {
-        self.fields.len() + 1
+        self.fields.len() + 1 + usize::from(self.also.is_some())
+    }
+
+    /// The second button was chosen (`plain`) or another way of running the form.
+    pub(super) fn choose_also(&mut self, plain: bool) {
+        if let Kind::Forward(sheet) = &mut self.kind {
+            sheet.plain = plain;
+        }
     }
 
     fn folder_at_focus(&self) -> bool {
@@ -297,7 +313,7 @@ impl Form {
     /// then Cancel, then the submit button.
     fn move_focus(&mut self, forward: bool) {
         self.selected = false;
-        let stops = self.fields.len() + 2;
+        let stops = self.submit_stop() + 1;
         if forward {
             if self.folder_at_focus() && !self.on_choose {
                 self.on_choose = true;
@@ -360,17 +376,19 @@ impl Form {
                 if self.on_choose {
                     return Outcome::ChooseFolder(self.focus);
                 }
+                self.choose_also(Some(self.focus) == self.also_stop());
                 return self.try_submit();
             }
             FormKey::Space if self.on_choose => return Outcome::ChooseFolder(self.focus),
             _ => {}
         }
-        if self.focus == self.cancel_stop() || self.focus == self.submit_stop() {
+        if self.focus >= self.cancel_stop() && self.focus <= self.submit_stop() {
             return match key {
                 FormKey::Space => {
                     if self.focus == self.cancel_stop() {
                         Outcome::Cancel
                     } else {
+                        self.choose_also(Some(self.focus) == self.also_stop());
                         self.try_submit()
                     }
                 }
@@ -527,6 +545,9 @@ impl Form {
                 }
             }
         }
+        if matches!(self.kind, Kind::Forward(_)) {
+            super::cx::forward_form::changed(self, at);
+        }
         if let Kind::StartAgent { .. } = self.kind {
             match self.fields.get(at).map(|f| f.key.as_str()) {
                 Some("kind") => super::agent_form::agent_changed(self),
@@ -639,6 +660,9 @@ impl Form {
                 }
                 ok &= field.error.is_none();
             }
+        }
+        if matches!(self.kind, Kind::Forward(_)) {
+            super::cx::forward_form::reword(self);
         }
         if ok && matches!(self.kind, Kind::StartAgent { .. }) {
             ok = super::agent_form::check(self);

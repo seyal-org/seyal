@@ -169,6 +169,11 @@ for name in $names; do
   if [ -f "docs/screens/connections/cx/$name.ssh_config" ]; then
     cp "docs/screens/connections/cx/$name.ssh_config" "$HOME/.ssh/config"
   fi
+  # A scene's own config file (environment labels of Kubernetes contexts).
+  config=""
+  if [ -f "docs/screens/connections/cx/$name.config.toml" ]; then
+    config="$root/docs/screens/connections/cx/$name.config.toml"
+  fi
   if [ -f "docs/screens/connections/cx/$name.typed" ]; then
     at=$(( ($(date +%s) - 1200) * 1000 ))
     mkdir -m 700 -p "$work/state-$name/ext"
@@ -192,6 +197,7 @@ for name in $names; do
   esac
   (
     export PATH="$work/bin:$PATH" KUBECONFIG="$work/kube/config"
+    if [ -n "$config" ]; then export SEYAL_CONFIG="$config"; fi
     printf "PS1='seyal\$ '\nPATH='%s':\"\$PATH\"\n" "$work/bin" > "$HOME/.profile"
     SEYAL_SNAPSHOT_STATE="$work/state-$name" "$term" --snapshot "$work/last.png" \
       --size "$scene_size" --scale "$scene_scale" --script "$script"

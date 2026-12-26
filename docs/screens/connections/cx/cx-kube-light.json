@@ -1,0 +1,11 @@
+[
+  {"action": "settings.set", "params": {"key": "ui.appearance", "value": "light"}},
+  {"action": "connections.show", "params": {"view": "manage", "page": "kubernetes", "group": "staging"}},
+  {"wait_ms": 500},
+  {"key": "Tab"},
+  {"key": "Tab"},
+  {"key": "Tab"},
+  {"key": "Enter"},
+  {"wait_ms": 800},
+  {"snapshot": "docs/screens/connections/cx/cx-kube-light.png"}
+]

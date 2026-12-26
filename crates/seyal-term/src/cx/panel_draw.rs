@@ -1097,6 +1097,16 @@ fn body_area(app: &App, host: &Host, [x, y, w, h]: UiRect) -> UiRect {
     ]
 }
 
+/// Whether `point` is where the host's tab draws, or a menu of the tab is up.
+pub(super) fn in_body(app: &App, host: &str, point: [f32; 2]) -> bool {
+    let Some(area) = view::panel_rect(app) else {
+        return false;
+    };
+    shown(app)
+        .filter(|(h, _)| h.id == host)
+        .is_some_and(|(h, _)| contains(body_area(app, &h, area), point))
+}
+
 /// Lays the panel out in `rect`, drawing when there is a scene. Returns the controls and the
 /// height of what scrolls.
 fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f32) {
@@ -1129,7 +1139,7 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
         let at = [x + SIDE, body[1] - app.cx.panel.scroll, w - 2.0 * SIDE];
         height = details(app, &mut pen, at, &host, &record) + 4.0;
     } else if let Some(scene) = pen.scene.as_deref_mut() {
-        super::super::pages::host_tab(app, scene, &host.id, TABS[app.cx.panel.tab], body);
+        super::pages::host_tab(app, scene, &host.id, TABS[app.cx.panel.tab], body);
     }
     if let Some(scene) = pen.scene.as_deref_mut() {
         scene.clip_rows_from(start, [x, body[1] - 4.0, w, body[3] + 4.0]);
@@ -1219,6 +1229,8 @@ enum Press {
     Stop(Stop),
     Tab(usize),
     Row(usize),
+    /// A line of the Forwards, Activity or Agents tab.
+    Content(usize),
 }
 
 fn lines(app: &App) -> Vec<(Press, String, bool)> {
@@ -1289,6 +1301,11 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         ));
     }
     if app.cx.panel.tab != 0 {
+        let tab = TABS[app.cx.panel.tab];
+        let rows = super::pages::host_tab_accessible(app, &host.id, tab);
+        for (i, (words, lit)) in rows.into_iter().enumerate() {
+            out.push((Press::Content(i), words, lit && super::in_tab(app)));
+        }
         return out;
     }
     if record.ssh_alias.is_some() {
@@ -1404,6 +1421,13 @@ pub(in super::super) fn accessible_click(app: &mut App, offset: u64) {
     match press {
         Some(Press::Row(at)) => menu::run(app, at),
         Some(Press::Tab(tab)) => switch_tab(app, tab),
+        Some(Press::Content(at)) => {
+            if let Some((host, tab)) = super::shown_tab(app) {
+                view::set_focus(app, Column::Panel);
+                app.cx.panel.stop = Stop::Content;
+                super::pages::host_tab_accessible_click(app, &host, tab, at);
+            }
+        }
         Some(Press::Stop(stop)) => {
             app.cx.panel.menu = None;
             view::set_focus(app, Column::Panel);

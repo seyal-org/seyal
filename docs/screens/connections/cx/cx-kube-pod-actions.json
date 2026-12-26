@@ -1,0 +1,14 @@
+[
+  {"action": "connections.show", "params": {"view": "manage", "page": "kubernetes", "group": "staging"}},
+  {"wait_ms": 500},
+  {"key": "Tab"},
+  {"key": "Tab"},
+  {"key": "Tab"},
+  {"key": "Enter"},
+  {"wait_ms": 800},
+  {"key": "Tab"},
+  {"key": "Down"},
+  {"key": "Down"},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/cx-kube-pod-actions.png"}
+]
