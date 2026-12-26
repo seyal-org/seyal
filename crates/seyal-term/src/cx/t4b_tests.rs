@@ -2,6 +2,7 @@
 //! recorded, so no test opens ssh.
 
 use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
 use winit::keyboard::{ModifiersState, NamedKey};
 
 use super::{App, Card, Ctl, Overlay, rect_of};
@@ -13,7 +14,7 @@ use crate::app::cx::view::tests::{
 
 /// The reply Core's own reader gives for `text`.
 fn read_by_core(text: &str) -> Value {
-    seyal_core::runtime::Runtime::new()
+    Runtime::new()
         .call("host.read_address", json!({"text": text}))
         .expect("an address Core reads")
 }
@@ -141,7 +142,7 @@ fn a_whole_ssh_command_is_read_back_and_fills_port_and_key() {
 fn a_password_in_the_address_is_refused_and_never_sent_to_host_add() {
     const MESSAGE: &str = "An address cannot carry a password. ssh will ask for it in the pane.";
     let mut stub = stub();
-    let refused = seyal_core::runtime::Runtime::new().call(
+    let refused = Runtime::new().call(
         "host.read_address",
         json!({"text": "me:hunter2@web.example.com"}),
     );

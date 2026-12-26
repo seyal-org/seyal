@@ -1,6 +1,7 @@
 //! The host panel against a stand-in for Core: every call is recorded, so no test opens ssh.
 
 use serde_json::{Value, json};
+use seyal_core::runtime::Runtime;
 use winit::keyboard::{ModifiersState, NamedKey};
 
 use super::fields::{ADDRESS_RULE, Field, PORT_RULE};
@@ -20,7 +21,7 @@ fn fleet() -> Vec<Value> {
 }
 
 fn stub() -> Stub {
-    let rows = seyal_core::runtime::Runtime::new()
+    let rows = Runtime::new()
         .call("actions.search", json!({"row": "host", "limit": 20}))
         .expect("Core's host rows");
     stub_with(fleet()).with("actions.search", rows)
