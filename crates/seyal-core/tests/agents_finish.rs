@@ -1555,6 +1555,45 @@ fn worktree_remove_refuses_a_worktree_seyal_did_not_create() {
     }
 }
 
+/// A worktree created from inside another nests under `<outer>/worktrees/<inner>`, which the
+/// outer worktree's status hides. Removing the outer one must not silently delete the inner
+/// checkout and its uncommitted work, even with force.
+#[test]
+fn worktree_remove_refuses_while_it_contains_a_nested_worktree() {
+    let r = rt();
+    let d = repo("wnest", &[("a.txt", "1\n")]);
+    let outer = PathBuf::from(
+        ok(&r, "worktree.create", json!({"repo": d, "name": "outer"}))["path"]
+            .as_str()
+            .unwrap(),
+    );
+    let inner = PathBuf::from(
+        ok(
+            &r,
+            "worktree.create",
+            json!({"repo": outer.to_str().unwrap(), "name": "inner"}),
+        )["path"]
+            .as_str()
+            .unwrap(),
+    );
+    assert!(inner.starts_with(&outer), "inner nested under outer: {inner:?}");
+    std::fs::write(inner.join("precious.txt"), "unsaved work").unwrap();
+    for force in [false, true] {
+        assert_eq!(
+            code(&r, "worktree.remove", json!({"repo": d, "name": "outer", "force": force})),
+            "nested_worktree"
+        );
+        assert!(
+            inner.join("precious.txt").exists(),
+            "inner worktree's uncommitted work survives (force {force})"
+        );
+    }
+    // Removing the inner one first, then the outer, works.
+    ok(&r, "worktree.remove", json!({"repo": outer.to_str().unwrap(), "name": "inner", "force": true}));
+    ok(&r, "worktree.remove", json!({"repo": d, "name": "outer"}));
+    assert!(!outer.exists(), "outer removed once empty");
+}
+
 // ---------------------------------------------------------------- AGT-030
 
 #[test]

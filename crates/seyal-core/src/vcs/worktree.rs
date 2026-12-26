@@ -399,6 +399,25 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
             path.display()
         ));
     }
+    // A worktree created from inside another lands at `<outer>/worktrees/<name>`, which the
+    // `/worktrees/` exclude hides from the outer worktree's status. `git worktree remove` deletes
+    // the directory recursively, so the inner checkout and its uncommitted work would be lost
+    // unseen, even on a non-force remove. Refuse while a registered worktree lives under this one;
+    // the inner one must be removed first (this guard holds even with force).
+    if let Ok(listing) = git(&top, &["worktree", "list", "--porcelain"], None) {
+        let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+        for other in listing.lines().filter_map(|l| l.strip_prefix("worktree ")) {
+            let other = PathBuf::from(other);
+            let other_c = std::fs::canonicalize(&other).unwrap_or(other);
+            if other_c != canon && other_c.starts_with(&canon) {
+                return Err(format!(
+                    "nested_worktree: {} contains another worktree ({}); remove the inner one first",
+                    path.display(),
+                    other_c.display()
+                ));
+            }
+        }
+    }
     let branch = git(&path, &["rev-parse", "--abbrev-ref", "HEAD"], None).unwrap_or_default();
     if !force {
         let dirty = git(&path, &["status", "--porcelain", "--ignored=no"], None)?;
