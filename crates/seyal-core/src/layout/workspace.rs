@@ -208,15 +208,18 @@ impl Model {
             .iter()
             .position(|w| w.id == id)
             .ok_or_else(|| LayoutError::NotFound(format!("no workspace {id}")))?;
+        // Re-resolve the active workspace by identity after the removal: removing a workspace that
+        // sits before the active one must not shift focus to a different workspace.
+        let active_id = self.workspaces.get(self.active_workspace).map(|w| w.id.clone());
         let w = self.workspaces.remove(i);
         let mut gone = vec![];
         for t in &w.tabs {
             gone.extend(self.tab_panes(t));
         }
         self.panes.retain(|p| !gone.contains(&p.id));
-        self.active_workspace = self
-            .active_workspace
-            .min(self.workspaces.len().saturating_sub(1));
+        self.active_workspace = active_id
+            .and_then(|aid| self.workspaces.iter().position(|w| w.id == aid))
+            .unwrap_or_else(|| self.active_workspace.min(self.workspaces.len().saturating_sub(1)));
         Ok(gone)
     }
 
@@ -255,12 +258,20 @@ impl Model {
             .enumerate()
             .find_map(|(wi, w)| w.tabs.iter().position(|t| t.id == id).map(|ti| (wi, ti)))
             .ok_or_else(|| LayoutError::NotFound(format!("no tab {id}")))?;
+        // Re-resolve the active tab by identity: closing a tab before the active one (including
+        // when a background shell's pane exits and empties its tab) must not move focus to a
+        // different tab, or keystrokes would land in the wrong shell.
+        let active_tid = self.workspaces[wi]
+            .tabs
+            .get(self.workspaces[wi].active_tab)
+            .map(|t| t.id.clone());
         let tab = self.workspaces[wi].tabs.remove(ti);
         let ids = self.tab_panes(&tab);
         self.panes.retain(|p| !ids.contains(&p.id));
-        self.workspaces[wi].active_tab = self.workspaces[wi]
-            .active_tab
-            .min(self.workspaces[wi].tabs.len().saturating_sub(1));
+        let w = &mut self.workspaces[wi];
+        w.active_tab = active_tid
+            .and_then(|aid| w.tabs.iter().position(|t| t.id == aid))
+            .unwrap_or_else(|| w.active_tab.min(w.tabs.len().saturating_sub(1)));
         Ok(ids)
     }
 

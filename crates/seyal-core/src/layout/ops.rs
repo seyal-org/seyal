@@ -691,10 +691,18 @@ impl Model {
         if from == to {
             return Ok(());
         }
+        let from_active = self.workspaces[from]
+            .tabs
+            .get(self.workspaces[from].active_tab)
+            .map(|t| t.id.clone());
         let mut tab = self.workspaces[from].tabs.remove(index);
-        self.workspaces[from].active_tab = self.workspaces[from]
-            .active_tab
-            .min(self.workspaces[from].tabs.len().saturating_sub(1));
+        // Re-resolve the source workspace's active tab by identity, so moving a tab from before it
+        // does not shift its focus to a different tab.
+        let fw = &mut self.workspaces[from];
+        fw.active_tab = from_active
+            .filter(|aid| aid != tab_id)
+            .and_then(|aid| fw.tabs.iter().position(|t| t.id == aid))
+            .unwrap_or_else(|| fw.active_tab.min(fw.tabs.len().saturating_sub(1)));
         tab.name = tab.name.clone();
         self.workspaces[to].tabs.push(tab);
         self.workspaces[to].active_tab = self.workspaces[to].tabs.len() - 1;

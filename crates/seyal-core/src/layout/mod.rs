@@ -421,6 +421,44 @@ mod tests {
     }
 
     #[test]
+    fn closing_or_moving_an_earlier_tab_or_workspace_keeps_focus_on_the_active_one() {
+        // Closing a workspace before the active one must not shift focus to a different workspace.
+        let mut m = Model::default();
+        let w0 = m.create_workspace("a").unwrap();
+        let _w1 = m.create_workspace("b").unwrap();
+        let w2 = m.create_workspace("c").unwrap();
+        m.active_workspace = m.workspaces.iter().position(|w| w.id == w2).unwrap();
+        m.close_workspace(&w0).unwrap();
+        assert_eq!(m.workspaces[m.active_workspace].id, w2);
+
+        // Closing a tab before the active one must not move focus to a different tab.
+        let mut m = Model::default();
+        let w = m.create_workspace("a").unwrap();
+        let (t0, _) = m.create_tab(&w, "t0", "s0").unwrap();
+        let (_t1, _) = m.create_tab(&w, "t1", "s1").unwrap();
+        let (t2, _) = m.create_tab(&w, "t2", "s2").unwrap();
+        let wi = |m: &Model| m.workspaces.iter().position(|x| x.id == w).unwrap();
+        let i = wi(&m);
+        m.workspaces[i].active_tab = m.workspaces[i].tabs.iter().position(|t| t.id == t2).unwrap();
+        m.close_tab(&t0).unwrap();
+        let i = wi(&m);
+        assert_eq!(m.workspaces[i].tabs[m.workspaces[i].active_tab].id, t2);
+
+        // Moving a tab out of the source workspace from before its active tab keeps the focus.
+        let mut m = Model::default();
+        let w = m.create_workspace("a").unwrap();
+        let dest = m.create_workspace("b").unwrap();
+        let (t0, _) = m.create_tab(&w, "t0", "s0").unwrap();
+        let (_t1, _) = m.create_tab(&w, "t1", "s1").unwrap();
+        let (t2, _) = m.create_tab(&w, "t2", "s2").unwrap();
+        let i = m.workspaces.iter().position(|x| x.id == w).unwrap();
+        m.workspaces[i].active_tab = m.workspaces[i].tabs.iter().position(|t| t.id == t2).unwrap();
+        m.move_tab(&t0, &dest).unwrap();
+        let i = m.workspaces.iter().position(|x| x.id == w).unwrap();
+        assert_eq!(m.workspaces[i].tabs[m.workspaces[i].active_tab].id, t2);
+    }
+
+    #[test]
     fn directional_wrap_selects_opposite_edge_and_cycle_can_stop() {
         let (mut m, _, _, p1) = model();
         let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
