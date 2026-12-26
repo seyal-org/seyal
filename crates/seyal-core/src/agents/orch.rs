@@ -279,8 +279,11 @@ impl Runtime {
                 json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": "already_reported", "source": "claimed"}),
             );
         }
-        // Return through authorized mail: the child must be allowed to write to its parent.
-        let mail = self.mail_deliver(super::workflow::Outgoing {
+        // Return through authorized mail: the child must be allowed to write to its parent. The
+        // result is already recorded above (result_ready) and readable via agent.await, so a failed
+        // back-channel notice (e.g. the parent was closed or replaced) is reported truthfully rather
+        // than as an error that would wrongly imply the result was not accepted.
+        match self.mail_deliver(super::workflow::Outgoing {
             to: &parent,
             expected_session: Some(&parent_session),
             from: &child,
@@ -289,8 +292,21 @@ impl Runtime {
             thread: id,
             subject: "delegation result",
             body: &text,
-        })?;
-        Ok(json!({"task": id, "delivered": mail, "source": "claimed"}))
+        }) {
+            Ok(mail) => {
+                Ok(json!({"task": id, "accepted": true, "delivered": mail, "source": "claimed"}))
+            }
+            Err(e) => {
+                self.emit(
+                    "agent.result_notice_failed",
+                    json!({"task": id, "child": child, "reason": e.code}),
+                );
+                Ok(
+                    json!({"task": id, "accepted": true, "delivered": Value::Null, "notify_error": e.code, "source": "claimed",
+                    "note": "the result was recorded (read it with agent.await); the parent could not be notified"}),
+                )
+            }
+        }
     }
 
     fn x_children(self: &Arc<Self>, p: &Value) -> CallResult {

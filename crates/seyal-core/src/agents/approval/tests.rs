@@ -222,6 +222,45 @@ fn blocked_agent(rt: &Arc<Runtime>, name: &str) -> (String, ScreenRule, String, 
     }
 }
 
+/// The answer digest binds the whole prompt, not only the clipped tail a person is shown: a change
+/// above the shown region (e.g. the command being approved) must change the digest, so the open
+/// request is withdrawn and a digest-bound answer cannot carry over to an altered prompt.
+#[test]
+fn the_answer_digest_covers_the_whole_prompt_not_only_the_shown_tail() {
+    let rt = Runtime::new();
+    let rule = ScreenRule {
+        id: "r".into(),
+        state: "blocked".into(),
+        contains: vec![],
+        last_line: vec![],
+        tail: 25,
+        confidence: "high".into(),
+        approve_keys: vec![],
+        deny_keys: vec![],
+        auto: false,
+        wait: None,
+    };
+    // The real content (the command) sits far above the clipped display tail.
+    let screen = |cmd: &str| {
+        let mut s = format!("About to run: {cmd}\n");
+        for n in 0..40 {
+            s.push_str(&format!("context line {n}\n"));
+        }
+        s.push_str("Proceed? [y/N]");
+        s
+    };
+    let (shown_a, dig_a) = rt.shown_prompt(&screen("deploy to staging"), &rule);
+    let (shown_b, dig_b) = rt.shown_prompt(&screen("deploy to production"), &rule);
+    assert_eq!(
+        shown_a, shown_b,
+        "the change is above the clipped display tail"
+    );
+    assert_ne!(
+        dig_a, dig_b,
+        "the digest must cover the whole prompt, not only the shown tail"
+    );
+}
+
 fn pending_requests(rt: &Arc<Runtime>) -> usize {
     let l = rt
         .call("request.list", json!({"status": "pending"}))

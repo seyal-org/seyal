@@ -90,7 +90,10 @@ pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
         .filter(|(k, t)| {
             !named.contains(*k)
                 && (is_terminal(&t.status)
-                    || matches!(t.status.as_str(), "closed" | "parent_closed"))
+                    || matches!(
+                        t.status.as_str(),
+                        "closed" | "parent_closed" | "result_ready"
+                    ))
                 && t.ext.as_ref().is_none_or(|e| e.finished)
         })
         .map(|(k, t)| (t.created_ms, k.clone()))
@@ -173,6 +176,31 @@ mod tests {
         assert!(
             !i.tasks.contains_key("t1"),
             "the oldest ended one went first"
+        );
+    }
+
+    /// A handover/delegation never runs `finish_task`; `tick_borrowed` marks it finished once it
+    /// reaches `result_ready`/closed, and then the full table must be able to reclaim it (otherwise
+    /// the 256 slots fill until restart). One not yet marked finished stays.
+    #[test]
+    fn a_finished_result_ready_task_is_reclaimed_but_an_unfinished_one_stays() {
+        let mut i = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            i.tasks
+                .insert(format!("h{n}"), task("result_ready", n as u64, true));
+        }
+        i.tasks
+            .insert("pending".into(), task("result_ready", 0, false));
+        evict_finished(&mut i);
+        assert!(i.tasks.len() < max, "room was made: {}", i.tasks.len());
+        assert!(
+            i.tasks.contains_key("pending"),
+            "a result_ready task whose closing step is pending stays"
+        );
+        assert!(
+            !i.tasks.contains_key("h1"),
+            "the oldest finished result_ready one was reclaimed"
         );
     }
 

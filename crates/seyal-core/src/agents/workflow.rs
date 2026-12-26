@@ -149,10 +149,16 @@ impl Runtime {
                 a.get(to).is_some_and(|x| x.parent.as_deref() == Some(from))
                     || a.get(from).is_some_and(|x| x.parent.as_deref() == Some(to))
             };
-            let granted = self.x_per(to, &sid, |per| {
-                let grants = &per.team().grants;
-                grants.contains(from) || grants.contains("*")
-            });
+            // `x_per_of`, not `x_per`: when the recipient's session no longer matches (the original
+            // agent closed and a new one took its name), this must not reset that successor's record
+            // — token, holder and queue — which `x_per` would do on a session mismatch. A stale
+            // session simply reads as "no grant" here, and the recipient check below refuses it.
+            let granted = self
+                .x_per_of(to, &sid, |per| {
+                    let grants = &per.team().grants;
+                    grants.contains(from) || grants.contains("*")
+                })
+                .unwrap_or(false);
             if !related && !granted {
                 return Err(err(
                     "no_grant",
@@ -369,14 +375,15 @@ impl Runtime {
             ));
         }
         let newly = self.x_team(|i| {
-            let mut n = 0;
-            for m in i.mail.get_mut(name).into_iter().flatten() {
-                if !m.seen && ids.contains(&m.id) {
-                    m.seen = true;
-                    n += 1;
-                }
-            }
-            n
+            let Some(q) = i.mail.get_mut(name) else {
+                return 0;
+            };
+            // Acknowledged mail is removed, not merely flagged seen: the mailbox cap then bounds
+            // live (unacknowledged) depth, not the number of messages ever delivered. Without this
+            // an agent stops receiving mail for good after 64 messages in its lifetime.
+            let before = q.len();
+            q.retain(|m| !ids.contains(&m.id));
+            before - q.len()
         });
         if newly > 0 {
             self.x_per(name, sid, |per| per.team().wake_budget = 5);
@@ -619,10 +626,11 @@ impl Runtime {
         let (idx, agent, kind, wt, branch, baseline, status, error, verify, options) = a;
         // A verification belongs to the exact tree it ran against; any later change makes it stale.
         let verification = verify.as_ref().map(|v| {
-            let now = super::git_out(wt, &["status", "--porcelain"])
+            // Content fingerprint (HEAD + working-tree + untracked), not only which paths changed:
+            // an edit to an already-modified file must read as stale.
+            let now = crate::gitsafe::tree_state(&wt.display().to_string())
                 .ok()
-                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
-                .map(|(s, h)| super::sha_hex(&[&h, &s]));
+                .map(|(_, fp)| fp);
             let mut v = v.clone();
             v["stale"] = json!(now.as_deref() != v["tree"].as_str());
             v
@@ -996,11 +1004,12 @@ impl Runtime {
         if targets.is_empty() {
             return Err(err("nothing_to_verify", "no started attempts match"));
         }
+        // Content fingerprint (HEAD + working-tree + untracked), so a change to an already-modified
+        // file voids the result; a digest of only `status --porcelain` would miss it.
         let tree = |wt: &std::path::Path| {
-            super::git_out(wt, &["status", "--porcelain"])
+            crate::gitsafe::tree_state(&wt.display().to_string())
                 .ok()
-                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
-                .map(|(s, h)| super::sha_hex(&[&h, &s]))
+                .map(|(_, fp)| fp)
         };
         let mut results = vec![];
         for (idx, wt) in targets {
@@ -1118,5 +1127,89 @@ mod tests {
         });
         assert_eq!(kept, Some((1, "idle".into())), "the record was reset");
         assert_eq!(rt.mail_mark("m", &new, &[second]).unwrap(), 1);
+    }
+
+    /// A late *verified* result for a closed agent, addressed to the original session, must not
+    /// reset the record of a successor that took the same name (`x_per` would; `x_per_of` must not).
+    #[test]
+    fn a_late_verified_delivery_does_not_reset_a_successor_of_the_same_name() {
+        let rt = Runtime::new();
+        let start = || {
+            rt.call(
+                "agent.start",
+                json!({"name": "m", "kind": "fake", "argv": ["sleep", "60"]}),
+            )
+            .unwrap();
+            rt.x_session("m").unwrap()
+        };
+        let old = start();
+        rt.call("agent.close", json!({"agent": "m", "confirm": true}))
+            .unwrap();
+        let new = start();
+        assert_ne!(old, new);
+        // Give the successor a record worth protecting: a grant, a wake budget and policy.
+        rt.x_per("m", &new, |per| {
+            per.team().wake_budget = 7;
+            per.team().wake = "idle".into();
+            per.team().grants.insert("peer".into());
+        });
+        // A verified result aimed at the ORIGINAL session is refused (the recipient changed)...
+        let e = rt
+            .mail_deliver(Outgoing {
+                to: "m",
+                expected_session: Some(&old),
+                from: "peer",
+                verified: true,
+                kind: "result",
+                thread: "t",
+                subject: "late",
+                body: "done",
+            })
+            .unwrap_err();
+        assert!(
+            matches!(e.code.as_str(), "no_grant" | "not_found"),
+            "{}",
+            e.code
+        );
+        // ...and the successor's token/holder/queue record is left intact.
+        let kept = rt.x_per_of("m", &new, |per| {
+            let team = per.team();
+            (
+                team.wake_budget,
+                team.wake.clone(),
+                team.grants.contains("peer"),
+            )
+        });
+        assert_eq!(
+            kept,
+            Some((7, "idle".into(), true)),
+            "the successor's record must not be reset by a late delivery to the old session"
+        );
+    }
+
+    /// The mailbox cap bounds *live* (unacknowledged) depth, not the number of messages ever
+    /// delivered: once acknowledged, mail is removed so delivery can continue.
+    #[test]
+    fn acknowledging_mail_frees_the_mailbox_cap() {
+        let rt = Runtime::new();
+        rt.call(
+            "agent.start",
+            json!({"name": "m", "kind": "fake", "argv": ["sleep", "60"]}),
+        )
+        .unwrap();
+        let sid = rt.x_session("m").unwrap();
+        let send = || rt.call("agent.mail_send", json!({"to": "m", "body": "x"}));
+        let mut ids = vec![];
+        for _ in 0..MAILBOX_CAP {
+            ids.push(send().unwrap()["id"].as_u64().unwrap());
+        }
+        // Full: the next delivery is refused.
+        assert_eq!(send().unwrap_err().code, "mailbox_full");
+        // Acknowledging removes them, so the mailbox has room again.
+        assert_eq!(rt.mail_mark("m", &sid, &ids).unwrap(), MAILBOX_CAP);
+        assert!(
+            send().is_ok(),
+            "delivery resumes once acknowledged mail is cleared"
+        );
     }
 }

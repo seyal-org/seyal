@@ -230,6 +230,44 @@ fn a_second_report_for_a_task_is_ignored_and_the_result_names_its_task_and_turn(
     assert_eq!(row["ignored_reports"], 1, "{row}");
 }
 
+/// A task that lists a delegation in `after` must be released once that delegation reports
+/// (`result_ready`), not wait forever because a delegation never reaches the `done` status.
+#[test]
+fn a_task_waiting_on_a_delegation_is_released_once_it_reports() {
+    let r = Runtime::new();
+    ok(&r, "agent.start", tab("boss", STANDIN));
+    ok(&r, "agent.start", token_worker("worker"));
+    until("worker idle", || {
+        (ok(&r, "agent.get", json!({"agent": "worker"}))["state"] == "idle").then_some(())
+    });
+    // A delegation to the existing worker: a borrowed task that ends at `result_ready`, never `done`.
+    let dele = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "upstream"}),
+    );
+    delivered(&r, &dele["task"]);
+    // A dependent task (its own new child) waits on that delegation.
+    let child = json!({"name": "down", "kind": "standin", "argv": ["/bin/sh","-c",STANDIN], "placement": "tab"});
+    let dep = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "new": child, "task": "downstream-job", "after": [dele["task"]]}),
+    );
+    assert_eq!(dep["status"], "waiting", "{dep}");
+    std::thread::sleep(Duration::from_millis(600));
+    assert!(
+        !screen(&r, "down").contains("downstream-job"),
+        "not delivered before the delegation reports"
+    );
+    // The delegation reports its result, reaching result_ready ...
+    report_result(&r, "worker", &dele["task"], "upstream done");
+    // ... which releases the dependent: it is delivered rather than waiting forever.
+    until("dependent delivered after the delegation reported", || {
+        screen(&r, "down").contains("downstream-job").then_some(())
+    });
+}
+
 #[test]
 fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
     let r = Runtime::new();
