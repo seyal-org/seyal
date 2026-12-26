@@ -40,6 +40,16 @@ typeset -g _seyal_pe=$'%{\e]133;B\a%}'
 _seyal_mark() {
   printf '\e]133;A\a'
   [[ $PS1 == *"$_seyal_pe" ]] || PS1+=$_seyal_pe
+  # A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file. Here,
+  # after the user's hooks, so that a change they made at this prompt is seen.
+  if [[ -n ${SEYAL_KUBE_FRONT-} ]]; then
+    # No pattern groups: a startup file may have set sh_glob, under which they do not parse.
+    if [[ ${KUBECONFIG-} == "$SEYAL_KUBE_FRONT" || ${KUBECONFIG-} == "$SEYAL_KUBE_FRONT":* ]]; then
+      printf '\e]7502;kube;1\a'
+    else
+      printf '\e]7502;kube;0\a'
+    fi
+  fi
 }
 
 _seyal_preexec() {
