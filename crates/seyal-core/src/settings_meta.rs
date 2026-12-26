@@ -370,8 +370,8 @@ const META: &[Meta] = &[
     m("ui.sidebar_padding", "interface", "Sidebar", "Sidebar padding", "Space at the sides of the sidebar rows.").u("pt").hidden(),
     m("ui.sidebar_spacing", "interface", "Sidebar", "Sidebar row spacing", "Space between sidebar rows.").u("pt").hidden(),
     m("ui.right_panel", "interface", "Sidebar", "Right panel", "Changed files, the folder, or agent activity. Closed until opened. Auto opens it when useful."),
-    m("ui.agents_height", "interface", "Sidebar", "Agents section height", "Height of the Agents & processes section under the tabs. Drag its divider to change it.").u("pt").hidden(),
-    m("ui.agents_collapsed", "interface", "Sidebar", "Fold Agents & processes", "Fold the Agents & processes section to its header.").hidden(),
+    m("ui.agents_height", "interface", "Sidebar", "Agents section height", "Height of the Agents section under the tabs. Drag its divider to change it.").u("pt").hidden(),
+    m("ui.agents_collapsed", "interface", "Sidebar", "Fold Agents", "Fold the Agents section to its header.").hidden(),
     // interface: Pane header
     m("ui.show_pane_header", "interface", "Pane header", "Show pane headers", "Show each pane's header and its controls."),
     m("ui.pane_header", "interface", "Pane header", "Pane header detail", "How much each pane header shows.").c(Control::Segmented),

@@ -46,6 +46,8 @@ pub(crate) enum Kind {
     RestartedShell,
     /// A program that could be resumed is not running; resuming is the person's choice.
     AgentUnavailable,
+    /// A selected program failed to recover. The pane has a usable fresh shell.
+    RecoveryFailed,
 }
 
 impl Kind {
@@ -71,6 +73,7 @@ impl Kind {
             Self::AgentUnavailable => {
                 "Restored layout · the agent is not running · resuming is your choice"
             }
+            Self::RecoveryFailed => "Saved program could not start · fresh shell",
         }
     }
 }
@@ -91,10 +94,16 @@ impl Notices {
             .into_iter()
             .flatten()
             .filter_map(|s| {
-                let kind = Kind::parse(
-                    s["continuity"].as_str()?,
-                    s["previous_host"].as_str().is_some(),
-                )?;
+                let kind = if s["recovery_error"].is_string() {
+                    Kind::RecoveryFailed
+                } else if s["origin"] == "recovered_program" {
+                    return None;
+                } else {
+                    Kind::parse(
+                        s["continuity"].as_str()?,
+                        s["previous_host"].as_str().is_some(),
+                    )?
+                };
                 Some((s["session"].as_str()?.to_owned(), kind))
             })
             .collect();
@@ -223,7 +232,9 @@ mod tests {
             {"session": "s3", "continuity": "agent_unavailable"},
             {"session": "s4", "continuity": "restarted_shell"},
             {"session": "s5", "continuity": "from-a-newer-service"},
-            {"session": "s6"}
+            {"session": "s6"},
+            {"session": "s7", "continuity": "restarted_shell", "origin": "recovered_program"},
+            {"session": "s8", "continuity": "restored_layout", "recovery_error": "program is unavailable"}
         ])
     }
 
@@ -237,6 +248,8 @@ mod tests {
         assert_eq!(n.kind("s4"), Some(Kind::RestartedShell));
         assert_eq!(n.kind("s5"), None);
         assert_eq!(n.kind("s6"), None);
+        assert_eq!(n.kind("s7"), None);
+        assert_eq!(n.kind("s8"), Some(Kind::RecoveryFailed));
         assert!(!n.update(&list()), "the same reply changes nothing");
     }
 

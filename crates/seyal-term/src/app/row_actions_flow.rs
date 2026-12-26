@@ -59,15 +59,22 @@ impl App {
     }
 
     /// Runs item `option` of the open menu: its action with the row and the item's values
-    /// filled in, asking only for what is still open. An item that destroys something asks first.
+    /// filled in, asking only for what is still open. Destructive or confirmable actions ask first.
     pub(super) fn run_row_item(&mut self, menu: &row_actions::Menu, option: usize) {
         let Some(item) = menu.item(option) else {
             return;
         };
         self.pick = None;
         self.row_item_words = Some((item.action.clone(), item.title.clone()));
-        let mut form = form_build::generic(&item.form_row(), &self.form_context());
-        form.confirm = item.destructive;
+        let row = item.form_row();
+        let mut context = self.form_context();
+        if menu.subject.kind == "pane" && context.pane.as_deref() != Some(menu.subject.id.as_str())
+        {
+            // The visible folder belongs to the focused pane. Let Core default to the target's.
+            context.cwd = None;
+        }
+        let mut form = form_build::generic(&row, &context);
+        form.confirm = item.destructive || form_build::asks_confirmation(&row);
         if form.fields.is_empty() && form.blocked.is_none() {
             self.run_form(form);
         } else {

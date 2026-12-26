@@ -109,6 +109,10 @@ impl Runtime {
         self.mark_w.locked().handed_off = handed_off;
     }
 
+    pub(super) fn layout_mark_handed_off(&self) -> bool {
+        self.mark_w.locked().handed_off
+    }
+
     /// Test seam: faults for the next layout id mark writes.
     #[cfg(test)]
     pub(crate) fn set_layout_mark_inject(

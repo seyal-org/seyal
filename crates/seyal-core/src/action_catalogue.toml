@@ -46,6 +46,19 @@ description = "Stop the program in this pane and close it."
 group = "Panes"
 visibility = "advanced"
 
+["resume.recovery"]
+title = "Configure Pane Recovery"
+description = "Choose what starts here after a service restart."
+group = "Panes"
+visibility = "advanced"
+keywords = ["restart", "relaunch", "resume", "restore"]
+submit = "Save Recovery"
+fields = ["argv", "cwd", "kind", "id", "record", "off"]
+labels = { argv = "Command Arguments", record = "Resume Record", kind = "Agent Type", id = "Conversation ID", off = "Turn Off" }
+hints = { argv = '["npm", "run", "dev"]' }
+consequence = "Save this pane's choice for future service starts."
+row = [{ kind = "pane", rank = 21, title = "Configure Recovery", description = "Choose one program or conversation to reopen here." }]
+
 ["pane.reopen"]
 title = "Reopen Closed Pane"
 description = "Bring back the pane you just closed."

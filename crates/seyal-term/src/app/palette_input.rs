@@ -691,11 +691,7 @@ impl App {
         if name == "worktree.remove" {
             worktree_flow::shape_remove(&mut form, &fetched["repositories"]);
         }
-        form.confirm = row["args"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|a| a["name"] == "confirm");
+        form.confirm = form_build::asks_confirmation(row);
         if name == "agent.handover"
             && let Some(from) = self.agent_status.get(&self.focused).map(|a| a.0.clone())
         {
@@ -734,7 +730,7 @@ impl App {
         if matches!(form.kind, form::Kind::Forward(_)) {
             return self.forward_form_run(form);
         }
-        let (name, params) = if let Some(started) = agent_form::submit(&form) {
+        let (name, mut params) = if let Some(started) = agent_form::submit(&form) {
             started
         } else {
             let mut values = Value::Object(form.values());
@@ -771,8 +767,13 @@ impl App {
             self.agent_task_started.push_back(form.clone());
         }
         if form.confirm {
-            self.open_confirm(&name, params);
-            return;
+            if name != "resume.recovery" {
+                self.open_confirm(&name, params);
+                return;
+            }
+            // Save Recovery confirms from the form where every argument can be read and edited.
+            self.row_item_words = None;
+            params["confirm"] = json!(true);
         }
         // Closed first: a task that fails at once (no event loop) reopens its form.
         self.set_overlay(Overlay::None);
@@ -928,6 +929,8 @@ impl App {
                     FormKey::Paste(text)
                 }
                 WinitKey::Character(c) if c.eq_ignore_ascii_case("a") => FormKey::SelectAll,
+                WinitKey::Named(NamedKey::ArrowLeft) if cfg!(target_os = "macos") => FormKey::Home,
+                WinitKey::Named(NamedKey::ArrowRight) if cfg!(target_os = "macos") => FormKey::End,
                 _ => return,
             }
         } else {
@@ -939,6 +942,8 @@ impl App {
                 WinitKey::Named(NamedKey::Tab) => FormKey::Tab,
                 WinitKey::Named(NamedKey::ArrowLeft) => FormKey::Left,
                 WinitKey::Named(NamedKey::ArrowRight) => FormKey::Right,
+                WinitKey::Named(NamedKey::Home) => FormKey::Home,
+                WinitKey::Named(NamedKey::End) => FormKey::End,
                 WinitKey::Named(NamedKey::ArrowUp) => FormKey::Up,
                 WinitKey::Named(NamedKey::ArrowDown) => FormKey::Down,
                 WinitKey::Named(NamedKey::Backspace) => FormKey::Backspace,

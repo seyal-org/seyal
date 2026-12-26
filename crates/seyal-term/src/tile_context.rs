@@ -145,12 +145,12 @@ mod tests {
         let find = |cwd: &Path| find(cwd, Some(&root), project.borrow().as_deref(), &markers());
         assert_eq!(
             find(&sub).as_deref(),
-            Some("node"),
+            Some("monogram-nd"),
             "the nearer marker wins"
         );
         assert_eq!(
             find(&repo).as_deref(),
-            Some("build"),
+            Some("monogram-rs"),
             "a marker beats .git in one folder"
         );
         fs::remove_file(repo.join("Cargo.toml")).unwrap();

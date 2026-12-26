@@ -129,7 +129,8 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "capture.stop"
         | "resume.run"
         | "resume.report" => S,
-        "pane.restore"
+        "resume.recovery"
+        | "pane.restore"
         | "pane.split"
         | "pane.close"
         | "pane.terminate"

@@ -414,6 +414,7 @@
     "resume.allow": "scope=approve effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "resume.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "resume.plan": "scope=task effect=mutate sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "resume.recovery": "scope=approve effect=authority sens=normal idem=once cancel=none class=targeted targets=[pane:pane] approvable=false schedulable=false family=-",
     "resume.report": "scope=task effect=mutate sens=content idem=once cancel=none class=targeted targets=[session:session] approvable=true schedulable=true family=-",
     "resume.rules": "scope=approve effect=authority sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "resume.run": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[session:session] approvable=true schedulable=true family=-",
@@ -598,5 +599,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 22
+  "policy_revision": 23
 }

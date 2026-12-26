@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::agents::manifest::{LegacyHooks, LegacyMechanism};
-use crate::childenv::run_bounded;
 use crate::platform::clip;
 use crate::platform::now_ms;
 use crate::redact::scrub;
@@ -242,10 +241,6 @@ pub(crate) fn thread_push(
         t.remove(0);
     }
     t.len()
-}
-
-fn find_on_path(exe: &str) -> Option<String> {
-    crate::platform::find_on_path(exe).map(|p| p.display().to_string())
 }
 
 pub(crate) fn report_cmd(state: &str) -> String {
@@ -551,16 +546,20 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 (if k.order == 0 { u32::MAX } else { k.order }, (*n).clone())
             });
             let shipped = crate::agents::manifest::Manifest::builtin();
+            let setting = rt.setting_str("agents.command_path");
             let items: Vec<Value> = kinds
                 .into_iter()
                 .map(|(k, km)| {
                     let k = k.as_str();
                     let program = km.command.first().or(km.process_names.first());
-                    let exe = program.and_then(|p| find_on_path(p));
+                    let exe = program.and_then(|p| crate::agent_path::find_for_inventory(p, &setting));
                     // Only a kind's own launch command is ever run for its version; a program
                     // named only by a process-name entry is detection data, so it is never executed.
                     let launch = exe.as_ref().filter(|_| versions && !km.command.is_empty());
-                    let version = launch.and_then(|e| rt.probe_output(format!("version:{e}"), || run_bounded(&[e, "--version"], None, Duration::from_secs(3), 4096).map(|r| clip(r.out.lines().next().unwrap_or("").trim(), 100))));
+                    let version = launch.and_then(|e| rt.probe_output(format!("version:{}", e.display()), || {
+                        crate::agent_path::probe(e, &["--version"], &setting, Duration::from_secs(3), 4096)
+                            .map(|out| clip(out.lines().next().unwrap_or("").trim(), 100))
+                    }));
                     // "builtin" while the kind still launches what the shipped manifest says;
                     // "manifest" for a user-defined kind or a user override of a built-in command.
                     let source = if shipped.kinds.get(k).is_some_and(|b| b.command == km.command) { "builtin" } else { "manifest" };

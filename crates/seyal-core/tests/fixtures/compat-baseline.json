@@ -243,6 +243,7 @@
     "session.bell",
     "session.closed",
     "session.created",
+    "session.recovered_program",
     "session.renamed",
     "session.resize_owner",
     "session.restored",
@@ -6652,6 +6653,48 @@
         "name": "cwd",
         "required": true,
         "type": "any"
+      }
+    ],
+    "resume.recovery": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "record",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "off",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "true"
       }
     ],
     "resume.report": [

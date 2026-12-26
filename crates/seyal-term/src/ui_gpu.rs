@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use bytemuck::{Pod, Zeroable};
 use cosmic_text::{
     Attrs, Buffer, Cursor, Ellipsize, EllipsizeHeightLimit, Family, Metrics, Shaping, Weight, Wrap,
@@ -813,6 +815,38 @@ fn instance_buffer(device: &wgpu::Device, required: u64) -> wgpu::Buffer {
     })
 }
 
+/// Bound shaping work while keeping an editable line's caret and nearby text in the input.
+fn text_for_shaping(text: &str, caret: Option<usize>) -> (Cow<'_, str>, Option<usize>) {
+    use super::super::text_safe::{clean, needs_clean};
+
+    const MAX_CHARS: usize = 2048;
+    let limit = |line: &str| {
+        line.char_indices()
+            .nth(MAX_CHARS)
+            .map_or(line.len(), |(index, _)| index)
+    };
+    let caret = caret.map(|at| text.floor_char_boundary(at.min(text.len())));
+    let start = caret.map_or(0, |at| {
+        text[..at]
+            .char_indices()
+            .nth_back(MAX_CHARS / 2)
+            .map_or(0, |(index, ch)| index + ch.len_utf8())
+    });
+    let mut line = &text[start..];
+    let caret = caret.map(|at| at - start);
+    if caret.is_some() {
+        line = &line[..limit(line)];
+    }
+    if needs_clean(line) {
+        let caret = caret.map(|at| clean(&line[..at]).len());
+        let mut normalized = clean(line);
+        normalized.truncate(limit(&normalized));
+        (Cow::Owned(normalized), caret)
+    } else {
+        (Cow::Borrowed(&line[..limit(line)]), caret)
+    }
+}
+
 struct Raster<'a> {
     queue: &'a wgpu::Queue,
     atlas: &'a mut GlyphAtlas,
@@ -851,23 +885,10 @@ impl Raster<'_> {
         let width = (clip[2] - reserve).max(0.0);
         let text_clip = [clip[0], clip[1], width, clip[3]];
         let extra_clip = text.clip.map(|c| c.map(|v| v * scale));
-        let normalized;
         // The one place every drawn string passes: controls, bidi and format characters never
         // reach the shaper, whoever supplied the text (see `text_safe`).
-        let line = if super::super::text_safe::needs_clean(&text.text) {
-            normalized = super::super::text_safe::clean(&text.text)
-                .chars()
-                .take(2048)
-                .collect::<String>();
-            normalized.as_str()
-        } else {
-            let end = text
-                .text
-                .char_indices()
-                .nth(2048)
-                .map_or(text.text.len(), |(index, _)| index);
-            &text.text[..end]
-        };
+        let (line, caret_at) = text_for_shaping(&text.text, text.caret_index);
+        let line = line.as_ref();
         // A variable face is drawn at the optical size of this text (its logical point size).
         let (optical_family, optical_size) = if self.family.is_some() && !text.mono {
             self.optical.resolve(self.fonts, text.size)
@@ -883,16 +904,7 @@ impl Raster<'_> {
             })
             .cache_key_flags(cosmic_text::CacheKeyFlags::DISABLE_HINTING)
             .weight(ui_weight(text));
-        let caret_text = text.caret_index.is_some();
-        // A caret position counts bytes of the text as given; removed characters shift it.
-        let caret_at = text.caret_index.map(|at| {
-            let at = at.min(text.text.len());
-            let mut at = at;
-            while !text.text.is_char_boundary(at) {
-                at -= 1;
-            }
-            super::super::text_safe::clean(&text.text[..at]).len()
-        });
+        let caret_text = caret_at.is_some();
         let key = ShapeKey {
             text: line.to_owned(),
             size_bits: size.to_bits(),

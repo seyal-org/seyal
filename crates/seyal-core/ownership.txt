@@ -71,6 +71,7 @@ userconfig_edit.rs workspace
 runtime/layout_call workspace
 runtime/sessions.rs workspace
 runtime/reopen_pane.rs workspace
+runtime/sessions_tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
 agent.rs agents
