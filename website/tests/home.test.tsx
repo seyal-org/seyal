@@ -1,6 +1,7 @@
 import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import Home from '@/app/page';
+import { Hero } from '@/components/scenes/Hero';
 import { PrefsProvider } from '@/components/chrome/PrefsProvider';
 
 function renderHome() {
@@ -26,10 +27,16 @@ describe('Home hero (server-rendered content)', () => {
 
   it('states the preview status and offers both buttons', () => {
     renderHome();
-    expect(screen.getByText('Preview for macOS on Apple Silicon. No public release yet.')).toBeInTheDocument();
+    expect(screen.getByText('Public beta for macOS on Apple Silicon. No stable release yet.')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'See the difference' })).toHaveAttribute('href', '#compare');
     expect(screen.getAllByRole('link', { name: 'Read the docs' })[0]).toHaveAttribute('href', expect.stringMatching(/^\/docs\/?$/));
     expect(document.getElementById('compare')).not.toBeNull();
+  });
+
+  it('uses stable-release wording when the release state is stable', () => {
+    render(<PrefsProvider><Hero releaseState="stable" /></PrefsProvider>);
+    expect(screen.getByText('Stable release for macOS on Apple Silicon.')).toBeInTheDocument();
+    expect(screen.queryByText(/No stable release yet/)).toBeNull();
   });
 
   it('has no caption lines or name list under the terminal', () => {

@@ -60,8 +60,8 @@ test.describe('hero without JavaScript', () => {
   test('shows the heading, copy, names and the CSS word', async ({ page }) => {
     await page.goto('/');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('The terminal that keeps your work running.');
-    await expect(page.getByText('A native terminal for macOS. Your shells and builds share one window and keep running when you close it.')).toBeVisible();
-    await expect(page.getByText('Preview for macOS on Apple Silicon. No public release yet.')).toBeVisible();
+    await expect(page.getByText('A native terminal for macOS. Your shells and builds share one window; choose to keep them running when you close it.')).toBeVisible();
+    await expect(page.getByText('Public beta for macOS on Apple Silicon. No stable release yet.')).toBeVisible();
     const word = await page.locator('[data-word]').evaluate((e) => getComputedStyle(e, '::after').content);
     expect(word).toBe('"Seyal"');
     await expect(page.locator('[data-layer]')).toHaveAttribute('data-layer', 'static');

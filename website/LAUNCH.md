@@ -1,7 +1,8 @@
 # Launch checklist
 
-Short and factual. Build details are in [README.md](README.md). The planned production domain is `https://seyal.sh`
-(not yet confirmed; nothing in the repository depends on it).
+Short and factual. Build details are in [README.md](README.md). The production domain is `https://seyal.sh`.
+Cloudflare manages its DNS; GitHub Pages has no custom domain configured yet. The production build remains gated
+on native review of the name spellings below.
 
 ## Build inputs
 
@@ -28,6 +29,13 @@ effective at the host root, so a custom domain is required for them.
 | Vercel | `deploy/vercel.json` | Copy it to `website/vercel.json`. Root directory `website`, output `out`. Add the domain and DNS. |
 | GitHub Pages | none (meta CSP and redirect stubs only; no response headers) | Settings, Pages, custom domain; DNS A/AAAA or CNAME as GitHub shows; tick Enforce HTTPS. Set the repository variables `SITE_URL` and `BASE_PATH` (empty). |
 | nginx | `deploy/nginx.conf` | Include it in the `server` block, serve `out/`. |
+
+For `seyal.sh`, keep the existing GitHub Pages workflow. After the language review gate passes:
+
+1. Set `seyal.sh` as the repository's Pages custom domain. GitHub must know the domain before DNS points at it.
+2. In Cloudflare DNS, replace any conflicting apex records with GitHub Pages' current apex records from [GitHub's custom-domain instructions](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site). Use DNS-only records while GitHub checks the domain and issues its certificate. Add `www` as directed there if it should redirect to the apex. Verify the effective DNS rather than assuming Cloudflare's proxied IPs identify the origin.
+3. Set repository variables `SITE_URL=https://seyal.sh` and `BASE_PATH` to an empty string, then run the Pages workflow and enable Enforce HTTPS once GitHub has issued the certificate.
+4. Check the live home, Download, docs, sitemap and `/.well-known/security.txt`, then set `SECURITY_TXT_URL` for the weekly freshness job.
 
 ## Analytics (default off)
 
