@@ -918,6 +918,8 @@ impl App {
                     FormKey::Paste(text)
                 }
                 WinitKey::Character(c) if c.eq_ignore_ascii_case("a") => FormKey::SelectAll,
+                WinitKey::Named(NamedKey::ArrowLeft) if cfg!(target_os = "macos") => FormKey::Home,
+                WinitKey::Named(NamedKey::ArrowRight) if cfg!(target_os = "macos") => FormKey::End,
                 _ => return,
             }
         } else {
@@ -929,6 +931,8 @@ impl App {
                 WinitKey::Named(NamedKey::Tab) => FormKey::Tab,
                 WinitKey::Named(NamedKey::ArrowLeft) => FormKey::Left,
                 WinitKey::Named(NamedKey::ArrowRight) => FormKey::Right,
+                WinitKey::Named(NamedKey::Home) => FormKey::Home,
+                WinitKey::Named(NamedKey::End) => FormKey::End,
                 WinitKey::Named(NamedKey::ArrowUp) => FormKey::Up,
                 WinitKey::Named(NamedKey::ArrowDown) => FormKey::Down,
                 WinitKey::Named(NamedKey::Backspace) => FormKey::Backspace,

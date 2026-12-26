@@ -392,11 +392,12 @@ fn input_box(
     };
     shape(scene, rect, colors.inset, border, 8.0, 0.0);
     let inner = inset(rect, GUTTER, 0.0);
-    let value = if focused {
-        format!("{}{preedit}", field.text)
-    } else {
-        field.text.clone()
-    };
+    let mut value = field.text.clone();
+    let caret = focused.then(|| {
+        let at = field.caret();
+        value.insert_str(at, preedit);
+        at + preedit.len()
+    });
     // An empty box says what to type: the caret sits at its start with the hint after it.
     let text = UiText {
         rect: inner,
@@ -404,6 +405,7 @@ fn input_box(
         color: colors.primary,
         size: 14.0,
         caret: focused,
+        caret_index: caret,
         ..Default::default()
     };
     match field.placeholder.as_deref().filter(|_| value.is_empty()) {
