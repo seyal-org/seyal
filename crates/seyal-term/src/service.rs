@@ -28,6 +28,15 @@ use super::{diagnostics, notify, windows};
 #[cfg(all(target_os = "macos", feature = "embedded"))]
 const BUNDLED_SERVICE: &str = "Helpers/SeyalService.app/Contents/MacOS/seyal-term-service";
 
+#[cfg(feature = "embedded")]
+fn current_role_exe() -> std::io::Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    // macOS can report the CLI symlink through which the bundle executable was invoked.
+    #[cfg(target_os = "macos")]
+    let exe = exe.canonicalize()?;
+    Ok(exe)
+}
+
 /// Launch Services must see different bundle identities for the window and service. Keep the
 /// executable unchanged for unbundled builds and when already running in the helper.
 #[cfg(feature = "embedded")]
@@ -48,7 +57,7 @@ fn service_executable(exe: &Path) -> PathBuf {
 /// In particular, a live handoff predecessor owns and monitors this process.
 #[cfg(all(target_os = "macos", feature = "embedded"))]
 pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let exe = current_role_exe().map_err(|error| error.to_string())?;
     let runs_service = matches!(
         args.first().map(String::as_str),
         Some("--service" | "--adopt")
@@ -358,7 +367,7 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
         crate::trace::mark("service_legacy_workspace_schema");
         #[cfg(feature = "embedded")]
         {
-            let exe = std::env::current_exe().map_err(|e| ServiceError(e.to_string()))?;
+            let exe = current_role_exe().map_err(|e| ServiceError(e.to_string()))?;
             let successor = service_executable(&exe);
             match client.call("handoff.live", json!({"exe": successor})) {
                 Ok(_) => {}
@@ -433,7 +442,7 @@ fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> 
         .append(true)
         .open(&log)
         .map_err(io)?;
-    let exe = service_executable(&std::env::current_exe().map_err(io)?);
+    let exe = service_executable(&current_role_exe().map_err(io)?);
     let mut cmd = Command::new(&exe);
     cmd.arg("--service");
     if let Some(name) = name {
