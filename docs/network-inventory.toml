@@ -156,11 +156,11 @@ turn_off = "Turn the Review pack off (`packs.review`); decline the confirmation"
 pack = "review"
 
 [[entry]]
-id = "agent CLI registration"
+id = "agent CLI registration and verification"
 kind = "program"
-where = ["crates/seyal-core/src/integrations.rs", "crates/seyal-core/src/agents/mcp_registration.rs"]
-finds = ["spawn:program", "spawn:cmd[0]"]
-purpose = "At window start, ask each installed agent tool whether Seyal's tool server is registered (`<tool> mcp list`) and add it if not (`<tool> mcp add`). `seyalctl setup --remove` runs `<tool> mcp list` and `<tool> mcp remove` when you ask"
+where = ["crates/seyal-core/src/agent_path.rs"]
+finds = ["spawn:program"]
+purpose = "At release window startup, list installed agents' MCP servers and add Seyal if its entry is absent. Explicit setup can add or remove the entry. An inventory or preset verification request with control access can run the agent's `--version` or `--help`"
 trigger = "automatic"
 default = "on"
 data_sent = "Nothing over the network from Seyal; it writes Seyal's own entry into the agent tool's local configuration. The agent tool itself may use the network"
