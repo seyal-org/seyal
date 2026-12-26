@@ -293,7 +293,7 @@ fn a_tab_row_draws_its_process_tile_with_a_status_dot_and_a_word() {
         "a glyph, not the program's letters: {words:?}"
     );
     assert!(words.contains(&"api".to_owned()));
-    assert!(words.iter().any(|t| t.contains("Needs input")), "{words:?}");
+    assert!(words.iter().any(|t| t.contains("Needs you")), "{words:?}");
     assert!(words.iter().any(|t| t == "node \u{b7} api"), "{words:?}");
     let unknown = text_of(&tab(None, None));
     assert!(

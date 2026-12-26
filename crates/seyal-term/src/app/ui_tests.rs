@@ -1373,6 +1373,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         workspace: "w1".into(),
         title: "t".into(),
         titled: true,
+        agent_title: None,
         folder: "f".into(),
         cwd: Some(cwd.into()),
         repo: None,
@@ -1417,7 +1418,7 @@ fn a_shell_takes_its_tile_from_the_folder_and_a_launcher_from_what_it_runs() {
     assert_eq!(
         tiles,
         [
-            Some(":build"),
+            Some(":monogram-rs"),
             Some("ssh"),
             Some("pytest"),
             Some("zsh"),

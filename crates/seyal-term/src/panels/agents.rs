@@ -79,7 +79,7 @@ impl PanelsState {
             .as_ref()
             .and_then(|place| self.pane_metadata(&place.pane))
             .filter(|row| row.titled)
-            .map(|row| row.title.trim())
+            .map(|row| row.agent_title.as_deref().unwrap_or(&row.title).trim())
             .filter(|title| !title.is_empty())
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }
@@ -340,22 +340,26 @@ impl PanelsState {
         layout
     }
 
-    /// The text of an agent row's second line: its workspace (the list spans them all), the
-    /// agent's kind, its branch; then a subagent count if it has claimed any.
+    /// The agent kind and its workspace, then its branch and claimed subagent count.
     fn agent_detail(&self, agent: &AgentNode) -> String {
         let place = agent.place.as_ref();
         let row = place.and_then(|place| self.pane_metadata(&place.pane));
-        let workspace = place
-            .and_then(|place| self.workspace_name(&place.workspace))
-            .map(str::to_owned);
-        let mut parts: Vec<String> = [
-            workspace,
-            agent.kind.clone().filter(|kind| !kind.is_empty()),
-            row.and_then(|row| row.branch.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let workspace = place.and_then(|place| self.workspace_name(&place.workspace));
+        let kind = agent.kind.as_deref().and_then(|kind| {
+            let mut chars = kind.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+        });
+        let identity = match (kind, workspace) {
+            (Some(kind), Some(workspace)) => Some(format!("{kind} in {workspace}")),
+            (None, Some(workspace)) => Some(format!("In {workspace}")),
+            (kind, None) => kind,
+        };
+        let mut parts: Vec<String> = [identity, row.and_then(|row| row.branch.clone())]
+            .into_iter()
+            .flatten()
+            .collect();
         match agent.subagents.len() {
             0 => {}
             1 => parts.push("1 subagent".into()),
@@ -422,13 +426,13 @@ impl PanelsState {
     }
 
     /// The word a screen reader gets for a tab: its row's word, but in the full wording the short
-    /// tag drops, as a workspace is spoken: an approval is "Approval" and a background wait keeps
+    /// tag drops: an approval or question names the kind of attention and a background wait keeps
     /// its count ("Waiting on background (3)").
     pub(in crate::app) fn tab_spoken_word(&self, tab: &super::navigator::TabRow) -> Option<String> {
         let (status, word) = self.tab_word(tab)?;
         Some(match (status, tab.status) {
             (Status::Background(_), Some(reported @ Status::Background(_))) => reported.label(),
-            (Status::Background(_) | Status::Approval, _) => status.label(),
+            (Status::Background(_) | Status::Approval | Status::AwaitingInput, _) => status.label(),
             _ => word,
         })
     }
@@ -470,7 +474,12 @@ impl PanelsState {
         };
         let index = item.0;
         let agent = self.activity.agents.get(index)?;
-        let state = chip_word(agent).0;
+        let (word, status) = chip_word(agent);
+        let state = if status.needs_you() {
+            status.label()
+        } else {
+            word
+        };
         let detail = self.agent_detail(agent);
         let path = self.agent_path(agent);
         let parent = agent

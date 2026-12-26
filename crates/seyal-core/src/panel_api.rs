@@ -30,7 +30,7 @@ mod typed_ssh;
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "panel.state",
-        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), program (set by the running program) or none (no title was set; title is then the pane id). An agent on a row carries its kind. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
+        description: "Rows for panes in workspace and tab order, the focused pane, and activity. Each row may have a foreground process label and a separate lifecycle status with a source. A row's title_source says where its title came from: manual (set by a person), template (expanded from the title template) or none (no title was set; title is then the pane id). An agent on a row carries its kind. If a terminal title contains a recognised spinner or repeats the folder, agent_title carries the cleaned title for the agent row. processes:false skips process-table inspection; by default background processes are included while the sidebar is shown. Each row's attention has class, text, source, inferred, code (an exit code where stated), key and hidden: an outcome (failed, exited, success) with stated evidence has a key that inbox.dismiss, inbox.snooze and inbox.restore take, and new evidence gets a new key; hidden is {until_ms} while cleared (null) or snoozed",
         scope: "read",
         params: "{processes?}",
     },
@@ -204,7 +204,7 @@ impl Runtime {
                 ids,
             )
         };
-        let titles = self.pane_titles(None)?;
+        let titles = self.panel_titles()?;
         let by_pane: HashMap<_, _> = titles
             .iter()
             .filter_map(|t| Some((t["pane"].as_str()?, t)))
@@ -255,10 +255,13 @@ impl Runtime {
             let session = self.session(sid);
             // Only the process-verified directory is trusted to find a repository (SEC-F19-01):
             // what the shell reports is output, so a program could point this at any clone.
-            let verified = session
-                .as_ref()
-                .filter(|_| !remote)
-                .and_then(|s| crate::runtime::state::verified_cwd(s));
+            let verified = match t.get("verified_cwd") {
+                Some(value) if !remote => value.as_str().map(str::to_owned),
+                _ => session
+                    .as_ref()
+                    .filter(|_| !remote)
+                    .and_then(|s| crate::runtime::state::verified_cwd(s)),
+            };
             let cwd = verified
                 .clone()
                 .or_else(|| t["cwd"].as_str().map(String::from));
@@ -302,6 +305,11 @@ impl Runtime {
                 "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
                 "agent": agent});
+            if pane_agent.is_some()
+                && let Some(title) = t["agent_title"].as_str()
+            {
+                row["agent_title"] = json!(title);
+            }
             if let Some(host) = remote_host {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
