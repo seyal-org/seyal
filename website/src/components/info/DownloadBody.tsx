@@ -56,6 +56,11 @@ export function DownloadBody({ state, releases }: { state: DownloadState; releas
               <h2 id={`ch-${o.channel}`} className={styles.h3}>
                 {o.channel === 'stable' ? 'Stable' : i === 0 ? 'Beta' : 'Beta (secondary)'} {o.tag}
               </h2>
+              {o.channel === 'beta' && (
+                <p className={styles.callout}>
+                  This beta is ad-hoc signed and not notarized. macOS blocks it on first launch; read the release notes before installing.
+                </p>
+              )}
               <p>
                 App ZIP and <code>SHA256SUMS</code> from the{' '}
                 <a href={o.releaseUrl}>{o.tag} release page</a>. Verify before you move <code>Seyal.app</code> to{' '}

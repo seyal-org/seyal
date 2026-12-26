@@ -1,5 +1,7 @@
 # Architecture and dependency rules (F05, F06)
 
+For agent orchestration specifically, see [current packaging and logical component diagrams](design/agent-orchestration-completion.md#architecture-diagrams--audited-packaging-and-intended-runtime-boundaries) and amended [ADR-0005](adr/0005-agents-crate.md). The current pack boundaries and Core effect authority remain as implemented; the logical target is not a claim of compile-time Teamwork independence. The orchestration completion sequence does not require a new crate or service.
+
 Observed from code at `foundation/engineering` 1b4b692 (the SHA this file was last checked against; update it when you re-verify). Anything not seen in code is marked **open**. Companion docs: [baseline](baseline.md), [Rust standards](rust-standards.md), [engineering checks](engineering.md). Entry-point tables are machine-checked: `scripts/check-boundaries.py` fails if a listed file or symbol disappears.
 
 ## 1. Crates and runtime modes

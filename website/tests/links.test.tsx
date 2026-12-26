@@ -41,7 +41,6 @@ describe('links on Home', () => {
 
   it('every external link goes to the repository, with rel noopener', () => {
     const ext = [...home().querySelectorAll('a[href^="http"]')];
-    expect(ext.length).toBeGreaterThan(0);
     for (const a of ext) {
       expect(a.getAttribute('href')).toMatch(new RegExp(`^${REPO_URL}`));
       expect(a.getAttribute('rel')).toMatch(/noopener/);

@@ -79,6 +79,23 @@ function fakeGit(tags: Record<string, { commit: string; date: string }>, head: s
 describe('buildReleasesData', () => {
   const info = { commit: 'aaaaaaaaa', date: '2026-12-01' };
   const entry = (state: ReleaseState) => ({ state });
+  it('orders SemVer beta tags after older date tags by commit date', () => {
+    const d = buildReleasesData(
+      fakeGit({
+        'v2026.12.22': { ...info, date: '2026-12-22' },
+        'v0.0.1-beta.2': { ...info, date: '2026-12-25' },
+      }),
+      { 'v2026.12.22': entry('draft'), 'v0.0.1-beta.2': entry('tag-only') },
+    );
+    expect(d.releases.map((release) => release.tag)).toEqual(['v0.0.1-beta.2', 'v2026.12.22']);
+  });
+  it('orders beta.10 after beta.9 on the same commit date', () => {
+    const d = buildReleasesData(
+      fakeGit({ 'v0.0.1-beta.9': info, 'v0.0.1-beta.10': info }),
+      { 'v0.0.1-beta.9': entry('tag-only'), 'v0.0.1-beta.10': entry('tag-only') },
+    );
+    expect(d.releases.map((release) => release.tag)).toEqual(['v0.0.1-beta.10', 'v0.0.1-beta.9']);
+  });
   it('with no tags: fails (a shallow clone), unless scratch builds opt in', () => {
     expect(() => buildReleasesData(fakeGit({}, null))).toThrow(/not in Git/);
     const d = buildReleasesData(fakeGit({}, null), {}, {});
@@ -110,6 +127,20 @@ describe('buildReleasesData', () => {
       ['v2026.12.16', 'withdrawn'],
     ]);
   });
+  it('orders a stable release ahead of its beta when both tags share a commit date', () => {
+    const stable = 'v1.0.0';
+    const beta = 'v1.0.0-beta.1';
+    const publicEntry = (tag: string, state: 'stable' | 'beta') => ({
+      state,
+      evidence: { url: `https://github.com/seyal-org/seyal/releases/tag/${tag}`, checked: '2026-12-26' },
+    });
+    const d = buildReleasesData(fakeGit({ [beta]: info, [stable]: info }), {
+      [beta]: publicEntry(beta, 'beta'),
+      [stable]: publicEntry(stable, 'stable'),
+    });
+    expect(d.releases.map((release) => release.tag)).toEqual([stable, beta]);
+    expect(describeBuild(d).label).toBe(stable);
+  });
   it('is not public unless the table says so with evidence', () => {
     expect(deriveDownloadState(buildReleasesData(fakeGit({ 'v2026.12.30': info }), { 'v2026.12.30': entry('tag-only') }).releases)).toBe(
       'no-public-release',
@@ -129,9 +160,13 @@ describe('buildReleasesData', () => {
 });
 
 describe('committed state table', () => {
-  it('validates and lists no public release today (none until #26 closes)', () => {
+  it('validates and lists the published beta releases with evidence', () => {
     expect(() => parseStateTable(RELEASE_TABLE)).not.toThrow();
-    expect(Object.values(RELEASE_TABLE).filter((e) => e.state === 'beta' || e.state === 'stable')).toEqual([]);
+    expect(Object.entries(RELEASE_TABLE).filter(([, e]) => e.state === 'beta').map(([tag]) => tag)).toEqual([
+      'v0.0.1-beta.1',
+      'v0.0.1-beta.2',
+      'v0.0.1-beta.3',
+    ]);
   });
   const evidence = { url: 'https://github.com/seyal-org/seyal/releases/tag/v2027.01.10', checked: '2027-01-10' };
   it('cannot make a tag public by editing the state alone: evidence is required', () => {

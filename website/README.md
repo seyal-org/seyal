@@ -20,11 +20,12 @@ changing it, and use the same value for the build and for `npm run e2e`); `make 
 
 ## Hosting
 
-`SITE_URL` and `BASE_PATH` are build inputs; `pages.yml` reads them from the repository variables of the same names. With neither
-set it deploys to the interim address `https://seyal-org.github.io/seyal/` (the address the Astro docs used), so readers see no
-change at cutover. The planned production domain is `https://seyal.sh` (not confirmed): set the variable `SITE_URL` to it, leave
-`BASE_PATH` empty and configure the Pages custom domain. A production host also has to pass the language launch gate
-(`scripts/launch-gate.mjs`, LAUNCH.md). Rollback: revert the cutover commit and Pages redeploys the Starlight site from `main`.
+Cloudflare Pages project `seyal-prod` serves `https://seyal.sh`. The current public build was uploaded
+directly; future website changes deploy from a published beta or stable release tag after release clearance.
+Merge docs into `main` before tagging. Until the next successful deployment, the current site stays live.
+`SITE_URL=https://seyal.sh`, an empty `BASE_PATH`, and `HOST_TARGET=cloudflare` are the production build inputs.
+The public language gate checks only names in the public hero (`scripts/launch-gate.mjs`). The old GitHub
+Pages address retains its previous snapshot. See [LAUNCH.md](LAUNCH.md) for setup and rollback.
 
 ## Run, build, preview
 
@@ -78,9 +79,7 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   takes over. A change of device pixel ratio (`resolution` media query) rebuilds the canvas; scrolling hides the tooltip.
   Names whose glyphs this machine lacks (the missing-glyph box, or nothing) are left out of the drawing by
   `isMissingGlyph` in `atlas.ts` and stay in the list. Forced colours: the canvas is hidden and the word is plain text.
-- **Names.** `site/langs.ts` is the only data (typed, 64 entries; the zod schema in `site/langs-schema.ts` runs when the page is
-  built and in the unit tests, and is not shipped to the browser). The hero shows one `<details>` list with `lang` on every
-  name and `dir="rtl"` for right-to-left scripts. It replaces the mockup's visually hidden list.
+- **Names.** The public hero loads only `site/public-langs.ts`: the canonical `Seyal` spelling and Tamil `செயல்`, its documented source word. The 64 candidate spellings remain in `site/langs.ts` for later native-speaker review and do not ship in the browser bundle.
 - **Brand assets** come from `scripts/make-icon.py` (repo root) and `scripts/make-wordmark.mjs`; see `ASSETS.md`.
 - **Checks specific to this slice** (`e2e/hero.spec.ts`): no-JS content, non-blank canvas pixels, h1 is the largest contentful
   paint, zero rAF and zero draws over 3 s at idle, context loss, missing WebGL2, motion off, pointer tooltip, resize, keyboard,
@@ -147,7 +146,7 @@ toggle switches it back on without a reload. `lib/keep-position.ts` (in the rout
   with the tab hidden or at rest (the prototype's cursor blink was dropped). DPR capped at 2 (1.5 coarse). A lost context disposes
   everything and returns to the diagram. The facts shown (`site/actions-sample.ts`) are checked against the docs by
   `tests/actions.test.ts`; the output list is labelled a shortened sample.
-- **Follow.** The closing section: no public release, so "Watch releases on GitHub" (the repository's releases page) and "Read the docs".
+- **Follow.** The closing section reads the release state: a public beta links to Download and the docs; without a public release it links to GitHub Releases and the docs.
   No install command. `site/pending-routes.ts` is the one typed list of routes a later slice builds (empty now); `tests/links.test.tsx` fails an internal link
   that is neither built nor listed, and `check-site-links` on `out/` checks the real thing.
 - **Checks specific to this slice:** `tests/actions.test.ts`, `exploded.test.ts`, `links.test.tsx`, additions to `sections.test.tsx`;
@@ -176,14 +175,15 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
 `FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).
 ## Release data, Download, Changelog, Security, FAQ, About (slice 6)
 
-- `scripts/make-releases.mjs` (run by `npm run releases` and by the `pre` hook of dev, build, typecheck, lint and test) writes
-  `site/generated/releases.json` (git-ignored) from `git tag` and the commit each tag points to. It is deterministic (no clock),
-  validated by `site/releases-schema.ts` (zod), and without Git or tags it writes an empty list, which the site reads as
-  "no public release". **Git cannot say whether a tag is public**, so `site/release-states.ts` is the one hand-kept table
-  (tag to `tag-only | draft | withdrawn | beta | stable`). Table and Git must agree: the build fails for a `v*` tag missing from
-  the table and for a listed tag missing from Git (a shallow clone; CI checks out with `fetch-depth: 0`; set
-  `RELEASES_ALLOW_SHALLOW=1` for a local scratch build only). A public state needs `evidence` (the tag's release page and the date
-  checked) and only public entries may carry notes; the schema and tests enforce both.
+- `scripts/make-releases.mjs` (run by `npm run releases` and the dev, build, typecheck, lint and test pre-hooks) writes
+  the ignored `site/generated/releases.json`. Ordinary builds use Git metadata and the evidence recorded in
+  `site/release-states.ts`. CI requires every historical date tag in the table and every listed tag in Git.
+  It omits unlisted SemVer tags until GitHub publication data is available. Local scratch builds can use
+  `RELEASES_ALLOW_SHALLOW=1` for missing tags.
+- Deployment CI passes a GitHub Releases snapshot through `SITE_PUBLISHED_RELEASES`. The build only lists a
+  reachable SemVer tag as public when it has a published release with matching channel, app archive, checksum and
+  cask assets. For production, `SITE_RELEASE_TAG` must resolve to the exact checkout and its release must pass
+  these checks. Draft release text stays out of the export.
 - `deriveDownloadState` gives `no-public-release | prerelease-available | stable`. `site/download.ts` `installOptions` is the only
   source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source
   pointer (README commands) and links to follow progress are what remains. Tests render all three states and grep the HTML.
@@ -197,16 +197,12 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
 
 One list of everything that differs from `PRODUCTION-PLAN.md` or was decided during the work, newest items last. Each can be vetoed by the owner.
 
-- Release data (2026-12-22, slice 6): PRODUCTION-PLAN section 2 has `scripts/site-releases.mjs` write a committed `website/data/releases.json` from
-  `git tag` plus `gh release view`. Here the build derives the list from Git alone and a small committed table
-  (`site/release-states.ts`) records the one thing Git cannot know, whether a tag is public. Reason: CI has no `gh` credential (the
-  supply-chain gate allows only `GITHUB_TOKEN`) and a generated, git-ignored file cannot drift from the tags. The cost is a manual
-  edit when a release goes public, guarded by required evidence, the tag-agreement check and the Download tests. The plan's offline
-  check that every `v*` tag has an entry is the build failure described above. Revisit if releases become frequent.
+- Release data (slice 6, updated for #685): regular builds use the committed release state and Git tags.
+  Deployments also read GitHub publication data so a fresh release can deploy the source at its immutable tag.
 - Robots (slice 8, owner decision 2026-12-22): `/_next/` is not disallowed in `robots.txt` (the plan disallows it), because crawlers need the CSS and JavaScript to render pages; only `/404` is disallowed.
 - Title separator (slice 8): ` | ` (`FAQ | Seyal`), not the plan's ` · `, matching the shell slices; one constant in `site/seo.ts`.
 - Sitemap (slice 8): one `sitemap.xml`, not an index with three children.
-- No `/changelog.xml` (an Atom feed of public releases): there is no public release, so it would be an empty feed. Add it with the first public release.
+- No `/changelog.xml` (an Atom feed of public releases) yet; the beta release pages and Changelog page carry the current release information.
 - No OSV-Scanner in `ci-security.yml`: no OSV action or binary is used elsewhere in the repository. The gates are the licence check, `npm audit` (high and critical block, moderate weekly) and the lockfile integrity check.
 - No `SearchAction` JSON-LD: the site search is a palette, not a URL template.
 - The required `docs` job checks out the full history (`fetch-depth: 0`, for git-derived dates) and has a 25 minute timeout because it runs the whole static gate; the heavy checks belong in `site-e2e` and `site-quality`.
@@ -214,8 +210,8 @@ One list of everything that differs from `PRODUCTION-PLAN.md` or was decided dur
 - Visual baselines (2026-12-23): linux/amd64 pinned container, see Visual regression.
 - Blog (owner decision): off for launch behind `BLOG_ENABLED` (Feature switches).
 - Home (2026-12-23): the v7 section "One checkout per change" is **not** built. The docs support worktrees and review (`terminal/test-in-a-worktree`, `terminal/git-review`) and the Features page covers them with their status chips, but a Home section needs its own claim, demo and wording review against those docs, and an unreviewed claim on the front page is worse than the omission. Add it as a typed claim plus demo in a separate change.
-- Hosting (cutover): the Next export deploys to the interim Pages address (`/seyal`) with no configuration, so the existing docs URLs keep working through the redirect stubs; `SITE_URL` and `BASE_PATH` repository variables move it to a custom domain. See Hosting.
-- Launch gate: a production-host build fails while any `site/langs.ts` entry is `reviewed:false` (`scripts/launch-gate.mjs`); `*.github.io`, preview hosts and localhost are exempt, `ALLOW_UNREVIEWED_LANGS=1` overrides.
+- Hosting: the GitHub Pages workflow serves the interim docs address (`/seyal`) through redirect stubs. The production export for `seyal.sh` is uploaded separately to Cloudflare Pages project `seyal-prod` with `HOST_TARGET=cloudflare` and an empty base path. See Hosting.
+- Launch gate: a production-host build fails if the published list contains an unreviewed spelling beyond the canonical brand and Tamil source word (`scripts/launch-gate.mjs`); `ALLOW_UNREVIEWED_LANGS=1` overrides.
 - Update-check wording (2026-12-23): the site, the FAQ and the docs now say the update check is the one network call Seyal makes by itself (on request, or daily if `update.auto_check` is on, which is off by default); this follows `crates/seyal-term/src/update.rs`.
 - Not built: `docs/index.json`, sitemap index with child files, `humans.txt` (the plan skips it), `/agents.md` (not in the plan), per-post OG images.
 

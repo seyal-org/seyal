@@ -1,5 +1,10 @@
 # Agent platform architecture (AGT-052..079; ADR-0005..0008)
 
+## Current placement clarification (2026-12-26)
+The [ADR-0005 amendment](../adr/0005-agents-crate.md) and [source-pinned dependency audit](agent-orchestration-completion.md#11-dependency-audit-and-core-independence) supersede the earlier unconditional module/crate allocation below. Teamwork is the existing coordination pack; Core owns basic individual-agent control and authorized execution, not a mandatory task scheduler. Agent-domain pure logic and Teamwork state remain in their existing modules for the current completion queue; #86 evaluates physical extraction separately after Foundation. No new pack, daemon, mandatory crate or per-pack Cargo feature.
+
+> **Delivery reconciliation (2026-12-26):** [Local orchestration implementation handoff](agent-orchestration-completion.md#10-implementation-handoff--small-pr-contracts) governs the proposed incremental delivery sequence under existing gates. The A1–A6 sequence below describes complete platform requirements, not a reason to delay finite PTY correctness until ACP. A partial PTY checkpoint after Foundation acceptance is not closure of A3/A4/A5 or the original AGT dependencies. Module names below were proposed; use actual Core ownership, no new crate without separate review.
+
 Seyal's product claim: run many agents of any kind, see exactly what each is doing, let any of them
 orchestrate others, and keep an audit-grade record of what happened. This note is the map; the
 linked notes hold the contracts.
@@ -91,3 +96,5 @@ qualification (needs a real Bob install) → T-runs. Briefs in `docs/tasks/agent
   channel); qualification follows REMOTE work.
 
 Managed child runs and native subagents are distinct identities and authority domains (ADR-0007/0008); missing evidence remains unknown, not ready. [Portable agent teams and optional workflows](agent-teams.md) is a proposed post-Foundation design refinement over these same actions, not another runtime: configurable local teams, arbitrary roles and member bindings, optional recipes, bounded ad hoc orchestration. No profession or lead is required; no changed acceptance or delivery order.
+
+The [architecture diagrams](agent-orchestration-completion.md#architecture-diagrams--audited-packaging-and-intended-runtime-boundaries) visualize the **actual current five-crate graph**, the intended logical domain/authority boundary inside today's single runtime, and the delegation sequence. The [implementation dependency diagram and PR contracts](agent-orchestration-completion.md#10-implementation-handoff--small-pr-contracts) are the handoff for the existing acceptance work; no new physical architecture prerequisite.

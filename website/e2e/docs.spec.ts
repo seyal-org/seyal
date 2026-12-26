@@ -26,7 +26,7 @@ test.describe('docs without JavaScript', () => {
 
   test('asides render as notes on the docs home', async ({ page }) => {
     await page.goto('/docs/');
-    await expect(page.locator('aside.callout[role="note"]').first()).toContainText('No public release');
+    await expect(page.locator('aside.callout[role="note"]').first()).toContainText('Public beta');
     await expect(page.locator('main')).not.toContainText('The current release is');
   });
 });

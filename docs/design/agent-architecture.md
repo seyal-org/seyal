@@ -1,5 +1,7 @@
 # Agent architecture
 
+> **Delivery reconciliation (2026-12-26):** The approved proposal below remains historical. See [implementation handoff](agent-orchestration-completion.md#10-implementation-handoff--small-pr-contracts) for current-base ownership, known-fault guards and decisions still required. Teamwork currently owns `runs/tasks.jsonl`, separate from Review work records; do not add another recovery store or assume the older "nothing implemented" statement is current. Notice-first remains accepted; request retention and cancellation during approval are still decisions/qualification gates.
+
 Dec 23, 2026
 
 > Added to the repository with a verification pass: see [Checked against the code](#checked-against-the-code) at the end. The text above that section is the approved proposal, unchanged. Recording tooling and fault tests are described in [agent recording](agent-recording.md).

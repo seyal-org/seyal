@@ -344,3 +344,6 @@ Consolidating the test files themselves waits for a quieter point: only 4 test f
 | 9 | Terminal-holder scope | Descriptors plus a bounded output ring; no VT engine in the holder. Needs its own design note |
 | 10 | When is the declaration cut-over? | At the first point with about 5 or fewer open branches, after the orchestration stack lands |
 | 11 | Per-pack cargo features | Still no |
+
+## Orchestration delivery reconciliation (2026-12-26)
+The amended [ADR-0005](../adr/0005-agents-crate.md) and [source-pinned dependency audit](agent-orchestration-completion.md#11-dependency-audit-and-core-independence) govern current orchestration delivery. The target graph and future package split remain options for separate evidence-gated #86/architecture decisions, not prerequisites for O0–O4 or mandatory Core dependencies on a library containing orchestration. Continue existing pack modules and ratchets; do not implement a platform/kernel/service crate stack to enable local orchestration. Core must function with Teamwork off, retain basic agent control and protective/reconciliation hooks, and eventually exclude orchestration from a standalone artifact if a physical split is approved. A switch test is functional independence, not compile-time separation. No new feature flags or package changes here.
