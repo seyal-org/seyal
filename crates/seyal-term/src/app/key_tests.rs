@@ -473,3 +473,28 @@ fn the_activity_chord_opens_the_activity_segment_of_the_right_panel() {
     assert_eq!(app.panels.mode, super::panels::RightMode::Activity);
     assert!(app.panels.right_shown());
 }
+
+#[test]
+fn a_mode_context_binding_is_not_matched_without_an_active_mode() {
+    use super::keyboard::{KeySequenceStep, key_sequence_step};
+    // The Modal shortcut style puts plain nav keys in the focus/tab/pane contexts, entered by a
+    // global chord. With no mode active, those plain keys must not match, or they are swallowed in
+    // every terminal (h/j/k/l/Escape unusable). Global bindings (e.g. the Prefix style) still fire.
+    let bindings = vec![
+        json!({"default":false,"chord":"h","action":"pane.focus_directional","params":{"dir":"left"},"context":"focus"}),
+        json!({"default":false,"chord":"ctrl+b c","action":"tab.create","params":null,"context":"global"}),
+        json!({"default":false,"chord":"ctrl+alt+k","action":"workspace.create","params":{"name":"x"},"context":"global"}),
+    ];
+    assert!(matches!(
+        key_sequence_step(&bindings, "h"),
+        KeySequenceStep::None
+    ));
+    assert!(matches!(
+        key_sequence_step(&bindings, "ctrl+b"),
+        KeySequenceStep::Prefix(_)
+    ));
+    assert!(matches!(
+        key_sequence_step(&bindings, "ctrl+alt+k"),
+        KeySequenceStep::Exact(_)
+    ));
+}

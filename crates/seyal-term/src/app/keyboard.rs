@@ -368,15 +368,22 @@ pub(super) enum KeySequenceStep {
     Prefix(String),
     None,
 }
+/// A binding fires only in an active context. The window has no key-mode state, so only the
+/// always-on `global` context is active; a binding in a mode context (`focus`/`tab`/`pane`, used
+/// by the Modal shortcut style) must NOT match, or its plain keys (h/j/k/l, Escape, ...) would be
+/// swallowed in every terminal although no mode was ever entered. A missing context means global.
+fn binding_active(binding: &Value) -> bool {
+    binding["context"].as_str().unwrap_or("global") == "global"
+}
 pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
-    if let Some(binding) = bindings
-        .iter()
-        .find(|binding| binding["default"] == false && binding["chord"] == candidate)
-    {
+    if let Some(binding) = bindings.iter().find(|binding| {
+        binding["default"] == false && binding["chord"] == candidate && binding_active(binding)
+    }) {
         return KeySequenceStep::Exact(binding.clone());
     }
     if bindings.iter().any(|binding| {
         binding["default"] == false
+            && binding_active(binding)
             && binding["chord"]
                 .as_str()
                 .is_some_and(|chord| chord.starts_with(&format!("{candidate} ")))
