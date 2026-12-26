@@ -68,9 +68,9 @@ pub(crate) fn parse_shell_path(out: &str) -> Option<Vec<PathBuf>> {
 fn ask_login_shell() -> Vec<PathBuf> {
     let shell = crate::pty::login_shell();
     let script = format!("printf '%s%s%s' '{BEGIN}' \"$PATH\" '{END}'");
-    // A login shell that is not interactive first (fast, quiet); the interactive form only when
-    // that one reported nothing, since some setups read their PATH from interactive files only.
-    for flags in [&["-l", "-c"][..], &["-l", "-i", "-c"][..]] {
+    // Use the PATH of a login shell as seen in a terminal. A noninteractive login shell can
+    // answer without the directories added by interactive startup files.
+    for flags in [&["-l", "-i", "-c"][..], &["-l", "-c"][..]] {
         let mut argv: Vec<&str> = vec![&shell];
         argv.extend(flags);
         argv.push(&script);
@@ -114,6 +114,12 @@ impl ShellPathCache {
             }),
             done: std::sync::Condvar::new(),
         }
+    }
+
+    fn cached(&self) -> Vec<PathBuf> {
+        self.state
+            .lock()
+            .map_or_else(|_| vec![], |g| g.dirs.clone())
     }
 
     /// The cached answer, asking with `ask` when there is none or it is stale. The cache lock is
@@ -200,13 +206,20 @@ pub(crate) fn child_path(setting: &str) -> Option<String> {
 
 /// The directories to search, first to last, without repeats.
 pub(crate) fn search_dirs(setting: &str, with_login_shell: bool) -> Vec<PathBuf> {
+    let login = if with_login_shell {
+        login_shell_dirs()
+    } else {
+        vec![]
+    };
+    search_with(setting, login)
+}
+
+fn search_with(setting: &str, login: Vec<PathBuf>) -> Vec<PathBuf> {
     let mut dirs = dirs_of_setting(setting);
     if let Some(p) = std::env::var_os("PATH") {
         dirs.extend(std::env::split_paths(&p));
     }
-    if with_login_shell {
-        dirs.extend(login_shell_dirs());
-    }
+    dirs.extend(login);
     let mut seen = std::collections::HashSet::new();
     dirs.retain(|d| seen.insert(d.clone()));
     dirs.truncate(MAX_DIRS);
@@ -220,6 +233,50 @@ pub(crate) fn find_in(cmd: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
         return is_executable(Path::new(cmd)).then(|| PathBuf::from(cmd));
     }
     dirs.iter().map(|d| d.join(cmd)).find(|p| is_executable(p))
+}
+
+/// Find an agent program with the same precedence as agent.start.
+pub(crate) fn find(cmd: &str, setting: &str) -> Option<PathBuf> {
+    if cmd.contains('/') {
+        return find_in(cmd, &[]);
+    }
+    find_in(cmd, &search_dirs(setting, false)).or_else(|| find_in(cmd, &search_dirs(setting, true)))
+}
+
+/// Inventory may use the shell-path cache, but a read-only call never runs shell startup code.
+pub(crate) fn find_for_inventory(cmd: &str, setting: &str) -> Option<PathBuf> {
+    if crate::access::current().has("control") {
+        return find(cmd, setting);
+    }
+    find_in(cmd, &search_with(setting, SHELL_CACHE.cached()))
+}
+
+/// Agent CLIs may print help or version information on either stream.
+pub(crate) fn probe(
+    executable: &Path,
+    args: &[&str],
+    setting: &str,
+    timeout: Duration,
+    cap: usize,
+) -> Option<String> {
+    let path = child_path(setting);
+    let mut cmd = command(executable, path.as_deref());
+    cmd.args(args);
+    let run = crate::childenv::run_output(cmd, timeout, cap).ok()?;
+    if !run.complete || run.timed_out {
+        return None;
+    }
+    Some(run.stdout_text() + &run.stderr_text())
+}
+
+/// Prepare an agent CLI probe or configuration command with the same PATH as an agent launch.
+pub(crate) fn command(program: &Path, path: Option<&str>) -> std::process::Command {
+    let mut cmd = crate::childenv::command(program);
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
+    crate::childenv::clean(&mut cmd);
+    cmd
 }
 
 /// The refusal for a program that was not found: it names every directory searched.

@@ -252,6 +252,8 @@ pub struct SessMeta {
     /// `restored` (cold restart) or `resumed` (explicit request); absent means created.
     pub origin: Option<&'static str>,
     pub note: Option<String>,
+    /// Why a selected program could not start. Its pane still has a new shell.
+    pub recovery_error: Option<&'static str>,
     pub resize_owner: Option<String>,
     /// The host a session runs on when it was opened with `remote.session` (absent: this machine).
     pub host: Option<String>,
@@ -321,6 +323,8 @@ pub struct State {
     /// Sessions of saved panes whose shell could not be started (#147). Readers keep only those
     /// still in the layout and without a session.
     pub restore_failed: Mutex<std::collections::HashSet<String>>,
+    /// Successful automatic program starts during this service's cold recovery.
+    pub recovered_programs: AtomicU64,
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pub restart: AtomicBool,
@@ -376,6 +380,7 @@ impl State {
             faults: Mutex::new(VecDeque::new()),
             restored_untouched: Mutex::new(Default::default()),
             restore_failed: Mutex::new(Default::default()),
+            recovered_programs: AtomicU64::new(0),
             side_writes: Mutex::new(Default::default()),
             restart: AtomicBool::new(false),
             service_interruption: AtomicBool::new(false),
@@ -553,7 +558,7 @@ impl Runtime {
                             .flatten();
                         json!({"session":id,"previous_host":previous_host,"name":model.session_names.get(id),"generation":session.generation(),
                             "origin":md.origin.unwrap_or("created"),
-                            "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"host":md.host,
+                            "continuity":crate::persistence::lifecycle::continuity_of(md.origin, with_record.contains(id)),"note":md.note,"recovery_error":md.recovery_error,"host":md.host,
                             "saved_host_id":md.pane_origin.as_ref().map(|o| &o.id),"saved_host_label":md.pane_origin.as_ref().map(|o| &o.label),
                             "saved_host_route":md.pane_origin.as_ref().map(|o| &o.route),"endpoint":if meta.contains_key(id) { md.endpoint() } else { "unknown" },"resize_owner":md.resize_owner,"guarded_resize_owner":true})
                     }).collect::<Vec<_>>();

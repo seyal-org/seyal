@@ -8,7 +8,7 @@ const TAB_SWAP_RISE: f32 = 5.0;
 
 /// The rail's empty tile as a screen reader sees it, and as a tooltip says it.
 const A11Y_RAIL_EMPTY: u64 = 0x7801_0100;
-pub(super) const RAIL_EMPTY_TEXT: &str = "No agents or processes running";
+pub(super) const RAIL_EMPTY_TEXT: &str = "No agents to show";
 
 /// Room kept beside the active tab when the strip scrolls it into view.
 const FOLLOW_MARGIN: f32 = 14.0;
@@ -1165,7 +1165,7 @@ impl App {
                 (text, laid.controls)
             });
         let mut panel_nodes =
-            panels::accessible_panels(&self.panels, geometry.right_panel.is_some());
+            panels::accessible_panels(&self.panels, geometry.right_panel.is_some(), ids);
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
@@ -1221,12 +1221,21 @@ impl App {
             // The rail's quiet tile has no text: say what it stands for.
             panel_nodes.push(panels::AccessiblePanel {
                 id: A11Y_RAIL_EMPTY - 1,
-                label: "Agents and processes".into(),
+                label: "Agents".into(),
                 rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
             });
         }
-        if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
+        if let Some(rect) = geometry.left_panel {
+            let show_activity_link = self
+                .panels
+                .sidebar_view(rect)
+                .agents
+                .activity_link
+                .is_some();
+            panel_nodes.insert(
+                0,
+                ids.navigation_panel(&self.panels, self.appearance, show_activity_link),
+            );
         } else {
             ids.clear_navigation();
         }

@@ -611,6 +611,7 @@ pub(super) const EFFECTS: &[(Effect, &[&str])] = &[
             "privacy.config",
             "request.answer",
             "resume.allow",
+            "resume.recovery",
             "resume.rules",
             "review.decide",
             "schedule.approve",

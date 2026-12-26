@@ -217,7 +217,7 @@ fn entry(
         }
         Some("background") => {
             // Work an agent started belongs here. A plain process in a terminal does not: it is
-            // listed under Agents & processes and in Activity, not in the inbox.
+            // listed in Activity, not in the inbox.
             let owner = row["agent"].as_str().map(|o| plain(o, 48))?;
             let label = plain(row["label"].as_str().unwrap_or(""), 120);
             InboxEntry {

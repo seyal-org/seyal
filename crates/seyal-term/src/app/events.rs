@@ -127,9 +127,17 @@ impl ApplicationHandler<UserEvent> for App {
             match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
             {
                 Ok(launch) => {
+                    let command_path = self
+                        .rt
+                        .call("settings.get", json!({"key": "agents.command_path"}))
+                        .ok()
+                        .and_then(|reply| reply["value"].as_str().map(str::to_owned))
+                        .unwrap_or_default();
                     std::thread::spawn(move || {
-                        let outcomes =
-                            seyal_core::integrations::ensure_registered(false, Some(launch));
+                        let outcomes = seyal_core::integrations::ensure_registered_on_path(
+                            launch,
+                            &command_path,
+                        );
                         let newly_registered = outcomes.iter().any(|(_, outcome)| {
                             *outcome == seyal_core::integrations::Outcome::Registered
                         });
@@ -319,6 +327,8 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
+                    } else if self.activate_accessible_activity(request.target_node) {
+                        // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self
                         .accessibility_ids
                         .tab_of_node(request.target_node)

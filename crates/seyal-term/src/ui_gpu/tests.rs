@@ -1,5 +1,19 @@
 use super::*;
 
+#[test]
+fn the_end_of_a_long_command_is_visible_with_the_caret() {
+    let command = format!(r#"["/bin/sh","{}","final 界"]"#, "a".repeat(2100));
+    let (start, caret) = text_for_shaping(&command, Some(0));
+    assert!(start.starts_with(r#"["/bin/sh""#));
+    assert_eq!(start.chars().count(), 2048);
+    assert_eq!(caret, Some(0));
+
+    let (end, caret) = text_for_shaping(&command, Some(command.len()));
+    assert!(end.ends_with(r#""final 界"]"#));
+    assert!(end.chars().count() <= 2048);
+    assert_eq!(caret, Some(end.len()));
+}
+
 #[cfg(test)]
 mod advance_bound {
     use super::*;

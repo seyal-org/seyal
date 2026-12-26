@@ -302,3 +302,120 @@ fn stop_agent_from_the_menu_asks_first_and_names_the_chosen_agent() {
     assert_eq!(card.action, "agent.close");
     assert_eq!(card.params["agent"], "other");
 }
+
+#[test]
+fn recovery_form_saves_the_choice_for_the_pane_it_targets() {
+    let dir = crate::test_support::unique_dir("pane-recovery-form");
+    let other_dir = dir.join("other");
+    std::fs::create_dir(&other_dir).unwrap();
+    let rt = Runtime::with_state(Some(dir.join("layout.json")));
+    let mut app = App::with_runtime(None, rt.clone());
+    app.snapshot_mode = true;
+    app.animations = false;
+    let pane = app.call("pane.new", json!({}))["pane"].clone();
+    let other = app.call(
+        "pane.split",
+        json!({"pane":pane,"dir":"right","cwd":other_dir}),
+    )["pane"]
+        .clone();
+    app.call("pane.focus", json!({"pane":pane}));
+    app.refresh_layout();
+    assert_eq!(pane, app.focused);
+    let choice = |app: &App, pane: &Value| app.call("resume.recovery", json!({"pane":pane}));
+
+    app.set_overlay(Overlay::Palette);
+    app.query = "configure pane recovery".into();
+    app.refilter_now();
+    app.selected = app
+        .filtered
+        .iter()
+        .position(|row| row["name"] == "resume.recovery")
+        .expect("the command is in the palette");
+    named(&mut app, NamedKey::Enter);
+    let form = app.form.as_mut().expect("recovery form");
+    assert!(form.confirm);
+    assert_eq!(form.preset["pane"], pane);
+    assert_eq!(form.submit, "Save Recovery");
+    let argv = form
+        .fields
+        .iter_mut()
+        .find(|field| field.key == "argv")
+        .unwrap();
+    argv.text = r#"["/bin/sh","a  b, c"]"#.into();
+    let cwd = form
+        .fields
+        .iter_mut()
+        .find(|field| field.key == "cwd")
+        .unwrap();
+    cwd.text = dir.display().to_string();
+    assert_eq!(form.values()["argv"], json!(["/bin/sh", "a  b, c"]));
+    assert_eq!(choice(&app, &pane)["mode"], Value::Null);
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(choice(&app, &pane)["mode"], "program");
+
+    let row = row_actions::Subject {
+        kind: "pane".into(),
+        id: other.as_str().unwrap().into(),
+        label: "Shell".into(),
+    };
+    let reply = app.call("actions.search", json!({"row":"pane","limit":20}));
+    let menu = row_actions::Menu::from_reply(row, &reply);
+    let index = menu
+        .items
+        .iter()
+        .position(|item| item.action == "resume.recovery")
+        .unwrap();
+
+    app.set_overlay(Overlay::Palette);
+    app.run_row_item(&menu, index);
+    let form = app.form.as_mut().expect("recovery form from the row");
+    assert_eq!(form.preset["pane"], other);
+    let argv = form
+        .fields
+        .iter_mut()
+        .find(|field| field.key == "argv")
+        .unwrap();
+    argv.text = r#"["/bin/sh"]"#.into();
+    let cwd = form.fields.iter().find(|field| field.key == "cwd").unwrap();
+    assert!(
+        cwd.text.is_empty(),
+        "the focused pane's folder must stay out of this choice"
+    );
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(
+        choice(&app, &other)["cwd"],
+        std::fs::canonicalize(&other_dir).unwrap().to_str().unwrap()
+    );
+
+    for approve in [false, true] {
+        app.set_overlay(Overlay::Palette);
+        app.run_row_item(&menu, index);
+        let form = app.form.as_mut().expect("recovery form from the row");
+        let off = form
+            .fields
+            .iter_mut()
+            .find(|field| field.key == "off")
+            .unwrap();
+        assert!(matches!(off.control, form::Control::Toggle));
+        off.on = true;
+        assert_eq!(choice(&app, &other)["mode"], "program");
+        named(
+            &mut app,
+            if approve {
+                NamedKey::Enter
+            } else {
+                NamedKey::Escape
+            },
+        );
+        assert_eq!(
+            choice(&app, &other)["mode"],
+            if approve {
+                Value::Null
+            } else {
+                json!("program")
+            }
+        );
+    }
+    assert_eq!(choice(&app, &pane)["mode"], "program");
+    rt.shutdown(Duration::from_secs(5));
+}

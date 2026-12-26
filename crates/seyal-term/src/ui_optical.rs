@@ -152,7 +152,7 @@ mod tests {
             use cosmic_text::{Attrs, Buffer, Family, Metrics, Shaping};
             let mut buffer = Buffer::new(fonts, Metrics::new(100.0, 120.0));
             buffer.set_text(
-                "Agents & processes",
+                "Agents",
                 &Attrs::new().family(Family::Name(name)),
                 Shaping::Advanced,
                 None,

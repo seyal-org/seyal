@@ -43,7 +43,7 @@ pub(super) const SEPARATOR: &str = " \u{b7} ";
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{
-    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents, rail_more_tile,
+    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, VIEW_ACTIVITY, draw_agents, rail_more_tile,
 };
 #[cfg(test)]
 #[path = "panels/tests.rs"]
@@ -147,7 +147,7 @@ impl CardPad {
 
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
-/// The narrowest full sidebar (below it the sidebar is the rail): the "Agents & processes"
+/// The narrowest full sidebar (below it the sidebar is the rail): the "Agents"
 /// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
@@ -194,7 +194,7 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
             rail: false,
         };
     }
-    // The full sidebar steps down to the rail (agent and process tiles stay reachable) when the
+    // The full sidebar steps down to the rail (agent tiles stay reachable) when the
     // rail, the right panel at its minimum and the terminal all fit.
     if ask.sidebar
         && !ask.rail
@@ -290,6 +290,8 @@ pub(super) struct PaneRow {
     /// Whether the title is one somebody or something set (Core's `title_source` is not `none`),
     /// not the placeholder shown for a pane with no title.
     pub titled: bool,
+    /// The title to use in an agent row when Core removed a terminal-title spinner.
+    pub agent_title: Option<String>,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -436,7 +438,16 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
             let real = opt(&row["title"], 120).filter(|title| title != &pane);
             let titled = real.is_some() && row["title_source"].as_str() != Some("none");
             let title = real.unwrap_or_else(|| "Terminal".into());
-            let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
+            let agent_title = row["agent_title"].as_str().map(|title| plain(title, 120));
+            // The general row fallback is its title. For a cleaned agent title, that would
+            // put the terminal's spinner or repeated location back during disambiguation.
+            let folder = opt(&row["folder"], 120).unwrap_or_else(|| {
+                if agent_title.is_some() {
+                    String::new()
+                } else {
+                    title.clone()
+                }
+            });
             let wait = Wait::parse(&row["agent"]["wait"]);
             let agent = row["agent"].is_object().then(|| AgentChip {
                 name: opt(&row["agent"]["agent"], 48).unwrap_or_else(|| "agent".into()),
@@ -481,6 +492,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 pane,
                 title,
                 titled,
+                agent_title,
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
@@ -929,7 +941,7 @@ pub(super) struct PanelsState {
     pub right_first: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
-    /// The agents and processes section is folded to its header.
+    /// The Agents section is folded to its header.
     pub agents_collapsed: bool,
     /// The open section's height; the person drags it with the divider.
     pub agents_height: f32,
@@ -1177,7 +1189,7 @@ impl PanelsState {
         matches!(self.navigator.get(index), Some(NavigatorRow::Workspace(_)))
     }
 
-    /// The sidebar's layout: the tab list on top and the agents and processes section pinned
+    /// The sidebar's layout: the tab list on top and the Agents section pinned
     /// under it. With the tabs in the title bar the section is the whole sidebar.
     pub(crate) fn sidebar_view(&self, rect: Rect) -> SidebarLayout {
         let metrics = SidebarMetrics {
@@ -1294,7 +1306,15 @@ pub(super) fn goto_actions(
     out
 }
 
-pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<AccessiblePanel> {
+pub(super) fn accessible_panels(
+    state: &PanelsState,
+    right: bool,
+    ids: &mut super::accessibility::AccessibilityIds,
+) -> Vec<AccessiblePanel> {
+    if right && state.mode == RightMode::Activity {
+        return vec![ids.activity_panel(state)];
+    }
+    ids.clear_activity();
     let mut out = Vec::new();
     if right {
         let (label, rows) = match state.mode {
@@ -1333,25 +1353,7 @@ pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<Accessi
                 }));
                 ("Files", rows)
             }
-            RightMode::Activity => (
-                "Activity",
-                state
-                    .act_rows()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, row)| {
-                        let status = row
-                            .chip
-                            .as_ref()
-                            .map_or(String::new(), |c| format!(", {}", c.0));
-                        (
-                            A11Y_RIGHT + 1 + i as u64,
-                            format!("{}{status}, {}", row.name, row.sub),
-                            i == state.act_sel,
-                        )
-                    })
-                    .collect(),
-            ),
+            RightMode::Activity => unreachable!("Activity has its own accessible panel"),
         };
         out.push(AccessiblePanel {
             id: A11Y_RIGHT,

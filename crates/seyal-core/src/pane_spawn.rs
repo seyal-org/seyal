@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use crate::{
     access::{Caller, SPAWN_SCOPE},
+    agents::spawn::Occupant,
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err},
     sync::LockExt,
@@ -16,6 +17,7 @@ pub(crate) struct Origin {
     pub pane: String,
     session: String,
     reserved: bool,
+    activity_creator: Option<Occupant>,
 }
 
 impl Origin {
@@ -178,6 +180,9 @@ struct Child {
     pane: Option<String>,
     depth: usize,
     closed: bool,
+    /// The tracked agent at creation, or the creator inherited through a plain shell. Activity
+    /// uses this separately from the session ancestry that grants pane access.
+    activity_creator: Option<Occupant>,
 }
 
 #[derive(Default)]
@@ -196,6 +201,15 @@ impl Tree {
     /// The spawn ancestors of a session, nearest first (not the session itself).
     pub(crate) fn ancestors_of(&self, session: &str) -> Vec<String> {
         self.ancestors(session).skip(1).map(String::from).collect()
+    }
+
+    /// The tracked creator for the Activity view, pinned before the child started.
+    pub(crate) fn activity_creator(&self, session: &str) -> Option<&Occupant> {
+        self.children
+            .get(session)
+            .filter(|child| !child.closed)?
+            .activity_creator
+            .as_ref()
     }
 
     pub(crate) fn owns(&self, owner: &str, session: &str) -> bool {
@@ -229,12 +243,13 @@ impl Tree {
     }
 
     pub(crate) fn record(&mut self, session: &str, pane: Option<String>) {
-        let parent = ORIGIN.with(|slot| {
+        let source = ORIGIN.with(|slot| {
             slot.borrow_mut().as_mut().and_then(|origin| {
-                std::mem::take(&mut origin.reserved).then(|| origin.session.clone())
+                std::mem::take(&mut origin.reserved)
+                    .then(|| (origin.session.clone(), origin.activity_creator.take()))
             })
         });
-        if let Some(parent) = parent {
+        if let Some((parent, activity_creator)) = source {
             let depth = self.depth(&parent) + 1;
             self.children.insert(
                 session.into(),
@@ -243,6 +258,7 @@ impl Tree {
                     pane,
                     depth,
                     closed: false,
+                    activity_creator,
                 },
             );
             self.release(&parent);
@@ -436,10 +452,11 @@ impl Runtime {
         // Serialize quota checks with reservations, including across connections in the
         // same tree. Release before starting the PTY or waiting for agent readiness.
         let serial = self.pane_spawn_serial.locked();
-        let origin = Origin {
+        let mut origin = Origin {
             pane: pane.into(),
             session: session.into(),
             reserved: true,
+            activity_creator: None,
         };
         let workspace = if method == "tab.create" {
             Some(crate::runtime::need(&p, "workspace")?)
@@ -476,6 +493,16 @@ impl Runtime {
             }
         }
         drop(serial);
+        // Record the occupant before running the authorized launch. Identifying the creator
+        // during a later Activity refresh would give new occupants credit for older panes.
+        let creator = self
+            .agents
+            .locked()
+            .values()
+            .find(|agent| agent.session == origin.session && agent.pane.as_deref() == Some(pane))
+            .map(|agent| (agent.session.clone(), agent.created));
+        origin.activity_creator =
+            creator.or_else(|| self.pane_tree.locked().activity_creator(session).cloned());
         // A call a person's yes covered is not asked about again by what it does inside.
         let approved_call = ApprovedCall::set(approved || consumed.is_some(), consumed);
         let result = with_origin(&self.pane_tree, origin, || self.call(method, p));
@@ -553,6 +580,7 @@ mod tests {
                 pane: parent_pane,
                 session: parent_session.clone(),
                 reserved: true,
+                activity_creator: None,
             },
             || {
                 rt.call(
@@ -615,6 +643,7 @@ mod tests {
                     pane: "pane".into(),
                     session: parent.into(),
                     reserved: true,
+                    activity_creator: None,
                 },
                 || {
                     tree.locked().record(child, None);
@@ -645,6 +674,7 @@ mod tests {
             pane: pane["pane"].as_str().unwrap().into(),
             session: pane["session"].as_str().unwrap().into(),
             reserved: true,
+            activity_creator: None,
         };
         rt.call("session.close", json!({"session":origin.session}))
             .unwrap();
