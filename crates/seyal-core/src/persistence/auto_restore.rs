@@ -327,9 +327,9 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
     let _writes = rt.save_written.locked();
     rt.refuse_layout_if_handed_off()?;
     if rt.st.persist.locked().frozen.is_some() {
-        return Err(err("recovery_store", "the layout cannot be saved"));
+        return Err(err("store_frozen", "the layout cannot be saved"));
     }
-    let mut recovery = Recovery::load(rt).map_err(|message| err("recovery_store", message))?;
+    let mut recovery = Recovery::load(rt).map_err(|message| err("io", message))?;
     let (pane, live_panes) = {
         let model = rt.model.locked();
         let pane = model
@@ -363,9 +363,7 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
         .retain(|session, plan| live_panes.get(session) == Some(&plan.pane));
     if args.off == Some(true) {
         recovery.saved.plans.remove(&pane.session);
-        recovery
-            .write()
-            .map_err(|message| err("recovery_store", message))?;
+        recovery.write().map_err(|message| err("io", message))?;
         return Ok(json!({"pane": pane.id, "mode": null}));
     }
     if pane.saved_host.is_some()
@@ -383,7 +381,7 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
         ));
     }
     let current_folder = || {
-        rt.get(&pane.session)
+        rt.session(&pane.session)
             .and_then(|session| crate::runtime::state::verified_cwd(&session))
             .or(pane.cwd)
     };
@@ -431,7 +429,7 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
     let cwd = super::restore::canon_dir(&cwd)?;
     if command_path.is_some_and(|path| path != rt.setting_str("agents.command_path")) {
         return Err(err(
-            "recovery_store",
+            "unavailable",
             "the command path changed; review the choice again",
         ));
     }
@@ -455,8 +453,6 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
             "at most 128 panes can have automatic recovery choices",
         ));
     }
-    recovery
-        .write()
-        .map_err(|message| err("recovery_store", message))?;
+    recovery.write().map_err(|message| err("io", message))?;
     Ok(json!({"pane": pane.id, "mode": mode, "starts_on_cold_restore": true}))
 }

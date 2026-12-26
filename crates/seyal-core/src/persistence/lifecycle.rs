@@ -476,7 +476,7 @@ impl Runtime {
                     self.refuse_layout_if_handed_off()?;
                     self.delete_saved_program_recovery().map_err(|error| {
                         err(
-                            "recovery_store",
+                            "io",
                             format!("could not discard recovery choices ({:?})", error.kind()),
                         )
                     })?;

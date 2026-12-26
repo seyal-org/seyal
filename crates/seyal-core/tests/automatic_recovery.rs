@@ -288,7 +288,7 @@ fn deleting_or_discarding_a_layout_clears_its_recovery_choices() {
         assert!(!store.exists());
         assert_eq!(
             rt.call("resume.recovery", recovery).unwrap_err().code,
-            "recovery_store"
+            "store_frozen"
         );
         rt.shutdown(Duration::from_secs(5));
     }
