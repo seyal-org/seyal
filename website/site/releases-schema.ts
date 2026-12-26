@@ -38,9 +38,17 @@ export type Release = z.infer<typeof releaseSchema>;
 
 const tagOrder = new Intl.Collator('en', { numeric: true });
 
-/** Compare by commit date, then by the numeric parts of the tag. */
+/** Compare by commit date, then release order. A stable tag outranks its own beta on the same day. */
 export function compareReleaseOrder(a: Release, b: Release): number {
-  return a.date.localeCompare(b.date) || tagOrder.compare(a.tag, b.tag) || a.tag.localeCompare(b.tag);
+  const date = a.date.localeCompare(b.date);
+  if (date) return date;
+  const betaSuffix = /-beta\.\d+$/;
+  if (a.tag.replace(betaSuffix, '') === b.tag.replace(betaSuffix, '')) {
+    const aBeta = betaSuffix.test(a.tag);
+    const bBeta = betaSuffix.test(b.tag);
+    if (aBeta !== bBeta) return aBeta ? -1 : 1;
+  }
+  return tagOrder.compare(a.tag, b.tag) || a.tag.localeCompare(b.tag);
 }
 
 export const releasesSchema = z
