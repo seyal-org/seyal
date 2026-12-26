@@ -90,23 +90,18 @@ fn only_fields_are_kept_never_options_or_the_command() {
         ],
     ));
     let text = file(&d).unwrap();
-    for gone in [
-        "ProxyCommand",
-        "proxy.secret",
-        "fromoption",
-        "1:h:2",
-        "uptime",
-        "rm x",
-    ] {
+    for gone in ["ProxyCommand", "proxy.secret", "1:h:2", "uptime", "rm x"] {
         assert!(!text.contains(gone), "{gone}: {text}");
     }
     let list = hosts(&r);
     assert_eq!(list[0]["other_options"], true, "{list:?}");
-    assert_eq!(list[0]["user"], "me");
+    // ssh takes the first user it is given: the option stands before `me@`.
+    assert_eq!(list[0]["user"], "fromoption");
     assert_eq!(list[0]["port"], 2222);
     assert_eq!(list[0]["jump"], "jump.example");
+    assert_eq!(list[0]["replay"], false);
 
-    // `-o HostName=` counts as another option too: opened again, the entry reaches the name.
+    // `-o HostName=` is kept beside the name that was typed.
     r.remember_typed(&front(
         "s2",
         900,
@@ -114,8 +109,8 @@ fn only_fields_are_kept_never_options_or_the_command() {
     ));
     let list = hosts(&r);
     assert_eq!(list[0]["host"], "alias.example");
-    assert_eq!(list[0]["other_options"], true);
-    assert!(!file(&d).unwrap().contains("10.9.9.9"));
+    assert_eq!(list[0]["hostname"], "10.9.9.9");
+    assert_eq!(list[0]["other_options"], false);
 }
 
 #[test]
@@ -294,4 +289,256 @@ fn hostile_argv_is_bounded() {
     let list = hosts(&r);
     assert_eq!(list[0]["identity_file"], Value::Null);
     assert_eq!(list[0]["other_options"], true);
+}
+
+/// The one entry remembered for `argv`.
+fn remembered(name: &str, argv: &[&str]) -> Value {
+    let (r, _) = runtime(name);
+    r.remember_typed(&front("s1", 31, argv));
+    let mut list = hosts(&r);
+    assert_eq!(list.len(), 1, "{argv:?}");
+    list.remove(0)
+}
+
+#[test]
+fn user_port_and_hostname_options_are_kept_first_value_first() {
+    for (n, argv, user, port, hostname) in [
+        (
+            1,
+            &["ssh", "-oUser=x", "h.example"][..],
+            Some("x"),
+            None,
+            None,
+        ),
+        (
+            2,
+            &["ssh", "-o", "User x", "h.example"],
+            Some("x"),
+            None,
+            None,
+        ),
+        (
+            3,
+            &["ssh", "-o", "uSeR = x", "-l", "y", "h.example"],
+            Some("x"),
+            None,
+            None,
+        ),
+        (
+            4,
+            &["ssh", "-l", "y", "-o", "User=x", "h.example"],
+            Some("y"),
+            None,
+            None,
+        ),
+        (
+            5,
+            &["ssh", "-o", "User=x", "me@h.example"],
+            Some("x"),
+            None,
+            None,
+        ),
+        (
+            6,
+            &["ssh", "me@h.example", "-o", "User=x"],
+            Some("me"),
+            None,
+            None,
+        ),
+        (
+            7,
+            &["ssh", "-oPORT=2200", "-p", "22", "h.example"],
+            None,
+            Some(2200),
+            None,
+        ),
+        (
+            8,
+            &["ssh", "-p", "22", "-o", "Port 2200", "h.example"],
+            None,
+            Some(22),
+            None,
+        ),
+        (
+            9,
+            &[
+                "ssh",
+                "-oHostName=10.9.9.9",
+                "-o",
+                "hostname=10.8.8.8",
+                "h.example",
+            ],
+            None,
+            None,
+            Some("10.9.9.9"),
+        ),
+    ] {
+        let e = remembered(&format!("kept{n}"), argv);
+        assert_eq!(
+            (&e["user"], &e["port"], &e["hostname"]),
+            (&json!(user), &json!(port), &json!(hostname)),
+            "{argv:?}"
+        );
+        assert_eq!(e["replay"], true, "{argv:?}");
+        assert_eq!(e["host"], "h.example");
+    }
+    let jump = remembered(
+        "kept-jump",
+        &["ssh", "-o", "ProxyJump=j.example", "h.example"],
+    );
+    assert_eq!(
+        (&jump["jump"], &jump["replay"]),
+        (&json!("j.example"), &json!(true))
+    );
+    let key = remembered(
+        "kept-key",
+        &["ssh", "-o", "IdentityFile=/k/id", "h.example"],
+    );
+    assert_eq!(
+        (&key["identity_file"], &key["replay"]),
+        (&json!("/k/id"), &json!(true))
+    );
+}
+
+#[test]
+fn whichever_user_stands_first_wins() {
+    for (n, argv, user) in [
+        (1, &["ssh", "-o", "User=x", "me@h.example"][..], "x"),
+        (2, &["ssh", "me@h.example", "-o", "User=x"], "me"),
+        (3, &["ssh", "-l", "y", "me@h.example"], "y"),
+        (4, &["ssh", "me@h.example", "-l", "y"], "me"),
+        (5, &["ssh", "-o", "User=x", "-l", "y", "h.example"], "x"),
+        (6, &["ssh", "-l", "y", "-o", "User=x", "h.example"], "y"),
+    ] {
+        assert_eq!(
+            remembered(&format!("first{n}"), argv)["user"],
+            user,
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn only_options_that_change_nothing_leave_an_entry_replayable() {
+    for (n, argv) in [
+        &["ssh", "-vqtTCaxAXY", "-fgn", "h.example"][..],
+        &["ssh", "-L", "1:h:2", "-R", "3:h:4", "-D", "5", "h.example"],
+        &["ssh", "h.example", "uptime"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = remembered(&format!("harmless{n}"), argv);
+        assert_eq!(
+            (&e["replay"], &e["other_options"]),
+            (&json!(true), &json!(true)),
+            "{argv:?}"
+        );
+    }
+    for (n, argv) in [
+        &["ssh", "-o", "ProxyCommand=nc x 22", "h.example"][..],
+        &["ssh", "-o", "HostKeyAlias=x", "h.example"],
+        &["ssh", "-o", "ServerAliveInterval=30", "h.example"],
+        &["ssh", "-o", "bare", "h.example"],
+        &["ssh", "-S", "/tmp/s", "h.example"],
+        &["ssh", "-b", "10.0.0.1", "h.example"],
+        &["ssh", "-B", "en0", "h.example"],
+        &["ssh", "-4", "h.example"],
+        &["ssh", "-6", "h.example"],
+        &["ssh", "-i", "rel", "h.example"],
+        &["ssh", "-i", "/a", "-i", "/b", "h.example"],
+        &["ssh", "-o", "IdentityFile=/b", "-i", "/a", "h.example"],
+        &["ssh", "-F", "rel", "h.example"],
+        &["ssh", "-M", "h.example"],
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let e = remembered(&format!("harmful{n}"), argv);
+        assert_eq!(
+            (&e["replay"], &e["other_options"]),
+            (&json!(false), &json!(true)),
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn an_entry_stored_without_the_detail_is_replayable_only_without_other_options() {
+    let (r, d) = runtime("old");
+    std::fs::create_dir_all(d.join("ext")).unwrap();
+    std::fs::write(
+        d.join("ext/typed-hosts.json"),
+        json!({"version": 1, "hosts": [
+            {"id": "t_0000000000b1", "host": "old.example", "other_options": true, "last_ms": 2},
+            {"id": "t_0000000000b2", "host": "plain.example", "last_ms": 1},
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    let list = hosts(&r);
+    assert_eq!(
+        (&list[0]["replay"], &list[1]["replay"]),
+        (&json!(false), &json!(true))
+    );
+}
+
+#[test]
+fn a_typed_pane_is_named_an_entry_only_for_its_own_whole_route() {
+    let (r, _) = runtime("bind");
+    r.remember_typed(&front(
+        "s1",
+        31,
+        &["ssh", "-J", "a.example", "ops@h.example"],
+    ));
+    let id = hosts(&r)[0]["id"].clone();
+    let of = |argv: &[&str]| {
+        let v = r.typed_route_fields(&words(argv));
+        (v.0, v.1)
+    };
+    assert_eq!(
+        of(&["ssh", "-J", "a.example", "ops@h.example"]),
+        (Some(id.as_str().unwrap().to_owned()), true)
+    );
+    for other in [
+        &["ssh", "ops@h.example"][..],
+        &["ssh", "-J", "b.example", "ops@h.example"],
+        &["ssh", "-J", "a.example", "-i", "/k", "ops@h.example"],
+        &["ssh", "-J", "a.example", "-F", "/c", "ops@h.example"],
+        &[
+            "ssh",
+            "-J",
+            "a.example",
+            "-oHostName=z.example",
+            "ops@h.example",
+        ],
+    ] {
+        assert_eq!(of(other), (None, true), "{other:?}");
+    }
+    assert_eq!(
+        of(&[
+            "ssh",
+            "-J",
+            "a.example",
+            "-oProxyCommand=x",
+            "ops@h.example"
+        ]),
+        (None, false)
+    );
+}
+
+#[test]
+fn the_row_and_the_remembered_route_read_the_same_account() {
+    for line in [
+        &["ssh", "-o", "User=x", "me@h.example"][..],
+        &["ssh", "me@h.example", "-o", "User=x"],
+        &["ssh", "-l", "y", "me@h.example"],
+        &["ssh", "-oPort=2200", "-p", "22", "h.example"],
+        &["ssh", "-p", "22", "ssh://u@h.example:9", "-l", "z"],
+    ] {
+        let argv = words(line);
+        let row = super::super::typed_ssh::parse(&argv).unwrap();
+        let kept = fields(&argv, None).unwrap().route;
+        assert_eq!((row.user, row.port), (kept.user, kept.port), "{line:?}");
+    }
 }

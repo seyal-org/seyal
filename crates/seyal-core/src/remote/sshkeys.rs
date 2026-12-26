@@ -232,16 +232,43 @@ fn ask_agent(ssh_add: &str, socket: Option<String>, source: &'static str, ask: b
     a
 }
 
-/// The first file of the `userknownhostsfile` line of `ssh -G`, if it is a usable absolute path.
-fn known_hosts_of(settings: &str) -> Option<String> {
-    let first = settings
+/// What the `userknownhostsfile` line of `ssh -G` says about the first file.
+#[derive(Debug, PartialEq, Eq)]
+enum KnownHosts {
+    Path(String),
+    None,
+    /// Several files or one path with spaces: ssh prints both the same way.
+    Unclear,
+}
+
+/// The first configured file, never cut at a space: the whole value when it names a file, else
+/// its first part when every part is an absolute path.
+fn known_hosts_of(settings: &str) -> KnownHosts {
+    let Some(value) = settings
         .lines()
-        .find_map(|l| l.strip_prefix("userknownhostsfile "))?
-        .split_whitespace()
-        .next()?;
-    let path = expand(first).to_str()?.to_string();
-    (path.starts_with('/') && path.len() <= 1024 && !path.chars().any(char::is_control))
-        .then_some(path)
+        .find_map(|l| l.strip_prefix("userknownhostsfile "))
+    else {
+        return KnownHosts::None;
+    };
+    let value = value.trim();
+    if value.is_empty() || value == "none" {
+        return KnownHosts::None;
+    }
+    let text = |word: &str| expand(word).to_str().map(str::to_owned);
+    let usable =
+        |p: &String| p.starts_with('/') && p.len() <= 1024 && !p.chars().any(char::is_control);
+    if let Some(whole) = text(value).filter(|p| usable(p) && Path::new(p).is_file()) {
+        return KnownHosts::Path(whole);
+    }
+    let parts: Option<Vec<String>> = value
+        .split(' ')
+        .filter(|w| !w.is_empty())
+        .map(|w| text(w).filter(usable))
+        .collect();
+    match parts.and_then(|p| p.into_iter().next()) {
+        Some(first) => KnownHosts::Path(first),
+        None => KnownHosts::Unclear,
+    }
 }
 
 /// A private key next to each `*.pub` in `dir`, sorted, at most `MAX_KEYS` (and how many more).
@@ -597,9 +624,17 @@ impl Runtime {
         let printed = run(&program, &args, &[])
             .filter(|o| o.status == Some(0))
             .ok_or_else(|| err("io", "ssh -G did not print the settings for this host"))?;
-        let path = known_hosts_of(&String::from_utf8_lossy(&printed.stdout))
-            .ok_or_else(|| err("not_found", "ssh names no known_hosts file for this host"))?;
-        Ok(json!({"path": path}))
+        match known_hosts_of(&String::from_utf8_lossy(&printed.stdout)) {
+            KnownHosts::Path(path) => Ok(json!({"path": path})),
+            KnownHosts::None => Err(err(
+                "not_found",
+                "ssh names no known_hosts file for this host",
+            )),
+            KnownHosts::Unclear => Err(err(
+                "unavailable",
+                "cannot tell the known_hosts path: ssh -G prints a path with spaces the same way as several paths",
+            )),
+        }
     }
 
     /// The first `id_<type>`, `id_<type>_2`, ... in the key folder with neither file present.
@@ -738,13 +773,23 @@ mod tests {
 
     #[test]
     fn known_hosts_is_the_first_file_as_an_absolute_path() {
+        let path = |p: &str| KnownHosts::Path(p.into());
         assert_eq!(
-            known_hosts_of("user me\nuserknownhostsfile /k/a /k/b\n").as_deref(),
-            Some("/k/a")
+            known_hosts_of("user me\nuserknownhostsfile /k/a /k/b\n"),
+            path("/k/a")
         );
-        assert_eq!(known_hosts_of("userknownhostsfile none\n"), None);
-        assert_eq!(known_hosts_of("userknownhostsfile relative\n"), None);
-        assert_eq!(known_hosts_of("globalknownhostsfile /g\n"), None);
+        assert_eq!(
+            known_hosts_of("userknownhostsfile none\n"),
+            KnownHosts::None
+        );
+        assert_eq!(
+            known_hosts_of("globalknownhostsfile /g\n"),
+            KnownHosts::None
+        );
+        for unclear in ["relative", "/a dir/kh", "/a/my keys /b"] {
+            let line = format!("userknownhostsfile {unclear}\n");
+            assert_eq!(known_hosts_of(&line), KnownHosts::Unclear, "{unclear}");
+        }
     }
 
     #[test]

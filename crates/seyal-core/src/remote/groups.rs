@@ -22,11 +22,10 @@ impl Runtime {
             return Err(err("invalid_params", profile::group_rule()));
         }
         // Groups compare without case, as `host.list` filters them.
-        let wanted = from.to_lowercase();
         let of = |x: &profile::Profile| {
             x.group
                 .as_deref()
-                .is_some_and(|g| g.to_lowercase() == wanted)
+                .is_some_and(|g| environments::same_group(g, from))
         };
         let st = self.rx();
         let mut h = st.edit_hosts()?;
@@ -39,7 +38,15 @@ impl Runtime {
         if from == to {
             return Ok(json!({"renamed": 0}));
         }
-        self.keeps_group_label(from, to)?;
+        // Each host's own spelling is asked about, all before any is changed.
+        for group in h
+            .profiles
+            .iter()
+            .filter(|x| of(x))
+            .filter_map(|x| x.group.as_deref())
+        {
+            self.keeps_group_label(group, to)?;
+        }
         let mut renamed = 0;
         for x in h.profiles.iter_mut().filter(|x| of(x)) {
             if x.group.as_deref() != Some(to) {
@@ -57,7 +64,7 @@ impl Runtime {
     fn keeps_group_label(&self, from: &str, to: &str) -> Result<(), crate::proto::ErrorBody> {
         let labels = self.labels();
         let lists = |l: &environments::Label, group: &str| {
-            l.groups.iter().any(|g| g.eq_ignore_ascii_case(group))
+            l.groups.iter().any(|g| environments::same_group(g, group))
         };
         // The label that applies is the first that lists the group.
         let now = environments::for_host(&labels, None, Some(from));

@@ -363,13 +363,14 @@ impl ListFilter {
     /// user, group or a tag.
     pub fn keeps(&self, p: &Profile) -> bool {
         let same = |a: &str, b: &str| a.to_lowercase() == b.trim().to_lowercase();
-        self.group
-            .as_deref()
-            .is_none_or(|g| p.group.as_deref().is_some_and(|x| same(x, g)))
-            && self
-                .tag
+        self.group.as_deref().is_none_or(|g| {
+            p.group
                 .as_deref()
-                .is_none_or(|t| p.tags.iter().any(|x| same(x, t)))
+                .is_some_and(|x| super::environments::same_group(x, g.trim()))
+        }) && self
+            .tag
+            .as_deref()
+            .is_none_or(|t| p.tags.iter().any(|x| same(x, t)))
             && self.favorite.is_none_or(|f| p.favorite == f)
             && self.text.as_deref().is_none_or(|t| {
                 let t = t.trim().to_lowercase();

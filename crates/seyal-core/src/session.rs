@@ -138,6 +138,9 @@ pub struct Start {
     pub scrollback: usize,
     /// The cursor shape and blink until the program asks for another (DECSCUSR).
     pub cursor: Option<(CursorStyle, bool)>,
+    /// VT text already on the screen: queued before the program's output is read, so nothing the
+    /// program prints can come above it.
+    pub replay: Vec<u8>,
 }
 
 impl Default for Start {
@@ -146,6 +149,7 @@ impl Default for Start {
             theme: None,
             scrollback: MAX_SCROLLBACK,
             cursor: None,
+            replay: Vec::new(),
         }
     }
 }
@@ -408,6 +412,7 @@ impl Session {
             theme,
             scrollback,
             cursor,
+            replay: shown,
         }: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
@@ -423,9 +428,11 @@ impl Session {
 
         let mut reader = spawned.reader;
         let out = tx.clone();
-        if !replay.is_empty() {
-            let received_at = shared.0.locked().register_output();
-            let _ = tx.send(Msg::Output(replay.to_vec(), received_at));
+        for text in [replay, &shown] {
+            if !text.is_empty() {
+                let received_at = shared.0.locked().register_output();
+                let _ = tx.send(Msg::Output(text.to_vec(), received_at));
+            }
         }
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();

@@ -382,7 +382,7 @@ impl Runtime {
                         )
                         .and_then(|row| u32::try_from(row.pid).ok())
                         .and_then(crate::platform::process::argv)
-                        .and_then(|argv| typed_ssh::parse(&argv));
+                        .and_then(|argv| Some((typed_ssh::parse(&argv)?, argv)));
                     }
                     // Only a program that is not the shell can be a launcher.
                     if foreground
@@ -469,12 +469,17 @@ impl Runtime {
             );
             // A typed `ssh` says where it was told to go. `identity` only: the pane's own
             // `environment` is what protects it, and a command line must not set that.
-            if let Some(to) = typed {
-                let to = self.typed_destination(&to);
+            if let Some((to, argv)) = typed {
+                let mut to = self.typed_destination(&to);
                 // What protects the pane is shown even if `ssh` is not a listed remote program.
                 if row["identity"]["connection_basis"] == "program_name"
                     || to["environment"]["protected"] == true
                 {
+                    let (typed_id, replay) = self.typed_route_fields(&argv);
+                    if let Some(id) = typed_id {
+                        to["typed_id"] = json!(id);
+                    }
+                    to["replay"] = json!(replay);
                     row["identity"]["typed"] = to;
                 }
             }

@@ -4,7 +4,7 @@
 //! fields of `remote::typed_hosts` are kept.
 
 use crate::activity::Row;
-use crate::remote::ssh_text::{self, scan, split_target};
+use crate::remote::ssh_text::{self, keyword, login, scan, split_target};
 use crate::remote::typed_hosts::{Route, valid_path};
 use crate::session::Session;
 use crate::sync::LockExt;
@@ -22,43 +22,86 @@ pub(super) struct Front {
     pub argv: Vec<String>,
 }
 
-/// The fields of an argument list (program first) and whether anything else was on it. `None`
-/// for a call that opens no session, and when the user, host, port or jump host does not check
-/// out. `home` expands `~/` in `-i`, which ssh does itself when no shell did.
-fn fields(argv: &[String], home: Option<&std::path::Path>) -> Option<(Route, bool)> {
+/// Options that change neither where ssh connects nor as whom. They are not kept.
+const HARMLESS: &str = "vqtTCaxAXYNfgnLRD";
+
+/// What a command line says about its route.
+struct Fields {
+    route: Route,
+    /// Something on the line is not kept.
+    other: bool,
+    /// The kept fields are all that decide where it went and as whom.
+    replay: bool,
+}
+
+/// The fields of an argument list (program first). `None` for a call that opens no session, and
+/// when the user, host, port or jump host does not check out. `home` expands `~/` in `-i`, which
+/// ssh does itself when no shell did. Like ssh, the first value given for a field is kept
+/// (`-F` excepted).
+fn fields(argv: &[String], home: Option<&std::path::Path>) -> Option<Fields> {
     let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
     let target = split_target(read.target?)?;
-    let (mut user, mut port, mut route) = (None, None, Route::default());
-    let mut other = read.command;
-    for at in 0..=read.options.len() {
-        // ssh keeps the first user and port it is given, in the order they stand.
-        if at == read.before_target {
-            user = user.or(target.user);
-            port = port.or(target.port);
-        }
-        let Some(option) = read.options.get(at) else {
-            break;
-        };
-        let value = option.value.unwrap_or_default();
-        match option.letter {
-            'l' => user = user.or(Some(value)),
-            'p' => port = port.or(Some(value)),
-            'J' if route.jump.is_none() => route.jump = Some(value.to_owned()),
-            'i' | 'F' => {
-                let path = match (option.letter, home) {
-                    ('i', Some(home)) => ssh_text::identity_path(value, Some(home)),
-                    _ => Some(value.to_owned()),
-                };
-                let path = path.filter(|p| valid_path(p));
-                other |= path.is_none();
-                match option.letter {
-                    'i' if route.identity_file.is_none() => route.identity_file = path,
-                    'F' => route.config_file = path,
-                    _ => other = true,
+    let (user, port) = login(&read, &target);
+    let mut route = Route::default();
+    let (mut other, mut replay) = (read.command, true);
+    let mut identity: Option<&str> = None;
+    for option in &read.options {
+        let mut value = option.value.unwrap_or_default();
+        // The keywords that are kept are read as the letters that say the same (`I` and `H`
+        // stand for the two that have none); every other keyword is `?`.
+        let letter = match option.letter {
+            'o' => {
+                let (key, v) = keyword(value).unwrap_or(("", value));
+                value = v;
+                match key.to_ascii_lowercase().as_str() {
+                    "user" => 'l',
+                    "port" => 'p',
+                    "proxyjump" => 'J',
+                    "identityfile" => 'I',
+                    "hostname" => 'H',
+                    _ => '?',
                 }
             }
-            // Any `-o`, `HostName` too: opening the entry again reaches the name without it.
-            _ => other = true,
+            'I' | 'H' => '?',
+            letter => letter,
+        };
+        match letter {
+            // Read by `login`.
+            'l' | 'p' => {}
+            'J' => {
+                route.jump.get_or_insert_with(|| value.to_owned());
+            }
+            'H' => {
+                if route.hostname.is_none() {
+                    route.hostname = Some(ssh_text::plain_name(value)?);
+                }
+            }
+            'i' | 'I' => match identity {
+                // ssh tries every identity it is given: a second one cannot be kept.
+                Some(first) if first != value => (other, replay) = (true, false),
+                _ => {
+                    identity = Some(value);
+                    // ssh itself expands `~/` in the option form, where no shell does.
+                    let home = match letter {
+                        'I' => crate::remote::ssh_config::home(),
+                        _ => home.map(std::path::Path::to_path_buf),
+                    };
+                    route.identity_file = kept_path(value, home.as_deref());
+                    if route.identity_file.is_none() {
+                        (other, replay) = (true, false);
+                    }
+                }
+            },
+            'F' => {
+                route.config_file = kept_path(value, None);
+                if route.config_file.is_none() {
+                    (other, replay) = (true, false);
+                }
+            }
+            letter => {
+                other = true;
+                replay &= HARMLESS.contains(letter);
+            }
         }
     }
     // A `:` in the user would be a password: the user rule refuses it.
@@ -68,7 +111,20 @@ fn fields(argv: &[String], home: Option<&std::path::Path>) -> Option<(Route, boo
         None => None,
     };
     route.host = ssh_text::plain_name(target.host)?;
-    route.valid().then_some((route, other))
+    route.valid().then_some(Fields {
+        route,
+        other,
+        replay,
+    })
+}
+
+/// The path as kept: absolute after `~/` is joined to `home`.
+fn kept_path(value: &str, home: Option<&std::path::Path>) -> Option<String> {
+    let path = match home {
+        Some(home) => ssh_text::identity_path(value, Some(home)),
+        None => Some(value.to_owned()),
+    };
+    path.filter(|p| valid_path(p))
 }
 
 impl crate::runtime::Runtime {
@@ -151,7 +207,12 @@ impl crate::runtime::Runtime {
             return;
         }
         let home = asked.then(crate::remote::ssh_config::home).flatten();
-        let Some((route, other)) = fields(argv, home.as_deref()) else {
+        let Some(Fields {
+            route,
+            other,
+            replay,
+        }) = fields(argv, home.as_deref())
+        else {
             return;
         };
         let now = crate::platform::now_ms();
@@ -165,7 +226,16 @@ impl crate::runtime::Runtime {
         if !self.saved_matches(&route.destination()).is_empty() {
             return;
         }
-        self.rx().typed.locked().note(route, other, now);
+        self.rx().typed.locked().note(route, other, replay, now);
+    }
+
+    /// For a typed `ssh` in a pane: the remembered entry that opens exactly its route, and
+    /// whether the command can be opened again from kept fields at all.
+    pub(super) fn typed_route_fields(&self, argv: &[String]) -> (Option<String>, bool) {
+        match fields(argv, None) {
+            Some(f) if f.replay => (self.typed_id_of(&f.route), true),
+            _ => (None, false),
+        }
     }
 }
 

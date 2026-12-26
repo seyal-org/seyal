@@ -180,11 +180,13 @@ impl Runtime {
         watch.done.retain(|id| live.contains(id.as_str()));
         watch.first.retain(|id, _| live.contains(id.as_str()));
         watch.stayed.retain(|id| live.contains(id.as_str()));
-        self.rx()
-            .ended
-            .locked()
-            .sessions
-            .retain(|id, _| live.contains(id.as_str()));
+        // Bookkeeping: a runtime with no saved-host pane must not load the Remote pack.
+        if let Some(rx) = self.rx_if_started() {
+            rx.ended
+                .locked()
+                .sessions
+                .retain(|id, _| live.contains(id.as_str()));
+        }
         let saved: Vec<(&String, &Arc<Session>, String)> = {
             let meta = self.st.meta.locked();
             sessions
@@ -281,7 +283,7 @@ impl Runtime {
 
     /// The `ended` of the `panel.state` row of `session`, if its ssh failed.
     pub(crate) fn ended_of(&self, session: &str) -> Option<Value> {
-        let ends = self.rx().ended.locked();
+        let ends = self.rx_if_started()?.ended.locked();
         let e = ends.sessions.get(session)?;
         Some(json!({"reason": e.reason.name(), "at_ms": e.at_ms, "at": e.at, "host_id": e.host}))
     }
