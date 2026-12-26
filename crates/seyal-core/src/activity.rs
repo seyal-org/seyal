@@ -638,10 +638,9 @@ impl Runtime {
                 .filter(|agent| agent["parent"].is_null() && agent["pane"].is_string())
                 .filter_map(|agent| {
                     let session = agent["session"].as_str()?;
-                    let parent = tree
-                        .ancestors_of(session)
-                        .iter()
-                        .find_map(|ancestor| live_agents_by_session.get(ancestor.as_str()).copied())?;
+                    let parent = tree.ancestors_of(session).iter().find_map(|ancestor| {
+                        live_agents_by_session.get(ancestor.as_str()).copied()
+                    })?;
                     Some((session, parent))
                 })
                 .collect()
@@ -669,7 +668,9 @@ impl Runtime {
                         .collect();
                     (unseen, sub)
                 });
-                let parent = x["parent"].as_str().or_else(|| pane_parents.get(sid).copied());
+                let parent = x["parent"]
+                    .as_str()
+                    .or_else(|| pane_parents.get(sid).copied());
                 json!({"agent": name, "kind": x["kind"], "state": x["state"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
                     "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": parent,
