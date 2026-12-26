@@ -417,6 +417,23 @@ fn pick_multi_and_prompt_answer_with_ids_and_enforce_their_limits() {
 }
 
 #[test]
+fn the_space_bar_types_a_space_in_a_free_text_answer() {
+    // winit reports the space bar as NamedKey::Space; the prompt must accept it as a space, or
+    // multi-word answers lose every space.
+    let mut app = fresh();
+    let prompt = create(
+        &app,
+        json!({"kind":"prompt","title":"t","schema":{"type":"string","pattern":"^[a-z ]+$","max_len":20}}),
+    );
+    show(&mut app);
+    ch(&mut app, "a");
+    key(&mut app, NamedKey::Space);
+    ch(&mut app, "b");
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(answer_of(&app, &prompt), json!("a b"));
+}
+
+#[test]
 fn core_refusing_a_typed_answer_is_shown_by_the_field_and_the_request_stays() {
     let mut app = fresh();
     let id = create(
