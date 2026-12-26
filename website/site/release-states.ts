@@ -1,18 +1,17 @@
 import { z } from 'zod';
 import { RELEASE_STATES, TAG_PATTERN, type ReleaseState } from './releases-schema.ts';
 
-// The one hand-kept fact about releases: which tags are public, and which are not. Git cannot say
-// whether a tag has a public GitHub release, so the build script never infers it. The build fails when a
-// `v*` tag is missing here (add it) and when a tag listed here is missing from Git (a shallow clone: fetch
-// tags, or set RELEASES_ALLOW_SHALLOW=1 for a local scratch build only).
+// Historical release states and optional checked release notes available to offline builds.
+// Git cannot establish publication. Deployment builds supplement this table with GitHub Releases data.
+// Regular CI requires known historical date tags here and every listed tag in Git.
 //
 // Checked 2026-12-26 against the GitHub release pages: v0.0.1-beta.1 through v0.0.1-beta.3 are
 // published prereleases. The older v2026.12.21 and v2026.12.22 releases remain drafts.
 // v2026.12.16 was withdrawn; its tag, with v2026.12.15, is no longer on GitHub, so neither
 // appears here. Issue #26 still tracks signing, notarization and provenance limits.
-// To publish a release, change its state to 'beta' or 'stable' AND add `evidence` (its public release page
-// and the date you checked it) in the same PR that updates the install docs. The schema refuses a public
-// state without evidence, and public notes without a public state.
+// Offline builds use the checked states below. Release deployments also read GitHub's
+// published-release snapshot so a newly published tag can be shown without a docs commit.
+// The schema refuses a public state without evidence, and public notes without a public state.
 
 const REPO_RELEASES = 'https://github.com/seyal-org/seyal/releases/tag/';
 

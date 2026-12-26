@@ -1,0 +1,138 @@
+// @vitest-environment node
+
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parse } from 'yaml';
+import { publishedStateTable } from '@site/published-releases.ts';
+import { buildReleasesData } from '@site/releases-build.ts';
+
+const beta = 'v0.2.0-beta.10';
+const stable = 'v0.2.0';
+const workflowPath = new URL('../../.github/workflows/pages.yml', import.meta.url);
+type Step = { name?: string; run?: string; shell?: string; uses?: string };
+type Job = { if?: string; steps: Step[] };
+const workflow: { on: Record<string, unknown>; jobs: Record<string, Job> & { deploy: Job } } =
+  parse(readFileSync(workflowPath, 'utf8'));
+const publication = (tag: string, extra: Record<string, unknown> = {}) => ({
+  tag_name: tag,
+  html_url: `https://github.com/seyal-org/seyal/releases/tag/${tag}`,
+  published_at: '2026-12-26T10:00:00Z',
+  draft: false,
+  prerelease: tag.includes('-beta.'),
+  assets: [`Seyal-${tag.slice(1)}-darwin-arm64.app.zip`, 'SHA256SUMS', 'seyal.rb'].map(
+    (name) => ({ name, state: 'uploaded', size: 123 }),
+  ),
+  ...extra,
+});
+
+describe('deployment publication evidence', () => {
+  it('allows the tagged commit before and after publication, and prefers beta.10 to beta.9', () => {
+    const earlier = 'v0.2.0-beta.9';
+    const tags = [beta, earlier];
+    const git = {
+      tags: () => tags,
+      tagInfo: () => ({ commit: 'abcdef012', date: '2026-12-26' }),
+      head: () => 'abcdef012',
+    };
+    expect(buildReleasesData(git, {}).releases).toEqual([]);
+    const evidence = publishedStateTable([publication(beta), publication(earlier)], new Set(tags), beta, {});
+    expect(buildReleasesData(git, evidence).releases.map(({ tag, state }) => [tag, state])).toEqual([
+      [beta, 'beta'],
+      [earlier, 'beta'],
+    ]);
+  });
+
+  it('recognizes a stable release from its published assets', () => {
+    expect(publishedStateTable([publication(stable)], new Set([stable]), stable, {})[stable]?.state).toBe('stable');
+  });
+
+  it.each([
+    { draft: true },
+    { prerelease: false },
+    { html_url: 'https://example.org/other-release' },
+    { assets: [] },
+    { published_at: null },
+  ])('rejects invalid publication evidence %j for the release being deployed', (extra) => {
+    expect(() => publishedStateTable([publication(beta, extra)], new Set([beta]), beta, {})).toThrow(/lacks/);
+  });
+
+  it('limits public claims to reachable tags and honors a recorded withdrawal', () => {
+    const tracked = { [beta]: { state: 'withdrawn' as const } };
+    expect(publishedStateTable([publication(beta), publication(stable)], new Set([beta]), undefined, tracked)).toEqual(tracked);
+    expect(() => publishedStateTable([publication(stable)], new Set([beta]), stable, {})).toThrow(/reachable/);
+  });
+
+  it('refuses to redeploy an older tag after a newer release is published', () => {
+    const later = publication(stable, { published_at: '2026-12-27T10:00:00Z' });
+    expect(() => publishedStateTable([publication(beta), later], new Set([beta]), beta, {})).toThrow(/superseded/);
+  });
+});
+
+it('runs the Pages publication step with paginated API results and stops on an API failure', () => {
+  const step = workflow.jobs.deploy.steps.find((step) => step.name === 'Read publication evidence from GitHub');
+  expect(step?.shell).toBe('bash');
+  expect(step?.run).toBeTypeOf('string');
+  const runnerTemp = mkdtempSync(join(tmpdir(), 'seyal-pages-evidence-'));
+  const githubEnv = join(runnerTemp, 'github-env');
+  const evidence = join(runnerTemp, 'site-releases.json');
+  const published = publication(beta);
+  const otherPage = publication(stable);
+  const input = [[{ ...published, body: 'release notes' }], [publication('v2026.12.26', { draft: true }), otherPage]];
+  try {
+    const run = (apiStatus: string, stdout: string) => spawnSync('bash', ['-euo', 'pipefail', '-c', `
+      gh() {
+        [ "$#" = 4 ] && [ "$*" = "api --paginate --slurp repos/seyal-org/seyal/releases?per_page=100" ] || return 2
+        printf '%s\\n' "$TEST_GH_STDOUT"
+        return "$TEST_GH_STATUS"
+      }
+      ${step?.run}
+    `], {
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        RUNNER_TEMP: runnerTemp,
+        GITHUB_ENV: githubEnv,
+        GITHUB_REPOSITORY: 'seyal-org/seyal',
+        TEST_GH_STDOUT: stdout,
+        TEST_GH_STATUS: apiStatus,
+      },
+    });
+    const success = run('0', JSON.stringify(input));
+    expect(success.status, success.stderr).toBe(0);
+    expect(JSON.parse(readFileSync(evidence, 'utf8'))).toEqual([published, otherPage]);
+    expect(readFileSync(githubEnv, 'utf8')).toBe(`SITE_PUBLISHED_RELEASES=${evidence}\n`);
+    rmSync(githubEnv);
+    const failure = run('1', JSON.stringify([[]]));
+    expect(failure.status, failure.stderr).toBe(1);
+    expect(existsSync(githubEnv)).toBe(false);
+  } finally {
+    rmSync(runnerTemp, { recursive: true, force: true });
+  }
+});
+
+it('deploys through the beta and stable publication job and requires the production readiness switch', () => {
+  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  expect(workflow.jobs.deploy.if).toContain("vars.CLOUDFLARE_PRODUCTION_READY == '1'");
+  const path = new URL('../../.github/workflows/release.yml', import.meta.url);
+  const release: { jobs: { website: { needs: string; if: string; uses: string } } } = parse(readFileSync(path, 'utf8'));
+  expect(release.jobs.website).toMatchObject({
+    needs: 'publish',
+    if: "inputs.channel == 'beta' || inputs.channel == 'stable'",
+    uses: './.github/workflows/pages.yml',
+  });
+});
+
+it('keeps the site build on the deploy runner and validates the project before upload', () => {
+  const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
+  expect(steps.filter((step) => step.uses?.includes('artifact'))).toEqual([]);
+  const deploy = workflow.jobs.deploy.steps;
+  const build = deploy.findIndex((step) => step.run === 'npm run build');
+  const preflight = deploy.findIndex((step) => step.name === 'Validate deployment configuration');
+  const upload = deploy.findIndex((step) => step.uses?.startsWith('cloudflare/wrangler-action@'));
+  expect(build).toBeGreaterThanOrEqual(0);
+  expect(preflight).toBeGreaterThan(build);
+  expect(upload).toBeGreaterThan(preflight);
+});

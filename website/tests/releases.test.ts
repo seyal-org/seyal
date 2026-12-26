@@ -127,6 +127,20 @@ describe('buildReleasesData', () => {
       ['v2026.12.16', 'withdrawn'],
     ]);
   });
+  it('orders a stable release ahead of its beta when both tags share a commit date', () => {
+    const stable = 'v1.0.0';
+    const beta = 'v1.0.0-beta.1';
+    const publicEntry = (tag: string, state: 'stable' | 'beta') => ({
+      state,
+      evidence: { url: `https://github.com/seyal-org/seyal/releases/tag/${tag}`, checked: '2026-12-26' },
+    });
+    const d = buildReleasesData(fakeGit({ [beta]: info, [stable]: info }), {
+      [beta]: publicEntry(beta, 'beta'),
+      [stable]: publicEntry(stable, 'stable'),
+    });
+    expect(d.releases.map((release) => release.tag)).toEqual([stable, beta]);
+    expect(describeBuild(d).label).toBe(stable);
+  });
   it('is not public unless the table says so with evidence', () => {
     expect(deriveDownloadState(buildReleasesData(fakeGit({ 'v2026.12.30': info }), { 'v2026.12.30': entry('tag-only') }).releases)).toBe(
       'no-public-release',

@@ -20,7 +20,12 @@ changing it, and use the same value for the build and for `npm run e2e`); `make 
 
 ## Hosting
 
-`SITE_URL`, `BASE_PATH`, and `HOST_TARGET` are build inputs. The full static export for `https://seyal.sh` is built with an empty base path and `HOST_TARGET=cloudflare`, then uploaded to Cloudflare Pages project `seyal-prod`. The existing GitHub Pages workflow serves the interim docs address separately. The production language gate checks only spellings in the public hero (`scripts/launch-gate.mjs`, LAUNCH.md). Release-based deployment is tracked in #685.
+Cloudflare Pages project `seyal-prod` serves `https://seyal.sh`. The current public build was uploaded
+directly; future website changes deploy from a published beta or stable release tag after release clearance.
+Merge docs into `main` before tagging. Until the next successful deployment, the current site stays live.
+`SITE_URL=https://seyal.sh`, an empty `BASE_PATH`, and `HOST_TARGET=cloudflare` are the production build inputs.
+The public language gate checks only names in the public hero (`scripts/launch-gate.mjs`). The old GitHub
+Pages address retains its previous snapshot. See [LAUNCH.md](LAUNCH.md) for setup and rollback.
 
 ## Run, build, preview
 
@@ -170,14 +175,15 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
 `FEATURE_SHOTS=<dir> npx playwright test e2e/features.spec.ts -g screenshots` writes review screenshots (not baselines).
 ## Release data, Download, Changelog, Security, FAQ, About (slice 6)
 
-- `scripts/make-releases.mjs` (run by `npm run releases` and by the `pre` hook of dev, build, typecheck, lint and test) writes
-  `site/generated/releases.json` (git-ignored) from `git tag` and the commit each tag points to. It is deterministic (no clock),
-  validated by `site/releases-schema.ts` (zod), and without Git or tags it writes an empty list, which the site reads as
-  "no public release". **Git cannot say whether a tag is public**, so `site/release-states.ts` is the one hand-kept table
-  (tag to `tag-only | draft | withdrawn | beta | stable`). Table and Git must agree: the build fails for a `v*` tag missing from
-  the table and for a listed tag missing from Git (a shallow clone; CI checks out with `fetch-depth: 0`; set
-  `RELEASES_ALLOW_SHALLOW=1` for a local scratch build only). A public state needs `evidence` (the tag's release page and the date
-  checked) and only public entries may carry notes; the schema and tests enforce both.
+- `scripts/make-releases.mjs` (run by `npm run releases` and the dev, build, typecheck, lint and test pre-hooks) writes
+  the ignored `site/generated/releases.json`. Ordinary builds use Git metadata and the evidence recorded in
+  `site/release-states.ts`. CI requires every historical date tag in the table and every listed tag in Git.
+  It omits unlisted SemVer tags until GitHub publication data is available. Local scratch builds can use
+  `RELEASES_ALLOW_SHALLOW=1` for missing tags.
+- Deployment CI passes a GitHub Releases snapshot through `SITE_PUBLISHED_RELEASES`. The build only lists a
+  reachable SemVer tag as public when it has a published release with matching channel, app archive, checksum and
+  cask assets. For production, `SITE_RELEASE_TAG` must resolve to the exact checkout and its release must pass
+  these checks. Draft release text stays out of the export.
 - `deriveDownloadState` gives `no-public-release | prerelease-available | stable`. `site/download.ts` `installOptions` is the only
   source of install commands and archive links and returns nothing without a public release; the Download page, a build-from-source
   pointer (README commands) and links to follow progress are what remains. Tests render all three states and grep the HTML.
@@ -191,12 +197,8 @@ steady. Marks like `[[g:text]]` become classed spans; nothing is set as HTML. Sc
 
 One list of everything that differs from `PRODUCTION-PLAN.md` or was decided during the work, newest items last. Each can be vetoed by the owner.
 
-- Release data (2026-12-22, slice 6): PRODUCTION-PLAN section 2 has `scripts/site-releases.mjs` write a committed `website/data/releases.json` from
-  `git tag` plus `gh release view`. Here the build derives the list from Git alone and a small committed table
-  (`site/release-states.ts`) records the one thing Git cannot know, whether a tag is public. Reason: CI has no `gh` credential (the
-  supply-chain gate allows only `GITHUB_TOKEN`) and a generated, git-ignored file cannot drift from the tags. The cost is a manual
-  edit when a release goes public, guarded by required evidence, the tag-agreement check and the Download tests. The plan's offline
-  check that every `v*` tag has an entry is the build failure described above. Revisit if releases become frequent.
+- Release data (slice 6, updated for #685): regular builds use the committed release state and Git tags.
+  Deployments also read GitHub publication data so a fresh release can deploy the source at its immutable tag.
 - Robots (slice 8, owner decision 2026-12-22): `/_next/` is not disallowed in `robots.txt` (the plan disallows it), because crawlers need the CSS and JavaScript to render pages; only `/404` is disallowed.
 - Title separator (slice 8): ` | ` (`FAQ | Seyal`), not the plan's ` · `, matching the shell slices; one constant in `site/seo.ts`.
 - Sitemap (slice 8): one `sitemap.xml`, not an index with three children.
