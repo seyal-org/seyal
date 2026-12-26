@@ -81,7 +81,7 @@ fn shown_again(lines: &[String], time: &str) -> Vec<u8> {
 
 /// This machine's clock as `HH:MM`, asked of `date` (which follows the person's time zone); UTC
 /// if it cannot be asked.
-fn local_time() -> String {
+pub(crate) fn local_time() -> String {
     let mut date = crate::childenv::command("date");
     date.arg("+%H:%M");
     crate::remote::run(date, None, std::time::Duration::from_secs(2))

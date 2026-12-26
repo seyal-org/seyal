@@ -40,6 +40,7 @@ mod layout_ids;
 pub(crate) mod lifecycle;
 pub mod more_store;
 mod reopen_pane;
+pub(crate) use reopen_pane::local_time;
 #[cfg(test)]
 mod restore_no_shell_tests;
 pub mod scripting;

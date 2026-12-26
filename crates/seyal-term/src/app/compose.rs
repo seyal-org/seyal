@@ -922,6 +922,7 @@ impl App {
             chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
         }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
+        self.recovery_refresh();
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
             &mut chrome,
@@ -952,6 +953,8 @@ impl App {
                 geometry.viewport,
                 colors,
             );
+        } else if let Some((rect, text)) = self.chip_tooltip() {
+            chrome::header_tooltip(&mut chrome, rect, &text, geometry.viewport, colors);
         } else if self.appearance.show_cwd
             && let Some((row, text)) = geometry
                 .left_panel

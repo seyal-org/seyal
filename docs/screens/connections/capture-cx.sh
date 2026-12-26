@@ -60,6 +60,10 @@ case " $* " in
     esac
     exit 0 ;;
 esac
+# A scene may say what its pane's ssh does (cx/<name>.sshrun, copied beside this stub).
+case " $* " in
+  *" -tt "*) [ -f "${0%/*}/sshrun" ] && . "${0%/*}/sshrun" ;;
+esac
 case " $* " in
   *gpu-box*) echo "ssh: connect to host gpu-box.example port 22: Operation timed out" >&2; exit 255 ;;
 esac
@@ -120,6 +124,13 @@ JSON
 STUB
 chmod +x "$work/bin/kubectl"
 cp /bin/sleep "$work/bin/k9s"
+# A shell under the name `ssh`, for a scene that types ssh in a pane: it runs the file named after
+# the destination, so the pane has a program called ssh in front and nothing is contacted.
+mkdir -p "$HOME/typed"
+cp /bin/sh "$HOME/typed/ssh"
+if command -v codesign >/dev/null 2>&1; then codesign -f -s - "$HOME/typed/ssh" 2>/dev/null || true; fi
+printf '%s\n' 'echo "Last login: Tue Dec 22 09:14"' 'printf "deploy@app:~\$ "' 'read _' \
+  > "$HOME/deploy@10.0.4.40"
 # macOS stops a copied system program unless the copy is signed again (ad hoc, this file only).
 if command -v codesign >/dev/null 2>&1; then codesign -f -s - "$work/bin/k9s" 2>/dev/null || true; fi
 unset KUBECONFIG
@@ -142,10 +153,18 @@ for name in $names; do
       sed '1s/^[[:space:]]*\[//' "$scene"
     } > "$script"
   fi
+  # A scene that names a file of the private HOME writes it as @HOME@.
+  if grep -q '@HOME@' "$script"; then
+    sed "s#@HOME@#$HOME#g" "$script" > "$work/$name.home.json"
+    script="$work/$name.home.json"
+  fi
   # Each scene has a private state directory and stubs first on PATH.
   mkdir -p "$work/state-$name"
   # A scene's own OpenSSH config and remembered typed host, in the private HOME and state.
-  rm -f "$HOME/.ssh/config"
+  rm -f "$HOME/.ssh/config" "$work/sshrun"
+  if [ -f "docs/screens/connections/cx/$name.sshrun" ]; then
+    cp "docs/screens/connections/cx/$name.sshrun" "$work/sshrun"
+  fi
   if [ -f "docs/screens/connections/cx/$name.ssh_config" ]; then
     cp "docs/screens/connections/cx/$name.ssh_config" "$HOME/.ssh/config"
   fi

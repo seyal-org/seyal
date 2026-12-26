@@ -38,6 +38,8 @@ pub(crate) struct Ended {
     /// Core's word (`no_answer`, `refused`, ...); one this window does not know is kept.
     pub reason: String,
     pub at_ms: u64,
+    /// The local time it ended, `HH:MM`.
+    pub at: Option<String>,
     pub host_id: String,
 }
 
@@ -46,6 +48,7 @@ impl Ended {
         Some(Self {
             reason: opt(&ended["reason"], 32)?,
             at_ms: ended["at_ms"].as_u64().unwrap_or(0),
+            at: opt(&ended["at"], 5),
             host_id: opt(&ended["host_id"], 64)?,
         })
     }

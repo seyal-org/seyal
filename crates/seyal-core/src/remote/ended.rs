@@ -132,12 +132,21 @@ struct LastEnd {
     pane: String,
 }
 
+/// How one pane's session ended, for its card.
+struct SessionEnd {
+    host: String,
+    reason: Reason,
+    at_ms: u64,
+    /// The local time, `HH:MM`.
+    at: String,
+}
+
 /// What is known about ended panes; in memory only.
 #[derive(Default)]
 pub(crate) struct Ends {
     hosts: HashMap<String, LastEnd>,
     /// By ended session: host, reason and time. One card per ended pane, however many ended.
-    sessions: HashMap<String, (String, Reason, u64)>,
+    sessions: HashMap<String, SessionEnd>,
 }
 
 /// What the watcher remembers between passes.
@@ -228,6 +237,8 @@ impl Runtime {
                 .unwrap_or_default();
             let lines = last_lines(&text);
             let why = reason(&lines.iter().map(String::as_str).collect::<Vec<_>>());
+            // Asked before any lock is taken.
+            let at = crate::runtime::local_time();
             let end = LastEnd {
                 at_ms: crate::platform::now_ms(),
                 reason: why,
@@ -236,8 +247,13 @@ impl Runtime {
             };
             {
                 let mut ends = self.rx().ended.locked();
-                ends.sessions
-                    .insert(id.clone(), (host.clone(), why, end.at_ms));
+                let shown = SessionEnd {
+                    host: host.clone(),
+                    reason: why,
+                    at_ms: end.at_ms,
+                    at,
+                };
+                ends.sessions.insert(id.clone(), shown);
                 ends.hosts.insert(host.clone(), end);
             }
             self.emit(
@@ -260,15 +276,15 @@ impl Runtime {
     /// The `ended` of the `panel.state` row of `session`, if its ssh failed.
     pub(crate) fn ended_of(&self, session: &str) -> Option<Value> {
         let ends = self.rx().ended.locked();
-        let (host, why, at_ms) = ends.sessions.get(session)?;
-        Some(json!({"reason": why.name(), "at_ms": at_ms, "host_id": host}))
+        let e = ends.sessions.get(session)?;
+        Some(json!({"reason": e.reason.name(), "at_ms": e.at_ms, "at": e.at, "host_id": e.host}))
     }
 
     /// A removed host takes what was known about its panes with it.
     pub(crate) fn forget_ends(&self, host_id: &str) {
         let mut ends = self.rx().ended.locked();
         ends.hosts.remove(host_id);
-        ends.sessions.retain(|_, (host, ..)| host != host_id);
+        ends.sessions.retain(|_, e| e.host != host_id);
     }
 }
 

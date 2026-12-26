@@ -376,6 +376,16 @@ pub(crate) fn masked<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
     crate::activity::redact(&line.join(" "))
 }
 
+/// `[user@]host:port` typed alone, as the words ssh reads it by. ssh takes no port in that form,
+/// and a person who writes it means nothing else. A `ssh ` line is left exactly as written.
+fn host_and_port(word: &str) -> Option<Vec<String>> {
+    let (address, port) = word.rsplit_once(':')?;
+    let host = address.rsplit('@').next()?;
+    let plain = !word.contains("://") && !address.contains(':') && host_ok(host);
+    (plain && port_of(port).is_ok())
+        .then(|| vec!["-p".to_owned(), port.to_owned(), address.to_owned()])
+}
+
 /// Reads one typed or pasted line.
 pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
     if text.len() > MAX_TEXT {
@@ -395,6 +405,14 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
     let ssh = words.first().is_some_and(|w| w == "ssh");
     if ssh {
         words.remove(0);
+    }
+    let mut with_port = false;
+    if !ssh
+        && let [only] = words.as_slice()
+        && let Some(read) = host_and_port(only)
+    {
+        words = read;
+        with_port = true;
     }
     if words.is_empty() {
         return Err(Refusal::Empty);
@@ -491,7 +509,7 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
             None => flag,
         });
     }
-    let command = ssh || !read.options.is_empty();
+    let command = ssh || !with_port && !read.options.is_empty();
     let other_count = other.len();
     let other = other
         .iter()
@@ -687,12 +705,25 @@ mod tests {
         for line in [
             "ssh -z h",
             "ssh -p",
-            "h:22",
+            "ssh h:22",
             "ssh -J 'a b' h",
             "ssh ssh://[::1",
         ] {
             assert_eq!(refused(line), Refusal::Invalid, "{line}");
         }
+    }
+
+    #[test]
+    fn an_address_may_carry_its_port() {
+        let a = parse("ops@10.0.4.41:2222").unwrap();
+        assert_eq!(
+            (a.host.as_str(), a.port, a.command),
+            ("10.0.4.41", Some(2222), false)
+        );
+        assert_eq!((a.user.as_deref(), a.other_count), (Some("ops"), 0));
+        assert_eq!(a.words, ["-p", "2222", "ops@10.0.4.41"], "as ssh reads it");
+        assert_eq!(parse(&a.display()).unwrap().words, a.words);
+        assert_eq!(refused("h:70000"), Refusal::Invalid);
     }
 
     #[test]

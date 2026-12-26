@@ -17,6 +17,9 @@ pub(super) fn header_right(app: &App, view: &PaneView, bounds: Rect, card: Rect)
     right
 }
 
+/// The room a chip's chevron takes inside its pill.
+const CHEVRON: f32 = 14.0;
+
 /// What each row of a header says and the room the first row gives each part.
 pub(super) struct HeaderRow {
     pub title_x: f32,
@@ -84,6 +87,12 @@ pub(super) fn header_row(
         .panels
         .pane_metadata(&view.pane)
         .and_then(|row| row.environment.as_ref());
+    // A chip with a menu keeps room for its chevron.
+    let chevron = if app.chip_kind(&view.pane).is_some() {
+        CHEVRON
+    } else {
+        0.0
+    };
     // Every width is measured in the face it is drawn in.
     let title_weight = if focused {
         crate::app::kit::Weight::Semibold
@@ -94,10 +103,9 @@ pub(super) fn header_row(
         right - title_x,
         HeaderWant {
             title: crate::app::kit::text_width_w(text.title, HEADER_TITLE_SIZE, title_weight),
-            location: text
-                .location
-                .map_or(0.0, crate::app::connections::location_width)
-                + environment.map_or(0.0, |tag| tag.width() + 8.0),
+            location: text.location.map_or(0.0, |chip| {
+                crate::app::connections::location_width(chip) + chevron
+            }) + environment.map_or(0.0, |tag| tag.width() + 8.0),
             path: detail.as_deref().map_or(0.0, |text| {
                 crate::app::kit::text_width(text, HEADER_PATH_SIZE)
             }),
@@ -127,6 +135,7 @@ pub(super) fn place_chips(
     [mut cursor, y, mut room, height]: Rect,
     environment: Option<&crate::app::environment_tag::EnvTag>,
     location: Option<&crate::app::connections::Chip>,
+    menu: bool,
     colors: ChromeColors,
 ) -> (Option<Rect>, f32) {
     if let Some(tag) = environment.filter(|_| room > 0.0) {
@@ -138,9 +147,23 @@ pub(super) fn place_chips(
     }
     let mut chip = None;
     if let Some(place) = location.filter(|_| room > 0.0) {
-        let used =
-            crate::app::connections::draw_location(scene, [cursor, y, room, height], place, colors);
+        let trail = if menu { CHEVRON } else { 0.0 };
+        let used = crate::app::connections::draw_location(
+            scene,
+            [cursor, y, room, height],
+            place,
+            trail,
+            colors,
+        );
         if used > 0.0 {
+            if menu {
+                chevron_turned(
+                    scene,
+                    [cursor + used - 12.0, y + height * 0.5],
+                    0.0,
+                    crate::app::tokens::text_secondary(colors.dark),
+                );
+            }
             chip = Some([cursor, y, used, height]);
             cursor += used + 8.0;
         }
@@ -184,6 +207,7 @@ pub(in crate::app) fn location_rect(
         ],
         environment,
         text.location,
+        app.chip_kind(&view.pane).is_some(),
         colors,
     )
     .0

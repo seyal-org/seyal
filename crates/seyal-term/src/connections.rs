@@ -412,6 +412,7 @@ pub(super) fn draw_location(
     scene: &mut UiScene,
     rect: UiRect,
     chip: &Chip,
+    trail: f32,
     colors: ChromeColors,
 ) -> f32 {
     let [x, y, w, h] = rect;
@@ -422,12 +423,12 @@ pub(super) fn draw_location(
         .map(Link::word)
         .or(chip.historical.then_some("Last saved"));
     let word_w = word.map_or(0.0, |word| kit::text_width(word, 11.0) + 8.0);
-    let full = 8.0 + 14.0 + name_w + word_w + 8.0;
+    let full = 8.0 + 14.0 + name_w + word_w + trail + 8.0;
     // The state word goes first when the room is short; the name keeps what is left.
     let used = if full <= w {
         full
     } else {
-        (8.0 + 14.0 + name_w + 8.0).min(w)
+        (8.0 + 14.0 + name_w + trail + 8.0).min(w)
     };
     if used < 40.0 {
         return 0.0;
@@ -448,7 +449,7 @@ pub(super) fn draw_location(
     } else {
         draw_dot(scene, mark, chip.link, colors);
     }
-    let text_w = (used - 22.0 - 8.0).max(0.0);
+    let text_w = (used - 22.0 - trail - 8.0).max(0.0);
     let (name, rest) = if full <= w {
         (name_w.min(text_w), word)
     } else {

@@ -272,6 +272,48 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         2,
         "SSH Keys\u{2026} pressed under the SSH pill shows the Keys page; the other names the row (calls nothing)",
     ),
+    (
+        "cx/cards.rs",
+        "host.check",
+        2,
+        "Test Connection pressed on a recovery card (one sign-in per press), and its answer",
+    ),
+    (
+        "cx/chip_menu.rs",
+        "host.copy_to",
+        2,
+        "Upload File… in a host chip menu where there is no file chooser: opens the copy form; nothing is copied until it is submitted",
+    ),
+    (
+        "cx/chip_menu.rs",
+        "remote.open_session",
+        1,
+        "New Pane Here pressed in a saved host's chip menu",
+    ),
+    (
+        "cx/chip_menu.rs",
+        "remote.open_typed",
+        1,
+        "New Pane Here pressed in a typed host's chip menu",
+    ),
+    (
+        "cx/recovery.rs",
+        "host.known_hosts_path",
+        2,
+        "Copy Known Hosts Path pressed on a recovery card, and its answer: local `ssh -G`, no connection",
+    ),
+    (
+        "cx/recovery.rs",
+        "remote.reopen_session",
+        3,
+        "Retry or Reconnect pressed (or Return in the focused ended pane) on a recovery card, and its refusal",
+    ),
+    (
+        "cx/recovery.rs",
+        "sshkey.list",
+        2,
+        "Copy Public Key pressed on a recovery card for a host with no set key, and its answer: local tools only",
+    ),
 ];
 
 fn crate_dir() -> PathBuf {

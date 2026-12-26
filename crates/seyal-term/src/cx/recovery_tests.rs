@@ -1,0 +1,618 @@
+//! The recovery cards. Core is stood in for wherever a button would run something, so no test
+//! starts ssh or a key tool and nothing is contacted.
+
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+
+use super::*;
+use crate::app::keyboard::KeyInput;
+use crate::app::ui_tests::app_with_real_tabs;
+use crate::clipboard::RealClipboard;
+use seyal_core::runtime::Runtime;
+
+const AT: u64 = 52_320_000;
+
+/// A window whose one pane ran on a saved host that Core knows.
+fn window() -> (App, String) {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    app.cell = (8.0, 16.0);
+    app.reduced_motion = true;
+    let host = app.call(
+        "host.add",
+        json!({"label": "gpu-box", "host": "gpu-box.example", "user": "me"}),
+    )["host_id"]
+        .as_str()
+        .expect("host id")
+        .to_owned();
+    app.cx.recovery.stub = Some(Stub::default());
+    (app, host)
+}
+
+/// Puts `extra` on the focused pane's row, as `panel.state` would say it.
+fn set_row(app: &mut App, extra: Value) {
+    let mut row = json!({"pane": app.focused, "workspace": app.workspace, "tab": app.tab});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        row[key] = value.clone();
+    }
+    app.panels
+        .replace_pane_rows(panels::pane_rows(&json!({"rows": [row]})));
+}
+
+fn ended(app: &mut App, host: &str, reason: &str) {
+    let pane = app.focused.clone();
+    ended_on(app, &pane, host, reason);
+}
+
+fn ended_on(app: &mut App, pane: &str, host: &str, reason: &str) {
+    set_row(
+        app,
+        json!({"pane": pane, "host": "me@gpu-box.example",
+            "saved_host": {"id": host, "label": "gpu-box"},
+            "ended": {"reason": reason, "at_ms": AT, "at": "14:32", "host_id": host}}),
+    );
+}
+
+fn card(app: &App) -> Option<Card> {
+    app.recovery_card(&app.focused)
+}
+
+fn asked(app: &App) -> Vec<(String, Value)> {
+    app.cx
+        .recovery
+        .stub
+        .as_ref()
+        .map(|stub| stub.asked.clone())
+        .unwrap_or_default()
+}
+
+fn answers(app: &mut App, name: &str, reply: Value) {
+    let stub = app.cx.recovery.stub.as_mut().expect("stub");
+    stub.replies.insert(name.to_owned(), reply);
+}
+
+/// Presses the button that says `act`, where it is drawn.
+fn press(app: &mut App, act: Act) {
+    let pane = app.focused.clone();
+    let (_, at) = app.recovery_layout(&pane).expect("card");
+    let (_, [x, y, w, h]) = *at
+        .buttons
+        .iter()
+        .find(|(a, _)| *a == act)
+        .unwrap_or_else(|| panic!("no {act:?} button"));
+    assert!(app.recovery_click(&pane, (x + w * 0.5, y + h * 0.5)));
+}
+
+fn key(app: &mut App, key: WinitKey, text: Option<&str>) {
+    app.handle_key(&KeyInput {
+        logical: key.clone(),
+        bare: key,
+        text: text.map(str::to_owned),
+        repeat: false,
+    });
+}
+
+fn enter(app: &mut App) {
+    key(app, WinitKey::Named(NamedKey::Enter), None);
+}
+
+fn toast(app: &App) -> String {
+    app.notices
+        .latest()
+        .map(|n| n.text.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn each_reason_has_its_own_card() {
+    use Act::*;
+    #[allow(clippy::type_complexity)]
+    let table: [(&str, &str, &str, &[Act], bool); 7] = [
+        (
+            "no_answer",
+            "gpu-box likely did not answer",
+            "It may be switched off, or on a network you can\u{2019}t reach. On a VPN? Check that it is on.",
+            &[Retry, EditHost, ClosePane],
+            false,
+        ),
+        (
+            "refused",
+            "gpu-box likely refused the connection",
+            "It answered, but ssh is likely not running there, or not on this port.",
+            &[Retry, EditHost, ClosePane],
+            false,
+        ),
+        (
+            "name_not_found",
+            "The address was likely not found",
+            "Check the address for a typo, or your network\u{2019}s DNS.",
+            &[EditHost, Retry, ClosePane],
+            false,
+        ),
+        (
+            "sign_in_refused",
+            "It likely did not accept your key",
+            "Check the user name, or put your key id_ed25519 on the host.",
+            &[InstallKey, CopyPublicKey, Retry],
+            false,
+        ),
+        (
+            "host_key_changed",
+            "The host\u{2019}s identity has likely changed",
+            "A rebuilt server causes this. So does someone intercepting you. Ask whoever runs it before you go on.",
+            &[CopyKnownHostsPath],
+            false,
+        ),
+        (
+            "dropped",
+            "ssh ended at 14:32, likely a lost connection",
+            "Reconnect opens a fresh shell in this pane. Your scrollback stays, and nothing is run again.",
+            &[Reconnect, ClosePane],
+            true,
+        ),
+        (
+            "unknown",
+            "ssh ended with an error",
+            "Its own message is above. A test signs in once more and names the step that fails.",
+            &[Test, Retry, ClosePane],
+            true,
+        ),
+    ];
+    for (reason, title, text, acts, caution) in table {
+        let got = words(reason, "gpu-box", Some("14:32"), Some("id_ed25519"));
+        assert_eq!(got.title, title, "{reason}");
+        assert_eq!(got.text, text, "{reason}");
+        assert_eq!(got.acts, acts, "{reason}");
+        assert_eq!(got.caution, caution, "{reason}");
+    }
+    assert_eq!(
+        words("sign_in_refused", "gpu-box", Some("14:32"), None).text,
+        "Check the user name, or put one of your keys on the host."
+    );
+    let labels: Vec<&str> = [
+        Retry,
+        Reconnect,
+        EditHost,
+        ClosePane,
+        InstallKey,
+        CopyPublicKey,
+        Test,
+        CopyKnownHostsPath,
+    ]
+    .map(Act::label)
+    .to_vec();
+    assert_eq!(
+        labels,
+        [
+            "Retry",
+            "Reconnect",
+            "Edit Host",
+            "Close Pane",
+            "Install Key\u{2026}",
+            "Copy Public Key",
+            "Test Connection",
+            "Copy Known Hosts Path"
+        ]
+    );
+}
+
+#[test]
+fn no_card_while_the_program_runs_even_if_core_sent_ended() {
+    let (mut app, host) = window();
+    set_row(
+        &mut app,
+        json!({"host": "me@gpu-box.example", "saved_host": {"id": host, "label": "gpu-box"}}),
+    );
+    assert_eq!(card(&app), None, "a running ssh has no card");
+    assert!(!app.recovery_takes(&WinitKey::Named(NamedKey::Enter)));
+
+    ended(&mut app, &host, "no_answer");
+    app.recovery_refresh();
+    assert!(card(&app).is_some());
+    // The pane was reconnected elsewhere and its row is behind: the new program is running.
+    let pane = app.focused.clone();
+    app.views
+        .iter_mut()
+        .find(|v| v.pane == pane)
+        .expect("view")
+        .session = "s-new".into();
+    assert_eq!(card(&app), None);
+    let mut scene = UiScene::default();
+    app.recovery_draw(&mut scene, &pane, [0.0, 0.0, 900.0, 600.0]);
+    assert_eq!(scene.len(), 0);
+}
+
+#[test]
+fn no_card_for_a_typed_ssh_a_local_pane_or_a_kubernetes_pane() {
+    let (mut app, host) = window();
+    let end = json!({"reason": "dropped", "at_ms": AT, "at": "14:32", "host_id": host});
+    for extra in [
+        json!({}),
+        json!({"identity": {"stale": true, "typed": {"destination": "10.0.4.40"}},
+            "ended": end}),
+        json!({"kube": {"context": "dev"}, "identity": {"stale": true}, "ended": end}),
+    ] {
+        set_row(&mut app, extra.clone());
+        assert_eq!(card(&app), None, "{extra}");
+    }
+}
+
+#[test]
+fn a_changed_host_key_has_no_retry_and_no_trust_button() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "host_key_changed");
+    let acts = card(&app).expect("card").words.acts;
+    assert_eq!(acts, [Act::CopyKnownHostsPath]);
+    for act in &acts {
+        assert!(!act.label().to_lowercase().contains("trust"));
+    }
+    RealClipboard::reset();
+    press(&mut app, Act::CopyKnownHostsPath);
+    assert_eq!(
+        asked(&app),
+        [("host.known_hosts_path".to_owned(), json!({"host_id": host}))]
+    );
+    assert!(app.recovery_answered(
+        "host.known_hosts_path",
+        &json!({"path": "/home/me/.ssh/known_hosts"})
+    ));
+    assert_eq!(
+        RealClipboard::peek().as_deref(),
+        Some("/home/me/.ssh/known_hosts")
+    );
+    assert!(toast(&app).contains("Path copied"));
+    // An answer this window did not ask for is not taken.
+    assert!(!app.recovery_answered("host.known_hosts_path", &json!({"path": "/x"})));
+}
+
+#[test]
+fn retry_and_reconnect_reopen_in_the_same_pane() {
+    for (reason, act) in [("refused", Act::Retry), ("dropped", Act::Reconnect)] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, reason);
+        press(&mut app, act);
+        assert_eq!(
+            asked(&app),
+            [(
+                "remote.reopen_session".to_owned(),
+                json!({"pane": app.focused})
+            )]
+        );
+    }
+}
+
+#[test]
+fn edit_host_and_test_connection_open_the_hosts_details() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "no_answer");
+    press(&mut app, Act::EditHost);
+    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    let shown = app.cx.request.clone().expect("request");
+    assert_eq!(shown.host_id.as_deref(), Some(host.as_str()));
+    assert_eq!(shown.tab.as_deref(), Some("details"));
+    app.cx_close();
+
+    ended(&mut app, &host, "unknown");
+    press(&mut app, Act::Test);
+    assert_eq!(app.overlay, Overlay::ConnectionsView);
+    assert_eq!(
+        asked(&app),
+        [("host.check".to_owned(), json!({"host_id": host}))]
+    );
+    assert!(app.recovery_answered(
+        "host.check",
+        &json!({"ok": false, "checks": [{"ok": true, "detail": "ssh command ran"},
+            {"ok": false, "detail": "Permission denied"}]})
+    ));
+    assert!(toast(&app).contains("Permission denied"));
+    assert!(!app.recovery_answered("host.check", &json!({"ok": true})));
+}
+
+#[test]
+fn close_pane_closes_the_pane() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "no_answer");
+    let before = app.views.len();
+    let pane = app.focused.clone();
+    app.action("pane.split", json!({"pane": pane, "dir": "right"}));
+    app.force_dirty = true;
+    app.sync();
+    assert_eq!(app.views.len(), before + 1);
+    let pane = app.focused.clone();
+    ended(&mut app, &host, "no_answer");
+    press(&mut app, Act::ClosePane);
+    // The close path of the header's own control, with whatever it asks first.
+    app.refresh_layout();
+    app.force_dirty = true;
+    app.sync();
+    assert!(!app.views.iter().any(|v| v.pane == pane) || app.strip.is_some());
+}
+
+#[test]
+fn return_runs_the_primary_button_only_when_the_pane_is_focused_and_ended() {
+    let (mut app, host) = window();
+    let pane = app.focused.clone();
+    app.action("pane.split", json!({"pane": pane, "dir": "right"}));
+    app.force_dirty = true;
+    app.sync();
+    let other = app.focused.clone();
+    ended(&mut app, &host, "no_answer");
+
+    // Modified, it is not the card's.
+    app.modifiers = ModifiersState::SHIFT;
+    enter(&mut app);
+    app.modifiers = ModifiersState::empty();
+    assert!(asked(&app).is_empty());
+
+    // Focus on a pane with no card.
+    let elsewhere = app
+        .views
+        .iter()
+        .find(|v| v.pane != other)
+        .expect("another pane")
+        .pane
+        .clone();
+    app.action("pane.focus", json!({"pane": elsewhere}));
+    ended_on(&mut app, &other, &host, "no_answer");
+    enter(&mut app);
+    assert!(asked(&app).is_empty());
+
+    app.action("pane.focus", json!({"pane": other}));
+    ended_on(&mut app, &other, &host, "no_answer");
+    enter(&mut app);
+    assert_eq!(
+        asked(&app),
+        [(
+            "remote.reopen_session".to_owned(),
+            json!({"pane": app.focused})
+        )]
+    );
+}
+
+#[test]
+fn typing_into_an_ended_pane_with_a_card_reaches_no_session() {
+    let dir = std::env::temp_dir().join(format!("seyal-rec-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("dir");
+    let file = dir.join("input");
+    let mut app = App::with_runtime(None, Runtime::new());
+    app.viewport_size = (1280, 720);
+    app.cell = (8.0, 16.0);
+    let workspace = app.call("workspace.create", json!({"name":"W"}))["workspace"]
+        .as_str()
+        .expect("workspace")
+        .to_owned();
+    let script = format!(
+        "stty raw -echo; printf READY; exec cat > '{}'",
+        file.display()
+    );
+    app.call(
+        "tab.create",
+        json!({"workspace":workspace,"name":"rec","argv":["/bin/sh","-c",script]}),
+    );
+    app.refresh_layout();
+    let until = Instant::now() + Duration::from_secs(10);
+    while !file.exists() {
+        assert!(Instant::now() < until, "the recording program");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    app.force_dirty = true;
+    app.sync();
+    app.cx.recovery.stub = Some(Stub::default());
+    ended(&mut app, "h1", "host_key_changed");
+    for c in ["y", "e", "s"] {
+        key(&mut app, WinitKey::Character(c.into()), Some(c));
+    }
+    key(&mut app, WinitKey::Named(NamedKey::ArrowUp), None);
+    // With the card gone the same keys reach the pane again.
+    app.panels.replace_pane_rows(Vec::new());
+    key(&mut app, WinitKey::Character("Z".into()), Some("Z"));
+    let mut got = Vec::new();
+    while !got.ends_with(b"Z") {
+        assert!(Instant::now() < until, "the sentinel");
+        got = std::fs::read(&file).unwrap_or_default();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(got, b"Z");
+}
+
+#[test]
+fn copy_public_key_asks_core_and_never_reads_a_file() {
+    let (mut app, host) = window();
+    let file = "/nonexistent/keys/id_ed25519";
+    app.call("host.edit", json!({"host_id": host, "identity_file": file}));
+    ended(&mut app, &host, "sign_in_refused");
+    app.recovery_refresh();
+    assert_eq!(
+        card(&app).expect("card").words.text,
+        "Check the user name, or put your key id_ed25519 on the host."
+    );
+    RealClipboard::reset();
+    answers(
+        &mut app,
+        "sshkey.public_key",
+        json!({"public_key": "ssh-ed25519 AAAA scene"}),
+    );
+    press(&mut app, Act::CopyPublicKey);
+    assert_eq!(
+        asked(&app),
+        [("sshkey.public_key".to_owned(), json!({"file": file}))]
+    );
+    assert_eq!(
+        RealClipboard::peek().as_deref(),
+        Some("ssh-ed25519 AAAA scene")
+    );
+    assert!(toast(&app).contains("Public key copied"));
+}
+
+#[test]
+fn without_a_set_key_copy_public_key_picks_one_first() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "sign_in_refused");
+    app.recovery_refresh();
+    RealClipboard::reset();
+    answers(
+        &mut app,
+        "sshkey.public_key",
+        json!({"public_key": "ssh-rsa BBBB"}),
+    );
+    press(&mut app, Act::CopyPublicKey);
+    assert_eq!(asked(&app), [("sshkey.list".to_owned(), json!({}))]);
+    assert!(app.recovery_answered(
+        "sshkey.list",
+        &json!({"keys": [{"file": "/k/id_ed25519", "type": "ed25519"},
+            {"file": "/k/legacy_rsa", "type": "rsa"}]})
+    ));
+    assert!(app.chip_menu_open(), "the pick takes the keyboard");
+    key(&mut app, WinitKey::Named(NamedKey::ArrowDown), None);
+    enter(&mut app);
+    assert!(!app.chip_menu_open());
+    assert_eq!(
+        asked(&app).last(),
+        Some(&(
+            "sshkey.public_key".to_owned(),
+            json!({"file": "/k/legacy_rsa"})
+        ))
+    );
+    assert_eq!(RealClipboard::peek().as_deref(), Some("ssh-rsa BBBB"));
+}
+
+#[test]
+fn the_card_goes_when_the_pane_reconnects() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "dropped");
+    app.recovery_refresh();
+    assert!(card(&app).is_some());
+    set_row(
+        &mut app,
+        json!({"host": "me@gpu-box.example", "saved_host": {"id": host, "label": "gpu-box"}}),
+    );
+    assert_eq!(card(&app), None);
+    assert!(
+        app.recovery_accessible()
+            .is_some_and(|panel| { panel.rows.iter().all(|row| !row.1.contains("Reconnect")) })
+    );
+}
+
+#[test]
+fn the_card_is_announced_once() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "no_answer");
+    app.recovery_refresh();
+    assert_eq!(
+        app.announcement_now(),
+        "gpu-box likely did not answer. Retry, button."
+    );
+    app.announce("something else".into());
+    app.recovery_refresh();
+    assert_eq!(app.announcement_now(), "something else");
+}
+
+#[test]
+fn a_screen_reader_reads_the_card_and_presses_its_buttons() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "refused");
+    let panel = app.recovery_accessible().expect("panel");
+    assert_eq!(panel.id, A11Y_RECOVERY);
+    let said: Vec<&str> = panel.rows.iter().map(|r| r.1.as_str()).collect();
+    assert_eq!(
+        said[..4],
+        [
+            "gpu-box likely refused the connection. It answered, but ssh is likely not running there, or not on this port.",
+            "Retry, button",
+            "Edit Host, button",
+            "Close Pane, button"
+        ]
+    );
+    let retry = accesskit::NodeId(panel.rows[1].0);
+    assert!(app.recovery_accessible_click(retry));
+    assert_eq!(
+        asked(&app),
+        [(
+            "remote.reopen_session".to_owned(),
+            json!({"pane": app.focused})
+        )]
+    );
+}
+
+#[test]
+fn a_narrow_pane_gets_the_short_card() {
+    let words = words("no_answer", "gpu-box", Some("14:32"), None);
+    let wide = layout([0.0, 0.0, 700.0, 500.0], &words).expect("wide");
+    assert!(!wide.text.is_empty());
+    assert_eq!(wide.buttons.len(), 3);
+    assert_eq!(wide.card, [12.0, 488.0 - wide.card[3], 676.0, wide.card[3]]);
+
+    let narrow = layout([0.0, 0.0, 340.0, 500.0], &words).expect("narrow");
+    assert!(narrow.text.is_empty());
+    assert_eq!(narrow.buttons.len(), 3);
+
+    let tiny = layout([0.0, 0.0, 200.0, 500.0], &words).expect("tiny");
+    assert!(tiny.text.is_empty());
+    assert_eq!(tiny.buttons.len(), 1);
+    assert_eq!(tiny.buttons[0].0, Act::Retry);
+    assert_eq!(tiny.card[3], 46.0);
+
+    // Short rather than narrow: the explanation goes first, then all but one line.
+    assert!(layout([0.0, 0.0, 700.0, 120.0], &words).is_some_and(|l| l.text.is_empty()));
+    assert!(layout([0.0, 0.0, 700.0, 80.0], &words).is_some_and(|l| l.buttons.len() == 1));
+    assert_eq!(layout([0.0, 0.0, 700.0, 40.0], &words), None);
+    for at in [wide, narrow] {
+        let [x, y, w, h] = at.card;
+        for (_, [bx, by, bw, bh]) in at.buttons {
+            assert!(bx >= x && by >= y && bx + bw <= x + w && by + bh <= y + h);
+        }
+    }
+}
+
+#[test]
+fn a_press_on_the_card_reaches_no_selection() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "no_answer");
+    let pane = app.focused.clone();
+    let (_, at) = app.recovery_layout(&pane).expect("card");
+    assert!(app.recovery_click(&pane, (at.card[0] + 2.0, at.card[1] + 2.0)));
+    assert!(!app.recovery_click(&pane, (at.card[0] + 2.0, at.card[1] - 8.0)));
+    assert!(asked(&app).is_empty());
+}
+
+#[test]
+fn an_unknown_reason_string_from_core_shows_the_unknown_card() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "moon_phase");
+    let card = card(&app).expect("card");
+    assert_eq!(card.words, words("unknown", "gpu-box", Some("14:32"), None));
+}
+
+#[test]
+fn hostile_labels_are_cleaned() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "no_answer");
+    app.panels.rows[0].saved_host.as_mut().expect("saved").label =
+        format!("gpu\u{1b}[31m\u{202e}box{}", "x".repeat(500));
+    let title = card(&app).expect("card").words.title;
+    assert!(
+        !title.contains('\u{1b}') && !title.contains('\u{202e}'),
+        "{title}"
+    );
+    assert!(title.chars().count() < 100);
+}
+
+#[test]
+fn the_card_leaves_sshs_last_lines_in_sight_on_a_full_screen() {
+    let words = words("dropped", "web", Some("14:32"), None);
+    let frame = [0.0, 0.0, 700.0, 500.0];
+    let mut at = layout(frame, &words).unwrap();
+    let (card, button) = (at.card, at.buttons[0].1);
+    at.lift(card[1] - 40.0);
+    assert_eq!(at.card[1], 40.0);
+    assert_eq!(
+        button[1] - card[1],
+        at.buttons[0].1[1] - 40.0,
+        "it moves whole"
+    );
+    let unknown = super::words("dropped", "web", None, None);
+    assert_eq!(unknown.title, "ssh ended, likely a lost connection");
+}

@@ -818,6 +818,7 @@ pub(super) fn header(
         [cursor, y, alloc.location, first_line],
         environment,
         location,
+        app.chip_kind(&view.pane).is_some(),
         colors,
     );
     // The muted folder and program (the start elided so the end stays visible), then the chip.

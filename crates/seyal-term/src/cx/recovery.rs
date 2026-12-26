@@ -1,37 +1,762 @@
-//! The card under a pane whose saved-host ssh has ended. A stub: until it is filled it draws
-//! nothing and takes nothing.
+//! The card under a pane whose saved-host ssh has ended: the likely reason and the next step.
+//!
+//! A card exists only for a pane whose row Core marked `ended`, which Core does only after the
+//! program's exit, and only while the pane still shows that program's session: while ssh runs,
+//! only ssh talks to the person. Nothing here reads a pane's text; the reason selects
+//! words and starts nothing. Only a press (or Return in the focused pane) runs a button.
 
-use serde_json::Value;
-use winit::keyboard::Key as WinitKey;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
-use super::{App, UiRect, UiScene, panels};
+use serde_json::{Value, json};
+use winit::keyboard::{Key as WinitKey, NamedKey};
+
+use super::{A11Y_RECOVERY, App, Overlay, UiRect, UiScene, contains, panels};
+use crate::app::backend::CallResult;
+use crate::app::gpu::{UiShape, UiText};
+use crate::app::kit::{self, ButtonKind, ButtonState};
+use crate::app::{chrome, tokens};
+
+#[cfg(test)]
+#[path = "recovery_tests.rs"]
+mod tests;
+
+/// What a card's button does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Act {
+    Retry,
+    Reconnect,
+    EditHost,
+    ClosePane,
+    InstallKey,
+    CopyPublicKey,
+    Test,
+    CopyKnownHostsPath,
+}
+
+impl Act {
+    fn label(self) -> &'static str {
+        match self {
+            Act::Retry => "Retry",
+            Act::Reconnect => "Reconnect",
+            Act::EditHost => "Edit Host",
+            Act::ClosePane => "Close Pane",
+            Act::InstallKey => "Install Key\u{2026}",
+            Act::CopyPublicKey => "Copy Public Key",
+            Act::Test => "Test Connection",
+            Act::CopyKnownHostsPath => "Copy Known Hosts Path",
+        }
+    }
+}
+
+/// The words and buttons of one card.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct Words {
+    pub title: String,
+    pub text: String,
+    /// The first one is what Return runs.
+    pub acts: Vec<Act>,
+    /// A lost or unexplained end is a caution, not a failure.
+    pub caution: bool,
+}
+
+/// The card for Core's likely reason. A word this window does not know reads as `unknown`.
+/// `at` is the local time the program ended, `HH:MM`, when Core could tell it.
+pub(in crate::app) fn words(
+    reason: &str,
+    host: &str,
+    at: Option<&str>,
+    key: Option<&str>,
+) -> Words {
+    use Act::*;
+    let card = |title: String, text: String, acts: &[Act], caution: bool| Words {
+        title,
+        text,
+        acts: acts.to_vec(),
+        caution,
+    };
+    match reason {
+        "no_answer" => card(
+            format!("{host} likely did not answer"),
+            "It may be switched off, or on a network you can\u{2019}t reach. On a VPN? Check that \
+             it is on."
+                .into(),
+            &[Retry, EditHost, ClosePane],
+            false,
+        ),
+        "refused" => card(
+            format!("{host} likely refused the connection"),
+            "It answered, but ssh is likely not running there, or not on this port.".into(),
+            &[Retry, EditHost, ClosePane],
+            false,
+        ),
+        "name_not_found" => card(
+            "The address was likely not found".into(),
+            "Check the address for a typo, or your network\u{2019}s DNS.".into(),
+            &[EditHost, Retry, ClosePane],
+            false,
+        ),
+        "sign_in_refused" => card(
+            "It likely did not accept your key".into(),
+            match key {
+                Some(key) => format!("Check the user name, or put your key {key} on the host."),
+                None => "Check the user name, or put one of your keys on the host.".into(),
+            },
+            &[InstallKey, CopyPublicKey, Retry],
+            false,
+        ),
+        "host_key_changed" => card(
+            "The host\u{2019}s identity has likely changed".into(),
+            "A rebuilt server causes this. So does someone intercepting you. Ask whoever runs it \
+             before you go on."
+                .into(),
+            &[CopyKnownHostsPath],
+            false,
+        ),
+        "dropped" => card(
+            match at {
+                Some(at) => format!("ssh ended at {at}, likely a lost connection"),
+                None => "ssh ended, likely a lost connection".into(),
+            },
+            "Reconnect opens a fresh shell in this pane. Your scrollback stays, and nothing is \
+             run again."
+                .into(),
+            &[Reconnect, ClosePane],
+            true,
+        ),
+        _ => card(
+            "ssh ended with an error".into(),
+            "Its own message is above. A test signs in once more and names the step that fails."
+                .into(),
+            &[Test, Retry, ClosePane],
+            true,
+        ),
+    }
+}
+
+/// The card of one pane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::app) struct Card {
+    pub host_id: String,
+    pub at_ms: u64,
+    reason: String,
+    /// The host's set key, as a path.
+    pub identity_file: Option<String>,
+    pub words: Words,
+}
+
+/// How long a read of a host's settings is used before it is read again.
+const HOST_FRESH: Duration = Duration::from_secs(2);
+/// Most ended panes remembered.
+const REMEMBERED: usize = 256;
+
+/// The test stand-in for Core: what was asked, and what it answers.
+#[cfg(test)]
+#[derive(Default)]
+pub(in crate::app) struct Stub {
+    pub asked: Vec<(String, Value)>,
+    pub replies: HashMap<String, Value>,
+}
 
 #[derive(Default)]
-pub(in crate::app) struct State {}
+pub(in crate::app) struct State {
+    /// Stands in for every action of the cards and chip menus that would run something.
+    #[cfg(test)]
+    pub stub: Option<Stub>,
+    /// `identity_file` per host, for the cards that name or copy the key.
+    keys: HashMap<String, (Instant, Option<String>)>,
+    /// By pane and end time, the session that ended: said to a screen reader when first seen.
+    /// A row that still says `ended` after the pane's session was replaced gets no card.
+    seen: HashMap<(String, u64), String>,
+    /// The key list was asked for, to copy a public key from: the pane and its button.
+    picking: Option<(String, UiRect)>,
+    /// The known-hosts path was asked for.
+    finding_path: bool,
+}
+
+// ---------------------------------------------------------------- asking Core
+//
+// Every action of the cards and chip menus that runs a program goes through one of these three,
+// so that a test can stand in for Core and nothing is run.
 
 impl App {
-    /// Called once per visible pane, over its text; `body` is the pane's content rectangle.
-    pub(in crate::app) fn recovery_draw(&self, _scene: &mut UiScene, _pane: &str, _body: UiRect) {}
+    #[cfg(test)]
+    fn stubbed(&mut self, name: &str, params: &Value) -> Option<Value> {
+        let stub = self.cx.recovery.stub.as_mut()?;
+        stub.asked.push((name.to_owned(), params.clone()));
+        Some(stub.replies.get(name).cloned().unwrap_or(Value::Null))
+    }
+
+    /// A call that answers at once.
+    pub(super) fn hook_call(&mut self, name: &str, params: Value) -> CallResult {
+        #[cfg(test)]
+        if let Some(reply) = self.stubbed(name, &params) {
+            return Ok(reply);
+        }
+        self.rt.call(name, params)
+    }
+
+    /// An action that changes the window, with the usual notice when it fails.
+    pub(super) fn hook_action(&mut self, name: &str, params: Value) {
+        #[cfg(test)]
+        if self.stubbed(name, &params).is_some() {
+            return;
+        }
+        self.action(name, params);
+    }
+
+    /// A read that may be slow: it runs on the window's worker.
+    pub(super) fn hook_launch(&mut self, name: &str, params: Value) {
+        #[cfg(test)]
+        if self.stubbed(name, &params).is_some() {
+            return;
+        }
+        self.launch_action(name.to_owned(), params);
+    }
+}
+
+// ---------------------------------------------------------------- layout
+
+const INSET: f32 = 12.0;
+const PAD: f32 = 14.0;
+/// Where the title, text and buttons start, right of the warning mark.
+const COLUMN: f32 = 44.0;
+const TITLE_LINE: f32 = 20.0;
+const TEXT_LINE: f32 = 17.0;
+const TEXT_SIZE: f32 = 12.0;
+const GAP: f32 = 8.0;
+const BUTTON: f32 = kit::BUTTON_HEIGHT;
+/// Narrower than this: title and buttons. Narrower than [`LINE_ONLY`]: one line.
+const NO_TEXT: f32 = 360.0;
+const LINE_ONLY: f32 = 220.0;
+
+/// Where a card and its parts sit, in the same points as the pane's body.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::app) struct Layout {
+    pub card: UiRect,
+    mark: [f32; 2],
+    pub title: UiRect,
+    pub text: Vec<(UiRect, String)>,
+    pub buttons: Vec<(Act, UiRect)>,
+}
+
+fn button_width(act: Act, first: bool) -> f32 {
+    let chord = (first && enter_cap(act)).then_some("\u{23ce}");
+    let glyph = if act == Act::InstallKey { 20.0 } else { 0.0 };
+    kit::button_width(act.label(), chord, false) + glyph
+}
+
+/// The first button shows the Return cap where the design does.
+fn enter_cap(act: Act) -> bool {
+    matches!(act, Act::Retry | Act::Reconnect | Act::EditHost)
+}
+
+/// The card in `body`, or `None` when the pane has no room for even one line.
+impl Layout {
+    /// Moves everything up by `by`.
+    fn lift(&mut self, by: f32) {
+        self.card[1] -= by;
+        self.mark[1] -= by;
+        self.title[1] -= by;
+        for (rect, _) in &mut self.text {
+            rect[1] -= by;
+        }
+        for (_, rect) in &mut self.buttons {
+            rect[1] -= by;
+        }
+    }
+}
+
+pub(in crate::app) fn layout(body: UiRect, words: &Words) -> Option<Layout> {
+    let [bx, by, bw, bh] = body;
+    let (x, w) = (bx + INSET, bw - 2.0 * INSET);
+    let room = bh - 2.0 * INSET;
+    let one_line = |first: Act| {
+        let h = BUTTON + 2.0 * GAP;
+        let button = button_width(first, true).min(w - 36.0);
+        if room < h || button < 40.0 {
+            return None;
+        }
+        let y = by + bh - INSET - h;
+        let rect = [x + w - button - GAP, y + GAP, button, BUTTON];
+        Some(Layout {
+            card: [x, y, w, h],
+            mark: [x + 16.0, y + h * 0.5],
+            title: [x + 30.0, y + GAP, (rect[0] - x - 36.0).max(0.0), BUTTON],
+            text: Vec::new(),
+            buttons: vec![(first, rect)],
+        })
+    };
+    let first = *words.acts.first()?;
+    if bw < LINE_ONLY {
+        return one_line(first);
+    }
+    let column = if bw < NO_TEXT { 34.0 } else { COLUMN };
+    let inner = w - column - PAD;
+    let lines = if bw < NO_TEXT {
+        Vec::new()
+    } else {
+        kit::wrap_lines(&words.text, inner, TEXT_SIZE, 3)
+    };
+    // Buttons flow left to right and wrap.
+    let mut flow: Vec<(Act, f32, f32, f32)> = Vec::new();
+    let (mut left, mut row) = (0.0_f32, 0.0_f32);
+    for (i, act) in words.acts.iter().enumerate() {
+        let width = button_width(*act, i == 0).min(inner);
+        if left > 0.0 && left + width > inner {
+            (left, row) = (0.0, row + BUTTON + GAP);
+        }
+        flow.push((*act, left, row, width));
+        left += width + GAP;
+    }
+    let buttons_h = row + BUTTON;
+    let height = |text: usize| {
+        PAD + TITLE_LINE
+            + if text > 0 {
+                4.0 + text as f32 * TEXT_LINE
+            } else {
+                0.0
+            }
+            + 10.0
+            + buttons_h
+            + PAD
+    };
+    // A short pane loses the explanation first.
+    let lines = if height(lines.len()) > room {
+        Vec::new()
+    } else {
+        lines
+    };
+    let h = height(lines.len());
+    if h > room {
+        return one_line(first);
+    }
+    let y = by + bh - INSET - h;
+    let title = [x + column, y + PAD, inner, TITLE_LINE];
+    let text: Vec<(UiRect, String)> = lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| {
+            let top = title[1] + TITLE_LINE + 4.0 + i as f32 * TEXT_LINE;
+            ([x + column, top, inner, TEXT_LINE], line)
+        })
+        .collect();
+    let top = y + h - PAD - buttons_h;
+    let buttons = flow
+        .into_iter()
+        .map(|(act, left, row, width)| (act, [x + column + left, top + row, width, BUTTON]))
+        .collect();
+    Some(Layout {
+        card: [x, y, w, h],
+        mark: [x + column * 0.5, title[1] + TITLE_LINE * 0.5],
+        title,
+        text,
+        buttons,
+    })
+}
+
+// ---------------------------------------------------------------- state and drawing
+
+/// The warning mark: a triangle with its bar and dot.
+fn warning(scene: &mut UiScene, [x, y]: [f32; 2], color: [u8; 4]) {
+    let (top, left, right) = ([x, y - 7.0], [x - 8.0, y + 6.5], [x + 8.0, y + 6.5]);
+    for (a, b) in [(top, left), (left, right), (right, top)] {
+        scene.shape(UiShape::stroke(a, b, 1.5, color));
+    }
+    scene.shape(UiShape::stroke([x, y - 2.0], [x, y + 1.5], 1.5, color));
+    scene.shape(UiShape::stroke([x, y + 4.0], [x, y + 4.3], 1.6, color));
+}
+
+/// A small key, for `Install Key…`.
+fn key_mark(scene: &mut UiScene, [x, y]: [f32; 2], color: [u8; 4]) {
+    scene.shape(UiShape {
+        rect: [x - 7.0, y - 3.0, 6.0, 6.0],
+        border: color,
+        border_width: Some(1.4),
+        radii: [3.0; 4],
+        ..UiShape::default()
+    });
+    for (a, b) in [
+        ([-1.0, 0.0], [6.5, 0.0]),
+        ([3.5, 0.0], [3.5, 3.0]),
+        ([6.5, 0.0], [6.5, 2.5]),
+    ] {
+        let at = |p: [f32; 2]| [x + p[0], y + p[1]];
+        scene.shape(UiShape::stroke(at(a), at(b), 1.4, color));
+    }
+}
+
+impl App {
+    /// The card `pane` has, if it has one now.
+    pub(in crate::app) fn recovery_card(&self, pane: &str) -> Option<Card> {
+        let row = self.panels.pane_metadata(pane)?;
+        let ended = row.ended.as_ref()?;
+        // Saved hosts only, and only once the program is gone.
+        let saved = row.saved_host.as_ref()?;
+        let state = &self.cx.recovery;
+        let view = self.views.iter().find(|view| view.pane == pane)?;
+        if state
+            .seen
+            .get(&(pane.to_owned(), ended.at_ms))
+            .is_some_and(|session| *session != view.session)
+        {
+            return None;
+        }
+        let identity_file = state
+            .keys
+            .get(&ended.host_id)
+            .and_then(|(_, file)| file.clone());
+        let key = identity_file.as_deref().and_then(|file| {
+            std::path::Path::new(file)
+                .file_name()
+                .map(|name| panels::plain(&name.to_string_lossy(), 64))
+        });
+        let host = panels::plain(&saved.label, 64);
+        Some(Card {
+            host_id: ended.host_id.clone(),
+            at_ms: ended.at_ms,
+            reason: ended.reason.clone(),
+            identity_file,
+            words: words(&ended.reason, &host, ended.at.as_deref(), key.as_deref()),
+        })
+    }
+
+    /// Before a frame is drawn: reads what a new card names and says each card once.
+    pub(in crate::app) fn recovery_refresh(&mut self) {
+        let panes: Vec<(String, String)> = self
+            .views
+            .iter()
+            .map(|view| (view.pane.clone(), view.session.clone()))
+            .collect();
+        for (pane, session) in panes {
+            let Some(card) = self.recovery_card(&pane) else {
+                continue;
+            };
+            let stale = self
+                .cx
+                .recovery
+                .keys
+                .get(&card.host_id)
+                .is_none_or(|(at, _)| at.elapsed() > HOST_FRESH);
+            if card.reason == "sign_in_refused" && stale {
+                self.read_host_key(&card.host_id);
+            }
+            let state = &mut self.cx.recovery;
+            if state.seen.len() >= REMEMBERED {
+                state.seen.clear();
+            }
+            let key = (pane.clone(), card.at_ms);
+            if state.seen.contains_key(&key) {
+                continue;
+            }
+            state.seen.insert(key, session);
+            if let Some(card) = self.recovery_card(&pane)
+                && let Some(first) = card.words.acts.first()
+            {
+                self.announce(format!("{}. {}, button.", card.words.title, first.label()));
+            }
+        }
+    }
+
+    fn read_host_key(&mut self, host_id: &str) {
+        let hosts = self.call("host.list", json!({}));
+        let file = hosts
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|host| host["host_id"] == host_id)
+            .and_then(|host| host["identity_file"].as_str().map(str::to_owned));
+        self.cx
+            .recovery
+            .keys
+            .insert(host_id.to_owned(), (Instant::now(), file));
+    }
+
+    /// The pane's own rectangle, which the card is inset from, when the pane is shown.
+    fn pane_frame(&self, pane: &str) -> Option<UiRect> {
+        let view = self.views.iter().find(|view| view.pane == pane)?;
+        Some(self.geometry().view(view).card)
+    }
+
+    fn recovery_layout(&self, pane: &str) -> Option<(Card, Layout)> {
+        let card = self.recovery_card(pane)?;
+        let mut layout = layout(self.pane_frame(pane)?, &card.words)?;
+        // ssh's own words stay in sight: they are the lines above the cursor, so on a full
+        // screen the card goes to the top of the pane instead of over them.
+        let view = self.views.iter().find(|view| view.pane == pane)?;
+        let content = self.geometry().view(view).content;
+        let written = self
+            .rt
+            .screen(&view.session)
+            .and_then(|(screen, _)| screen.cursor)
+            .map(|cursor| content[1] + (f32::from(cursor.y) + 1.0) * self.cell.1 / self.scale);
+        if written.is_some_and(|bottom| bottom > layout.card[1]) {
+            layout.lift(layout.card[1] - content[1]);
+        }
+        Some((card, layout))
+    }
+
+    /// Called once per visible pane, over its text.
+    pub(in crate::app) fn recovery_draw(&self, scene: &mut UiScene, pane: &str, _body: UiRect) {
+        let Some((card, at)) = self.recovery_layout(pane) else {
+            return;
+        };
+        let colors = self.chrome_colors();
+        let focused = pane == self.focused && self.overlay == Overlay::None && !self.cx_open();
+        kit::popover_surface(scene, at.card, kit::Radius::HoverCard, colors);
+        let mark = if card.words.caution {
+            colors.status_color(crate::app::appearance::Status::AwaitingInput)
+        } else {
+            colors.danger
+        };
+        warning(scene, at.mark, mark);
+        scene.text(UiText {
+            rect: at.title,
+            text: card.words.title.clone(),
+            color: colors.text,
+            size: 13.0,
+            weight: true,
+            ..UiText::default()
+        });
+        for (rect, line) in &at.text {
+            chrome::label(
+                scene,
+                *rect,
+                line,
+                TEXT_SIZE,
+                tokens::text_secondary(colors.dark),
+                false,
+            );
+        }
+        let pointer = self.logical_pointer();
+        for (i, (act, rect)) in at.buttons.iter().enumerate() {
+            let kind = match act {
+                Act::ClosePane => ButtonKind::Plain,
+                // A changed identity offers nothing to hurry into.
+                Act::CopyKnownHostsPath => ButtonKind::Secondary,
+                _ if i == 0 => ButtonKind::Primary,
+                _ => ButtonKind::Secondary,
+            };
+            let state = ButtonState {
+                hot: contains(*rect, pointer),
+                focused: focused && i == 0,
+                ..ButtonState::default()
+            };
+            let chord = (i == 0 && enter_cap(*act)).then_some("\u{23ce}");
+            if *act == Act::InstallKey {
+                kit::pill_button(scene, *rect, "", kind, state, None, colors);
+                let ink = if kind == ButtonKind::Primary {
+                    tokens::ON_LENS
+                } else {
+                    colors.text
+                };
+                let label = kit::text_width_w(act.label(), 12.5, kit::Weight::Medium);
+                let left = rect[0] + (rect[2] - label - 20.0).max(0.0) * 0.5;
+                key_mark(scene, [left + 7.0, rect[1] + rect[3] * 0.5], ink);
+                chrome::label(
+                    scene,
+                    [
+                        left + 20.0,
+                        rect[1],
+                        rect[0] + rect[2] - left - 20.0,
+                        rect[3],
+                    ],
+                    act.label(),
+                    12.5,
+                    ink,
+                    false,
+                );
+            } else {
+                kit::pill_button(scene, *rect, act.label(), kind, state, chord, colors);
+            }
+        }
+    }
+
+    /// Runs one button. Only a person's press or Return gets here.
+    fn recovery_run(&mut self, pane: &str, card: &Card, act: Act, button: UiRect) {
+        let host_id = card.host_id.clone();
+        match act {
+            Act::Retry | Act::Reconnect => {
+                match self.hook_call("remote.reopen_session", json!({"pane": pane})) {
+                    Ok(value) => {
+                        self.result = None;
+                        self.after_action("remote.reopen_session", &value);
+                        self.refresh_layout();
+                    }
+                    Err(e) => self.fail("remote.reopen_session", &e.code, &e.message),
+                }
+            }
+            Act::EditHost => {
+                self.cx_ask(json!({"view": "manage", "host_id": host_id, "tab": "details"}));
+            }
+            Act::ClosePane => self.request_pane_close(pane),
+            Act::InstallKey => self.cx_card(super::cards::Card::InstallKey {
+                host_id,
+                key: card.identity_file.clone(),
+            }),
+            Act::CopyPublicKey => match &card.identity_file {
+                Some(file) => self.copy_public_key(file),
+                None => {
+                    self.cx.recovery.picking = Some((pane.to_owned(), button));
+                    self.hook_launch("sshkey.list", json!({}));
+                }
+            },
+            Act::Test => self.cx_card(super::cards::Card::Test { host_id }),
+            Act::CopyKnownHostsPath => {
+                self.cx.recovery.finding_path = true;
+                self.hook_launch("host.known_hosts_path", json!({"host_id": host_id}));
+            }
+        }
+        self.force_dirty = true;
+    }
+
+    /// Core reads the public file; this window only copies what it answers.
+    pub(in crate::app) fn copy_public_key(&mut self, file: &str) {
+        match self.hook_call("sshkey.public_key", json!({"file": file})) {
+            Ok(value) => {
+                let key = value["public_key"].as_str().unwrap_or("");
+                let mut clipboard = crate::clipboard::RealClipboard;
+                if !key.is_empty() && self.copy_text(&mut clipboard, "The public key", key) {
+                    self.confirm("Public key copied");
+                }
+            }
+            Err(e) => self.fail("sshkey.public_key", &e.code, &e.message),
+        }
+    }
 
     /// A press in `pane`'s body, before a selection starts; `point` is in the pane's coordinates.
-    pub(in crate::app) fn recovery_click(&mut self, _pane: &str, _point: (f32, f32)) -> bool {
-        false
+    pub(in crate::app) fn recovery_click(&mut self, pane: &str, point: (f32, f32)) -> bool {
+        let Some((card, at)) = self.recovery_layout(pane) else {
+            return false;
+        };
+        let point = [point.0, point.1];
+        if !contains(at.card, point) {
+            return false;
+        }
+        match at.buttons.iter().find(|(_, rect)| contains(*rect, point)) {
+            Some(&(act, rect)) => self.recovery_run(pane, &card, act, rect),
+            None if pane != self.focused => self.action("pane.focus", json!({"pane": pane})),
+            None => {}
+        }
+        self.force_dirty = true;
+        self.sync();
+        true
     }
 
     /// A key on the focused pane when its row has `ended` and its program has exited.
-    pub(in crate::app) fn recovery_key(&mut self, _key: &WinitKey) -> bool {
-        false
+    pub(in crate::app) fn recovery_key(&mut self, key: &WinitKey) -> bool {
+        // While typing goes to several panes, a key here is for the others too.
+        if self.input_sessions().len() > 1 {
+            return false;
+        }
+        let pane = self.focused.clone();
+        let Some((card, at)) = self.recovery_layout(&pane) else {
+            return false;
+        };
+        if *key == WinitKey::Named(NamedKey::Enter)
+            && self.modifiers.is_empty()
+            && let Some(&(act, rect)) = at.buttons.first()
+        {
+            self.recovery_run(&pane, &card, act, rect);
+            self.sync();
+        }
+        true
     }
 
+    /// The cards of the shown panes, then their host chips.
     pub(in crate::app) fn recovery_accessible(&self) -> Option<panels::AccessiblePanel> {
-        None
+        let mut rows = Vec::new();
+        for (i, view) in self.views.iter().enumerate() {
+            let Some(card) = self.recovery_card(&view.pane) else {
+                continue;
+            };
+            let id = A11Y_RECOVERY + 0x100 + i as u64 * 8;
+            rows.push((
+                id,
+                format!("{}. {}", card.words.title, card.words.text),
+                false,
+            ));
+            for (k, act) in card.words.acts.iter().enumerate() {
+                let focused = view.pane == self.focused && k == 0;
+                rows.push((
+                    id + 1 + k as u64,
+                    format!("{}, button", act.label()),
+                    focused,
+                ));
+            }
+        }
+        rows.extend(self.chip_rows());
+        (!rows.is_empty()).then(|| panels::AccessiblePanel {
+            id: A11Y_RECOVERY,
+            label: "Pane connections".into(),
+            rows,
+        })
     }
 
-    pub(in crate::app) fn recovery_accessible_click(&mut self, _node: accesskit::NodeId) -> bool {
-        false
+    pub(in crate::app) fn recovery_accessible_click(&mut self, node: accesskit::NodeId) -> bool {
+        if self.chip_row_click(node) {
+            return true;
+        }
+        let Some(slot) = node.0.checked_sub(A11Y_RECOVERY + 0x100) else {
+            return false;
+        };
+        let (Some(view), Some(k)) = (
+            self.views.get((slot / 8) as usize),
+            (slot % 8).checked_sub(1),
+        ) else {
+            return false;
+        };
+        let pane = view.pane.clone();
+        let Some(card) = self.recovery_card(&pane) else {
+            return false;
+        };
+        let Some(&act) = card.words.acts.get(k as usize) else {
+            return false;
+        };
+        let button = self.pane_frame(&pane).unwrap_or_default();
+        self.recovery_run(&pane, &card, act, button);
+        self.sync();
+        true
     }
 
-    pub(in crate::app) fn recovery_answered(&mut self, _name: &str, _value: &Value) -> bool {
-        false
+    pub(in crate::app) fn recovery_answered(&mut self, name: &str, value: &Value) -> bool {
+        if self.card_answered(name, value) {
+            return true;
+        }
+        match name {
+            "sshkey.list" => {
+                let Some((pane, button)) = self.cx.recovery.picking.take() else {
+                    return false;
+                };
+                if let Some(error) = value.get("error") {
+                    let message = error["message"].as_str().unwrap_or("");
+                    self.failed(
+                        "Couldn\u{2019}t list your keys",
+                        panels::plain(message, 200),
+                    );
+                } else {
+                    self.chip_keys_menu(&pane, button, value);
+                }
+                true
+            }
+            "host.known_hosts_path" if self.cx.recovery.finding_path => {
+                self.cx.recovery.finding_path = false;
+                if let Some(error) = value.get("error") {
+                    let code = error["code"].as_str().unwrap_or("");
+                    let message = error["message"].as_str().unwrap_or("");
+                    self.fail(name, code, &panels::plain(message, 200));
+                } else {
+                    let path = panels::plain(value["path"].as_str().unwrap_or(""), 1024);
+                    let mut clipboard = crate::clipboard::RealClipboard;
+                    if !path.is_empty() && self.copy_text(&mut clipboard, "The path", &path) {
+                        self.confirm("Path copied");
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
     }
 }

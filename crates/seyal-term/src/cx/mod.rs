@@ -13,6 +13,8 @@ use super::{App, Overlay, keyboard::KeyInput, keys, panels};
 use crate::app::gpu::{UiRect, UiScene};
 use crate::app::scene::{Geometry, TITLE_HEIGHT, contains};
 
+#[path = "cards.rs"]
+pub(super) mod cards;
 #[path = "chip_menu.rs"]
 pub(super) mod chip_menu;
 #[path = "chip_rect.rs"]
@@ -61,6 +63,8 @@ pub(super) struct State {
     pub chip: chip_menu::State,
     #[allow(dead_code, reason = "the recovery cards keep their state here")]
     pub recovery: recovery::State,
+    /// The card last asked for with `cx_card`.
+    pub card: Option<cards::Card>,
     /// When the overlay now up was asked for.
     #[allow(dead_code, reason = "read by the parts that animate or time out")]
     pub opened_at: Option<Instant>,
@@ -662,10 +666,12 @@ impl App {
 
     /// A key on a pane whose saved-host ssh has ended, before it would be sent to the session.
     pub(super) fn recovery_takes(&mut self, key: &WinitKey) -> bool {
+        // Core writes `ended` only after the program's exit is recorded. Its `identity.stale`
+        // stays false for a pane on another machine, so it says nothing here.
         let ended = self
             .panels
             .pane_metadata(&self.focused)
-            .is_some_and(|row| row.ended.is_some() && row.identity.stale);
+            .is_some_and(|row| row.ended.is_some());
         ended && self.recovery_key(key)
     }
 

@@ -1,0 +1,14 @@
+[
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "environment": "prod"}},
+  {"action": "forward.rule_add", "params": {"host_id": "h1", "kind": "local", "listen_port": 48732, "target_port": 5432, "label": "postgres", "auto_start": true}},
+  {"action": "token.issue", "params": {"label": "deploy bot", "kind": "agent", "subject": "demo-agent", "ttl_secs": 7200, "scopes": ["read"], "hosts": ["h1"], "families": ["exec"], "protected": true}},
+  {"action": "host.connect", "params": {"host_id": "h1"}},
+  {"wait_ms": 500},
+  {"action": "remote.open_session", "params": {"host_id": "h1", "placement": "new_tab"}},
+  {"wait_ms": 2000},
+  {"wait_ms": 300},
+  {"mouse": "down", "x": 540.0, "y": 80},
+  {"mouse": "up", "x": 540.0, "y": 80},
+  {"wait_ms": 200},
+  {"snapshot": "docs/screens/connections/cx/chip-saved-menu.png"}
+]
