@@ -281,7 +281,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("pane.new", "text over a message is typed in pieces"),
     (
         "kube.contexts",
-        "names only: at most 300 contexts with names of at most 253 bytes, in a metadata frame",
+        "names only: at most 300 contexts with names of at most 253 bytes and 30 recent ones with their namespaces, in a metadata frame",
     ),
     (
         "kube.open_pane",
@@ -424,6 +424,10 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "control frame; every text field at most 128 characters",
     ),
     (
+        "connections.show",
+        "a search text of at most 256 characters, a group of at most 48 and a saved host's id: control frame",
+    ),
+    (
         "host.read_address",
         "a typed line of at most 4096 bytes; the reply holds fields cut from it (at most 16 other options of 64 characters): control frame",
     ),
@@ -528,6 +532,8 @@ const FITS_CONTROL: &[&str] = &[
     "usage.budget.get",
     "usage.budget.check",
     "kube.pane_context",
+    // Three scopes of at most 8 words of 24 characters.
+    "palette.scopes",
     "power.status",
     "session.selection",
     "session.hyperlink_at",
@@ -1289,6 +1295,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("power.report", json!({})),
         ("packs.list", json!({})),
         ("policy.status", json!({})),
+        ("palette.scopes", json!({})),
         ("usage.summary", json!({})),
         ("usage.export", json!({})),
         ("usage.budget.get", json!({})),

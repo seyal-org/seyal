@@ -161,6 +161,19 @@ pub fn valid_alias(a: &str) -> bool {
         })
 }
 
+/// The rule for a group name, surrounding space already removed.
+pub(crate) fn valid_group(g: &str) -> bool {
+    g.trim() == g
+        && !g.is_empty()
+        && g.chars().count() <= MAX_GROUP_CHARS
+        && !g.chars().any(char::is_control)
+}
+
+/// What [`valid_group`] asks, for a refusal.
+pub(crate) fn group_rule() -> String {
+    format!("group must be 1..{MAX_GROUP_CHARS} printable characters")
+}
+
 impl Profile {
     /// Checks every field; ssh options are never built from unchecked text.
     pub fn validate(&self) -> Result<(), String> {
@@ -204,15 +217,8 @@ impl Profile {
         {
             return Err("source must be an absolute path".into());
         }
-        if let Some(g) = &self.group
-            && (g.trim() != g
-                || g.is_empty()
-                || g.chars().count() > MAX_GROUP_CHARS
-                || g.chars().any(char::is_control))
-        {
-            return Err(format!(
-                "group must be 1..{MAX_GROUP_CHARS} printable characters"
-            ));
+        if self.group.as_deref().is_some_and(|g| !valid_group(g)) {
+            return Err(group_rule());
         }
         if self
             .environment

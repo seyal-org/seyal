@@ -43,6 +43,7 @@ pub const OPEN: &[&str] = &[
     "actions.list",
     "actions.search",
     "actions.describe",
+    "palette.scopes",
     "api.schema",
     "events.poll",
     "help",

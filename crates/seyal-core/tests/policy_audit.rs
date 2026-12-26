@@ -264,6 +264,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["host.read_address"],
     ),
     (
+        "palette.scopes: returns the scope words held in memory from the config file; its description names SSH, but it reaches no host, runs no program, reads no file and changes nothing",
+        &["palette.scopes"],
+    ),
+    (
         "host.typed_list: reads typed-hosts.json on this computer (the user, host, port, jump host and key or config paths of an ssh the person typed); runs no program and contacts nothing; untargeted, so a host- or pane-limited grant is denied",
         &["host.typed_list"],
     ),

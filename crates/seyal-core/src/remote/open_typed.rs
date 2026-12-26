@@ -59,12 +59,7 @@ impl Runtime {
 
     pub(super) fn remote_open_typed(self: &Arc<Self>, p: Value) -> CallResult {
         // Authority comes before anything typed is looked at.
-        let c = crate::access::current();
-        if !(crate::access::acts_for_person(&c)
-            && c.token.is_none()
-            && c.approved_for.is_none()
-            && c.remote_grant.is_none())
-        {
+        if !the_person_asks() {
             return Err(err(
                 "denied",
                 "remote.open_typed runs an ssh command line you wrote, so only you can run it: use the Seyal window, or seyalctl from a terminal outside Seyal",
@@ -152,6 +147,16 @@ impl Runtime {
         self.grant_kind_admit("session")?;
         Ok((handoff, self.reserve_session_id()?))
     }
+}
+
+/// Whether the person at this computer is asking: not a token, an approved call, another
+/// machine's grant or a narrowed caller.
+pub(super) fn the_person_asks() -> bool {
+    let c = crate::access::current();
+    crate::access::acts_for_person(&c)
+        && c.token.is_none()
+        && c.approved_for.is_none()
+        && c.remote_grant.is_none()
 }
 
 /// ssh expands a leading `~/` itself in `-i` but not in `-F`, where the person's shell would have

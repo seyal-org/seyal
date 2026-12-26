@@ -1299,6 +1299,9 @@ fn one_caller_cannot_fill_the_store_or_evict_anothers_completed_key() {
 }
 
 // Revocation and forwarded-socket narrowing tests live in their own module.
+#[path = "remote_ext/groups.rs"]
+mod groups;
+
 #[path = "remote_ext_grants/mod.rs"]
 mod grants;
 

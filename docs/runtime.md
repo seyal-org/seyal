@@ -198,6 +198,12 @@ Only ssh's own failure counts: exit status 255, or the process ended by a signal
 
 `sshkey.public_key {file}` (scope `read`) returns `{public_key, fingerprint, public_file}` for a private key `sshkey.list` lists, reading only the `.pub` beside it. `host.known_hosts_path {host_id}` (scope `read`) returns `{path}`, the first `userknownhostsfile` that the local `ssh -G` prints for the host; the file is not read.
 
+`connections.show {view: quick|manage, host_id?, page?, tab?, group?, new_host?, text?}` (scope `control`, untargeted) asks your own window to show Quick Connect or the Connections view. It checks the parameters (`host_id` must be a saved host, `tab` needs `host_id`, `text` is at most 256 characters; control and direction characters become spaces), emits the event `connections.show` with the parameters given, and returns `{shown: true}`. It stores nothing and contacts nothing. Only a person may call it: a token, an approved call, a remote grant and a limited caller get `denied`.
+
+`host.rename_group {from, to}` (scope `control`, untargeted, so a host-limited grant is denied) gives every saved host of group `from` (compared without case) the group `to`, in one save, and returns `{renamed}`. It is refused with `protected_target` when an environment label of the config file covers `from` and not `to`, so a rename never drops a label. Open panes keep the label they had. `host.import_ssh_config {confirm: true, group}` puts every host it imports in that group.
+
+`actions.search {row: "host"}` lists what a saved host's row can do, each entry one typed action with `host_id` as the row's parameter. An action that needs `host_id` is listed as unavailable ("choose a host") where the context names none.
+
 ## Kubernetes contexts
 
 `kube/` (workspace domain, since it places panes) owns `kube.contexts`, `kube.open_pane` and `kube.pane_context` (CONN-008, #453).
@@ -208,6 +214,7 @@ Only ssh's own failure counts: exit status 255, or the process ended by a signal
   1. A foreground program named in `kube.tools`, read through `platform::process::environment`. That is `/proc/<pid>/environ` on Linux, and `sysctl(KERN_PROCARGS2)` on macOS, whose `unsafe` invariants are documented at the call. Both are bounded to 4 MiB (on macOS, the system argument area size, ARG_MAX), and only the named variables are kept.
   2. Otherwise the launch record.
   3. Otherwise `unknown`.
+- **Recent contexts.** A successful `kube.open_pane` records the context, the namespace it was given (or none) and the time in `kube-recent.json` in the Remote pack's directory (mode 0600, at most 30 pairs, newest first; names only). `kube.contexts` returns them as `recent: [{context, namespace, last_ms}]`, leaving out a context the listing no longer has. The pod actions record nothing, and no cluster is called for any of it. A file that is not this format is set aside; one from a newer version is left as it is.
 - **Pane rows.** `panel.state` adds `kube: {context, namespace}` (the launch record, or `{changed: true}` when the front file no longer holds what Seyal wrote, which is what `kubectl config use-context` does to it; `kube.pane_context` then answers `unknown` too) and `kube_tool: true` (a `kube.tools` program holds the terminal, found as step 1 finds it) to a pane's row. Both come from what Core already holds, one read of a pane's own front file and one executable lookup for a pane with a program in front; kubectl is not run. A client asks `kube.pane_context` for a row with `kube_tool`, so nothing is asked while no such tool runs.
 
 ### Pod actions (CONN-009, #454)

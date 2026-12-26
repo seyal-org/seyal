@@ -139,6 +139,11 @@ version = 1
 # favorite_key = "ctrl+d"
 # Chord that opens the actions menu of the highlighted palette or list row (empty: Command+K on macOS, Ctrl+K elsewhere) (text)
 # actions_key = ""
+#
+# Scope words: typing one narrows the palette to SSH, Kubernetes or Forward.
+# Each list replaces the shipped words of its scope; words = [] switches them off.
+# [palette.scopes.ssh]
+#   words = ["ssh", "host", "box"]
 
 [agents]
 # Agents started with placement auto split the pane until the tab holds this many panes, then open a new tab (0: never open one for that reason) (whole number 0 to 64)

@@ -386,6 +386,13 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. (**Not in release 2026.12.16**) |
 | `palette.actions_key` | `""` | app data | Chord that opens the actions menu of the highlighted row in the palette and its lists. Empty: ⌘K on macOS, Ctrl+K elsewhere. One chord in normal form with `ctrl`, `alt` or `cmd`. Only palette and list keys: a terminal pane keeps the chord. (**Not in release 2026.12.16**) |
 
+**Palette scope words** (`[palette.scopes.<id>]`, a file table). A scope word narrows the palette to one kind of thing. The scopes and their shipped words are `ssh` (`ssh`, `host`), `kubernetes` (`k8s`, `kube`, `kubectl`) and `forward` (`forward`, `fwd`). `words` replaces one scope's list: up to 8 words of 1 to 24 lower-case letters, digits or `-` (capitals are read as lower case); `words = []` switches the scope's words off. A word belongs to the first scope that has it, in that order. A mistake is reported by `config check`, and the action `palette.scopes` lists the words in force. (**Not in release 2026.12.16**)
+
+```toml
+[palette.scopes.ssh]
+words = ["ssh", "host", "box"]
+```
+
 ### Advanced
 
 | Key | Default | Saved by the Settings window to | What it does |

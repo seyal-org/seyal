@@ -64,6 +64,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Add Remote Host… | Connections | ssh, connection, remote, server, save host | — | `host.add` |
 | Connect to Host… | Connections | ssh, connection, remote, server, connect | — | `host.connect` |
 | Disconnect Host | Connections | — | — | `host.disconnect` |
+| Connections | Connections | ssh, host, server, remote, kubernetes, quick connect | — | `connections.show` |
+| Manage Connections | Connections | — | — | `connections.show#Manage Connections` |
 | Reset Settings… | Settings | preferences, options, defaults | — | `settings.reset` |
 | Keep Mac Awake | Settings | — | — | `power.keep_awake` |
 | Choose Terminal Theme… | Appearance | — | — | `theme.apply` |

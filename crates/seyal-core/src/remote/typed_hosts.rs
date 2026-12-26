@@ -4,14 +4,12 @@
 //! password. Every entry is checked again when the file is loaded, so an `ssh` is never built from
 //! a word that was not checked, whoever edited the file.
 
-use std::{
-    collections::HashSet,
-    path::{Path, PathBuf},
-};
+use std::{collections::HashSet, path::Path};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::list_file::ListFile;
 use super::ssh_text::{Destination, plain_name};
 use crate::proto::ErrorBody;
 use crate::runtime::{CallResult, Runtime, err};
@@ -132,93 +130,44 @@ fn valid_id(id: &str) -> bool {
     })
 }
 
-/// The entries in memory and why the file is not written, if it is not.
+/// The entries in memory and their file.
 #[derive(Default)]
 pub(crate) struct TypedHosts {
-    path: Option<PathBuf>,
+    file: ListFile,
     /// Newest `last_ms` first.
     entries: Vec<Entry>,
-    frozen: Option<String>,
     /// The ssh processes already noted: pid and start second divided by four.
     noted: HashSet<(i32, u64)>,
 }
 
 impl TypedHosts {
-    /// Only a missing file means "none". One that cannot be read or was written by a newer
-    /// version is left as it is; one that is not this format is set aside whole.
     pub(crate) fn load(dir: Option<&Path>, handed_off: Option<&str>) -> TypedHosts {
-        let mut out = TypedHosts {
-            path: dir.map(|d| d.join(FILE)),
-            ..Default::default()
-        };
-        out.read();
-        if let Some(why) = handed_off {
-            out.freeze(why);
-        }
-        out
-    }
-
-    fn read(&mut self) {
-        let Some(path) = &self.path else { return };
-        let bytes = match crate::private::read_bounded(path, crate::private::MAX_STATE_BYTES) {
-            Ok(b) => b,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(e) => {
-                self.frozen = Some(format!(
-                    "{FILE} is unreadable ({:?}); left untouched",
-                    e.kind()
-                ));
-                return;
-            }
-        };
-        let value: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        if value["version"].as_u64().is_some_and(|v| v > VERSION) {
-            self.frozen = Some(format!(
-                "{FILE} was written by a newer version; left untouched"
-            ));
-            return;
-        }
-        let (true, Some(hosts)) = (value["version"] == VERSION, value["hosts"].as_array()) else {
-            if crate::private::set_aside(path, "corrupt").is_err() {
-                self.frozen = Some(format!("{FILE} is unreadable and could not be set aside"));
-            }
-            return;
-        };
+        let (file, hosts) = ListFile::open(dir, FILE, "hosts", VERSION, handed_off);
         let mut seen = HashSet::new();
-        self.entries = hosts
+        let mut entries: Vec<Entry> = hosts
             .iter()
             .filter_map(|h| Entry::deserialize(h).ok())
             .filter(|e| valid_id(&e.id) && e.route.valid() && seen.insert(e.id.clone()))
             .collect();
-        order(&mut self.entries);
+        order(&mut entries);
+        TypedHosts {
+            file,
+            entries,
+            ..Default::default()
+        }
     }
 
     pub(crate) fn freeze(&mut self, reason: &str) {
-        self.frozen.get_or_insert_with(|| reason.into());
+        self.file.freeze(reason);
     }
 
     pub(crate) fn thaw(&mut self, reason: &str) {
-        if self.frozen.as_deref() == Some(reason) {
-            self.frozen = None;
-        }
+        self.file.thaw(reason);
     }
 
     /// Writes `next` and only then holds it, so a failed write changes nothing.
     fn commit(&mut self, next: Vec<Entry>) -> Result<(), ErrorBody> {
-        crate::runtime::refuse_if_handed_off(&self.frozen)?;
-        if let Some(why) = &self.frozen {
-            return Err(err("io", why.clone()));
-        }
-        if let Some(path) = &self.path {
-            let file = json!({"version": VERSION, "hosts": next});
-            let bytes = serde_json::to_vec_pretty(&file).map_err(|e| err("io", e.to_string()))?;
-            crate::private::write_durable(path, &bytes).map_err(|e| {
-                err(
-                    "io",
-                    format!("{FILE} could not be written ({:?})", e.kind()),
-                )
-            })?;
-        }
+        self.file.write(&next)?;
         self.entries = next;
         Ok(())
     }
@@ -313,7 +262,7 @@ impl Runtime {
         let typed = self.rx().typed.locked();
         let hosts: Vec<Value> = typed.entries.iter().map(view).collect();
         let mut reply = json!({"enabled": true, "hosts": hosts});
-        if let Some(why) = &typed.frozen {
+        if let Some(why) = typed.file.frozen() {
             reply["frozen"] = json!(why);
         }
         Ok(reply)

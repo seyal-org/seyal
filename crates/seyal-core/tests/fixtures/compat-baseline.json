@@ -202,6 +202,7 @@
     "clipboard.denied",
     "clipboard.written",
     "config.reloaded",
+    "connections.show",
     "dispatch.launched",
     "fan.selected",
     "forward.closed",
@@ -359,7 +360,7 @@
       {
         "name": "context",
         "required": false,
-        "type": "{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}"
+        "type": "{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?, host_id?}"
       },
       {
         "name": "available",
@@ -2758,6 +2759,43 @@
     ],
     "connection.list": [],
     "connections.environments": [],
+    "connections.show": [
+      {
+        "name": "view",
+        "required": true,
+        "type": "'quick'|'manage'"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "page",
+        "required": false,
+        "type": "'hosts'|'favorites'|'recent'|'open'|'kubernetes'|'forwards'|'keys'|'activity'|'agents'"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "'details'|'forwards'|'activity'|'agents'"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "new_host",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      }
+    ],
     "context.get": [
       {
         "name": "agent",
@@ -4122,6 +4160,11 @@
         "name": "confirm",
         "required": false,
         "type": "bool"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
       }
     ],
     "host.install_key": [
@@ -4212,6 +4255,18 @@
     "host.remove": [
       {
         "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "host.rename_group": [
+      {
+        "name": "from",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "to",
         "required": true,
         "type": "any"
       }
@@ -5027,6 +5082,7 @@
     "notify.log": [],
     "notify.test": [],
     "packs.list": [],
+    "palette.scopes": [],
     "pane.attach": [
       {
         "name": "session",

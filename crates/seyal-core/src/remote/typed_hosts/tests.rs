@@ -71,7 +71,7 @@ fn a_corrupt_file_is_set_aside_and_a_newer_version_is_left_byte_for_byte() {
     let path = d.join(FILE);
     std::fs::write(&path, b"{not json").unwrap();
     let t = TypedHosts::load(Some(&d), None);
-    assert!(t.entries.is_empty() && t.frozen.is_none() && !path.exists());
+    assert!(t.entries.is_empty() && t.file.frozen().is_none() && !path.exists());
     let aside: Vec<_> = std::fs::read_dir(&d)
         .unwrap()
         .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -82,7 +82,7 @@ fn a_corrupt_file_is_set_aside_and_a_newer_version_is_left_byte_for_byte() {
     let newer = br#"{"version":2,"hosts":{"new":"shape"}}"#;
     std::fs::write(&path, newer).unwrap();
     let mut t = TypedHosts::load(Some(&d), None);
-    assert!(t.frozen.as_deref().unwrap().contains("newer version"));
+    assert!(t.file.frozen().unwrap().contains("newer version"));
     t.note(route("h"), false, 1);
     assert!(t.commit(Vec::new()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), newer);

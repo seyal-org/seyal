@@ -530,3 +530,97 @@ fn commands_that_moved_into_settings_name_their_home() {
     // An ordinary command has none.
     assert_eq!(home("pane.split"), None);
 }
+
+/// The menu of a host row, as the current caller sees it.
+fn host_menu(r: &Arc<Runtime>) -> Vec<Value> {
+    ok(r, "actions.search", json!({"row": "host"}))["results"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
+#[test]
+fn a_host_row_menu_lists_the_host_actions_in_order() {
+    let r = Runtime::new();
+    let rows = host_menu(&r);
+    let got: Vec<(&str, &str)> = rows
+        .iter()
+        .map(|x| {
+            assert_eq!(x["row"]["param"], "host_id", "{x}");
+            (
+                x["row"]["title"].as_str().unwrap(),
+                x["id"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            ("New Tab", "remote.open_session"),
+            ("Split Right", "remote.open_session"),
+            ("Forwards…", "connections.show"),
+            ("Upload File…", "host.copy_to"),
+            ("Download File…", "host.copy_from"),
+            ("Add to Favorites", "host.edit"),
+            ("Host Details", "connections.show"),
+            ("Install Key…", "host.install_key"),
+            ("Activity", "connections.show"),
+            ("Agent Access", "connections.show"),
+            ("Test Connection", "host.check"),
+            ("Remove Host", "host.remove"),
+        ]
+    );
+    assert_eq!(
+        rows[1]["row"]["preset"],
+        json!({"placement": "split", "dir": "right"})
+    );
+    assert_eq!(rows[5]["row"]["preset"], json!({"favorite": true}));
+    assert_eq!(rows[11]["row"]["destructive"], true);
+    // Without a host in the context, an action that needs one is not offered as runnable.
+    let s = ok(&r, "actions.search", json!({"query": "remove host"}));
+    let row = s["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["id"] == "host.remove")
+        .unwrap();
+    assert_eq!(row["available"], false);
+    assert_eq!(row["unavailable_reason"], "choose a host");
+}
+
+#[test]
+fn a_host_limited_grant_sees_only_what_it_may_run() {
+    let r = Runtime::new();
+    let mut caller = seyal_core::access::Caller::full();
+    caller.hosts = Some(vec!["h1".into()]);
+    let rows = seyal_core::access::with_caller(Some(caller.clone()), || host_menu(&r));
+    assert_eq!(rows.len(), 12);
+    let mut denied = vec![];
+    for row in rows {
+        let id = row["id"].as_str().unwrap();
+        // The panes `remote.open_session` and `host.install_key` also open are ones this
+        // grant does not hold, and `connections.show` names no target at all.
+        let mut p = json!({"host_id": "h1"});
+        if id == "remote.open_session" {
+            p["pane"] = json!("p1");
+        }
+        let allowed = r.gate(&caller, id, &p).is_ok();
+        let refused = row["unavailable_code"] == "outside_targets";
+        assert_eq!(refused, !allowed, "{id}: {row}");
+        if refused {
+            denied.push(row["row"]["title"].as_str().unwrap().to_owned());
+        }
+    }
+    assert_eq!(
+        denied,
+        [
+            "New Tab",
+            "Split Right",
+            "Forwards…",
+            "Host Details",
+            "Install Key…",
+            "Activity",
+            "Agent Access"
+        ]
+    );
+}

@@ -36,6 +36,18 @@ pub const SPECS: &[ActionSpec] = &[
         "{host_id}",
     ),
     spec(
+        "host.rename_group",
+        "Give every saved host of a group a new group name. Refused when an environment label of the config file covers the old name and not the new one. Contacts nothing",
+        "control",
+        "{from, to}",
+    ),
+    spec(
+        "connections.show",
+        "Ask your own window to show Quick Connect or the Connections view, optionally on a saved host. A person only: a token, an approved call or a limited caller is denied. Stores nothing and contacts nothing",
+        "control",
+        "{view:'quick'|'manage', host_id?, page?:'hosts'|'favorites'|'recent'|'open'|'kubernetes'|'forwards'|'keys'|'activity'|'agents', tab?:'details'|'forwards'|'activity'|'agents', group?, new_host?:bool, text?}",
+    ),
+    spec(
         "host.typed_list",
         "The hosts you reached by typing ssh in a pane, kept on this computer only (no network access): user, host, port, jump host and the paths of a key or config file",
         "read",
@@ -225,9 +237,9 @@ pub const SPECS: &[ActionSpec] = &[
     // OpenSSH config import and export (#447).
     spec(
         "host.import_ssh_config",
-        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands",
+        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group",
         "control",
-        "{path?, select?:[alias], confirm?:bool}",
+        "{path?, select?:[alias], confirm?:bool, group?}",
     ),
     spec(
         "host.export_ssh_config",

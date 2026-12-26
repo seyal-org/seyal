@@ -49,6 +49,8 @@ impl Runtime {
             "remote.reopen_session" => self.remote_reopen_session(p),
             "host.known_hosts_path" => self.host_known_hosts_path(p),
             "host.read_address" => self.host_read_address(p),
+            "host.rename_group" => self.host_rename_group(p),
+            "connections.show" => self.connections_show(p),
             "host.typed_list" => self.host_typed_list(p),
             "host.typed_remove" => self.host_typed_remove(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),

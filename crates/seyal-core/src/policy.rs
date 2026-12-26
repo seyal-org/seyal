@@ -156,7 +156,7 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     let owned_by_connection = name == "bulk.transfer";
     let special_dispatch = matches!(
         name,
-        "remote.open_session" | "remote.open_typed" | "remote.reopen_session"
+        "remote.open_session" | "remote.open_typed" | "remote.reopen_session" | "connections.show"
     );
     // Opens a pane for a person to type a password in: nobody would be there for a schedule.
     let person_present = name == "host.install_key";

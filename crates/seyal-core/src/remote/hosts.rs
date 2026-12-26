@@ -57,6 +57,8 @@ pub struct State {
     pub(crate) hosts: Mutex<Hosts>,
     /// The hosts a person typed into `ssh` (`typed-hosts.json`).
     pub(crate) typed: Mutex<super::typed_hosts::TypedHosts>,
+    /// The contexts `kube.open_pane` opened (`kube-recent.json`).
+    pub(crate) kube_recent: Mutex<super::list_file::Raw>,
     /// How saved-host panes ended (see `ended`).
     pub(crate) ended: Mutex<super::ended::Ends>,
     pub(crate) fwd: Mutex<Forwards>,
@@ -187,6 +189,7 @@ impl State {
                 dir.as_deref(),
                 handed_off,
             )),
+            kube_recent: Mutex::new(super::list_file::kube_recent(dir.as_deref(), handed_off)),
             fwd: Mutex::new(Forwards::default()),
             transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
@@ -225,6 +228,9 @@ impl State {
             crate::sync::LockExt::locked(&self.hosts_frozen).get_or_insert_with(|| reason.into());
         }
         crate::sync::LockExt::locked(&self.typed).freeze(reason);
+        crate::sync::LockExt::locked(&self.kube_recent)
+            .0
+            .freeze(reason);
         crate::sync::LockExt::locked(&self.reached).freeze(reason);
     }
 
@@ -245,6 +251,9 @@ impl State {
             }
         }
         crate::sync::LockExt::locked(&self.typed).thaw(reason);
+        crate::sync::LockExt::locked(&self.kube_recent)
+            .0
+            .thaw(reason);
         crate::sync::LockExt::locked(&self.reached).thaw(reason);
     }
 
