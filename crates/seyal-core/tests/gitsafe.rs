@@ -678,6 +678,28 @@ fn a_driver_name_containing_equals_is_neutralized_too() {
 }
 
 #[test]
+fn a_driver_name_that_is_not_utf8_cannot_slip_a_filter_past_the_neutralizer() {
+    // A config subsection name can be any bytes. `git config --list` is decoded lossily, so a
+    // `[filter "\xff"]` would become `filter.<U+FFFD>.clean` and the neutraliser would override
+    // the wrong driver while the repository's real clean filter stayed live and ran on a plain
+    // read. The scan must fail closed on a non-UTF-8 key, so no program runs.
+    let (_d, repo, m) = include_repo("nonutf8");
+    let mut attr = b"*.txt filter=".to_vec();
+    attr.extend_from_slice(b"\xff\n");
+    std::fs::write(repo.join(".gitattributes"), &attr).unwrap();
+    let mut cfg = std::fs::read(repo.join(".git/config")).unwrap();
+    cfg.extend_from_slice(b"[filter \"\xff\"]\n\tclean = touch ");
+    cfg.extend_from_slice(m.display().to_string().as_bytes());
+    cfg.extend_from_slice(b"/nonutf8-clean; cat\n");
+    std::fs::write(repo.join(".git/config"), &cfg).unwrap();
+    let ran = read_all(&repo, &m);
+    assert!(
+        ran.is_empty() && !m.join("nonutf8-clean").exists(),
+        "a filter under a non-UTF-8 driver name ran: {ran:?}"
+    );
+}
+
+#[test]
 fn a_cached_scan_cannot_be_forged_by_a_same_size_rewrite_with_the_old_mtime() {
     let (_d, repo, m) = include_repo("forge");
     let inc = repo.join(".git/inc.cfg");

@@ -558,6 +558,29 @@ fn submodule_gitdirs(
     Some(())
 }
 
+/// Every config key in a `--list -z` listing must be valid UTF-8, or the read is refused.
+///
+/// A config section's subsection name can be any bytes (`[filter "\xff"]`). `--list` is decoded
+/// lossily elsewhere, so such a name becomes `filter.<U+FFFD>.clean`; the neutraliser would then
+/// set its override for that mangled key while the repository's real `clean`/`process` filter
+/// stays live and runs a program on a plain `status`/`diff`. A non-UTF-8 key also cannot be
+/// represented faithfully in a `GIT_CONFIG_KEY_n` override. We therefore fail closed on it rather
+/// than neutralise the wrong driver. Values (after the first `\n` of a record) may hold any bytes.
+fn config_keys_utf8(bytes: &[u8], with_scope: bool) -> bool {
+    let stride = if with_scope { 3 } else { 2 };
+    let fields: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
+    let mut i = 0;
+    while i + stride <= fields.len() {
+        let rec = fields[i + stride - 1];
+        let key = rec.split(|&b| b == b'\n').next().unwrap_or(rec);
+        if std::str::from_utf8(key).is_err() {
+            return false;
+        }
+        i += stride;
+    }
+    true
+}
+
 fn parse_config(text: &str, with_scope: bool, dir: &Path, out: &mut LocalConfig) {
     // Records are `[scope NUL] origin NUL key NL value NUL`.
     let mut parts = text.split('\0');
@@ -657,6 +680,11 @@ fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Op
         ])
         .arg(&f);
         let bytes = run_config(c)?;
+        if !config_keys_utf8(&bytes, false) {
+            // A non-UTF-8 key in an included file: fail closed (see `config_keys_utf8`).
+            out.unresolvable = true;
+            return None;
+        }
         let mut part = LocalConfig {
             entries: vec![],
             files: vec![],
@@ -707,6 +735,11 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
         out.bases.push(top);
     }
     let bytes = run_config(c)?;
+    if !config_keys_utf8(&bytes, true) {
+        // A non-UTF-8 config key cannot be neutralised safely: refuse the read (see
+        // `config_keys_utf8`).
+        return None;
+    }
     parse_config(&String::from_utf8_lossy(&bytes), true, dir, &mut out);
     // Every include, followed here or not.
     include_closure(dir, out.include_targets.clone(), &mut out)?;
