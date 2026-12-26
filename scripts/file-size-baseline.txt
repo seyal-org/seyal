@@ -29,7 +29,7 @@ crates/seyal-core/src/work/tools.rs 777
 crates/seyal-core/src/requests.rs 685
 crates/seyal-core/src/runtime/call.rs 507
 crates/seyal-core/src/screen_sync.rs 662
-crates/seyal-core/src/plugins/directory.rs 1512
+crates/seyal-core/src/plugins/directory.rs 1549
 crates/seyal-core/src/terminal/tape.rs 548
 crates/seyal-core/src/server.rs 1060
 crates/seyal-core/src/session.rs 941

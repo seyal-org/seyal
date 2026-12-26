@@ -543,7 +543,7 @@ fn a_handoff_also_seals_keys_privacy_and_usage() {
         .unwrap();
     rt.call(
         "usage.record",
-        json!({"agent": "claude", "source_label": "reported", "run": "r1",
+        json!({"agent": "zeta", "source_label": "reported", "run": "r1",
             "model": "m1", "input_tokens": 100, "output_tokens": 50}),
     )
     .unwrap();
@@ -569,7 +569,7 @@ fn a_handoff_also_seals_keys_privacy_and_usage() {
     );
     rt.call(
         "usage.record",
-        json!({"agent": "claude", "source_label": "reported", "run": "r1",
+        json!({"agent": "zeta", "source_label": "reported", "run": "r1",
             "model": "m1", "input_tokens": 7, "output_tokens": 7}),
     )
     .unwrap();

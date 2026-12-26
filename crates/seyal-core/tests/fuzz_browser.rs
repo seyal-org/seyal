@@ -23,7 +23,7 @@ use std::{
 
 use fuzz_support::{Rng, corpus, mutate, rand_value, rss_bytes, run};
 use serde_json::{Value, json};
-use seyal_browser::cdp::{Cdp, CdpError, MAX_MESSAGE};
+use seyal_browser::cdp::{Cdp, CdpError, MAX_DEPTH, MAX_MESSAGE, json_depth, top_level_id};
 
 /// A piece of the byte stream: literal bytes or `n` copies of one byte (so a cap-sized message
 /// is never held whole by the test).
@@ -172,9 +172,25 @@ fn model(stream: &[u8], calls: u64) -> Model {
     };
     let mut rest = stream;
     while let Some(end) = rest.iter().position(|b| *b == 0) {
-        let Ok(v) = serde_json::from_slice::<Value>(&rest[..end]) else {
-            m.reason = "malformed message";
-            break;
+        let slice = &rest[..end];
+        // Mirror the reader: a message nested past MAX_DEPTH is not a framing error. The one call
+        // it answers is failed with a synthetic protocol error (its top-level id, read without
+        // descending); a too-deep message with no top-level id is dropped. The link stays open.
+        // Only a within-depth message that will not parse is a malformed frame that stops it.
+        let v = if json_depth(slice) > MAX_DEPTH {
+            match top_level_id(slice) {
+                Some(id) => json!({"id": id, "error": {"message": "nested too deep"}}),
+                None => {
+                    rest = &rest[end + 1..];
+                    continue;
+                }
+            }
+        } else {
+            let Ok(v) = serde_json::from_slice::<Value>(slice) else {
+                m.reason = "malformed message";
+                break;
+            };
+            v
         };
         rest = &rest[end + 1..];
         if let Some(id) = v.get("id").and_then(Value::as_u64) {

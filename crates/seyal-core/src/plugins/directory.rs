@@ -6,7 +6,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
@@ -169,6 +169,10 @@ fn tree_digest(dir: &Path, dest: Option<&Path>) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// A `plugin.pane` program ready to run: the private copy's root (removed when the pane is gone),
+/// or `None` for an inline plugin that runs its approved argv with no copy, and the argv to start.
+type StagedPane = (Option<PathBuf>, Vec<String>);
+
 /// A private copy of a linked plugin directory whose bytes hashed to the approved digest. The
 /// program is started from the copy, so what runs is exactly what was approved; the copy is
 /// removed when this value is dropped.
@@ -284,6 +288,11 @@ pub struct PluginHost {
     hooks_running: AtomicUsize,
     logs: Mutex<HashMap<String, VecDeque<Log>>>,
     links: Mutex<HashMap<String, Link>>,
+    /// Plugins that were activated from an inline `plugin.stage` manifest rather than a linked
+    /// directory: their program argv is the reviewed-and-approved artifact itself (shown in the
+    /// activation approval), so there is no directory tree to pin. Only a plugin recorded here may
+    /// run its hooks unpinned; a directory-linked plugin that has lost its verified pin never does.
+    inline: Mutex<HashSet<String>>,
     running: AtomicUsize,
     /// Pane id -> the private, verified copy a `plugin.pane` process runs from. The copy lives as
     /// long as the pane; `reap_pane_copies` removes it once the pane is gone.
@@ -313,6 +322,7 @@ impl PluginHost {
             hooks_running: AtomicUsize::new(0),
             logs: Mutex::new(HashMap::new()),
             links: Mutex::new(HashMap::new()),
+            inline: Mutex::new(HashSet::new()),
             running: AtomicUsize::new(0),
             pane_copies: Mutex::new(HashMap::new()),
             epoch: AtomicUsize::new(0),
@@ -614,10 +624,14 @@ impl PluginHost {
         &self,
         name: &str,
         argv: &[String],
-    ) -> Result<(PathBuf, Vec<String>), (&'static str, String)> {
+    ) -> Result<StagedPane, (&'static str, String)> {
         use std::os::unix::fs::DirBuilderExt;
         let (dir, revision, content) = match self.links.locked().get(name) {
             Some(l) => (l.dir.clone(), l.revision.clone(), l.content.clone()),
+            // An inline plugin has no directory to copy or pin: its pane argv is the reviewed,
+            // approved program itself, so it runs directly with no private copy. A plugin that is
+            // neither linked nor inline (e.g. a lost link) still never runs here.
+            None if self.is_inline(name) => return Ok((None, argv.to_vec())),
             None => {
                 let m = format!("plugin {name} is not linked; nothing was run");
                 return Err(("integrity_failed", m));
@@ -670,7 +684,7 @@ impl PluginHost {
                 Err(_) => a.clone(),
             })
             .collect();
-        Ok((root, mapped))
+        Ok((Some(root), mapped))
     }
 
     /// Keeps a pane's private copy alive under its pane id until the pane is gone.
@@ -692,10 +706,28 @@ impl PluginHost {
 
     /// Records an activation in the plugin's history.
     pub fn note_activated(&self, name: &str) {
+        // A linked plugin runs from its verified pin; one activated from an inline manifest has no
+        // directory to pin and runs its approved argv directly. Record which this is so `run_hook`
+        // only ever runs an inline plugin unpinned.
         if let Some(l) = self.links.locked().get_mut(name) {
+            self.inline.locked().remove(name);
             let e = json!({"kind": "activated", "at_ms": crate::agents::now_ms(), "revision": l.revision, "content": l.content});
             push_history(&mut l.history, e);
+        } else {
+            self.inline.locked().insert(name.to_string());
         }
+    }
+
+    /// Forgets that `name` was an inline plugin (on unlink/removal), so a later directory link is
+    /// never mistaken for the inline one.
+    pub(crate) fn forget_inline(&self, name: &str) {
+        self.inline.locked().remove(name);
+    }
+
+    /// Whether `name` is an active inline plugin (approved argv, no directory pin). A linked or
+    /// unknown plugin is not, and its hooks never run unpinned.
+    pub(crate) fn is_inline(&self, name: &str) -> bool {
+        self.inline.locked().contains(name)
     }
 
     /// An event or startup hook run (`kind` is `hook` or `startup` in the log). True when it exited 0.
@@ -719,15 +751,18 @@ impl PluginHost {
             false
         };
         let pin = match self.verify_pin(name) {
-            Ok(Some(p)) => p,
-            // No pin means the plugin is not linked: never run it unpinned. An active plugin is
-            // always linked, so this only refuses one that lost its link (e.g. unlinked mid-run).
+            Ok(Some(p)) => Some(p),
+            // No pin: an inline plugin (approved argv, no directory) runs its argv directly; a
+            // directory-linked plugin that has lost its verified pin never runs the live bytes.
+            // Only a plugin recorded as inline at activation reaches the unpinned path, so a link
+            // that is dropped mid-run (e.g. `plugin.unlink`) is refused here, not run unpinned.
+            Ok(None) if self.is_inline(name) => None,
             Ok(None) => {
                 return refuse(format!("plugin {name} is not linked; nothing was run"));
             }
             Err((_, why)) => return refuse(why),
         };
-        let r = self.exec_pinned(name, argv, body, timeout, context, Some(pin));
+        let r = self.exec_pinned(name, argv, body, timeout, context, pin);
         self.log(name, kind, event, &r);
         r.status == Some(0)
     }
@@ -1089,6 +1124,7 @@ impl Runtime {
             "plugin.unlink" => {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
+                host.forget_inline(name);
                 let (n, was_active) = {
                     let mut pl = self.px().table.locked();
                     let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == name);
@@ -1464,6 +1500,7 @@ mod tests {
         }
         let argv = vec![run.to_string_lossy().into_owned()];
         let (root, mapped) = host.stage_pane_copy("p", &argv).expect("staged");
+        let root = root.expect("a linked plugin runs from a private copy");
         assert!(
             root.file_name()
                 .unwrap()

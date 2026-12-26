@@ -724,18 +724,23 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             })();
             let r = match spawn {
                 Ok(r) => r,
-                // Nothing opened: the private copy is not needed and is removed at once.
+                // Nothing opened: the private copy (if any) is not needed and is removed at once.
                 Err(e) => {
-                    let _ = std::fs::remove_dir_all(&copy_root);
+                    if let Some(root) = &copy_root {
+                        let _ = std::fs::remove_dir_all(root);
+                    }
                     return Err(e);
                 }
             };
-            // The copy must outlive this call: the pane's process runs from it. Tie it to the new
-            // pane so it is reaped when that pane closes; if no pane id came back, drop it now.
-            match r["pane"].as_str() {
-                Some(new_pane) => rt.px().host.keep_pane_copy(new_pane, copy_root),
-                None => {
-                    let _ = std::fs::remove_dir_all(&copy_root);
+            // A linked plugin's copy must outlive this call: the pane's process runs from it. Tie
+            // it to the new pane so it is reaped when that pane closes; if no pane id came back,
+            // drop it now. An inline plugin has no copy (it runs its approved argv directly).
+            if let Some(root) = copy_root {
+                match r["pane"].as_str() {
+                    Some(new_pane) => rt.px().host.keep_pane_copy(new_pane, root),
+                    None => {
+                        let _ = std::fs::remove_dir_all(&root);
+                    }
                 }
             }
             // A plugin pane never takes the focus of a person who may be typing elsewhere.

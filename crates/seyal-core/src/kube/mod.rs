@@ -656,8 +656,9 @@ impl Runtime {
         // caller chose: the caller was already authorized for this kube action on its context at
         // the gate. A context-limited grant or an approved call names no panes, so these
         // pane-targeted nested calls would otherwise fail the target gate; run them as the runtime,
-        // exactly like pane.new and remote.open_session do for their spawn steps.
-        crate::access::as_embedding(|| match (focus, tab) {
+        // exactly like pane.new and remote.open_session do for their spawn steps. The grant is kept
+        // attributed, so the session this opens is the grant's and ends when the grant is revoked.
+        crate::access::as_embedding_keeping_grant(|| match (focus, tab) {
             (Some(pane), false) => {
                 let mut a = json!({"pane": pane, "dir": dir, "env": env});
                 if let Some(argv) = argv {

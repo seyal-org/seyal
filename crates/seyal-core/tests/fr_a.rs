@@ -505,6 +505,7 @@ const NON_LITERAL_ERR_SITES: &[(&str, &str)] = &[
     ("hooks.rs", "code"),
     ("pane_env.rs", "&code"),
     ("plugins.rs", "c"),
+    ("plugins/compat.rs", "c"),
     ("plugins/directory.rs", "c"),
     ("remote/calls.rs", "&c"),
     ("remote/calls.rs", "e.code.as_str()"),
@@ -514,6 +515,7 @@ const NON_LITERAL_ERR_SITES: &[(&str, &str)] = &[
     ("runtime/mod.rs", "code: &str"),
     ("runtime/scripting.rs", "&c"),
     ("terminal/tape_calls.rs", "&c"),
+    ("work/tools.rs", "&e.code"),
     ("work_api.rs", "e.code"),
 ];
 

@@ -512,8 +512,9 @@ fn run_startup(rt: &Arc<Runtime>, name: &str) {
         let host = rt2.px().host.clone();
         for h in hooks {
             // The plugin can be disabled, removed or unlinked while its startup hooks run: stop at
-            // once rather than keep starting them. `run_hook` also refuses an unlinked (unpinned)
-            // one, so a hook never runs for a plugin that is no longer active and pinned.
+            // once rather than keep starting them. A linked plugin that has lost its link, or a
+            // plugin no longer active, is no longer runnable; an inline (directory-less) plugin
+            // runs its approved argv, so it is runnable while still active even though unlinked.
             let active = rt2
                 .px()
                 .table
@@ -521,7 +522,7 @@ fn run_startup(rt: &Arc<Runtime>, name: &str) {
                 .items
                 .iter()
                 .any(|s| s.active && s.manifest.name == name);
-            if !active || !host.is_linked(&name) {
+            if !active || !(host.is_linked(&name) || host.is_inline(&name)) {
                 break;
             }
             if host.admit_hook(&name, "plugin.startup").is_err() {
@@ -641,6 +642,7 @@ impl Runtime {
                     return Err(err("not_found", format!("no plugin {}", a.name)));
                 }
                 drop(pl);
+                self.px().host.forget_inline(&a.name);
                 if was_active {
                     self.emit("plugin.deactivated", json!({"name": a.name, "reason": "removed"}));
                 }

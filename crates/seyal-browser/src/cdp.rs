@@ -202,8 +202,9 @@ impl Cdp {
 }
 
 /// The largest `{`/`[` nesting depth of a JSON byte slice, counting brackets outside strings only.
-/// Iterative, so measuring it cannot itself overflow the stack.
-fn json_depth(bytes: &[u8]) -> usize {
+/// Iterative, so measuring it cannot itself overflow the stack. Public so the protocol fuzz oracle
+/// can decide, exactly as the reader does, whether a message is handled by depth or by the parser.
+pub fn json_depth(bytes: &[u8]) -> usize {
     let (mut depth, mut max) = (0usize, 0usize);
     let (mut in_str, mut esc) = (false, false);
     for &b in bytes {
@@ -232,8 +233,9 @@ fn json_depth(bytes: &[u8]) -> usize {
 
 /// The top-level integer `id` of a CDP message, read without descending into any nested value, so
 /// a deeply nested `result` cannot stop us replying to the call it answers. `None` when there is
-/// no top-level `id` (for instance an event).
-fn top_level_id(bytes: &[u8]) -> Option<u64> {
+/// no top-level `id` (for instance an event). Public so the protocol fuzz oracle can mirror the
+/// reader's choice of which call a too-deep message answers.
+pub fn top_level_id(bytes: &[u8]) -> Option<u64> {
     let n = bytes.len();
     let mut i = 0;
     while i < n && bytes[i] != b'{' {

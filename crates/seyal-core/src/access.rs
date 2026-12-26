@@ -591,6 +591,25 @@ pub fn as_embedding<T>(f: impl FnOnce() -> T) -> T {
     with_caller(None, f)
 }
 
+/// Runs `f` with the embedding application's authority (every scope, no target or action limits),
+/// but keeps the ambient caller's grant attributed to whatever `f` creates (as `approved_for`).
+/// Use it for a step the caller's own authorized request implies and that must bypass the target
+/// gate — for instance the pane/tab spawn of a kube pane action a context-limited grant asked for —
+/// while the session or forward it opens stays owned by that grant and ends when it is revoked. A
+/// person's call (no grant) runs exactly as [`as_embedding`].
+pub fn as_embedding_keeping_grant<T>(f: impl FnOnce() -> T) -> T {
+    match ambient().and_then(|c| c.grant().map(String::from)) {
+        None => with_caller(None, f),
+        Some(grant) => with_caller(
+            Some(Caller {
+                approved_for: Some(grant),
+                ..Caller::embedded()
+            }),
+            f,
+        ),
+    }
+}
+
 impl Caller {
     /// The identity under which one approved call runs: only the scope that action needs, and,
     /// when the action names targets, only the targets the person approved. No other scope or
