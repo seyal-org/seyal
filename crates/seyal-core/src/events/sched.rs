@@ -518,9 +518,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let via = p["via_request"].as_str();
             let (hash, request, action) = bind_approval(rt, id, via)?;
             if let Some(r) = request.filter(|_| via.is_none()) {
-                let _ = access::as_embedding(|| {
-                    rt.call("request.answer", json!({"id": r, "approve": true}))
-                });
+                // Only answer the stored request if the live request with that id still asks to
+                // approve THIS schedule. Request ids are process-local and restart at r1, so after
+                // a daemon restart the schedule's stored id may now name an unrelated new request;
+                // answering it blindly would approve something the person never saw.
+                if rt.schedule_to_bind(&r).as_deref() == Some(id) {
+                    let _ = access::as_embedding(|| {
+                        rt.call("request.answer", json!({"id": r, "approve": true}))
+                    });
+                }
             }
             Ok(
                 json!({"schedule": id, "approved": true, "bound_to": {"action": action, "digest": hash}}),
