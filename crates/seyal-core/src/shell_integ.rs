@@ -14,7 +14,7 @@ use std::{
 };
 
 /// Bump when a script changes; the directory name and the stamp carry it.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 
 const STAMP: &str = ".version";
 
@@ -223,7 +223,8 @@ pub fn plan(
             ];
         }
         Kind::Fish => {
-            let mine = s(dir.join("fish"));
+            // fish reads `<entry>/fish/vendor_conf.d`, so the entry is the version directory.
+            let mine = s(dir.clone());
             let (rest, unset) = match user("XDG_DATA_DIRS") {
                 Some(v) if !v.is_empty() => (v.to_string_lossy().into_owned(), false),
                 _ => ("/usr/local/share:/usr/share".to_string(), true),
@@ -308,7 +309,7 @@ mod tests {
         );
         assert!(
             Path::new(&mine)
-                .join("vendor_conf.d/seyal-integration.fish")
+                .join("fish/vendor_conf.d/seyal-integration.fish")
                 .is_file()
         );
         let _ = crate::test_support::remove_own(&base);
