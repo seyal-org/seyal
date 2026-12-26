@@ -292,25 +292,22 @@ fn each_agent_kind_has_its_own_icon_from_data_and_unknown_kinds_share_one() {
     use crate::app::process_manifest::Manifest;
     let shipped = Manifest::shipped();
     let kinds = [
-        "claude", "codex", "copilot", "opencode", "gemini", "amp", "droid", "pi",
+        ("claude", "monogram-cl"),
+        ("codex", "monogram-cx"),
+        ("copilot", "monogram-cp"),
+        ("opencode", "monogram-oc"),
+        ("gemini", "monogram-gm"),
+        ("amp", "monogram-am"),
+        ("droid", "monogram-dr"),
+        ("pi", "monogram-pi"),
     ];
     let glyph = |m: &Manifest, kind: &str| {
         m.lookup(&super::agents::kind_tile(m, kind).to_lowercase())
             .map(|icon| icon.glyph)
     };
-    let glyphs: std::collections::HashSet<_> =
-        kinds.iter().filter_map(|k| glyph(&shipped, k)).collect();
-    assert_eq!(
-        glyphs.len(),
-        kinds.len(),
-        "a distinct glyph per kind, not only a hue"
-    );
-    assert!(
-        glyphs
-            .iter()
-            .all(|g| !["agent", "run"].contains(&g.as_str())),
-        "none of them is the common glyph"
-    );
+    for (kind, expected) in kinds {
+        assert_eq!(glyph(&shipped, kind).as_deref(), Some(expected));
+    }
     // Kinds in no line share the one common agent glyph: a name no entry has, and the names of
     // editors that are not Core agent kinds.
     for kind in ["someone-elses-agent", "custom", "cursor", "bob"] {

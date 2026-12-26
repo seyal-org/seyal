@@ -368,9 +368,7 @@ pub(crate) fn draw(
     name: &str,
     color: UiColor,
 ) {
-    if let Some(letters) = name.strip_prefix("monogram-").filter(|letters| {
-        (1..=2).contains(&letters.len()) && letters.bytes().all(|c| c.is_ascii_alphabetic())
-    }) {
+    if let Some(letters) = monogram(name) {
         scene.text(UiText {
             rect: [cx - extent, cy - extent * 0.5, extent * 2.0, extent],
             text: letters.to_ascii_uppercase(),
@@ -445,6 +443,12 @@ pub(crate) fn draw(
             }
         }
     }
+}
+
+pub(super) fn monogram(name: &str) -> Option<&str> {
+    name.strip_prefix("monogram-").filter(|letters| {
+        (1..=2).contains(&letters.len()) && letters.bytes().all(|c| c.is_ascii_alphabetic())
+    })
 }
 
 #[cfg(test)]

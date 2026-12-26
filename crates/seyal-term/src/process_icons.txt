@@ -2,7 +2,7 @@
 #
 # One entry per line: a glyph, a colour, then the programs it stands for.
 #   glyph    shell git build agent arch chevrons steps brackets pillars zigzag diamond legs test logs folder bench node remote vm python go ruby java k8s
-#            editor db monitor cloud container run
+#            editor db monitor cloud container run, or monogram- followed by one or two letters
 #   colour   #RRGGBB, the hue of the tile
 #   program  the bare executable name, lower case (no directory, no login dash, no extension);
 #            `cargo+test` is the program `cargo` run with the subcommand `test`: it takes this
@@ -23,7 +23,10 @@ shell   #4a9d6b  sh bash zsh fish dash ksh tcsh csh nu nushell elvish xonsh pwsh
 git     #ef6a3a  git lazygit tig gitui gh jj
 folder  #3b82f6  ls eza lsd tree yazi ranger nnn lf mc broot fd
 test    #2fa36b  pytest jest vitest nextest tox rspec mocha phpunit ctest playwright cypress cargo+test cargo+nextest go+test npm+test pnpm+test yarn+test bun+test deno+test dotnet+test mvn+test gradle+test
-build   #c98636  cargo make cmake ninja bazel xcodebuild rustc gcc clang tsc webpack vite
+build       #c98636  make cmake ninja bazel xcodebuild webpack vite
+monogram-rs #c98636  cargo rustc rustup rustfmt rust-analyzer
+monogram-cc #c98636  gcc clang
+monogram-ts #417ac6  tsc ts-node
 logs    #2a9bb8  tail less more bat journalctl multitail
 bench   #e0538f  hyperfine perf criterion wrk
 agent   #8b5cf6  agent
@@ -33,21 +36,23 @@ agent   #8b5cf6  agent
 # a kind another built-in glyph or hue, or a new kind a mark, add a line in `ui.process_icons`.
 # A kind in no line gets the common `agent` glyph. A kind named like a program that has its own
 # entry (`make`, `go`) gets that entry's glyph.
-arch    #c46a3c  claude
+monogram-cl #c46a3c claude
 monogram-cx #4a64d4 codex
-steps   #2d8fc4  copilot gh-copilot
-brackets #2f9e8a opencode
-pillars #cf5a93  gemini
-zigzag  #d0a02a  amp
-diamond #58a24b  droid
-legs    #7d6fc4  pi
-node    #5b9a3c  node npm npx yarn pnpm bun bunx deno
+monogram-cp #2d8fc4 copilot gh-copilot
+monogram-oc #2f9e8a opencode
+monogram-gm #cf5a93 gemini
+monogram-am #d0a02a amp
+monogram-dr #58a24b droid
+monogram-pi #7d6fc4 pi
+monogram-nd #5b9a3c node npm npx yarn pnpm
+monogram-bn #98714f bun bunx
+monogram-dn #64748b deno
 remote  #64748b  ssh mosh telnet sftp scp
 vm      #64748b  qemu vagrant multipass
-python  #3f7fbf  python python3 ipython uv pip pip3 poetry
-go      #1aa7b0  go
-ruby    #cf3f5a  ruby irb bundle rails
-java    #b5683a  java gradle mvn
+monogram-py #3f7fbf python python3 ipython uv pip pip3 poetry
+monogram-go #1aa7b0 go
+monogram-rb #cf3f5a ruby irb bundle rails
+monogram-jv #b5683a java javac gradle mvn
 k8s     #4f5bd5  kubectl k9s helm kubectx kubens stern minikube kind
 editor  #8f9b2e  vim nvim hx nano emacs micro kak
 db      #a1476b  psql mysql sqlite3 redis-cli mongosh duckdb
@@ -56,15 +61,15 @@ cloud   #b06ad4  aws gcloud az terraform tofu pulumi
 container #2a8fd6 docker podman
 
 # What a shell at its prompt shows, from the files in its folder (nearest folder wins).
-@marker Cargo.toml       build
-@marker package.json     node
-@marker pyproject.toml   python
-@marker requirements.txt python
-@marker setup.py         python
-@marker go.mod           go
-@marker Gemfile          ruby
-@marker pom.xml          java
-@marker build.gradle     java
+@marker Cargo.toml        monogram-rs
+@marker package.json      monogram-nd
+@marker pyproject.toml    monogram-py
+@marker requirements.txt  monogram-py
+@marker setup.py          monogram-py
+@marker go.mod            monogram-go
+@marker Gemfile           monogram-rb
+@marker pom.xml           monogram-jv
+@marker build.gradle      monogram-jv
 @marker Dockerfile       container
 @marker compose.yaml     container
 @marker *.tf             cloud
