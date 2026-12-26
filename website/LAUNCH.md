@@ -1,8 +1,7 @@
 # Launch checklist
 
 Short and factual. Build details are in [README.md](README.md). The production domain is `https://seyal.sh`.
-Cloudflare manages its DNS; GitHub Pages has no custom domain configured yet. The production build remains gated
-on native review of the name spellings below.
+Cloudflare Pages project `seyal-prod` serves the domain. The public build uses only the canonical name and its documented Tamil source word.
 
 ## Build inputs
 
@@ -30,12 +29,7 @@ effective at the host root, so a custom domain is required for them.
 | GitHub Pages | none (meta CSP and redirect stubs only; no response headers) | Settings, Pages, custom domain; DNS A/AAAA or CNAME as GitHub shows; tick Enforce HTTPS. Set the repository variables `SITE_URL` and `BASE_PATH` (empty). |
 | nginx | `deploy/nginx.conf` | Include it in the `server` block, serve `out/`. |
 
-For `seyal.sh`, keep the existing GitHub Pages workflow. After the language review gate passes:
-
-1. Set `seyal.sh` as the repository's Pages custom domain. GitHub must know the domain before DNS points at it.
-2. In Cloudflare DNS, replace any conflicting apex records with GitHub Pages' current apex records from [GitHub's custom-domain instructions](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site). Use DNS-only records while GitHub checks the domain and issues its certificate. Add `www` as directed there if it should redirect to the apex. Verify the effective DNS rather than assuming Cloudflare's proxied IPs identify the origin.
-3. Set repository variables `SITE_URL=https://seyal.sh` and `BASE_PATH` to an empty string, then run the Pages workflow and enable Enforce HTTPS once GitHub has issued the certificate.
-4. Check the live home, Download, docs, sitemap and `/.well-known/security.txt`, then set `SECURITY_TXT_URL` for the weekly freshness job.
+For `seyal.sh`, build the full site with `SITE_URL=https://seyal.sh BASE_PATH='' HOST_TARGET=cloudflare npm run build` and upload the contents of `out/` to `seyal-prod`. The custom domain is already attached. Check the live home, Download, docs, sitemap and `/.well-known/security.txt`, then set `SECURITY_TXT_URL` for the weekly freshness job. Release-based deployment remains tracked in #685.
 
 ## Analytics (default off)
 
@@ -46,10 +40,7 @@ privacy text before enabling it. A build counts only on the host of `SITE_URL`.
 
 ## Language review gate
 
-All 64 entries in `site/langs.ts` are `reviewed: false`. `scripts/launch-gate.mjs` runs in `prebuild` and fails the build when `SITE_URL`
-is a production host (not localhost, example.*, `*.github.io`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`) and any entry is
-unreviewed. After a native speaker confirms an entry set `reviewed: true` (and update the matching assertion in `tests/langs.test.ts`),
-or remove the entry. `ALLOW_UNREVIEWED_LANGS=1` overrides it on purpose and is printed in the build log.
+The public hero reads `site/public-langs.ts`, which contains only `Seyal` and the Tamil source word `செயல்` (Tamil Lexicon, p. 1604). The 64 proposed spellings in `site/langs.ts` stay out of the public browser bundle. `scripts/launch-gate.mjs` checks the public list on production builds and rejects any additional unreviewed spelling. After native-speaker review, add a spelling to the public list with `reviewed: true`. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate on purpose and is printed in the build log; leave it unset for production.
 
 The Tamil saying stays off the page until the owner confirms its spelling.
 
@@ -64,9 +55,7 @@ The Tamil saying stays off the page until the owner confirms its spelling.
 
 ## Rollback
 
-`pages.yml` deploys on every push to `main` that touches `website/`. Roll back with `git revert <commit>` and let it redeploy, or re-run
-the Pages workflow on an earlier commit. The Starlight site is the commit before the cutover. On a host change keep the old URL
-serving redirects for at least one release cycle.
+Cloudflare Pages keeps previous deployments. Roll back `seyal-prod` to the last verified deployment in its dashboard, then restore the source in a follow-up PR. The separate GitHub Pages workflow continues to serve the interim docs address.
 
 ## Search engines
 

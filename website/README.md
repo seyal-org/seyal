@@ -20,12 +20,7 @@ changing it, and use the same value for the build and for `npm run e2e`); `make 
 
 ## Hosting
 
-`SITE_URL` and `BASE_PATH` are build inputs; `pages.yml` reads them from the repository variables of the same names. With neither
-set it deploys to the interim address `https://seyal-org.github.io/seyal/` (the address the Astro docs used), so readers see no
-change at cutover. The production domain is `https://seyal.sh`; its DNS is managed in Cloudflare, but GitHub Pages has
-no custom domain configured yet. Once the launch gate passes, set `SITE_URL` to that origin, leave `BASE_PATH` empty,
-and configure the Pages custom domain and Cloudflare DNS. A production host also has to pass the language launch gate
-(`scripts/launch-gate.mjs`, LAUNCH.md). Rollback: revert the cutover commit and Pages redeploys the Starlight site from `main`.
+`SITE_URL`, `BASE_PATH`, and `HOST_TARGET` are build inputs. The full static export for `https://seyal.sh` is built with an empty base path and `HOST_TARGET=cloudflare`, then uploaded to Cloudflare Pages project `seyal-prod`. The existing GitHub Pages workflow serves the interim docs address separately. The production language gate checks only spellings in the public hero (`scripts/launch-gate.mjs`, LAUNCH.md). Release-based deployment is tracked in #685.
 
 ## Run, build, preview
 
@@ -79,9 +74,7 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   takes over. A change of device pixel ratio (`resolution` media query) rebuilds the canvas; scrolling hides the tooltip.
   Names whose glyphs this machine lacks (the missing-glyph box, or nothing) are left out of the drawing by
   `isMissingGlyph` in `atlas.ts` and stay in the list. Forced colours: the canvas is hidden and the word is plain text.
-- **Names.** `site/langs.ts` is the only data (typed, 64 entries; the zod schema in `site/langs-schema.ts` runs when the page is
-  built and in the unit tests, and is not shipped to the browser). The hero shows one `<details>` list with `lang` on every
-  name and `dir="rtl"` for right-to-left scripts. It replaces the mockup's visually hidden list.
+- **Names.** The public hero loads only `site/public-langs.ts`: the canonical `Seyal` spelling and Tamil `செயல்`, its documented source word. The 64 candidate spellings remain in `site/langs.ts` for later native-speaker review and do not ship in the browser bundle.
 - **Brand assets** come from `scripts/make-icon.py` (repo root) and `scripts/make-wordmark.mjs`; see `ASSETS.md`.
 - **Checks specific to this slice** (`e2e/hero.spec.ts`): no-JS content, non-blank canvas pixels, h1 is the largest contentful
   paint, zero rAF and zero draws over 3 s at idle, context loss, missing WebGL2, motion off, pointer tooltip, resize, keyboard,
@@ -215,8 +208,8 @@ One list of everything that differs from `PRODUCTION-PLAN.md` or was decided dur
 - Visual baselines (2026-12-23): linux/amd64 pinned container, see Visual regression.
 - Blog (owner decision): off for launch behind `BLOG_ENABLED` (Feature switches).
 - Home (2026-12-23): the v7 section "One checkout per change" is **not** built. The docs support worktrees and review (`terminal/test-in-a-worktree`, `terminal/git-review`) and the Features page covers them with their status chips, but a Home section needs its own claim, demo and wording review against those docs, and an unreviewed claim on the front page is worse than the omission. Add it as a typed claim plus demo in a separate change.
-- Hosting (cutover): the Next export deploys to the interim Pages address (`/seyal`) with no configuration, so the existing docs URLs keep working through the redirect stubs; `SITE_URL` and `BASE_PATH` repository variables move it to a custom domain. See Hosting.
-- Launch gate: a production-host build fails while any `site/langs.ts` entry is `reviewed:false` (`scripts/launch-gate.mjs`); `*.github.io`, preview hosts and localhost are exempt, `ALLOW_UNREVIEWED_LANGS=1` overrides.
+- Hosting: the GitHub Pages workflow serves the interim docs address (`/seyal`) through redirect stubs. The production export for `seyal.sh` is uploaded separately to Cloudflare Pages project `seyal-prod` with `HOST_TARGET=cloudflare` and an empty base path. See Hosting.
+- Launch gate: a production-host build fails if the published list contains an unreviewed spelling beyond the canonical brand and Tamil source word (`scripts/launch-gate.mjs`); `ALLOW_UNREVIEWED_LANGS=1` overrides.
 - Update-check wording (2026-12-23): the site, the FAQ and the docs now say the update check is the one network call Seyal makes by itself (on request, or daily if `update.auto_check` is on, which is off by default); this follows `crates/seyal-term/src/update.rs`.
 - Not built: `docs/index.json`, sitemap index with child files, `humans.txt` (the plan skips it), `/agents.md` (not in the plan), per-post OG images.
 
