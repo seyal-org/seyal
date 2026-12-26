@@ -201,11 +201,15 @@ impl Model {
         for id in ids.iter().skip(2) {
             stack = Node::Split {
                 dir: stack_dir,
-                ratio: 1.0 / (ids.len() - 1) as f32,
+                ratio: 0.5,
                 a: Box::new(stack),
                 b: Box::new(Node::Pane { pane: id.clone() }),
             };
         }
+        // The chain above is left-leaning, so a flat `1/(n-1)` ratio gives the panes wildly
+        // unequal shares (the deepest pane keeps half the stack). Setting each split's ratio from
+        // its pane counts makes every stacked pane the same size.
+        stack.equalize_area();
         t.previous_root = Some(root);
         t.root = Some(Node::Split {
             dir: master_dir,

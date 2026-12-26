@@ -512,3 +512,38 @@ fn the_default_cursor_never_overrides_a_shape_the_program_chose_first() {
     let _ = std::fs::remove_file(&answered);
     let _ = rt.shutdown(Duration::from_secs(1));
 }
+
+#[test]
+fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
+    // SYS-02: when the program is not reading, typed input is refused with `busy` so the caller
+    // knows it was not delivered, rather than the queue dropping it and the action reporting ok.
+    let rt = Runtime::new();
+    let made = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "stty raw -echo; sleep 30"]}),
+        )
+        .unwrap();
+    let sid = made["session"].as_str().unwrap().to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let big = "x".repeat(8192);
+    let mut saw_busy = false;
+    while Instant::now() < deadline {
+        match rt.call("session.send_text", json!({"session": sid, "text": big})) {
+            Ok(_) => {}
+            Err(e) => {
+                assert_eq!(
+                    e.code, "busy",
+                    "unexpected error: {} / {}",
+                    e.code, e.message
+                );
+                saw_busy = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(saw_busy, "send_text never surfaced the full input queue");
+    let _ = rt.shutdown(Duration::from_secs(1));
+}

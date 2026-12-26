@@ -873,6 +873,13 @@ impl Session {
         self.input_gauge.dropped()
     }
 
+    /// Whether the PTY input queue can still accept a chunk. False means the program is not
+    /// reading and its input buffer is full, so the next write would be dropped; callers use this
+    /// to refuse input up front instead of losing it silently.
+    pub fn input_has_room(&self) -> bool {
+        self.input_gauge.has_room(1)
+    }
+
     pub fn mouse(&self, event: MouseEvent) {
         self.send(Msg::Mouse(event));
     }

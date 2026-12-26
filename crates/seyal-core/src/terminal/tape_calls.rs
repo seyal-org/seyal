@@ -284,6 +284,7 @@ impl Runtime {
                 let (page, hist) = (g.len() as i32, i32::MAX / 4);
                 if mv.scroll != 0 {
                     let sc = mv.scroll;
+                    let before_offset = snap.screen.scroll.offset;
                     s.scroll(if sc <= -hist {
                         Scroll::Top
                     } else if sc >= hist {
@@ -295,6 +296,13 @@ impl Runtime {
                     // Re-read so the view and the text reflect the scrolled viewport.
                     let before = snap.generation;
                     s.wait_change(before, Duration::from_millis(300));
+                    let after = s.snapshot();
+                    let g2 = copymode::grid(&after.screen);
+                    // Scrolling up raises the offset and pushes existing content down, so the
+                    // anchor must move by the same amount to stay on the text it was set on.
+                    let delta = after.screen.scroll.offset as i64 - before_offset as i64;
+                    c.shift_anchor(delta, g2.len());
+                    return Ok(self.mode_view(id, &g2, c, scrolled));
                 }
                 let g2 = copymode::grid(&s.snapshot().screen);
                 Ok(self.mode_view(id, &g2, c, scrolled))

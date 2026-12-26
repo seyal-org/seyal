@@ -12,6 +12,16 @@ impl Model {
         }
         let new = self.pane_id_for(session)?;
         let tab = self.tab_of_pane(target)?;
+        // Refuse a split that would nest the tree too deeply: splitting `target` places the new
+        // pane one level below it, and a tree past MAX_SPLIT_DEPTH makes `layout.get` exceed the
+        // protocol's JSON depth limit and become unreadable.
+        if let Some(depth) = tab.root.as_ref().and_then(|r| r.depth_of(target))
+            && depth + 1 > MAX_SPLIT_DEPTH
+        {
+            return Err(LayoutError::Invalid(format!(
+                "split would nest deeper than {MAX_SPLIT_DEPTH} levels"
+            )));
+        }
         let ok = tab
             .root
             .as_mut()

@@ -270,6 +270,11 @@ pub const MAX_NAME: usize = 128;
 /// Longest pane title, in bytes.
 pub const MAX_TITLE: usize = 256;
 
+/// Deepest a split tree may nest. Each level adds JSON nesting to `layout.get`; past the
+/// protocol's `MAX_JSON_DEPTH` (64) the reply becomes unreadable, so this stays well under it. A
+/// split beyond this depth is refused rather than left to break serialization.
+pub const MAX_SPLIT_DEPTH: usize = 32;
+
 /// Cuts `s` to at most `max` bytes on a character boundary.
 fn clamp(s: &mut String, max: usize) {
     if s.len() > max {
@@ -375,6 +380,58 @@ mod tests {
         assert_eq!(m.panes.iter().find(|p| p.id == p1).unwrap().session, "s1");
         assert_eq!(m.panes.iter().find(|p| p.id == p2).unwrap().session, "s2");
         assert!(m.retile_pane(&p1, &p2, "diagonal").is_err());
+    }
+
+    #[test]
+    fn split_is_refused_past_the_depth_cap_and_layout_stays_serializable() {
+        let (mut m, _, t, p1) = model();
+        // Split the freshly created pane repeatedly; each split goes one level deeper.
+        let mut target = p1;
+        for i in 0..MAX_SPLIT_DEPTH {
+            target = m
+                .split(&target, Dir::Right, 0.5, &format!("s{i}"))
+                .unwrap_or_else(|e| panic!("split {i} should fit: {e:?}"));
+        }
+        // The next split would exceed the cap and is refused, leaving the model unchanged.
+        let panes_before = m.panes.len();
+        assert!(matches!(
+            m.split(&target, Dir::Right, 0.5, "overflow"),
+            Err(LayoutError::Invalid(_))
+        ));
+        assert_eq!(
+            m.panes.len(),
+            panes_before,
+            "refused split must not add a pane"
+        );
+        // The deepest tree the cap allows still serializes within the protocol's JSON depth limit.
+        let root = m
+            .workspaces
+            .iter()
+            .flat_map(|w| &w.tabs)
+            .find(|tab| tab.id == t)
+            .and_then(|tab| tab.root.as_ref())
+            .unwrap();
+        let bytes = serde_json::to_vec(root).unwrap();
+        assert!(
+            !seyal_protocol::limits::json_too_deep(&bytes, seyal_protocol::limits::MAX_JSON_DEPTH),
+            "layout tree nests within the protocol JSON depth limit"
+        );
+    }
+
+    #[test]
+    fn master_stack_sizes_the_stacked_panes_evenly() {
+        let (mut m, _, t, p1) = model();
+        let p2 = m.split(&p1, Dir::Right, 0.5, "s2").unwrap();
+        let p3 = m.split(&p2, Dir::Down, 0.5, "s3").unwrap();
+        let p4 = m.split(&p3, Dir::Down, 0.5, "s4").unwrap();
+        m.set_master_stack(&t, 0.5).unwrap();
+        let rects = m.tab_rects(&t).unwrap();
+        let h = |id: &str| rects.iter().find(|(pid, _)| pid == id).unwrap().1[3];
+        let (h2, h3, h4) = (h(&p2), h(&p3), h(&p4));
+        assert!(
+            (h2 - h3).abs() < 1e-5 && (h3 - h4).abs() < 1e-5,
+            "stacked panes should be equal height, got {h2} {h3} {h4}"
+        );
     }
 
     #[test]
