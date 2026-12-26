@@ -25,7 +25,7 @@ pub const SPECS: &[ActionSpec] = &[
         name: "integration.inventory",
         description: "Known agent harnesses (source: builtin or manifest): installed path, optional version (versions:true runs `<exe> --version` for a caller with control; a read caller gets the last answer kept), resume support, hook support. Nothing is marked qualified",
         scope: "read",
-        params: "{versions?}",
+        params: "{versions?:bool}",
     },
     ActionSpec {
         name: "integration.hook_snippet",

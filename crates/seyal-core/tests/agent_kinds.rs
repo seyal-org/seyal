@@ -728,7 +728,7 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
         );
         file(
             &home_bin.join(TOOL),
-            "#!/usr/bin/env seyal-fixture-agent-interpreter\ncase \"$1\" in\n             --version) echo fixture-agent-1;;\n             --help) echo 'Fixture agent help with a documented --model option';;\n             servers) if test -f \"$HOME/registered-agent\"; then /bin/cat \"$HOME/registered-agent\"; fi;;\n             attach) printf '%s\\n' \"$2: $4\" > \"$HOME/registered-agent\";;\n             detach) /bin/rm \"$HOME/registered-agent\";;\n             *) printf 'fixture agent started\\n'; exec /bin/sleep 30;;\n             esac\n",
+            "#!/usr/bin/env seyal-fixture-agent-interpreter\ncase \"$1\" in\n             --version) echo fixture-agent-1 >&2;;\n             --help) echo 'Fixture agent help with a documented --model option' >&2;;\n             servers) if test -f \"$HOME/registered-agent\"; then /bin/cat \"$HOME/registered-agent\"; fi;;\n             attach) printf '%s\\n' \"$2: $4\" > \"$HOME/registered-agent\";;\n             detach) /bin/rm \"$HOME/registered-agent\";;\n             *) printf 'fixture agent started\\n'; exec /bin/sleep 30;;\n             esac\n",
         );
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
@@ -794,7 +794,7 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
         "read scope ran the shell"
     );
 
-    let inventory = call("integration.inventory", json!({}));
+    let inventory = call("integration.inventory", json!({"versions": true}));
     let row = inventory["harnesses"]
         .as_array()
         .unwrap()
@@ -802,6 +802,7 @@ fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
         .find(|row| row["kind"] == "zeta")
         .unwrap();
     assert_eq!(row["path"], json!(home_bin.join(TOOL)));
+    assert_eq!(row["version"], "fixture-agent-1");
     let warm = read_inventory();
     assert!(
         warm["harnesses"]
