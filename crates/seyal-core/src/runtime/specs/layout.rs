@@ -49,7 +49,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
         name: "pane.restore",
         description: "Start a fresh shell for a restored pane",
         scope: "control",
-        params: "{pane, argv?, cols?, rows?, cwd?, scheme?:alternating|spiral|longest_side|aspect_sensitive}",
+        params: "{pane, argv?, cols?, rows?, cwd?, scheme?:alternating|spiral|longest_side|aspect_sensitive, expected_missing_session?:string}",
     },
     ActionSpec {
         name: "pane.split",
