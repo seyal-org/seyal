@@ -62,7 +62,7 @@ Each pane's state is on `session.list` as `continuity`. An automatically started
 
 ### Choose what reopens in a pane
 
-Open the pane’s **Configure Recovery** action from the palette row menu, or find **Configure Pane Recovery** in the palette. For a command, enter its arguments as a JSON array such as `["npm", "run", "dev"]`. You can choose a folder or use the pane’s saved folder. For an agent conversation, enter a supported agent type and its conversation ID. You can also enter the ID of a trusted resume record reported for that pane. Fill in one choice, review it in the form, then choose **Save Recovery**. Opening Seyal after a service stop or reboot recreates the pane and starts the selected program. To stop automatic recovery for the pane, open the same action, enable **Turn Off**, and choose **Save Recovery**. (**Not in release 2026.12.16**)
+Open the pane’s **Configure Recovery** action from the palette row menu, or find **Configure Pane Recovery** in the palette. For a command, enter its arguments as a JSON array such as `["npm", "run", "dev"]`. Leave the folder blank to use the pane’s working folder. For an agent conversation, enter a supported agent type and its conversation ID. You can also enter the ID of a trusted resume record reported for that pane. Fill in one choice, review it in the form, then choose **Save Recovery**. Opening Seyal after a service stop or reboot recreates the pane and starts the selected program. To stop automatic recovery for the pane, open the same action, enable **Turn Off**, and choose **Save Recovery**. (**Not in release 2026.12.16**)
 
 | Example | Availability |
 | --- | --- |

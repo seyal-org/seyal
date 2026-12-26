@@ -382,8 +382,13 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
             "automatic recovery requires a plain local pane",
         ));
     }
+    let current_folder = || {
+        rt.get(&pane.session)
+            .and_then(|session| crate::runtime::state::verified_cwd(&session))
+            .or(pane.cwd)
+    };
     let (choice, argv, cwd) = if let Some(argv) = args.argv {
-        (Choice::Program, argv, args.cwd.or(pane.cwd))
+        (Choice::Program, argv, args.cwd.or_else(current_folder))
     } else if let Some(id) = args.record {
         let g = rt.more.core.d.locked();
         let record = g
@@ -415,7 +420,11 @@ pub(super) fn configure(rt: &Runtime, p: Value) -> CallResult {
                 "no supported native resume command for this kind or id",
             )
         })?;
-        (Choice::Native { kind, id }, argv, args.cwd.or(pane.cwd))
+        (
+            Choice::Native { kind, id },
+            argv,
+            args.cwd.or_else(current_folder),
+        )
     };
     let cwd =
         cwd.ok_or_else(|| err("invalid_params", "provide the program's working directory"))?;
