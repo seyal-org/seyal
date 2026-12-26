@@ -20,9 +20,8 @@ changing it, and use the same value for the build and for `npm run e2e`); `make 
 
 ## Hosting
 
-Cloudflare Pages serves the static export. `dev.seyal.sh` follows `main` and requires Cloudflare Access.
-`seyal.sh` follows the last successful website deployment from a published beta or stable release tag.
-Both read from this directory. Keep docs changes on `main` and merge the release docs before tagging.
+Cloudflare Pages serves `seyal.sh` from the last successful website deployment of a published beta or stable release tag.
+Merge docs changes to `main` before tagging and use the local preview below to review them before release.
 The last GitHub Pages snapshot remains available during cutover. See [LAUNCH.md](LAUNCH.md) for setup and rollback.
 
 ## Run, build, preview

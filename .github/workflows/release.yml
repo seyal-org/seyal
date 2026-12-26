@@ -349,7 +349,7 @@ jobs:
 
   website:
     needs: publish
-    if: inputs.channel != 'alpha'
+    if: inputs.channel == 'beta' || inputs.channel == 'stable'
     permissions:
       contents: read
       issues: read

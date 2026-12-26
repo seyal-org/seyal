@@ -41,7 +41,7 @@ CARGO = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(build|check|clippy|test|run|install
 
 GOOD_PAGES_WF = """name: pages
 on:
-  workflow_dispatch:
+  workflow_call:
 jobs:
   deploy:
     runs-on: ubuntu-latest

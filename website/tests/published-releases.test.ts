@@ -13,8 +13,9 @@ const beta = 'v0.2.0-beta.10';
 const stable = 'v0.2.0';
 const workflowPath = new URL('../../.github/workflows/pages.yml', import.meta.url);
 type Step = { name?: string; run?: string; shell?: string; uses?: string };
-type Job = { steps: Step[] };
-const workflow: { jobs: Record<string, Job> & { deploy: Job } } = parse(readFileSync(workflowPath, 'utf8'));
+type Job = { if?: string; steps: Step[] };
+const workflow: { on: Record<string, unknown>; jobs: Record<string, Job> & { deploy: Job } } =
+  parse(readFileSync(workflowPath, 'utf8'));
 const publication = (tag: string, extra: Record<string, unknown> = {}) => ({
   tag_name: tag,
   html_url: `https://github.com/seyal-org/seyal/releases/tag/${tag}`,
@@ -112,7 +113,19 @@ it('runs the Pages publication step with paginated API results and stops on an A
   }
 });
 
-it('keeps the site build on the deploy runner and checks Access before the only upload', () => {
+it('deploys through the beta and stable publication job and requires the production readiness switch', () => {
+  expect(Object.keys(workflow.on)).toEqual(['workflow_call']);
+  expect(workflow.jobs.deploy.if).toContain("vars.CLOUDFLARE_PRODUCTION_READY == '1'");
+  const path = new URL('../../.github/workflows/release.yml', import.meta.url);
+  const release: { jobs: { website: { needs: string; if: string; uses: string } } } = parse(readFileSync(path, 'utf8'));
+  expect(release.jobs.website).toMatchObject({
+    needs: 'publish',
+    if: "inputs.channel == 'beta' || inputs.channel == 'stable'",
+    uses: './.github/workflows/pages.yml',
+  });
+});
+
+it('keeps the site build on the deploy runner and validates the project before upload', () => {
   const steps = Object.values(workflow.jobs).flatMap((job) => job.steps);
   expect(steps.filter((step) => step.uses?.includes('artifact'))).toEqual([]);
   const deploy = workflow.jobs.deploy.steps;

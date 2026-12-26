@@ -1,35 +1,20 @@
 # Launch checklist
 
-Write website and documentation changes on `main`. GitHub Actions builds each update for the private
-`https://dev.seyal.sh` site. When a beta or stable release is published by **Release Seyal**, the same workflow
-builds `https://seyal.sh` from the release tag. The public site keeps serving its last deployment between releases.
-Contributor-only alpha releases do not deploy the public site.
+Merge website and documentation changes to `main`. After **Release Seyal** publishes a beta or stable
+release, it builds and deploys `https://seyal.sh` from that release tag. Between releases the public site
+serves the last successful deployment. Use the local build in [README.md](README.md) to review changes.
 
 ## One-time setup
 
-1. Create two Cloudflare Pages [Direct Upload projects](https://developers.cloudflare.com/pages/get-started/direct-upload/), both
-   with their Pages production branch set to `main`. This is a deployment label for the two projects.
-   For example, use `seyal-dev` and `seyal-prod`. Create the dev project with a harmless placeholder page.
-2. In the dev project, attach `dev.seyal.sh` under **Custom domains** and wait for it to become active.
-   Then use [Cloudflare's Access instructions](https://developers.cloudflare.com/pages/platform/known-issues/#enable-access-on-your-pagesdev-domain)
-   to protect the custom domain, the project's `pages.dev` host and `*.<project>.pages.dev`. In Zero Trust, verify
-   the wildcard application exists and all three applications cover the entire host. Use an Allow policy
-   for your email address and add testers' addresses as needed. Verify the custom domain, project address and a
-   real preview address prompt for Access sign-in in a signed-out browser. Keep a harmless preview deployment
-   available at that preview address for the CI check. To create one from a folder containing only your
-   placeholder HTML, run `npx wrangler@4.176.1 pages deploy ./placeholder --project-name=seyal-dev --branch=access-check`
-   and use the resulting preview address. This Pages deployment label does not create a Git branch.
-3. In GitHub **Settings → Environments**, create `website-dev` and `website-production` and restrict deployments
-   in both to `main`. For each, add the environment secret `CLOUDFLARE_API_TOKEN` using an account-scoped
-   **Cloudflare Pages: Edit** token. Use separate tokens for independent rotation. Do not paste tokens into issue
-   comments or commit them. The production environment can require a reviewer.
-4. In **Settings → Secrets and variables → Actions → Variables**, set `CLOUDFLARE_ACCOUNT_ID`,
-   `CLOUDFLARE_DEV_PROJECT`, `CLOUDFLARE_PRODUCTION_PROJECT` and `CLOUDFLARE_DEV_PREVIEW_HOST` (the bare preview
-   hostname verified in step 2). Set `CLOUDFLARE_DEV_READY=1` only after Access works on all three hosts.
-   Run **Deploy website** on `main` or wait for the next merge. Before uploading, the deploy job checks the root and
-   `/docs/` on the three configured hosts for Cloudflare Access redirects. These checks sample the policy that you
-   confirmed in the dashboard. Sign in and check the home page and docs.
-5. Before the first public cutover, finish the language review below and resolve the
+1. Create a Cloudflare Pages [Direct Upload project](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+   such as `seyal-prod` with the Pages production branch set to `main`. This Pages deployment label makes the
+   upload the production deployment. GitHub Actions checks out the chosen release tag as build input.
+2. In GitHub **Settings → Environments**, create `website-production` and restrict deployments to `main`.
+   Add the environment secret `CLOUDFLARE_API_TOKEN` using an account-scoped **Cloudflare Pages: Edit** token.
+   The production environment can require a reviewer.
+3. In **Settings → Secrets and variables → Actions → Variables**, set `CLOUDFLARE_ACCOUNT_ID` and
+   `CLOUDFLARE_PRODUCTION_PROJECT`.
+4. Before the first public cutover, finish the language review below and resolve the
    [public website gate](https://github.com/seyal-org/seyal/issues/8) and
    [release gate](https://github.com/seyal-org/seyal/issues/26). Prepare the docs for that release in `main`.
    Set `CLOUDFLARE_PRODUCTION_READY=1`, run **Release Seyal** on `main` for the approved tag, and verify the
@@ -53,7 +38,7 @@ fix from a new release tag.
 | `ANALYTICS_PROVIDER` | `none` (default, no analytics code in any bundle), `console`, `plausible`. Also `ANALYTICS_DOMAIN`, `ANALYTICS_ENDPOINT`, `ANALYTICS_WEB_VITALS_SAMPLE`. |
 | `BLOG_ENABLED` | `1` builds the blog (routes, feeds, nav, sitemap, llms.txt). Default off: the blog is not part of the launch. The code, the post and their tests stay; `make site-blog-check` runs the site with it on. A scheduled rebuild is not needed while it is off. |
 | `GOOGLE_SITE_VERIFICATION`, `BING_SITE_VERIFICATION` | Optional search engine tokens (see Search engines). |
-| `ALLOW_UNREVIEWED_LANGS` | `1` overrides the language launch gate below. CI sets it for the private dev build only. |
+| `ALLOW_UNREVIEWED_LANGS` | `1` overrides the language launch gate below. Leave it unset for public builds. |
 | `SECURITY_TXT_URL` | Repository variable for the weekly freshness job in `ci-extended.yml`; unset skips it. Set it to `https://seyal.sh/.well-known/security.txt` after launch. |
 
 ## Host files
@@ -63,10 +48,10 @@ effective at the host root, so a custom domain is required for them.
 
 | Host | Emitted file | Steps |
 |---|---|---|
-| Cloudflare Pages | `out/_headers`, `out/_redirects` | Connect the repository or upload `out/`. Output directory `website/out`, build `npm ci && npm run build`. Add the custom domain, then DNS (CNAME to `<project>.pages.dev`). |
+| Cloudflare Pages | `out/_headers`, `out/_redirects` | The release workflow builds and uploads `website/out`. Attach the custom domain and follow the DNS instructions above. |
 | Netlify | `out/_headers`, `out/_redirects` (rules are `301!`) | Base `website`, publish `out`. Add the domain, set DNS as Netlify shows. |
 | Vercel | `deploy/vercel.json` | Copy it to `website/vercel.json`. Root directory `website`, output `out`. Add the domain and DNS. |
-| GitHub Pages | none (meta CSP and redirect stubs only; no response headers) | Settings, Pages, custom domain; DNS A/AAAA or CNAME as GitHub shows; tick Enforce HTTPS. Set the repository variables `SITE_URL` and `BASE_PATH` (empty). |
+| GitHub Pages | none (meta CSP and redirect stubs only; no response headers) | The old deployment remains available during cutover. |
 | nginx | `deploy/nginx.conf` | Include it in the `server` block, serve `out/`. |
 
 ## Analytics (default off)
@@ -81,7 +66,7 @@ privacy text before enabling it. A build counts only on the host of `SITE_URL`.
 All 64 entries in `site/langs.ts` are `reviewed: false`. `scripts/launch-gate.mjs` runs in `prebuild` and fails the build when `SITE_URL`
 is a production host (not localhost, example.*, `*.github.io`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`) and any entry is
 unreviewed. After a native speaker confirms an entry set `reviewed: true` (and update the matching assertion in `tests/langs.test.ts`),
-or remove the entry. The private dev build uses `ALLOW_UNREVIEWED_LANGS=1` while review is pending. Public deployment runs the gate without the override.
+or remove the entry. The release workflow requires the language gate to pass.
 
 The Tamil saying stays off the page until the owner confirms its spelling.
 
@@ -97,9 +82,7 @@ The Tamil saying stays off the page until the owner confirms its spelling.
 ## Rollback
 
 Use the production project's [Pages rollback](https://developers.cloudflare.com/pages/configuration/rollbacks/)
-to restore a previous production deployment. Dev follows a revert merged to `main`. Unset the appropriate
-`CLOUDFLARE_*_READY` variable to pause future deploy jobs. If the rollout is halted for an access issue, also
-restore the Access policy before resuming private deployments.
+to restore a previous production deployment. Unset `CLOUDFLARE_PRODUCTION_READY` to pause future deploy jobs.
 
 ## Search engines
 
