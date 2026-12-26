@@ -416,3 +416,13 @@ reason = "An XML namespace name inside a generated image, not an address that is
 where = ["crates/seyal-term/src/links.rs"]
 finds = ["program:osascript"]
 reason = "A file extension that link opening refuses"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/workspace/scopes.rs"]
+finds = ["program:kubectl"]
+reason = "A word that turns into the Kubernetes pill in the palette"
+
+[[not_a_request]]
+where = ["crates/seyal-term/src/cx/quick_paint.rs"]
+finds = ["program:kubectl"]
+reason = "The name of the icon a Kubernetes row shows"
