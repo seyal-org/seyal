@@ -37,6 +37,8 @@ describe('Download page by state', () => {
   });
   it('renders the beta channel only for prerelease-available', () => {
     const out = html(FIXTURES.beta);
+    expect(out).toContain('macOS blocks it on first launch');
+    expect(out.indexOf('macOS blocks it on first launch')).toBeLessThan(out.indexOf('brew install --cask'));
     expect(out).toContain('brew install --cask seyal-org/tap/seyal@beta');
     expect(out).not.toContain('install --cask seyal-org/tap/seyal<');
     expect(out).toContain('shasum -a 256 -c SHA256SUMS');
@@ -69,7 +71,7 @@ describe('Changelog', () => {
   it('shows the no-releases state', () => {
     const out = renderToStaticMarkup(<ChangelogBody releases={[]} />);
     expect(out).toContain('No releases yet.');
-    expect(out).toContain('First public beta');
+    expect(out).toContain('Release assurance');
     expect(out).not.toMatch(INSTALL_LIKE);
   });
   it('lists states without notes for drafts and withdrawn tags', () => {
@@ -86,7 +88,7 @@ describe('Changelog', () => {
 });
 
 describe('release data of this build', () => {
-  it('parses and offers no install path today', () => {
-    expect(deriveDownloadState(RELEASES.releases)).toBe('no-public-release');
+  it('parses and offers the published beta today', () => {
+    expect(deriveDownloadState(RELEASES.releases)).toBe('prerelease-available');
   });
 });

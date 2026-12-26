@@ -1,11 +1,9 @@
 name: Publish docs
-# Builds website/ (Next.js static export, see website/README.md) from main and publishes it with GitHub Pages.
-# Where it is served is set by two repository variables, both optional:
-#   SITE_URL   the origin, for example https://seyal.sh (the planned production domain; not configured yet)
-#   BASE_PATH  the path prefix; empty on a custom domain (read only when SITE_URL is set)
-# With neither set it deploys to the interim address https://seyal-org.github.io/seyal/ (the address the previous docs site used),
-# so nothing changes for readers until the owner sets the variables and the Pages custom domain. A production host also
-# has to pass the language launch gate (website/LAUNCH.md). Rollback: revert the merge commit; Pages redeploys the previous site.
+# Builds website/ (Next.js static export, see website/README.md) from main for the interim GitHub Pages address.
+# Production seyal.sh is served separately by Cloudflare Pages project seyal-prod (website/LAUNCH.md).
+# With SITE_URL and BASE_PATH unset, this workflow deploys to https://seyal-org.github.io/seyal/.
+# The optional variables remain for GitHub Pages host configuration; they do not deploy to Cloudflare.
+# Rollback for this interim address: revert the merge commit and let Pages redeploy.
 # The build job holds read access only; the deploy job is the only place pages: write and id-token: write
 # are allowed (scripts/supply-chain.py checks that).
 on:

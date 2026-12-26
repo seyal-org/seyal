@@ -3,7 +3,7 @@ title: "Install Seyal"
 description: "Install, verify, update, and remove the Apple Silicon desktop app."
 ---
 
-Beta builds are early test releases, listed as pre-releases on the [GitHub releases page](https://github.com/seyal-org/seyal/releases) once published. They are not signed with an Apple Developer ID or notarized, so macOS blocks them on first launch; read the release notes before installing. There is no stable release yet. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
+The [public beta](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.3) is an early test release for Apple Silicon macOS. It is not signed with an Apple Developer ID or notarized, so macOS blocks it on first launch; read the release notes before installing. There is no stable release yet. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
 
 ## Check your Mac
 
@@ -15,7 +15,7 @@ The result must be `arm64`. If it prints `x86_64`, there is no supported desktop
 
 ## Download and install
 
-Public beta and stable releases will each include an app-only ZIP and a SHA-256 checksum on the [GitHub releases page](https://github.com/seyal-org/seyal/releases). Download the ZIP and `SHA256SUMS`, verify the archive, then extract `Seyal.app` and move it to `/Applications`.
+The published beta includes an app-only ZIP and `SHA256SUMS` on its [release page](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.3). Download both, verify the archive, then extract `Seyal.app` and move it to `/Applications`.
 
 ```sh
 cd ~/Downloads
@@ -38,15 +38,11 @@ Beta:
 brew install --cask seyal-org/tap/seyal@beta
 ```
 
-Stable:
-
-```sh
-brew install --cask seyal-org/tap/seyal
-```
+The stable cask has no published release yet.
 
 ## Confirm it works
 
-Seyal opens one window with a shell. After a public release is available, run:
+Seyal opens one window with a shell. After installing the beta, run:
 
 ```sh
 seyal --ctl actions.list

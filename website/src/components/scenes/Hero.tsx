@@ -1,4 +1,6 @@
 import Link from 'next/link';
+import { DOWNLOAD_STATE } from '@site/releases.ts';
+import type { DownloadState } from '@site/releases-schema.ts';
 import { CellField } from './cellfield/CellField';
 import styles from './Hero.module.css';
 
@@ -8,7 +10,12 @@ import styles from './Hero.module.css';
  * The terminal word is CSS text (`.staticWord`) until the WebGL layer has drawn its first frame.
  * The copy avoids unmeasured adjectives (see PRODUCTION-PLAN section 2: "fast" needs a measurement link).
  */
-export function Hero() {
+export function Hero({ releaseState = DOWNLOAD_STATE }: { releaseState?: DownloadState } = {}) {
+  const status = releaseState === 'stable'
+    ? 'Stable release for macOS on Apple Silicon.'
+    : releaseState === 'prerelease-available'
+      ? 'Public beta for macOS on Apple Silicon. Signing and notarization are pending; no stable release yet.'
+      : 'Preview for macOS on Apple Silicon. No public release yet.';
   return (
       <section className={styles.hero} aria-labelledby="hero-title">
         <div className={styles.term}>
@@ -28,7 +35,7 @@ export function Hero() {
         <div className={styles.copy}>
           <h1 id="hero-title">The terminal that keeps your work running.</h1>
           <p className={styles.lede}>
-            A native terminal for macOS. Your shells and builds share one window and keep running when you close it.
+            A native terminal for macOS. Your shells and builds share one window; choose to keep them running when you close it.
           </p>
           <p className={styles.actions}>
             <a className={styles.btn} href="#compare">
@@ -38,7 +45,9 @@ export function Hero() {
               Read the docs
             </Link>
           </p>
-          <p className={styles.fine}>Preview for macOS on Apple Silicon. No public release yet.</p>
+          <p className={styles.fine}>
+            {status}
+          </p>
         </div>
       </section>
   );
