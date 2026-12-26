@@ -2,7 +2,7 @@
 mod common;
 
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     thread,
     time::{Duration, Instant},
@@ -50,13 +50,18 @@ fn call(c: &mut Client, m: &str, p: Value) -> Value {
 }
 
 /// A plain shell pane (no agent in it) and a client holding only its pane token.
-fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
+fn orchestrator(rt: &Arc<Runtime>, sock: &Path) -> (Value, Client) {
     let pane = ok(
         rt,
         "pane.new",
         json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 600"]}),
     );
-    let token = until("token printed", || {
+    let client = pane_caller(rt, sock, &pane);
+    (pane, client)
+}
+
+fn pane_caller(rt: &Arc<Runtime>, sock: &Path, pane: &Value) -> Client {
+    let token = until("pane credential is available", || {
         let t = ok(rt, "session.read", json!({"session": pane["session"]}));
         t["text"]
             .as_str()?
@@ -68,7 +73,26 @@ fn orchestrator(rt: &Arc<Runtime>, sock: &std::path::Path) -> (Value, Client) {
     });
     let mut c = Client::connect(sock).unwrap();
     c.call("core.auth", json!({"token": token})).unwrap();
-    (pane, c)
+    c
+}
+
+fn known_launcher() -> Value {
+    let dir = common::root().join(format!("launcher-{}", common::unique_id()));
+    std::fs::create_dir(&dir).unwrap();
+    let launcher = dir.join("codex");
+    std::os::unix::fs::symlink("/bin/sh", &launcher).unwrap();
+    json!([launcher, "-c", "sleep 600; :"])
+}
+
+fn detected_name(rt: &Arc<Runtime>, pane: &Value) -> String {
+    until("pane agent is detected", || {
+        ok(rt, "agent.list", json!({}))
+            .as_array()?
+            .iter()
+            .find(|agent| agent["pane"] == pane["pane"] && agent["kind"] == "codex")
+            .and_then(|agent| agent["agent"].as_str())
+            .map(String::from)
+    })
 }
 
 #[test]
@@ -249,18 +273,7 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
         "pane.new",
         json!({"argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; exec -a claude sleep 600"]}),
     );
-    let token = until("token printed", || {
-        let t = ok(&rt, "session.read", json!({"session": pane["session"]}));
-        t["text"]
-            .as_str()?
-            .split("TOK=")
-            .nth(1)
-            .and_then(|x| x.split_whitespace().next())
-            .filter(|x| x.starts_with("syt_"))
-            .map(String::from)
-    });
-    let mut c = Client::connect(&sock).unwrap();
-    c.call("core.auth", json!({"token": token})).unwrap();
+    let mut c = pane_caller(&rt, &sock, &pane);
     let detected = until("the pane's agent is recorded", || {
         ok(&rt, "agent.list", json!({}))
             .as_array()?
@@ -300,6 +313,79 @@ fn a_child_started_under_the_panes_detected_agent_is_reachable_by_its_starter() 
         json!({"pane":again["pane"],"confirm":true}),
     );
     let _ = kid;
+}
+
+#[test]
+fn activity_places_detected_agents_under_their_pane_creator() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let lead = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"lead", "kind":"standin", "argv":standin(), "placement":"tab"}),
+    );
+    let mut lead_caller = pane_caller(&rt, &sock, &lead);
+    let intermediate = call(&mut lead_caller, "pane.new", json!({"argv":standin()}));
+    let mut intermediate_caller = pane_caller(&rt, &sock, &intermediate);
+
+    // The same known launcher is used in both panes. An intervening shell and the agent kind
+    // say nothing about who opened either pane.
+    let argv = known_launcher();
+    let child = call(
+        &mut intermediate_caller,
+        "pane.split",
+        json!({"pane":intermediate["pane"], "dir":"down", "argv":argv}),
+    );
+    let manual = ok(&rt, "pane.new", json!({"argv":argv}));
+    let child_agent = detected_name(&rt, &child);
+    let manual_agent = detected_name(&rt, &manual);
+    for (action, agents_key) in [
+        ("activity.state", "/agents"),
+        ("panel.state", "/activity/agents"),
+    ] {
+        let state = ok(&rt, action, json!({"processes":false}));
+        let rows = state.pointer(agents_key).unwrap().as_array().unwrap();
+        let row = |name: &str| rows.iter().find(|a| a["agent"] == name).unwrap();
+        assert_eq!(row(&child_agent)["parent"], "lead");
+        assert!(row(&manual_agent)["parent"].is_null());
+    }
+    let child_record = ok(&rt, "agent.get", json!({"agent":child_agent}));
+    assert!(child_record["parent"].is_null());
+
+    ok(&rt, "agent.close", json!({"agent":"lead", "confirm":true}));
+    let state = ok(&rt, "activity.state", json!({"processes":false}));
+    let child_row = state["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|a| a["agent"] == child_agent)
+        .unwrap();
+    assert!(child_row["parent"].is_null());
+}
+
+#[test]
+fn activity_does_not_assign_panes_to_a_later_agent_in_the_creating_session() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    let (source, mut caller) = orchestrator(&rt, &sock);
+    let argv = known_launcher();
+    let early = call(&mut caller, "pane.new", json!({"argv":argv}));
+    let early_agent = detected_name(&rt, &early);
+
+    // A claim registers an agent in the source pane after the first child was opened.
+    let reported = call(
+        &mut caller,
+        "pane.subagent",
+        json!({"pane":source["pane"], "event":"start", "id":"review"}),
+    );
+    let late = call(&mut caller, "pane.new", json!({"argv":argv}));
+    let late_agent = detected_name(&rt, &late);
+
+    let state = ok(&rt, "activity.state", json!({"processes":false}));
+    let rows = state["agents"].as_array().unwrap();
+    let row = |name: &str| rows.iter().find(|item| item["agent"] == name).unwrap();
+    assert!(row(&early_agent)["parent"].is_null());
+    assert_eq!(row(&late_agent)["parent"], reported["agent"]);
 }
 
 #[test]

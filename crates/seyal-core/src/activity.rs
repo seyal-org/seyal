@@ -20,7 +20,7 @@ use crate::runtime::{ActionSpec, CallResult, Runtime, err, params};
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {
         name: "activity.state",
-        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
+        description: "Everything running: agents (subagents nested; their state is observed or claimed) and running work (managed jobs; the program in front of a terminal's shell, foreground:true, once it has held the terminal for activity.min_age_secs; and processes of a terminal that lead their own process group without being its foreground). An agent row's parent comes from recorded delegation or pane creation. Agents are ranked (needs you, unseen, working, rest) before activity.max_items is applied; counts cover the full list. Rows come those with an owning agent first, jobs before processes in each part, and activity.max_items cuts from the end (a job names no agent: Core has no identity for one). A pure read. processes:false skips the process-table read; processes_available is false when the process table could not be read",
         scope: "read",
         params: "{processes?}",
     },
@@ -624,6 +624,38 @@ impl Runtime {
             let tab = ws.and_then(|w| w.tabs.get(w.active_tab));
             (ws.map(|w| w.id.clone()), tab.map(|t| t.id.clone()))
         };
+        let visible_occupants: HashMap<_, _> = {
+            let records = self.agents.locked();
+            agents
+                .iter()
+                .filter(|agent| agent["process"]["exited"] != true)
+                .filter_map(|agent| {
+                    let name = agent["agent"].as_str()?;
+                    let session = agent["session"].as_str()?;
+                    let record = records
+                        .get(name)
+                        .filter(|record| record.session == session)?;
+                    Some(((session, record.created), name))
+                })
+                .collect()
+        };
+        // Use the creator pinned when a generic pane opened, if that occupant is still
+        // present in this snapshot. The Agent record and its delegation parent stay intact.
+        let pane_parents: HashMap<_, _> = {
+            let tree = self.pane_tree.locked();
+            agents
+                .iter()
+                .filter(|agent| agent["parent"].is_null() && agent["pane"].is_string())
+                .filter_map(|agent| {
+                    let session = agent["session"].as_str()?;
+                    let (creator, created) = tree.activity_creator(session)?;
+                    let parent = visible_occupants
+                        .get(&(creator.as_str(), *created))
+                        .copied()?;
+                    Some((session, parent))
+                })
+                .collect()
+        };
         let mut items: Vec<Value> = agents
             .iter()
             .map(|x| {
@@ -647,9 +679,12 @@ impl Runtime {
                         .collect();
                     (unseen, sub)
                 });
+                let parent = x["parent"]
+                    .as_str()
+                    .or_else(|| pane_parents.get(sid).copied());
                 json!({"agent": name, "kind": x["kind"], "state": x["state"],
                     "source": x["source"], "pane": x["pane"], "session": x["session"],
-                    "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": x["parent"],
+                    "workspace": x["workspace"], "tab": x["tab"]["id"], "parent": parent,
                     "message": x["reported_message"], "wait": x["wait"], "unseen": unseen,
                     "state_secs": x["state_secs"], "subagents": sub,
                     "repo_count": x["repos"].as_array().map_or(0, Vec::len) as u64
