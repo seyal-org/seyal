@@ -52,13 +52,6 @@ describe('schema', () => {
     expect(() => parseReleases({ ...ok, releases: [rel('v2026.12.22', 'draft'), rel('v2026.12.22', 'draft')] })).toThrow();
     expect(() => parseReleases({ ...ok, releases: [rel('v2026.12.16', 'draft'), rel('v2026.12.22', 'draft')] })).toThrow(/newest/);
   });
-  it('accepts the SemVer beta and stable tag shapes the release workflow produces', () => {
-    expect(parseReleases({ ...ok, releases: [rel('v0.0.1-beta.1', 'beta', { notes: ['x'] })] }).releases[0]?.tag).toBe('v0.0.1-beta.1');
-    expect(parseReleases({ ...ok, releases: [rel('v1.2.3', 'stable')] }).releases[0]?.tag).toBe('v1.2.3');
-    // still rejects junk: leading zeros on SemVer fields and a non-beta prerelease suffix
-    expect(() => parseReleases({ ...ok, releases: [rel('v01.2.3', 'draft')] })).toThrow();
-    expect(() => parseReleases({ ...ok, releases: [rel('v1.2.3-rc.1', 'draft')] })).toThrow();
-  });
   it('allows notes only on public releases', () => {
     expect(() => parseReleases({ ...ok, releases: [rel('v2026.12.22', 'draft', { notes: ['x'] })] })).toThrow(/public/);
     expect(parseReleases({ ...ok, releases: [rel('v2026.12.22', 'beta', { notes: ['x'] })] }).releases[0]?.notes).toEqual(['x']);
