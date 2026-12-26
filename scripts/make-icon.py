@@ -7,6 +7,8 @@ the standard library. No fonts, no external assets.
   make-icon.py --svg out.svg           the same geometry as a scalable SVG (website favicon)
   make-icon.py --web-set DIR           the website set: favicon-32.png, favicon.png (48), apple-touch-icon.png (180, opaque),
                                        icon-192.png, icon-512.png, icon-maskable-512.png (full bleed), icon.svg
+  make-icon.py --brand DIR             the logo on its own (SVG and 1024 PNG) and beside the name, for dark
+                                       and light backgrounds
 """
 import os, struct, sys, zlib
 
@@ -95,12 +97,37 @@ def svg_text():
         '</svg>\n'
     )
 
+# The name beside the icon uses the website's monospace stack, so the letter shapes follow the machine
+# that renders it; textLength keeps the width the same everywhere.
+MONO = "ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Monaco, Consolas, monospace"
+NAME_INK = {"dark": "#ececf0", "light": "#1c1c1f"}     # the website's text colours
+
+def lockup_svg(background):
+    """The icon with "seyal" to its right, for a `background` of "dark" or "light"."""
+    tile = 1 - 2 * INSET
+    height, gap, width = 160, 51, 548
+    mark = svg_text().split("\n", 1)[1].rsplit("</svg>", 1)[0]
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+        'role="img" aria-label="Seyal">\n<title>Seyal</title>\n'
+        f'<g transform="scale({height / (1024 * tile):.6f}) translate({-1024 * INSET:g} {-1024 * INSET:g})">\n{mark}</g>\n'
+        f'<text x="{height + gap}" y="114" font-family="{MONO}" font-size="112" font-weight="600" '
+        f'textLength="{width - height - gap}" lengthAdjust="spacingAndGlyphs" fill="{NAME_INK[background]}">seyal</text>\n'
+        '</svg>\n'
+    )
+
 def main(argv):
     global GLYPH
     if argv[:1] == ["--dev"]:            # a development build's icon: amber, to tell the two apart
         GLYPH, argv = DEV_GLYPH, argv[1:]
     if argv[:1] == ["--svg"]:
         open(argv[1], "w").write(svg_text())
+    elif argv[:1] == ["--brand"]:
+        d = argv[1]; os.makedirs(d, exist_ok=True)
+        open(os.path.join(d, "seyal-logo.svg"), "w").write(svg_text())
+        open(os.path.join(d, "seyal-logo-1024.png"), "wb").write(png_bytes(1024))
+        for background in NAME_INK:
+            open(os.path.join(d, f"seyal-logo-name-on-{background}.svg"), "w").write(lockup_svg(background))
     elif argv[:1] == ["--web-set"]:
         d = argv[1]; os.makedirs(d, exist_ok=True)
         for name, size, maskable in (("favicon-32.png", 32, False), ("favicon.png", 48, False),
