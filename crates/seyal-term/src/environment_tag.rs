@@ -30,13 +30,13 @@ pub(super) struct EnvTag {
 
 /// A `panel.state` row's `environment`, bounded like the rest of the row.
 pub(super) fn parse(v: &Value) -> Option<EnvTag> {
-    let name = super::panels::plain(v["name"].as_str()?, 32);
+    let name = crate::app::panels::name(v["name"].as_str()?);
     if name.is_empty() {
         return None;
     }
     let display = v["display"]
         .as_str()
-        .map(|d| super::panels::plain(d, 32))
+        .map(crate::app::panels::name)
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| name.clone());
     Some(EnvTag {

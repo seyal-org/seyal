@@ -865,3 +865,69 @@ fn hosts_that_cannot_be_read_are_not_an_empty_ssh_pill() {
     assert!(titles(&app).iter().any(|t| t == "db"), "{}", said(&app));
     assert!(!said(&app).contains("Could not read"));
 }
+
+/// Anything whose first word is `ssh` can be run, however long its one other word is.
+#[test]
+fn a_long_ssh_address_is_never_cut_and_the_pill_takes_all_of_it() {
+    let address = format!("ops@{}.example", "h".repeat(215));
+    let mut app = palette();
+    app.push_palette_query(&format!("ssh {address}"));
+    app.refilter();
+    app.settle_palette();
+    assert_eq!(pills(&app), ["SSH \u{203a}"]);
+    assert_eq!(app.query, address);
+}
+
+/// A search cut to its limit ranks rows the person did not ask for: none is picked.
+#[test]
+fn a_cut_search_selects_no_row() {
+    let mut app = palette_with(api_hosts());
+    let overlay = |app: &App| app.overlay;
+    for text in [
+        format!("new tab{}zzz", " ".repeat(200)),
+        format!("api-1{}zzz", " ".repeat(200)),
+    ] {
+        app.query.clear();
+        app.push_palette_query(&text);
+        app.refilter();
+        app.settle_palette();
+        assert!(!app.filtered.is_empty(), "rows are still listed");
+        assert_eq!(app.selected, app.filtered.len(), "{:?}", titles(&app));
+        press_unsettled(&mut app, NamedKey::Enter);
+        app.settle_palette();
+        assert_eq!(overlay(&app), Overlay::Palette);
+        assert!(opened_hosts(&app).is_empty());
+    }
+    // An arrow is the person choosing.
+    press_unsettled(&mut app, NamedKey::ArrowDown);
+    assert!(app.selected < app.filtered.len());
+}
+
+/// The pill's own list is not the answer of the search it came from: popping the pill again,
+/// Return waits for the new search.
+#[test]
+fn return_after_a_quickly_made_pill_is_popped_runs_no_row_of_the_pill() {
+    let mut app = palette_with(api_hosts());
+    app.push_palette_query("ssh api");
+    app.refilter();
+    assert!(!pills(&app).is_empty());
+    press_unsettled(&mut app, NamedKey::Escape);
+    assert!(pills(&app).is_empty());
+    press_unsettled(&mut app, NamedKey::Enter);
+    assert!(opened_hosts(&app).is_empty(), "{:?}", opened_hosts(&app));
+}
+
+#[test]
+fn an_unusable_context_is_a_reason_in_the_pill_not_a_row() {
+    let why = "its name is over 253 bytes";
+    let contexts = json!({"contexts": [
+        {"name": "broken", "current": true, "unusable": why},
+        {"name": "fine", "namespace": "web"}], "unusable": 1});
+    let mut app = palette();
+    typing(&mut app, "k8s ");
+    app.cx_answered("kube.contexts", &contexts);
+    assert_eq!(titles(&app)[0], "fine", "{:?}", titles(&app));
+    let said = format!("broken: {why}");
+    assert!(titles(&app).contains(&said), "{:?}", titles(&app));
+    assert_eq!(app.filtered[app.selected]["title"], "fine");
+}

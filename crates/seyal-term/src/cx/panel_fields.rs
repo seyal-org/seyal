@@ -100,12 +100,12 @@ pub(in crate::app) fn record(row: &Value) -> Option<Record> {
     let text = |key: &str| {
         row[key]
             .as_str()
-            .map(|s| plain(s, FIELD_MAX))
+            .map(crate::app::panels::path)
             .filter(|s| !s.is_empty())
     };
     Some(Record {
-        id: plain(row["host_id"].as_str()?, 32),
-        host: plain(row["host"].as_str().unwrap_or(""), 255),
+        id: crate::app::panels::name(row["host_id"].as_str()?),
+        host: crate::app::panels::name(row["host"].as_str().unwrap_or("")),
         user: text("user"),
         port: row["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
         proxy_jump: text("proxy_jump"),
@@ -116,7 +116,7 @@ pub(in crate::app) fn record(row: &Value) -> Option<Record> {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .map(|t| plain(t, 32))
+            .map(crate::app::panels::name)
             .filter(|t| !t.is_empty())
             .take(16)
             .collect(),
@@ -274,7 +274,10 @@ pub(in crate::app) fn check(record: &Record, field: Field, text: &str) -> Check 
                 return Check::Invalid(TAG_RULE);
             }
             let mut tags = record.tags.clone();
-            if tags.iter().any(|t| t.eq_ignore_ascii_case(value)) {
+            if tags
+                .iter()
+                .any(|t| t.to_lowercase() == value.to_lowercase())
+            {
                 return Check::Unchanged;
             }
             tags.push(value.to_owned());
@@ -315,7 +318,7 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
     let text = |key: &str| {
         e.get(key)
             .and_then(Value::as_str)
-            .map(|s| plain(s, FIELD_MAX))
+            .map(crate::app::panels::path)
             .filter(|s| !s.is_empty())
     };
     Some(Effective {
@@ -331,7 +334,7 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
             .and_then(Value::as_array)
             .and_then(|all| all.first())
             .and_then(Value::as_str)
-            .map(|s| plain(s, FIELD_MAX)),
+            .map(crate::app::panels::path),
         through: text("proxy_jump").filter(|j| j != "none"),
     })
 }
@@ -350,7 +353,8 @@ pub(in crate::app) fn keys(reply: &Value) -> Vec<KeyRow> {
         .flatten()
         .filter_map(|k| {
             Some(KeyRow {
-                path: Some(plain(k["file"].as_str()?, FIELD_MAX)).filter(|p| !p.is_empty())?,
+                path: Some(crate::app::panels::path(k["file"].as_str()?))
+                    .filter(|p| !p.is_empty())?,
                 loaded: k["in_agent"] == true,
             })
         })

@@ -550,7 +550,7 @@ fn card(app: &mut App, title: &str, detail: String, action: &str, params: Value,
 
 /// The hosts of `params` that `label` (`None`: their group's) would take out of a protected
 /// label, and that label as it shows.
-fn losing_protection(
+pub(super) fn losing_protection(
     app: &App,
     ids: &[String],
     own: Option<Option<&str>>,
@@ -559,9 +559,11 @@ fn losing_protection(
     let data = &app.cx.view.data;
     let of_group = |group: Option<&str>| {
         let group = group?;
-        data.labels
-            .iter()
-            .find(|l| l.groups.iter().any(|g| g.eq_ignore_ascii_case(group)))
+        data.labels.iter().find(|l| {
+            l.groups
+                .iter()
+                .any(|g| g.to_lowercase() == group.to_lowercase())
+        })
     };
     let mut count = 0;
     let mut name = None;

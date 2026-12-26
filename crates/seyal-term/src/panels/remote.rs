@@ -18,6 +18,8 @@ pub(crate) struct TypedSsh {
     pub typed_id: Option<String>,
     /// False when the command said something a replay would drop.
     pub replay: bool,
+    /// The command said nothing but user, host and port.
+    pub plain: bool,
 }
 
 impl TypedSsh {
@@ -29,6 +31,7 @@ impl TypedSsh {
         Some(Self {
             typed_id,
             replay: typed["replay"] != false,
+            plain: typed["plain"] == true,
             destination: opt(&typed["destination"], 255)?,
             user: opt(&typed["user"], 64),
             port: typed["port"]

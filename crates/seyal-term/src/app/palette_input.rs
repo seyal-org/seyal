@@ -320,6 +320,9 @@ impl App {
         } else if !keep {
             self.selected = palette_rows::first_selectable(&rows);
         }
+        if self.scopes.unselected.as_deref() == Some(self.query.as_str()) {
+            self.selected = rows.len();
+        }
         self.filtered = rows;
         self.force_dirty = true;
         self.scopes_listed();
@@ -906,12 +909,9 @@ impl App {
         self.modifiers.super_key() || self.modifiers.control_key()
     }
 
-    /// The first line of the clipboard, cleaned and bounded.
-    pub(super) fn clipboard_line(&self) -> Option<String> {
-        self.clipboard_first_line(1024)
-    }
-
-    fn clipboard_first_line(&self, most: usize) -> Option<String> {
+    /// What the clipboard holds, for a field to take whole or refuse: bounded, one past what
+    /// any field takes.
+    pub(super) fn clipboard_text(&self) -> Option<String> {
         // Tests read a stand-in, never the person's clipboard.
         #[cfg(test)]
         let text = self.fake_clipboard.clone();
@@ -920,8 +920,8 @@ impl App {
             use crate::clipboard::Clipboard;
             crate::clipboard::RealClipboard.get_text().ok()
         };
-        text.map(|t| form::clean_line(&t, most))
-            .filter(|t| !t.is_empty())
+        text.map(|t| t.chars().take(crate::app::cx::HOLD_MAX + 1).collect())
+            .filter(|t: &String| !t.trim().is_empty())
     }
 
     /// Feeds one key to the form. A held Cmd or Ctrl makes a shortcut: V pastes, A selects the
@@ -931,7 +931,7 @@ impl App {
         let key = if self.chord_held() {
             match key {
                 WinitKey::Character(c) if c.eq_ignore_ascii_case("v") => {
-                    let Some(text) = self.clipboard_line() else {
+                    let Some(text) = self.clipboard_text() else {
                         return;
                     };
                     FormKey::Paste(text)
@@ -966,9 +966,10 @@ impl App {
 
     /// Text from an input method goes to the focused field.
     pub(super) fn form_text(&mut self, text: &str) {
-        let outcome = self.form.as_mut().map_or(Outcome::Nothing, |f| {
-            f.key(FormKey::Text(form::clean_line(text, 1024)))
-        });
+        let outcome = self
+            .form
+            .as_mut()
+            .map_or(Outcome::Nothing, |f| f.key(FormKey::Paste(text.to_owned())));
         self.form_outcome(outcome);
     }
 
@@ -976,8 +977,15 @@ impl App {
     /// command line) stays whole, or is refused rather than cut. Anything else only searches,
     /// and is cut so a huge paste cannot become a huge search.
     pub(super) fn push_palette_query(&mut self, text: &str) {
-        let line = form::clean_line(text, crate::app::cx::HOLD_MAX + 1);
-        if self.scopes_runs(&format!("{}{line}", self.query)) {
+        let most = crate::app::cx::HOLD_MAX + 1;
+        let one = form::one_line(text);
+        let line = form::clean_line(one.as_deref().unwrap_or(text), most);
+        let runs = |line: &str| self.scopes_runs(&format!("{}{line}", self.query));
+        // A plain search may keep the first line of several; a line that runs may not.
+        if one.is_none() && text.lines().any(|l| runs(l.trim_start())) {
+            return self.failed("Not pasted", form::PASTE_ONE);
+        }
+        if runs(&line) {
             if self.query.len() + line.len() > crate::app::cx::HOLD_MAX {
                 return self.failed("Not pasted", crate::app::cx::NOT_ADDED);
             }
@@ -985,13 +993,12 @@ impl App {
         } else {
             let room = SEARCH_QUERY_CHARS.saturating_sub(self.query.chars().count());
             self.query.extend(line.chars().take(room));
+            // The rows then answer something shorter than what was asked: none is picked.
+            if line.chars().count() > room {
+                self.scopes.unselected = Some(self.query.clone());
+            }
         }
         self.scopes_palette_typed();
-    }
-
-    /// The clipboard's first line for the search, which takes a whole command line.
-    pub(super) fn clipboard_query(&self) -> Option<String> {
-        self.clipboard_first_line(crate::app::cx::HOLD_MAX + 1)
     }
 
     /// Keys while the palette list is showing. Returns after handling.
@@ -1022,7 +1029,7 @@ impl App {
         if self.chord_held() {
             // A shortcut is never text; V pastes the first line into the search.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-                && let Some(text) = self.clipboard_query()
+                && let Some(text) = self.clipboard_text()
             {
                 self.push_palette_query(&text);
                 self.refilter();

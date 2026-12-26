@@ -93,10 +93,10 @@ pub(in crate::app) struct Data {
     pub commands: Vec<super::Command>,
 }
 
-fn text(value: &Value, max: usize) -> Option<String> {
+fn text(value: &Value) -> Option<String> {
     value
         .as_str()
-        .map(|s| plain(s, max))
+        .map(crate::app::panels::path)
         .filter(|s| !s.is_empty())
 }
 
@@ -115,13 +115,13 @@ pub(in crate::app) fn typed_from(reply: &Value) -> Vec<Typed> {
         .flatten()
         .filter_map(|h| {
             Some(Typed {
-                id: text(&h["id"], 64)?,
-                display: text(&h["display"], 255)?,
-                host: text(&h["host"], 255).unwrap_or_default(),
-                user: text(&h["user"], 64),
+                id: text(&h["id"])?,
+                display: text(&h["display"])?,
+                host: text(&h["host"]).unwrap_or_default(),
+                user: text(&h["user"]),
                 port: port_of(&h["port"]).unwrap_or(22),
-                key_name: text(&h["key_name"], 96),
-                config_file: text(&h["config_file"], 512).map(|p| file_name(&p)),
+                key_name: text(&h["key_name"]),
+                config_file: text(&h["config_file"]).map(|p| file_name(&p)),
                 other_options: h["other_options"] == true,
                 replay: super::super::hosts::replayable(h),
                 last_ms: h["last_ms"].as_u64().unwrap_or(0),
@@ -132,15 +132,23 @@ pub(in crate::app) fn typed_from(reply: &Value) -> Vec<Typed> {
 
 /// `kube.contexts`' `recent`.
 pub(in crate::app) fn recent_contexts(reply: &Value) -> Vec<KubeRecent> {
+    let listed = |name: &Value, usable: bool| {
+        reply["contexts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|c| c["name"] == *name && c["unusable"].is_null() == usable)
+    };
     reply["recent"]
         .as_array()
         .into_iter()
         .flatten()
         .take(32)
+        .filter(|c| !listed(&c["context"], false) || listed(&c["context"], true))
         .filter_map(|c| {
             Some(KubeRecent {
-                context: text(&c["context"], 128)?,
-                namespace: text(&c["namespace"], 128),
+                context: text(&c["context"])?,
+                namespace: text(&c["namespace"]),
                 last_ms: c["last_ms"].as_u64().unwrap_or(0),
             })
         })
@@ -159,7 +167,7 @@ pub(in crate::app) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(move |c| Some((text(c, 128)?, tag.clone()?)))
+                .filter_map(move |c| Some((text(c)?, tag.clone()?)))
         })
         .collect()
 }
@@ -180,16 +188,16 @@ pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
         .flatten()
         .filter(|c| c["status"] != "skipped")
         .filter_map(|c| {
-            let alias = text(&c["alias"], 255)?;
+            let alias = text(&c["alias"])?;
             let e = &c["effective"];
-            let mut address = text(&e["hostname"], 255).unwrap_or_else(|| alias.clone());
-            if let Some(user) = text(&e["user"], 64) {
+            let mut address = text(&e["hostname"]).unwrap_or_else(|| alias.clone());
+            if let Some(user) = text(&e["user"]) {
                 address = format!("{user}@{address}");
             }
             if let Some(port) = e["port"].as_u64().filter(|p| *p != 22 && *p != 0) {
                 address = format!("{address}:{port}");
             }
-            if let Some(jump) = text(&e["proxy_jump"], 255).filter(|j| j != "none") {
+            if let Some(jump) = text(&e["proxy_jump"]).filter(|j| j != "none") {
                 address = format!("{address} \u{b7} through {jump}");
             }
             Some(ConfigHost {
@@ -219,23 +227,23 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
     if let Some(error) = reply.get("error") {
         return Read::Refused(plain(error["message"].as_str().unwrap_or(""), 200));
     }
-    let Some(display) = text(&reply["display"], 255) else {
+    let Some(display) = text(&reply["display"]) else {
         return Read::Nothing;
     };
     let mut chips = Vec::new();
     for (word, key) in [("user", "user"), ("host", "host")] {
-        if let Some(value) = text(&reply[key], 64) {
+        if let Some(value) = text(&reply[key]) {
             chips.push(format!("{word} {value}"));
         }
     }
     if let Some(port) = reply["port"].as_u64() {
         chips.push(format!("port {port}"));
     }
-    if let Some(key) = text(&reply["key_name"], 48) {
+    if let Some(key) = text(&reply["key_name"]) {
         chips.push(format!("key {key}"));
     }
     // The jump host is what the connection goes through: a person checks it before running.
-    if let Some(jump) = text(&reply["jump"], 96) {
+    if let Some(jump) = text(&reply["jump"]) {
         chips.push(format!("through {jump}"));
     }
     match reply["other_count"].as_u64().unwrap_or(0) {
@@ -245,8 +253,8 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
     }
     Read::Is(Address {
         command: reply["kind"] == "command",
-        host: text(&reply["host"], 255).unwrap_or_default(),
-        user: text(&reply["user"], 64),
+        host: text(&reply["host"]).unwrap_or_default(),
+        user: text(&reply["user"]),
         port: port_of(&reply["port"]),
         plain: reply["kind"] != "command"
             || ["identity_file", "config_file", "jump"]
@@ -254,9 +262,9 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
                 .all(|key| reply[*key].is_null())
                 && reply["other_count"].as_u64().unwrap_or(0) == 0
                 && reply["remote_command"] != true,
-        dotted: text(&reply["host"], 255).is_some_and(|h| h.contains(['.', ':'])),
+        dotted: text(&reply["host"]).is_some_and(|h| h.contains(['.', ':'])),
         display,
         chips,
-        saved_host_id: text(&reply["saved_host_id"], 32),
+        saved_host_id: text(&reply["saved_host_id"]),
     })
 }

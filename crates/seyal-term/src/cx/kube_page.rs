@@ -156,7 +156,7 @@ fn take_contexts(app: &App, value: &Value) {
     listing.listed(value);
     let text = |v: &Value| {
         v.as_str()
-            .map(|s| panels::plain(s, 253))
+            .map(crate::app::panels::name)
             .filter(|s| !s.is_empty())
     };
     let mut recent: Vec<Recent> = value["recent"]
@@ -291,7 +291,7 @@ fn labels(app: &App) -> Vec<(String, EnvTag)> {
             let contexts = label["contexts"].as_array().into_iter().flatten();
             contexts
                 .filter_map(Value::as_str)
-                .map(move |c| (panels::plain(c, 253), tag.clone()))
+                .map(move |c| (crate::app::panels::name(c), tag.clone()))
         })
         .collect();
     app.cx.kube.0.borrow_mut().labels = Some(labels.clone());
@@ -332,7 +332,11 @@ fn own_namespace(context: &Context) -> &str {
 /// The context the panel is about: the one chosen, else the one `connections.show` named, else
 /// the current one, else the first.
 fn selected(app: &App) -> Option<Context> {
-    let shown = shown(app);
+    // An unusable context is listed and nothing more.
+    let shown: Vec<Context> = shown(app)
+        .into_iter()
+        .filter(|c| c.unusable.is_none())
+        .collect();
     let kept = app.cx.kube.0.borrow().selected.clone();
     let asked = app
         .cx
@@ -343,10 +347,19 @@ fn selected(app: &App) -> Option<Context> {
         .flatten()
         .map(str::to_owned)
         .collect::<Vec<_>>();
+    // The very name; else one `connections.show` passed that only one context's name equals but
+    // for upper and lower case.
     let found = kept
         .iter()
         .chain(&asked)
-        .find_map(|name| shown.iter().find(|c| c.name.eq_ignore_ascii_case(name)));
+        .find_map(|name| shown.iter().find(|c| c.name == *name))
+        .or_else(|| {
+            asked.iter().find_map(|name| {
+                let lower = name.to_lowercase();
+                let mut close = shown.iter().filter(|c| c.name.to_lowercase() == lower);
+                close.next().filter(|_| close.next().is_none())
+            })
+        });
     found
         .or_else(|| shown.iter().find(|c| c.current))
         .or_else(|| shown.first())
@@ -709,7 +722,10 @@ fn draw_list(
             colors.text,
             Weight::Medium,
         );
-        let namespace = format!("Namespace {}", own_namespace(context));
+        let namespace = match &context.unusable {
+            Some(why) => format!("Cannot be used: {why}"),
+            None => format!("Namespace {}", own_namespace(context)),
+        };
         words(
             scene,
             [left, ry + 28.0, room, 16.0],
@@ -1184,7 +1200,10 @@ fn stops(app: &App) -> Vec<Focus> {
 }
 
 fn move_context(app: &App, down: bool) {
-    let contexts = shown(app);
+    let contexts: Vec<Context> = shown(app)
+        .into_iter()
+        .filter(|c| c.unusable.is_none())
+        .collect();
     let at = selected(app).and_then(|c| contexts.iter().position(|o| o.name == c.name));
     let Some(at) = at else {
         return;
@@ -1195,6 +1214,11 @@ fn move_context(app: &App, down: bool) {
         at.saturating_sub(1)
     };
     choose(app, &contexts[next].name);
+    // The list's own place of it, unusable rows included.
+    let next = shown(app)
+        .iter()
+        .position(|c| c.name == contexts[next].name && c.unusable.is_none())
+        .unwrap_or(next);
     let mut state = app.cx.kube.0.borrow_mut();
     let room = (state.area[3] - 34.0).max(ROW);
     let top = next as f32 * ROW;
@@ -1319,6 +1343,11 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     true
 }
 
+/// Whether the namespace field is being typed into.
+pub(super) fn takes_text(app: &App) -> bool {
+    app.cx.view.page == Page::Kubernetes && app.cx.kube.0.borrow().focus == Focus::Namespace
+}
+
 /// Typed or pasted text, for the namespace field. False leaves it to the header's search.
 pub(super) fn text(app: &mut App, line: &str) -> bool {
     if app.cx.kube.0.borrow().focus != Focus::Namespace {
@@ -1376,7 +1405,7 @@ pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
     }
     let inside = |r: UiRect| r[2] > 0.0 && contains(r, point);
     if let Some((i, _)) = at.rows.iter().find(|(_, r)| inside(*r)) {
-        if let Some(context) = shown(app).get(*i) {
+        if let Some(context) = shown(app).get(*i).filter(|c| c.unusable.is_none()) {
             choose(app, &context.name);
             // A narrow page slides to the panel.
             focus_on(

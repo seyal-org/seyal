@@ -475,11 +475,12 @@ impl Runtime {
                 if row["identity"]["connection_basis"] == "program_name"
                     || to["environment"]["protected"] == true
                 {
-                    let (typed_id, replay) = self.typed_route_fields(&argv);
+                    let (typed_id, replay, plain) = self.typed_route_fields(&argv);
                     if let Some(id) = typed_id {
                         to["typed_id"] = json!(id);
                     }
                     to["replay"] = json!(replay);
+                    to["plain"] = json!(plain);
                     row["identity"]["typed"] = to;
                 }
             }

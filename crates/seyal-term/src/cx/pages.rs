@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
@@ -323,6 +323,19 @@ pub(super) struct Popup {
     pub from: UiRect,
 }
 
+/// The host is read again [`WAIT_READS`] times, then the rules are dropped: a forward never
+/// opens on some later connect.
+struct Wait {
+    rules: Vec<String>,
+    reads: u8,
+    next: Instant,
+    /// The read that is out.
+    asked: Option<u64>,
+}
+
+const WAIT_READS: u8 = 3;
+const WAIT_EVERY: Duration = Duration::from_millis(600);
+
 #[derive(Default)]
 struct Inner {
     data: Option<Rc<Data>>,
@@ -346,6 +359,8 @@ struct Inner {
     error: Option<String>,
     /// Rules to open once their host has signed in.
     pending: Vec<(String, String)>,
+    /// By host, rules whose connect answered before the host showed as up.
+    waiting: std::collections::HashMap<String, Wait>,
     /// The request number of each host's latest connect from here.
     attempts: std::collections::HashMap<String, u64>,
     #[cfg(test)]
@@ -396,6 +411,7 @@ pub(super) fn closed(app: &mut App) {
     let fresh = Inner {
         pending: std::mem::take(&mut state.pending),
         attempts: std::mem::take(&mut state.attempts),
+        waiting: std::mem::take(&mut state.waiting),
         #[cfg(test)]
         stub: state.stub.take(),
         #[cfg(test)]
@@ -419,12 +435,11 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
 /// A connect to `host` was cancelled: it is no longer running, and nothing follows it.
 pub(super) fn forget_connect(app: &mut App, host: &str) {
     app.conn.connecting.remove(host);
-    app.cx
-        .pages
-        .0
-        .borrow_mut()
-        .pending
-        .retain(|(h, _)| h != host);
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        state.pending.retain(|(h, _)| h != host);
+        state.waiting.remove(host);
+    }
     app.force_dirty = true;
 }
 
@@ -439,6 +454,8 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
         app.force_dirty = true;
     } else if name == "host.connect" {
         connected(app, value);
+    } else if name == "host.status" {
+        read_again(app, value);
     } else if name.starts_with("forward.") || name == "token.revoke" {
         changed(app);
     }
@@ -488,7 +505,14 @@ fn connected(app: &mut App, value: &Value) {
                 })
         });
         if !up {
-            app.cx.pages.0.borrow_mut().pending.push((host, rule));
+            let mut state = app.cx.pages.0.borrow_mut();
+            let wait = state.waiting.entry(host).or_insert_with(|| Wait {
+                rules: Vec::new(),
+                reads: 0,
+                next: Instant::now() + WAIT_EVERY,
+                asked: None,
+            });
+            wait.rules.push(rule);
         } else if !open {
             launch(
                 app,
@@ -497,6 +521,54 @@ fn connected(app: &mut App, value: &Value) {
             );
         }
     }
+}
+
+/// A read of a host a rule waits for answered.
+fn read_again(app: &mut App, value: &Value) {
+    let asked = super::requests::asked(value);
+    let Some(host) = asked["host"].as_str() else {
+        return;
+    };
+    let why = value.get("error").map(|error| {
+        format!(
+            "The host could not be read: {}",
+            panels::plain(error["message"].as_str().unwrap_or(""), 200)
+        )
+    });
+    let up = value["state"] == "connected";
+    let rules = {
+        let mut state = app.cx.pages.0.borrow_mut();
+        let Some(wait) = state.waiting.get_mut(host) else {
+            return;
+        };
+        if wait.asked.is_none() || wait.asked != asked["n"].as_u64() {
+            return;
+        }
+        wait.asked = None;
+        if !up && wait.reads < WAIT_READS {
+            return;
+        }
+        state.waiting.remove(host).map(|wait| wait.rules)
+    };
+    changed(app);
+    for rule in rules.unwrap_or_default() {
+        if up {
+            launch(
+                app,
+                "forward.open",
+                json!({"host_id": host, "rule_id": rule}),
+            );
+        } else {
+            not_turned_on(app, why.as_deref());
+        }
+    }
+}
+
+fn not_turned_on(app: &mut App, why: Option<&str>) {
+    app.failed(
+        "The forward was not turned on",
+        why.unwrap_or("The host did not show as connected."),
+    );
 }
 
 /// Opens a saved rule, signing in to its host first when it is not connected. The press is the
@@ -514,6 +586,8 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
             let mut state = app.cx.pages.0.borrow_mut();
             state.pending.retain(|(h, r)| h != host || r != rule);
             state.pending.push((host.to_owned(), rule.to_owned()));
+            // This press is the request now.
+            state.waiting.remove(host);
         }
         let failed = data(app).hosts.iter().any(|h| h.id == host && h.failed);
         let params = if failed {
@@ -608,6 +682,45 @@ pub(super) fn data(app: &App) -> Rc<Data> {
 
 /// A read that failed is due again: the next look makes it.
 pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
+    let mut reads = Vec::new();
+    let mut given_up = 0;
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        state.waiting.retain(|host, wait| {
+            if wait.next > now {
+                return true;
+            }
+            if wait.reads >= WAIT_READS {
+                given_up += wait.rules.len();
+                return false;
+            }
+            let n = super::requests::next();
+            (wait.reads, wait.next, wait.asked) = (wait.reads + 1, now + WAIT_EVERY, Some(n));
+            reads.push((host.clone(), n));
+            true
+        });
+    }
+    for (host, n) in reads {
+        let mut asked = super::requests::tag("forward-wait", n);
+        asked["host"] = json!(host);
+        launch_asked(app, "host.status", json!({"host_id": host}), asked);
+    }
+    for _ in 0..given_up {
+        not_turned_on(app, None);
+    }
+    let wake = app
+        .cx
+        .pages
+        .0
+        .borrow()
+        .waiting
+        .values()
+        .map(|w| w.next)
+        .min();
+    [wake, retry(app, now)].into_iter().flatten().min()
+}
+
+fn retry(app: &mut App, now: Instant) -> Option<Instant> {
     let due = app.cx.pages.0.borrow().retry;
     if due.is_some_and(|due| due <= now) {
         app.cx.pages.0.borrow_mut().retry = None;

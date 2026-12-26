@@ -1032,3 +1032,96 @@ fn the_first_attempts_cancel_does_not_clear_the_second() {
     app.cx_answered("host.connect", &reply);
     assert_eq!(launched(&app).last().unwrap().0, "forward.open");
 }
+
+#[test]
+fn keys_left_out_for_their_path_are_said_to_be_missing() {
+    let mut app = app();
+    let mut reply = key_list();
+    reply["omitted"] = json!(1);
+    reply["hosts"] = json!([{"host_id": "h1", "label": "db", "checked": true,
+        "identity_files_omitted": 1, "identity_agent_omitted": false}]);
+    answered(&mut app, "sshkey.list", &reply);
+    let shown = page(&app, Page::Keys);
+    assert!(says(
+        &shown,
+        "1 more key is not listed: too many keys, or its path is too long"
+    ));
+    assert!(says(
+        &shown,
+        "Some keys are not listed: a path in your SSH config is too long"
+    ));
+    let mut app = self::app();
+    let mut reply = key_list();
+    reply["hosts"] = json!([{"host_id": "h1", "identity_agent_omitted": true}]);
+    answered(&mut app, "sshkey.list", &reply);
+    assert!(says(&page(&app, Page::Keys), "Some keys are not listed"));
+}
+
+fn status_reply(app: &App, state: &str) -> Value {
+    let waits = app.cx.pages.0.borrow();
+    let n = waits.waiting["h2"].asked.expect("asked");
+    let mut asked = crate::app::cx::requests::tag("forward-wait", n);
+    asked["host"] = json!("h2");
+    json!({"host_id": "h2", "state": state, "cx_asked": asked})
+}
+
+/// The connect answered but the host does not show as up: it is read again a few times, and then
+/// the rule is dropped and said so. It never opens on some later connect.
+#[test]
+fn a_rule_whose_host_never_shows_up_is_dropped_and_said() {
+    let mut app = two_down();
+    turn_on(&mut app, "h2", "r2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    assert!(
+        app.cx.pages.0.borrow().pending.is_empty(),
+        "not left for later"
+    );
+    let mut now = Instant::now();
+    for read in 1..=3 {
+        now += Duration::from_millis(700);
+        app.cx_tick(now);
+        let asked = launched(&app)
+            .iter()
+            .filter(|(n, _)| n == "host.status")
+            .count();
+        assert_eq!(asked, read);
+        let reply = status_reply(&app, "disconnected");
+        app.cx_answered("host.status", &reply);
+    }
+    assert!(app.cx.pages.0.borrow().waiting.is_empty());
+    let notice = app.notices.latest().expect("said");
+    assert_eq!(
+        notice.title.as_deref(),
+        Some("The forward was not turned on")
+    );
+    // A later connect of the same host opens nothing of it.
+    turn_on(&mut app, "h2", "r1");
+    now_up(&app, "h2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    assert!(
+        !launched(&app)
+            .iter()
+            .any(|(n, p)| n == "forward.open" && p["rule_id"] == "r2")
+    );
+}
+
+#[test]
+fn a_rule_whose_host_shows_up_on_a_later_read_is_opened() {
+    let mut app = two_down();
+    turn_on(&mut app, "h2", "r2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    app.cx_tick(Instant::now() + Duration::from_millis(700));
+    now_up(&app, "h2");
+    let reply = status_reply(&app, "connected");
+    app.cx_answered("host.status", &reply);
+    assert_eq!(
+        launched(&app).last().unwrap(),
+        &(
+            "forward.open".to_owned(),
+            json!({"host_id": "h2", "rule_id": "r2"})
+        )
+    );
+}

@@ -187,7 +187,8 @@ impl Show {
 }
 
 impl Show {
-    /// The same request. The text is left out: Core masks credentials in the one it sends round.
+    /// The same request. The text is left out: this window keeps it from Core ([`App::cx_ask`]),
+    /// so the event that comes back has none.
     fn same(&self, other: &Show) -> bool {
         let blind = |s: &Show| Show {
             text: None,
@@ -591,8 +592,20 @@ impl App {
         if self.chip_menu_open() {
             return;
         }
+        // Several lines go nowhere that runs or saves them; a plain search keeps the first.
+        let one = super::form::one_line(text);
+        let searches = self.overlay == Overlay::ConnectionsView && view::takes_search(self);
+        if one.is_none() && !searches {
+            match self.overlay {
+                Overlay::QuickConnect => quick::refuse(self, super::form::PASTE_ONE),
+                Overlay::ConnectionsView => cards::refuse(self, super::form::PASTE_ONE),
+                _ => {}
+            }
+            self.force_dirty = true;
+            return self.sync();
+        }
         // One past what a field takes, so that a field can tell and refuse it whole.
-        let line = super::form::clean_line(text, HOLD_MAX + 1);
+        let line = super::form::clean_line(one.as_deref().unwrap_or(text), HOLD_MAX + 1);
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
             Overlay::ConnectionsView => view::typed(self, &line),

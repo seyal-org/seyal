@@ -169,10 +169,7 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
                 focus_pane(app, &pane);
             }
         }
-        Target::SaveAs(text) => show(
-            app,
-            json!({"view": "manage", "new_host": true, "text": text}),
-        ),
+        Target::SaveAs(text) => save_host(app, text),
         // Run by `flow::activate` above.
         Target::Offer
         | Target::GoPane
@@ -185,6 +182,31 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
         | Target::Command(_)
         | Target::SearchAll
         | Target::Fill { .. } => {}
+    }
+}
+
+/// `Save as Host…` of `text`: New Host with it, except for an alias of a config file that is
+/// not the default one. The alias alone would mean the default file's afterwards, so the page
+/// that reads that same file opens with it ticked.
+fn save_host(app: &mut App, text: &str) {
+    let word = text.trim();
+    let word = word.strip_prefix("ssh ").unwrap_or(word).trim();
+    let custom = app
+        .cx
+        .quick
+        .data
+        .config
+        .iter()
+        .any(|c| c.file.is_some() && c.alias == word);
+    if custom {
+        let alias = word.to_owned();
+        show(app, json!({"view": "manage"}));
+        super::super::view::import_alias(app, &alias);
+    } else {
+        show(
+            app,
+            json!({"view": "manage", "new_host": true, "text": text}),
+        );
     }
 }
 
@@ -246,10 +268,7 @@ pub(super) fn press_button(app: &mut App, target: &Target, button: Button) {
                 return;
             };
             app.cx.quick.saving = Some((id.clone(), display.clone()));
-            show(
-                app,
-                json!({"view": "manage", "new_host": true, "text": display}),
-            );
+            save_host(app, &display);
         }
         _ => {}
     }

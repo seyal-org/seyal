@@ -148,6 +148,8 @@ fn the_typed_row_carries_user_and_port() {
     assert_eq!(to["user"], "deploy");
     assert_eq!(to["port"], port);
     assert_eq!(to["replay"], true);
+    // `-F` is more than user, host and port.
+    assert_eq!(to["plain"], false, "{to}");
     assert!(to.get("typed_id").is_none(), "nothing remembered yet: {to}");
 }
 

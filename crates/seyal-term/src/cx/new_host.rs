@@ -49,19 +49,20 @@ pub(super) struct Read {
 
 impl Read {
     fn from(reply: &Value) -> Option<Read> {
-        let text = |key: &str, max: usize| reply[key].is_string().then(|| words(&reply[key], max));
+        // Saved as they are read: nothing is cut to fit.
+        let text = |key: &str| reply[key].as_str().map(crate::app::panels::path);
         Some(Read {
-            user: text("user", 255),
-            host: text("host", 255).filter(|h| !h.is_empty())?,
+            user: text("user"),
+            host: text("host").filter(|h| !h.is_empty())?,
             port: reply["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
-            jump: text("jump", FIELD_MAX),
-            identity_file: text("identity_file", FIELD_MAX),
-            identity_path: text("identity_path", 1024),
-            key_name: text("key_name", 96),
-            config_file: text("config_file", FIELD_MAX),
+            jump: text("jump"),
+            identity_file: text("identity_file"),
+            identity_path: text("identity_path"),
+            key_name: text("key_name"),
+            config_file: text("config_file"),
             remote_command: reply["remote_command"] == true,
             other_count: reply["other_count"].as_u64().unwrap_or(0),
-            suggested: text("suggested_name", 64).unwrap_or_default(),
+            suggested: text("suggested_name").unwrap_or_default(),
         })
     }
 
@@ -331,7 +332,13 @@ fn add_tag(app: &mut App) {
         return;
     }
     let tag = add.draft.tag.trim().to_owned();
-    if !tag.is_empty() && !add.draft.tags.iter().any(|t| t.eq_ignore_ascii_case(&tag)) {
+    if !tag.is_empty()
+        && !add
+            .draft
+            .tags
+            .iter()
+            .any(|t| t.to_lowercase() == tag.to_lowercase())
+    {
         add.draft.tags.push(tag);
     }
     add.draft.tag.clear();
@@ -490,6 +497,10 @@ fn put(app: &mut App, ctl: Ctl, text: String) {
         Ctl::Tags => add.draft.tag = text,
         _ => {}
     }
+}
+
+pub(super) fn refuse(app: &mut App, why: &str) {
+    app.cx.sheets.add.refusal = Some(why.to_owned());
 }
 
 pub(super) fn text(app: &mut App, line: &str) {

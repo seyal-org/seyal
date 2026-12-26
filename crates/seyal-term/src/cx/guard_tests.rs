@@ -245,7 +245,8 @@ fn a_paste_does_not_reach_the_pane() {
         assert!(app.overlay == view.overlay(), "no paste prompt");
         assert!(app.pending_paste.is_none() && app.paste_summary.is_none());
         if view == View::Quick {
-            assert_eq!(app.cx.quick.field, "first linefirst line");
+            // Two commands: neither is taken.
+            assert_eq!(app.cx.quick.field, "");
         }
         // A paste the window started just before, answering now.
         let session = app.active_session().unwrap().to_owned();

@@ -245,7 +245,7 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/pages.rs",
         "forward.open",
-        2,
+        3,
         "a forward's switch pressed, or Save and Turn On: the open, and the open after that sign-in",
     ),
     (
@@ -253,6 +253,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "host.connect",
         2,
         "a switch pressed on a host that is not connected, and the answer's handling",
+    ),
+    (
+        "cx/pages.rs",
+        "host.status",
+        2,
+        "after a person's sign-in that does not show as up yet: at most three checks of the local control socket, and the answer's handling",
     ),
     (
         "cx/pages.rs",

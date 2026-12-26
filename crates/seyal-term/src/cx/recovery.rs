@@ -11,7 +11,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use winit::keyboard::{Key as WinitKey, NamedKey};
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::{A11Y_RECOVERY, App, Overlay, UiRect, UiScene, contains, panels};
 use crate::app::backend::CallResult;
@@ -170,6 +170,8 @@ pub(in crate::app) struct State {
     /// By pane and end time, the session that ended: said to a screen reader when first seen.
     /// A row that still says `ended` after the pane's session was replaced gets no card.
     seen: HashMap<(String, u64), String>,
+    /// The button `Tab` moved to, on the card of one pane's one end; the first one otherwise.
+    button: Option<(String, u64, usize)>,
     /// The key list was asked for, to copy a public key from: the pane and its button.
     picking: Option<(String, UiRect)>,
     /// The known-hosts path was asked for.
@@ -539,6 +541,7 @@ impl App {
             );
         }
         let pointer = self.logical_pointer();
+        let on = self.recovery_button(pane, &card);
         for (i, (act, rect)) in at.buttons.iter().enumerate() {
             let kind = match act {
                 Act::ClosePane => ButtonKind::Plain,
@@ -549,10 +552,10 @@ impl App {
             };
             let state = ButtonState {
                 hot: contains(*rect, pointer),
-                focused: focused && i == 0,
+                focused: focused && i == on,
                 ..ButtonState::default()
             };
-            let chord = (i == 0 && enter_cap(*act)).then_some("\u{23ce}");
+            let chord = (i == 0 && on == 0 && enter_cap(*act)).then_some("\u{23ce}");
             if *act == Act::InstallKey {
                 kit::pill_button(scene, *rect, "", kind, state, None, colors);
                 let ink = if kind == ButtonKind::Primary {
@@ -665,14 +668,38 @@ impl App {
         let Some((card, at)) = self.recovery_layout(&pane) else {
             return false;
         };
-        if *key == WinitKey::Named(NamedKey::Enter)
-            && self.modifiers.is_empty()
-            && let Some(&(act, rect)) = at.buttons.first()
+        let on = self.recovery_button(&pane, &card);
+        let shift = self.modifiers.shift_key();
+        let plain = self.modifiers.is_empty();
+        let count = at.buttons.len();
+        let space = match key {
+            WinitKey::Named(NamedKey::Space) => true,
+            WinitKey::Character(c) => c.as_str() == " ",
+            _ => false,
+        };
+        if *key == WinitKey::Named(NamedKey::Tab)
+            && (self.modifiers - ModifiersState::SHIFT).is_empty()
+        {
+            let next = (on + if shift { count.saturating_sub(1) } else { 1 }) % count.max(1);
+            self.cx.recovery.button = Some((pane, card.at_ms, next));
+            self.force_dirty = true;
+            self.sync();
+        } else if (space || *key == WinitKey::Named(NamedKey::Enter))
+            && plain
+            && let Some(&(act, rect)) = at.buttons.get(on)
         {
             self.recovery_run(&pane, &card, act, rect);
             self.sync();
         }
         true
+    }
+
+    /// The button of `card` that has the keyboard: the first one when the card arrives.
+    fn recovery_button(&self, pane: &str, card: &Card) -> usize {
+        match &self.cx.recovery.button {
+            Some((on, at_ms, button)) if on == pane && *at_ms == card.at_ms => *button,
+            _ => 0,
+        }
     }
 
     /// The cards of the shown panes, then their host chips.
@@ -689,7 +716,8 @@ impl App {
                 false,
             ));
             for (k, act) in card.words.acts.iter().enumerate() {
-                let focused = view.pane == self.focused && k == 0;
+                let focused =
+                    view.pane == self.focused && k == self.recovery_button(&view.pane, &card);
                 rows.push((
                     id + 1 + k as u64,
                     format!("{}, button", act.label()),
@@ -764,7 +792,7 @@ impl App {
                     let message = error["message"].as_str().unwrap_or("");
                     self.fail(name, code, &panels::plain(message, 200));
                 } else {
-                    let path = panels::plain(value["path"].as_str().unwrap_or(""), 1024);
+                    let path = crate::app::panels::path(value["path"].as_str().unwrap_or(""));
                     let mut clipboard = crate::clipboard::RealClipboard;
                     if !path.is_empty() && self.copy_text(&mut clipboard, "The path", &path) {
                         self.confirm("Path copied");

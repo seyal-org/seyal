@@ -193,6 +193,41 @@ fn new_pane_here_opens_only_the_panes_own_route_and_else_asks() {
     }
 }
 
+/// Core says the line was nothing but user, host and port: those write it again in full.
+#[test]
+fn a_plain_line_with_no_remembered_route_opens_that_address_as_a_split() {
+    let row = |port: Option<u16>, id: Option<&str>, plain: bool| {
+        json!({"identity": {"typed": {"destination": "10.0.4.40", "user": "deploy",
+            "port": port, "typed_id": id, "replay": true, "plain": plain}}})
+    };
+    for (port, text) in [
+        (None, "deploy@10.0.4.40"),
+        (Some(2222), "ssh -p 2222 deploy@10.0.4.40"),
+    ] {
+        let (mut app, _) = window();
+        set_row(&mut app, row(port, None, true));
+        assert!(press_chip(&mut app));
+        pick(&mut app, "New Pane Here");
+        let want = json!({"pane": app.focused, "placement": "split", "dir": "right", "text": text});
+        assert_eq!(
+            asked(&app).last(),
+            Some(&("remote.open_typed".into(), want))
+        );
+    }
+    // The route Core remembers wins; without `plain` the person chooses.
+    let (mut app, _) = window();
+    set_row(&mut app, row(None, Some("t_9"), true));
+    assert!(press_chip(&mut app));
+    pick(&mut app, "New Pane Here");
+    assert_eq!(asked(&app).last().expect("asked").1["typed_id"], "t_9");
+    let (mut app, _) = window();
+    set_row(&mut app, row(None, None, false));
+    assert!(press_chip(&mut app));
+    pick(&mut app, "New Pane Here");
+    assert!(asked(&app).iter().all(|(n, _)| n != "remote.open_typed"));
+    assert_eq!(app.overlay, Overlay::QuickConnect);
+}
+
 #[test]
 fn copy_address_copies_the_cleaned_address() {
     let (mut app, _) = window();

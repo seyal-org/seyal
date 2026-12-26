@@ -28,7 +28,7 @@ fn named(list: &Value, host_id: &str) -> Vec<(String, String)> {
         .filter(|g| live(g) && names(g, host_id))
         .take(64)
         .filter_map(|g| {
-            let token_id = super::panels::plain(g["token_id"].as_str()?, 64);
+            let token_id = crate::app::panels::name(g["token_id"].as_str()?);
             let label = super::panels::plain(g["label"].as_str().unwrap_or(""), 64);
             let label = if label.is_empty() {
                 "Agent grant".to_owned()

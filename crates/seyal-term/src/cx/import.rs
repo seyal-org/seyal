@@ -150,11 +150,18 @@ fn exported(app: &mut App, value: &Value) {
     let Some(Page::Export { reply, saved, .. }) = app.cx.sheets.page.as_mut() else {
         return;
     };
-    let said = if let Some(text) = value["text"].as_str() {
+    let said = if value["text"]
+        .as_str()
+        .is_some_and(|text| text.len() > TEXT_MAX)
+    {
+        // A cut export would be copied and used as if it were whole.
+        let why = "The export is too long to copy here. Save it to a file.".to_owned();
+        *reply = Some(Err(why.clone()));
+        Some(why)
+    } else if let Some(text) = value["text"].as_str() {
         let text: String = text
             .chars()
             .filter(|c| *c == '\n' || !c.is_control())
-            .take(TEXT_MAX)
             .collect();
         *reply = Some(Ok((text, refused)));
         None

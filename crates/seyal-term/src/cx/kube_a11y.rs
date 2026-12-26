@@ -37,6 +37,14 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     };
     say(Node::None, format!("{CAPTION}, list"), false);
     for context in shown(app) {
+        if let Some(why) = &context.unusable {
+            say(
+                Node::None,
+                format!("{}, cannot be used: {why}", context.name),
+                false,
+            );
+            continue;
+        }
         let mut words = format!("{}, namespace {}", context.name, own_namespace(&context));
         if let Some(tag) = tag_of(&labels, &context.name) {
             words.push_str(&format!(", {}", tag.words()));

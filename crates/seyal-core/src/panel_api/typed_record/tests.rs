@@ -542,3 +542,34 @@ fn the_row_and_the_remembered_route_read_the_same_account() {
         assert_eq!((row.user, row.port), (kept.user, kept.port), "{line:?}");
     }
 }
+
+/// `plain`: the line said nothing but user, host and port, so a client may write it again from
+/// those three and reach the same place the same way.
+#[test]
+fn a_typed_line_is_plain_only_with_nothing_beyond_user_host_and_port() {
+    let (r, _) = runtime("plain");
+    let plain = |argv: &[&str]| r.typed_route_fields(&words(argv)).2;
+    for argv in [
+        &["ssh", "h.example"][..],
+        &["ssh", "ops@h.example"],
+        &["ssh", "-p", "2222", "ops@h.example"],
+        &["ssh", "-l", "ops", "h.example"],
+        &["ssh", "-oUser=ops", "-oPort=2200", "h.example"],
+        &["ssh", "ssh://ops@h.example:2222"],
+    ] {
+        assert!(plain(argv), "{argv:?}");
+    }
+    for argv in [
+        &["ssh", "-J", "a.example", "h.example"][..],
+        &["ssh", "-i", "/k", "h.example"],
+        &["ssh", "-F", "/c", "h.example"],
+        &["ssh", "-oHostName=z.example", "h.example"],
+        &["ssh", "-v", "h.example"],
+        &["ssh", "-4", "h.example"],
+        &["ssh", "-L", "1:h:2", "h.example"],
+        &["ssh", "h.example", "uptime"],
+        &["ssh", "-N", "h.example"],
+    ] {
+        assert!(!plain(argv), "{argv:?}");
+    }
+}

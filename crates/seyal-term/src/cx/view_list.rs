@@ -279,13 +279,24 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
 /// Else the first host or typed host, else the first header.
 fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
     let query = app.cx.view.query.trim();
+    let lower = query.to_lowercase();
+    // A label that differs from the text only in case.
+    let other_case = |line: &Line| match line {
+        Line::Host(h) => {
+            h.label != query
+                && h.label.to_lowercase() == lower
+                && !hosts::another_user(query, h.user.as_deref())
+                && !hosts::same_address(query, &h.address)
+                && !h.host.eq_ignore_ascii_case(query)
+        }
+        _ => false,
+    };
     let rank = |line: &Line| -> Option<u8> {
-        let is = |text: &str| text.eq_ignore_ascii_case(query);
         match line {
             Line::Host(h) => {
-                if is(&h.label) && !hosts::another_user(query, h.user.as_deref())
+                if h.label == query && !hosts::another_user(query, h.user.as_deref())
                     || hosts::same_address(query, &h.address)
-                    || is(&h.host)
+                    || h.host.eq_ignore_ascii_case(query)
                 {
                     return Some(0);
                 }
@@ -312,8 +323,16 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
     // An address typed in full that no host equals selects nothing: Return connects to the
     // selected row, and must not reach another machine.
     let full = query.contains(['@', '.', ':']) || query.starts_with('[');
-    if full && best.is_none_or(|(rank, _)| rank != 0) {
-        return None;
+    if best.is_none_or(|(rank, _)| rank != 0) && !query.is_empty() {
+        // Without the text itself, one name that differs only in case counts; two or more
+        // select nothing.
+        let mut close = rows().filter(|line| other_case(line));
+        if let Some(one) = close.next() {
+            return close.next().is_none().then(|| cursor_of(one)).flatten();
+        }
+        if full {
+            return None;
+        }
     }
     best.and_then(|(_, line)| cursor_of(line))
         .or_else(|| rows().find_map(cursor_of))

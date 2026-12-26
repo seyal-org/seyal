@@ -455,6 +455,16 @@ pub(super) fn remember(recents: &mut Vec<String>, name: &str) {
 /// The next selectable row from `from` in `step` (+1 / -1): unavailable rows are skipped, and the
 /// selection stays put at either end.
 pub(super) fn step_selection(rows: &[Value], from: usize, step: isize) -> usize {
+    // Nothing is selected: the first arrow chooses an end.
+    if from >= rows.len() && !rows.is_empty() {
+        let open = |r: &Value| r["available"] != false;
+        let found = if step > 0 {
+            rows.iter().position(open)
+        } else {
+            rows.iter().rposition(open)
+        };
+        return found.unwrap_or(from);
+    }
     let mut at = from as isize;
     loop {
         at += step;

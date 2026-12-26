@@ -339,6 +339,23 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> Option<b
     Some(true)
 }
 
+/// Whether a card or a form takes typed text now, rather than the view's search.
+pub(super) fn takes_text(app: &App) -> bool {
+    match surface(app) {
+        Some(Surface::Form) => view::focus(app) == Column::Panel,
+        other => other.is_some(),
+    }
+}
+
+/// Says why something typed or pasted was not taken, where the person is looking.
+pub(super) fn refuse(app: &mut App, why: &str) {
+    if surface(app) == Some(Surface::Form) && view::focus(app) == Column::Panel {
+        new_host::refuse(app, why);
+    } else {
+        view::report(app, why.to_owned());
+    }
+}
+
 /// Typed or pasted text. True when it ends here.
 pub(super) fn text(app: &mut App, line: &str) -> bool {
     match surface(app) {

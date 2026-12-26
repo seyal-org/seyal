@@ -194,7 +194,7 @@ pub(super) struct Data {
 
 #[derive(Default)]
 pub(in crate::app) struct State {
-    page: Page,
+    pub(in crate::app::cx) page: Page,
     data: Data,
     /// What is typed in the search field.
     pub(in crate::app) query: String,
@@ -1098,6 +1098,21 @@ fn enter(app: &mut App) {
 /// The raised surface of a selected row, as the list draws it.
 pub(super) fn raised_row(rect: UiRect, radius: f32, dark: bool) -> crate::app::gpu::UiShape {
     list::raised(rect, radius, dark)
+}
+
+/// The import page of the SSH config, opened to save `alias` alone.
+pub(super) fn import_alias(app: &mut App, alias: &str) {
+    cards::import::open_import(app);
+    app.ssh_import_only(alias);
+}
+
+/// Whether typed text would go to the search, which runs and saves nothing.
+pub(super) fn takes_search(app: &App) -> bool {
+    app.cx.view.menu.is_none()
+        && !cards::takes_text(app)
+        && !panel::takes_text(app)
+        && !kube_page::takes_text(app)
+        && app.cx.view.page.search_words().is_some()
 }
 
 pub(super) fn text(app: &mut App, line: &str) {

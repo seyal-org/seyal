@@ -94,7 +94,7 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
         let kind = text(r, "kind", 16);
         let listen = text(r, "listen", 64);
         let target = match (r["target_host"].as_str(), r["target_port"].as_u64()) {
-            (Some(h), Some(p)) => format!("{}:{p}", super::panels::plain(h, 255)),
+            (Some(h), Some(p)) => format!("{}:{p}", crate::app::panels::name(h)),
             _ => String::new(),
         };
         let port = open_port(r["forward_id"].as_str()).or_else(|| {
@@ -123,10 +123,8 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             detail.push_str(" \u{b7} all interfaces");
         }
         rows.push(Row {
-            rule_id: r["rule_id"].as_str().map(|s| super::panels::plain(s, 16)),
-            forward_id: r["forward_id"]
-                .as_str()
-                .map(|s| super::panels::plain(s, 16)),
+            rule_id: r["rule_id"].as_str().map(crate::app::panels::name),
+            forward_id: r["forward_id"].as_str().map(crate::app::panels::name),
             title: if label.is_empty() {
                 default_title(&kind, port)
             } else {
@@ -162,9 +160,7 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
         }
         rows.push(Row {
             rule_id: None,
-            forward_id: f["forward_id"]
-                .as_str()
-                .map(|s| super::panels::plain(s, 16)),
+            forward_id: f["forward_id"].as_str().map(crate::app::panels::name),
             title: default_title(&kind, port),
             kind,
             detail,

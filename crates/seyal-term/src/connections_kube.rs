@@ -29,6 +29,8 @@ pub(super) struct Context {
     pub cluster: Option<String>,
     pub namespace: Option<String>,
     pub current: bool,
+    /// Why nothing may be opened or read on it, in Core's words.
+    pub unusable: Option<String>,
 }
 
 /// The context and namespace a pane is on.
@@ -117,6 +119,7 @@ impl State {
                     cluster: text(&c["cluster"]),
                     namespace: text(&c["namespace"]),
                     current: c["current"] == true,
+                    unusable: c["unusable"].as_str().map(|why| plain(why, 200)),
                 })
             })
             .collect();

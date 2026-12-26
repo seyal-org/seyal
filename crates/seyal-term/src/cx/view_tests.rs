@@ -1062,3 +1062,35 @@ fn a_search_too_long_to_read_says_so_and_selects_nothing() {
     named(&mut app, NamedKey::Enter);
     assert_eq!(sent(&app).len(), before);
 }
+
+#[test]
+fn a_search_between_names_that_differ_only_in_case_follows_the_exact_one() {
+    let host = |id: &str, label: &str| json!({"host_id": id, "label": label, "host": format!("{id}.example")});
+    let mut app = opened_with(stub_with(vec![host("h1", "Web"), host("h2", "web")]));
+    for (text, want) in [("web", Some("h2")), ("Web", Some("h1")), ("WEB", None)] {
+        app.cx.view.query = text.to_owned();
+        changed(&mut app);
+        let want = want.map(|id| Cursor::Host(id.into()));
+        assert_eq!(list::cursor(&app), want, "{text}");
+    }
+}
+
+/// Core reads a group whole and without regard to case, beyond ASCII too: so does the question
+/// before a change takes a protection away.
+#[test]
+fn moving_into_a_group_that_differs_only_in_case_keeps_its_label() {
+    let mut app = opened_with(stub_with(vec![json!({"host_id": "h1", "label": "db",
+        "host": "db.example", "environment_label": {"name": "prod", "display": "prod",
+        "protected": true}})]));
+    app.cx.view.data.labels = vec![Label {
+        name: "prod".into(),
+        display: "prod".into(),
+        protected: true,
+        groups: vec!["\u{c9}quipe".into()],
+    }];
+    let ids = ["h1".to_owned()];
+    let asks =
+        |group: &str| menus::losing_protection(&app, &ids, None, Some(Some(group))).is_some();
+    assert!(!asks("\u{e9}quipe"));
+    assert!(asks("equipe"));
+}

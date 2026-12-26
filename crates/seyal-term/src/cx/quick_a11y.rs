@@ -85,6 +85,7 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
         Hit::NewHost => Some(NEW_ID),
         Hit::Manage => Some(MANAGE_ID),
         Hit::ChooseConfig => Some(CHOOSE_ID),
+        Hit::SaveThese => Some(SAVE_ID),
         _ => None,
     });
     for row in &mut out {

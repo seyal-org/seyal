@@ -777,3 +777,69 @@ fn a_late_export_is_not_shown_for_another_selection() {
     app.cx_answered("host.export_ssh_config", &text("Host chosen"));
     assert!(drawn(&app).iter().any(|t| t.contains("Host chosen")));
 }
+
+/// A key or config path past the width of any box is saved as it was read, never cut.
+#[test]
+fn long_paths_are_saved_whole_and_longer_than_any_path_is_refused() {
+    let long = format!("/home/x/{}/id", "k".repeat(700));
+    let reply = json!({"kind": "command", "display": "ops@h.example", "user": "ops",
+        "host": "h.example", "identity_file": long, "identity_path": long,
+        "suggested_name": "h"});
+    let added = stub()
+        .with("host.read_address", reply)
+        .with("host.add", json!({"host_id": "h9"}));
+    let mut app = form(added, None);
+    app.cx_text("ssh -i long ops@h.example");
+    app.cx.sheets.focus = Some(Ctl::Save);
+    app.cx_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        None,
+    );
+    assert_eq!(sent_named(&app, "host.add")[0]["identity_file"], long);
+    // What `sshkey.list` and the config's dry run name is used as it is.
+    let keys = crate::app::cx::panel::fields::keys(&json!({"keys": [{"file": long}]}));
+    assert_eq!(keys[0].path, long);
+    let effective = crate::app::cx::panel::fields::effective(
+        &json!({"candidates": [{"alias": "a", "effective": {"identity_files": [long]}}]}),
+        "a",
+    )
+    .expect("effective");
+    assert_eq!(effective.key.as_deref(), Some(long.as_str()));
+    let huge = "p".repeat(1025);
+    let keys = crate::app::cx::panel::fields::keys(&json!({"keys": [{"file": huge}]}));
+    assert!(keys.is_empty(), "refused whole, never cut");
+}
+
+#[test]
+fn new_host_refuses_a_paste_of_several_lines() {
+    let mut app = form(stub(), None);
+    app.cx_text("ops@h.example\nops@other.example");
+    assert_eq!(app.cx.sheets.add.draft.address, "");
+    assert!(
+        drawn(&app)
+            .iter()
+            .any(|t| t == "Paste one command at a time"),
+        "{:?}",
+        drawn(&app)
+    );
+    app.cx_text("ops@h.example\n");
+    assert_eq!(app.cx.sheets.add.draft.address, "ops@h.example");
+}
+
+/// An export too long to hold is refused: a cut one would be copied and used as if whole.
+#[test]
+fn an_export_too_long_to_hold_is_refused_not_cut() {
+    let mut app = form(stub(), None);
+    crate::app::cx::cards::import::open_export(&mut app, vec!["h1".into()]);
+    let huge = format!("Host a\n{}", "x".repeat(256 * 1024));
+    app.cx_answered(
+        "host.export_ssh_config",
+        &json!({"text": huge, "refused": []}),
+    );
+    let shown = drawn(&app);
+    assert!(
+        shown.iter().any(|t| t.contains("too long to copy")),
+        "{shown:?}"
+    );
+    assert!(!shown.iter().any(|t| t == "Host a"), "{shown:?}");
+}

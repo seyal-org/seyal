@@ -115,6 +115,8 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     lines
 }
 
+const PATH_OMITTED: &str = "Some keys are not listed: a path in your SSH config is too long";
+
 fn key_lines(app: &App) -> Vec<Line> {
     let head = |sub: String| Line::new(Body::Head("SSH Keys".into(), sub));
     let kept = app.cx.pages.0.borrow().keys.clone();
@@ -136,11 +138,19 @@ fn key_lines(app: &App) -> Vec<Line> {
     let create = Control::new(Cmd::CreateKey, CREATE_KEY, Look::Button);
     let mut lines = vec![head(sub).with(create)];
     lines.extend(list.keys.iter().map(key_line));
+    // Core counts both reasons together.
     if list.omitted > 0 {
+        let (keys, are, their) = match list.omitted {
+            1 => ("key", "is", "its path is"),
+            _ => ("keys", "are", "their paths are"),
+        };
         lines.push(Line::new(Body::Quiet(format!(
-            "{} more keys are not listed",
+            "{} more {keys} {are} not listed: too many keys, or {their} too long",
             list.omitted
         ))));
+    }
+    if list.path_omitted {
+        lines.push(Line::new(Body::Quiet(PATH_OMITTED.to_owned())));
     }
     lines.push(Line::new(Body::Quiet(KEYS_NOTE.to_owned())));
     lines

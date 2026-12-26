@@ -1351,9 +1351,7 @@ fn tab_reaches_every_control_of_a_card_with_no_row() {
         } else {
             ModifiersState::empty()
         };
-        app.modifiers = mods;
-        named(app, NamedKey::Tab);
-        app.modifiers = ModifiersState::empty();
+        press(app, mods, WinitKey::Named(NamedKey::Tab), None);
     };
     // Nothing saved and nothing in the config.
     let empty = || {
@@ -1394,3 +1392,27 @@ fn tab_reaches_every_control_of_a_card_with_no_row() {
     type_in(&mut app, "z");
     assert!(focused(&app).iter().all(|f| f != "New Host\u{2026}"));
 }
+
+// ---------------------------------------------------------------- names and lengths
+
+/// The card, or the `SSH` pill, with `text` typed and read.
+fn typed_into(stub: Stub, pill: bool, text: &str) -> App {
+    let mut app = opened_with(ssh_pill(stub));
+    if pill {
+        type_in(&mut app, "ssh ");
+    }
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies
+        .insert("host.read_address".into(), Ok(read_of(text)));
+    type_in(&mut app, text);
+    app
+}
+
+fn default_of(app: &App) -> Option<Target> {
+    let list = items(app);
+    selected(app, &list).map(|(_, row)| row.target.clone())
+}
+
+/// Names told apart, lengths and pastes.
+#[path = "quick_list_names_tests.rs"]
+mod names;

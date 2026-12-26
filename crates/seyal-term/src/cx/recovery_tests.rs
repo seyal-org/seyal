@@ -643,3 +643,52 @@ fn a_late_known_hosts_path_of_an_earlier_press_is_not_copied() {
         Some("/other/host/known_hosts")
     );
 }
+
+/// Every button of the card has the keyboard in turn; none of it reaches the ended pane.
+#[test]
+fn tab_moves_between_the_cards_buttons_and_return_or_space_presses_the_one_with_focus() {
+    let focused = |app: &App| {
+        let rows = app.recovery_accessible().expect("cards").rows;
+        let on: Vec<String> = rows.into_iter().filter(|r| r.2).map(|r| r.1).collect();
+        assert_eq!(on.len(), 1, "{on:?}");
+        on[0].clone()
+    };
+    let shifted = |app: &mut App| {
+        app.modifiers = ModifiersState::SHIFT;
+        key(app, WinitKey::Named(NamedKey::Tab), None);
+        app.modifiers = ModifiersState::empty();
+    };
+    let (mut app, host) = window();
+    ended(&mut app, &host, "refused");
+    let acts = card(&app).expect("card").words.acts;
+    assert!(acts.len() > 1, "{acts:?}");
+    let first = format!("{}, button", acts[0].label());
+    assert_eq!(focused(&app), first);
+    for act in acts.iter().cycle().skip(1).take(acts.len()) {
+        key(&mut app, WinitKey::Named(NamedKey::Tab), None);
+        assert_eq!(focused(&app), format!("{}, button", act.label()));
+    }
+    shifted(&mut app);
+    let last = acts.len() - 1;
+    assert_eq!(focused(&app), format!("{}, button", acts[last].label()));
+    assert!(asked(&app).is_empty(), "moving presses nothing");
+    // Space and Return press the button with the keyboard, not the first one.
+    for press_key in [NamedKey::Space, NamedKey::Enter] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, "refused");
+        key(&mut app, WinitKey::Named(NamedKey::Tab), None);
+        key(&mut app, WinitKey::Named(press_key), Some(" "));
+        assert!(
+            asked(&app)
+                .iter()
+                .all(|(n, _)| n != "remote.reopen_session"),
+            "{press_key:?}: {:?}",
+            asked(&app)
+        );
+        assert_ne!(
+            app.overlay,
+            Overlay::None,
+            "{press_key:?}: the second button ran"
+        );
+    }
+}

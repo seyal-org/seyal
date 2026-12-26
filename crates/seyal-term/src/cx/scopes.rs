@@ -342,6 +342,8 @@ pub(in crate::app) struct Context {
     pub name: String,
     pub namespace: String,
     pub current: bool,
+    /// Why it cannot be opened or read, in Core's words.
+    pub unusable: Option<String>,
 }
 
 pub(in crate::app) fn contexts_from(reply: &Value) -> Vec<Context> {
@@ -351,8 +353,8 @@ pub(in crate::app) fn contexts_from(reply: &Value) -> Vec<Context> {
         .flatten()
         .take(256)
         .filter_map(|c| {
-            let name = plain(c["name"].as_str()?, 128);
-            let namespace = plain(c["namespace"].as_str().unwrap_or(""), 63);
+            let name = crate::app::panels::name(c["name"].as_str()?);
+            let namespace = crate::app::panels::name(c["namespace"].as_str().unwrap_or(""));
             (!name.is_empty()).then(|| Context {
                 name,
                 namespace: if namespace.is_empty() {
@@ -361,6 +363,7 @@ pub(in crate::app) fn contexts_from(reply: &Value) -> Vec<Context> {
                     namespace
                 },
                 current: c["current"] == true,
+                unusable: c["unusable"].as_str().map(|why| plain(why, 200)),
             })
         })
         .collect()
@@ -376,6 +379,7 @@ pub(in crate::app) fn context_items(
     };
     let mut out: Vec<Item> = contexts
         .iter()
+        .filter(|c| c.unusable.is_none())
         .filter(|c| has_words(&format!("{} {}", c.name, c.namespace), query))
         .map(|c| {
             let mut row = Row::new(
@@ -407,6 +411,19 @@ pub(in crate::app) fn context_items(
         };
         out.push(Item::Message(words.into()));
     }
+    // Listed with why, and nothing to press.
+    out.extend(
+        contexts
+            .iter()
+            .filter(|c| has_words(&c.name, query))
+            .filter_map(|c| {
+                Some(Item::Message(format!(
+                    "{}: {}",
+                    c.name,
+                    c.unusable.as_ref()?
+                )))
+            }),
+    );
     out
 }
 
@@ -476,16 +493,16 @@ pub(in crate::app) fn rules_from(reply: &Value) -> Vec<Rule> {
         .flatten()
         .take(64)
         .filter_map(|r| {
-            let id = plain(r["rule_id"].as_str()?, 16);
+            let id = crate::app::panels::name(r["rule_id"].as_str()?);
             let listen = r["listen_port"].as_u64().unwrap_or(0);
-            let to = plain(r["target_host"].as_str().unwrap_or("127.0.0.1"), 128);
+            let to = crate::app::panels::name(r["target_host"].as_str().unwrap_or("127.0.0.1"));
             let port = r["target_port"].as_u64().unwrap_or(0);
             let route = match r["kind"].as_str() {
                 Some("dynamic") => format!("{listen} \u{2192} SOCKS proxy"),
                 Some("reverse") => format!("there {listen} \u{2192} {to} port {port}"),
                 _ => format!("{listen} \u{2192} {to} port {port}"),
             };
-            let label = plain(r["label"].as_str().unwrap_or(""), 64);
+            let label = crate::app::panels::name(r["label"].as_str().unwrap_or(""));
             let open = r["state"] == "open";
             let state = if open { "Open" } else { "Off" };
             Some(Rule {
@@ -495,7 +512,7 @@ pub(in crate::app) fn rules_from(reply: &Value) -> Vec<Rule> {
                     label
                 },
                 words: format!("{route} \u{b7} {state}"),
-                forward_id: r["forward_id"].as_str().map(|s| plain(s, 32)),
+                forward_id: r["forward_id"].as_str().map(crate::app::panels::name),
                 open,
                 id,
             })
@@ -576,6 +593,8 @@ pub(in crate::app) struct Active {
     pub expanded: bool,
     /// The row the palette's list selected by itself; another one is the person's choice.
     pub defaulted: Option<usize>,
+    /// A query under which the palette selects no row by itself: Return must not pick one.
+    pub unselected: Option<String>,
     /// The query the palette's listed rows answer.
     pub listed: String,
     /// A Return pressed while the search for this query was still out, with the keys held.

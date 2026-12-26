@@ -48,6 +48,8 @@ pub(in crate::app) struct ImportView {
     pub rows: Vec<Row>,
     /// `Host` patterns that name no single host (wildcards, negations).
     pub patterns: usize,
+    /// The one alias the page was opened to save: it alone starts ticked.
+    pub only: Option<String>,
 }
 
 impl ImportView {
@@ -67,6 +69,11 @@ impl ImportView {
             .as_array()
             .map(|cs| cs.iter().map(row_of).collect())
             .unwrap_or_default();
+        if let Some(only) = &self.only {
+            for row in &mut self.rows {
+                row.picked = row.can && row.alias == *only;
+            }
+        }
         self.phase = Phase::Choose;
     }
 }
@@ -414,6 +421,13 @@ impl App {
     /// The page starts its dry run; the caller asks Core.
     pub(in crate::app) fn ssh_import_page_begin(&mut self) {
         self.conn.import = Some(ImportView::default());
+    }
+
+    /// The page just opened is for saving `alias`.
+    pub(in crate::app) fn ssh_import_only(&mut self, alias: &str) {
+        if let Some(view) = &mut self.conn.import {
+            view.only = Some(alias.to_owned());
+        }
     }
 
     pub(in crate::app) fn ssh_import_page_end(&mut self) {

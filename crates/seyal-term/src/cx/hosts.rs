@@ -4,7 +4,7 @@
 
 use serde_json::Value;
 
-use super::panels::{PaneRow, plain};
+use super::panels::PaneRow;
 use crate::app::connections::Link;
 use crate::app::environment_tag::{self, EnvTag};
 use crate::app::palette;
@@ -30,13 +30,13 @@ pub(in crate::app) struct HostEntry {
 }
 
 fn parse_entry(host: &Value) -> Option<HostEntry> {
-    let id = plain(host["host_id"].as_str()?, 32);
-    let name = plain(host["host"].as_str()?, 255);
+    let id = crate::app::panels::name(host["host_id"].as_str()?);
+    let name = crate::app::panels::name(host["host"].as_str()?);
     let destination = match host["user"].as_str().filter(|u| !u.is_empty()) {
-        Some(user) => format!("{}@{name}", plain(user, 64)),
+        Some(user) => format!("{}@{name}", crate::app::panels::name(user)),
         None => name.clone(),
     };
-    let label = plain(host["label"].as_str().unwrap_or(""), 64);
+    let label = crate::app::panels::name(host["label"].as_str().unwrap_or(""));
     let link = match host["state"].as_str() {
         Some("connected") => Link::Connected,
         Some("failed" | "auth_failed") => match host["error"]["code"].as_str() {
@@ -46,10 +46,10 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
         },
         _ => Link::Saved,
     };
-    let text = |key: &str, max: usize| {
+    let text = |key: &str| {
         host[key]
             .as_str()
-            .map(|s| plain(s, max))
+            .map(crate::app::panels::name)
             .filter(|s| !s.is_empty())
     };
     Some(HostEntry {
@@ -57,13 +57,13 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
         id,
         destination,
         link,
-        group: text("group", 48),
+        group: text("group"),
         tags: host["tags"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .map(|t| plain(t, 24))
+            .map(crate::app::panels::name)
             .filter(|t| !t.is_empty())
             .take(8)
             .collect(),
@@ -153,16 +153,16 @@ fn parse_one(row: &Value) -> Option<Host> {
     };
     let end = &row["last_end"];
     let last_end = end["reason"].as_str().map(|reason| Ended {
-        reason: plain(reason, 32),
+        reason: crate::app::panels::name(reason),
         at_ms: end["at_ms"].as_u64().unwrap_or(0),
-        pane: plain(end["pane"].as_str().unwrap_or(""), 64),
+        pane: crate::app::panels::name(end["pane"].as_str().unwrap_or("")),
     });
     Some(Host {
         address,
-        host: plain(row["host"].as_str().unwrap_or(""), 255),
+        host: crate::app::panels::name(row["host"].as_str().unwrap_or("")),
         user: row["user"]
             .as_str()
-            .map(|user| plain(user, 64))
+            .map(crate::app::panels::name)
             .filter(|user| !user.is_empty()),
         port: port.and_then(|p| u16::try_from(p).ok()).unwrap_or(22),
         env: environment_tag::parse(&row["environment_label"]),

@@ -36,8 +36,8 @@ pub(super) fn read_hosts(app: &mut App) {
         .flatten()
         .filter_map(|row| {
             Some((
-                panels::plain(row["host_id"].as_str()?, 32),
-                panels::plain(row["environment"].as_str()?, 32),
+                crate::app::panels::name(row["host_id"].as_str()?),
+                crate::app::panels::name(row["environment"].as_str()?),
             ))
         })
         .collect();
@@ -72,21 +72,17 @@ pub(super) fn read_typed(app: &mut App) {
 }
 
 fn typed_from(reply: &Value) -> Vec<Typed> {
-    let text = |v: &Value, max: usize| {
-        v.as_str()
-            .map(|s| panels::plain(s, max))
-            .filter(|s| !s.is_empty())
-    };
+    let text = |v: &Value| v.as_str().map(panels::path).filter(|s| !s.is_empty());
     reply["hosts"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|h| {
             Some(Typed {
-                id: text(&h["id"], 64)?,
-                display: text(&h["display"], 255)?,
-                key_name: text(&h["key_name"], 96),
-                config_file: text(&h["config_file"], 512)
+                id: text(&h["id"])?,
+                display: text(&h["display"])?,
+                key_name: text(&h["key_name"]),
+                config_file: text(&h["config_file"])
                     .map(|p| p.rsplit('/').next().unwrap_or(&p).to_owned()),
                 other_options: h["other_options"] == true,
                 replay: hosts::replayable(h),
@@ -107,8 +103,8 @@ pub(super) fn read_labels(app: &mut App) {
         .into_iter()
         .flatten()
         .filter_map(|l| {
-            let name = panels::plain(l["name"].as_str()?, 32);
-            let display = panels::plain(l["display"].as_str().unwrap_or(""), 32);
+            let name = crate::app::panels::name(l["name"].as_str()?);
+            let display = crate::app::panels::name(l["display"].as_str().unwrap_or(""));
             Some(Label {
                 display: if display.is_empty() {
                     name.clone()
@@ -121,7 +117,7 @@ pub(super) fn read_labels(app: &mut App) {
                     .into_iter()
                     .flatten()
                     .filter_map(Value::as_str)
-                    .map(|g| panels::plain(g, 48))
+                    .map(crate::app::panels::name)
                     .collect(),
                 name,
             })

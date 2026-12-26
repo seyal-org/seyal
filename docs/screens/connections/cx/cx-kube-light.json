@@ -1,6 +1,6 @@
 [
   {"action": "settings.set", "params": {"key": "ui.appearance", "value": "light"}},
-  {"action": "connections.show", "params": {"view": "manage", "page": "kubernetes", "group": "staging"}},
+  {"action": "connections.show", "params": {"view": "manage", "page": "kubernetes", "text": "staging"}},
   {"wait_ms": 500},
   {"key": "Tab"},
   {"key": "Tab"},

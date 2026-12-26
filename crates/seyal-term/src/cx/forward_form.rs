@@ -247,12 +247,10 @@ pub(in crate::app) fn edit(host_id: &str, host: &str, row: &Row) -> Option<Form>
             "target_host" => {
                 let target = rule["target_host"].as_str().unwrap_or("");
                 if !matches!(target, "127.0.0.1" | "localhost") {
-                    field.text = crate::app::panels::plain(target, 255);
+                    field.text = crate::app::panels::name(target);
                 }
             }
-            "label" => {
-                field.text = crate::app::panels::plain(rule["label"].as_str().unwrap_or(""), 64)
-            }
+            "label" => field.text = crate::app::panels::name(rule["label"].as_str().unwrap_or("")),
             "auto_start" => field.on = row.auto_start,
             _ => {}
         }
@@ -276,7 +274,7 @@ fn number(value: &Value) -> String {
 
 /// Gives a form made before the host's name was known its sentence.
 pub(in crate::app) fn named(mut form: Form, host: &str) -> Form {
-    let host = crate::app::panels::plain(host, 64);
+    let host = crate::app::panels::name(host);
     if let Kind::Forward(sheet) = &mut form.kind {
         sheet.host = host.clone();
         if sheet.editing.is_none() {

@@ -418,6 +418,28 @@ pub(super) fn plain(text: &str, max: usize) -> String {
         .collect()
 }
 
+// Values that are later run, opened, saved, compared or sent back to Core are never cut: one
+// longer than anything Core allows is refused whole (empty). What does not fit the screen is the
+// drawing's business.
+
+/// A name: a label, user, host, group, id, context or alias.
+pub(super) fn name(text: &str) -> String {
+    within(text, 255)
+}
+
+/// A path, or a value that can hold one: a jump list, an address as written.
+pub(super) fn path(text: &str) -> String {
+    within(text, 1024)
+}
+
+fn within(text: &str, most: usize) -> String {
+    let text = crate::app::text_safe::clean(text);
+    if text.chars().count() > most {
+        return String::new();
+    }
+    text
+}
+
 fn opt(value: &Value, max: usize) -> Option<String> {
     value
         .as_str()

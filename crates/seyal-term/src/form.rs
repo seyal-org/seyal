@@ -270,6 +270,24 @@ pub(super) struct Form {
 
 /// The most a paste adds to one field.
 const MAX_PASTE: usize = 1024;
+pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
+pub(crate) const TOO_LONG_PASTE: &str =
+    "Too long for this field (1024 characters). Nothing was added.";
+
+/// The one line `text` stands for where it is run or saved: trailing newlines go, a line ending
+/// in a backslash joins the next, and `None` when any further line says something.
+pub(super) fn one_line(text: &str) -> Option<String> {
+    // Typed text, a space included, is what it is.
+    if !text.contains(['\n', '\r']) {
+        return Some(text.to_owned());
+    }
+    let joined = text.replace("\r\n", "\n").replace("\\\n", "");
+    let mut lines = joined
+        .split(['\n', '\r'])
+        .filter(|line| !line.trim().is_empty());
+    let first = lines.next().unwrap_or("");
+    lines.next().is_none().then(|| first.to_owned())
+}
 
 /// The first line of `text`, at most `max` characters (never cut inside a character), with
 /// control and bidirectional-override characters dropped so a paste cannot hide or reorder what
@@ -441,6 +459,37 @@ impl Form {
             return Outcome::Nothing;
         }
         let at = self.focus;
+        // A paste goes in whole or not at all, and says why not.
+        let key = match key {
+            FormKey::Paste(text) => {
+                let replacing = self.selected;
+                match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
+                    Some(field) => {
+                        let held = if replacing {
+                            0
+                        } else {
+                            field.text.chars().count()
+                        };
+                        let why = match one_line(&text) {
+                            None => PASTE_ONE,
+                            Some(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
+                            Some(line) => {
+                                return self.put(at, FormKey::Paste(line));
+                            }
+                        };
+                        field.error = Some(why.to_owned());
+                        return Outcome::Changed;
+                    }
+                    None => FormKey::Paste(text),
+                }
+            }
+            key => key,
+        };
+        self.put(at, key)
+    }
+
+    /// [`Form::key`] once a paste is known to fit.
+    fn put(&mut self, at: usize, key: FormKey) -> Outcome {
         let replacing = std::mem::take(&mut self.selected);
         if let Some(field) = self.fields.get_mut(at)
             && field.accepts_text()
@@ -1079,7 +1128,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pasted_line_is_the_first_one_cleaned_and_bounded() {
+    fn a_pasted_line_is_one_line_cleaned_and_bounded() {
         assert_eq!(clean_line("one\ntwo", 50), "one");
         assert_eq!(clean_line("a\u{202e}b\u{7}c\u{2066}d", 50), "abcd");
         assert_eq!(
@@ -1089,7 +1138,28 @@ mod tests {
         );
         let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
         form.key(FormKey::Paste("path/to\nsecond".into()));
+        assert_eq!(form.fields[0].text, "", "never the first line alone");
+        assert_eq!(form.fields[0].error.as_deref(), Some(PASTE_ONE));
+        form.key(FormKey::Paste("path/\\\nto\n".into()));
         assert_eq!(form.fields[0].text, "path/to");
+    }
+
+    /// A field a form runs with is never given part of a paste.
+    #[test]
+    fn a_paste_past_the_limit_is_refused_whole() {
+        let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
+        form.key(FormKey::Paste("a".repeat(1024)));
+        assert_eq!(form.fields[0].text.len(), 1024);
+        form.key(FormKey::Paste("b".into()));
+        assert_eq!(form.fields[0].text.len(), 1024);
+        assert_eq!(form.fields[0].error.as_deref(), Some(TOO_LONG_PASTE));
+        form.key(FormKey::SelectAll);
+        form.key(FormKey::Paste("c".repeat(1025)));
+        assert_eq!(
+            form.fields[0].text,
+            "a".repeat(1024),
+            "nothing was replaced"
+        );
     }
 
     #[test]

@@ -408,3 +408,57 @@ fn a_late_pod_reply_is_never_shown_as_another_requests() {
     let shown = pods_of(&app, &staging).expect("listed");
     assert_eq!(shown.rows[0].name, "from-staging");
 }
+
+#[test]
+fn contexts_that_differ_only_in_case_are_each_selectable() {
+    let twins = json!({"contexts": [
+        {"name": "Prod", "cluster": "a"}, {"name": "prod", "cluster": "b"},
+        {"name": "Solo", "cluster": "c"}]});
+    let mut app = app_with(twins);
+    for name in ["prod", "Prod"] {
+        pick_context(&mut app, name);
+        assert_eq!(selected(&app).expect("selected").name, name);
+    }
+    // A name `connections.show` passes may differ in case when only one context matches.
+    for (asked, want) in [("solo", "Solo"), ("prod", "prod"), ("PROD", "Prod")] {
+        let mut app = app_with(json!({"contexts": [
+            {"name": "Other", "cluster": "o", "current": true},
+            {"name": "Prod", "cluster": "a"}, {"name": "prod", "cluster": "b"},
+            {"name": "Solo", "cluster": "c"}]}));
+        app.cx.request = Some(crate::app::cx::Show {
+            view: crate::app::cx::View::Manage,
+            host_id: None,
+            page: Some("kubernetes".into()),
+            tab: None,
+            group: None,
+            new_host: false,
+            text: Some(asked.to_owned()),
+        });
+        let want = if asked == "PROD" { "Other" } else { want };
+        assert_eq!(selected(&app).expect("selected").name, want, "{asked}");
+    }
+}
+
+/// A context Core cannot use as written is listed with why, and is never chosen, opened or read.
+#[test]
+fn an_unusable_context_is_listed_with_its_reason_and_never_used() {
+    let why = "its cluster name is over 253 bytes";
+    let mut app = app_with(json!({"contexts": [
+        {"name": "broken", "cluster": null, "current": true, "unusable": why},
+        {"name": "fine", "cluster": "c"}], "unusable": 1}));
+    assert_eq!(selected(&app).expect("selected").name, "fine");
+    let words = said(&app);
+    assert!(
+        words
+            .iter()
+            .any(|w| w.starts_with("broken") && w.contains(why)),
+        "{words:?}"
+    );
+    pick_context(&mut app, "broken");
+    assert_eq!(selected(&app).expect("selected").name, "fine");
+    press(&mut app, NamedKey::ArrowUp);
+    assert_eq!(selected(&app).expect("selected").name, "fine");
+    let only = app_with(json!({"contexts": [
+        {"name": "broken", "current": true, "unusable": why}], "unusable": 1}));
+    assert!(selected(&only).is_none());
+}

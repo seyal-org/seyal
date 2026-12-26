@@ -148,10 +148,14 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     // full: the host named exactly leads, and a full address that names none lists no host
     // where nothing else would be ahead of it.
     let named = rows::named_first(&mut list, &data, &query);
-    if !named && rows::is_full(&query) && commands.is_empty() {
+    if named == rows::Named::No && rows::is_full(&query) && commands.is_empty() {
         return;
     }
-    let leads = named
+    // Two names that differ from the text only in case: both are listed first, neither picked.
+    if named == rows::Named::Several {
+        app.scopes.unselected = Some(app.query.clone());
+    }
+    let leads = named != rows::Named::No
         || !rows::is_full(&query)
             && data
                 .hosts
@@ -772,6 +776,9 @@ fn run_in_palette(app: &mut App, target: &Target, how: How) {
 
 // ---------------------------------------------------------------- the palette's rows
 
+/// What [`scopes::State::listed`] says while the rows are a pill's: no query equals it.
+const PILL_LISTED: &str = "\0";
+
 const READ_AS_CHARS: usize = 56;
 
 fn row_value(at: usize, row: &Row, section: &str) -> Value {
@@ -853,6 +860,8 @@ fn rebuild(app: &mut App, keep: bool) {
     }
     app.scopes.items = list;
     app.filtered = filtered;
+    // The pill's list answers no search: a Return after the pill is gone waits for one.
+    app.scopes.listed = PILL_LISTED.to_owned();
     let find = |target: &Target| {
         (0..app.filtered.len()).find(|i| row_at(app, *i).is_some_and(|r| r.target == *target))
     };
@@ -1022,7 +1031,7 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     }
     if app.chord_held() {
         if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-            && let Some(text) = app.clipboard_query()
+            && let Some(text) = app.clipboard_text()
         {
             app.push_palette_query(&text);
             app.refilter();
@@ -1251,7 +1260,7 @@ impl App {
 
     /// Whether a palette query of this text can be run as typed, so it must never be cut.
     pub(in crate::app) fn scopes_runs(&self, query: &str) -> bool {
-        self.scopes.pilled() || scopes::is_command_line(query)
+        self.scopes.pilled() || query.split_whitespace().next() == Some("ssh")
     }
 
     /// The pills to draw in the palette's header and the field's placeholder under them.

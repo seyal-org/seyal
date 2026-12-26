@@ -229,12 +229,18 @@ impl crate::runtime::Runtime {
         self.rx().typed.locked().note(route, other, replay, now);
     }
 
-    /// For a typed `ssh` in a pane: the remembered entry that opens exactly its route, and
-    /// whether the command can be opened again from kept fields at all.
-    pub(super) fn typed_route_fields(&self, argv: &[String]) -> (Option<String>, bool) {
+    /// For a typed `ssh` in a pane: the remembered entry that opens exactly its route, whether
+    /// the command can be opened again from kept fields at all, and whether it is `plain`: it
+    /// said nothing but user, host and port.
+    pub(super) fn typed_route_fields(&self, argv: &[String]) -> (Option<String>, bool, bool) {
         match fields(argv, None) {
-            Some(f) if f.replay => (self.typed_id_of(&f.route), true),
-            _ => (None, false),
+            Some(f) if f.replay => {
+                let r = &f.route;
+                let beyond = [&r.jump, &r.identity_file, &r.config_file, &r.hostname];
+                let plain = !f.other && beyond.iter().all(|field| field.is_none());
+                (self.typed_id_of(r), true, plain)
+            }
+            _ => (None, false, false),
         }
     }
 }

@@ -152,10 +152,7 @@ pub(super) fn build(
         return out;
     }
     if bare(query) && !matches!(read, Read::Refused(_)) {
-        let known = data
-            .hosts
-            .iter()
-            .any(|h| h.label.eq_ignore_ascii_case(query));
+        let known = data.hosts.iter().any(|h| h.label == query);
         if none {
             out.push(Item::Message("No saved host matches.".into()));
         } else if firm && (only != Only::Card || known) {

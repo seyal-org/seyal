@@ -611,7 +611,7 @@ fn a_chord_never_types_a_letter_into_a_form_field_and_a_and_v_work() {
 }
 
 #[test]
-fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
+fn cmd_v_pastes_one_clean_line_into_the_focused_field_or_nothing() {
     let mut app = opened();
     app.fake_clipboard = Some("first line\nsecond\u{202e}".into());
     app.form = Some(form::Form::new(
@@ -620,6 +620,11 @@ fn cmd_v_pastes_the_first_clean_line_into_the_focused_field() {
         "Run",
         vec![form::Field::new("name", "Name", form::Control::Text)],
     ));
+    press(&mut app, ch("v"), chord_mods());
+    let field = &app.form.as_ref().unwrap().fields[0];
+    assert_eq!(field.text, "", "never the first of several lines");
+    assert_eq!(field.error.as_deref(), Some(form::PASTE_ONE));
+    app.fake_clipboard = Some("first line\u{202e}\n".into());
     press(&mut app, ch("v"), chord_mods());
     assert_eq!(app.form.as_ref().unwrap().fields[0].text, "first line");
 }

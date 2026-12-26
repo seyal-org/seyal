@@ -607,16 +607,20 @@ fn changed(app: &mut App) {
     }
 }
 
-/// The card's own controls, beside its rows: the empty card's two buttons, else the two links
-/// under the list. A pill's level has neither.
+/// The card's own controls beside its rows, in the order they are drawn: `Save These Hosts…`
+/// on a first run, then the empty card's two buttons or the two links under the list. A pill's
+/// level has none.
 fn links(app: &App, list: &[Item]) -> Vec<Hit> {
     if app.scopes.pilled() || super::over(flow::field(app)) {
-        Vec::new()
-    } else if list.contains(&Item::Empty) {
-        vec![Hit::NewHost, Hit::ChooseConfig]
-    } else {
-        vec![Hit::NewHost, Hit::Manage]
+        return Vec::new();
     }
+    let save = list.contains(&Item::Note).then_some(Hit::SaveThese);
+    let below = if list.contains(&Item::Empty) {
+        [Hit::NewHost, Hit::ChooseConfig]
+    } else {
+        [Hit::NewHost, Hit::Manage]
+    };
+    save.into_iter().chain(below).collect()
 }
 
 /// The control with the keyboard, for drawing its ring and telling a screen reader.
@@ -624,43 +628,45 @@ fn link_focused(app: &App, list: &[Item]) -> Option<Hit> {
     links(app, list).get(app.cx.quick.link?).cloned()
 }
 
-/// `Tab` goes round a row's buttons, or a saved host's actions; from a row with neither, or with
-/// no row at all, it goes to the card's own controls.
+/// `Tab` goes round the selected row, its buttons and then the card's own controls;
+/// `Shift+Tab` the other way. On a saved host with no buttons `Tab` still opens what it can do,
+/// and `Shift+Tab` goes to the controls.
 fn tab_key(app: &mut App, back: bool) {
     let items = items(app);
     let row = selected(app, &items).map(|(_, row)| row);
     let links = links(app, &items).len();
-    let onto = links.checked_sub(1).map(|last| if back { last } else { 0 });
-    if let Some(at) = app.cx.quick.link {
-        let next = if back {
-            at.checked_sub(1)
-        } else {
-            Some(at + 1)
-        };
-        app.cx.quick.link = match next.filter(|next| *next < links) {
-            Some(next) => Some(next),
-            // Past either end: back to the row, or round again.
-            None if row.is_some() => None,
-            None => onto,
-        };
+    let buttons = row.map_or(0, |row| row.buttons.len());
+    let on_row = app.cx.quick.link.is_none() && app.cx.quick.focus.is_none();
+    if let Some(row) = row
+        && let Target::Host(id) = &row.target
+        && buttons == 0
+        && on_row
+        && !back
+    {
+        open_actions(app, id, &row.title);
         return;
     }
-    let Some(row) = row else {
-        app.cx.quick.link = onto;
+    // The stops before the controls: the row and its buttons.
+    let first_link = row.map_or(0, |_| 1 + buttons);
+    let total = first_link + links;
+    if total == 0 {
         return;
+    }
+    let at = match (app.cx.quick.link, app.cx.quick.focus) {
+        (Some(link), _) => Some(first_link + link),
+        (None, Some(button)) => Some(1 + button),
+        (None, None) => row.map(|_| 0),
     };
-    let stops = row.buttons.len() + 1;
-    if stops > 1 {
-        // The row, then each of its buttons, then the row again.
-        let at = app.cx.quick.focus.map_or(0, |f| f + 1);
-        let next = (at + if back { stops - 1 } else { 1 }) % stops;
+    let next = match at {
+        Some(at) => (at + if back { total - 1 } else { 1 }) % total,
+        None if back => total - 1,
+        None => 0,
+    };
+    app.cx.quick.link = next.checked_sub(first_link);
+    app.cx.quick.focus = next.checked_sub(1).filter(|button| *button < buttons);
+    if let Some(row) = row {
         app.cx.quick.picked = Some(row.target.clone());
-        app.cx.quick.focus = next.checked_sub(1);
         draw::reveal(app, &items);
-    } else if let Target::Host(id) = &row.target {
-        open_actions(app, id, &row.title);
-    } else {
-        app.cx.quick.link = onto;
     }
 }
 
@@ -773,6 +779,11 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
         _ => return false,
     }
     true
+}
+
+/// Says why something typed or pasted was not taken.
+pub(super) fn refuse(app: &mut App, why: &str) {
+    app.cx.quick.error = Some(why.to_owned());
 }
 
 pub(super) fn text(app: &mut App, line: &str) {

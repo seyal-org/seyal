@@ -154,7 +154,7 @@ pub(super) fn page_rows(value: &Value, now: i64) -> (Vec<PageRow>, u64) {
         .flatten()
         .take(MAX_ROWS)
         .filter_map(|pod| {
-            let name = plain(pod["name"].as_str()?, 253);
+            let name = crate::app::panels::name(pod["name"].as_str()?);
             if name.is_empty() {
                 return None;
             }

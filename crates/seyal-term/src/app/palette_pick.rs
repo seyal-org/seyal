@@ -135,7 +135,7 @@ impl App {
         if self.chord_held() {
             // A shortcut is never text; V pastes the first line into the filter.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-                && let Some(text) = self.clipboard_line()
+                && let Some(text) = self.clipboard_text()
             {
                 self.pick_text(&text);
             }
