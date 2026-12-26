@@ -559,17 +559,22 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
         return fail(format!("claim: {}", e.code), closed);
     }
     if let Err(e) = rt.call("agent.prompt", json!({"agent": name, "text": task["prompt"].as_str().filter(|s| !s.is_empty()).unwrap_or(task["title"].as_str().unwrap_or("")), "force": false})) {
-        let _ = rt.call("task.release", json!({"id": tid, "holder": name}));
+        // cleaned_up is true only if BOTH the claim was released and the agent closed; a released
+        // claim with a stuck agent, or a closed agent with a leaked claim, is not a clean failure.
+        let released = rt
+            .call("task.release", json!({"id": tid, "holder": name}))
+            .is_ok();
         let closed = rt
             .call("agent.close", json!({"agent": name, "confirm": true}))
             .is_ok();
-        return fail(format!("prompt: {}", e.code), closed);
+        return fail(format!("prompt: {}", e.code), released && closed);
     }
     {
         let mut g = rt.teamwork_file().d.locked();
-        // A successful launch clears the consecutive-failure run, so one dispatch after several
-        // failures does not leave the cutoff one trip away from a pause for no live reason.
-        g.dispatch.policy.consecutive_failures = 0;
+        // A successful launch does NOT clear consecutive_failures: failures (launch or
+        // outcome-reported) persist until an approve-scoped dispatch.resume clears them (HNB-10).
+        // Clearing them here would also erase outcome-reported failures that a plain caller of
+        // dispatch.tick must not be able to clear.
         g.dispatch
             .launched
             .push(json!({"task": tid, "agent": name, "at_ms": now}));

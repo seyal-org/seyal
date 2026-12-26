@@ -1022,10 +1022,13 @@ fn a_grant_cannot_relabel_or_repoint_a_host_via_host_edit() {
         .as_str()
         .unwrap()
         .to_string();
-    // A grant must not strip the protected label, repoint the host, or turn on agent forwarding.
+    // A grant must not strip the protected label, repoint the host, or turn on agent forwarding --
+    // including by sending a locked field as null, which `patch` treats as "clear" (CONN-004).
     for field in [
         json!({"environment": "dev"}),
+        json!({"environment": null}), // null clears the protected label in `patch` (the bypass)
         json!({"host": "other.example"}),
+        json!({"proxy_jump": "jump.example"}),
         json!({"forward_agent": true}),
         json!({"label": "renamed"}),
     ] {
@@ -1037,11 +1040,19 @@ fn a_grant_cannot_relabel_or_repoint_a_host_via_host_edit() {
             .expect_err("grant reconfig must be refused");
         assert_eq!(e.code, "denied", "field {p}");
     }
-    // A benign field is still allowed for the grant, and a person can still reconfigure.
+    // A benign field is still allowed for the grant, even while it echoes back the host's current
+    // (unchanged) protected label -- only a real change is a reconfiguration.
     as_token(&tok, || {
         r.call("host.edit", json!({"host_id": hid, "favorite": true}))
     })
     .expect("benign edit allowed for a grant");
+    as_token(&tok, || {
+        r.call(
+            "host.edit",
+            json!({"host_id": hid, "favorite": false, "environment": "prod"}),
+        )
+    })
+    .expect("echoing the unchanged protected label is allowed for a grant");
     ok(
         &r,
         "host.edit",

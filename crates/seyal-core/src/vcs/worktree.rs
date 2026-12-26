@@ -475,7 +475,15 @@ pub fn remove(repo: &Path, name: &str, force: bool) -> R<Value> {
     // the directory recursively, so the inner checkout and its uncommitted work would be lost
     // unseen, even on a non-force remove. Refuse while a registered worktree lives under this one;
     // the inner one must be removed first (this guard holds even with force).
-    if let Ok(listing) = git(&top, &["worktree", "list", "--porcelain"], None) {
+    // Fail closed: if we cannot list the worktrees we cannot prove there is no nested checkout,
+    // so refuse rather than let `git worktree remove` recursively delete unseen inner work.
+    let listing = git(&top, &["worktree", "list", "--porcelain"], None).map_err(|e| {
+        format!(
+            "nested_worktree: cannot confirm {} has no worktree nested inside it ({e}); refusing to remove",
+            path.display()
+        )
+    })?;
+    {
         let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
         for other in listing.lines().filter_map(|l| l.strip_prefix("worktree ")) {
             let other = PathBuf::from(other);

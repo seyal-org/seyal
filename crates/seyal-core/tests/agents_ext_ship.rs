@@ -474,6 +474,53 @@ fn ship_merge_runs_hooks_and_restores_the_base_on_a_hook_failure() {
 }
 
 #[test]
+fn ship_squash_merge_leaves_no_dirty_tree_when_the_commit_hook_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let d = repo("squash-hooks", &[("f.txt", "base\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    // The branch both modifies a tracked file and adds a new one, so a mixed reset would leave
+    // both staged/working (the bug); only a hard reset restores a clean tree.
+    std::fs::write(d.join("f.txt"), "base\nmore\n").unwrap();
+    std::fs::write(d.join("g.txt"), "g\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "feature"]);
+    git(&d, &["checkout", "-q", "main"]);
+    let base_head = git(&d, &["rev-parse", "HEAD"]);
+    // A commit-msg hook that always fails: the squash's `git commit` runs it and is rejected.
+    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+    let hook = d.join(".git/hooks/commit-msg");
+    std::fs::write(&hook, "#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let c = ok(
+        &r,
+        "ship.merge_check",
+        json!({"repo": d, "branch": "feature", "base": "main"}),
+    );
+    let confirm = c["confirm"].as_str().unwrap().to_string();
+    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+    let e = r
+        .call(
+            "ship.merge",
+            json!({"repo": d, "branch": "feature", "base": "main", "strategy": "squash", "message": "squash it", "confirm": confirm}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "merge_failed", "{}", e.message);
+    assert_eq!(
+        git(&d, &["rev-parse", "HEAD"]),
+        base_head,
+        "base HEAD unchanged"
+    );
+    // The squash staged content (modified f.txt + new g.txt) must be fully discarded, not left
+    // dirty in the index/working tree for a later ship.preview/commit to pick up.
+    assert_eq!(
+        git(&d, &["status", "--porcelain"]),
+        "",
+        "the failed squash left a dirty tree"
+    );
+}
+
+#[test]
 fn repo_hooks_are_listed_and_never_bypassed() {
     let r = rt();
     let d = repo("hook", &[("f.txt", "one\n")]);

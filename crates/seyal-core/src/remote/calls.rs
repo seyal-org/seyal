@@ -32,26 +32,47 @@ pub(crate) fn holds_every_scope() -> bool {
 /// strip a protected label or aim the host at another machine and so escape the protected-target
 /// gate that otherwise refuses the grant. Only a person (or an admin-equivalent caller) may change
 /// these; a grant may still edit benign fields (tags, favorite, keepalive).
-fn reject_grant_host_reconfig(p: &Value) -> Result<(), crate::proto::ErrorBody> {
-    const LOCKED: &[&str] = &[
-        "host",
-        "user",
-        "port",
-        "ssh_alias",
-        "identity_file",
-        "proxy_jump",
-        "forward_agent",
-        "identities_only",
-        "environment",
-        "group",
-        "label",
-    ];
+fn reject_grant_host_reconfig(old: &Profile, new: &Profile) -> Result<(), crate::proto::ErrorBody> {
     if crate::access::current().is_grant() {
-        let touched: Vec<&str> = LOCKED
-            .iter()
-            .copied()
-            .filter(|k| p.get(*k).is_some_and(|v| !v.is_null()))
-            .collect();
+        // Compare the resulting profile field-by-field, not the raw params. A locked field sent
+        // as JSON null clears its value in `patch` (e.g. environment -> None strips a protected
+        // label; proxy_jump/user -> None repoints the connection), which a "key present and
+        // non-null" check would wave through. Only a field whose value actually changed is a
+        // reconfiguration; echoing a locked field back unchanged stays allowed.
+        let mut touched: Vec<&str> = Vec::new();
+        if new.host != old.host {
+            touched.push("host");
+        }
+        if new.user != old.user {
+            touched.push("user");
+        }
+        if new.port != old.port {
+            touched.push("port");
+        }
+        if new.ssh_alias != old.ssh_alias {
+            touched.push("ssh_alias");
+        }
+        if new.identity_file != old.identity_file {
+            touched.push("identity_file");
+        }
+        if new.proxy_jump != old.proxy_jump {
+            touched.push("proxy_jump");
+        }
+        if new.forward_agent != old.forward_agent {
+            touched.push("forward_agent");
+        }
+        if new.identities_only != old.identities_only {
+            touched.push("identities_only");
+        }
+        if new.environment != old.environment {
+            touched.push("environment");
+        }
+        if new.group != old.group {
+            touched.push("group");
+        }
+        if new.label != old.label {
+            touched.push("label");
+        }
         if !touched.is_empty() {
             return Err(err(
                 "denied",
@@ -132,9 +153,9 @@ impl Runtime {
             }
             "host.edit" => {
                 let old = self.host(need(&p, "host_id")?)?;
-                reject_grant_host_reconfig(&p)?;
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
+                reject_grant_host_reconfig(&old, &new)?;
                 {
                     let mut h = self.rx().edit_hosts()?;
                     if h.profiles

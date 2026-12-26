@@ -178,20 +178,22 @@ pub(crate) fn baseline_of(path: &Path, baseline: Option<&str>) -> R<String> {
     match baseline {
         Some(b) => resolve(path, b),
         None => {
+            // Prefer the baseline recorded for this EXACT path (path-authoritative). The
+            // `refs/seyal/base/<name>` ref is keyed by the worktree's creation name, so two
+            // worktrees whose paths share a folder basename but were created with different
+            // names would resolve to the same ref and diff against the wrong commit. Fall back
+            // to the basename-derived ref (older worktrees with no recorded baseline), then HEAD.
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            git(
-                path,
-                &["rev-parse", &format!("refs/seyal/base/{name}")],
-                None,
-            )
-            // The ref is keyed by the worktree's creation name, which a custom path's folder
-            // basename does not match: fall back to the baseline recorded for this exact path,
-            // then to HEAD.
-            .or_else(|_| {
-                crate::vcs::worktree::recorded_baseline(path)
-                    .ok_or_else(|| "no recorded baseline".to_string())
-            })
-            .or_else(|_| git(path, &["rev-parse", "HEAD"], None))
+            crate::vcs::worktree::recorded_baseline(path)
+                .ok_or_else(|| "no recorded baseline".to_string())
+                .or_else(|_| {
+                    git(
+                        path,
+                        &["rev-parse", &format!("refs/seyal/base/{name}")],
+                        None,
+                    )
+                })
+                .or_else(|_| git(path, &["rev-parse", "HEAD"], None))
         }
     }
 }

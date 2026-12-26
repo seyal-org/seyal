@@ -774,18 +774,25 @@ impl Runtime {
                 .and_then(|_| publish(&["commit", "-q", "-m", &message])),
         };
         if let Err(e) = result {
-            // Restore the pre-merge state without `reset --hard`, which would also wipe unrelated
-            // edits made in the base checkout meanwhile. A started merge (ff or no-ff) is aborted,
-            // which keeps working-tree changes not involved in the merge. A squash stages into the
-            // index with no MERGE_HEAD to abort, so its staged changes are unstaged with a mixed
-            // reset, which never touches the working tree.
-            if recover(&["merge", "--abort"]).is_err() {
-                let _ = recover(&["reset", "-q", &f.base_head]);
-            }
+            // Restore the pre-merge state. A started ff/no-ff merge has a MERGE_HEAD and is
+            // aborted, which keeps working-tree edits not involved in the merge. A squash stages
+            // its result into the index AND working tree with no MERGE_HEAD to abort; that content
+            // was never committed, so a mixed reset would leave it behind dirty for a later
+            // ship.preview/commit to pick up -- restore index and working tree to base_head.
+            let restored = if recover(&["merge", "--abort"]).is_ok() {
+                true
+            } else {
+                recover(&["reset", "--hard", "-q", &f.base_head]).is_ok()
+            };
+            let tail = if restored {
+                "and the base checkout was restored to it"
+            } else {
+                "but automatic cleanup failed -- check `git status` in the base checkout"
+            };
             return Err(err(
                 "merge_failed",
                 format!(
-                    "{}; the base checkout's HEAD is unchanged at {} and no working-tree changes were discarded",
+                    "{}; the base checkout's HEAD is unchanged at {} {tail}",
                     sanitize(&e, 1000, true),
                     f.base_head
                 ),

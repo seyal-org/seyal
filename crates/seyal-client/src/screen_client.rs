@@ -398,10 +398,11 @@ fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64)
         && started.elapsed() < Duration::from_millis(wait_ms / 2 + 1)
     {
         // The service should hold an idle poll open for `wait_ms`. When it did, re-poll at once so
-        // no latency is added to the first output after idle. Only when it answered early (for
-        // example a `gone`-only result, which returns immediately) do we pause, and briefly, to
-        // avoid spinning on it.
-        std::thread::sleep(Duration::from_millis(5));
+        // no latency is added to the first output after idle (that path is `elapsed >= wait_ms/2`,
+        // not this branch). This branch is only the early-return case -- e.g. a `gone`-only result
+        // for a session the window still wants, which the service answers immediately and would
+        // otherwise spin on -- so damp it at ~10 polls/s; a gone session has no output to delay.
+        std::thread::sleep(Duration::from_millis(100));
     }
     Ok(answer["pending"].as_bool().unwrap_or(false))
 }

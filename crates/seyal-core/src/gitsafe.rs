@@ -573,10 +573,21 @@ fn config_keys_utf8(bytes: &[u8], with_scope: bool) -> bool {
     let fields: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
     let mut i = 0;
     while i + stride <= fields.len() {
-        let rec = fields[i + stride - 1];
-        let key = rec.split(|&b| b == b'\n').next().unwrap_or(rec);
-        if std::str::from_utf8(key).is_err() {
-            return false;
+        // Only the attacker-controllable local/worktree scopes are neutralised by `parse_config`,
+        // so only those gate the refusal. A pathological non-UTF-8 key in the user's OWN
+        // global/system gitconfig must not fail-closed every repository they inspect.
+        let in_scope = if with_scope {
+            let scope = std::str::from_utf8(fields[i]).unwrap_or("");
+            scope == "local" || scope == "worktree"
+        } else {
+            true
+        };
+        if in_scope {
+            let rec = fields[i + stride - 1];
+            let key = rec.split(|&b| b == b'\n').next().unwrap_or(rec);
+            if std::str::from_utf8(key).is_err() {
+                return false;
+            }
         }
         i += stride;
     }

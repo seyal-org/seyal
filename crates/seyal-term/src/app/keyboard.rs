@@ -457,13 +457,19 @@ impl App {
 
     /// Opens the key bindings overlay with the current bindings and their conflicts.
     pub(super) fn open_keymap(&mut self) {
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let actions = self.call("actions.list", json!({"presentation": true}));
-        super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
-        self.user_bindings = self.key_bindings.clone();
+        // Keep the current bindings if the read does not answer -- a slow action holding the
+        // window connection returns busy, and coercing that to an empty list would both show an
+        // empty keymap and wipe the active custom bindings until the next reload (#420).
+        if let Some(bindings) = self
+            .read_ok("keys.list", json!({}))
+            .and_then(|v| v["bindings"].as_array().cloned())
+        {
+            self.key_bindings = bindings;
+            let actions = self.call("actions.list", json!({"presentation": true}));
+            super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
+            self.user_bindings = self.key_bindings.clone();
+            self.warm_param_cache();
+        }
         let conflicts = self.call("keys.conflicts", json!({}));
         self.key_conflicts = conflicts["conflicts"]
             .as_array()

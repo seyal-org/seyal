@@ -200,11 +200,16 @@ impl App {
 
     /// Reads the bindings again after a key change, for this window and the page.
     fn refresh_key_data(&mut self) {
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        self.user_bindings = self.key_bindings.clone();
+        // Keep the current bindings on a non-answering (busy) read rather than clear every custom
+        // shortcut while a slow action holds the connection (#420).
+        if let Some(bindings) = self
+            .read_ok("keys.list", json!({}))
+            .and_then(|v| v["bindings"].as_array().cloned())
+        {
+            self.key_bindings = bindings;
+            self.user_bindings = self.key_bindings.clone();
+            self.warm_param_cache();
+        }
         self.settings_page_data();
     }
 
