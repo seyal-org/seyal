@@ -87,7 +87,14 @@ impl Runtime {
                 (expand_config(read.words, home.as_deref()), display, to)
             }
             (None, Some(id)) => {
-                let route = self.typed_entry(id)?.route;
+                let entry = self.typed_entry(id)?;
+                if !entry.replayable() {
+                    return Err(err(
+                        "invalid_params",
+                        "That command used ssh options Seyal does not keep, so it cannot be opened in one step. Type the command again.",
+                    ));
+                }
+                let route = entry.route;
                 (route.words(), route.display(), route.destination())
             }
             _ => {

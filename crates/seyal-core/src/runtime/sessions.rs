@@ -54,6 +54,12 @@ pub(crate) struct PlacedSession {
     pub tab: String,
 }
 
+/// The ended session a new one takes the place of, and what was on its screen.
+pub(crate) struct Replacing<'a> {
+    pub old: &'a str,
+    pub replay: Vec<u8>,
+}
+
 impl Runtime {
     pub(crate) fn occupied_session_count(&self) -> usize {
         self.occupied_session_count_with_active(&self.sessions.locked())
@@ -331,6 +337,38 @@ impl Runtime {
         )
     }
 
+    /// A new session that takes the slot of one that has ended (`replacing`): at
+    /// `core.max_sessions` it needs no free one, and the ended session stays until this one is
+    /// published. The caller ends the old session.
+    pub(crate) fn new_session_replacing(
+        &self,
+        argv: &[String],
+        cols: Option<u16>,
+        rows: Option<u16>,
+        metadata: crate::runtime::state::SessMeta,
+        replacing: Replacing<'_>,
+    ) -> Result<String, ErrorBody> {
+        self.refuse_layout_if_handed_off()?;
+        self.grant_kind_admit("session")?;
+        let id = self.reserve_session_id()?;
+        self.spawn_session_transaction(
+            &id,
+            argv,
+            cols,
+            rows,
+            None,
+            &[],
+            // As the open it repeats (`spawn_placed_session`): no Seyal context or credential.
+            PaneRef::Uncredentialed,
+            metadata,
+            None,
+            None,
+            Some(replacing),
+        )?;
+        self.emit("session.created", json!({"session": id}));
+        Ok(id)
+    }
+
     /// Replacement variant: the incumbent is revalidated at the short publication commit.
     /// Preparing the child never holds a per-session or runtime-wide replacement lock.
     #[allow(
@@ -350,7 +388,7 @@ impl Runtime {
         incumbent: Option<&Arc<Session>>,
     ) -> Result<(), ErrorBody> {
         self.spawn_session_transaction(
-            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None,
+            id, argv, cols, rows, cwd, extra_env, pane, metadata, incumbent, None, None,
         )
         .map(|_| ())
     }
@@ -391,6 +429,7 @@ impl Runtime {
             metadata,
             None,
             Some((placement, held)),
+            None,
         )?
         .ok_or_else(|| err("internal", "saved-host placement was not committed"))
     }
@@ -411,6 +450,7 @@ impl Runtime {
         metadata: crate::runtime::state::SessMeta,
         incumbent: Option<&Arc<Session>>,
         placement: Option<(PanePlacement, HeldIds)>,
+        replacing: Option<Replacing<'_>>,
     ) -> Result<Option<PlacedSession>, ErrorBody> {
         check_grid(cols.unwrap_or(80), rows.unwrap_or(24))?;
         #[cfg(test)]
@@ -469,6 +509,7 @@ impl Runtime {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
         let cursor = self.cursor_default();
+        let (replaces, replay) = replacing.map_or((None, Vec::new()), |r| (Some(r.old), r.replay));
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
         let _starting = self.starting.begin();
@@ -482,6 +523,7 @@ impl Runtime {
                 theme,
                 scrollback,
                 cursor: Some(cursor),
+                replay,
             },
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
@@ -547,7 +589,9 @@ impl Runtime {
         }
         let occupied = self.occupied_session_count_with_active(&m);
         let replacing_live = m.get(id).is_some_and(|session| !session.exited_now());
-        if occupied >= session_cap && (!m.contains_key(id) || replacing_live) {
+        // The slot of the ended session this one replaces, counted under the same lock.
+        let freed = replaces.is_some_and(|old| m.get(old).is_some_and(|s| s.exited_now()));
+        if occupied - usize::from(freed) >= session_cap && (!m.contains_key(id) || replacing_live) {
             drop(m);
             drop(layout_gate);
             self.cleanup_unpublished_session(id, pane_token.as_deref());

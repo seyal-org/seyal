@@ -154,13 +154,8 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
         "remote.open_session" | "remote.reopen_session" => prof
             .map(|x| super::ssh::pane_argv(x).join(" "))
             .unwrap_or_else(|| "interactive ssh session".into()),
-        // Only a line that reads as one ssh call is kept: anything else may hold a password.
-        "remote.open_typed" => super::ssh_text::parse(&text(p, "text"))
-            .map(|a| {
-                let words = a.words.iter().map(String::as_str);
-                super::ssh_text::masked(std::iter::once("ssh").chain(words))
-            })
-            .unwrap_or_else(|_| "interactive ssh session".into()),
+        // What was typed is never recorded from here: a call that ran records `typed_line`.
+        "remote.open_typed" => "interactive ssh session".into(),
         "remote.session" => crate::remote::session_argv(&text(p, "host"))
             .map(|a| a.join(" "))
             .unwrap_or_else(|_| "interactive ssh session".into()),
@@ -174,6 +169,47 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
             format!("t=$(mktemp {q}.XXXXXX) && cat > \"$t\" && mv -f \"$t\" {q}")
         }
         _ => String::new(),
+    }
+}
+
+/// The record of a typed line that ran: only what was read back from it, never its own words,
+/// so no option value or remote command can slip past masking.
+fn typed_line(line: &str) -> String {
+    let Ok(a) = super::ssh_text::parse(line) else {
+        return "interactive ssh session".into();
+    };
+    let base = |file: &str| {
+        Path::new(file)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    };
+    let mut words = vec!["ssh".to_owned()];
+    for (flag, value) in [
+        ("-p", a.port.map(|p| p.to_string())),
+        ("-J", a.jump.clone()),
+        ("-i", a.identity_file.as_deref().and_then(base)),
+        ("-F", a.config_file.as_deref().and_then(base)),
+    ] {
+        if let Some(value) = value {
+            words.extend([flag.to_owned(), value]);
+        }
+    }
+    words.push(match &a.user {
+        Some(user) => format!("{user}@{}", a.host),
+        None => a.host.clone(),
+    });
+    let line = super::ssh_text::masked(words.iter().map(String::as_str));
+    let more: Vec<&str> = [
+        (a.other_count > 0, "other options"),
+        (a.remote_command, "a remote command"),
+    ]
+    .into_iter()
+    .filter_map(|(present, what)| present.then_some(what))
+    .collect();
+    if more.is_empty() {
+        line
+    } else {
+        format!("{line} ({})", more.join(", "))
     }
 }
 
@@ -408,10 +444,12 @@ impl Runtime {
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
         let text = match (command, m, r) {
             (Some(command), _, _) => command,
-            // Looked up only for a call that ran: a refused one learns nothing about the id.
+            // Read only for a call that ran: a refused one records no text and learns nothing
+            // about an id.
             (None, "remote.open_typed", Ok(_)) if p["typed_id"].is_string() => {
                 self.typed_command(&text(p, "typed_id"))
             }
+            (None, "remote.open_typed", Ok(_)) => typed_line(&text(p, "text")),
             // The command was built (and shown) by the action itself, with the key's fingerprint.
             (None, "host.install_key", Ok(v)) => {
                 v["command"].as_str().unwrap_or_default().to_string()

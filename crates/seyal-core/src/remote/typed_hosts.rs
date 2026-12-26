@@ -37,6 +37,9 @@ pub(crate) struct Route {
     pub identity_file: Option<String>,
     #[serde(default)]
     pub config_file: Option<String>,
+    /// `-o HostName=`: where the connection goes instead of `host`.
+    #[serde(default)]
+    pub hostname: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -47,10 +50,21 @@ pub(crate) struct Entry {
     /// The command line had options or a remote command that are not kept.
     #[serde(default)]
     pub other_options: bool,
+    /// Whether the kept fields are all that decide where the command went and as whom. Entries
+    /// stored without it are replayable only when nothing else was on the line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<bool>,
     #[serde(default)]
     pub first_ms: u64,
     #[serde(default)]
     pub last_ms: u64,
+}
+
+impl Entry {
+    /// Whether opening this entry goes where, and as whom, the typed command did.
+    pub(crate) fn replayable(&self) -> bool {
+        self.replay.unwrap_or(!self.other_options)
+    }
 }
 
 /// A path kept or replayed: absolute, bounded and printable.
@@ -71,12 +85,14 @@ impl Route {
             && self.jump.as_deref().is_none_or(valid_jump)
             && self.identity_file.as_deref().is_none_or(valid_path)
             && self.config_file.as_deref().is_none_or(valid_path)
+            && self.hostname.as_deref().is_none_or(valid_host)
     }
 
     fn same(&self, o: &Route) -> bool {
         self.host.eq_ignore_ascii_case(&o.host)
             && (&self.user, self.port, &self.jump) == (&o.user, o.port, &o.jump)
             && (&self.identity_file, &self.config_file) == (&o.identity_file, &o.config_file)
+            && self.hostname == o.hostname
     }
 
     /// `[user@]host[:port]`; the port only when it is not 22.
@@ -104,6 +120,9 @@ impl Route {
         .filter_map(|(flag, value)| Some([flag.to_owned(), value?.clone()]))
         .flatten()
         .collect();
+        if let Some(name) = &self.hostname {
+            words.extend(["-o".into(), format!("HostName={name}")]);
+        }
         words.push("--".into());
         words.push(self.host.clone());
         words
@@ -114,7 +133,7 @@ impl Route {
             host: self.host.clone(),
             user: self.user.clone(),
             port: self.port,
-            hostname: None,
+            hostname: self.hostname.clone(),
         }
     }
 
@@ -186,14 +205,16 @@ impl TypedHosts {
         false
     }
 
-    /// Adds the route, or moves the entry that already has it to the front.
-    pub(crate) fn note(&mut self, route: Route, other_options: bool, now: u64) {
+    /// Adds the route, or moves the entry that already has it to the front. `replay` is of the
+    /// latest command with this route.
+    pub(crate) fn note(&mut self, route: Route, other_options: bool, replay: bool, now: u64) {
         let mut next = self.entries.clone();
         match next.iter().position(|e| e.route.same(&route)) {
             Some(at) => {
                 let mut entry = next.remove(at);
                 entry.last_ms = now;
                 entry.other_options |= other_options;
+                entry.replay = Some(replay);
                 next.insert(0, entry);
             }
             None => {
@@ -206,6 +227,7 @@ impl TypedHosts {
                         id: format!("t_{hex}"),
                         route,
                         other_options,
+                        replay: Some(replay),
                         first_ms: now,
                         last_ms: now,
                     },
@@ -236,7 +258,8 @@ fn view(e: &Entry) -> Value {
     let r = &e.route;
     json!({"id": e.id, "display": r.display(), "user": r.user, "host": r.host, "port": r.port,
         "jump": r.jump, "identity_file": r.identity_file, "key_name": r.key_name(),
-        "config_file": r.config_file, "other_options": e.other_options, "last_ms": e.last_ms})
+        "config_file": r.config_file, "hostname": r.hostname, "other_options": e.other_options,
+        "replay": e.replayable(), "last_ms": e.last_ms})
 }
 
 impl Runtime {
@@ -306,6 +329,19 @@ impl Runtime {
             })
             .flatten()
             .ok_or_else(|| err("not_found", "no remembered host with that id"))
+    }
+
+    /// The entry that opens exactly `route`.
+    pub(crate) fn typed_id_of(&self, route: &Route) -> Option<String> {
+        if !self.remembers_typed() {
+            return None;
+        }
+        let typed = self.rx().typed.locked();
+        let found = typed
+            .entries
+            .iter()
+            .find(|e| e.replayable() && e.route.same(route));
+        found.map(|e| e.id.clone())
     }
 
     /// The command line `remote.open_typed {typed_id}` ran, for the activity record.

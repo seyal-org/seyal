@@ -882,6 +882,7 @@ fn spawn_tokens(body: &str) -> bool {
             "new_session(",
             "new_session_for(",
             "new_session_for_with_meta(",
+            "new_session_replacing(",
             "new_session_with(",
             "new_session_in(",
             "spawn_session(",

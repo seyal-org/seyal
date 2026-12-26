@@ -6,48 +6,44 @@
 use serde_json::{Value, json};
 
 use crate::remote::profile::valid_user;
-use crate::remote::ssh_text::{Destination, keyword, plain_name as plain, scan, split_target};
+use crate::remote::ssh_text::{
+    Destination, keyword, login, plain_name as plain, scan, split_target,
+};
 use crate::sync::LockExt;
 
 /// The destination of an `ssh` argument list (program first). `None` for a call that opens no
 /// session in this terminal (`-G`, `-N`, `-V`, `-Q`, `-W`, `-O`), for an option this does not
-/// know, and for a destination that is not a plain name or address.
+/// know, and for a destination that is not a plain name or address. The user and port are the
+/// ones `login` reads; one that cannot be read is left out, never replaced by a later one.
 pub(super) fn parse(argv: &[String]) -> Option<Destination> {
     let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
-    let (mut user, mut port, mut hostname) = (None, None, None);
-    for option in &read.options {
-        let Some(value) = option.value else {
-            continue;
-        };
-        match option.letter {
-            'l' => user = Some(value.to_owned()),
-            'p' => port = Some(value.parse().ok()?),
-            'o' => {
-                if let Some((key, v)) = keyword(value)
-                    && key.eq_ignore_ascii_case("hostname")
-                {
-                    // ssh keeps the first value it is given.
-                    hostname = hostname.or_else(|| plain(v));
-                }
-            }
-            _ => {}
-        }
-    }
     let target = split_target(read.target?)?;
-    if let Some(name) = target.user {
-        // A `:` would be a password in a URI: never repeat it.
-        if name.contains(':') {
-            return None;
-        }
-        user = Some(name.to_owned());
+    // A `:` would be a password in a URI: never repeat it.
+    if target.user.is_some_and(|name| name.contains(':')) {
+        return None;
     }
-    if let Some(p) = target.port {
-        port = Some(p.parse().ok()?);
+    // A `-p` or URI port that is no number: nothing is said at all.
+    let numbers = read.options.iter().filter(|o| o.letter == 'p');
+    if numbers
+        .filter_map(|o| o.value)
+        .chain(target.port)
+        .any(|p| p.parse::<u16>().is_err())
+    {
+        return None;
     }
+    let (user, port) = login(&read, &target);
+    let hostname = read
+        .options
+        .iter()
+        .filter(|o| o.letter == 'o')
+        .filter_map(|o| keyword(o.value?))
+        // ssh keeps the first value it is given.
+        .filter(|(key, _)| key.eq_ignore_ascii_case("hostname"))
+        .find_map(|(_, v)| plain(v));
     Some(Destination {
         host: plain(target.host)?,
-        user,
-        port,
+        user: user.filter(|u| !u.contains(':')).map(str::to_owned),
+        port: port.and_then(|p| p.parse().ok()),
         hostname,
     })
 }
@@ -240,5 +236,71 @@ mod tests {
                 "{a:?}"
             );
         }
+    }
+
+    fn words(line: &str) -> Destination {
+        destination(line).unwrap_or_else(|| panic!("{line}"))
+    }
+
+    #[test]
+    fn user_and_port_are_the_first_value_given_wherever_it_stands() {
+        for (line, user, port) in [
+            ("ssh -o User=x me@h", Some("x"), None),
+            ("ssh me@h -o User=x", Some("me"), None),
+            ("ssh -l y me@h", Some("y"), None),
+            ("ssh me@h -l y", Some("me"), None),
+            ("ssh -l a -l b h", Some("a"), None),
+            ("ssh -oUser=x -l y h", Some("x"), None),
+            ("ssh -p 22 -o Port=2200 h", None, Some(22)),
+            ("ssh -oPort=2200 -p 22 h", None, Some(2200)),
+            ("ssh -p 2 ssh://u@h:9", Some("u"), Some(2)),
+            ("ssh ssh://u@h:9 -p 2", Some("u"), Some(9)),
+            // The first value cannot be read: nothing is said, never the next one.
+            ("ssh -o User=a:b me@h", None, None),
+            ("ssh -o Port=abc -p 22 h", None, None),
+        ] {
+            let d = words(line);
+            assert_eq!((d.user.as_deref(), d.port), (user, port), "{line}");
+            assert_eq!(d.host, "h", "{line}");
+        }
+    }
+
+    #[test]
+    fn options_never_lift_the_protection_of_a_machine() {
+        let rt = crate::runtime::Runtime::new();
+        rt.call(
+            "host.add",
+            json!({"label": "db", "host": "10.1.1.1", "user": "deploy", "port": 2200,
+                "environment": "prod"}),
+        )
+        .unwrap();
+        for line in [
+            "ssh 10.1.1.1",
+            "ssh -o User=other 10.1.1.1",
+            "ssh -o User=a:b 10.1.1.1",
+            "ssh -o Port=1 10.1.1.1",
+            "ssh -o Port=abc 10.1.1.1",
+            "ssh -l a -o User=deploy -p 9 10.1.1.1",
+            "ssh -o HostName=10.1.1.1 jump",
+            "ssh -o User=other -o HostName=10.1.1.1 -o Port=1 jump",
+            "ssh -o HostName=$x -o HostName=10.1.1.1 jump",
+        ] {
+            let d = words(line);
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{line}"
+            );
+            assert_eq!(
+                rt.typed_destination(&d)["environment"]["name"],
+                "prod",
+                "{line}"
+            );
+        }
+        // The saved host is named only for its own account and port.
+        let label = |line: &str| rt.typed_destination(&words(line))["saved_label"].clone();
+        assert_eq!(label("ssh -o User=deploy -o Port=2200 10.1.1.1"), "db");
+        assert_eq!(label("ssh -o User=other -p 2200 10.1.1.1"), Value::Null);
+        assert_eq!(label("ssh -oPort=1 10.1.1.1"), Value::Null);
     }
 }

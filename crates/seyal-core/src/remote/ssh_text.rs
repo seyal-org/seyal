@@ -120,6 +120,40 @@ pub(crate) fn scan<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Words
     Ok(out)
 }
 
+/// The user and port ssh signs in with: it keeps the first value given for each, in the order
+/// `-l`, `-p`, `-o User`, `-o Port` and the destination stand. The one reading of a running
+/// `ssh`, for the pane's row and for the remembered route. Values are as written, unchecked.
+pub(crate) fn login<'a>(
+    read: &Words<'a>,
+    target: &Target<'a>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let (mut user, mut port) = (None, None);
+    for at in 0..=read.options.len() {
+        if at == read.before_target {
+            user = user.or(target.user);
+            port = port.or(target.port);
+        }
+        let Some(option) = read.options.get(at) else {
+            break;
+        };
+        let Some(value) = option.value else {
+            continue;
+        };
+        let (key, value) = match option.letter {
+            'l' => ("user", value),
+            'p' => ("port", value),
+            'o' => keyword(value).unwrap_or(("", value)),
+            _ => continue,
+        };
+        if key.eq_ignore_ascii_case("user") {
+            user = user.or(Some(value));
+        } else if key.eq_ignore_ascii_case("port") {
+            port = port.or(Some(value));
+        }
+    }
+    (user, port)
+}
+
 /// `-o Key=value`, `Key value` and `Key = value` are all accepted by ssh.
 pub(crate) fn keyword(value: &str) -> Option<(&str, &str)> {
     let gap = |c: char| c == '=' || c.is_whitespace();

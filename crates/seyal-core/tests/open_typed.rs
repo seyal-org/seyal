@@ -360,40 +360,59 @@ fn no_profile_lists_it() {
 fn it_is_recorded_redacted() {
     let (r, _d) = runtime("record");
     let (pane, _) = anchor(&r);
-    open(
-        &r,
-        "ssh -o SetEnv=TOKEN=hunter2-in-env me@record.example",
-        &pane,
-    );
-    let e = r
-        .call(
-            "remote.open_typed",
-            json!({"text": "me:hunter2@record.example", "pane": pane, "placement": "split"}),
-        )
+    for line in [
+        "ssh -o SetEnv=X=hunter2 h-env.example",
+        "ssh h-cmd.example mysql -phunter2",
+        "ssh -p 2222 -J j.example -i /keys/hunter2-dir/ci -F /tmp/hunter2-dir/work.conf -v me@h-all.example mysql -phunter2",
+    ] {
+        open(&r, line, &pane);
+    }
+    for (text, limited) in [
+        ("me:hunter2@record.example", false),
+        ("ssh -W h:22 hunter2.example", false),
+        // A line that reads well, from a caller who may not run it.
+        ("ssh hunter2.example mysql -phunter2", true),
+    ] {
+        let mut caller = Caller::full();
+        if limited {
+            caller.approved_for = Some("t9".into());
+        }
+        access::with_caller(Some(caller), || {
+            r.call(
+                "remote.open_typed",
+                json!({"text": text, "pane": pane, "placement": "split"}),
+            )
+        })
         .unwrap_err();
-    assert_eq!(e.code, "invalid_params");
-    assert_eq!(
-        e.message,
-        "An address cannot carry a password. ssh will ask for it in the pane."
-    );
+    }
     let list = ok(&r, "activity.remote_list", json!({}));
-    let text = list.to_string();
-    assert!(
-        !text.contains("hunter2-in-env") && !text.contains("hunter2"),
-        "{text}"
-    );
-    let entry = list["entries"]
-        .as_array()
-        .unwrap()
+    let all = list.to_string();
+    for gone in ["hunter2", "SetEnv", "mysql"] {
+        assert!(!all.contains(gone), "{gone}: {all}");
+    }
+    let entries = list["entries"].as_array().unwrap();
+    let commands: Vec<&str> = entries
         .iter()
-        .find(|x| x["outcome"]["ok"] == true)
+        .filter(|x| x["outcome"]["ok"] == true)
+        .map(|x| x["command"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "ssh -p 2222 -J j.example -i ci -F work.conf me@h-all.example (other options, a remote command)",
+            "ssh h-cmd.example (a remote command)",
+            "ssh h-env.example (other options)",
+        ]
+    );
+    let first = entries
+        .iter()
+        .find(|x| x["host"] == "h-env.example")
         .unwrap();
-    assert_eq!(entry["action"], "remote.open_typed");
-    let command = entry["command"].as_str().unwrap();
-    assert!(command.starts_with("ssh -o SetEnv="), "{command}");
-    assert!(command.ends_with(" me@record.example"), "{command}");
-    assert_eq!(entry["host"], "me@record.example");
-    assert_eq!(entry["caller"]["kind"], "person");
+    assert_eq!(first["action"], "remote.open_typed");
+    assert_eq!(first["caller"]["kind"], "person");
+    for refused in entries.iter().filter(|x| x["outcome"]["ok"] != true) {
+        assert_eq!(refused["command"], "interactive ssh session", "{refused}");
+    }
 }
 
 #[test]

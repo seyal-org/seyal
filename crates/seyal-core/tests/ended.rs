@@ -28,10 +28,15 @@ dest=
 for a in "$@"; do case "$a" in *.example) dest="${a##*@}" ;; esac; done
 f=$(mktemp "$D/run.XXXXXX")
 printf '%s\n' "$@" > "$f"
+env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort > "$f.env"
 mv "$f" "$f.args"
 if [ "$1" = -G ]; then
   echo "user me"
-  echo "userknownhostsfile ~/.ssh/kh_$dest ~/.ssh/known_hosts2"
+  if [ -f "$D/known-$dest" ]; then
+    printf 'userknownhostsfile %s\n' "$(cat "$D/known-$dest")"
+  else
+    echo "userknownhostsfile ~/.ssh/kh_$dest ~/.ssh/known_hosts2"
+  fi
   exit 0
 fi
 [ -f "$D/$dest" ] && . "$D/$dest"
@@ -743,4 +748,108 @@ fn public_key_refuses_a_path_outside_the_key_folder_and_a_multi_line_file() {
     refused(&keys.join("big"));
     // The public file itself is not a key that is listed.
     refused(&keys.join("two.pub"));
+}
+
+/// The environment names of every stub run that mentions `needle`.
+fn environments_of(needle: &str) -> Vec<Vec<String>> {
+    std::fs::read_dir(stub_dir())
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| p.extension().is_some_and(|x| x == "args"))
+        .filter(|p| std::fs::read_to_string(p).unwrap().contains(needle))
+        .map(|p| {
+            let names = std::fs::read_to_string(p.with_extension("env")).unwrap();
+            names.lines().map(String::from).collect()
+        })
+        .collect()
+}
+
+#[test]
+fn reopen_gets_the_same_environment_as_the_open_and_no_credential() {
+    let (r, _d) = runtime("env");
+    script("env.example", &ends(&[], 255));
+    let host = add(&r, "env.example");
+    let (pane, old) = open(&r, &host);
+    until("last_end", || !listed(&r, &host)["last_end"].is_null());
+    let first = environments_of("env.example");
+    assert_eq!(first.len(), 1, "{old}");
+    ok(&r, "remote.reopen_session", json!({"pane": pane}));
+    until("second run", || environments_of("env.example").len() == 2);
+    let at = anchor(&r);
+    ok(
+        &r,
+        "remote.open_typed",
+        json!({"text": "ops@typedenv.example", "pane": at, "placement": "split"}),
+    );
+    until("typed run", || {
+        !environments_of("typedenv.example").is_empty()
+    });
+    let all: Vec<Vec<String>> = environments_of("env.example")
+        .into_iter()
+        .chain(environments_of("typedenv.example"))
+        .collect();
+    for names in &all {
+        for bad in [
+            "SEYAL_TOKEN",
+            "SEYAL_PANE_TOKEN",
+            "SEYAL_PANE",
+            "SEYAL_SESSION",
+            "SEYAL_CLI",
+            "SEYAL_PANE_CHANNEL",
+        ] {
+            assert!(!names.iter().any(|n| n == bad), "{bad}: {names:?}");
+        }
+        assert_eq!(names, &first[0]);
+    }
+}
+
+#[test]
+fn reopen_works_at_the_session_limit_and_nothing_else_passes_it() {
+    let (r, _d) = runtime("limit");
+    script("limit.example", &ends(&["bye"], 255));
+    let host = add(&r, "limit.example");
+    let (pane, old) = open(&r, &host);
+    settled(&r, &old);
+    let live = ok(&r, "session.list", json!({})).as_array().unwrap().len();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "core.max_sessions", "value": live}),
+    );
+    script("limit.example", "exec sleep 120\n");
+    let full = |r: &Arc<Runtime>| {
+        r.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
+            .unwrap_err()
+            .code
+    };
+    assert_eq!(full(&r), "busy");
+    let out = ok(&r, "remote.reopen_session", json!({"pane": pane}));
+    assert_ne!(out["session"], old);
+    assert_eq!(
+        ok(&r, "session.list", json!({})).as_array().unwrap().len(),
+        live
+    );
+    assert_eq!(full(&r), "busy");
+}
+
+#[test]
+fn known_hosts_path_is_never_cut_at_a_space() {
+    let (r, d) = runtime("known-spaces");
+    let spaced = d.join("my keys");
+    std::fs::create_dir_all(&spaced).unwrap();
+    let file = spaced.join("known hosts");
+    std::fs::write(&file, "").unwrap();
+    let ask = |dest: &str, value: &str| {
+        std::fs::write(stub_dir().join(format!("known-{dest}")), value).unwrap();
+        let host = add(&r, dest);
+        r.call("host.known_hosts_path", json!({"host_id": host}))
+    };
+    let shown = ask("whole.example", file.to_str().unwrap()).unwrap();
+    assert_eq!(shown["path"], file.to_str().unwrap());
+    let two = ask("two.example", "/nowhere/one /nowhere/two").unwrap();
+    assert_eq!(two["path"], "/nowhere/one");
+    let e = ask("cut.example", "/nowhere/my keys/kh").unwrap_err();
+    assert_eq!(e.code, "unavailable", "{}", e.message);
+    assert!(!e.message.contains("/nowhere"), "{}", e.message);
+    assert_eq!(ask("none.example", "none").unwrap_err().code, "not_found");
 }

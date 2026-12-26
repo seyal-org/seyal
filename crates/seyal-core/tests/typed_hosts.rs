@@ -147,6 +147,8 @@ fn the_typed_row_carries_user_and_port() {
     assert_eq!(to["destination"], "127.0.0.1");
     assert_eq!(to["user"], "deploy");
     assert_eq!(to["port"], port);
+    assert_eq!(to["replay"], true);
+    assert!(to.get("typed_id").is_none(), "nothing remembered yet: {to}");
 }
 
 /// The whole path, at the real 30 seconds: typed at a shell, opened by address, and one that
@@ -215,7 +217,7 @@ fn seed() -> Value {
     json!([
         {"id": "t_0000000000a1", "user": "deploy", "host": "replay.example", "port": 2200,
          "identity_file": "/keys/id", "config_file": "/etc/x", "jump": "j.example",
-         "other_options": true, "first_ms": 1, "last_ms": 1},
+         "other_options": true, "replay": true, "hostname": "10.0.0.7", "first_ms": 1, "last_ms": 1},
         {"id": "t_0000000000a2", "host": "newer.example", "first_ms": 2, "last_ms": 2},
         {"id": "t_0000000000a3", "host": "-oProxyCommand=x", "last_ms": 3},
         {"id": "t_0000000000a4", "host": "rel.example", "identity_file": "rel", "last_ms": 3},
@@ -263,6 +265,8 @@ fn open_by_id_runs_only_the_stored_fields() {
             "/etc/x",
             "-J",
             "j.example",
+            "-o",
+            "HostName=10.0.0.7",
             "--",
             "replay.example"
         ]
@@ -272,7 +276,7 @@ fn open_by_id_runs_only_the_stored_fields() {
     let record = ok(&r, "activity.remote_list", json!({}))["entries"][0].clone();
     assert_eq!(
         record["command"],
-        "ssh -p 2200 -l deploy -i /keys/id -F /etc/x -J j.example -- replay.example"
+        "ssh -p 2200 -l deploy -i /keys/id -F /etc/x -J j.example -o HostName=10.0.0.7 -- replay.example"
     );
     assert_eq!(
         open_id(&r, "t_ffffffffffff", &pane).unwrap_err().code,
@@ -299,6 +303,23 @@ fn open_by_id_runs_only_the_stored_fields() {
     assert_eq!(
         open_id(&r, "t_0000000000a1", &pane).unwrap_err().code,
         "not_found"
+    );
+}
+
+#[test]
+fn an_entry_that_cannot_be_replayed_is_refused_by_id() {
+    let seed = json!([
+        {"id": "t_0000000000c1", "host": "lossy.example", "other_options": true, "last_ms": 1},
+    ]);
+    let (r, _d) = runtime("lossy", seed);
+    let pane = anchor(&r);
+    assert_eq!(typed(&r)[0]["replay"], false);
+    let e = open_id(&r, "t_0000000000c1", &pane).unwrap_err();
+    assert_eq!(e.code, "invalid_params", "{}", e.message);
+    assert!(
+        e.message.contains("Type the command again"),
+        "{}",
+        e.message
     );
 }
 

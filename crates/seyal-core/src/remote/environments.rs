@@ -198,6 +198,13 @@ pub fn spec_of(fields: &BTreeMap<String, Value>) -> Spec {
     }
 }
 
+/// Whether two names are the same host group: the whole of both in Unicode lower case. Every
+/// place that selects hosts by group or asks whether a label lists one uses this, so no spelling
+/// reaches a group while missing its label.
+pub(crate) fn same_group(a: &str, b: &str) -> bool {
+    a.to_lowercase() == b.to_lowercase()
+}
+
 /// The label of a saved host: its own, else the first label that lists its group.
 pub fn for_host(labels: &[Label], own: Option<&str>, group: Option<&str>) -> Option<String> {
     if let Some(own) = own {
@@ -206,7 +213,7 @@ pub fn for_host(labels: &[Label], own: Option<&str>, group: Option<&str>) -> Opt
     let group = group?;
     labels
         .iter()
-        .find(|l| l.groups.iter().any(|g| g.eq_ignore_ascii_case(group)))
+        .find(|l| l.groups.iter().any(|g| same_group(g, group)))
         .map(|l| l.name.clone())
 }
 

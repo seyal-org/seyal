@@ -176,3 +176,36 @@ fn it_is_cleared_by_a_pane_that_stays_up_and_by_removing_the_host() {
     ok(&r, "host.remove", json!({"host_id": host}));
     assert!(r.last_end(&host).is_none());
 }
+
+#[test]
+fn plain_panes_make_no_remote_state() {
+    let d = crate::test_support::unique_dir("ended-plain");
+    let r = crate::runtime::Runtime::with_state(Some(d.join("layout.json")));
+    let v = r
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "exit 255"]}))
+        .unwrap();
+    let session = v["session"].as_str().unwrap();
+    r.call(
+        "session.wait",
+        json!({"session": session, "until_exit": true, "timeout_ms": 20000}),
+    )
+    .unwrap();
+    r.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 60"]}))
+        .unwrap();
+    let mut watch = Watch::default();
+    for _ in 0..3 {
+        let sessions: Vec<_> = r
+            .sessions
+            .locked()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        r.note_ended_host_panes(&sessions, &mut watch);
+    }
+    r.call("panel.state", json!({})).unwrap();
+    assert!(r.rx_if_started().is_none());
+    let remote = r.rx_dir().unwrap();
+    for file in ["hosts.json", "typed-hosts.json", "remote-activity.jsonl"] {
+        assert!(!remote.join(file).exists(), "{file}");
+    }
+}

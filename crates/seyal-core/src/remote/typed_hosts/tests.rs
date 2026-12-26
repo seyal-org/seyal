@@ -27,7 +27,7 @@ fn fifty_entries_at_most_newest_first_and_a_repeat_only_moves_up() {
     let d = dir("fifty");
     let mut t = TypedHosts::load(Some(&d), None);
     for n in 0..51 {
-        t.note(route(&format!("h{n}")), false, 1000 + n);
+        t.note(route(&format!("h{n}")), false, true, 1000 + n);
     }
     assert_eq!(t.entries.len(), 50);
     assert_eq!(names(&t)[0], "h50");
@@ -35,12 +35,12 @@ fn fifty_entries_at_most_newest_first_and_a_repeat_only_moves_up() {
     let (id, first) = (t.entries[49].id.clone(), t.entries[49].first_ms);
     assert!(valid_id(&id), "{id}");
     // The same host in another case is the same entry.
-    t.note(route("H1"), true, 5000);
+    t.note(route("H1"), true, true, 5000);
     assert_eq!(t.entries.len(), 50);
     assert_eq!(t.entries[0].id, id);
     assert_eq!((t.entries[0].first_ms, t.entries[0].last_ms), (first, 5000));
     assert!(t.entries[0].other_options);
-    t.note(route("h1"), false, 6000);
+    t.note(route("h1"), false, true, 6000);
     assert!(
         t.entries[0].other_options,
         "what was once dropped stays said"
@@ -48,7 +48,7 @@ fn fifty_entries_at_most_newest_first_and_a_repeat_only_moves_up() {
     // Another user is another entry.
     let mut other = route("h1");
     other.user = Some("me".into());
-    t.note(other, false, 7000);
+    t.note(other, false, true, 7000);
     assert_ne!(t.entries[0].id, id);
     let again = TypedHosts::load(Some(&d), None);
     assert_eq!(names(&again), names(&t));
@@ -57,7 +57,7 @@ fn fifty_entries_at_most_newest_first_and_a_repeat_only_moves_up() {
 #[test]
 fn the_file_is_private() {
     let d = dir("mode");
-    TypedHosts::load(Some(&d), None).note(route("h"), false, 1);
+    TypedHosts::load(Some(&d), None).note(route("h"), false, true, 1);
     let mode = std::fs::metadata(d.join(FILE))
         .unwrap()
         .permissions()
@@ -83,7 +83,7 @@ fn a_corrupt_file_is_set_aside_and_a_newer_version_is_left_byte_for_byte() {
     std::fs::write(&path, newer).unwrap();
     let mut t = TypedHosts::load(Some(&d), None);
     assert!(t.file.frozen().unwrap().contains("newer version"));
-    t.note(route("h"), false, 1);
+    t.note(route("h"), false, true, 1);
     assert!(t.commit(Vec::new()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), newer);
 }
@@ -92,11 +92,11 @@ fn a_corrupt_file_is_set_aside_and_a_newer_version_is_left_byte_for_byte() {
 fn a_handed_off_store_is_not_written_until_it_is_thawed() {
     let d = dir("handoff");
     let mut t = TypedHosts::load(Some(&d), Some(crate::runtime::HANDED_OFF));
-    t.note(route("h"), false, 1);
+    t.note(route("h"), false, true, 1);
     assert_eq!(t.commit(Vec::new()).unwrap_err().code, "unavailable");
     assert!(!d.join(FILE).exists());
     t.thaw(crate::runtime::HANDED_OFF);
-    t.note(route("h"), false, 2);
+    t.note(route("h"), false, true, 2);
     assert_eq!(names(&t), ["h"]);
 }
 
@@ -143,6 +143,7 @@ fn the_words_are_the_kept_fields_and_nothing_else() {
         jump: Some("j".into()),
         identity_file: Some("/k".into()),
         config_file: Some("/c".into()),
+        hostname: None,
     };
     assert_eq!(
         full.words().join(" "),
@@ -156,7 +157,7 @@ fn remove_one_and_remove_all() {
     let d = dir("remove");
     let r = Runtime::with_state(Some(d.join("layout.json")));
     for host in ["a", "b", "c"] {
-        r.rx().typed.locked().note(route(host), false, 1);
+        r.rx().typed.locked().note(route(host), false, true, 1);
     }
     let id = r.call("host.typed_list", json!({})).unwrap()["hosts"][0]["id"].clone();
     for params in [
