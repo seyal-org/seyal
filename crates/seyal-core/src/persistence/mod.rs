@@ -1,6 +1,6 @@
 //! Persistence domain: layout file, recovery, history, handoff, connection records and the live handoff.
 
-pub(crate) mod auto_restore;
+mod auto_restore;
 pub mod conn;
 pub mod handoff;
 pub(crate) mod lifecycle;

@@ -272,14 +272,21 @@ impl Runtime {
         if on == "off" {
             return json!({"restored": [], "skipped": "core.restore is off"});
         }
-        let want: Vec<crate::layout::Pane> = {
+        let want: Vec<_> = {
             let live = self.sessions.locked();
             self.model
                 .locked()
                 .panes
                 .iter()
                 .filter(|p| !live.contains_key(&p.session))
-                .cloned()
+                .map(|p| {
+                    (
+                        p.id.clone(),
+                        p.session.clone(),
+                        p.cwd.clone(),
+                        p.saved_host.is_none() && p.environment.is_none(),
+                    )
+                })
                 .collect()
         };
         let mut recovery = match super::auto_restore::Recovery::load(self) {
@@ -293,13 +300,13 @@ impl Runtime {
             }
         };
         let (mut done, mut failed) = (vec![], vec![]);
-        for saved in want {
+        for (pane, session, cwd, local) in want {
             let mut recovery_error = None;
             if let Some(recovery) = &mut recovery {
-                match recovery.begin(self, &saved) {
+                match recovery.begin(self, &pane, &session, local) {
                     Ok(Some(launch)) => {
                         let started = self.spawn_session_for_with_meta(
-                            &saved.session,
+                            &session,
                             &launch.argv,
                             None,
                             None,
@@ -312,27 +319,23 @@ impl Runtime {
                             },
                         );
                         if started.is_ok() {
-                            if let Err(message) = recovery.finish(&saved.session) {
+                            if let Err(message) = recovery.finish(&session) {
                                 self.st.note_side_write(
                                     "program-recovery",
                                     &Err(std::io::Error::other(message)),
                                 );
                             }
                             self.st.recovered_programs.fetch_add(1, Ordering::Relaxed);
-                            if let Some(pane) = self
-                                .model
-                                .locked()
-                                .panes
-                                .iter_mut()
-                                .find(|p| p.id == saved.id)
+                            if let Some(model) =
+                                self.model.locked().panes.iter_mut().find(|p| p.id == pane)
                             {
-                                pane.note = None;
+                                model.note = None;
                             }
                             self.emit(
                                 "session.recovered_program",
-                                json!({"session": saved.session, "pane":saved.id}),
+                                json!({"session":session,"pane":pane}),
                             );
-                            done.push(saved.session);
+                            done.push(session);
                             continue;
                         }
                         recovery_error = Some("the selected program could not start");
@@ -341,7 +344,6 @@ impl Runtime {
                     Err(message) => recovery_error = Some(message),
                 }
             }
-            let (pane, session, cwd) = (saved.id, saved.session, saved.cwd);
             // The new shell starts where the old one was, when that directory still exists.
             let cwd = cwd
                 .map(std::path::PathBuf::from)
@@ -472,7 +474,7 @@ impl Runtime {
                     // the freeze and cannot recreate the file just removed.
                     let _writes = self.save_written.locked();
                     self.refuse_layout_if_handed_off()?;
-                    super::auto_restore::delete(self).map_err(|error| {
+                    self.delete_saved_program_recovery().map_err(|error| {
                         err(
                             "recovery_store",
                             format!("could not discard recovery choices ({:?})", error.kind()),

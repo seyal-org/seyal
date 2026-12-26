@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 
 use crate::{
     access::{acts_for_person, current},
-    layout::Pane,
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
 };
@@ -89,15 +88,17 @@ fn saved_path(rt: &Runtime) -> Option<PathBuf> {
         .map(|dir| dir.join("more/program-recovery.json"))
 }
 
-/// Save choices belong to the layout. Call with the layout write lock held.
-pub(crate) fn delete(rt: &Runtime) -> std::io::Result<()> {
-    let Some(path) = saved_path(rt) else {
-        return Ok(());
-    };
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(error),
+impl Runtime {
+    /// Recovery choices belong to the layout. Call with the layout write lock held.
+    pub(crate) fn delete_saved_program_recovery(&self) -> std::io::Result<()> {
+        let Some(path) = saved_path(self) else {
+            return Ok(());
+        };
+        match std::fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -139,14 +140,11 @@ impl Recovery {
     pub(super) fn begin(
         &mut self,
         rt: &Runtime,
-        pane: &Pane,
+        pane: &str,
+        session: &str,
+        local: bool,
     ) -> Result<Option<PreparedLaunch>, &'static str> {
-        let Some(plan) = self
-            .saved
-            .plans
-            .get_mut(&pane.session)
-            .filter(|p| p.pane == pane.id)
-        else {
+        let Some(plan) = self.saved.plans.get_mut(session).filter(|p| p.pane == pane) else {
             return Ok(None);
         };
         if plan.pending {
@@ -154,10 +152,7 @@ impl Recovery {
                 "previous recovery start was interrupted; confirm the recovery choice again",
             );
         }
-        if pane.saved_host.is_some()
-            || pane.environment.is_some()
-            || rt.st.layout_outcome["outcome"] != "ok"
-        {
+        if !local || rt.st.layout_outcome["outcome"] != "ok" {
             return Err("saved pane is no longer eligible for a local automatic start");
         }
         let launch = &plan.launch;
@@ -173,7 +168,7 @@ impl Recovery {
                 let eligible = g.restore.records.iter().find(|record| {
                     record.id == *record_id
                         && record.source == "reported"
-                        && record.session.as_deref() == Some(&pane.session)
+                        && record.session.as_deref() == Some(session)
                 });
                 if !eligible.is_some_and(|record| {
                     record.argv == launch.argv

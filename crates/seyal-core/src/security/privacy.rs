@@ -274,7 +274,7 @@ impl Runtime {
                             let _writes = self.save_written.locked();
                             self.refuse_layout_if_handed_off()?;
                             self.st.persist.locked().frozen = Some("deleted".into());
-                            if let Err(error) = crate::persistence::auto_restore::delete(self) {
+                            if let Err(error) = self.delete_saved_program_recovery() {
                                 problems.push(format!(
                                     "layout: recovery choices could not be removed ({:?})",
                                     error.kind()
