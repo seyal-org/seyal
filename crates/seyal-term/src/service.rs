@@ -56,8 +56,8 @@ fn service_executable(exe: &Path) -> PathBuf {
 /// A direct invocation of the bundled CLI keeps its PID and exit status across delegation.
 /// In particular, a live handoff predecessor owns and monitors this process.
 #[cfg(all(target_os = "macos", feature = "embedded"))]
-pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), String> {
-    let exe = current_role_exe().map_err(|error| error.to_string())?;
+pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), ServiceError> {
+    let exe = current_role_exe().map_err(|error| ServiceError(error.to_string()))?;
     let runs_service = matches!(
         args.first().map(String::as_str),
         Some("--service" | "--adopt")
@@ -69,7 +69,7 @@ pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), String> {
             let error = Command::new(&helper)
                 .args(std::env::args_os().skip(1))
                 .exec();
-            return Err(format!("could not start {}: {error}", helper.display()));
+            return Err(format!("could not start {}: {error}", helper.display()).into());
         }
     } else if exe.ends_with(BUNDLED_SERVICE) {
         return Err("the bundled service helper requires --service or --adopt".into());
