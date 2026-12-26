@@ -227,7 +227,7 @@ fn is_signature(code: &str) -> bool {
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
     (
         "src/access.rs",
-        19,
+        20,
         "target and scope tables, and the forward's own host (HNC-08)",
     ),
     (
@@ -246,15 +246,19 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         4,
         "delegates: the pack hands the four command actions to remote_call",
     ),
-    ("src/policy.rs", 2, "dispatch rule for remote.open_session"),
+    (
+        "src/policy.rs",
+        3,
+        "dispatch rule for remote.open_session and remote.open_typed",
+    ),
     (
         "src/policy_retry.rs",
-        43,
+        45,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 40, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 41, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
-    ("src/profiles.rs", 4, "grant profile data"),
+    ("src/profiles.rs", 5, "grant profile data"),
     (
         "src/remote/environments.rs",
         6,
@@ -280,7 +284,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 18, "action specs"),
+    ("src/remote/specs.rs", 19, "action specs"),
     (
         "src/remote/sshkeys.rs",
         1,

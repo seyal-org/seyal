@@ -241,6 +241,7 @@
     "host.install_key": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host_id:host,pane:pane] approvable=true schedulable=false family=-",
     "host.list": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "host.ports": "scope=control effect=execute sens=normal idem=repeatable cancel=deadline class=targeted targets=[host_id:host] approvable=true schedulable=true family=forward",
+    "host.read_address": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "host.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true family=-",
     "host.status": "scope=read effect=observe sens=normal idem=safe cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true family=status",
     "inbox.dismiss": "scope=control effect=mutate sens=normal idem=repeatable cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -386,6 +387,7 @@
     "remote.exec": "scope=control effect=execute sens=normal idem=once cancel=deadline class=targeted targets=[host:host] approvable=true schedulable=true family=exec",
     "remote.fetch_open": "scope=control effect=execute sens=normal idem=once cancel=none class=targeted targets=[host_id:host] approvable=true schedulable=true family=copy",
     "remote.open_session": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host_id:host,pane:pane] approvable=false schedulable=false family=open_pane",
+    "remote.open_typed": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[pane:pane] approvable=false schedulable=false family=-",
     "remote.open_url": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host_id:host] approvable=true schedulable=true family=-",
     "remote.read_file": "scope=control effect=observe sens=content idem=safe cancel=deadline class=targeted targets=[host:host] approvable=true schedulable=true family=exec",
     "remote.session": "scope=control effect=execute sens=normal idem=once cancel=cancellable class=targeted targets=[host:host] approvable=true schedulable=true family=open_pane",
@@ -588,5 +590,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 21
+  "policy_revision": 22
 }

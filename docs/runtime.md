@@ -124,6 +124,7 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `remote.open_typed` | interactive login shell | `ssh <your words>` | the ssh command line the person typed or pasted, run in a pane; nothing is added |
 | `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
 | `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
 | `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
@@ -157,12 +158,17 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
 | `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
 | `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
 | `<alias>` | a `Host` name from your ssh config |
+| `<your words>` | the words you typed or pasted after `ssh`, unchanged and in order |
 | `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
 | `<host>` | the destination given to the action |
 | `<part>` | the partial upload, `<remote_path>.seyal-part` |
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |
 | `<sha256>` | `{ sha256sum 2>/dev/null \|\| shasum -a 256 2>/dev/null; } \| cut -d' ' -f1` |
 <!-- remote-commands:end -->
+
+`host.read_address {text}` (scope `read`, untargeted) reads an address, an ssh alias or one whole `ssh` command line back as fields: `kind`, `display`, `user`, `host`, `port`, `jump`, `identity_file` (as typed), `identity_path` (the same as an absolute path, the form `host.add` accepts), `key_name`, `config_file`, `other` (every other option, credentials masked, at most 16 of 64 characters) with `other_count`, `remote_command`, `suggested_name` and `saved_host_id`. The words are split as a shell splits them, with no expansion. Text that a shell would read as more than one command or would expand, a password in the address, and a call that opens no session (`-G`, `-N`, `-O`, `-Q`, `-V`, `-W`) are `invalid_params`, and no message repeats what was typed. It starts no program, reads no file and contacts nothing (`remote/ssh_text.rs`, the reader that typed `ssh` panes also use).
+
+`remote.open_typed {text, pane, placement, dir?}` (scope `control`) opens a pane, as `remote.open_session` does, running the configured ssh program with the words you typed after the optional leading `ssh`, unchanged and in order. Seyal adds nothing (no `-tt`, `-a` or `-o`), builds no shell string and saves no host, so an option you wrote (agent forwarding, a port forward, a `ProxyCommand` that starts a local program) applies as written. Only a person may call it: a token, an approved call, a remote grant and a limited caller get `denied` before the text is read; it cannot be approved or scheduled, and no profile or grant family holds it. The pane is marked with the protected environment label of a saved host on the same machine, and the command line is recorded in `activity.remote_list` with credentials masked. The event is `remote.session_opened` with `host_id: null`.
 
 ## Kubernetes contexts
 

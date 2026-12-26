@@ -650,6 +650,20 @@ labels = { host = "Host", label = "Name", user = "User", port = "Port" }
 hints = { host = "user@example.com or an ssh alias", label = "A name to recognise it by", user = "Defaults to your ssh config", port = "22" }
 
 # CONN-013 (#458): the window offers these per host (Download from <host>…, a drop on a host's pane).
+["host.read_address"]
+title = "Read an SSH Address"
+description = "Read a typed address or ssh command back as fields; nothing runs."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "address", "parse"]
+
+["remote.open_typed"]
+title = "Connect to an Address…"
+description = "Open a pane running the ssh command line you typed; nothing is saved."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "quick connect", "paste", "connect"]
+
 ["host.copy_to"]
 title = "Upload to Host…"
 description = "Copy a file to a saved host and check it."

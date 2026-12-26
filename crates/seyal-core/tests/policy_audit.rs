@@ -252,6 +252,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["sshkey.list"],
     ),
     (
+        "host.read_address: reads back a line the caller gives; runs no program, reads no file and contacts nothing; it can say which saved host the line names (as host.list could), and refuses a password without repeating it; untargeted",
+        &["host.read_address"],
+    ),
+    (
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",

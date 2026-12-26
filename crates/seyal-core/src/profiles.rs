@@ -111,6 +111,7 @@ const NEVER: &[&str] = &[
     "forward.rule_remove",
     "host.api",
     "remote.open_session",
+    "remote.open_typed",
     "host.install_key",
 ];
 

@@ -236,6 +236,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "",
     ),
     row(
+        "remote.open_typed",
+        Session,
+        "ssh <your words>",
+        "the ssh command line the person typed or pasted, run in a pane; nothing is added",
+    ),
+    row(
         "host.install_key",
         Session,
         "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
@@ -307,6 +313,10 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
         "`[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config",
     ),
     ("<alias>", "a `Host` name from your ssh config"),
+    (
+        "<your words>",
+        "the words you typed or pasted after `ssh`, unchanged and in order",
+    ),
     (
         "<file>",
         "the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead)",
@@ -416,7 +426,7 @@ pub fn markdown() -> Vec<String> {
     for (k, v) in PLACEHOLDERS {
         let words = matches!(
             *k,
-            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>"
+            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>" | "<your words>"
         );
         out.push(format!("| `{k}` | {} |", cell(v, !words)));
     }

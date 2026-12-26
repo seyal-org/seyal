@@ -170,6 +170,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" | "host.install_key" => HP,
+        "remote.open_typed" => P,
         "pane.retile" => PT,
         "host.status"
         | "host.check"

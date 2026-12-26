@@ -67,6 +67,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `host.copy_from` | runs this command | `head -c <n> '<path>' \| <sha256> and cat '<path>' \| <sha256>` | to resume, and to verify |
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
+| `remote.open_typed` | interactive login shell | `ssh <your words>` | the ssh command line the person typed or pasted, run in a pane; nothing is added |
 | `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
 | `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
 | `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
@@ -100,6 +101,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<user-base>` | `<base>` without `-o ControlPath`: your ssh config's own ControlPath applies |
 | `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
 | `<alias>` | a `Host` name from your ssh config |
+| `<your words>` | the words you typed or pasted after `ssh`, unchanged and in order |
 | `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
 | `<host>` | the destination given to the action |
 | `<part>` | the partial upload, `<remote_path>.seyal-part` |

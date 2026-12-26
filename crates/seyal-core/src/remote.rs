@@ -19,12 +19,14 @@ pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
 pub mod hosts;
 pub mod install_key;
 pub mod modes;
+mod open_typed;
 pub mod ports;
 pub mod profile;
 mod specs;
 pub mod ssh;
 pub mod ssh_config;
 mod ssh_import;
+pub(crate) mod ssh_text;
 pub mod sshkeys;
 pub mod version;
 

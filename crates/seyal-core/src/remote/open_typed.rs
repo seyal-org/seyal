@@ -1,0 +1,177 @@
+//! `host.read_address` reads a typed address or ssh line back as fields; `remote.open_typed`
+//! opens a pane running exactly that ssh. Nothing is saved and nothing is added to the words.
+
+use std::sync::{Arc, MutexGuard};
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use super::ssh_text::{self, Address, Refusal};
+use crate::runtime::{CallResult, PanePlacement, Runtime, err};
+use crate::sync::LockExt;
+
+fn refused(r: Refusal) -> crate::proto::ErrorBody {
+    err("invalid_params", r.message())
+}
+
+impl Runtime {
+    /// Runs nothing and reads no file.
+    pub(super) fn host_read_address(&self, p: Value) -> CallResult {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Read {
+            text: String,
+        }
+        let a: Read = crate::runtime::params(p)?;
+        let read = ssh_text::parse(&a.text).map_err(refused)?;
+        let home = super::ssh_config::home();
+        let identity_path = read
+            .identity_file
+            .as_deref()
+            .and_then(|f| ssh_text::identity_path(f, home.as_deref()));
+        let suggested_name = {
+            let hosts = self.rx().hosts.locked();
+            ssh_text::suggested_name(&read.host, |n| hosts.profiles.iter().any(|x| x.label == n))
+        };
+        let saved_host_id = match self.saved_matches(&destination(&read)).as_slice() {
+            [(id, ..)] => Some(id.clone()),
+            _ => None,
+        };
+        Ok(json!({
+            "kind": if read.command { "command" } else { "address" },
+            "display": read.display(),
+            "user": read.user,
+            "host": read.host,
+            "port": read.port,
+            "jump": read.jump,
+            "identity_file": read.identity_file,
+            "identity_path": identity_path,
+            "key_name": read.key_name(),
+            "config_file": read.config_file,
+            "other": read.other,
+            "other_count": read.other_count,
+            "remote_command": read.remote_command,
+            "suggested_name": suggested_name,
+            "saved_host_id": saved_host_id,
+        }))
+    }
+
+    pub(super) fn remote_open_typed(self: &Arc<Self>, p: Value) -> CallResult {
+        // Authority comes before anything typed is looked at.
+        let c = crate::access::current();
+        if !(crate::access::acts_for_person(&c)
+            && c.token.is_none()
+            && c.approved_for.is_none()
+            && c.remote_grant.is_none())
+        {
+            return Err(err(
+                "denied",
+                "remote.open_typed runs an ssh command line you wrote, so only you can run it: use the Seyal window, or seyalctl from a terminal outside Seyal",
+            ));
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Open {
+            text: String,
+            pane: String,
+            placement: String,
+            dir: Option<String>,
+        }
+        let a: Open = crate::runtime::params(p)?;
+        if a.pane.is_empty() {
+            return Err(err("invalid_params", "pane is required"));
+        }
+        let read = ssh_text::parse(&a.text).map_err(refused)?;
+        let placement = PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
+        let (_handoff, session) = self.placed_session_ready(&a.pane)?;
+        let display = read.display();
+        let environment = self.protected_destination(&destination(&read));
+        // census: remote.open_typed
+        let mut argv = vec![super::ssh::program()];
+        argv.extend(expand_config(
+            read.words,
+            super::ssh_config::home().as_deref(),
+        ));
+        let result = self.spawn_placed_session(
+            &session,
+            &argv,
+            placement,
+            crate::runtime::state::SessMeta {
+                host: Some(display.clone()),
+                environment,
+                ..Default::default()
+            },
+        )?;
+        let reply = json!({"session": session, "pane": result.pane, "tab": result.tab,
+            "display": display, "placement": a.placement});
+        let mut event = reply.clone();
+        event["host_id"] = Value::Null;
+        self.emit("remote.session_opened", event);
+        Ok(reply)
+    }
+
+    /// What must hold before a pane is opened on another machine. The returned guard keeps a
+    /// live handoff out until the pane is placed.
+    pub(super) fn placed_session_ready(
+        &self,
+        pane: &str,
+    ) -> Result<(MutexGuard<'_, ()>, String), crate::proto::ErrorBody> {
+        if self.model.locked().workspace_of_pane(pane).is_none() {
+            return Err(err("not_found", format!("no pane {pane}")));
+        }
+        let handoff = self.origin_handoff.try_lock().map_err(|_| {
+            err(
+                "busy",
+                "saved-host pane startup overlaps live handoff; retry when handoff finishes",
+            )
+        })?;
+        self.refuse_layout_if_handed_off()?;
+        if self.occupied_session_count() >= self.max_sessions() {
+            return Err(err("busy", "too many sessions"));
+        }
+        self.grant_kind_admit("session")?;
+        Ok((handoff, self.reserve_session_id()?))
+    }
+}
+
+/// ssh expands a leading `~/` itself in `-i` but not in `-F`, where the person's shell would have
+/// done it: without this a pasted `ssh -F ~/work.conf host` fails. No other word changes.
+fn expand_config(mut words: Vec<String>, home: Option<&std::path::Path>) -> Vec<String> {
+    let options = words.iter().position(|w| w == "--").unwrap_or(words.len());
+    if let Some(at) = words[..options].iter().position(|w| w == "-F")
+        && let (Some(home), Some(word)) = (home, words.get_mut(at + 1))
+        && let Some(rest) = word.strip_prefix("~/")
+    {
+        *word = home.join(rest).display().to_string();
+    }
+    words
+}
+
+/// What a typed line points at, for matching saved hosts.
+fn destination(read: &Address) -> ssh_text::Destination {
+    let trim = |h: &str| h.strip_suffix('.').unwrap_or(h).to_owned();
+    ssh_text::Destination {
+        host: trim(&read.host),
+        user: read.user.clone(),
+        port: read.port,
+        hostname: read.hostname.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_config;
+    use std::path::Path;
+
+    #[test]
+    fn only_the_config_files_tilde_is_expanded() {
+        let run = |line: &str| {
+            let words = line.split(' ').map(str::to_owned).collect();
+            expand_config(words, Some(Path::new("/h/me"))).join(" ")
+        };
+        assert_eq!(run("-F ~/w.conf -i ~/k h"), "-F /h/me/w.conf -i ~/k h");
+        assert_eq!(run("-F /etc/x h"), "-F /etc/x h");
+        assert_eq!(run("h ls ~/x"), "h ls ~/x");
+        assert_eq!(run("-- h -F ~/x"), "-- h -F ~/x");
+    }
+}

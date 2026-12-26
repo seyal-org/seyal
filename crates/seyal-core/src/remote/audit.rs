@@ -61,6 +61,7 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "forward.socket"
             | "forward.close"
             | "remote.open_session"
+            | "remote.open_typed"
             | "remote.exec"
             | "remote.read_file"
             | "remote.write_file"
@@ -152,6 +153,13 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
         "remote.open_session" => prof
             .map(|x| super::ssh::pane_argv(x).join(" "))
             .unwrap_or_else(|| "interactive ssh session".into()),
+        // Only a line that reads as one ssh call is kept: anything else may hold a password.
+        "remote.open_typed" => super::ssh_text::parse(&text(p, "text"))
+            .map(|a| {
+                let words = a.words.iter().map(String::as_str);
+                super::ssh_text::masked(std::iter::once("ssh").chain(words))
+            })
+            .unwrap_or_else(|_| "interactive ssh session".into()),
         "remote.session" => crate::remote::session_argv(&text(p, "host"))
             .map(|a| a.join(" "))
             .unwrap_or_else(|_| "interactive ssh session".into()),
@@ -424,6 +432,11 @@ impl Runtime {
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
             rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));
+        }
+        if let (true, Ok(v)) = (m == "remote.open_typed", r)
+            && let Some(display) = v["display"].as_str()
+        {
+            rec["host"] = json!(cut(&self.scrub_text(display), MAX_FIELD));
         }
         if let (true, Ok(v)) = (m == "host.install_key", r)
             && let Some(fp) = v["fingerprint"].as_str()

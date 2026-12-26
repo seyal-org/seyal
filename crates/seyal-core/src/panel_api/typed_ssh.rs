@@ -5,95 +5,46 @@
 
 use serde_json::{Value, json};
 
+use crate::remote::ssh_text::{Destination, keyword, scan, split_target};
 use crate::sync::LockExt;
 
-/// What the person asked `ssh` to reach.
-#[derive(Debug, PartialEq, Eq)]
-pub(super) struct Destination {
-    pub host: String,
-    pub user: Option<String>,
-    pub port: Option<u16>,
-    /// `-o HostName=`: where the connection goes instead of `host`.
-    pub hostname: Option<String>,
-}
-
-/// Options that take no argument.
-const FLAGS: &str = "46AaCfgKkMnqsTtvXxYy";
-/// Options that take one.
-const WITH_VALUE: &str = "BbcDEeFIiJLlmOoPpRSw";
 /// The destination of an `ssh` argument list (program first). `None` for a call that opens no
 /// session in this terminal (`-G`, `-N`, `-V`, `-Q`, `-W`, `-O`), for an option this does not
 /// know, and for a destination that is not a plain name or address.
 pub(super) fn parse(argv: &[String]) -> Option<Destination> {
-    let mut words = argv.iter().skip(1).map(String::as_str);
-    let (mut target, mut user, mut port, mut hostname) = (None, None, None, None);
-    let mut options = true;
-    while let Some(word) = words.next() {
-        if options && word == "--" {
-            options = false;
-            continue;
-        }
-        let Some(letters) = word.strip_prefix('-').filter(|l| options && !l.is_empty()) else {
-            if target.is_some() {
-                break; // The remote command starts here; its words are not ssh's.
-            }
-            target = Some(word);
+    let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
+    let (mut user, mut port, mut hostname) = (None, None, None);
+    for option in &read.options {
+        let Some(value) = option.value else {
             continue;
         };
-        for (at, letter) in letters.char_indices() {
-            if FLAGS.contains(letter) {
-                continue;
-            }
-            if !WITH_VALUE.contains(letter) || matches!(letter, 'O' | 'Q' | 'W') {
-                return None;
-            }
-            let rest = &letters[at + letter.len_utf8()..];
-            let value = if rest.is_empty() { words.next()? } else { rest };
-            match letter {
-                'l' => user = Some(value.to_owned()),
-                'p' => port = Some(value.parse().ok()?),
-                'o' => {
-                    // `Key=value`, `Key value` and `Key = value` are all accepted by ssh.
-                    let gap = |c: char| c == '=' || c.is_whitespace();
-                    if let Some((key, v)) = value.trim().split_once(gap)
-                        && key.eq_ignore_ascii_case("hostname")
-                    {
-                        // ssh keeps the first value it is given.
-                        hostname = hostname.or_else(|| plain(v.trim_matches(gap)));
-                    }
+        match option.letter {
+            'l' => user = Some(value.to_owned()),
+            'p' => port = Some(value.parse().ok()?),
+            'o' => {
+                if let Some((key, v)) = keyword(value)
+                    && key.eq_ignore_ascii_case("hostname")
+                {
+                    // ssh keeps the first value it is given.
+                    hostname = hostname.or_else(|| plain(v));
                 }
-                _ => {}
             }
-            break;
+            _ => {}
         }
     }
-    let mut target = target?;
-    let uri = target.strip_prefix("ssh://");
-    if let Some(rest) = uri {
-        target = rest.strip_suffix('/').unwrap_or(rest);
-    }
-    if let Some((name, host)) = target.rsplit_once('@') {
+    let target = split_target(read.target?)?;
+    if let Some(name) = target.user {
         // A `:` would be a password in a URI: never repeat it.
         if name.contains(':') {
             return None;
         }
         user = Some(name.to_owned());
-        target = host;
     }
-    if uri.is_some() {
-        if let Some(inner) = target.strip_prefix('[') {
-            let (host, after) = inner.split_once(']')?;
-            if let Some(p) = after.strip_prefix(':') {
-                port = Some(p.parse().ok()?);
-            }
-            target = host;
-        } else if let Some((host, p)) = target.split_once(':') {
-            port = Some(p.parse().ok()?);
-            target = host;
-        }
+    if let Some(p) = target.port {
+        port = Some(p.parse().ok()?);
     }
     Some(Destination {
-        host: plain(target)?,
+        host: plain(target.host)?,
         user,
         port,
         hostname,
@@ -116,10 +67,10 @@ fn names(p: &crate::remote::profile::Profile, host: &str) -> bool {
 }
 
 impl crate::runtime::Runtime {
-    /// The saved hosts a typed destination means, each with its label and environment. A host
+    /// The saved hosts a typed destination means, each with its id, label and environment. A host
     /// matches by its ssh alias or host name, and not when the typed user or port says something
     /// else than the saved one.
-    fn saved_matches(&self, d: &Destination) -> Vec<(String, Option<String>)> {
+    pub(crate) fn saved_matches(&self, d: &Destination) -> Vec<(String, String, Option<String>)> {
         let labels = self.labels();
         self.rx()
             .hosts
@@ -137,14 +88,14 @@ impl crate::runtime::Runtime {
                     p.environment.as_deref(),
                     p.group.as_deref(),
                 );
-                (p.label.clone(), env)
+                (p.id.clone(), p.label.clone(), env)
             })
             .collect()
     }
 
     /// The protected label of any saved host on the machine a typed destination names. Another
     /// user or port is still that machine, so neither lifts the protection.
-    fn protected_destination(&self, d: &Destination) -> Option<String> {
+    pub(crate) fn protected_destination(&self, d: &Destination) -> Option<String> {
         let labels = self.labels();
         let found: Vec<String> = self
             .rx()
@@ -170,12 +121,12 @@ impl crate::runtime::Runtime {
         let matches = self.saved_matches(d);
         // Two saved hosts for one destination: name neither.
         let label = match matches.as_slice() {
-            [(label, _)] => Some(label.clone()),
+            [(_, label, _)] => Some(label.clone()),
             _ => None,
         };
         let environment = self
             .protected_destination(d)
-            .or_else(|| matches.iter().find_map(|(_, env)| env.clone()));
+            .or_else(|| matches.iter().find_map(|(.., env)| env.clone()));
         json!({
             "destination": d.host,
             "saved_label": label,

@@ -45,6 +45,8 @@ impl Runtime {
             "activity.remote_list" => self.activity_remote_list(&p),
             "activity.remote_export" => self.activity_remote_export(&p),
             "remote.open_session" => self.remote_open_session(p),
+            "remote.open_typed" => self.remote_open_typed(p),
+            "host.read_address" => self.host_read_address(p),
             "host.import_ssh_config" => self.host_import_ssh_config(p),
             "host.export_ssh_config" => self.host_export_ssh_config(p),
             "host.install_key" => self.host_install_key(p),
@@ -836,21 +838,7 @@ impl Runtime {
             crate::runtime::PanePlacement::parse(a.pane.clone(), &a.placement, a.dir.as_deref())?;
         let prof = self.host(&a.host_id)?;
         prof.validate().map_err(|e| err("invalid_params", e))?;
-        if self.model.locked().workspace_of_pane(&a.pane).is_none() {
-            return Err(err("not_found", format!("no pane {}", a.pane)));
-        }
-        let _handoff = self.origin_handoff.try_lock().map_err(|_| {
-            err(
-                "busy",
-                "saved-host pane startup overlaps live handoff; retry when handoff finishes",
-            )
-        })?;
-        self.refuse_layout_if_handed_off()?;
-        if self.occupied_session_count() >= self.max_sessions() {
-            return Err(err("busy", "too many sessions"));
-        }
-        self.grant_kind_admit("session")?;
-        let session = self.reserve_session_id()?;
+        let (_handoff, session) = self.placed_session_ready(&a.pane)?;
         let endpoint = ssh::destination(&prof);
         let port_route = prof
             .port

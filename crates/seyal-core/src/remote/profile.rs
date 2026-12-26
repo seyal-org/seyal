@@ -133,6 +133,18 @@ fn plain_host(h: &str) -> bool {
     valid_host(h) && !h.contains('@')
 }
 
+/// A `proxy_jump` value: `[user@]host` hops separated by commas.
+pub(crate) fn valid_jump(j: &str) -> bool {
+    !j.is_empty()
+        && j.len() <= 512
+        && j.split(',').all(|hop| {
+            let (u, h) = hop
+                .rsplit_once('@')
+                .map_or((None, hop), |(u, h)| (Some(u), h));
+            u.is_none_or(|u| word(u, 64)) && plain_host(h)
+        })
+}
+
 /// An ssh config alias that ssh can be given as one argv item: printable ASCII, no space, quote,
 /// comma or pattern character, and never an option.
 pub fn valid_alias(a: &str) -> bool {
@@ -170,18 +182,8 @@ impl Profile {
         {
             return Err("identity_file must be an absolute path".into());
         }
-        if let Some(j) = &self.proxy_jump {
-            let ok = !j.is_empty()
-                && j.len() <= 512
-                && j.split(',').all(|hop| {
-                    let (u, h) = hop
-                        .rsplit_once('@')
-                        .map_or((None, hop), |(u, h)| (Some(u), h));
-                    u.is_none_or(|u| word(u, 64)) && plain_host(h)
-                });
-            if !ok {
-                return Err("invalid proxy_jump".into());
-            }
+        if self.proxy_jump.as_deref().is_some_and(|j| !valid_jump(j)) {
+            return Err("invalid proxy_jump".into());
         }
         if self.keepalive_secs.is_some_and(|k| k > 300) {
             return Err("keepalive_secs must be 0..=300".into());

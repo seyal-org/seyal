@@ -54,6 +54,18 @@ pub const SPECS: &[ActionSpec] = &[
         "{host_id, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
     ),
     spec(
+        "host.read_address",
+        "Read a typed address, ssh alias or ssh command line back as fields. Runs nothing, reads no file and contacts nothing. Only ssh asks you to sign in, in its pane: an address that carries its own sign-in is refused",
+        "read",
+        "{text}",
+    ),
+    spec(
+        "remote.open_typed",
+        "Open a pane running exactly the ssh command line or address you typed; nothing is added and no host is saved. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh unchanged, and an ssh option can start a local program",
+        "control",
+        "{text, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
+    ),
+    spec(
         "host.connect",
         "Open the host's private ssh connection. Auth failures are not retried; force:true retries after you fixed credentials",
         "control",

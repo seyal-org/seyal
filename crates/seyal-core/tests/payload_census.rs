@@ -424,6 +424,14 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "control frame; every text field at most 128 characters",
     ),
     (
+        "host.read_address",
+        "a typed line of at most 4096 bytes; the reply holds fields cut from it (at most 16 other options of 64 characters): control frame",
+    ),
+    (
+        "remote.open_typed",
+        "a typed line of at most 4096 bytes: control frame",
+    ),
+    (
         "token.issue",
         "control frame (the word is `kube_contexts`, a list of context names)",
     ),

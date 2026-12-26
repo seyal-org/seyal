@@ -2555,6 +2555,7 @@
         "type": "any"
       }
     ],
+    "clipboard.latest": [],
     "clipboard.policy": [
       {
         "name": "set",
@@ -4193,6 +4194,13 @@
         "type": "any"
       }
     ],
+    "host.read_address": [
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "host.remove": [
       {
         "name": "host_id",
@@ -4332,6 +4340,23 @@
     "integration.inventory": [
       {
         "name": "versions",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "integration.unregister": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "any_install",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
         "required": false,
         "type": "any"
       }
@@ -6165,6 +6190,28 @@
     "remote.open_session": [
       {
         "name": "host_id",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": true,
+        "type": "'split'|'new_tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
+    "remote.open_typed": [
+      {
+        "name": "text",
         "required": true,
         "type": "any"
       },

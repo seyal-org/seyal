@@ -23,7 +23,7 @@ use crate::{access, policy_retry, policy_table, runtime::ActionSpec};
 /// in scope, targets, effect, sensitivity, idempotency, cancellation or delegation). A test compares
 /// the registry with `tests/fixtures/policy-snapshot.json` and fails on a change that did not bump
 /// it, so clients can rely on `api.schema.policy_revision` to detect such changes.
-pub const POLICY_REVISION: u32 = 21;
+pub const POLICY_REVISION: u32 = 22;
 
 /// What an action does to the world, coarsest first. A caller's scope bounds the effect it may
 /// request; the effect also says what an approval or schedule would be authorizing.
@@ -154,7 +154,7 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // `bulk.transfer` belongs to the connection that opened the transfer: a later approval or
     // schedule has no such connection, so it can carry neither.
     let owned_by_connection = name == "bulk.transfer";
-    let special_dispatch = name == "remote.open_session";
+    let special_dispatch = matches!(name, "remote.open_session" | "remote.open_typed");
     // Opens a pane for a person to type a password in: nobody would be there for a schedule.
     let person_present = name == "host.install_key";
     let approvable =
