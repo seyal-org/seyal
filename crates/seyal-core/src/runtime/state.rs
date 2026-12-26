@@ -463,6 +463,7 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "pane.terminate",
     "pane.reopen",
     "pane.detach",
+    "pane.attach",
     "pane.focus",
     "pane.zoom",
     "pane.cycle",

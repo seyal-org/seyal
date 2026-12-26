@@ -90,6 +90,9 @@ impl Runtime {
                     id
                 };
                 drop(sessions);
+                // The session is on screen again: forget any undo entry left by the close it was
+                // detached/closed from, so the undo timer cannot kill the now-visible session.
+                self.forget_undo_for_session(&a.session);
                 json!({"pane":id})
             }
             "pane.focus_directional" => {

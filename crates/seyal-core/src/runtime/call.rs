@@ -123,6 +123,9 @@ impl Runtime {
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
             self.refuse_blocked_input(&caller, method, &p)?;
+            // A managed caller must not write over or submit a person's unsent draft through a
+            // bulk session-input action, as `agent.keys` is already refused (#374).
+            self.refuse_person_draft(&caller, method, &p)?;
         }
         // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
         // that includes protected targets (people and approved calls are not grants).
