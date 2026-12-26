@@ -12,13 +12,15 @@ use crate::agents::mcp_registration::{
     names_entry, other_install_program,
 };
 pub use crate::agents::mcp_registration::{Outcome, Removal, app_launch, unregister_in};
-use crate::{agents::manifest::Manifest, server};
+use crate::{agent_path, agents::manifest::Manifest, server};
 
 /// Instructions a client adds to the agent's context when it connects (MCP `instructions`), so
 /// "open a seyal pane" means these tools, not another multiplexer the agent happens to run in.
 pub const INSTRUCTIONS: &str = "Seyal is the user's terminal workspace. When the user says seyal \
 (a seyal pane, tab, terminal, window or session), use these seyal_* tools; do not use any other terminal \
-multiplexer or pane tool you may be running inside for that request. Open a pane or tab: seyal_pane_new \
+multiplexer or pane tool you may be running inside for that request. For a new Seyal pane running an \
+installed coding agent, use seyal_agent_start with the agent's kind and placement=split. \
+Open a shell pane or tab: seyal_pane_new \
 (can run a program, or type a command with text + submit=true, never put \\n in text). Run a command and get its output and exit code: seyal_run_command. \
 Look at a pane: seyal_session_read; wait for text or exit: seyal_session_wait. Agents: seyal_agent_start, \
 seyal_agent_prompt, seyal_agent_wait, seyal_agent_task (then seyal_agent_await), seyal_agent_handover. Anything else: find it with \
@@ -68,7 +70,17 @@ pub fn register_in(
     dry_run: bool,
     launch: Option<Vec<String>>,
 ) -> (Outcome, Vec<String>) {
-    register_with(manifest, agent, dry_run, launch, true)
+    register_in_on_path(manifest, agent, dry_run, launch, "")
+}
+
+pub(crate) fn register_in_on_path(
+    manifest: &Manifest,
+    agent: &str,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+    command_path: &str,
+) -> (Outcome, Vec<String>) {
+    register_with(manifest, agent, dry_run, launch, true, command_path)
 }
 
 /// [`register_in`]; `report_other` says whether a registration naming another existing program is
@@ -80,6 +92,7 @@ fn register_with(
     dry_run: bool,
     launch: Option<Vec<String>>,
     report_other: bool,
+    command_path: &str,
 ) -> (Outcome, Vec<String>) {
     let Some(km) = manifest
         .kinds
@@ -131,7 +144,11 @@ fn register_with(
     if dry_run {
         return (Outcome::Registered, cmd);
     }
-    let listed = match list_registrations(&program, &km.mcp_list) {
+    let Some(executable) = agent_path::find(&program, command_path) else {
+        return (Outcome::NotInstalled, vec![]);
+    };
+    let path = agent_path::child_path(command_path);
+    let listed = match list_registrations(&executable, &km.mcp_list, path.as_deref()) {
         Ok(listed) => listed,
         Err(outcome) => return (outcome, vec![]),
     };
@@ -156,7 +173,7 @@ fn register_with(
         }
         return (Outcome::AlreadyRegistered, vec![]);
     }
-    let mut reg = crate::childenv::command(&cmd[0]);
+    let mut reg = agent_path::command(&executable, path.as_deref());
     reg.args(&cmd[1..]);
     match crate::childenv::run_output(reg, crate::childenv::LOCAL_TIMEOUT, 1 << 20) {
         Ok(o) if o.timed_out => (
@@ -188,6 +205,14 @@ pub fn ensure_registered(dry_run: bool, launch: Option<Vec<String>>) -> Vec<(Str
     ensure_registered_in(&Manifest::builtin(), dry_run, launch)
 }
 
+/// Desktop registration using the runtime's configured agent command path.
+pub fn ensure_registered_on_path(
+    launch: Vec<String>,
+    command_path: &str,
+) -> Vec<(String, Outcome)> {
+    ensure_registered_with(&Manifest::builtin(), false, Some(launch), command_path)
+}
+
 /// [`ensure_registered`] against a given manifest. Silent about a registration that names
 /// another existing program (see [`register_in`]).
 pub fn ensure_registered_in(
@@ -195,10 +220,20 @@ pub fn ensure_registered_in(
     dry_run: bool,
     launch: Option<Vec<String>>,
 ) -> Vec<(String, Outcome)> {
+    ensure_registered_with(manifest, dry_run, launch, "")
+}
+
+fn ensure_registered_with(
+    manifest: &Manifest,
+    dry_run: bool,
+    launch: Option<Vec<String>>,
+    command_path: &str,
+) -> Vec<(String, Outcome)> {
     registrable(manifest)
         .into_iter()
         .map(|a| {
-            let outcome = register_with(manifest, &a, dry_run, launch.clone(), false).0;
+            let outcome =
+                register_with(manifest, &a, dry_run, launch.clone(), false, command_path).0;
             (a, outcome)
         })
         .collect()

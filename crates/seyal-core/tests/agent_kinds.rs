@@ -700,3 +700,157 @@ fn existing_generic_rule_budgets_and_manual_approval_take_precedence() {
         assert_eq!(store.active.detect("generic", "> ").observed(), State::Idle);
     }
 }
+
+#[test]
+fn a_desktop_path_finds_and_registers_a_login_shell_agent() {
+    const CHILD: &str = "SEYAL_TEST_DESKTOP_DISCOVERY";
+    const TOOL: &str = "seyal-fixture-discovery-agent";
+    if std::env::var_os(CHILD).is_none() {
+        let home_bin = common::root().join("login-bin");
+        std::fs::create_dir_all(&home_bin).unwrap();
+        let file = |p: &Path, contents: &str| {
+            std::fs::write(p, contents).unwrap();
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let login = home_bin.join("login");
+        file(
+            &login,
+            &format!(
+                "#!/bin/sh\nprintf 'probe\\n' >> '{bin}/probes'\n\
+                 for arg do\n  if test \"$arg\" = -i; then export PATH='{bin}':\"$PATH\"; fi\n  script=$arg\ndone\n\
+                 exec /bin/sh -c \"$script\"\n",
+                bin = home_bin.display()
+            ),
+        );
+        file(
+            &home_bin.join("seyal-fixture-agent-interpreter"),
+            "#!/bin/sh\nexec /bin/sh \"$@\"\n",
+        );
+        file(
+            &home_bin.join(TOOL),
+            "#!/usr/bin/env seyal-fixture-agent-interpreter\ncase \"$1\" in\n             --version) echo fixture-agent-1 >&2;;\n             --help) echo 'Fixture agent help with a documented --model option' >&2;;\n             servers) if test -f \"$HOME/registered-agent\"; then /bin/cat \"$HOME/registered-agent\"; fi;;\n             attach) printf '%s\\n' \"$2: $4\" > \"$HOME/registered-agent\";;\n             detach) /bin/rm \"$HOME/registered-agent\";;\n             *) printf 'fixture agent started\\n'; exec /bin/sleep 30;;\n             esac\n",
+        );
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "a_desktop_path_finds_and_registers_a_login_shell_agent",
+            ])
+            .env(CHILD, &home_bin)
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SHELL", &login)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&result.stdout),
+            String::from_utf8_lossy(&result.stderr)
+        );
+        return;
+    }
+
+    let rt = seyal_core::runtime::Runtime::new();
+    let call = |name, params| {
+        rt.call(name, params)
+            .unwrap_or_else(|err| panic!("{name}: {}", err.message))
+    };
+    let fixture = json!({"version": 1, "kinds": {"zeta": {
+        "command": [TOOL],
+        "mcp_list": ["servers"],
+        "mcp_add": ["attach", "{name}", "--"],
+        "mcp_remove": ["detach", "{name}"],
+        "models": ["small"], "model_args": ["--model", "{}"],
+    }}});
+    call("agent.manifest_load", json!({"json": fixture.to_string()}));
+
+    let home_bin = std::path::PathBuf::from(std::env::var_os(CHILD).unwrap());
+    let mut reader = seyal_core::access::Caller::full();
+    reader.scopes = vec!["read".into()];
+    let read_inventory = || {
+        seyal_core::access::with_caller(Some(reader.clone()), || {
+            call("integration.inventory", json!({}))
+        })
+    };
+    let read_presets = seyal_core::access::with_caller(Some(reader.clone()), || {
+        call("agent.presets", json!({"verify": true}))
+    });
+    assert!(
+        read_presets
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "zeta" && row["installed"] == false)
+    );
+    let cold = read_inventory();
+    assert!(
+        cold["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "zeta" && row["installed"] == false)
+    );
+    assert!(
+        !home_bin.join("probes").exists(),
+        "read scope ran the shell"
+    );
+
+    let inventory = call("integration.inventory", json!({"versions": true}));
+    let row = inventory["harnesses"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "zeta")
+        .unwrap();
+    assert_eq!(row["path"], json!(home_bin.join(TOOL)));
+    assert_eq!(row["version"], "fixture-agent-1");
+    let warm = read_inventory();
+    assert!(
+        warm["harnesses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["kind"] == "zeta" && row["installed"] == true)
+    );
+
+    let presets = call("agent.presets", json!({"verify": true}));
+    let preset = presets
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["kind"] == "zeta")
+        .unwrap();
+    assert_eq!(preset["installed"], true);
+    assert_eq!(preset["options"]["model"]["supported"], true);
+
+    let manifest: Manifest = serde_json::from_value(fixture).unwrap();
+    let register = || ensure_registered_in(&manifest, false, Some(vec!["/bin/sh".into()]));
+    assert_eq!(register(), vec![("zeta".into(), Outcome::Registered)]);
+    assert_eq!(
+        register(),
+        vec![("zeta".into(), Outcome::AlreadyRegistered)]
+    );
+    let (removed, _) = seyal_core::integrations::unregister_in(&manifest, "zeta", true, false);
+    assert_eq!(removed, seyal_core::integrations::Removal::Removed);
+
+    let anchor = call("pane.new", json!({"argv": ["/bin/sleep", "30"]}));
+    let reply = seyal_core::mcp::handle(
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "seyal_agent_start", "arguments": {
+                "kind": "zeta", "name": "fixture-agent", "placement": "split", "anchor": anchor["pane"]
+            }}
+        }),
+        &mut |name, params| rt.call(name, params).map_err(|err| err.message),
+    ).unwrap();
+    assert_ne!(reply["result"]["isError"], true, "{reply}");
+    let agent = call("agent.get", json!({"agent": "fixture-agent"}));
+    assert!(agent["pane"].is_string(), "{agent}");
+    assert_ne!(agent["pane"], anchor["pane"]);
+    call(
+        "agent.close",
+        json!({"agent": "fixture-agent", "confirm": true}),
+    );
+    call(
+        "pane.terminate",
+        json!({"pane": anchor["pane"], "confirm": true}),
+    );
+}

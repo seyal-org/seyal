@@ -203,7 +203,7 @@ const TOOLS: &[Tool] = &[
     Tool {
         name: "seyal_agent_start",
         how: How::Direct("agent.start"),
-        description: "Start a coding agent (claude, codex, ...) in its own pane or tab. Use for two-agent conversations: start, prompt with wait=true, read the response, repeat, then close. By default, a tab named after the agent; from a running agent, placement defaults to tab. Optionally send a first prompt once the agent is settled. Wait for readiness to avoid prompting during sign-in or approval screens.",
+        description: "Start an installed coding agent by kind in a new Seyal pane or tab. Use placement=split when the user asks for a new Seyal pane. Use for two-agent conversations: start, prompt with wait=true, read the response, repeat, then close. By default, a tab named after the agent; from a running agent, placement defaults to tab. Optionally send a first prompt once the agent is settled. Wait for readiness to avoid prompting during sign-in or approval screens.",
         schema: || {
             obj(
                 json!({

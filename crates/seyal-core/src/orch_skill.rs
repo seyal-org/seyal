@@ -321,7 +321,13 @@ impl Runtime {
                 return Ok(out);
             }
             let manifest = self.x_inner(|i| i.manifest.active.manifest.clone());
-            let (o, cmd) = crate::integrations::register_in(&manifest, kind, false, mcp_launch());
+            let (o, cmd) = crate::integrations::register_in_on_path(
+                &manifest,
+                kind,
+                false,
+                mcp_launch(),
+                &self.setting_str("agents.command_path"),
+            );
             out["mcp"] = json!({"outcome": format!("{o:?}"), "command": cmd});
         }
         Ok(out)
