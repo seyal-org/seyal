@@ -820,7 +820,9 @@ mod instructions_tests {
         .unwrap();
         let i = r["result"]["instructions"].as_str().unwrap();
         assert!(
-            i.contains("seyal_pane_new") && i.contains("any other terminal"),
+            i.contains("seyal_pane_new")
+                && i.contains("any other terminal")
+                && i.contains("seyal_agent_start with the agent's kind and placement=split"),
             "{i}"
         );
     }

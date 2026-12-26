@@ -222,6 +222,24 @@ pub(crate) fn find_in(cmd: &str, dirs: &[PathBuf]) -> Option<PathBuf> {
     dirs.iter().map(|d| d.join(cmd)).find(|p| is_executable(p))
 }
 
+/// Find an agent program with the same precedence as agent.start.
+pub(crate) fn find(cmd: &str, setting: &str) -> Option<PathBuf> {
+    if cmd.contains('/') {
+        return find_in(cmd, &[]);
+    }
+    find_in(cmd, &search_dirs(setting, false)).or_else(|| find_in(cmd, &search_dirs(setting, true)))
+}
+
+/// Prepare an agent CLI probe or configuration command with the same PATH as an agent launch.
+pub(crate) fn command(program: &Path, path: Option<&str>) -> std::process::Command {
+    let mut cmd = crate::childenv::command(program);
+    if let Some(path) = path {
+        cmd.env("PATH", path);
+    }
+    crate::childenv::clean(&mut cmd);
+    cmd
+}
+
 /// The refusal for a program that was not found: it names every directory searched.
 pub(crate) fn not_found_message(cmd: &str, dirs: &[PathBuf]) -> String {
     let shown: Vec<String> = dirs

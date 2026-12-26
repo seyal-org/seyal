@@ -4,7 +4,7 @@
 //! screen must also match the manifest's `identify` text. When a launch wrapper (container, VM,
 //! sandbox, remote shell) sits between us and the program, its inside is unknown, not guessed.
 
-use crate::platform::on_path;
+use crate::agent_path;
 use std::{collections::HashMap, sync::Arc};
 
 use serde_json::{Value, json};
@@ -317,13 +317,20 @@ impl Runtime {
             .filter(|(_, k)| !k.command.is_empty() && !k.hide_presets)
             .collect();
         kinds.sort_by_key(|(k, _)| (*k).clone());
+        let setting = self.setting_str("agents.command_path");
         json!(kinds.into_iter().map(|(k, km)| {
-            let installed = on_path(&km.command[0]);
-            let help = (verify && installed).then(|| {
-                let argv: Vec<&str> = km.command.iter().map(|s| s.as_str()).chain(["--help"]).collect();
-                self.probe_output(format!("help:{}", argv.join("\u{1f}")), || {
-                    crate::childenv::run_bounded(&argv, None, std::time::Duration::from_secs(8), 256 * 1024)
-                        .map(|r| r.out)
+            let executable = agent_path::find(&km.command[0], &setting);
+            let installed = executable.is_some();
+            let help = executable.filter(|_| verify).map(|exe| {
+                let args = &km.command[1..];
+                self.probe_output(format!("help:{}\u{1f}{}", exe.display(), args.join("\u{1f}")), || {
+                    let path = agent_path::child_path(&setting);
+                    let mut cmd = agent_path::command(&exe, path.as_deref());
+                    cmd.args(args).arg("--help");
+                    crate::childenv::run_output(cmd, std::time::Duration::from_secs(8), 256 * 1024)
+                        .ok()
+                        .filter(|out| out.success() && out.complete)
+                        .map(|out| out.stdout_text())
                         .filter(|h| h.len() > 40)
                 })
             });
@@ -418,12 +425,7 @@ impl Runtime {
             argv.extend(pm.args.clone());
             applied.push(json!({"permission": pn, "weakens_approvals": pm.weakens}));
         }
-        if !on_path(&km.command[0]) {
-            return Err(err(
-                "not_installed",
-                format!("{} is not on PATH", km.command[0]),
-            ));
-        }
+        self.resolve_program(&km.command[0])?;
         Ok((argv, applied))
     }
 
