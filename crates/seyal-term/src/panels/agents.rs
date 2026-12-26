@@ -83,6 +83,18 @@ fn entry_height(entry: &Entry) -> f32 {
     }
 }
 
+/// Some agents prefix their terminal title with a standalone spinner frame. The sidebar
+/// already shows their state in its status pill, so leave that prefix out of the row name.
+fn without_title_spinner(title: &str) -> &str {
+    let (prefix, rest) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
+    match prefix {
+        "⠋" | "⠙" | "⠹" | "⠸" | "⠼" | "⠴" | "⠦" | "⠧" | "⠇" | "⠏" | "✻" | "✳" => {
+            rest.trim_start()
+        }
+        _ => title,
+    }
+}
+
 impl PanelsState {
     /// The agents that are listed: all of them, in every workspace and tab. An agent started by
     /// another (it has a `parent`) runs in a pane of its own and is as much an agent as the one
@@ -103,7 +115,14 @@ impl PanelsState {
             .as_ref()
             .and_then(|place| self.pane_metadata(&place.pane))
             .filter(|row| row.titled)
-            .map(|row| row.title.trim())
+            .map(|row| {
+                let title = row.title.trim();
+                if row.title_from_template {
+                    without_title_spinner(title)
+                } else {
+                    title
+                }
+            })
             .filter(|title| !title.is_empty())
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }

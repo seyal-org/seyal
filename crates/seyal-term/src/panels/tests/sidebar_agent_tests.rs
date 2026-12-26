@@ -28,6 +28,7 @@ fn agents_across_tabs() -> PanelsState {
         workspace: "w1".into(),
         title: title.into(),
         titled: !title.is_empty(),
+        title_from_template: false,
         folder: "f".into(),
         cwd: None,
         repo: None,
@@ -98,6 +99,38 @@ fn agent_rows_tell_sessions_apart_by_pane_title_not_the_shared_tab_title() {
     );
     let unique: std::collections::HashSet<_> = titles.iter().collect();
     assert_eq!(unique.len(), titles.len());
+}
+
+#[test]
+fn agent_rows_keep_status_in_the_pill_and_preserve_manual_titles() {
+    let mut state = agents_across_tabs();
+    let index = state
+        .activity
+        .agents
+        .iter()
+        .position(|a| a.name == "claude-1111")
+        .unwrap();
+    for (source, title, expected) in [
+        ("template", "⠏ Build recovery", "Build recovery"),
+        ("template", "⠋ Build recovery", "Build recovery"),
+        ("template", "✻ Build recovery", "Build recovery"),
+        ("template", "⠏", "Claude"),
+        ("template", "Build recovery ✻", "Build recovery ✻"),
+        ("template", "⠏Build recovery", "⠏Build recovery"),
+        ("manual", "⠏ Build recovery", "⠏ Build recovery"),
+    ] {
+        let rows = pane_rows(&json!({"rows":[
+            {"pane":"p1","title":title,"title_source":source}
+        ]}));
+        state.replace_pane_rows(rows);
+        assert_eq!(state.agent_labels()[index], expected);
+        assert!(
+            state
+                .item_description(super::agents::Item::Agent(index))
+                .unwrap()
+                .starts_with(&format!("Agent {expected}, Working"))
+        );
+    }
 }
 
 #[test]
@@ -613,6 +646,7 @@ fn a_thousand_agents_with_one_title_are_told_apart_in_one_pass() {
                 pane: format!("p{i}"),
                 title: "Claude Code".into(),
                 titled: true,
+                title_from_template: false,
                 folder: format!("dir{i}"),
                 ..base.clone()
             })

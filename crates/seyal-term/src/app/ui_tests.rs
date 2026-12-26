@@ -1373,6 +1373,7 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         workspace: "w1".into(),
         title: "t".into(),
         titled: true,
+        title_from_template: false,
         folder: "f".into(),
         cwd: Some(cwd.into()),
         repo: None,
