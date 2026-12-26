@@ -439,7 +439,11 @@ mod tests {
         let (t2, _) = m.create_tab(&w, "t2", "s2").unwrap();
         let wi = |m: &Model| m.workspaces.iter().position(|x| x.id == w).unwrap();
         let i = wi(&m);
-        m.workspaces[i].active_tab = m.workspaces[i].tabs.iter().position(|t| t.id == t2).unwrap();
+        m.workspaces[i].active_tab = m.workspaces[i]
+            .tabs
+            .iter()
+            .position(|t| t.id == t2)
+            .unwrap();
         m.close_tab(&t0).unwrap();
         let i = wi(&m);
         assert_eq!(m.workspaces[i].tabs[m.workspaces[i].active_tab].id, t2);
@@ -452,7 +456,11 @@ mod tests {
         let (_t1, _) = m.create_tab(&w, "t1", "s1").unwrap();
         let (t2, _) = m.create_tab(&w, "t2", "s2").unwrap();
         let i = m.workspaces.iter().position(|x| x.id == w).unwrap();
-        m.workspaces[i].active_tab = m.workspaces[i].tabs.iter().position(|t| t.id == t2).unwrap();
+        m.workspaces[i].active_tab = m.workspaces[i]
+            .tabs
+            .iter()
+            .position(|t| t.id == t2)
+            .unwrap();
         m.move_tab(&t0, &dest).unwrap();
         let i = m.workspaces.iter().position(|x| x.id == w).unwrap();
         assert_eq!(m.workspaces[i].tabs[m.workspaces[i].active_tab].id, t2);

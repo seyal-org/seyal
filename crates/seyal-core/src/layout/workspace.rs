@@ -210,7 +210,10 @@ impl Model {
             .ok_or_else(|| LayoutError::NotFound(format!("no workspace {id}")))?;
         // Re-resolve the active workspace by identity after the removal: removing a workspace that
         // sits before the active one must not shift focus to a different workspace.
-        let active_id = self.workspaces.get(self.active_workspace).map(|w| w.id.clone());
+        let active_id = self
+            .workspaces
+            .get(self.active_workspace)
+            .map(|w| w.id.clone());
         let w = self.workspaces.remove(i);
         let mut gone = vec![];
         for t in &w.tabs {
@@ -219,7 +222,10 @@ impl Model {
         self.panes.retain(|p| !gone.contains(&p.id));
         self.active_workspace = active_id
             .and_then(|aid| self.workspaces.iter().position(|w| w.id == aid))
-            .unwrap_or_else(|| self.active_workspace.min(self.workspaces.len().saturating_sub(1)));
+            .unwrap_or_else(|| {
+                self.active_workspace
+                    .min(self.workspaces.len().saturating_sub(1))
+            });
         Ok(gone)
     }
 
