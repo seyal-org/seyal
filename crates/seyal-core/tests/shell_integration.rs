@@ -478,6 +478,58 @@ fn a_pane_token_cannot_reach_an_unrelated_pane_and_dies_with_its_session() {
     assert!(c2.call("core.auth", json!({"token": ta})).is_err());
 }
 
+/// A global `/etc/zshrc` (Apple ships one) runs between `.zprofile` and `.zshrc`, while ZDOTDIR
+/// still points at Seyal's private directory; its `HISTFILE=${ZDOTDIR:-$HOME}/.zsh_history` aimed
+/// shell history at a hidden Seyal file. zshrc.zsh must repair HISTFILE back to the user's dir.
+#[test]
+fn zsh_history_is_not_captured_by_seyals_private_zdotdir() {
+    let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|p| Path::new(p).exists())
+    else {
+        common::skipped("zsh is not installed");
+        return;
+    };
+    let base = tmp("zhist");
+    let (privd, user, home) = (base.join("priv"), base.join("user"), base.join("home"));
+    for d in [&privd, &user, &home] {
+        std::fs::create_dir_all(d).unwrap();
+    }
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/shell");
+    for (from, to) in [
+        ("zshenv.zsh", ".zshenv"),
+        ("zprofile.zsh", ".zprofile"),
+        ("zshrc.zsh", ".zshrc"),
+    ] {
+        std::fs::copy(src.join(from), privd.join(to)).unwrap();
+    }
+    // zsh's order, with an Apple-style global /etc/zshrc injected between .zprofile and .zshrc.
+    let script = format!(
+        "_P={p}; ZDOTDIR=$_P; export SEYAL_USER_ZDOTDIR={u}; export HOME={h}; \
+         builtin source $_P/.zshenv; builtin source $_P/.zprofile; \
+         HISTFILE=${{ZDOTDIR:-$HOME}}/.zsh_history; \
+         builtin source $_P/.zshrc; print -r -- \"$HISTFILE\"",
+        p = privd.display(),
+        u = user.display(),
+        h = home.display()
+    );
+    let out = Command::new(zsh)
+        .args(["-f", "-c", &script])
+        .output()
+        .unwrap();
+    let hist = String::from_utf8_lossy(&out.stdout);
+    let hist = hist.trim();
+    assert_eq!(
+        hist,
+        user.join(".zsh_history").to_str().unwrap(),
+        "history must land in the user's dir, not Seyal's private ZDOTDIR"
+    );
+    assert!(
+        !hist.starts_with(privd.to_str().unwrap()),
+        "history still captured by the private directory: {hist}"
+    );
+}
+
 #[test]
 fn zsh_runs_the_dotfiles_of_a_zdotdir_the_user_set_and_gives_it_back() {
     let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
