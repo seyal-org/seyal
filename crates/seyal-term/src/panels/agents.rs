@@ -83,18 +83,6 @@ fn entry_height(entry: &Entry) -> f32 {
     }
 }
 
-/// Some agents prefix their terminal title with a standalone spinner frame. The sidebar
-/// already shows their state in its status pill, so leave that prefix out of the row name.
-fn without_title_spinner(title: &str) -> &str {
-    let (prefix, rest) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
-    match prefix {
-        "⠋" | "⠙" | "⠹" | "⠸" | "⠼" | "⠴" | "⠦" | "⠧" | "⠇" | "⠏" | "✻" | "✳" => {
-            rest.trim_start()
-        }
-        _ => title,
-    }
-}
-
 impl PanelsState {
     /// The agents that are listed: all of them, in every workspace and tab. An agent started by
     /// another (it has a `parent`) runs in a pane of its own and is as much an agent as the one
@@ -115,14 +103,7 @@ impl PanelsState {
             .as_ref()
             .and_then(|place| self.pane_metadata(&place.pane))
             .filter(|row| row.titled)
-            .map(|row| {
-                let title = row.title.trim();
-                if row.title_from_template {
-                    without_title_spinner(title)
-                } else {
-                    title
-                }
-            })
+            .map(|row| row.agent_title.as_deref().unwrap_or(&row.title).trim())
             .filter(|title| !title.is_empty())
             .map_or_else(|| agent.title.clone(), str::to_owned)
     }
@@ -180,6 +161,7 @@ impl PanelsState {
                     .place
                     .as_ref()
                     .and_then(|place| self.pane_metadata(&place.pane))
+                    .filter(|row| row.folder != row.title || row.cwd.is_some())
                     .map(|row| row.folder.clone())
                     .filter(|folder| !folder.is_empty())
                     .filter(|_| seen[label.as_str()] > 1);
@@ -438,22 +420,26 @@ impl PanelsState {
         layout
     }
 
-    /// The text of an agent row's second line: its workspace (the list spans them all), the
-    /// agent's kind, its branch; then a subagent count if it has claimed any.
+    /// The agent kind and its workspace, then its branch and claimed subagent count.
     fn agent_detail(&self, agent: &AgentNode) -> String {
         let place = agent.place.as_ref();
         let row = place.and_then(|place| self.pane_metadata(&place.pane));
-        let workspace = place
-            .and_then(|place| self.workspace_name(&place.workspace))
-            .map(str::to_owned);
-        let mut parts: Vec<String> = [
-            workspace,
-            agent.kind.clone().filter(|kind| !kind.is_empty()),
-            row.and_then(|row| row.branch.clone()),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
+        let workspace = place.and_then(|place| self.workspace_name(&place.workspace));
+        let kind = agent.kind.as_deref().and_then(|kind| {
+            let mut chars = kind.chars();
+            chars
+                .next()
+                .map(|first| first.to_uppercase().chain(chars).collect::<String>())
+        });
+        let identity = match (kind, workspace) {
+            (Some(kind), Some(workspace)) => Some(format!("{kind} in {workspace}")),
+            (None, Some(workspace)) => Some(format!("In {workspace}")),
+            (kind, None) => kind,
+        };
+        let mut parts: Vec<String> = [identity, row.and_then(|row| row.branch.clone())]
+            .into_iter()
+            .flatten()
+            .collect();
         match agent.subagents.len() {
             0 => {}
             1 => parts.push("1 subagent".into()),

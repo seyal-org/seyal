@@ -611,6 +611,15 @@ impl Runtime {
 
     /// What each pane's header shows, and why.
     pub(crate) fn pane_titles(&self, tab: Option<&str>) -> Result<Vec<Value>, ErrorBody> {
+        self.pane_titles_inner(tab, false)
+    }
+
+    /// Sidebar titles also carry a display version for agent rows when the OSC title has a spinner.
+    pub(crate) fn panel_titles(&self) -> Result<Vec<Value>, ErrorBody> {
+        self.pane_titles_inner(None, true)
+    }
+
+    fn pane_titles_inner(&self, tab: Option<&str>, panel: bool) -> Result<Vec<Value>, ErrorBody> {
         let template = {
             let t = self.setting_str("term.title_template");
             if t.is_empty() {
@@ -652,7 +661,8 @@ impl Runtime {
         let meta = self.st.meta.locked().clone();
         let mut out = Vec::new();
         for (p, ws, tb) in panes {
-            let screen = self.session(&p.session).map(|s| s.snapshot().screen);
+            let session = self.session(&p.session);
+            let screen = session.as_ref().map(|s| s.snapshot().screen);
             let title = screen.as_ref().map(|s| s.title.clone()).unwrap_or_default();
             let cwd = screen
                 .as_ref()
@@ -677,23 +687,26 @@ impl Runtime {
                     }
                     .into()
                 });
-            let (text, source) = match (&p.title_override, template.as_str()) {
-                (Some(t), _) => (t.clone(), "manual"),
-                (None, tpl) => {
-                    let filled = tpl
-                        .replace("{title}", &title)
-                        .replace("{cwd}", &cwd)
-                        .replace("{cwd_base}", &cwd_base)
-                        .replace("{session}", &p.session)
-                        .replace("{workspace}", &ws)
-                        .replace("{tab}", &tb)
-                        .replace("{host}", &host);
-                    let filled: String = filled
-                        .chars()
-                        .map(|c| if c.is_control() { ' ' } else { c })
-                        .take(200)
-                        .collect();
-                    let filled = filled.trim().to_string();
+            let fill_title = |terminal_title: &str| {
+                let filled = template
+                    .replace("{title}", terminal_title)
+                    .replace("{cwd}", &cwd)
+                    .replace("{cwd_base}", &cwd_base)
+                    .replace("{session}", &p.session)
+                    .replace("{workspace}", &ws)
+                    .replace("{tab}", &tb)
+                    .replace("{host}", &host);
+                let bounded: String = filled
+                    .chars()
+                    .map(|c| if c.is_control() { ' ' } else { c })
+                    .take(200)
+                    .collect();
+                bounded.trim().to_owned()
+            };
+            let (text, source) = match &p.title_override {
+                Some(t) => (t.clone(), "manual"),
+                None => {
+                    let filled = fill_title(&title);
                     if filled.is_empty() {
                         (p.id.clone(), "none")
                     } else {
@@ -701,12 +714,52 @@ impl Runtime {
                     }
                 }
             };
-            out.push(
+            let mut row =
                 json!({"pane": p.id, "session": p.session, "title": text, "source": source,
-                "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(cwd),
-                "saved_host": p.saved_host}),
-            );
+                "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
+                "saved_host": p.saved_host});
+            if panel && source == "template" && template.contains("{title}") {
+                let clean = title_after_spinner(&title).unwrap_or(&title);
+                let clean = if let Some((task, suffix)) = clean.rsplit_once(" | ") {
+                    let verified = session
+                        .as_ref()
+                        .filter(|_| md.is_some_and(|m| m.endpoint() == "local"))
+                        .and_then(|s| crate::runtime::state::verified_cwd(s));
+                    let folder = verified.as_deref().unwrap_or(&cwd);
+                    if !task.trim().is_empty()
+                        && std::path::Path::new(folder)
+                            .file_name()
+                            .and_then(|name| name.to_str())
+                            == Some(suffix.trim())
+                    {
+                        task.trim_end()
+                    } else {
+                        clean
+                    }
+                } else {
+                    clean
+                };
+                if clean != title {
+                    let agent_title = fill_title(clean);
+                    if agent_title != text {
+                        row["agent_title"] = json!(agent_title);
+                    }
+                }
+            }
+            out.push(row);
         }
         Ok(out)
+    }
+}
+
+/// Recognises standalone spinner frames in an OSC title before the user's template is expanded.
+fn title_after_spinner(title: &str) -> Option<&str> {
+    let title = title.trim_start();
+    let (prefix, rest) = title.split_once(char::is_whitespace).unwrap_or((title, ""));
+    match prefix {
+        "⠋" | "⠙" | "⠹" | "⠸" | "⠼" | "⠴" | "⠦" | "⠧" | "⠇" | "⠏" | "✻" | "✳" => {
+            Some(rest.trim_start())
+        }
+        _ => None,
     }
 }

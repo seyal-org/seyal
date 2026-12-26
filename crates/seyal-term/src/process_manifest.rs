@@ -433,7 +433,7 @@ mod tests {
             assert_eq!(manifest.lookup(program).unwrap().glyph, glyph, "{program}");
         }
         for glyph in crate::app::process_glyph::GLYPHS {
-            if !matches!(glyph, "run" | "bell" | "alert" | "command") {
+            if !matches!(glyph, "run" | "bell" | "alert" | "command" | "chevrons") {
                 assert_ne!(
                     manifest.glyph_icon(glyph).color,
                     NEUTRAL,

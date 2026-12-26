@@ -28,7 +28,7 @@ fn agents_across_tabs() -> PanelsState {
         workspace: "w1".into(),
         title: title.into(),
         titled: !title.is_empty(),
-        title_from_template: false,
+        agent_title: None,
         folder: "f".into(),
         cwd: None,
         repo: None,
@@ -110,17 +110,13 @@ fn agent_rows_keep_status_in_the_pill_and_preserve_manual_titles() {
         .iter()
         .position(|a| a.name == "claude-1111")
         .unwrap();
-    for (source, title, expected) in [
-        ("template", "⠏ Build recovery", "Build recovery"),
-        ("template", "⠋ Build recovery", "Build recovery"),
-        ("template", "✻ Build recovery", "Build recovery"),
-        ("template", "⠏", "Claude"),
-        ("template", "Build recovery ✻", "Build recovery ✻"),
-        ("template", "⠏Build recovery", "⠏Build recovery"),
-        ("manual", "⠏ Build recovery", "⠏ Build recovery"),
+    for (title, agent_title, expected) in [
+        ("⠏ Build recovery", Some("Build recovery"), "Build recovery"),
+        ("⠏", Some(""), "Claude"),
+        ("⠏ Build recovery", None, "⠏ Build recovery"),
     ] {
         let rows = pane_rows(&json!({"rows":[
-            {"pane":"p1","title":title,"title_source":source}
+            {"pane":"p1","title":title,"agent_title":agent_title}
         ]}));
         state.replace_pane_rows(rows);
         assert_eq!(state.agent_labels()[index], expected);
@@ -485,7 +481,7 @@ fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
         assert!(
             words
                 .iter()
-                .any(|w| w == "Alpha workspace \u{b7} claude \u{b7} feat/x"),
+                .any(|w| w == "Claude in Alpha workspace \u{b7} feat/x"),
             "{pointer:?}: {words:?}"
         );
         assert!(
@@ -646,7 +642,7 @@ fn a_thousand_agents_with_one_title_are_told_apart_in_one_pass() {
                 pane: format!("p{i}"),
                 title: "Claude Code".into(),
                 titled: true,
-                title_from_template: false,
+                agent_title: None,
                 folder: format!("dir{i}"),
                 ..base.clone()
             })

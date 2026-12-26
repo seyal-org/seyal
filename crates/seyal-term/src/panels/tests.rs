@@ -848,7 +848,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             workspace: "w1".into(),
             title: "t".into(),
             titled: true,
-            title_from_template: false,
+            agent_title: None,
             folder: "f".into(),
             cwd: None,
             repo: None,

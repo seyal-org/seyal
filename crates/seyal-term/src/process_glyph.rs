@@ -3,7 +3,7 @@
 //! the shell prompt.
 
 use super::chrome::shape;
-use super::gpu::{UiColor, UiScene, UiShape};
+use super::gpu::{UiColor, UiScene, UiShape, UiText};
 
 /// One stroke on the 16 x 16 grid.
 #[derive(Clone, Copy)]
@@ -368,6 +368,20 @@ pub(crate) fn draw(
     name: &str,
     color: UiColor,
 ) {
+    if let Some(letters) = name.strip_prefix("monogram-").filter(|letters| {
+        (1..=2).contains(&letters.len()) && letters.bytes().all(|c| c.is_ascii_alphabetic())
+    }) {
+        scene.text(UiText {
+            rect: [cx - extent, cy - extent * 0.5, extent * 2.0, extent],
+            text: letters.to_ascii_uppercase(),
+            color,
+            size: extent * 0.75,
+            weight: true,
+            align_center: true,
+            ..UiText::default()
+        });
+        return;
+    }
     let scale = extent / 16.0;
     let stroke = (1.6 * scale).max(1.0);
     let at = |x: f32, y: f32| [cx + (x - 8.0) * scale, cy + (y - 8.0) * scale];

@@ -290,7 +290,8 @@ pub(super) struct PaneRow {
     /// Whether the title is one somebody or something set (Core's `title_source` is not `none`),
     /// not the placeholder shown for a pane with no title.
     pub titled: bool,
-    pub title_from_template: bool,
+    /// The title to use in an agent row when Core removed a terminal-title spinner.
+    pub agent_title: Option<String>,
     pub folder: String,
     pub cwd: Option<String>,
     pub repo: Option<String>,
@@ -435,8 +436,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
         .filter_map(|row| {
             let pane = opt(&row["pane"], 64)?;
             let real = opt(&row["title"], 120).filter(|title| title != &pane);
-            let title_source = row["title_source"].as_str();
-            let titled = real.is_some() && title_source != Some("none");
+            let titled = real.is_some() && row["title_source"].as_str() != Some("none");
             let title = real.unwrap_or_else(|| "Terminal".into());
             let folder = opt(&row["folder"], 120).unwrap_or_else(|| title.clone());
             let wait = Wait::parse(&row["agent"]["wait"]);
@@ -483,7 +483,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 pane,
                 title,
                 titled,
-                title_from_template: title_source == Some("template"),
+                agent_title: row["agent_title"].as_str().map(|title| plain(title, 120)),
                 folder,
                 agent,
                 process: opt(&row["process"], 128),
