@@ -14,6 +14,18 @@ if set -q SEYAL_FISH_DATA_DIR
     end
     set -e SEYAL_FISH_DATA_DIR SEYAL_FISH_XDG_UNSET
 end
+# A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file, at each
+# prompt and whenever it changes. fish 4 marks prompts itself but does not report this.
+if status is-interactive; and isatty stdout; and set -q SEYAL_KUBE_FRONT
+    function _seyal_kube --on-event fish_prompt --on-variable KUBECONFIG
+        set -l first (string split -m1 : -- "$KUBECONFIG")[1]
+        if test "$first" = "$SEYAL_KUBE_FRONT"
+            printf '\e]7502;kube;1\a'
+        else
+            printf '\e]7502;kube;0\a'
+        end
+    end
+end
 if status is-interactive; and isatty stdout; and test (string match -r '^\d+' -- $version) -lt 4; and not set -q _SEYAL_INTEG
     set -g _SEYAL_INTEG 1
     set -g _seyal_ran 0

@@ -174,6 +174,7 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
 pub(in crate::app::cx) fn cancel_connect(app: &mut App, id: &str) {
     // What was to follow the connect goes with it, whatever Core answers.
     super::super::pages::forget_connect(app, id);
+    app.cx.connects.cancel(id);
     match call(app, "host.disconnect", json!({"host_id": id})) {
         Ok(_) => read_hosts(app),
         Err(e) => refused(app, &e),

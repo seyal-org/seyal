@@ -279,6 +279,8 @@ pub(super) fn run(
             let mut s = shared.0.locked();
             s.screen = Arc::new(screen);
             s.shell_phase = engine.shell_phase();
+            s.kube_front = engine.kube_front();
+            s.kube_fresh = engine.kube_fresh();
             s.generation += 1;
             s.changed = Some(std::time::Instant::now());
             s.output_at = output_at;

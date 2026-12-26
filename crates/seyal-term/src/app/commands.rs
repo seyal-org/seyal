@@ -36,11 +36,16 @@ impl App {
         if self.action_dispatch.is_none() {
             self.action_dispatch = Dispatch::start(rt.clone(), "window-actions");
         }
+        let connect = self.cx.connects.launched(&name, &params);
         let queued_name = name.clone();
         if !self.action_dispatch.as_ref().is_some_and(|queue| {
             queue.submit(move |worker| {
                 let reply = if let Some(change) = change {
                     change.call(&name, params)
+                } else if let Some(cancelled) = connect {
+                    cx::queued::connect(&cancelled, params, |name, params| {
+                        worker.call(name, params)
+                    })
                 } else if primary {
                     rt.call_on_window_connection(&name, params)
                 } else {

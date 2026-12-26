@@ -316,8 +316,14 @@ impl Runtime {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
             }
-            if let Some(name) = self.session_environment(sid) {
-                // CONN-004: the label the pane carries, with whether it protects the pane now.
+            // CONN-004: the label the pane carries, with whether it protects the pane now. In a
+            // pane that left its Kubernetes context the label may no longer be true, so it goes;
+            // one that protects stays, so that no switch and no forged report drops a lock.
+            let left = kube.left_context(sid, session.as_deref());
+            if let Some(name) = self
+                .session_environment(sid)
+                .filter(|name| !left || self.label_protected(name))
+            {
                 row["environment"] = self.label_view(&name);
             }
             if endpoint == "unknown" {
@@ -401,7 +407,7 @@ impl Runtime {
                     .zip(child)
                     .filter(|(g, c)| inspect && i64::from(*g) != i64::from(*c))
                     .and_then(|(g, _)| u32::try_from(g).ok());
-                kube.mark(&mut row, sid, front);
+                kube.mark(&mut row, sid, front, Some(&session));
                 at_prompt = foreground
                     .zip(child)
                     .is_some_and(|(g, c)| i64::from(g) == i64::from(c))

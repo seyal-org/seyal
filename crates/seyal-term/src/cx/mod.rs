@@ -29,6 +29,7 @@ pub(super) mod kube_page;
 pub(super) mod pages;
 #[path = "panel.rs"]
 pub(super) mod panel;
+pub(super) mod queued;
 #[path = "quick.rs"]
 pub(super) mod quick;
 #[path = "recovery.rs"]
@@ -93,6 +94,8 @@ pub(super) fn owns(panel: u64) -> bool {
 #[derive(Default)]
 pub(super) struct State {
     pub quick: quick::State,
+    /// The connects launched, so that a disconnect also stops one still queued.
+    pub connects: queued::Connects,
     pub view: view::State,
     pub pages: pages::State,
     pub kube: kube_page::State,

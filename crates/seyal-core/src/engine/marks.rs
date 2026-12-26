@@ -21,6 +21,9 @@ pub(crate) enum Event {
     Cwd { host: String, path: String },
     /// `OSC 7501;<json>`: a program's own status report (validated by the runtime, never trusted here).
     Status(String),
+    /// `OSC 7502;kube;<0|1>`: whether the shell's KUBECONFIG still lists the pane's own file
+    /// first (`kube.open_pane` panes). Terminal output can forge it until the next prompt.
+    KubeFront(bool),
     /// `OSC 9;<text>` or `OSC 777;notify;<title>;<body>`: the program wants the user's attention.
     /// Only the request is kept, never its text (untrusted); it rings the bell like BEL does.
     Notify,
@@ -102,6 +105,11 @@ fn parse(body: &[u8]) -> Option<Event> {
     }
     if text.strip_prefix("777;notify;").is_some() {
         return Some(Event::Notify);
+    }
+    match text {
+        "7502;kube;0" => return Some(Event::KubeFront(false)),
+        "7502;kube;1" => return Some(Event::KubeFront(true)),
+        _ => {}
     }
     if let Some(body) = text.strip_prefix("7501;") {
         return (body.len() <= MAX_STATUS).then(|| Event::Status(body.to_owned()));

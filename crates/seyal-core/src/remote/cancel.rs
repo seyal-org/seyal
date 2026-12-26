@@ -22,6 +22,10 @@ pub(crate) struct Connects {
 }
 
 impl Hosts {
+    fn generation(&self, id: &str) -> u64 {
+        self.connects.generation.get(id).copied().unwrap_or(0)
+    }
+
     /// Every connect now waiting for `id` is to stop.
     pub(crate) fn cancel_connects(&mut self, id: &str) {
         *self.connects.generation.entry(id.to_owned()).or_default() += 1;
@@ -41,20 +45,24 @@ pub(crate) fn cancelled() -> ErrorBody {
 
 impl<'a> Attempt<'a> {
     /// Starts an attempt. A cancelled one of this host is let finish first, so that what it
-    /// closes on its way out is never this attempt's.
-    pub(crate) fn begin(rt: &'a Arc<Runtime>, id: &str) -> Attempt<'a> {
+    /// closes on its way out is never this attempt's. The attempt belongs to the generation it
+    /// arrived in: a cancel during that wait cancels it too.
+    pub(crate) fn begin(rt: &'a Arc<Runtime>, id: &str) -> Result<Attempt<'a>, ErrorBody> {
+        let generation = rt.rx().hosts.locked().generation(id);
         loop {
             {
                 let mut h = rt.rx().hosts.locked();
-                let generation = h.connects.generation.get(id).copied().unwrap_or(0);
+                if h.generation(id) != generation {
+                    return Err(cancelled());
+                }
                 let running = h.connects.running.entry(id.to_owned()).or_default();
                 if running.iter().all(|g| *g == generation) {
                     running.push(generation);
-                    return Attempt {
+                    return Ok(Attempt {
                         rt,
                         id: id.to_owned(),
                         generation,
-                    };
+                    });
                 }
             }
             std::thread::sleep(Duration::from_millis(10));
@@ -62,7 +70,7 @@ impl<'a> Attempt<'a> {
     }
 
     fn current(&self, h: &Hosts) -> bool {
-        h.connects.generation.get(&self.id).copied().unwrap_or(0) == self.generation
+        h.generation(&self.id) == self.generation
     }
 
     pub(crate) fn cancelled(&self) -> bool {
@@ -123,5 +131,27 @@ impl Drop for Attempt<'_> {
         {
             running.swap_remove(at);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cancel_while_an_older_attempt_ends_is_not_lost() {
+        let rt = Runtime::new();
+        let first = Attempt::begin(&rt, "h1").ok().unwrap();
+        rt.rx().hosts.locked().cancel_connects("h1");
+        let waiting = {
+            let rt = rt.clone();
+            std::thread::spawn(move || Attempt::begin(&rt, "h1").err().map(|e| e.code))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiting.is_finished(), "it waits for the cancelled one");
+        rt.rx().hosts.locked().cancel_connects("h1");
+        assert_eq!(waiting.join().unwrap().as_deref(), Some("cancelled"));
+        drop(first);
+        assert!(Attempt::begin(&rt, "h1").is_ok(), "a later one starts");
     }
 }

@@ -42,6 +42,7 @@ use serde_json::{Value, json};
 use crate::{
     proto::ErrorBody,
     runtime::{ActionSpec, CallResult, Runtime, err, params},
+    session::Session,
     sync::LockExt,
 };
 
@@ -125,34 +126,56 @@ pub(crate) struct PanelView {
 }
 
 impl PanelView {
+    /// Whether the pane is known to have left the context it was opened on: its front file was
+    /// changed, or its shell said KUBECONFIG no longer starts with it. A program in front of an
+    /// unchanged shell is not that.
+    pub(crate) fn left_context(&self, session: &str, running: Option<&Session>) -> bool {
+        self.launched.get(session).is_some_and(|place| {
+            place.is_none() || running.is_some_and(|s| s.kube_front() == Some(false))
+        })
+    }
+
     /// Adds `kube` (the context and namespace `kube.open_pane` started the pane on) and
     /// `kube_tool` (a `kube.tools` program holds the pane's terminal: `front` is its process
     /// group when that is not the pane's own command) to a row. The program is found as
     /// `kube.pane_context` finds it, so a client that asks for a row with `kube_tool` is asking
     /// about the same program.
-    pub(crate) fn mark(&self, row: &mut Value, session: &str, front: Option<u32>) {
+    ///
+    /// The launch record is shown only while the pane's shell report holds for what is in
+    /// front of it now (see `pane::report_holds`), and only with the shell itself in front: a
+    /// tool may use another kubeconfig, and only `kube.pane_context` reads which.
+    pub(crate) fn mark(
+        &self,
+        row: &mut Value,
+        session: &str,
+        front: Option<u32>,
+        running: Option<&Session>,
+    ) {
         if let Some((kind, context, namespace)) = self.jobs.get(session) {
             row["kube"] = json!({"context": context, "namespace": namespace});
             row["kube_job"] = json!(kind.word());
         }
         match self.launched.get(session) {
-            Some(Some((context, namespace))) => {
+            Some(Some((context, namespace)))
+                if running.is_some_and(|s| pane::report_holds(s, &[])) =>
+            {
                 row["kube"] = json!({"context": context, "namespace": namespace});
             }
-            Some(None) => row["kube"] = json!({"changed": true}),
+            // The shell has not reported yet (just opened, or it has no integration): no badge
+            // rather than one that says the context changed.
+            Some(_) if running.is_some_and(|s| s.kube_front().is_none()) => {}
+            Some(_) => row["kube"] = json!({"changed": true}),
             None => {}
         }
         if self.tools.is_empty() {
             return;
         }
-        if front
-            .and_then(|g| crate::platform::process::foreground_executable(g, g))
-            .is_some_and(|name| {
-                self.tools
-                    .iter()
-                    .any(|t| pane::base(t) == pane::base(&name))
-            })
-        {
+        let program = front.and_then(|g| crate::platform::process::foreground_executable(g, g));
+        if program.is_some_and(|name| {
+            self.tools
+                .iter()
+                .any(|t| pane::base(t) == pane::base(&name))
+        }) {
             row["kube_tool"] = json!(true);
         }
     }
@@ -637,7 +660,11 @@ impl Runtime {
         kubeconfig: &str,
         argv: Option<&[String]>,
     ) -> CallResult {
-        let env = json!({"KUBECONFIG": kubeconfig});
+        let mut env = json!({"KUBECONFIG": kubeconfig});
+        // A shell pane reports at each prompt whether this file is still the first one.
+        if argv.is_none() {
+            env["SEYAL_KUBE_FRONT"] = json!(kubeconfig.split(':').next().unwrap_or_default());
+        }
         let (workspace, focus) = {
             let m = self.model.locked();
             let ws = m.workspaces.get(m.active_workspace);

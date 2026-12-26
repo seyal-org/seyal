@@ -164,7 +164,7 @@ impl Runtime {
             "host.connect" => {
                 let id = self.host(need(&p, "host_id")?)?.id;
                 // Before the host is read: a later edit, disconnect or removal cancels this.
-                let attempt = Attempt::begin(self, &id);
+                let attempt = Attempt::begin(self, &id)?;
                 let prof = self.host(&id)?;
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 20_000);
