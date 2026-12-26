@@ -624,13 +624,23 @@ impl Runtime {
             let tab = ws.and_then(|w| w.tabs.get(w.active_tab));
             (ws.map(|w| w.id.clone()), tab.map(|t| t.id.clone()))
         };
-        let live_agents_by_session: HashMap<_, _> = agents
-            .iter()
-            .filter(|agent| agent["process"]["exited"] != true)
-            .filter_map(|agent| Some((agent["session"].as_str()?, agent["agent"].as_str()?)))
-            .collect();
-        // Use the nearest tracked owner in this snapshot when an agent was detected in a pane
-        // opened with a generic pane action. This only affects the Activity view.
+        let visible_occupants: HashMap<_, _> = {
+            let records = self.agents.locked();
+            agents
+                .iter()
+                .filter(|agent| agent["process"]["exited"] != true)
+                .filter_map(|agent| {
+                    let name = agent["agent"].as_str()?;
+                    let session = agent["session"].as_str()?;
+                    let record = records
+                        .get(name)
+                        .filter(|record| record.session == session)?;
+                    Some(((session, record.created), name))
+                })
+                .collect()
+        };
+        // Use the creator pinned when a generic pane opened, if that occupant is still
+        // present in this snapshot. The Agent record and its delegation parent stay intact.
         let pane_parents: HashMap<_, _> = {
             let tree = self.pane_tree.locked();
             agents
@@ -638,9 +648,10 @@ impl Runtime {
                 .filter(|agent| agent["parent"].is_null() && agent["pane"].is_string())
                 .filter_map(|agent| {
                     let session = agent["session"].as_str()?;
-                    let parent = tree.ancestors_of(session).iter().find_map(|ancestor| {
-                        live_agents_by_session.get(ancestor.as_str()).copied()
-                    })?;
+                    let (creator, created) = tree.activity_creator(session)?;
+                    let parent = visible_occupants
+                        .get(&(creator.as_str(), *created))
+                        .copied()?;
                     Some((session, parent))
                 })
                 .collect()
