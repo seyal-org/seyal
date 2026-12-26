@@ -232,6 +232,18 @@ fn ask_agent(ssh_add: &str, socket: Option<String>, source: &'static str, ask: b
     a
 }
 
+/// The first file of the `userknownhostsfile` line of `ssh -G`, if it is a usable absolute path.
+fn known_hosts_of(settings: &str) -> Option<String> {
+    let first = settings
+        .lines()
+        .find_map(|l| l.strip_prefix("userknownhostsfile "))?
+        .split_whitespace()
+        .next()?;
+    let path = expand(first).to_str()?.to_string();
+    (path.starts_with('/') && path.len() <= 1024 && !path.chars().any(char::is_control))
+        .then_some(path)
+}
+
 /// A private key next to each `*.pub` in `dir`, sorted, at most `MAX_KEYS` (and how many more).
 fn key_pairs(dir: &Path) -> (Vec<(PathBuf, PathBuf)>, usize) {
     let Ok(rd) = std::fs::read_dir(dir) else {
@@ -259,6 +271,7 @@ impl Runtime {
             "sshkey.list" => self.sshkey_list(p),
             "sshkey.generate" => self.sshkey_generate(p),
             "sshkey.add_to_agent" => self.sshkey_add_to_agent(p),
+            "sshkey.public_key" => self.sshkey_public_key(p),
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
     }
@@ -525,6 +538,70 @@ impl Runtime {
         Ok(out)
     }
 
+    /// The `.pub` beside a key `sshkey.list` lists. The private key is never opened.
+    fn sshkey_public_key(&self, p: Value) -> CallResult {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Public {
+            file: String,
+        }
+        let a: Public = crate::runtime::params(p)?;
+        let file = expand(&a.file);
+        let (_, public) = key_pairs(&self.key_dir()?)
+            .0
+            .into_iter()
+            .find(|(private, _)| *private == file)
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "file must be a private key that sshkey.list lists",
+                )
+            })?;
+        let public_key = super::install_key::read_public_key(&public)?;
+        let public_file = public.to_string_lossy().to_string();
+        let keygen = self.tool("remote.ssh_keygen_path", "ssh-keygen");
+        let fingerprint = run(&keygen, &["-l", "-f", &public_file], &[])
+            .filter(|o| o.status == Some(0))
+            .and_then(|o| {
+                String::from_utf8_lossy(&o.stdout)
+                    .lines()
+                    .next()
+                    .and_then(KeyLine::parse)
+            })
+            .ok_or_else(|| {
+                err(
+                    "invalid_params",
+                    "ssh-keygen could not read the file as a public key",
+                )
+            })?
+            .fingerprint;
+        Ok(json!({"public_key": public_key, "fingerprint": fingerprint,
+            "public_file": public_file}))
+    }
+
+    /// Where ssh would look up a saved host's key: the first `userknownhostsfile` of `ssh -G`.
+    /// The file itself is not read.
+    pub(super) fn host_known_hosts_path(&self, p: Value) -> CallResult {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Known {
+            host_id: String,
+        }
+        let a: Known = crate::runtime::params(p)?;
+        let prof = self.host(&a.host_id)?;
+        prof.validate().map_err(|e| err("invalid_params", e))?;
+        let argv = crate::remote::ssh::config_argv(&prof);
+        // census: host.known_hosts_path
+        let program = crate::remote::ssh::program();
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let printed = run(&program, &args, &[])
+            .filter(|o| o.status == Some(0))
+            .ok_or_else(|| err("io", "ssh -G did not print the settings for this host"))?;
+        let path = known_hosts_of(&String::from_utf8_lossy(&printed.stdout))
+            .ok_or_else(|| err("not_found", "ssh names no known_hosts file for this host"))?;
+        Ok(json!({"path": path}))
+    }
+
     /// The first `id_<type>`, `id_<type>_2`, ... in the key folder with neither file present.
     fn free_key_file(&self, kind: &str) -> Result<PathBuf, crate::proto::ErrorBody> {
         let dir = self.key_dir()?;
@@ -657,6 +734,17 @@ mod tests {
         assert_eq!(HostAuth::parse("").agent_socket(), Some(None));
         let s = HostAuth::parse("identityagent /run/x.sock\n");
         assert_eq!(s.agent_socket(), Some(Some("/run/x.sock".into())));
+    }
+
+    #[test]
+    fn known_hosts_is_the_first_file_as_an_absolute_path() {
+        assert_eq!(
+            known_hosts_of("user me\nuserknownhostsfile /k/a /k/b\n").as_deref(),
+            Some("/k/a")
+        );
+        assert_eq!(known_hosts_of("userknownhostsfile none\n"), None);
+        assert_eq!(known_hosts_of("userknownhostsfile relative\n"), None);
+        assert_eq!(known_hosts_of("globalknownhostsfile /g\n"), None);
     }
 
     #[test]

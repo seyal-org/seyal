@@ -170,7 +170,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         "pane.swap" => PP,
         "pane.attach" => SP,
         "remote.open_session" | "host.install_key" => HP,
-        "remote.open_typed" => P,
+        "remote.open_typed" | "remote.reopen_session" => P,
         "pane.retile" => PT,
         "host.status"
         | "host.check"
@@ -186,6 +186,7 @@ fn schema(method: &str) -> Option<&'static [(&'static str, Kind)]> {
         | "forward.rule_edit"
         | "forward.rule_remove"
         | "forward.rule_list"
+        | "host.known_hosts_path"
         | "host.remove"
         | "host.copy_to"
         | "host.copy_from"

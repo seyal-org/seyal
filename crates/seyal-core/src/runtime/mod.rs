@@ -39,6 +39,7 @@ mod layout_id_tests;
 mod layout_ids;
 pub(crate) mod lifecycle;
 pub mod more_store;
+mod reopen_pane;
 #[cfg(test)]
 mod restore_no_shell_tests;
 pub mod scripting;

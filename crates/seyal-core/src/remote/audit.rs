@@ -62,6 +62,7 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "forward.close"
             | "remote.open_session"
             | "remote.open_typed"
+            | "remote.reopen_session"
             | "remote.exec"
             | "remote.read_file"
             | "remote.write_file"
@@ -150,7 +151,7 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
         }
         "forward.socket" => format!("-L <private socket>:{}", text(p, "remote_socket")),
         "forward.close" => format!("cancel {}", text(p, "forward_id")),
-        "remote.open_session" => prof
+        "remote.open_session" | "remote.reopen_session" => prof
             .map(|x| super::ssh::pane_argv(x).join(" "))
             .unwrap_or_else(|| "interactive ssh session".into()),
         // Only a line that reads as one ssh call is kept: anything else may hold a password.
@@ -365,6 +366,18 @@ impl Runtime {
                 .iter()
                 .find(|x| x.id == id)
                 .map(|x| x.host_id.clone());
+        }
+        if m == "remote.reopen_session" {
+            let pane = p["pane"].as_str()?;
+            let session = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|x| x.id == pane)?
+                .session
+                .clone();
+            return self.remote_origin(&session);
         }
         p["host_id"].as_str().map(str::to_string)
     }

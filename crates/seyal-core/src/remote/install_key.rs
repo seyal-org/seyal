@@ -237,7 +237,7 @@ impl Runtime {
 }
 
 /// The key line of a public key file: a regular file, small, one key.
-fn read_public_key(path: &PathBuf) -> Result<String, crate::proto::ErrorBody> {
+pub(super) fn read_public_key(path: &PathBuf) -> Result<String, crate::proto::ErrorBody> {
     use std::io::Read;
     let file = std::fs::File::open(path)
         .map_err(|e| err("not_found", format!("cannot open the public key file: {e}")))?;

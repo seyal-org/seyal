@@ -260,6 +260,19 @@ turn_off = "None; it is part of showing what runs in a pane"
 pack = "core"
 
 [[entry]]
+id = "reconnect time"
+kind = "program"
+where = ["crates/seyal-core/src/runtime/reopen_pane.rs"]
+finds = ["spawn:\"date\""]
+purpose = "Your system `date`, for the local time in the line a reconnected pane shows under its old output"
+trigger = "user action"
+default = "off"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "Do not press Reconnect"
+pack = "remote"
+
+[[entry]]
 id = "shared process runner"
 kind = "program"
 where = ["crates/seyal-core/src/childenv.rs"]

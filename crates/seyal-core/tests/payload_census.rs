@@ -436,6 +436,14 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "a typed line of at most 4096 bytes: control frame",
     ),
     (
+        "sshkey.public_key",
+        "one public key line of at most 8 KiB, its fingerprint and its path: control frame",
+    ),
+    (
+        "host.known_hosts_path",
+        "one path of at most 1024 bytes: control frame",
+    ),
+    (
         "token.issue",
         "control frame (the word is `kube_contexts`, a list of context names)",
     ),

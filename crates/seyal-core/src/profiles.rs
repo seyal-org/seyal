@@ -113,6 +113,7 @@ const NEVER: &[&str] = &[
     "host.api",
     "remote.open_session",
     "remote.open_typed",
+    "remote.reopen_session",
     "host.install_key",
 ];
 

@@ -78,6 +78,18 @@ pub const SPECS: &[ActionSpec] = &[
         "{text?, typed_id?, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
     ),
     spec(
+        "remote.reopen_session",
+        "Reconnect a pane whose ssh to a saved host has ended: opens the same host in the same pane, under the old output (plain text) and a line saying when. Nothing is typed and nothing is run again. A person only: a token, an approved call or a remote grant is denied",
+        "control",
+        "{pane}",
+    ),
+    spec(
+        "host.known_hosts_path",
+        "The known_hosts file ssh uses for a saved host, from the local ssh -G: connects to nothing, though a `Match exec` line in your ssh config still runs. The file is not read",
+        "read",
+        "{host_id}",
+    ),
+    spec(
         "host.connect",
         "Open the host's private ssh connection. Auth failures are not retried; force:true retries after you fixed credentials",
         "control",
@@ -248,6 +260,12 @@ pub const SPECS: &[ActionSpec] = &[
         "SSH key pairs in the key folder (type, bits, fingerprint, comment, passphrase set or not), the agents that hold them and the saved hosts that offer them (from the local ssh -G). Runs only local tools and no remote command; ssh -G connects to nothing, though a `Match exec` line in your ssh config still runs",
         "read",
         "{}",
+    ),
+    spec(
+        "sshkey.public_key",
+        "The public key line and fingerprint of a key that sshkey.list lists, read from its .pub file; the private key is never opened",
+        "read",
+        "{file}",
     ),
     spec(
         "sshkey.generate",

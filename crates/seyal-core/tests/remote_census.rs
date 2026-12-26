@@ -227,7 +227,7 @@ fn is_signature(code: &str) -> bool {
 const CORE_LITERALS: &[(&str, usize, &str)] = &[
     (
         "src/access.rs",
-        20,
+        22,
         "target and scope tables, and the forward's own host (HNC-08)",
     ),
     (
@@ -248,17 +248,17 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     (
         "src/policy.rs",
-        3,
-        "dispatch rule for remote.open_session and remote.open_typed",
+        4,
+        "dispatch rule for remote.open_session, remote.open_typed and remote.reopen_session",
     ),
     (
         "src/policy_retry.rs",
-        45,
+        48,
         "idempotency and cancellation tables",
     ),
-    ("src/policy_table.rs", 41, "effect and sensitivity tables"),
+    ("src/policy_table.rs", 43, "effect and sensitivity tables"),
     ("src/presentation.rs", 1, "action description"),
-    ("src/profiles.rs", 5, "grant profile data"),
+    ("src/profiles.rs", 6, "grant profile data"),
     (
         "src/remote/environments.rs",
         6,
@@ -284,12 +284,13 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         3,
         "delegates: remote.open_url, remote.fetch_open, compose.call",
     ),
-    ("src/remote/specs.rs", 19, "action specs"),
+    ("src/remote/specs.rs", 21, "action specs"),
     (
         "src/remote/sshkeys.rs",
         1,
         "sshkey.list dispatch (its ssh -G runs carry the census marker)",
     ),
+    ("src/runtime/reopen_pane.rs", 1, "event payload"),
     ("src/runtime/sessions.rs", 1, "event payload"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
     (

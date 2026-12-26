@@ -211,6 +211,7 @@ pub const UNTARGETED: &[&str] = &[
     "host.typed_remove",
     "connections.environments",
     "sshkey.list",
+    "sshkey.public_key",
     "inbox.dismiss",
     "inbox.list",
     "inbox.restore",

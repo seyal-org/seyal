@@ -678,6 +678,20 @@ group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "quick connect", "paste", "connect"]
 
+["remote.reopen_session"]
+title = "Reconnect"
+description = "Open the saved host again in the pane where its ssh ended."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "reconnect", "retry", "dropped"]
+
+["host.known_hosts_path"]
+title = "Copy Known Hosts Path"
+description = "Say which known_hosts file ssh uses for a saved host."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "known_hosts", "host key"]
+
 ["host.copy_to"]
 title = "Upload to Host…"
 description = "Copy a file to a saved host and check it."
@@ -1155,6 +1169,13 @@ description = "See your SSH keys, which agent holds them and which saved hosts u
 group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "key", "agent", "fingerprint"]
+
+["sshkey.public_key"]
+title = "Copy Public Key"
+description = "Read the public half of an SSH key."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "key", "public key", "copy"]
 
 ["sshkey.generate"]
 title = "Create SSH Key"

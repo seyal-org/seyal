@@ -99,6 +99,7 @@ impl Runtime {
             .filter(|x| x.host_id == p.id)
             .count();
         let ending = self.grants_ending_on(p);
+        let last_end = self.last_end(&p.id);
         let h = self.rx().hosts.locked();
         let c = h.conns.get(&p.id).unwrap_or(&Conn::Down);
         let mut v = json!({"host_id": p.id, "label": p.label, "host": p.host, "user": p.user, "port": p.port,
@@ -113,6 +114,9 @@ impl Runtime {
             v["source"] = json!(p.source);
         }
         v["upload_dir"] = json!(p.upload_dir);
+        if let Some(end) = last_end {
+            v["last_end"] = end;
+        }
         // CONN-004: the host's own label, and the one its panes get (its own, else its group's).
         v["environment"] = json!(p.environment);
         v["environment_label"] = super::environments::for_host(

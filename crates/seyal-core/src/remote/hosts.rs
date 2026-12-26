@@ -57,6 +57,8 @@ pub struct State {
     pub(crate) hosts: Mutex<Hosts>,
     /// The hosts a person typed into `ssh` (`typed-hosts.json`).
     pub(crate) typed: Mutex<super::typed_hosts::TypedHosts>,
+    /// How saved-host panes ended (see `ended`).
+    pub(crate) ended: Mutex<super::ended::Ends>,
     pub(crate) fwd: Mutex<Forwards>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
@@ -180,6 +182,7 @@ impl State {
                 profiles,
                 next,
             }),
+            ended: Default::default(),
             typed: Mutex::new(super::typed_hosts::TypedHosts::load(
                 dir.as_deref(),
                 handed_off,

@@ -319,6 +319,9 @@ impl Runtime {
             if !t["saved_host"].is_null() {
                 row["saved_host"] = t["saved_host"].clone();
             }
+            if let Some(ended) = self.ended_of(sid) {
+                row["ended"] = ended;
+            }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
             let mut typed = None;
             let (mut marks, mut phase, mut exit_code) = (0, None, None);

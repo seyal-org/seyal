@@ -242,6 +242,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "the ssh command line the person typed or pasted, run in a pane; nothing is added. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] -- <host>`, from the fields kept of a remembered typed host",
     ),
     row(
+        "remote.reopen_session",
+        Session,
+        "ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
+        "Reconnect: the saved host of the pane, again in that pane",
+    ),
+    row(
         "host.install_key",
         Session,
         "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
@@ -258,6 +264,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         NoCommand,
         "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
         "once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run)",
+    ),
+    row(
+        "host.known_hosts_path",
+        NoCommand,
+        "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
+        "one local evaluation of your ssh config, to say which known_hosts file the host uses; connects to nothing (`Match exec` commands in your config still run)",
     ),
     row(
         "remote.session",

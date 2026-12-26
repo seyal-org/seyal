@@ -209,6 +209,7 @@
     "git.trust",
     "history.restored",
     "host.added",
+    "host.ended",
     "host.install_key_opened",
     "host.state",
     "host.transfer",
@@ -4160,6 +4161,13 @@
         "type": "'right'|'down'"
       }
     ],
+    "host.known_hosts_path": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "host.list": [
       {
         "name": "group",
@@ -6293,6 +6301,13 @@
         "type": "any"
       }
     ],
+    "remote.reopen_session": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "remote.session": [
       {
         "name": "host",
@@ -8056,6 +8071,13 @@
       }
     ],
     "sshkey.list": [],
+    "sshkey.public_key": [
+      {
+        "name": "file",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "state.info": [],
     "state.rollback": [
       {

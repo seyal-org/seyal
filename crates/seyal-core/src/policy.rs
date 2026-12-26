@@ -154,7 +154,10 @@ fn delegation(name: &str, scope: &str, effect: Effect) -> (bool, bool) {
     // `bulk.transfer` belongs to the connection that opened the transfer: a later approval or
     // schedule has no such connection, so it can carry neither.
     let owned_by_connection = name == "bulk.transfer";
-    let special_dispatch = matches!(name, "remote.open_session" | "remote.open_typed");
+    let special_dispatch = matches!(
+        name,
+        "remote.open_session" | "remote.open_typed" | "remote.reopen_session"
+    );
     // Opens a pane for a person to type a password in: nobody would be there for a schedule.
     let person_present = name == "host.install_key";
     let approvable =

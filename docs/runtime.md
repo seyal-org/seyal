@@ -125,9 +125,11 @@ Seyal runs nothing on a remote machine unless a person, or an agent holding a gr
 | `host.copy_from` | runs this command | `tail -c +<offset> '<remote_path>' \| head -c <n>` | each chunk |
 | `remote.open_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` |  |
 | `remote.open_typed` | interactive login shell | `ssh <your words>` | the ssh command line the person typed or pasted, run in a pane; nothing is added. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] -- <host>`, from the fields kept of a remembered typed host |
+| `remote.reopen_session` | interactive login shell | `ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a\|-A [-o ServerAliveInterval=<n>] -- <dest>` | Reconnect: the saved host of the pane, again in that pane |
 | `host.install_key` | interactive login shell | `ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>` | only with confirm:true, after the preview showed this command; in a pane, so the password prompt reaches you; adds the key to ~/.ssh/authorized_keys unless it is already there |
 | `host.install_key` | runs this command | `sh -c '<install script>' seyal '<public key line>'` | only with confirm:true and when ssh-copy-id is not found; run through ssh -tt (as remote.open_session) in a pane; the script creates ~/.ssh (mode 700), appends the key line unless it is already there and sets ~/.ssh/authorized_keys to mode 600 |
 | `sshkey.list` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run) |
+| `host.known_hosts_path` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | one local evaluation of your ssh config, to say which known_hosts file the host uses; connects to nothing (`Match exec` commands in your config still run) |
 | `remote.session` | interactive login shell | `ssh -tt -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o ServerAliveInterval=15 -- <host>` |  |
 | `remote.exec` | runs this command | `<command>` | exactly the command given, over `<direct>` |
 | `remote.read_file` | runs this command | `head -c 8388609 -- '<path>'` | over `<direct>` |
@@ -179,6 +181,22 @@ With `connections.remember_typed` on (the default), an `ssh` you run yourself in
 - **What it misses.** ssh inside a script, sudo, tmux or another host. An ssh that fails within 30 seconds is skipped, so typos don't pile up. Nothing is recorded while no window is looking (headless, or the window unfocused or hidden), an ssh that lives only 30 to 40 seconds can be missed, and an ssh in a session an agent runs in is not recorded. A relative `-i` or `-F` path is not kept, and a destination a saved host already covers is not listed again.
 
 Only your own `panel.state` poll writes: a token's never does. `host.typed_list` (scope `read`) returns `{enabled, hosts, frozen?}`; off returns no hosts, and the entries stay on disk. `host.typed_remove {id}` or `{all:true}` (scope `control`) forgets one or all. `remote.open_typed {typed_id}` rebuilds the command from the stored fields only, which are checked again when the file is loaded. A file written by a newer version is left as it is (`frozen`); one that is not this format is set aside. `privacy.export` and `privacy.delete` do not cover this file yet: remove entries with `host.typed_remove`.
+
+### When the ssh of a saved-host pane ends
+
+Core says the likely reason so a window can show a card. Three rules are part of the contract:
+
+1. **Only after ssh has ended.** While `ssh` runs, only `ssh` talks to the person: Seyal reads no prompt and no line of the pane. The screen is read once, after the exit.
+2. **The reason is likely, not known.** It comes from the last eight non-empty lines, and the far side could have printed the same words. It only selects words: it starts no retry, check or connection.
+3. **Saved hosts only.** An `ssh` you typed, `remote.open_typed`, `remote.session` and local programs get nothing.
+
+Only ssh's own failure counts: exit status 255, or the process ended by a signal. Any other status is the far shell's own, records nothing, and clears what the host had if that pane had been up 30 seconds. `reason` is one of `host_key_changed`, `sign_in_refused`, `name_not_found`, `refused`, `no_answer`, `dropped` and `unknown`. It is reported as `last_end {at_ms, reason, pane, session}` in `host.list` (the newest end of the host), as `ended {reason, at_ms, host_id}` in the ended pane's `panel.state` row (each ended pane keeps its own), and once as the event `host.ended {host_id, pane, reason}`. `last_end` is replaced by a new end and cleared when a saved-host pane of the host reaches 30 seconds, or by `host.remove` (which also clears the rows). It is held in memory only, and no text of the screen is kept or returned.
+
+`remote.reopen_session {pane}` (scope `control`) reconnects such a pane: the same `ssh` as `remote.open_session`, in the same pane. The old output is shown again first as plain text (no colours; at most `history.policy` `max_lines` rows, 400 characters each), then a line `— reconnected HH:MM —`. Nothing is typed into the new shell and nothing is run again. Only a person may call it: a token, an approved call and a remote grant get `denied`, a caller limited to other hosts is refused, and it cannot be approved or scheduled.
+
+`host.check` also gives each entry of `checks` a `state` (`ok`, `failed`, `not_run`) and a `code` (null, or `auth_failed`, `host_key`, `network`, `timeout`, `dropped`, `other` on the failed step), and the reply carries `reached {host, via}`, `user` and `identity_file` (null when your ssh config decides). The older `ok` of each entry is unchanged, and a failed run now lists `platform` as not run.
+
+`sshkey.public_key {file}` (scope `read`) returns `{public_key, fingerprint, public_file}` for a private key `sshkey.list` lists, reading only the `.pub` beside it. `host.known_hosts_path {host_id}` (scope `read`) returns `{path}`, the first `userknownhostsfile` that the local `ssh -G` prints for the host; the file is not read.
 
 ## Kubernetes contexts
 

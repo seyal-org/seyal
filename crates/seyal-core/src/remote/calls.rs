@@ -46,6 +46,8 @@ impl Runtime {
             "activity.remote_export" => self.activity_remote_export(&p),
             "remote.open_session" => self.remote_open_session(p),
             "remote.open_typed" => self.remote_open_typed(p),
+            "remote.reopen_session" => self.remote_reopen_session(p),
+            "host.known_hosts_path" => self.host_known_hosts_path(p),
             "host.read_address" => self.host_read_address(p),
             "host.typed_list" => self.host_typed_list(p),
             "host.typed_remove" => self.host_typed_remove(p),
@@ -137,6 +139,8 @@ impl Runtime {
                 h.profiles.retain(|x| x.id != prof.id);
                 h.conns.remove(&prof.id);
                 self.rx().save_hosts(&h);
+                drop(h);
+                self.forget_ends(&prof.id);
                 Ok(Value::Null)
             }
             "connections.environments" => Ok(self.environments_view()),
@@ -842,35 +846,12 @@ impl Runtime {
         prof.validate().map_err(|e| err("invalid_params", e))?;
         let (_handoff, session) = self.placed_session_ready(&a.pane)?;
         let endpoint = ssh::destination(&prof);
-        let port_route = prof
-            .port
-            .map_or_else(|| "ssh-config".to_string(), |port| port.to_string());
         // census: remote.open_session
         let result = self.spawn_placed_session(
             &session,
             &ssh::pane_argv(&prof),
             placement,
-            crate::runtime::state::SessMeta {
-                host: Some(endpoint.clone()),
-                pane_origin: Some(crate::runtime::state::PaneOrigin {
-                    pack: "remote",
-                    id: prof.id.clone(),
-                    label: prof.label.clone(),
-                    route: format!(
-                        "{}|{}|{}|{}",
-                        prof.id,
-                        endpoint,
-                        port_route,
-                        prof.proxy_jump.as_deref().unwrap_or("")
-                    ),
-                }),
-                environment: super::environments::for_host(
-                    &self.labels(),
-                    prof.environment.as_deref(),
-                    prof.group.as_deref(),
-                ),
-                ..Default::default()
-            },
+            self.saved_host_meta(&prof),
         )?;
         self.stamp_opened(&prof.id);
         self.emit(
@@ -887,7 +868,7 @@ impl Runtime {
     }
 
     /// Records that a pane was opened from this profile (the Recent section, CONN-003).
-    fn stamp_opened(&self, id: &str) {
+    pub(super) fn stamp_opened(&self, id: &str) {
         let mut h = self.rx().hosts.locked();
         if let Some(x) = h.profiles.iter_mut().find(|x| x.id == id) {
             x.last_opened_ms = Some(crate::platform::now_ms());
