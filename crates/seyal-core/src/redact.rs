@@ -34,6 +34,11 @@ pub fn is_secret_key(name: &str) -> bool {
     KEY_WORDS.iter().any(|w| n.contains(w))
 }
 
+/// Whether a bare option is treated as naming a secret in the following argument.
+pub(crate) fn is_secret_flag(word: &str) -> bool {
+    word.starts_with('-') && !word.contains('=') && is_secret_key(word.trim_start_matches('-'))
+}
+
 /// Where to cut `line` so a secret after a `name=` / `name:` or a bare `--flag value` is masked:
 /// the earliest such place, just after the separator or the flag.
 fn secret_cut(line: &str) -> Option<usize> {
@@ -61,11 +66,7 @@ fn secret_cut(line: &str) -> Option<usize> {
     while let Some(w) = words.next() {
         let pos = at + line[at..].find(w).unwrap_or(0);
         at = pos + w.len();
-        if w.starts_with('-')
-            && !w.contains('=')
-            && is_secret_key(w.trim_start_matches('-'))
-            && words.peek().is_some()
-        {
+        if is_secret_flag(w) && words.peek().is_some() {
             note(at);
         }
     }

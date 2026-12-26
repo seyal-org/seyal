@@ -66,6 +66,8 @@ pub(super) struct Field {
     pub control: Control,
     /// Text, number and folder value.
     pub text: String,
+    /// Byte position in the field. An untouched field starts at the end of its value.
+    caret: Option<usize>,
     pub on: bool,
     /// Selected option of a choice or picker.
     pub index: usize,
@@ -96,6 +98,7 @@ impl Field {
             optional: false,
             control,
             text: String::new(),
+            caret: None,
             on: false,
             index: 0,
             unset: false,
@@ -120,6 +123,35 @@ impl Field {
             self.control,
             Control::Text | Control::Number { .. } | Control::Folder | Control::Repository(_)
         )
+    }
+
+    pub(super) fn caret(&self) -> usize {
+        self.text
+            .floor_char_boundary(self.caret.unwrap_or(self.text.len()).min(self.text.len()))
+    }
+
+    fn move_caret(&mut self, key: &FormKey, selected: bool) -> bool {
+        let at = self.caret();
+        let to = match key {
+            FormKey::Home => 0,
+            FormKey::End => self.text.len(),
+            FormKey::Left if selected => 0,
+            FormKey::Right if selected => self.text.len(),
+            FormKey::Left => self.text[..at]
+                .char_indices()
+                .next_back()
+                .map_or(0, |(i, _)| i),
+            FormKey::Right => at + self.text[at..].chars().next().map_or(0, char::len_utf8),
+            _ => return false,
+        };
+        self.caret = Some(to);
+        true
+    }
+
+    fn insert(&mut self, text: &str) {
+        let at = self.caret();
+        self.text.insert_str(at, text);
+        self.caret = Some(at + text.len());
     }
 
     /// The listed repository the text names, if it names one.
@@ -163,6 +195,8 @@ pub(super) enum FormKey {
     Backspace,
     Left,
     Right,
+    Home,
+    End,
     Up,
     Down,
     Tab,
@@ -390,6 +424,12 @@ impl Form {
         }
         let at = self.focus;
         let replacing = std::mem::take(&mut self.selected);
+        if let Some(field) = self.fields.get_mut(at)
+            && field.accepts_text()
+            && field.move_caret(&key, replacing)
+        {
+            return Outcome::Changed;
+        }
         if replacing
             && matches!(
                 key,
@@ -480,27 +520,33 @@ impl Form {
             FormKey::Up if number => step_number(field, 1.0),
             FormKey::Down if number => step_number(field, -1.0),
             FormKey::Backspace if field.accepts_text() => {
-                field.text.pop();
+                let at = field.caret();
+                if let Some((before, _)) = field.text[..at].char_indices().next_back() {
+                    field.text.replace_range(before..at, "");
+                    field.caret = Some(before);
+                }
                 Outcome::Changed
             }
             FormKey::Space if field.accepts_text() => {
-                field.text.push(' ');
+                field.insert(" ");
                 Outcome::Changed
             }
             FormKey::Paste(text) if field.accepts_text() => {
-                for c in clean_line(&text, MAX_PASTE).chars() {
-                    if !number || c.is_ascii_digit() || matches!(c, '-' | '.') {
-                        field.text.push(c);
-                    }
-                }
+                let text: String = clean_line(&text, MAX_PASTE)
+                    .chars()
+                    .filter(|c| !number || c.is_ascii_digit() || matches!(c, '-' | '.'))
+                    .collect();
+                field.insert(&text);
                 Outcome::Changed
             }
             FormKey::Text(text) if field.accepts_text() => {
-                for c in text.chars().filter(|c| !c.is_control()) {
-                    if !number || c.is_ascii_digit() || matches!(c, '-' | '.') {
-                        field.text.push(c);
-                    }
-                }
+                let text: String = text
+                    .chars()
+                    .filter(|c| {
+                        !c.is_control() && (!number || c.is_ascii_digit() || matches!(c, '-' | '.'))
+                    })
+                    .collect();
+                field.insert(&text);
                 Outcome::Changed
             }
             _ => Outcome::Nothing,
@@ -785,6 +831,29 @@ fn step_number(field: &mut Field, delta: f64) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_command_can_be_reviewed_and_edited_at_either_end() {
+        let mut command = Field::new("argv", "Command", Control::Text);
+        let argument = format!("{} λ", "two  spaces ".repeat(15));
+        command.text = json!(["/bin/sh", argument]).to_string();
+        command.hint = Some("[".into());
+        let mut form = Form::new("recovery", "Recovery", "Save", vec![command]);
+        assert_eq!(form.key(FormKey::Home), Outcome::Changed);
+        assert_eq!(form.fields[0].caret(), 0);
+        assert_eq!(form.key(FormKey::Right), Outcome::Changed);
+        assert_eq!(form.fields[0].caret(), 1);
+        assert_eq!(form.key(FormKey::End), Outcome::Changed);
+        assert_eq!(form.fields[0].caret(), form.fields[0].text.len());
+        form.key(FormKey::Left);
+        form.key(FormKey::Left);
+        form.key(FormKey::Backspace);
+        form.key(FormKey::Text("界".into()));
+        assert_eq!(
+            form.values()["argv"],
+            json!(["/bin/sh", argument.replace('λ', "界")])
+        );
+    }
 
     fn text_field(key: &str, optional: bool) -> Field {
         let mut f = Field::new(key, &key.to_uppercase(), Control::Text);

@@ -31,7 +31,7 @@ pub(crate) fn continuity_of(origin: Option<&str>, has_resume_record: bool) -> &'
     match origin {
         Some("restored") if has_resume_record => "agent_unavailable",
         Some("restored") => "restored_layout",
-        Some("resumed" | "restarted") => "restarted_shell",
+        Some("resumed" | "restarted" | "recovered_program") => "restarted_shell",
         _ => "live",
     }
 }
@@ -146,6 +146,7 @@ impl Runtime {
             *counts.entry(c).or_default() += 1;
         }
         let n = |k: &str| counts.get(k).copied().unwrap_or(0);
+        let recovered_programs = self.st.recovered_programs.load(Ordering::Relaxed);
         json!({
             "tabs": tabs, "panes": model.panes.len(),
             "live": n("live"), "fresh_shells": n("restored_layout"),
@@ -154,8 +155,9 @@ impl Runtime {
             "failed_panes": failed_panes,
             "layout": self.st.layout_outcome,
             "restore_setting": setting,
-            "nothing_rerun": true,
-            "note": "restored panes hold new shells; nothing from the old processes was run again",
+            "recovered_programs": recovered_programs,
+            "nothing_rerun": recovered_programs == 0,
+            "note": "panes contain fresh shells or new instances of selected programs",
         })
     }
 }
@@ -258,9 +260,8 @@ impl Runtime {
         out
     }
 
-    /// Brings the saved layout back after a daemon restart: every pane whose session is gone gets
-    /// a NEW login shell under its old id, labelled as restored. Nothing from the old process is
-    /// re-run and no PID continuity is claimed (STATE-004, STATE-008).
+    /// Restore missing panes after a daemon restart. An authorized recovery choice starts a new
+    /// program. Other panes get fresh login shells under their saved session IDs.
     pub fn cold_restore(self: &Arc<Self>) -> Value {
         // One-shot suppression left by `core.stop {restore:false}` / `--no-restore`: consume it
         // (whether or not we would otherwise restore) so only THIS start skips restore and every
@@ -282,18 +283,78 @@ impl Runtime {
         if on == "off" {
             return json!({"restored": [], "skipped": "core.restore is off"});
         }
-        let want: Vec<(String, String, Option<String>)> = {
+        let want: Vec<_> = {
             let live = self.sessions.locked();
             self.model
                 .locked()
                 .panes
                 .iter()
                 .filter(|p| !live.contains_key(&p.session))
-                .map(|p| (p.id.clone(), p.session.clone(), p.cwd.clone()))
+                .map(|p| {
+                    (
+                        p.id.clone(),
+                        p.session.clone(),
+                        p.cwd.clone(),
+                        p.saved_host.is_none() && p.environment.is_none(),
+                    )
+                })
                 .collect()
         };
+        let mut recovery = match super::auto_restore::Recovery::load(self) {
+            Ok(recovery) => Some(recovery),
+            Err(message) => {
+                if self.st.dir.is_some() {
+                    self.st
+                        .note_side_write("program-recovery", &Err(std::io::Error::other(message)));
+                }
+                None
+            }
+        };
         let (mut done, mut failed) = (vec![], vec![]);
-        for (pane, session, cwd) in want {
+        for (pane, session, cwd, local) in want {
+            let mut recovery_error = None;
+            if let Some(recovery) = &mut recovery {
+                match recovery.begin(self, &pane, &session, local) {
+                    Ok(Some(launch)) => {
+                        let started = self.spawn_session_for_with_meta(
+                            &session,
+                            &launch.argv,
+                            None,
+                            None,
+                            Some(&launch.cwd),
+                            &launch.env,
+                            crate::pane_env::PaneRef::Resume,
+                            SessMeta {
+                                origin: Some("recovered_program"),
+                                ..Default::default()
+                            },
+                        );
+                        if started.is_ok() {
+                            if let Err(message) = recovery.finish(&session) {
+                                self.st.note_side_write(
+                                    "program-recovery",
+                                    &Err(std::io::Error::other(message)),
+                                );
+                            }
+                            self.st.recovered_programs.fetch_add(1, Ordering::Relaxed);
+                            if let Some(model) =
+                                self.model.locked().panes.iter_mut().find(|p| p.id == pane)
+                            {
+                                model.note = None;
+                            }
+                            self.emit(
+                                "session.recovered_program",
+                                json!({"session":session,"pane":pane}),
+                            );
+                            done.push(session);
+                            continue;
+                        }
+                        recovery_error = Some("the selected program could not start");
+                    }
+                    Ok(None) => {}
+                    Err(message) => recovery_error = Some(message),
+                }
+            }
             // The new shell starts where the old one was, when that directory still exists.
             let cwd = cwd
                 .map(std::path::PathBuf::from)
@@ -309,6 +370,7 @@ impl Runtime {
                 SessMeta {
                     origin: Some("restored"),
                     note: Some(RESTORED_NOTE.into()),
+                    recovery_error,
                     ..Default::default()
                 },
             ) {
@@ -394,6 +456,9 @@ impl Runtime {
                         "discard and restart cannot be combined",
                     ));
                 }
+                if a.discard {
+                    self.refuse_layout_if_handed_off()?;
+                }
                 let hook = self.sx.shutdown.locked();
                 if hook.is_none() {
                     return Err(err(
@@ -426,6 +491,13 @@ impl Runtime {
                     // Frozen first, under the layout write lock: a save still waiting for it sees
                     // the freeze and cannot recreate the file just removed.
                     let _writes = self.save_written.locked();
+                    self.refuse_layout_if_handed_off()?;
+                    self.delete_saved_program_recovery().map_err(|error| {
+                        err(
+                            "io",
+                            format!("could not discard recovery choices ({:?})", error.kind()),
+                        )
+                    })?;
                     self.st.persist.locked().frozen = Some("discarded".into());
                     if let Some(f) = &self.state_file {
                         let _ = std::fs::remove_file(f);
@@ -964,6 +1036,35 @@ mod tests {
             assert!(!layout.exists(), "{method}: the layout file was recreated");
             assert!(rt.st.persist.locked().frozen.is_some());
         }
+    }
+
+    #[test]
+    fn the_handoff_predecessor_cannot_remove_saved_recovery_choices() {
+        let dir = crate::test_support::unique_dir("program-recovery-handoff");
+        let layout = dir.join("layout.json");
+        let rt = Runtime::with_state(Some(layout.clone()));
+        rt.set_shutdown_hook(|| {});
+        let pane = rt.call("pane.new", json!({})).unwrap()["pane"].clone();
+        rt.call(
+            "resume.recovery",
+            json!({"pane":pane,"argv":["/bin/sh"],"cwd":dir,"confirm":true}),
+        )
+        .unwrap();
+        let store = dir.join("more/program-recovery.json");
+        assert!(store.is_file());
+        rt.st.persist.locked().frozen = Some("layout already frozen".into());
+        rt.release_state_lock();
+        for (method, params) in [
+            ("core.stop", json!({"discard":true,"confirm":"discard"})),
+            (
+                "privacy.delete",
+                json!({"what":["layout"],"confirm":"delete"}),
+            ),
+        ] {
+            assert_eq!(rt.call(method, params).unwrap_err().code, "unavailable");
+            assert!(store.is_file() && layout.is_file());
+        }
+        rt.shutdown(std::time::Duration::from_secs(5));
     }
 
     fn dropped_events(rt: &Runtime) -> Vec<String> {
