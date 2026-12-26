@@ -4,6 +4,50 @@ use super::*;
 use serde_json::json;
 use std::time::Duration;
 
+#[test]
+fn simultaneous_guarded_restores_keep_the_first_shell() {
+    let path = crate::test_support::unique_dir("guarded-restore").join("layout.json");
+    let (pane, old_session) = {
+        let rt = Runtime::with_state(Some(path.clone()));
+        rt.call("pane.new", json!({})).unwrap();
+        let layout = rt.call("layout.get", json!({})).unwrap();
+        let pane = &layout["model"]["panes"][0];
+        let _ = rt.shutdown(Duration::from_secs(5));
+        (pane["id"].clone(), pane["session"].clone())
+    };
+    let rt = Runtime::with_state(Some(path));
+    let request = json!({
+        "pane":pane, "expected_missing_session":old_session,
+        "argv":["/bin/sh","-c","exec sleep 300"]
+    });
+    let barrier = std::sync::Barrier::new(2);
+    let restore = || {
+        barrier.wait();
+        rt.call("pane.restore", request.clone()).unwrap()
+    };
+    let (a, b) = std::thread::scope(|s| {
+        let first = s.spawn(restore);
+        let second = restore();
+        (first.join().unwrap(), second)
+    });
+    assert_eq!(a["session"], b["session"]);
+    assert_ne!(a["skipped"], b["skipped"]);
+    assert!(a["skipped"] == true || b["skipped"] == true);
+    let current = a["session"].as_str().unwrap();
+    let skip = rt
+        .call(
+            "pane.restore",
+            json!({"pane":pane,"expected_missing_session":current}),
+        )
+        .unwrap();
+    assert_eq!(skip["skipped"], true);
+    assert!(rt.session(current).is_some());
+    let sessions = rt.call("session.list", json!({})).unwrap();
+    assert_eq!(sessions.as_array().unwrap().len(), 1);
+    assert_eq!(sessions[0]["continuity"], "restarted_shell");
+    let _ = rt.shutdown(Duration::from_secs(5));
+}
+
 /// No shell can be started at the restore (here: no session slot is free). The panes come back
 /// with no process, are reported and never counted as live, until each has a shell or is closed.
 #[test]

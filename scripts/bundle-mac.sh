@@ -2,9 +2,8 @@
 # Builds an app bundle (ad-hoc signed, unnotarized) from a release build of seyal-term.
 # SEYAL_CHANNEL picks the install it is: `dev` (default) is "Seyal Dev" with its own bundle id,
 # socket, state and config, so it runs beside the released app; `release` is Seyal itself.
-# seyal-term is the whole product: the window, the runtime, the CLI (--ctl) and MCP (--mcp).
-# seyalctl ships beside it: agent hooks run it (`$SEYAL_CLI agent report`) and the panes' SEYAL_CLI
-# points at the one next to the app binary.
+# seyal-term provides the window, runtime, CLI (--ctl) and MCP (--mcp). The background runtime
+# uses a copy with a separate bundle identity so Launch Services can reopen the window.
 # Run through crates/seyal-core/scripts/with-zig.sh (the Makefile does).
 set -eu
 cd "$(dirname "$0")/.."
@@ -34,6 +33,28 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp target/release/seyal-term "$app/Contents/MacOS/seyal-term"
 cp target/release/seyalctl "$app/Contents/MacOS/seyalctl"
+helper="$app/Contents/Helpers/SeyalService.app"
+mkdir -p "$helper/Contents/MacOS"
+cp target/release/seyal-term "$helper/Contents/MacOS/seyal-term-service"
+# Core finds both entry points next to the service. Register MCP against the outer executable.
+ln -s ../../../../MacOS/seyalctl "$helper/Contents/MacOS/seyalctl"
+ln -s ../../../../MacOS/seyal-term "$helper/Contents/MacOS/seyal-term"
+cat > "$helper/Contents/Info.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key><string>$name Service</string>
+    <key>CFBundleIdentifier</key><string>$id.service</string>
+    <key>CFBundleExecutable</key><string>seyal-term-service</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>$bundle_ver</string>
+    <key>CFBundleVersion</key><string>$bundle_ver</string>
+    <key>LSMinimumSystemVersion</key><string>12.0</string>
+    <key>LSUIElement</key><true/>
+</dict>
+</plist>
+PLIST
 cp LICENSE "$app/Contents/Resources/LICENSE"
 python3 -I crates/seyal-core/scripts/supply-chain.py --engine-notices "$app/Contents/Resources/ENGINE_NOTICES.txt"
 
@@ -80,6 +101,7 @@ cat <<PLIST
 PLIST
 } > "$app/Contents/Info.plist"
 
+codesign --force --sign - "$helper"
 codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --verify --deep --strict "$app"
 echo "built $app ($channel channel, ad-hoc signed, for local testing)"

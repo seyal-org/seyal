@@ -132,6 +132,7 @@ fn field_for(arg: &Value, ctx: &Context) -> Field {
     // A value with no single plain shape is typed as text and read back by what it looks like:
     // JSON where it parses, a list of words for an array, otherwise the text itself.
     match arg["type"].as_str().unwrap_or("") {
+        "string" => field.hint = Some("string".into()),
         "array" => {
             field.hint = Some("[".into());
             field.help = Some("Items separated by spaces, or a JSON list.".into());
@@ -176,6 +177,14 @@ fn listed(row: &Value, key: &str, name: &str) -> bool {
         .into_iter()
         .flatten()
         .any(|n| n.as_str() == Some(name))
+}
+
+pub(super) fn asks_confirmation(row: &Value) -> bool {
+    row["args"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|arg| arg["name"] == "confirm")
 }
 
 /// The form for `row` (a palette row carrying `args`). What it asks:

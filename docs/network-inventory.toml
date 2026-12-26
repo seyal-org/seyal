@@ -156,16 +156,16 @@ turn_off = "Turn the Review pack off (`packs.review`); decline the confirmation"
 pack = "review"
 
 [[entry]]
-id = "agent CLI registration"
+id = "agent CLI registration and verification"
 kind = "program"
-where = ["crates/seyal-core/src/integrations.rs", "crates/seyal-core/src/agents/mcp_registration.rs"]
-finds = ["spawn:program", "spawn:cmd[0]"]
-purpose = "At window start, ask each installed agent tool whether Seyal's tool server is registered (`<tool> mcp list`) and add it if not (`<tool> mcp add`). `seyalctl setup --remove` runs `<tool> mcp list` and `<tool> mcp remove` when you ask"
+where = ["crates/seyal-core/src/agent_path.rs"]
+finds = ["spawn:program"]
+purpose = "At release window startup, list installed agents' MCP servers and add Seyal if its entry is absent. Explicit setup can add or remove the entry. An inventory or preset verification request with control access can run the agent's `--version` or `--help`"
 trigger = "automatic"
 default = "on"
 data_sent = "Nothing over the network from Seyal; it writes Seyal's own entry into the agent tool's local configuration. The agent tool itself may use the network"
-data_kept = "The result line in your settings"
-turn_off = "`integrations.auto_register = false`, or turn off `mcp.grant` (Settings > Agents > Integrate with installed agents)"
+data_kept = "The registration result in your settings and bounded probe output in memory"
+turn_off = "`integrations.auto_register = false`, or turn off `mcp.grant` (Settings > Agents > Integrate with installed agents). Omit version and preset verification flags to skip probes"
 pack = "core"
 
 [[entry]]
@@ -185,8 +185,8 @@ pack = "core"
 id = "Seyal's own processes"
 kind = "program"
 where = ["crates/seyal-core/src/daemon.rs", "crates/seyal-core/src/persistence/live.rs", "crates/seyal-term/src/app/launch.rs", "crates/seyal-term/src/service.rs"]
-finds = ["spawn:exe", "spawn:std::env::current_exe().map_err(io)?"]
-purpose = "Restart the service, hand live sessions to a new copy, or start the background service"
+finds = ["spawn:exe", "spawn:helper"]
+purpose = "Start or restart the service, or hand live sessions to a new copy. The macOS app bundle uses its local helper executable"
 trigger = "user action"
 default = "off"
 data_sent = "Nothing; the copies talk over the local socket"
