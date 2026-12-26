@@ -82,5 +82,5 @@ crates/seyal-term/src/panels/draw.rs 761
 crates/seyal-term/src/panels/tests.rs 522
 crates/seyal-term/src/popover.rs 1099
 crates/seyal-term/src/ui_gpu.rs 637
-crates/seyal-core/src/gitsafe.rs 1520
+crates/seyal-core/src/gitsafe.rs 1565
 crates/seyal-core/tests/approval_review.rs 511

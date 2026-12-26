@@ -254,6 +254,31 @@ fn a_linked_worktree_and_local_config_includes_are_covered_too() {
 }
 
 #[test]
+fn a_symlinked_hook_is_covered_by_trust_so_editing_its_target_withdraws_it() {
+    let repo = tmp("symlink-hook");
+    git(&repo, &["init", "-q"]);
+    // A real hook body stored outside the hooks directory, linked in as pre-commit. git follows
+    // the link to run it, so its content must be part of the trust fingerprint.
+    let target = repo.join("real-hook.sh");
+    std::fs::write(&target, "#!/bin/sh\necho one\n").unwrap();
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::os::unix::fs::symlink(&target, repo.join(".git/hooks/pre-commit")).unwrap();
+    let before = gitsafe::inspect(&repo);
+    assert!(
+        before.hooks.iter().any(|h| h == "pre-commit"),
+        "the symlinked hook is detected"
+    );
+    // Editing the link's target (not the link itself) must change the fingerprint.
+    std::fs::write(&target, "#!/bin/sh\necho two\n").unwrap();
+    let after = gitsafe::inspect(&repo);
+    assert_ne!(
+        before.fingerprint, after.fingerprint,
+        "editing a symlinked hook's target must withdraw trust"
+    );
+    let _ = common::remove_own(&repo);
+}
+
+#[test]
 fn commit_and_push_run_hooks_only_in_a_repository_a_person_trusted_and_never_skip_them() {
     let d = tmp("pub");
     let remote = d.join("remote.git");

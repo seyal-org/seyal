@@ -952,6 +952,41 @@ pub fn local_remote_runs_code(dir: &Path, remote: &str) -> Option<Vec<String>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// Resolves a `core.hooksPath` to a directory the way git does for the common shapes: a leading
+/// `~/`, or a bare `~`, is the user's home; anything else is used as given, absolute or relative
+/// to the repository. `~user` is not expanded here (that needs a passwd lookup); git would expand
+/// it, so hooks under such a path are not covered by the fingerprint — a known residual gap.
+fn expand_hooks_path(p: &str, dir: &Path) -> PathBuf {
+    let home_rel = p.strip_prefix("~/").or_else(|| (p == "~").then_some(""));
+    if let Some(rest) = home_rel
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    let pb = PathBuf::from(p);
+    if pb.is_absolute() { pb } else { dir.join(pb) }
+}
+
+/// Reads a hook's bytes for the trust fingerprint. Unlike other repository-controlled reads this
+/// follows a symlink — git executes whatever the link points at — but only to a regular file,
+/// with the same size cap and non-blocking so a device or FIFO target cannot stall the scan.
+fn read_hook_bytes(path: &Path, cap: u64) -> Vec<u8> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(f) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return Vec::new();
+    };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(cap).read_to_end(&mut buf);
+    buf
+}
+
 /// Looks at a repository without running anything it defines.
 pub fn inspect(dir: &Path) -> Findings {
     let mut f = Findings::default();
@@ -982,8 +1017,7 @@ pub fn inspect(dir: &Path) -> Findings {
     // repository ends up using, editing a hook in either withdraws trust).
     let mut hook_dirs: Vec<PathBuf> = vec![];
     if let Some(p) = &hooks_path {
-        let p = PathBuf::from(p);
-        hook_dirs.push(if p.is_absolute() { p } else { dir.join(p) });
+        hook_dirs.push(expand_hooks_path(p, dir));
     }
     if let Some(l) = &layout {
         let d = l.common.join("hooks");
@@ -1010,7 +1044,18 @@ pub fn inspect(dir: &Path) -> Findings {
                 continue;
             }
             h.update(format!("hook\0{name}\0"));
-            h.update(crate::private::read_regular(&e.path(), 8 << 20).unwrap_or_default());
+            // A hook may be a symlink (git follows it to run it). Bind the link target path into
+            // the hash so repointing the link withdraws trust, and read the resolved content
+            // (following the link) so editing the target file withdraws trust too. `read_regular`
+            // refuses to follow a link, which would otherwise hash an empty body for every
+            // symlinked hook and leave its edits invisible to the trust check.
+            if let Ok(target) = std::fs::read_link(e.path()) {
+                use std::os::unix::ffi::OsStrExt;
+                h.update(b"hooklink\0");
+                h.update(target.as_os_str().as_bytes());
+                h.update(b"\0");
+            }
+            h.update(read_hook_bytes(&e.path(), 8 << 20));
             if !f.hooks.contains(&name) {
                 f.hooks.push(name);
             }

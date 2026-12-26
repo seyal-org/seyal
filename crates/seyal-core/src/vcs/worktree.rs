@@ -51,6 +51,59 @@ fn read_prov(common: &Path, name: &str) -> Option<Value> {
     .ok()
 }
 
+/// The provenance record whose recorded path names `path`, found by scanning the worktree
+/// records rather than guessing a file name from the path's basename. Canonical paths are
+/// compared first; when a path no longer resolves (the checkout is gone) the stored and observed
+/// path strings are compared instead, so a pruned worktree is still matched.
+fn prov_by_path(common: &Path, path: &Path) -> Option<Value> {
+    let want = std::fs::canonicalize(path).ok();
+    let dir = common.join("seyal/worktrees");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().and_then(|x| x.to_str()) == Some("json"))
+        .collect();
+    files.sort();
+    for pf in files {
+        let Some(bytes) = crate::private::read_regular(&pf, 1 << 20) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&bytes) else {
+            continue;
+        };
+        let Some(stored) = v["path"].as_str() else {
+            continue;
+        };
+        let matches = match (&want, std::fs::canonicalize(stored).ok()) {
+            (Some(w), Some(s)) => &s == w,
+            _ => Path::new(stored) == path,
+        };
+        if matches {
+            return Some(v);
+        }
+    }
+    None
+}
+
+/// The baseline commit recorded for the worktree at `path`, found by matching its canonical path
+/// to a provenance record (so a custom path, whose folder basename differs from the worktree
+/// name, still resolves). Prefers the ref keyed by the recorded name, falling back to the stored
+/// value. `None` when no record names this path.
+pub(crate) fn recorded_baseline(path: &Path) -> Option<String> {
+    let top = top_of(path, &[]).ok()?;
+    let common = common_dir(&top).ok()?;
+    let rec = prov_by_path(&common, path)?;
+    let name = rec["name"].as_str()?;
+    git(
+        &top,
+        &["rev-parse", &format!("refs/seyal/base/{name}")],
+        None,
+    )
+    .ok()
+    .or_else(|| rec["baseline"].as_str().map(String::from))
+}
+
 fn top_of(repo: &Path, trust: &[PathBuf]) -> R<PathBuf> {
     if !repo.is_dir() {
         return Err(format!(
@@ -184,7 +237,10 @@ pub fn list(repo: &Path, trust: &[PathBuf]) -> R<Value> {
         let exists = p.is_dir();
         let trusted = !exists || owner_ok(&p) || trust.iter().any(|t| t == &p);
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let prov = (i > 0).then(|| read_prov(&common, name)).flatten();
+        // Match provenance by the worktree's path, not the folder's basename: a custom path, or
+        // two worktrees whose folders share a name, would otherwise read the wrong record (and so
+        // the wrong baseline). The base checkout (i == 0) carries no Seyal record.
+        let prov = (i > 0).then(|| prov_by_path(&common, &p)).flatten();
         entries.push(
             json!({"path": path, "name": name, "is_base": i == 0, "head": head, "branch": branch,
             "detached": detached, "bare": bare, "locked": locked, "prunable": prunable,
@@ -320,39 +376,54 @@ pub fn create(repo: &Path, c: &Create<'_>) -> R<Made> {
     )
     .is_ok();
     let pstr = path.to_str().ok_or("non-utf8 path")?;
-    let baseline = if exists {
-        if c.base.is_some() {
-            return Err(format!(
-                "branch {branch} already exists and is used as it is; base cannot move it"
-            ));
-        }
-        git(&top, &["worktree", "add", pstr, &branch], None)?;
-        resolve(&top, &branch)?
-    } else {
-        let baseline = resolve(&top, c.base.unwrap_or("HEAD"))?;
-        git(
-            &top,
-            &["worktree", "add", "-b", &branch, pstr, &baseline],
-            None,
-        )?;
-        baseline
-    };
-    git(
-        &top,
-        &[
-            "update-ref",
-            &format!("refs/seyal/base/{}", c.name),
-            &baseline,
-        ],
-        None,
-    )?;
-    let prov = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
-        "base": c.base, "baseline": baseline, "group": c.group.map(|g| clean_text(g, 48)),
-        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::platform::now_ms()});
+    if exists && c.base.is_some() {
+        return Err(format!(
+            "branch {branch} already exists and is used as it is; base cannot move it"
+        ));
+    }
+    // Record our intent BEFORE touching the working tree. If `worktree add` fails or times out
+    // after it has written part of the checkout, this record still marks the directory as Seyal's,
+    // so `remove` will clean it up (and a later `create` is not blocked forever by a half-made
+    // path). It is replaced with the full record once the checkout and baseline ref are in place.
     let pf = prov_file(&common, c.name);
     if let Some(d) = pf.parent() {
         std::fs::create_dir_all(d).map_err(|e| e.to_string())?;
     }
+    let intent = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
+        "base": c.base, "incomplete": true, "created_ms": crate::platform::now_ms()});
+    crate::private::write_durable(&pf, intent.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    let baseline = {
+        let made: R<String> = if exists {
+            git(&top, &["worktree", "add", pstr, &branch], None)
+                .and_then(|_| resolve(&top, &branch))
+        } else {
+            match resolve(&top, c.base.unwrap_or("HEAD")) {
+                Ok(b) => git(&top, &["worktree", "add", "-b", &branch, pstr, &b], None).map(|_| b),
+                Err(e) => Err(e),
+            }
+        };
+        let done = made.and_then(|b| {
+            git(
+                &top,
+                &["update-ref", &format!("refs/seyal/base/{}", c.name), &b],
+                None,
+            )
+            .map(|_| b)
+        });
+        match done {
+            Ok(b) => b,
+            Err(e) => {
+                // Roll the half-made checkout and our intent record back so a retry starts clean.
+                let _ = git(&top, &["worktree", "remove", "--force", pstr], None);
+                let _ = git(&top, &["worktree", "prune"], None);
+                let _ = std::fs::remove_file(&pf);
+                return Err(e);
+            }
+        }
+    };
+    let prov = json!({"name": c.name, "path": path, "branch": branch, "existing_branch": exists,
+        "base": c.base, "baseline": baseline, "group": c.group.map(|g| clean_text(g, 48)),
+        "by": c.by.map(|b| clean_text(b, 48)), "created_ms": crate::platform::now_ms()});
     crate::private::write_durable(&pf, prov.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(Made {
         name: c.name.into(),
@@ -660,6 +731,32 @@ pub struct Preview {
     pub excluded_conflicts: Vec<String>,
 }
 
+/// The ancestor directory paths of a root-relative path, nearest last (`a/b/c` -> `a`, `a/b`).
+fn parent_prefixes(rel: &str) -> Vec<String> {
+    let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty()).collect();
+    (1..parts.len()).map(|i| parts[..i].join("/")).collect()
+}
+
+/// Of the files a restore would write, those whose write would overwrite or destroy an ignored
+/// file that exists now: the path itself exists (file or directory) and is ignored, or a parent
+/// component exists as an ignored non-directory that creating the write's directory would replace.
+fn excluded_write_conflicts(root: &Path, write: &[String]) -> Vec<String> {
+    let ignored =
+        |rel: &str| git(root, &["check-ignore", "-q", "--no-index", "--", rel], None).is_ok();
+    write
+        .iter()
+        .filter(|f| {
+            if std::fs::symlink_metadata(root.join(f)).is_ok() && ignored(f) {
+                return true;
+            }
+            parent_prefixes(f).iter().any(|p| {
+                std::fs::symlink_metadata(root.join(p)).is_ok_and(|m| !m.is_dir()) && ignored(p)
+            })
+        })
+        .cloned()
+        .collect()
+}
+
 /// What restoring `id` would do, without doing it: files written, files removed, and ignored
 /// files that exist now and would be overwritten.
 pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
@@ -668,33 +765,41 @@ pub fn restore_preview(path: &Path, id: &str) -> R<Preview> {
     crate::vcs::check_same_root(&root, &target).map_err(|e| e.to_string())?;
     let target_tree = git(&root, &["rev-parse", &format!("{target}^{{tree}}")], None)?;
     let current = snapshot_tree(&root)?;
+    // `-z`: NUL-separated records with paths left unquoted, so a non-ASCII name is the same text
+    // that exists on disk and the ignored-file check below actually matches it (quoted names
+    // never would). `--name-status -z` emits `status NUL path NUL` per change (no renames).
     let out = git(
         &root,
         &[
             "diff",
             "--name-status",
+            "-z",
             "--no-renames",
             &current,
             &target_tree,
         ],
         None,
     )?;
+    let mut fields = out.split('\0').filter(|s| !s.is_empty());
     let (mut write, mut remove) = (vec![], vec![]);
-    for l in out.lines().take(MAX_FILES) {
-        if let Some((s, f)) = l.split_once('\t') {
-            if s.starts_with('D') {
-                remove.push(f.to_string());
-            } else {
-                write.push(f.to_string());
-            }
+    let mut rows = 0usize;
+    while let Some(status) = fields.next() {
+        let Some(f) = fields.next() else { break };
+        rows += 1;
+        // Fail closed rather than examine only a prefix: a restore decided from a truncated list
+        // could overwrite or delete ignored files it never looked at.
+        if rows > MAX_FILES {
+            return Err(format!(
+                "too_many_changes: more than {MAX_FILES} files differ from checkpoint {id}; refusing to preview or restore without a full accounting"
+            ));
+        }
+        if status.starts_with('D') {
+            remove.push(f.to_string());
+        } else {
+            write.push(f.to_string());
         }
     }
-    let excluded_conflicts: Vec<String> = write
-        .iter()
-        .filter(|f| root.join(f).exists())
-        .filter(|f| git(&root, &["check-ignore", "-q", "--no-index", f], None).is_ok())
-        .cloned()
-        .collect();
+    let excluded_conflicts = excluded_write_conflicts(&root, &write);
     Ok(Preview {
         target_tree,
         write,

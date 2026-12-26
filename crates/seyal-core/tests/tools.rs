@@ -354,6 +354,104 @@ fn an_mcp_server_is_discovered_called_within_its_allow_list_and_checked_against_
     );
 }
 
+/// Answers initialize and tools/list (offering `echo`) but never replies to tools/call.
+const FAKE_MCP_HANG_CALL: &str = r#"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed 's/.*"id":\([0-9]*\).*/\1/')
+  case "$line" in
+    *'"method":"initialize"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"fake","version":"9"}}}\n' "$id";;
+    *'"method":"tools/list"'*) printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","description":"echo","inputSchema":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}]}}\n' "$id";;
+    *'"method":"tools/call"'*) sleep 30;;
+  esac
+done
+"#;
+
+#[test]
+fn cli_parsed_json_is_scrubbed_not_only_the_raw_stdout() {
+    // `parsed` is built from the raw stdout, so it must be redacted the same way.
+    let d = dir("cliparsed");
+    let js = script(
+        &d,
+        "js",
+        "echo '{\"api_key\":\"sk-AAAABBBBCCCCDDDD1234\",\"ok\":1}'",
+    );
+    let r = rt();
+    ok(
+        &r,
+        "tool.register",
+        json!({"name":"p","kind":"cli","argv":[js],"output":"json","effect":"read","timeout_ms":20_000}),
+    );
+    let v = ok(&r, "tool.call", json!({"name":"p"}));
+    assert_eq!(
+        v["parsed"]["api_key"], "[redacted]",
+        "a secret-keyed value in parsed JSON must be redacted: {v}"
+    );
+    assert!(
+        !v.to_string().contains("sk-AAAABBBB"),
+        "no secret may remain anywhere in the result: {v}"
+    );
+    let _ = common::remove_own(&d);
+}
+
+#[test]
+fn mcp_tool_output_is_scrubbed_before_it_is_returned() {
+    // SEC: MCP text and parsed JSON are untrusted and may echo a secret.
+    let d = dir("mcpredact");
+    let srv = script(&d, "srv", FAKE_MCP);
+    let r = rt();
+    ok(
+        &r,
+        "tool.register",
+        json!({"name":"m","kind":"mcp","argv":[srv],"allow":["echo"],"output":"json","effect":"read","timeout_ms":20_000}),
+    );
+    let v = ok(
+        &r,
+        "tool.call",
+        json!({"name":"m","tool":"echo","args":{"text":"sk-AAAABBBBCCCCDDDD1234"}}),
+    );
+    assert!(
+        !v["stdout"].as_str().unwrap().contains("sk-AAAABBBB"),
+        "mcp stdout must be scrubbed: {v}"
+    );
+    assert_eq!(
+        v["parsed"]["said"], "[redacted]",
+        "mcp parsed value must be scrubbed: {v}"
+    );
+    let _ = common::remove_own(&d);
+}
+
+#[test]
+fn an_mcp_write_that_times_out_after_the_call_was_sent_is_recorded_uncertain() {
+    // A write whose tools/call was sent but whose reply never came may have taken effect: it must
+    // be recorded as an uncertain transport error, not a safe-to-retry failure.
+    let d = dir("mcpcall");
+    let srv = script(&d, "hangcall", FAKE_MCP_HANG_CALL);
+    let r = rt();
+    ok(
+        &r,
+        "tool.register",
+        json!({"name":"w","kind":"mcp","argv":[srv],"allow":["echo"],"output":"json","effect":"write","timeout_ms":500}),
+    );
+    let e = r
+        .call(
+            "tool.call",
+            json!({"name":"w","tool":"echo","args":{"text":"hi"}}),
+        )
+        .expect_err("a call with no reply must fail");
+    assert_eq!(e.code, "effect_unknown", "{}: {}", e.code, e.message);
+    let rl = ok(&r, "receipt.list", json!({}));
+    let rc = rl
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|x| x["actor"] == "tool.call")
+        .expect("the write left a receipt");
+    assert_eq!(rc["outcome"], "transport_error", "{rc}");
+    assert_eq!(rc["uncertain"], true, "{rc}");
+    assert_eq!(rc["retry_safe"], false, "{rc}");
+    let _ = common::remove_own(&d);
+}
+
 #[test]
 fn the_capability_registry_describes_every_action_from_the_registry_and_observed_results() {
     let r = rt();
