@@ -1,0 +1,14 @@
+[
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "group": "Production"}},
+  {"key": "Cmd+Alt+Shift+K"},
+  {"wait_ms": 300},
+  {"action": "connections.show", "params": {"view": "manage"}},
+  {"wait_ms": 200},
+  {"mouse": "down", "x": 1366, "y": 89},
+  {"wait_ms": 200},
+  {"key": "Down"},
+  {"key": "Enter"},
+  {"wait_ms": 600},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/cx-import.png"}
+]

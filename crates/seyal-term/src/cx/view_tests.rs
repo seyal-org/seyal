@@ -806,6 +806,15 @@ fn export_asks_for_a_new_file_over_the_view() {
     named(&mut app, NamedKey::ArrowDown);
     named(&mut app, NamedKey::ArrowDown);
     named(&mut app, NamedKey::Enter);
+    // The export is a page; `Save to a File…` on it asks for the path.
+    app.cx_answered("host.export_ssh_config", &json!({"text": "Host web\n"}));
+    press_key(
+        &mut app,
+        ModifiersState::SHIFT,
+        WinitKey::Named(NamedKey::Tab),
+        None,
+    );
+    named(&mut app, NamedKey::Enter);
     let form = app.form.as_ref().expect("form");
     assert_eq!(form.action, "host.export_ssh_config");
     assert_eq!(form.fields[0].key, "path");

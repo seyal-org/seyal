@@ -8,12 +8,11 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use super::super::hosts::Host;
 use super::rail::{self, Entry};
 use super::{
-    App, Frame, IMPORT_DRY_RUN, Overlay, Page, UiRect, UiScene, call, contains, launch, list,
-    panel, read_hosts, read_labels, refused,
+    App, Frame, IMPORT_DRY_RUN, Overlay, Page, UiRect, UiScene, call, cards, contains, launch,
+    list, panel, read_hosts, read_labels, refused,
 };
 use crate::app::appearance::ChromeColors;
 use crate::app::confirm::{Confirm, Rich};
-use crate::app::connections::Target;
 use crate::app::form::{Choice, Control, Field, Form};
 use crate::app::kit::{self, Leading, RowSpec, RowState};
 use crate::app::menu_glyphs::Glyph;
@@ -293,12 +292,11 @@ fn choose(app: &mut App, act: Act) {
             super::set_page(app, page);
             app.cx.view.focus = super::Column::List;
         }
-        Act::Import => {
-            app.cx_close();
-            app.toggle_connections();
-            app.run_connection_target(Target::ImportSshConfig);
+        Act::Import => cards::import::open_import(app),
+        Act::Export => {
+            let ids = app.cx.view.marked.clone();
+            cards::import::open_export(app, ids);
         }
-        Act::Export => ask_export(app),
         Act::Choose => choose_config(app),
         Act::Labels | Act::Protected => {
             app.cx_close();
@@ -316,8 +314,9 @@ fn choose_config(app: &mut App) {
             return;
         };
         let set = json!({"key": "remote.ssh_config_path", "value": path});
-        if let Err(e) = call(app, "settings.set", set) {
-            refused(app, &e);
+        match call(app, "settings.set", set) {
+            Ok(_) => cards::import::open_import(app),
+            Err(e) => refused(app, &e),
         }
     }
     #[cfg(any(not(target_os = "macos"), test))]
@@ -457,19 +456,21 @@ pub(super) fn ask_label(app: &mut App) {
     ask(app, with_ids(form, &ids));
 }
 
-/// `Export as SSH Config…`: every saved host, to a new file. Without a file Core only answers
-/// with the text, which nothing here would show.
-fn ask_export(app: &mut App) {
+/// `Save to a File…` of the export page: where. Core never overwrites a file.
+pub(super) fn ask_export(app: &mut App, ids: &[String]) {
     let mut field = Field::new("path", "Save to", Control::Text);
     field.hint = Some("string".to_owned());
     field.placeholder = Some("~/hosts.ssh_config".to_owned());
     field.help = Some("A new file. An existing file is never overwritten.".to_owned());
-    let form = Form::new(
+    let mut form = Form::new(
         "host.export_ssh_config",
         "Export as SSH Config",
         "Export",
         vec![field],
     );
+    if !ids.is_empty() {
+        form.preset.insert("host_ids".into(), json!(ids));
+    }
     ask(app, form);
 }
 

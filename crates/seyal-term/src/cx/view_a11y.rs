@@ -2,7 +2,7 @@
 
 use super::super::{A11Y_VIEW, panels};
 use super::rail::{self, Entry};
-use super::{App, Column, Hit, list, menus, pages, panel};
+use super::{App, Column, Hit, cards, list, menus, pages, panel};
 
 /// The node ids: fixed ones, then a block for the rail, the list (four per line) and the menu.
 const DONE_ID: u64 = A11Y_VIEW + 1;
@@ -23,6 +23,8 @@ const PAGE_ID: u64 = A11Y_VIEW + 0x3000;
 const PANEL_ID: u64 = A11Y_VIEW + 0x4000;
 const BACK_ID: u64 = A11Y_VIEW + 13;
 const LINES_ID: u64 = A11Y_VIEW + 0x1_0000;
+/// The nodes of a card, a page or New Host.
+const SHEET_ID: u64 = A11Y_VIEW + 0x8_0000;
 const STRIDE: u64 = 4;
 
 pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
@@ -158,6 +160,18 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
             say(PANEL_ID + offset, text, on);
         }
     }
+    let sheet = cards::accessible(app);
+    // A card or a page covers the rest, so only it is told.
+    if !sheet.is_empty() {
+        if cards::modal(app) || cards::page_up(app) {
+            out.clear();
+        }
+        out.extend(
+            sheet
+                .into_iter()
+                .map(|(i, text, on)| (SHEET_ID + i, text, on)),
+        );
+    }
     panels::AccessiblePanel {
         id: A11Y_VIEW,
         label: super::TITLE.into(),
@@ -171,6 +185,10 @@ pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId)
 }
 
 fn press_node(app: &mut App, id: u64) {
+    if id >= SHEET_ID {
+        cards::accessible_click(app, id - SHEET_ID);
+        return;
+    }
     if (PANEL_ID..LINES_ID).contains(&id) {
         panel::accessible_click(app, id - PANEL_ID);
         return;

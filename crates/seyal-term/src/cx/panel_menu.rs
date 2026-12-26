@@ -225,7 +225,7 @@ pub(super) fn rows(app: &App) -> Vec<Row> {
 }
 
 /// The jump hop that names a saved host: its alias, else `user@host[:port]`.
-pub(super) fn hop_of(app: &App, host: &Host) -> String {
+pub(in super::super) fn hop_of(app: &App, host: &Host) -> String {
     if let Some(alias) = view::record(app, &host.id).and_then(|r| r.ssh_alias.clone()) {
         return alias;
     }

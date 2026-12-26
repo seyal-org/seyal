@@ -57,9 +57,14 @@ case " $* " in
       staging-web) effective web.staging.example.com deploy 22; echo "proxyjump bastion-eu" ;;
       nas-home) effective 10.0.0.20 admin 22 ;;
       build-runner-1) effective build-1.example.com ci 2222 ;;
+      old-nas) echo "scene stub: an entry ssh cannot read" >&2; exit 255 ;;
       *) effective "$last" me 22 ;;
     esac
     exit 0 ;;
+esac
+# A scene may say what Test Connection's one command does (cx/<name>.sshcheck).
+case " $* " in
+  *uname*) [ -f "${0%/*}/sshcheck" ] && . "${0%/*}/sshcheck" ;;
 esac
 # A scene may say what its pane's ssh does (cx/<name>.sshrun, copied beside this stub).
 case " $* " in
@@ -162,7 +167,10 @@ for name in $names; do
   # Each scene has a private state directory and stubs first on PATH.
   mkdir -p "$work/state-$name"
   # A scene's own OpenSSH config and remembered typed host, in the private HOME and state.
-  rm -f "$HOME/.ssh/config" "$work/sshrun"
+  rm -f "$HOME/.ssh/config" "$work/sshrun" "$work/sshcheck"
+  if [ -f "docs/screens/connections/cx/$name.sshcheck" ]; then
+    cp "docs/screens/connections/cx/$name.sshcheck" "$work/sshcheck"
+  fi
   if [ -f "docs/screens/connections/cx/$name.sshrun" ]; then
     cp "docs/screens/connections/cx/$name.sshrun" "$work/sshrun"
   fi

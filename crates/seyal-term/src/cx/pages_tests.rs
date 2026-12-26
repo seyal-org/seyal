@@ -517,6 +517,8 @@ fn the_keys_page_never_reads_a_key_file() {
 #[test]
 fn install_on_host_picks_the_host_and_asks_for_the_card() {
     let mut app = app();
+    // The page is only ever shown by the view, which the card sits over.
+    app.overlay = crate::app::Overlay::ConnectionsView;
     answered(&mut app, "sshkey.list", &key_list());
     let lines = page(&app, Page::Keys);
     press(&mut app, &lines, "Install on Host\u{2026}: id_ed25519");

@@ -171,6 +171,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Close pressed on an open forward in the Forwards view",
     ),
     (
+        "cx/test_card.rs",
+        "host.check",
+        1,
+        "Test Connection pressed: one run for that press",
+    ),
+    (
         "cx/view.rs",
         "host.import_ssh_config",
         1,
@@ -195,16 +201,22 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "the Connections view opened: the SSH Keys count (local `ssh -G`, no connection), and handling the answer",
     ),
     (
-        "cx/cards.rs",
-        "host.check",
-        2,
-        "Test Connection pressed (the panel's button or a host menu), and handling the answer",
+        "cx/import.rs",
+        "host.export_ssh_config",
+        1,
+        "Export as SSH Config pressed: the text is asked for and shown; `ssh -G` only, no connection",
     ),
     (
-        "cx/panel.rs",
-        "host.check",
+        "cx/import.rs",
+        "host.import_ssh_config",
         1,
-        "the panel's line for the answer of a pressed test (no call)",
+        "the import page opened by a press (a dry run), and Save pressed on it: local `ssh -G` only, no connection",
+    ),
+    (
+        "cx/install_key.rs",
+        "host.install_key",
+        1,
+        "Install Key pressed: the preview runs nothing on a host; Run in a Pane pressed opens the pane",
     ),
     (
         "cx/panel.rs",

@@ -1,0 +1,1 @@
+echo "ops@10.0.4.33: Permission denied (publickey)." >&2; exit 255

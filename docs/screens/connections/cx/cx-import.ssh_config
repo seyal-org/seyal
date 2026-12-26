@@ -1,0 +1,26 @@
+Host bastion-eu
+  HostName bastion.example.com
+  User me
+
+Host staging-web
+  HostName web.staging.example.com
+  User deploy
+  ProxyJump bastion-eu
+
+Host nas-home
+  HostName 10.0.0.20
+  User admin
+
+Host build-runner-1
+  HostName build-1.example.com
+  User ci
+  Port 2222
+
+Host old-nas
+  HostName 10.0.0.9
+
+Host *.internal
+  User ops
+
+Host *
+  ServerAliveInterval 30

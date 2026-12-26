@@ -5,8 +5,9 @@
 
 use serde_json::{Value, json};
 
+use super::super::cx::cards::{Ctl, IMPORT_ROW, Pen};
 use super::super::gpu::{UiRect, UiScene};
-use super::super::kit::{self, RowSpec, RowState};
+use super::super::kit::{self, ButtonKind, RowSpec, RowState, Weight};
 use super::super::process_tile::TileKind;
 use super::{ADD_ROW, App, PAD, ROW, WIDTH};
 
@@ -34,6 +35,11 @@ pub(in crate::app) enum Phase {
 pub(in crate::app) struct Row {
     pub alias: String,
     pub detail: String,
+    /// `user@host[:port]` and the jump host, for the Connections view's page.
+    pub place: String,
+    /// Core's status word for the alias.
+    pub status: String,
+    pub reason: String,
     /// Only a `new` alias can be imported.
     pub can: bool,
     pub picked: bool,
@@ -108,9 +114,19 @@ fn row_of(c: &Value) -> Row {
         "conflict" => format!("Not imported: {reason}"),
         _ => format!("Skipped: {reason}"),
     };
+    let mut at = place
+        .strip_suffix(" \u{b7} via jump host")
+        .unwrap_or(&place)
+        .to_owned();
+    if let Some(jump) = e["proxy_jump"].as_str() {
+        at.push_str(&format!(" \u{b7} through {jump}"));
+    }
     Row {
         alias: c["alias"].as_str().unwrap_or("").to_owned(),
         detail,
+        place: super::super::panels::plain(&at, 300),
+        status: status.to_owned(),
+        reason: super::super::panels::plain(reason, 300),
         can: status == "new",
         picked: status == "new",
     }
@@ -254,7 +270,7 @@ pub(in crate::app) fn draw(
     let hover = sheet.hit(pointer);
     for (index, rect) in &sheet.rows {
         let row = &view.rows[*index];
-        let detail = kit::fit_end(&row.detail, 11.0, kit::Weight::Regular, rect[2] - 60.0);
+        let detail = kit::fit_end(&row.detail, 11.0, Weight::Regular, rect[2] - 60.0);
         let state = if !row.can {
             RowState::Disabled
         } else if view.selected == *index || hover == Some(Hit::Row(*index)) {
@@ -591,6 +607,402 @@ impl App {
         if let Some(hit) = hit {
             self.ssh_import_run(hit);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The same model as a page of the Connections view ("Save These Hosts…").
+// ---------------------------------------------------------------------------------------------
+
+pub(in crate::app) const PAGE_TITLE: &str = "Save hosts from your SSH config";
+const PAGE_GROUP: &str = "Put them in group";
+const UNREADABLE: &str = "ssh could not read this entry";
+
+/// `They keep following ~/.ssh/config, …` with the file Core read.
+fn follows(path: &str) -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    let shown = match path.strip_prefix(&home).filter(|_| !home.is_empty()) {
+        Some(rest) if rest.starts_with('/') => format!("~{rest}"),
+        _ if path.is_empty() => "~/.ssh/config".to_owned(),
+        _ => super::super::panels::plain(path, 300),
+    };
+    format!(
+        "They keep following {shown}, so a change there applies here too. Seyal never writes to \
+         that file."
+    )
+}
+
+fn wildcards(count: usize) -> Option<String> {
+    match count {
+        0 => None,
+        1 => Some("1 wildcard entry (Host *) is not a machine, so it is left out.".to_owned()),
+        n => Some(format!(
+            "{n} wildcard entries (Host *) are not machines, so they are left out."
+        )),
+    }
+}
+
+/// The second line of a row, and the word at its right.
+fn page_row(row: &Row) -> (String, Option<&'static str>) {
+    match row.status.as_str() {
+        "new" => (row.place.clone(), None),
+        "already_saved" => (row.place.clone(), Some("Saved")),
+        "conflict" => (row.place.clone(), Some("Name in use")),
+        _ if row.reason.starts_with("cannot be saved") => (row.reason.clone(), Some("Skipped")),
+        _ => (UNREADABLE.to_owned(), Some("Skipped")),
+    }
+}
+
+fn save_label(count: usize) -> String {
+    match count {
+        1 => "Save 1 Host".to_owned(),
+        n => format!("Save {n} Hosts"),
+    }
+}
+
+/// The height under the list: the wildcard sentence, the group and the buttons.
+const PAGE_FOOT: f32 = 118.0;
+
+fn page_list(area: UiRect) -> UiRect {
+    let [x, y, w, h] = area;
+    let inner = (w - 48.0).clamp(0.0, 520.0);
+    [
+        x + 24.0,
+        y + 96.0,
+        inner,
+        (h - 96.0 - PAGE_FOOT).max(IMPORT_ROW),
+    ]
+}
+
+/// The page in `area`: the hosts with a tick on the new ones, the group and the buttons.
+fn draw_in(
+    view: &ImportView,
+    pen: &mut Pen<'_>,
+    area: UiRect,
+    (group, naming, scroll): (&str, bool, f32),
+) {
+    let [_, y, _, h] = area;
+    let colors = pen.colors;
+    let second = pen.second();
+    let [left, top, inner, room] = page_list(area);
+    pen.cut(
+        [left, y + 18.0, inner, 20.0],
+        PAGE_TITLE,
+        16.0,
+        colors.text,
+        Weight::Semibold,
+    );
+    pen.para([left, y + 46.0, inner], &follows(&view.path), 12.5, second);
+    let message = match &view.phase {
+        Phase::Reading => Some(("Reading your SSH config\u{2026}".to_owned(), String::new())),
+        Phase::Importing => Some(("Saving\u{2026}".to_owned(), String::new())),
+        Phase::Failed(why) => Some((
+            "Could not read the SSH config".to_owned(),
+            super::super::panels::plain(why, 300),
+        )),
+        Phase::Done {
+            imported,
+            not_imported,
+        } => Some((
+            format!("Saved {imported} of {}", imported + not_imported.len()),
+            format!(
+                "Not saved: {}",
+                super::super::panels::plain(&not_imported.join(", "), 300)
+            ),
+        )),
+        Phase::Choose if view.rows.is_empty() => Some((
+            "No hosts to save".to_owned(),
+            "The file names no single host.".to_owned(),
+        )),
+        Phase::Choose => None,
+    };
+    let lowest = y + h - 46.0;
+    if let Some((title, detail)) = message {
+        pen.cut(
+            [left, top, inner, 18.0],
+            &title,
+            13.0,
+            colors.text,
+            Weight::Medium,
+        );
+        pen.para([left, top + 20.0, inner], &detail, 12.0, second);
+        let (ctl, label) = if matches!(view.phase, Phase::Done { .. }) {
+            (Ctl::Done, "Done")
+        } else {
+            (Ctl::Cancel, "Cancel")
+        };
+        let wide = kit::button_width(label, None, false);
+        pen.button(
+            ctl,
+            [left + inner - wide, lowest, wide, 32.0],
+            label,
+            ButtonKind::Secondary,
+            false,
+        );
+        return;
+    }
+    let capacity = ((room / IMPORT_ROW).floor() as usize).max(1);
+    let first = ((scroll / IMPORT_ROW) as usize).min(view.rows.len().saturating_sub(capacity));
+    let mut at = top;
+    for (i, row) in view.rows.iter().enumerate().skip(first).take(capacity) {
+        let (detail, chip) = page_row(row);
+        let rect = [left - 10.0, at, inner + 20.0, IMPORT_ROW];
+        if row.can {
+            pen.hits.push((rect, Ctl::Row(i)));
+            if super::super::scene::contains(rect, pen.pointer) {
+                pen.fill(rect, 10.0, super::super::tokens::row_hover(colors.dark));
+            }
+            let tick = [left, at + 15.0, 16.0, 16.0];
+            if row.picked {
+                pen.fill(tick, 5.0, colors.accent);
+                pen.check([left + 8.0, at + 23.0], super::super::tokens::ON_LENS);
+            } else {
+                pen.outline(tick, 5.0, second, 1.5);
+            }
+            if pen.ring == Some(Ctl::Row(i))
+                && let Some(scene) = pen.scene.as_deref_mut()
+            {
+                kit::row_focus_ring(scene, rect, colors);
+            }
+        }
+        let width = chip.map_or(0.0, |c| kit::text_width(c, 12.0) + 8.0);
+        let text = inner - 28.0 - width;
+        pen.cut(
+            [left + 28.0, at + 6.0, text, 18.0],
+            &row.alias,
+            13.0,
+            colors.text,
+            Weight::Medium,
+        );
+        pen.cut(
+            [left + 28.0, at + 24.0, text, 17.0],
+            &detail,
+            12.0,
+            second,
+            Weight::Regular,
+        );
+        if let Some(chip) = chip {
+            pen.text(
+                [left + inner - width + 8.0, at + 15.0, width, 17.0],
+                chip,
+                12.0,
+                second,
+                Weight::Regular,
+            );
+        }
+        at += IMPORT_ROW;
+    }
+    at += 6.0;
+    if let Some(sentence) = wildcards(view.patterns) {
+        at += pen.para([left, at, inner], &sentence, 12.0, second);
+    }
+    // The group and the buttons follow the list, and stay in the page when it is long.
+    let buttons = (at + 36.0).min(lowest);
+    pen.text(
+        [left, buttons - 23.0, 190.0, 17.0],
+        PAGE_GROUP,
+        12.0,
+        second,
+        Weight::Semibold,
+    );
+    let pick = [left, buttons - 1.0, 190.0_f32.min(inner * 0.4), 34.0];
+    let chosen = if naming {
+        "New group\u{2026}"
+    } else if group.is_empty() {
+        "None"
+    } else {
+        group
+    };
+    pen.ground(Ctl::Group, pick, pen.ring == Some(Ctl::Group), false);
+    pen.cut(
+        [pick[0] + 11.0, pick[1] + 8.0, pick[2] - 34.0, 18.0],
+        chosen,
+        13.0,
+        colors.text,
+        Weight::Regular,
+    );
+    pen.icon(
+        [pick[0] + pick[2] - 16.0, pick[1] + 17.0],
+        super::super::chrome::Icon::ChevronDown,
+        second,
+    );
+    if naming {
+        let field = [
+            left + pick[2] + 8.0,
+            pick[1],
+            (inner * 0.3).min(160.0),
+            34.0,
+        ];
+        let here = pen.ring == Some(Ctl::Name);
+        pen.ground(Ctl::Name, field, here, false);
+        pen.cut(
+            [field[0] + 11.0, field[1] + 8.0, field[2] - 16.0, 18.0],
+            if group.is_empty() {
+                "Group name"
+            } else {
+                group
+            },
+            13.0,
+            if group.is_empty() {
+                second
+            } else {
+                colors.text
+            },
+            Weight::Regular,
+        );
+    }
+    let count = view.picked().len();
+    let label = save_label(count);
+    let wide = kit::button_width(&label, None, false);
+    let save = [left + inner - wide, buttons, wide, 32.0];
+    pen.button(
+        Ctl::SaveHosts,
+        save,
+        &label,
+        ButtonKind::Primary,
+        count == 0,
+    );
+    let cancel = kit::button_width("Cancel", None, false);
+    let at = if naming && save[0] - cancel - 8.0 < left + pick[2] + 176.0 {
+        // No room beside the name: above the buttons.
+        [left + inner - cancel, buttons - 40.0, cancel, 32.0]
+    } else {
+        [save[0] - 8.0 - cancel, buttons, cancel, 32.0]
+    };
+    pen.button(Ctl::Cancel, at, "Cancel", ButtonKind::Secondary, false);
+}
+
+impl App {
+    /// The page starts its dry run; the caller asks Core.
+    pub(in crate::app) fn ssh_import_page_begin(&mut self) {
+        self.conn.import = Some(ImportView::default());
+    }
+
+    pub(in crate::app) fn ssh_import_page_end(&mut self) {
+        self.conn.import = None;
+    }
+
+    pub(in crate::app) fn ssh_import_draw_in(
+        &self,
+        pen: &mut Pen<'_>,
+        area: UiRect,
+        group: &str,
+        naming: bool,
+        scroll: f32,
+    ) {
+        if let Some(view) = &self.conn.import {
+            draw_in(view, pen, area, (group, naming, scroll));
+        }
+    }
+
+    pub(in crate::app) fn ssh_import_page_capacity(&self, area: UiRect) -> usize {
+        ((page_list(area)[3] / IMPORT_ROW).floor() as usize).max(1)
+    }
+
+    pub(in crate::app) fn ssh_import_page_choosing(&self) -> bool {
+        self.conn
+            .import
+            .as_ref()
+            .is_some_and(|v| v.phase == Phase::Choose && !v.rows.is_empty())
+    }
+
+    /// Each alias: its name and whether it can be saved.
+    pub(in crate::app) fn ssh_import_page_rows(&self) -> Vec<(String, bool)> {
+        self.conn
+            .import
+            .as_ref()
+            .filter(|v| v.phase == Phase::Choose)
+            .map(|v| v.rows.iter().map(|r| (r.alias.clone(), r.can)).collect())
+            .unwrap_or_default()
+    }
+
+    pub(in crate::app) fn ssh_import_page_picked(&self) -> usize {
+        self.conn
+            .import
+            .as_ref()
+            .filter(|v| v.phase == Phase::Choose)
+            .map_or(0, |v| v.picked().len())
+    }
+
+    pub(in crate::app) fn ssh_import_page_save_label(&self) -> String {
+        save_label(self.ssh_import_page_picked())
+    }
+
+    pub(in crate::app) fn ssh_import_page_toggle(&mut self, at: usize) {
+        let row = self
+            .conn
+            .import
+            .as_mut()
+            .and_then(|v| v.rows.get_mut(at))
+            .filter(|r| r.can);
+        if let Some(row) = row {
+            row.picked = !row.picked;
+        }
+    }
+
+    /// The confirmed import of the ticked aliases; the page shows it is running.
+    pub(in crate::app) fn ssh_import_page_request(&mut self, group: &str) -> Option<Value> {
+        let view = self.conn.import.as_mut()?;
+        let select = view.picked();
+        if select.is_empty() || view.phase != Phase::Choose {
+            return None;
+        }
+        let mut params = json!({"path": view.path, "confirm": true, "select": select});
+        if !group.is_empty() {
+            params["group"] = json!(group);
+        }
+        view.phase = Phase::Importing;
+        Some(params)
+    }
+
+    /// Once saved: how many, and how many were left out.
+    pub(in crate::app) fn ssh_import_saved(&self) -> Option<(usize, usize)> {
+        match &self.conn.import.as_ref()?.phase {
+            Phase::Done {
+                imported,
+                not_imported,
+            } => Some((*imported, not_imported.len())),
+            _ => None,
+        }
+    }
+
+    /// The page as a screen reader hears it.
+    pub(in crate::app) fn ssh_import_page_lines(&self) -> Vec<(Option<Ctl>, String)> {
+        let Some(view) = &self.conn.import else {
+            return Vec::new();
+        };
+        let mut out = vec![
+            (None, format!("{PAGE_TITLE}, heading")),
+            (None, follows(&view.path)),
+        ];
+        match &view.phase {
+            Phase::Reading => out.push((None, "Reading your SSH config".to_owned())),
+            Phase::Importing => out.push((None, "Saving".to_owned())),
+            Phase::Failed(why) => out.push((None, super::super::panels::plain(why, 300))),
+            Phase::Done {
+                imported,
+                not_imported,
+            } => out.push((
+                None,
+                format!("Saved {imported}. Not saved: {}", not_imported.join(", ")),
+            )),
+            Phase::Choose => {
+                for (i, row) in view.rows.iter().enumerate() {
+                    let (detail, chip) = page_row(row);
+                    let mut said = format!("{}, {detail}", row.alias);
+                    if let Some(chip) = chip {
+                        said = format!("{said}, {chip}");
+                    }
+                    if row.can {
+                        let ticked = if row.picked { "checked" } else { "unchecked" };
+                        said = format!("{said}, checkbox, {ticked}");
+                    }
+                    out.push((row.can.then_some(Ctl::Row(i)), said));
+                }
+                out.extend(wildcards(view.patterns).map(|s| (None, s)));
+            }
+        }
+        out
     }
 }
 

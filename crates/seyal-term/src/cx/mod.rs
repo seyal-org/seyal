@@ -75,6 +75,8 @@ pub(super) struct State {
     pub recovery: recovery::State,
     /// The card last asked for with `cx_card`.
     pub card: Option<cards::Card>,
+    /// The cards, the New Host form and the SSH config pages.
+    pub sheets: cards::State,
     pub panel: panel::State,
     /// When the overlay now up was asked for.
     #[allow(dead_code, reason = "read by the parts that animate or time out")]
@@ -417,6 +419,7 @@ impl App {
     /// The overlay is being left, by whatever way (`set_overlay`).
     pub(super) fn cx_closed(&mut self) {
         panel::closed(self);
+        cards::closed(self);
         self.cx.request = None;
         self.preedit.clear();
         pages::closed(self);
@@ -497,7 +500,7 @@ impl App {
         if self.chip_menu_open() {
             return;
         }
-        let line = super::form::clean_line(text, TEXT_MAX);
+        let line = super::form::clean_line(text, cards::text_max(self));
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
             Overlay::ConnectionsView => view::typed(self, &line),
@@ -621,6 +624,7 @@ impl App {
         let listed = quick::answered(self, name, value);
         self.scopes_answered(name, value);
         listed
+            || cards::answered(self, name, value)
             || panel::answered(self, name, value)
             || view::answered(self, name, value)
             || self.recovery_answered(name, value)

@@ -15,8 +15,8 @@ use seyal_core::proto::ErrorBody;
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
 use super::{
-    App, Overlay, TEXT_MAX, UiRect, UiScene, Width, contains, hosts, kube_page, pages, panel,
-    panels, view_rect, width_of,
+    App, Overlay, TEXT_MAX, UiRect, UiScene, Width, cards, contains, hosts, kube_page, pages,
+    panel, panels, view_rect, width_of,
 };
 use crate::app::backend::CallResult;
 use crate::app::connections::Link;
@@ -30,6 +30,8 @@ mod list;
 mod menus;
 #[path = "view_rail.rs"]
 mod rail;
+#[path = "view_sheets.rs"]
+mod sheets;
 #[cfg(test)]
 #[path = "view_tests.rs"]
 pub(super) mod tests;
@@ -40,6 +42,11 @@ pub(super) use list::raised;
 use menus::{Menu, MenuKind};
 #[cfg(test)]
 pub(super) use rail::done_rect;
+use sheets::forget_typed;
+pub(super) use sheets::{
+    ask_export_path, body_area, dry_run_pending, hop_of, host_saved, keys_known,
+    page_accessible_click, select_host, typed,
+};
 
 pub(super) const TITLE: &str = "Connections";
 
@@ -232,11 +239,12 @@ impl App {
     /// Whether the narrow view's panel is still sliding in: frames are drawn until it rests.
     pub(in crate::app) fn cx_sliding(&self, now: Instant) -> bool {
         self.overlay == Overlay::ConnectionsView
-            && self
-                .cx
-                .view
-                .slid_at
-                .is_some_and(|at| now.saturating_duration_since(at) < SLIDE)
+            && (cards::spinning(self)
+                || self
+                    .cx
+                    .view
+                    .slid_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < SLIDE))
     }
 
     /// Whether the app's sidebar gives the open view room in a window this wide: `None` when it
@@ -496,6 +504,7 @@ pub(super) fn opened(app: &mut App) {
     }
     list::reveal(app);
     panel::opened(app);
+    cards::opened(app);
 }
 
 /// A reply to one of the slow reads, or to an action this view launched.
@@ -548,23 +557,11 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
     } else {
         read_hosts(app);
         read_typed(app);
-        // A typed host that was saved is no longer remembered as typed.
-        let added = event["data"]["host_id"]
+        if let Some(id) = event["data"]["host_id"]
             .as_str()
-            .filter(|_| kind == "host.added");
-        if let (Some(id), Some((typed, address))) = (added, app.cx.view.saving.clone())
-            && app
-                .cx
-                .view
-                .data
-                .hosts
-                .iter()
-                .any(|h| h.id == id && h.address.eq_ignore_ascii_case(&address))
+            .filter(|_| kind == "host.added")
         {
-            app.cx.view.saving = None;
-            // A failure leaves the entry listed, where it can be removed by hand.
-            let _ = call(app, "host.typed_remove", json!({"id": typed}));
-            read_typed(app);
+            forget_typed(app, id);
         }
     }
     panel::sync(app);
@@ -1027,7 +1024,14 @@ fn primary(app: &App) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
-    let taken = keyed(app, key, text);
+    let sheet = app
+        .cx
+        .view
+        .menu
+        .is_none()
+        .then(|| cards::key(app, key, text))
+        .flatten();
+    let taken = sheet.unwrap_or_else(|| keyed(app, key, text));
     panel::sync(app);
     taken
 }
@@ -1180,31 +1184,8 @@ pub(super) fn raised_row(rect: UiRect, radius: f32, dark: bool) -> crate::app::g
     list::raised(rect, radius, dark)
 }
 
-/// Typed or pasted text: the page's own field when it has one that wants it, else the search.
-pub(super) fn typed(app: &mut App, line: &str) {
-    if !page_text(app, line) {
-        text(app, line);
-    }
-}
-
-/// True when a page's own field took the text.
-fn page_text(app: &mut App, line: &str) -> bool {
-    let page = app.cx.view.page.clone();
-    app.cx.view.menu.is_none()
-        && match page {
-            Page::Kubernetes => kube_page::text(app, line),
-            page => pages::text(app, page, line),
-        }
-}
-
-/// A screen reader's press on a node of a page that is not a list of hosts.
-pub(super) fn page_accessible_click(app: &mut App, node: accesskit::NodeId) -> bool {
-    let page = app.cx.view.page.clone();
-    app.cx.view.menu.is_none() && !page.lists_hosts() && pages::accessible_click(app, page, node.0)
-}
-
 pub(super) fn text(app: &mut App, line: &str) {
-    if app.cx.view.menu.is_none() && panel::text(app, line) {
+    if app.cx.view.menu.is_none() && (cards::text(app, line) || panel::text(app, line)) {
         return;
     }
     if app.cx.view.menu.is_some() || app.cx.view.page.search_words().is_none() {
@@ -1311,7 +1292,7 @@ fn clicked(app: &mut App) {
         menus::click(app, point);
         return;
     }
-    if panel::click_menu(app, point) {
+    if panel::click_menu(app, point) || cards::click(app, point) {
         return;
     }
     if let Some(hit) = hit_at(app, point) {
@@ -1344,6 +1325,10 @@ fn unlit(app: &mut App) {
 }
 
 pub(super) fn right_click(app: &mut App) {
+    // Nothing under a card or a page is pressed.
+    if cards::modal(app) || cards::page_up(app) {
+        return;
+    }
     let point = app.logical_pointer();
     app.cx.view.menu = None;
     match hit_at(app, point) {
@@ -1367,6 +1352,7 @@ pub(super) fn hover(app: &mut App) {
     if app.cx.view.menu.is_some() {
         menus::hover(app);
     }
+    cards::hover(app);
     panel::hover(app);
     app.force_dirty = true;
 }
@@ -1379,7 +1365,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     let travel = app.cx.view.wheel + lines;
     let whole = travel.trunc();
     app.cx.view.wheel = travel - whole;
-    if app.cx.view.menu.is_some() || panel::wheel(app, delta) {
+    if app.cx.view.menu.is_some() || cards::wheel(app, delta) || panel::wheel(app, delta) {
         return;
     }
     let page = app.cx.view.page.clone();
@@ -1418,7 +1404,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     });
     rail::draw(app, scene, &frame, colors);
     let page = app.cx.view.page.clone();
-    if page.lists_hosts() {
+    if cards::page_up(app) {
+        cards::draw_page(app, scene);
+    } else if page.lists_hosts() {
         draw_hosts(app, scene, &frame, colors);
     } else {
         let start = scene.len();
@@ -1427,6 +1415,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     }
     menus::draw(app, scene, &frame, colors);
     panel::draw_menu(app, scene, frame.view);
+    cards::draw_over(app, scene);
 }
 
 fn draw_hosts(
@@ -1471,7 +1460,11 @@ fn draw_hosts(
             ..UiShape::default()
         });
     }
-    panel::draw(app, scene, rect);
+    if app.cx.sheets.add.is_shown() {
+        cards::draw_form(app, scene, rect);
+    } else {
+        panel::draw(app, scene, rect);
+    }
     if narrow {
         let t = app.cx.view.slid_at.map_or(1.0, |at| {
             (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).clamp(0.0, 1.0)

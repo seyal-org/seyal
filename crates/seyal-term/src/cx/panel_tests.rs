@@ -159,7 +159,7 @@ fn cores_refusal_is_shown_in_place_and_the_draft_stays() {
         spoken_rows(&app)
             .contains(&"Connect through, invalid. invalid proxy_jump. Not saved.".to_owned())
     );
-    assert!(says(&app, "a b"), "{:?}", drawn(&app));
+    assert!(says(&app, "a b"));
     named(&mut app, NamedKey::Tab);
     assert_eq!(edits(&app).len(), 1, "a refused value is not sent again");
     let empty = on(self::stub(), "h1");
@@ -175,7 +175,7 @@ fn a_draft_survives_selecting_another_host_and_marks_the_row() {
     let mut app = on(stub(), "h1");
     retype(&mut app, Field::Port, "70000");
     select_host(&mut app, "h2");
-    assert!(says(&app, "Unsaved"), "{:?}", drawn(&app));
+    assert!(says(&app, "Unsaved"));
     assert!(
         spoken_rows(&app)
             .iter()
@@ -229,7 +229,7 @@ fn connect_through_takes_several_hosts_in_order() {
 #[test]
 fn environment_from_the_group_says_so_and_can_be_overridden() {
     let mut app = on(stub(), "h1");
-    assert!(says(&app, "from group"), "{:?}", drawn(&app));
+    assert!(says(&app, "from group"));
     assert!(spoken_rows(&app).contains(&"Environment, prod, from group".to_owned()));
     press(&mut app, Stop::Field(Field::Environment));
     let rows = menu::rows(&app);
@@ -298,7 +298,7 @@ fn a_changed_connection_field_on_an_open_host_says_applies_on_next_connect() {
     retype(&mut app, Field::Port, "2200");
     assert!(!says(&app, "Applies on next connect"));
     named(&mut app, NamedKey::Enter);
-    assert!(says(&app, "Applies on next connect"), "{:?}", drawn(&app));
+    assert!(says(&app, "Applies on next connect"));
     let mut idle = on(stub(), "h1");
     retype(&mut idle, Field::Port, "2200");
     named(&mut idle, NamedKey::Enter);
@@ -463,22 +463,23 @@ fn the_menu_lists_the_boards_items_in_order_with_chords() {
 }
 
 #[test]
-fn a_test_says_its_outcome_under_the_button() {
+fn a_test_says_its_outcome_on_the_card() {
     let mut app = on(stub(), "h1");
-    app.cx.card = Some(Card::Test {
+    let card = Card::Test {
         host_id: "h1".into(),
-    });
+    };
+    app.cx_card(card.clone());
     app.cx_answered(
         "host.check",
-        &json!({"ok": true, "reached": {"host": "orders-db.example"}}),
+        &json!({"ok": true, "reached": {"host": "orders-db.example"},
+            "checks": [{"check": "link", "state": "ok"}]}),
     );
     assert!(says(&app, "Reached orders-db.example"));
-    app.cx.card = Some(Card::Test {
-        host_id: "h1".into(),
-    });
+    app.cx_card(card);
     app.cx_answered(
         "host.check",
-        &json!({"ok": false, "checks": [{"ok": false, "detail": "no route"}]}),
+        &json!({"ok": false,
+            "checks": [{"check": "link", "state": "failed", "detail": "no route"}]}),
     );
     assert!(says(&app, "no route"));
 }

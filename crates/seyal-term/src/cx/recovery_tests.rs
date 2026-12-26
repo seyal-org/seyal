@@ -303,10 +303,16 @@ fn edit_host_and_test_connection_open_the_hosts_details() {
     );
     assert!(app.recovery_answered(
         "host.check",
-        &json!({"ok": false, "checks": [{"ok": true, "detail": "ssh command ran"},
-            {"ok": false, "detail": "Permission denied"}]})
+        &json!({"ok": false, "checks": [
+            {"check": "link", "state": "failed", "detail": "Permission denied"}]})
     ));
-    assert!(toast(&app).contains("Permission denied"));
+    // The card says it, where the person asked.
+    assert!(
+        app.cx_accessible()
+            .rows
+            .iter()
+            .any(|(_, words, _)| words.contains("failed. Permission denied"))
+    );
     assert!(!app.recovery_answered("host.check", &json!({"ok": true})));
 }
 

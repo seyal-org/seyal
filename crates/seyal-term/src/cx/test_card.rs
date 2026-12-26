@@ -1,0 +1,560 @@
+//! `Test Connection`: one `host.check` for the person's press, shown as four steps with the fix
+//! beside the one that failed. Nothing here accepts a host key.
+
+use serde_json::{Value, json};
+
+use super::super::view::{self, How};
+use super::{App, Card, Ctl, Pen, UiRect, UiScene, card_column, card_surface, words};
+use crate::app::appearance::Status;
+use crate::app::kit::{self, ButtonKind, Weight};
+use crate::app::menu_glyphs::{self, Glyph};
+
+const CHECK: &str = "host.check";
+pub(super) const NEVER_ACCEPTS: &str = "Seyal never accepts a host key for you.";
+pub(super) const RAN: &str =
+    "Ran one read-only command there: uname, and whether Seyal is installed.";
+pub(super) const RECORDED: &str = "Recorded in Activity";
+pub(super) const ASKS_PASSWORD: &str = "Uses a password?";
+pub(super) const CONNECT_PANE: &str = "Connect in a Pane";
+pub(super) const WILL_ASK: &str = "and ssh will ask you there.";
+pub(super) const INSTALL_HELPS: &str =
+    "Install Key\u{2026} puts your key on the host once and ssh stops asking.";
+pub(super) const INSTALL_THIS: &str = "Install This Key\u{2026}";
+pub(super) const INSTALL_KEY: &str = "Install Key\u{2026}";
+pub(super) const USE_ANOTHER: &str = "Use Another Key\u{2026}";
+pub(super) const CONNECT: &str = "Connect";
+pub(super) const DONE: &str = "Done";
+/// One turn of the spinner.
+const TURN_MS: u128 = 900;
+
+/// The steps, in the order they are tried.
+const STEPS: [&str; 4] = ["link", "host_trust", "authentication", "platform"];
+const RUNNING: [&str; 4] = ["Reaching the host", "Host key", "Sign-in", "System check"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Mark {
+    Ok,
+    Failed,
+    NotRun,
+    Running,
+    Waiting,
+}
+
+/// One row of the card.
+#[derive(Clone, Debug)]
+struct Step {
+    mark: Mark,
+    title: String,
+    detail: Option<String>,
+}
+
+pub(in crate::app) struct Test {
+    pub(super) host_id: String,
+    label: String,
+    started: std::time::Instant,
+    /// `host.check`'s reply; `None` while it runs.
+    reply: Option<Value>,
+}
+
+/// The press: the card opens and the one run starts.
+pub(super) fn start(app: &mut App, host_id: String) {
+    let label = view::hosts(app)
+        .into_iter()
+        .find(|h| h.id == host_id)
+        .map_or_else(|| host_id.clone(), |h| h.label);
+    app.cx.sheets.test = Some(Test {
+        host_id: host_id.clone(),
+        label,
+        started: std::time::Instant::now(),
+        reply: None,
+    });
+    app.cx.sheets.install = None;
+    app.cx.sheets.focus = Some(Ctl::Done);
+    let params = json!({"host_id": host_id});
+    #[cfg(test)]
+    if app.cx.recovery.stub.is_some() {
+        app.hook_launch(CHECK, params);
+        return;
+    }
+    view::panel_launch(app, CHECK, params);
+}
+
+pub(super) fn running(app: &App) -> bool {
+    app.cx
+        .sheets
+        .test
+        .as_ref()
+        .is_some_and(|t| t.reply.is_none())
+}
+
+pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    if name != CHECK {
+        return false;
+    }
+    let Some(test) = app.cx.sheets.test.as_mut() else {
+        return false;
+    };
+    // The answer of a test of another host, asked before this one.
+    let other = value["host_id"].as_str().is_some_and(|h| h != test.host_id);
+    if test.reply.is_some() || other {
+        return false;
+    }
+    test.reply = Some(value.clone());
+    let (steps, failed) = steps(app);
+    let said = match failed {
+        None if passed(&steps) => "Test passed.".to_owned(),
+        None => error_of(app).unwrap_or_else(|| "Test failed.".to_owned()),
+        Some(at) => format!(
+            "Test failed at {}.",
+            [
+                "reaching the host",
+                "the host key",
+                "sign-in",
+                "the system check"
+            ][at]
+        ),
+    };
+    app.announce(said);
+    app.cx.sheets.focus = Some(if passed(&steps) {
+        Ctl::Connect
+    } else {
+        Ctl::Done
+    });
+    app.force_dirty = true;
+    true
+}
+
+fn error_of(app: &App) -> Option<String> {
+    let reply = app.cx.sheets.test.as_ref()?.reply.as_ref()?;
+    reply.get("error").map(|e| words(&e["message"], 300))
+}
+
+fn passed(steps: &[Step]) -> bool {
+    steps.len() == STEPS.len() && steps.iter().all(|s| s.mark == Mark::Ok)
+}
+
+/// The saved host's name for a jump hop, else the hop.
+fn hop_name(app: &App, hop: &str) -> String {
+    hop.split(',')
+        .map(|hop| {
+            view::hosts(app)
+                .iter()
+                .find(|h| view::hop_of(app, h) == hop)
+                .map_or_else(|| hop.to_owned(), |h| h.label.clone())
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// The rows of the card and which step failed.
+fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
+    let Some(test) = app.cx.sheets.test.as_ref() else {
+        return (Vec::new(), None);
+    };
+    let Some(reply) = &test.reply else {
+        let rows = RUNNING
+            .iter()
+            .enumerate()
+            .map(|(i, title)| Step {
+                mark: if i == 0 { Mark::Running } else { Mark::Waiting },
+                title: (*title).to_owned(),
+                detail: None,
+            })
+            .collect();
+        return (rows, None);
+    };
+    if reply.get("error").is_some() {
+        return (Vec::new(), None);
+    }
+    let record = view::record(app, &test.host_id);
+    let host = match words(&reply["reached"]["host"], 255) {
+        h if h.is_empty() => record.map(|r| r.host.clone()).unwrap_or_default(),
+        h => h,
+    };
+    let via = words(&reply["reached"]["via"], 512);
+    let user = words(&reply["user"], 255);
+    let key = words(&reply["identity_file"], 1024);
+    let check = |name: &str| {
+        reply["checks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["check"] == name)
+    };
+    let mut failed = None;
+    let rows = STEPS
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let found = check(name);
+            let mark = match found.and_then(|c| c["state"].as_str()) {
+                Some("ok") => Mark::Ok,
+                Some("failed") => Mark::Failed,
+                Some(_) => Mark::NotRun,
+                None => match found.and_then(|c| c["ok"].as_bool()) {
+                    Some(true) => Mark::Ok,
+                    Some(false) => Mark::Failed,
+                    None => Mark::NotRun,
+                },
+            };
+            if mark == Mark::Failed && failed.is_none() {
+                failed = Some(i);
+            }
+            let detail = found
+                .map(|c| words(&c["detail"], 300))
+                .filter(|d| !d.is_empty());
+            let (title, detail) = match (i, mark) {
+                (0, Mark::Ok) if via.is_empty() => (format!("Reached {host}"), None),
+                (0, Mark::Ok) => (
+                    format!("Reached {host} through {}", hop_name(app, &via)),
+                    None,
+                ),
+                (0, _) => (format!("Could not reach {host}"), detail),
+                (1, Mark::Ok) => ("Host key matches your known_hosts".to_owned(), None),
+                (1, Mark::Failed) => (
+                    "Host key did not match".to_owned(),
+                    Some(detail.map_or_else(
+                        || NEVER_ACCEPTS.to_owned(),
+                        |d| format!("{d}\n{NEVER_ACCEPTS}"),
+                    )),
+                ),
+                (1, _) => ("Host key not checked".to_owned(), None),
+                (2, Mark::Ok) if user.is_empty() => ("Signed in".to_owned(), None),
+                (2, Mark::Ok) => (format!("Signed in as {user}"), None),
+                (2, Mark::Failed) => (
+                    "Sign-in refused".to_owned(),
+                    Some(if key.is_empty() {
+                        "The host answered but did not accept your keys.".to_owned()
+                    } else {
+                        format!(
+                            "The host answered but did not accept {}, the key this host is set \
+                             to use.",
+                            super::super::panel::fields::leaf(&key)
+                        )
+                    }),
+                ),
+                (2, _) => ("Sign-in not tried".to_owned(), None),
+                (_, Mark::Ok) => (ready(&detail.unwrap_or_default()), Some(RAN.to_owned())),
+                (_, Mark::Failed) => ("System check failed".to_owned(), detail),
+                _ => ("System check not run".to_owned(), None),
+            };
+            Step {
+                mark,
+                title,
+                detail,
+            }
+        })
+        .collect();
+    (rows, failed)
+}
+
+/// `uname -sm` as words: `Ready: Linux on x86_64`.
+fn ready(platform: &str) -> String {
+    match platform.trim().rsplit_once(' ') {
+        Some((system, machine)) => format!("Ready: {system} on {machine}"),
+        None => format!("Ready: {}", platform.trim()),
+    }
+}
+
+/// Whether the failure can be got round by signing in by hand (never past a host key).
+fn password_offered(failed: Option<usize>) -> bool {
+    matches!(failed, Some(i) if i != 1)
+}
+
+fn has_key(app: &App) -> bool {
+    let reply = app.cx.sheets.test.as_ref().and_then(|t| t.reply.as_ref());
+    reply.is_some_and(|r| r["identity_file"].as_str().is_some_and(|k| !k.is_empty()))
+}
+
+pub(super) fn stops(app: &App) -> Vec<Ctl> {
+    let (steps, failed) = steps(app);
+    let mut out = Vec::new();
+    if failed == Some(2) {
+        out.extend([Ctl::InstallThis, Ctl::UseAnother]);
+    }
+    if password_offered(failed) {
+        out.push(Ctl::ConnectPane);
+    }
+    out.push(Ctl::Done);
+    if passed(&steps) {
+        out.push(Ctl::Connect);
+    }
+    out
+}
+
+pub(super) fn close(app: &mut App) {
+    app.cx.sheets.test = None;
+    app.cx.sheets.focus = None;
+    app.force_dirty = true;
+}
+
+pub(super) fn activate(app: &mut App, ctl: Ctl) {
+    let Some(host_id) = app.cx.sheets.test.as_ref().map(|t| t.host_id.clone()) else {
+        return;
+    };
+    match ctl {
+        Ctl::Done => close(app),
+        Ctl::Connect | Ctl::ConnectPane => {
+            close(app);
+            view::connect_host(app, &host_id, How::NewTab);
+        }
+        Ctl::InstallThis => {
+            close(app);
+            app.cx_card(Card::InstallKey { host_id, key: None });
+        }
+        Ctl::UseAnother => {
+            close(app);
+            view::select_host(app, &host_id);
+            super::super::panel::focus_key(app);
+        }
+        _ => {}
+    }
+}
+
+fn title_of(app: &App) -> String {
+    let label = app.cx.sheets.test.as_ref().map_or("", |t| t.label.as_str());
+    format!("Test Connection: {label}")
+}
+
+const SIDE: f32 = 18.0;
+const TEXT_AT: f32 = 46.0;
+
+fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
+    let (steps, failed) = steps(app);
+    let ink = pen.colors.text;
+    let second = pen.second();
+    let title = title_of(app);
+    pen.cut(
+        [x + SIDE, y + 18.0, w - 2.0 * SIDE, 20.0],
+        &title,
+        16.0,
+        ink,
+        Weight::Semibold,
+    );
+    let mut at = y + 50.0;
+    let room = w - TEXT_AT - SIDE;
+    for (i, step) in steps.iter().enumerate() {
+        at += 6.0;
+        let centre = [x + SIDE + 8.0, at + 9.0];
+        match step.mark {
+            Mark::Ok => {
+                let ok = pen.colors.status_color(Status::Succeeded);
+                pen.check(centre, ok);
+            }
+            Mark::Failed => {
+                let bad = pen.colors.danger;
+                pen.cross(centre, bad);
+            }
+            Mark::NotRun | Mark::Waiting => pen.dots(centre, second),
+            Mark::Running => spinner(app, pen, centre),
+        }
+        let color = if matches!(step.mark, Mark::NotRun | Mark::Waiting) {
+            second
+        } else {
+            ink
+        };
+        for line in super::wrap(&step.title, room, 13.0, Weight::Medium) {
+            pen.text(
+                [x + TEXT_AT, at, room + 6.0, 18.0],
+                &line,
+                13.0,
+                color,
+                Weight::Medium,
+            );
+            at += 18.0;
+        }
+        for part in step.detail.iter().flat_map(|d| d.split('\n')) {
+            at += 1.0;
+            at += pen.para([x + TEXT_AT, at, room], part, 12.0, second);
+        }
+        if i == 2 && step.mark == Mark::Failed {
+            at += 9.0;
+            let install = if has_key(app) {
+                INSTALL_THIS
+            } else {
+                INSTALL_KEY
+            };
+            let wide = kit::button_width(install, None, true) + 20.0;
+            let first = [x + TEXT_AT, at, wide, 28.0];
+            pen.button(Ctl::InstallThis, first, "", ButtonKind::Secondary, false);
+            if let Some(scene) = pen.scene.as_deref_mut() {
+                menu_glyphs::draw(scene, [first[0] + 17.0, at + 14.0], Glyph::Key, ink);
+            }
+            pen.text(
+                [first[0] + 29.0, at + 6.0, wide - 28.0, 18.0],
+                install,
+                12.0,
+                ink,
+                Weight::Medium,
+            );
+            let other = kit::button_width(USE_ANOTHER, None, true);
+            let next = first[0] + first[2] + 8.0;
+            let second_at = if next + other > x + w - SIDE {
+                at += 34.0;
+                [x + TEXT_AT, at, other, 28.0]
+            } else {
+                [next, at, other, 28.0]
+            };
+            pen.button(
+                Ctl::UseAnother,
+                second_at,
+                USE_ANOTHER,
+                ButtonKind::Secondary,
+                false,
+            );
+            at += 28.0;
+        }
+        at += 6.0;
+    }
+    if let Some(why) = error_of(app) {
+        at += pen.warning([x + SIDE, at, w - 2.0 * SIDE], &why) + 8.0;
+    }
+    at += 8.0;
+    pen.hline(x, at, w);
+    at += 13.0;
+    let inner = w - 2.0 * SIDE;
+    if password_offered(failed) {
+        let asks = kit::text_width(ASKS_PASSWORD, 12.0);
+        pen.text(
+            [x + SIDE, at + 5.0, asks + 4.0, 17.0],
+            ASKS_PASSWORD,
+            12.0,
+            second,
+            Weight::Regular,
+        );
+        let link = kit::button_width(CONNECT_PANE, None, true);
+        let rect = [x + SIDE + asks + 4.0, at, link, 28.0];
+        pen.button(
+            Ctl::ConnectPane,
+            rect,
+            CONNECT_PANE,
+            ButtonKind::Plain,
+            false,
+        );
+        let after = rect[0] + rect[2] + 4.0;
+        let tail = kit::text_width(WILL_ASK, 12.0);
+        if after + tail <= x + w - SIDE {
+            pen.text(
+                [after, at + 5.0, tail + 4.0, 17.0],
+                WILL_ASK,
+                12.0,
+                second,
+                Weight::Regular,
+            );
+            at += 32.0;
+        } else {
+            at += 30.0;
+            at += pen.para([x + SIDE, at, inner], WILL_ASK, 12.0, second) + 4.0;
+        }
+        at += pen.para([x + SIDE, at, inner], INSTALL_HELPS, 12.0, second) + 10.0;
+    }
+    let right = x + w - SIDE;
+    if passed(&steps) {
+        pen.text(
+            [x + SIDE, at + 8.0, inner * 0.5, 17.0],
+            RECORDED,
+            12.0,
+            second,
+            Weight::Regular,
+        );
+        let wide = kit::button_width(CONNECT, None, false);
+        let connect = [right - wide, at, wide, 32.0];
+        pen.button(Ctl::Connect, connect, CONNECT, ButtonKind::Primary, false);
+        let done = kit::button_width(DONE, None, false);
+        pen.button(
+            Ctl::Done,
+            [connect[0] - 8.0 - done, at, done, 32.0],
+            DONE,
+            ButtonKind::Plain,
+            false,
+        );
+    } else {
+        let done = kit::button_width(DONE, None, false);
+        pen.button(
+            Ctl::Done,
+            [right - done, at, done, 32.0],
+            DONE,
+            ButtonKind::Secondary,
+            false,
+        );
+    }
+    at + 32.0 + 13.0 - y
+}
+
+fn spinner(app: &App, pen: &mut Pen<'_>, [x, y]: [f32; 2]) {
+    let turn = app.cx.sheets.test.as_ref().map_or(0.0, |t| {
+        if app.motion_allowed() {
+            (t.started.elapsed().as_millis() % TURN_MS) as f32 / TURN_MS as f32
+        } else {
+            0.0
+        }
+    });
+    for i in 0..8u8 {
+        let angle = (turn + f32::from(i) / 8.0) * std::f32::consts::TAU;
+        let (sin, cos) = angle.sin_cos();
+        let mut color = pen.colors.text;
+        color[3] = 40 + i * 30;
+        pen.stroke(
+            [x + cos * 3.5, y + sin * 3.5],
+            [x + cos * 6.0, y + sin * 6.0],
+            color,
+        );
+    }
+}
+
+pub(super) fn layout(app: &App, scene: Option<&mut UiScene>) -> Vec<(UiRect, Ctl)> {
+    let column = card_column(app);
+    let height = place(app, &mut Pen::new(app, None), column);
+    let mut pen = Pen::new(app, scene);
+    let rect = card_surface(app, &mut pen, height);
+    let start = pen.scene.as_deref().map_or(0, UiScene::len);
+    place(app, &mut pen, rect);
+    if let Some(scene) = pen.scene.as_deref_mut() {
+        scene.clip_from(start, rect);
+    }
+    pen.hits
+}
+
+pub(super) fn hits(app: &App) -> Vec<(UiRect, Ctl)> {
+    layout(app, None)
+}
+
+pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
+    let (steps, failed) = steps(app);
+    let mut out = vec![(None, format!("{}, heading", title_of(app)))];
+    for step in &steps {
+        let state = match step.mark {
+            Mark::Ok => "passed",
+            Mark::Failed => "failed",
+            Mark::NotRun => "not run",
+            Mark::Running => "running",
+            Mark::Waiting => "waiting",
+        };
+        let mut said = format!("{}, {state}", step.title);
+        if let Some(detail) = &step.detail {
+            said = format!("{said}. {}", detail.replace('\n', " "));
+        }
+        out.push((None, said));
+    }
+    if let Some(why) = error_of(app) {
+        out.push((None, why));
+    }
+    if passed(&steps) {
+        out.push((None, RECORDED.to_owned()));
+    }
+    if password_offered(failed) {
+        out.push((None, format!("{ASKS_PASSWORD} {WILL_ASK} {INSTALL_HELPS}")));
+    }
+    for ctl in stops(app) {
+        let words = match ctl {
+            Ctl::InstallThis if has_key(app) => INSTALL_THIS,
+            Ctl::InstallThis => INSTALL_KEY,
+            Ctl::UseAnother => USE_ANOTHER,
+            Ctl::ConnectPane => CONNECT_PANE,
+            Ctl::Connect => CONNECT,
+            _ => DONE,
+        };
+        out.push((Some(ctl), format!("{words}, button")));
+    }
+    out
+}

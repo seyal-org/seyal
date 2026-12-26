@@ -232,7 +232,10 @@ pub(super) fn hit(app: &mut App, hit: Hit) {
         Hit::Button(target, button) => press_button(app, &target, button),
         Hit::NewHost => show(app, json!({"view": "manage", "new_host": true})),
         Hit::Manage => show(app, json!({"view": "manage"})),
-        Hit::SaveThese => show(app, json!({"view": "manage", "page": "hosts"})),
+        Hit::SaveThese => {
+            app.cx.sheets.import_wanted = true;
+            show(app, json!({"view": "manage", "page": "hosts"}));
+        }
         Hit::ChooseConfig => choose_config(app),
     }
 }

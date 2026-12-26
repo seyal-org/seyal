@@ -12,7 +12,7 @@ use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedK
 use super::cards::Card;
 use super::hosts::Host;
 use super::view::{self, Column, How};
-use super::{App, Overlay, UiRect, UiScene, contains, pages, panels};
+use super::{App, Overlay, UiRect, UiScene, contains, pages};
 use crate::app::confirm::{Confirm, Rich};
 
 #[path = "panel_draw.rs"]
@@ -27,7 +27,7 @@ mod tests;
 
 pub(super) use draw::{accessible, accessible_click};
 use fields::{Check, Drafts, Effective, Field, KeyRow, Record};
-pub(super) use menu::open_host_menu;
+pub(super) use menu::{hop_of, open_host_menu};
 
 pub(super) const GO_TO_PANE: &str = "Go to Pane";
 pub(super) const CONNECT: &str = "Connect";
@@ -88,8 +88,6 @@ pub(in crate::app) struct State {
     keys: Vec<KeyRow>,
     menu: Option<menu::Menu>,
     scroll: f32,
-    /// The host and outcome of the last test asked here: whether it passed, and the line.
-    test_line: Option<(String, bool, String)>,
     /// Hosts changed in a way that open panes do not have yet.
     applies: BTreeSet<String>,
 }
@@ -99,6 +97,10 @@ pub(in crate::app) struct State {
 /// The host the panel is about, when it is shown.
 fn shown(app: &App) -> Option<(Host, Record)> {
     view::panel_rect(app)?;
+    // New Host takes the panel's place.
+    if app.cx.sheets.add.is_shown() {
+        return None;
+    }
     let host = view::selected_host(app)?;
     let record = view::record(app, &host.id)?.clone();
     Some((host, record))
@@ -243,7 +245,6 @@ pub(super) fn opened(app: &mut App) {
     let request = app.cx.request.clone();
     let panel = &mut app.cx.panel;
     panel.menu = None;
-    panel.test_line = None;
     panel.effective.clear();
     panel.awaiting = None;
     panel.unlocked.clear();
@@ -485,45 +486,26 @@ fn open_file(app: &mut App, path: &str) {
 }
 
 fn test(app: &mut App, host: &str) {
-    app.cx.panel.test_line = None;
     app.cx_card(Card::Test {
         host_id: host.to_owned(),
     });
 }
 
-/// The answer of a test asked from the panel, shown under its button. False when the panel does
-/// not show that host: the card's own notice says it.
-fn test_answered(app: &mut App, value: &Value) -> bool {
-    let Some(Card::Test { host_id }) = app.cx.card.clone() else {
-        return false;
-    };
-    let up = app.overlay == Overlay::ConnectionsView;
-    if !up || shown(app).is_none_or(|(h, _)| h.id != host_id) || tab_of(app) != 0 {
-        return false;
-    }
-    app.cx.card = None;
-    let line = |v: &Value| panels::plain(v.as_str().unwrap_or(""), 160);
-    let (ok, words) = if let Some(error) = value.get("error") {
-        (false, line(&error["message"]))
-    } else if value["ok"] == true {
-        (true, format!("Reached {}", line(&value["reached"]["host"])))
-    } else {
-        let step = value["checks"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|c| c["ok"] == false);
-        (
-            false,
-            step.map(|c| line(&c["detail"]))
-                .filter(|d| !d.is_empty())
-                .unwrap_or_else(|| "The test failed".to_owned()),
-        )
-    };
-    app.announce(words.clone());
-    app.cx.panel.test_line = Some((host_id, ok, words));
-    app.force_dirty = true;
-    true
+/// Whether a read of an imported host's settings is out.
+pub(super) fn awaiting(app: &App) -> bool {
+    app.cx.panel.awaiting.is_some()
+}
+
+/// The keys `sshkey.list` last answered with.
+pub(super) fn keys(app: &App) -> &[KeyRow] {
+    &app.cx.panel.keys
+}
+
+/// The keyboard goes to the Key field (`Use Another Key…`).
+pub(super) fn focus_key(app: &mut App) {
+    switch_tab(app, 0);
+    view::set_focus(app, Column::Panel);
+    go(app, Stop::Field(Field::Key));
 }
 
 /// A slow read answered. True when it was the panel's alone.
@@ -533,7 +515,6 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             app.cx.panel.keys = fields::keys(value);
             false
         }
-        "host.check" => test_answered(app, value),
         IMPORT_DRY_RUN => {
             // The view's own dry run (its menu) asks for no path.
             let Some((host, alias)) = app.cx.panel.awaiting.clone() else {

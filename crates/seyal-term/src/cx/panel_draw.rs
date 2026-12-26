@@ -21,7 +21,6 @@ use crate::app::tokens;
 const SIDE: f32 = 14.0;
 const HEAD: f32 = 158.0;
 const FOOT: f32 = 49.0;
-const TEST_LINE: f32 = 20.0;
 const GAP: f32 = 12.0;
 const CAP: f32 = 23.0;
 const BOX: f32 = 34.0;
@@ -1014,20 +1013,14 @@ fn more(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], record: &Record, lock
 
 // ---------------------------------------------------------------- footer and the whole
 
-fn footer_height(app: &App, host: &Host) -> f32 {
+fn footer_height(app: &App) -> f32 {
     if app.cx.panel.tab != 0 {
         return 0.0;
     }
-    let line = app
-        .cx
-        .panel
-        .test_line
-        .as_ref()
-        .is_some_and(|(h, ..)| *h == host.id);
-    FOOT + if line { TEST_LINE } else { 0.0 }
+    FOOT
 }
 
-fn footer(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
+fn footer(pen: &mut Pen<'_>, host: &Host, [x, y, w, _]: UiRect) {
     let colors = pen.colors;
     let second = pen.second();
     let line = pen.line();
@@ -1064,37 +1057,14 @@ fn footer(app: &App, pen: &mut Pen<'_>, host: &Host, [x, y, w, h]: UiRect) {
         second,
         Weight::Regular,
     );
-    if let Some((id, ok, words)) = &app.cx.panel.test_line
-        && *id == host.id
-    {
-        let ink = if *ok {
-            colors.status_color(Status::Succeeded)
-        } else {
-            colors.danger
-        };
-        let mark = if *ok { Glyph::Check } else { Glyph::Info };
-        pen.glyph([x + SIDE + 7.0, y + h - 14.0], mark, ink);
-        pen.cut(
-            [x + SIDE + 20.0, y + h - 22.0, w - 2.0 * SIDE - 20.0, 17.0],
-            words,
-            12.0,
-            ink,
-            Weight::Regular,
-        );
-    }
     if open && (pen.ring == Stop::Remove || contains(remove, pen.pointer)) {
         hint(pen, [x + SIDE, y - 16.0, w - 2.0 * SIDE], CLOSE_FIRST);
     }
 }
 
 /// Where the fields scroll.
-fn body_area(app: &App, host: &Host, [x, y, w, h]: UiRect) -> UiRect {
-    [
-        x,
-        y + HEAD,
-        w,
-        (h - HEAD - footer_height(app, host)).max(0.0),
-    ]
+fn body_area(app: &App, [x, y, w, h]: UiRect) -> UiRect {
+    [x, y + HEAD, w, (h - HEAD - footer_height(app)).max(0.0)]
 }
 
 /// Whether `point` is where the host's tab draws, or a menu of the tab is up.
@@ -1104,7 +1074,7 @@ pub(super) fn in_body(app: &App, host: &str, point: [f32; 2]) -> bool {
     };
     shown(app)
         .filter(|(h, _)| h.id == host)
-        .is_some_and(|(h, _)| contains(body_area(app, &h, area), point))
+        .is_some_and(|_| contains(body_area(app, area), point))
 }
 
 /// Lays the panel out in `rect`, drawing when there is a scene. Returns the controls and the
@@ -1132,7 +1102,7 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
         pointer,
     };
     let [x, _, w, _] = rect;
-    let body = body_area(app, &host, rect);
+    let body = body_area(app, rect);
     let mut height = 0.0;
     let start = pen.scene.as_ref().map_or(0, |s| s.len());
     if app.cx.panel.tab == 0 {
@@ -1146,9 +1116,9 @@ fn layout(app: &App, scene: Option<&mut UiScene>, rect: UiRect) -> (Vec<Hit>, f3
     }
     pen.body = false;
     header(app, &mut pen, &host, rect);
-    let foot = footer_height(app, &host);
+    let foot = footer_height(app);
     if foot > 0.0 {
-        footer(app, &mut pen, &host, [x, rect[1] + rect[3] - foot, w, foot]);
+        footer(&mut pen, &host, [x, rect[1] + rect[3] - foot, w, foot]);
     }
     (pen.hits, height)
 }
@@ -1169,8 +1139,8 @@ pub(super) fn rect_of(app: &App, stop: Stop) -> Option<UiRect> {
 /// The control under `point`, and the tab when it is one.
 pub(super) fn stop_at(app: &App, point: [f32; 2]) -> Option<(Stop, usize)> {
     let area = view::panel_rect(app)?;
-    let (host, _) = shown(app)?;
-    let body = body_area(app, &host, area);
+    shown(app)?;
+    let body = body_area(app, area);
     let (hits, _) = layout(app, None, area);
     // A control that cannot be edited now takes no press.
     let live = stops(app);
@@ -1185,11 +1155,11 @@ fn farthest(app: &App) -> f32 {
     let Some(area) = view::panel_rect(app) else {
         return 0.0;
     };
-    let Some((host, _)) = shown(app) else {
+    if shown(app).is_none() {
         return 0.0;
     };
     let (_, height) = layout(app, None, area);
-    (height - body_area(app, &host, area)[3]).max(0.0)
+    (height - body_area(app, area)[3]).max(0.0)
 }
 
 pub(super) fn scroll_by(app: &mut App, by: f32) {
@@ -1203,10 +1173,10 @@ pub(super) fn reveal(app: &mut App) {
     let Some(area) = view::panel_rect(app) else {
         return;
     };
-    let Some((host, _)) = shown(app) else {
+    if shown(app).is_none() {
         return;
     };
-    let body = body_area(app, &host, area);
+    let body = body_area(app, area);
     let (hits, _) = layout(app, None, area);
     let Some(hit) = hits.iter().find(|h| h.stop == stop && h.body) else {
         return;
@@ -1338,11 +1308,6 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
             );
             out.push((Press::Nothing, said, false));
         }
-    }
-    if let Some((id, _, words)) = &app.cx.panel.test_line
-        && *id == host.id
-    {
-        out.push((Press::Nothing, words.clone(), false));
     }
     out.push((
         Press::Stop(Stop::Test),
