@@ -25,6 +25,49 @@ use seyal_protocol::ErrorBody;
 #[cfg(feature = "embedded")]
 use super::{diagnostics, notify, windows};
 
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+const BUNDLED_SERVICE: &str = "Helpers/SeyalService.app/Contents/MacOS/seyal-service";
+
+/// Launch Services must see different bundle identities for the window and service. Keep the
+/// executable unchanged for unbundled builds and when already running in the helper.
+#[cfg(feature = "embedded")]
+fn service_executable(exe: &Path) -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(contents) = exe.parent().and_then(Path::parent)
+        && exe.ends_with("Contents/MacOS/seyal-term")
+        && contents
+            .parent()
+            .is_some_and(|bundle| bundle.extension().is_some_and(|ext| ext == "app"))
+    {
+        return contents.join(BUNDLED_SERVICE);
+    }
+    exe.to_path_buf()
+}
+
+/// A direct invocation of the bundled CLI keeps its PID and exit status across delegation.
+/// In particular, a live handoff predecessor owns and monitors this process.
+#[cfg(all(target_os = "macos", feature = "embedded"))]
+pub(crate) fn dispatch_bundle_role(args: &[String]) -> Result<(), String> {
+    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+    let runs_service = matches!(
+        args.first().map(String::as_str),
+        Some("--service" | "--adopt")
+    );
+    if runs_service {
+        let helper = service_executable(&exe);
+        if helper != exe {
+            use std::os::unix::process::CommandExt;
+            let error = Command::new(&helper)
+                .args(std::env::args_os().skip(1))
+                .exec();
+            return Err(format!("could not start {}: {error}", helper.display()));
+        }
+    } else if exe.ends_with(BUNDLED_SERVICE) {
+        return Err("the bundled service helper requires --service or --adopt".into());
+    }
+    Ok(())
+}
+
 #[derive(Debug)]
 pub(crate) struct ServiceError(String);
 
@@ -155,7 +198,6 @@ fn run_on_socket(
         return Err("session names are 1-32 letters, digits, '-' or '_'".into());
     }
     detach_from_terminal();
-    crate::app::macos_menu::hide_from_dock();
     eprintln!(
         "seyal service {} starting on {}",
         env!("CARGO_PKG_VERSION"),
@@ -317,7 +359,8 @@ fn ensure_on_socket(name: Option<&str>, socket: PathBuf) -> Result<PathBuf, Serv
         #[cfg(feature = "embedded")]
         {
             let exe = std::env::current_exe().map_err(|e| ServiceError(e.to_string()))?;
-            match client.call("handoff.live", json!({"exe": exe})) {
+            let successor = service_executable(&exe);
+            match client.call("handoff.live", json!({"exe": successor})) {
                 Ok(_) => {}
                 Err(ClientError::Link(_) | ClientError::OutcomeUnknown(_)) => {
                     crate::trace::mark("service_handoff_outcome_unknown");
@@ -390,7 +433,8 @@ fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> 
         .append(true)
         .open(&log)
         .map_err(io)?;
-    let mut cmd = Command::new(std::env::current_exe().map_err(io)?);
+    let exe = service_executable(&std::env::current_exe().map_err(io)?);
+    let mut cmd = Command::new(&exe);
     cmd.arg("--service");
     if let Some(name) = name {
         cmd.args(["--session", name]);
@@ -401,7 +445,7 @@ fn start_detached(name: Option<&str>, socket: &Path) -> Result<PathBuf, String> 
         .stderr(out)
         .process_group(0)
         .spawn()
-        .map_err(io)?;
+        .map_err(|error| format!("could not start {}: {error}", exe.display()))?;
     crate::trace::mark("service_spawned");
     let deadline = Instant::now() + Duration::from_secs(15);
     while Instant::now() < deadline {
@@ -535,6 +579,17 @@ mod tests {
         thread,
         time::{Duration, Instant},
     };
+
+    #[cfg(all(target_os = "macos", feature = "embedded"))]
+    #[test]
+    fn routes_only_the_bundled_window_executable_to_the_service_helper() {
+        let bundle = Path::new("/tmp/Seyal Dev.app/Contents");
+        let helper = bundle.join(BUNDLED_SERVICE);
+        assert_eq!(service_executable(&bundle.join("MacOS/seyal-term")), helper);
+        assert_eq!(service_executable(&helper), helper);
+        let standalone = Path::new("/tmp/target/release/seyal-term");
+        assert_eq!(service_executable(standalone), standalone);
+    }
 
     #[cfg(feature = "embedded")]
     fn mock_legacy_service(

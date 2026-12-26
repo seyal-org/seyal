@@ -15,7 +15,7 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 
-On macOS, the background service has no Dock or app-switcher entry of its own. If your version shows one after you quit, do not quit it: that stops the service and ends your shells. (The hidden entry is **Not in release 2026.12.16**.)
+On macOS, a newly started background service stays out of the Dock and app switcher. Reopen Seyal from Finder or the Dock to return to the same shells. This applies after the previous service hands off or stops. (**Not in release 2026.12.16**.) If an older service still appears in the Dock, quitting that entry ends its shells.
 
 ## Confirm a pane, tab, or workspace close
 
