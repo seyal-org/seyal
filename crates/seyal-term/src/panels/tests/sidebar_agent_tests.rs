@@ -486,7 +486,7 @@ fn an_agent_row_has_three_lines_and_its_state_word_stays_when_hovered() {
             "{words:?}"
         );
         assert!(
-            words.iter().any(|w| w == "Needs input"),
+            words.iter().any(|w| w == "Needs you"),
             "the state word stays on a hovered row: {words:?}"
         );
     }
@@ -505,7 +505,7 @@ fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered
     let rect = [0.0, 0.0, 210.0, 700.0];
     let cases = [
         (Dot::Approval, "Needs you"),
-        (Dot::Blocked, "Needs input"),
+        (Dot::Blocked, "Needs you"),
         (Dot::Working, "Working"),
         (Dot::Background, "Background"),
         (Dot::Failed, "Failed"),
@@ -551,7 +551,7 @@ fn an_agents_tab_reads_the_same_word_as_its_agent_row() {
         ("working", false, Value::Null, "Working"),
         ("idle", false, json!({"kind":"background"}), "Background"),
         ("blocked", false, json!({"kind":"approval"}), "Needs you"),
-        ("blocked", false, json!({"kind":"input"}), "Needs input"),
+        ("blocked", false, json!({"kind":"input"}), "Needs you"),
     ];
     for (agent_state, unseen, wait, word) in cases {
         let mut state = agents_across_tabs();
@@ -686,6 +686,11 @@ fn a_tab_is_spoken_with_its_full_background_wording_and_count() {
         Some("Approval".to_owned())
     );
     assert_eq!(Status::Approval.tag(), "Needs you");
+    assert_eq!(
+        state.tab_spoken_word(&tab(Some(Status::AwaitingInput))),
+        Some("Needs input".to_owned())
+    );
+    assert_eq!(Status::AwaitingInput.tag(), "Needs you");
     // The short tag is for the visible pill only.
     assert_eq!(Status::Background(Some(3)).tag(), "Background");
 }

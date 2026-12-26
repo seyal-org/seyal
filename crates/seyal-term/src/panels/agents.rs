@@ -563,13 +563,13 @@ impl PanelsState {
     }
 
     /// The word a screen reader gets for a tab: its row's word, but in the full wording the short
-    /// tag drops, as a workspace is spoken: an approval is "Approval" and a background wait keeps
+    /// tag drops: an approval or question names the kind of attention and a background wait keeps
     /// its count ("Waiting on background (3)").
     pub(in crate::app) fn tab_spoken_word(&self, tab: &super::navigator::TabRow) -> Option<String> {
         let (status, word) = self.tab_word(tab)?;
         Some(match (status, tab.status) {
             (Status::Background(_), Some(reported @ Status::Background(_))) => reported.label(),
-            (Status::Background(_) | Status::Approval, _) => status.label(),
+            (Status::Background(_) | Status::Approval | Status::AwaitingInput, _) => status.label(),
             _ => word,
         })
     }
@@ -612,7 +612,12 @@ impl PanelsState {
         match item {
             Item::Agent(index) => {
                 let agent = self.activity.agents.get(index)?;
-                let state = chip_word(agent).0;
+                let (word, status) = chip_word(agent);
+                let state = if status.needs_you() {
+                    status.label()
+                } else {
+                    word
+                };
                 let detail = self.agent_detail(agent);
                 let path = self.agent_path(agent);
                 let parent = agent
