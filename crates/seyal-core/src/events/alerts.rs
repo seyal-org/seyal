@@ -74,7 +74,10 @@ pub struct Store {
     list: VecDeque<Value>,
     next: u64,
     muted: Vec<String>,
-    focus: HashMap<String, String>,
+    /// Client (window) id -> (tab it is showing, the connection id that reported it). The
+    /// connection id lets a dead window's focus be dropped when its socket closes (#536), so
+    /// alerts for that tab are not muted forever.
+    focus: HashMap<String, (String, Option<String>)>,
     /// The kind last raised per agent, until it moves to another state.
     last: HashMap<String, String>,
     held: HashMap<&'static str, u64>,
@@ -90,6 +93,16 @@ impl Store {
 
 pub(crate) fn handles(m: &str) -> bool {
     SPECS.iter().any(|s| s.name == m)
+}
+
+/// A window's socket closed: drop any focus entry it reported, so alerts for the tab it was
+/// showing resume (#536). Without this a window that ends while showing a tab mutes that tab's
+/// alerts for every client, for good.
+pub(crate) fn forget_connection(rt: &Arc<Runtime>, conn: &str) {
+    rt.alerts
+        .locked()
+        .focus
+        .retain(|_, (_, c)| c.as_deref() != Some(conn));
 }
 
 pub(crate) fn call(rt: &Arc<Runtime>, m: &str, p: Value) -> Option<CallResult> {
@@ -200,7 +213,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     if !st.focus.contains_key(&client) && st.focus.len() >= MAX_CLIENTS {
                         return Err(err("busy", "too many focused clients"));
                     }
-                    st.focus.insert(client, tab.clone());
+                    let conn = crate::runtime::state::current_ctx()
+                        .and_then(|c| c["client"].as_str().map(String::from));
+                    st.focus.insert(client, (tab.clone(), conn));
                     // Looking at a tab is seeing what it raised.
                     drop(st);
                     dispatch(rt, "alert.ack", json!({"tab": tab})).map(|_| json!({"focused": true}))
@@ -417,7 +432,7 @@ fn raise(rt: &Runtime, ev: &Event) {
         Some("subagent")
     } else if tab
         .as_ref()
-        .is_some_and(|t| st.focus.values().any(|f| f == t))
+        .is_some_and(|t| st.focus.values().any(|(f, _)| f == t))
     {
         Some("focused")
     } else if st.last.get(&key).is_some_and(|k| k == kind) {
@@ -530,6 +545,31 @@ mod tests {
         let st = rt.alerts.locked();
         assert!(st.list.is_empty());
         assert_eq!(st.pending.len(), 1);
+    }
+
+    /// #536: a window that ends while showing a tab must not mute that tab's alerts for good.
+    /// When the window's connection closes, its focus entry is dropped and alerts resume.
+    #[test]
+    fn a_dead_windows_focus_is_dropped_when_its_connection_closes() {
+        let rt = Runtime::new();
+        // A window on connection "c7" reports it is showing tab "t1".
+        crate::runtime::state::with_ctx(json!({"client": "c7", "origin": "socket"}), || {
+            rt.call("alert.focus", json!({"client": "win-1", "tab": "t1"}))
+                .unwrap();
+        });
+        assert!(
+            rt.alerts.locked().focus.values().any(|(t, _)| t == "t1"),
+            "the focus was not recorded"
+        );
+        // Another window's socket closing leaves win-1's focus alone.
+        forget_connection(&rt, "c9");
+        assert!(rt.alerts.locked().focus.values().any(|(t, _)| t == "t1"));
+        // win-1's own socket closes: its focus entry goes, so t1's alerts are no longer muted.
+        forget_connection(&rt, "c7");
+        assert!(
+            rt.alerts.locked().focus.is_empty(),
+            "the dead window's focus stayed behind"
+        );
     }
 
     fn alert_kinds(rt: &Runtime) -> Vec<String> {

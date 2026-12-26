@@ -375,6 +375,15 @@ pub struct New {
     pub overlap: Option<String>,
 }
 
+/// Drops one-shot schedules that have finished (they never run again), so `MAX_SCHEDULES` bounds
+/// the schedules that can still fire. Without this, 64 fired one-shot timers block every new
+/// schedule for good. A periodic schedule is kept even when stopped so its history stays visible;
+/// only one-shots, which naturally pile up, are reclaimed, and only when the cap is reached.
+fn evict_finished_oneshots(d: &mut Data) {
+    d.schedules
+        .retain(|s| !(s.every_ms.is_none() && s.stopped.is_some()));
+}
+
 pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
     let scope = check_action(rt, &n.action, &n.params)?;
     let now = now_ms();
@@ -401,6 +410,9 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
     }
     let mut g = rt.automation_file().edit()?;
     if g.sched.schedules.len() >= MAX_SCHEDULES {
+        evict_finished_oneshots(&mut g.sched);
+    }
+    if g.sched.schedules.len() >= MAX_SCHEDULES {
         return Err(err("limit", "too many schedules"));
     }
     g.sched.next += 1;
@@ -423,6 +435,9 @@ pub fn add(rt: &Arc<Runtime>, n: New) -> CallResult {
         .automation_file()
         .edit()
         .inspect_err(|_| withdraw_request(rt, request.as_deref()))?;
+    if g.sched.schedules.len() >= MAX_SCHEDULES {
+        evict_finished_oneshots(&mut g.sched);
+    }
     if g.sched.schedules.len() >= MAX_SCHEDULES {
         drop(g);
         withdraw_request(rt, request.as_deref());
@@ -859,7 +874,13 @@ pub fn tick(rt: &Arc<Runtime>, now: u64, wait: bool) -> Value {
             None
         };
         if let Some(o) = early {
-            finish(rt, &s, &o, None, now, missed);
+            // A one-shot that is due but not yet approved must not be consumed: `finish` would
+            // mark it finished (every_ms is None) and it would never run. Leave it pending so it
+            // fires once approved; periodic schedules and other skips record and reschedule.
+            let unapproved_oneshot = o["skipped"] == "needs approval" && s.every_ms.is_none();
+            if !unapproved_oneshot {
+                finish(rt, &s, &o, None, now, missed);
+            }
             ran.push(json!({"schedule": s.id, "outcome": o}));
             continue;
         }
@@ -1066,6 +1087,70 @@ mod tests {
         let after = state(&rt, &id);
         assert_eq!(after.0.as_deref(), Some("finished"));
         assert_eq!(after.2, 1);
+    }
+
+    /// A one-shot whose action needs approval and is not approved by its due time must stay
+    /// pending (not be marked finished), so it still fires once approved rather than never.
+    #[test]
+    fn an_unapproved_one_shot_is_not_finished_at_its_due_time() {
+        let rt = Runtime::with_state(None);
+        let at = now_ms() + 1000;
+        let id = rt
+            .call(
+                "schedule.add",
+                json!({"name": "once", "action": "session.close", "params": {"session": "s1"}, "at_ms": at}),
+            )
+            .unwrap()["schedule"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        // Due, but never approved: ticking past the due time must not consume it.
+        let out = tick(&rt, at + 1_000_000, true);
+        assert_eq!(
+            out["ran"][0]["outcome"]["skipped"], "needs approval",
+            "{out}"
+        );
+        let (stopped, next, runs) = state(&rt, &id);
+        assert_eq!(stopped, None, "an unapproved one-shot was marked finished");
+        assert_eq!(runs, 0);
+        assert_eq!(next, at, "its due time moved, so it will never fire");
+    }
+
+    /// Finished one-shot schedules never run again; they are reclaimed when the cap is reached, so
+    /// a table full of fired one-shots no longer blocks every new schedule.
+    #[test]
+    fn finished_one_shots_are_evicted_so_the_cap_bounds_live_schedules() {
+        let rt = Runtime::with_state(None);
+        {
+            let mut g = rt.automation_file().d.locked();
+            for i in 0..MAX_SCHEDULES {
+                g.sched.schedules.push(Sched {
+                    id: format!("old{i}"),
+                    every_ms: None,
+                    stopped: Some("finished".into()),
+                    ..Default::default()
+                });
+            }
+        }
+        let at = now_ms() + 1000;
+        let r = rt.call(
+            "schedule.add",
+            json!({"name": "new", "action": "session.list", "params": {}, "at_ms": at}),
+        );
+        assert!(
+            r.is_ok(),
+            "a full table of fired one-shots blocked a new schedule: {r:?}"
+        );
+        let g = rt.automation_file().d.locked();
+        assert!(
+            g.sched.schedules.iter().all(|s| s.stopped.is_none()),
+            "a finished one-shot was kept"
+        );
+        assert_eq!(
+            g.sched.schedules.len(),
+            1,
+            "only the live schedule should remain"
+        );
     }
 
     /// A firing whose pool task started before shutdown holds an admission, so its action is not

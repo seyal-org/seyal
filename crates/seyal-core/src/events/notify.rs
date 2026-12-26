@@ -9,7 +9,7 @@
 //! A notice carries a generic title, the type, the id of the exact request/agent/job (so the
 //! receiving side can open exactly that item through an authenticated client), and one short
 //! redacted line. Terminal output, request `detail` and parameters are never included. Each
-//! (type, id, state) is delivered once.
+//! event is delivered once per run (deduped by the event's log sequence, not by a reusable id).
 
 use crate::sync::LockExt;
 use std::{
@@ -76,7 +76,11 @@ pub struct Data {
     pub enabled: bool,
     pub types: Vec<String>,
     pub provider: Option<ProviderCfg>,
-    #[serde(default)]
+    /// Which events this run has already delivered, so one event is never sent twice. Kept only
+    /// for this run (never persisted): an event's durable identity is its log sequence, which a
+    /// restart resets, and request/agent ids are reused across restarts — persisting it would
+    /// suppress a later, distinct notification whose id happened to repeat.
+    #[serde(skip)]
     pub seen: VecDeque<String>,
     #[serde(default)]
     pub log: VecDeque<Value>,
@@ -303,9 +307,12 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
         if !n.types.iter().any(|t| t == kind) {
             return;
         }
-        let key = format!("{kind}:{id}:{state}");
+        // Keyed by the event's durable identity (its log sequence), not by a name or id that
+        // repeats: a later, distinct blocked/done/approval for the same agent or request is its
+        // own event and is delivered, while the very same event is never delivered twice.
+        let key = format!("{kind}:{id}:{state}:{}", ev.seq);
         if n.seen.contains(&key) {
-            return; // never deliver the same item and state twice
+            return; // never deliver the same event twice (this run only)
         }
         n.seen.push_back(key);
         while n.seen.len() > MAX_SEEN {
@@ -337,6 +344,41 @@ pub(crate) fn deliver(rt: &Runtime, ev: &Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The dedupe record is kept only for this run: persisting it would, after a restart that
+    /// reuses an id, suppress a genuinely new notification.
+    #[test]
+    fn the_seen_set_is_not_persisted() {
+        let mut d = Data::default();
+        d.seen.push_back("job_finished:j1:finished:1".into());
+        let v = serde_json::to_value(&d).unwrap();
+        assert!(v.get("seen").is_none(), "seen was serialized");
+        let back: Data = serde_json::from_value(v).unwrap();
+        assert!(back.seen.is_empty(), "seen came back from disk");
+    }
+
+    /// A later, distinct event with the same (type, id, state) is its own event and is delivered;
+    /// only the very same event (same log sequence) is suppressed.
+    #[test]
+    fn a_distinct_later_event_with_a_reused_id_is_not_suppressed() {
+        let rt = Runtime::new();
+        rt.call(
+            "notify.config",
+            json!({"provider": {"kind": "command", "argv": ["/bin/true"]},
+                "types": ["job_finished"], "enabled": true}),
+        )
+        .unwrap();
+        let ev = |seq| Event {
+            seq,
+            kind: "job.finished".into(),
+            data: json!({"job": "j1"}),
+        };
+        deliver(&rt, &ev(1));
+        deliver(&rt, &ev(1)); // the very same event again: suppressed
+        deliver(&rt, &ev(2)); // a later, distinct finish of the same job: delivered
+        let seen = rt.more.core.d.locked().notify.seen.len();
+        assert_eq!(seen, 2, "a distinct later event was wrongly deduped");
+    }
 
     #[test]
     fn provider_config_is_validated() {

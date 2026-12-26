@@ -9,6 +9,10 @@ type R<T> = Result<T, String>;
 
 pub(crate) const MAX_DIFF: usize = 256 * 1024;
 
+/// Cap for the small `.git` pointer/`HEAD` files read directly: they are a line or two, and a
+/// repository a stranger controls must not be able to make this read hang or grow unbounded.
+const GIT_META_CAP: u64 = 4096;
+
 /// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
 /// nothing the repository defines is run. A detached head shows its short commit.
 pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
@@ -20,7 +24,10 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         let git_dir = if meta.is_dir() {
             dot
         } else if meta.is_file() {
-            let text = std::fs::read_to_string(&dot).ok()?;
+            // A repository is a tree a stranger may control: a `.git` that is a symlink to
+            // `/dev/zero` or a FIFO must never be read through (it would hang or exhaust memory).
+            let text = crate::private::read_regular(&dot, GIT_META_CAP)
+                .and_then(|b| String::from_utf8(b).ok())?;
             let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
             let target = Path::new(target);
             if target.is_absolute() {
@@ -31,7 +38,8 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         } else {
             continue;
         };
-        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+        let head = crate::private::read_regular(&git_dir.join("HEAD"), GIT_META_CAP)
+            .and_then(|b| String::from_utf8(b).ok())?;
         let head = head.trim();
         let branch = match head.strip_prefix("ref: ") {
             Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
@@ -522,6 +530,35 @@ mod tests {
         )
         .unwrap();
         d
+    }
+
+    /// SEC-021 residual: a repository a stranger controls must not make `repo_of` hang or grow
+    /// unbounded. A `.git/HEAD` that is a symlink to `/dev/zero`, or a FIFO, is refused (read
+    /// bounded, never followed into a device, never blocking on a pipe).
+    #[test]
+    fn repo_of_never_reads_a_volatile_head_through() {
+        let d = crate::test_support::root().join(format!("syvhead{}-{}", std::process::id(), {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }));
+        let _ = crate::test_support::remove_own(&d);
+        let git = d.join(".git");
+        fs::create_dir_all(&git).unwrap();
+        // HEAD -> /dev/zero: following it would read without end; O_NOFOLLOW refuses the link.
+        std::os::unix::fs::symlink("/dev/zero", git.join("HEAD")).unwrap();
+        assert_eq!(repo_of(&d), None, "a /dev/zero HEAD link was read through");
+        // HEAD a FIFO: opening it blocks with no writer; O_NONBLOCK and the regular-file check
+        // refuse it. (Skipped where the platform cannot make a FIFO.)
+        fs::remove_file(git.join("HEAD")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(git.join("HEAD"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if made {
+            assert_eq!(repo_of(&d), None, "a FIFO HEAD was opened");
+        }
+        let _ = crate::test_support::remove_own(&d);
     }
 
     #[test]

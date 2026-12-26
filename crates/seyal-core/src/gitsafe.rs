@@ -511,7 +511,9 @@ fn submodule_gitdir(sub_top: &Path) -> Option<PathBuf> {
     if m.is_dir() {
         return Some(dot);
     }
-    let t = std::fs::read_to_string(&dot).ok()?;
+    // A submodule's `.git` is a tree a stranger may control: read it bounded and never through a
+    // FIFO or device (a link to `/dev/zero` would otherwise hang or exhaust memory).
+    let t = crate::private::read_regular(&dot, 4096).and_then(|b| String::from_utf8(b).ok())?;
     let p = PathBuf::from(t.lines().next()?.strip_prefix("gitdir:")?.trim());
     Some(if p.is_absolute() { p } else { sub_top.join(p) })
 }
@@ -1145,16 +1147,20 @@ fn content_stamp(p: &Path) -> [u8; 32] {
         // git's parsing is not repeated here: only the plainest content (one line without CR or
         // NUL, an optional final newline) is followed. Anything else, or a path that does not
         // resolve, is never cached: git is asked again on every read.
-        let named = match std::fs::read(p) {
-            Ok(b) => {
+        // Read the pointer bounded and never through a FIFO or device (a `commondir` that is a
+        // link to `/dev/zero`, or a FIFO, would otherwise hang or exhaust memory here). A genuinely
+        // absent file means "no pointer"; anything present but unreadable this way is treated as
+        // volatile (git is asked again) rather than cached.
+        let named = match crate::private::read_regular(p, 4096) {
+            Some(b) => {
                 let line = b.strip_suffix(b"\n").unwrap_or(&b);
                 if line.is_empty() || line.iter().any(|c| matches!(c, b'\r' | b'\n' | 0)) {
                     return volatile_stamp();
                 }
                 Some(admin.join(std::ffi::OsStr::from_bytes(line)))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return volatile_stamp(),
+            None if p.symlink_metadata().is_err() => None,
+            None => return volatile_stamp(),
         };
         for q in [Some(admin.to_path_buf()), named] {
             match q.map(std::fs::canonicalize) {
