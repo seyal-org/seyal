@@ -484,12 +484,17 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.health.update(Instant::now(), health.as_ref()) {
                     self.force_dirty = true;
                 }
+                if let Some(health) = health {
+                    self.observe_service_interruption(health["service_interruption"].as_str());
+                }
             }
             UserEvent::OsAppearance(dark) => {
                 self.apply_os_appearance(dark);
             }
-            UserEvent::Continuity(data) => {
-                if let Some(data) = data {
+            UserEvent::Continuity(restarts, data) => {
+                if restarts == self.rt.restarts()
+                    && let Some(data) = data
+                {
                     if self.restore_notices.update(&data["sessions"]) {
                         self.force_dirty = true;
                     }
@@ -743,9 +748,20 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.health_pending = true;
             let rt = self.rt.clone();
+            let presented = self.presented_interruption().map(str::to_owned);
             std::thread::spawn(move || {
                 let health = health_banner::read(|m| rt.call_background(m, json!({})).ok());
-                let _ = proxy.send_event(UserEvent::Continuity(restore_poll(&rt)));
+                // Retry if the acknowledgment sent on presentation did not reach Core.
+                if let Some(boot) = presented
+                    && health
+                        .as_ref()
+                        .and_then(|h| h["service_interruption"].as_str())
+                        == Some(boot.as_str())
+                {
+                    restore_flow::acknowledge_interruption(&rt, &boot);
+                }
+                let restarts = rt.restarts();
+                let _ = proxy.send_event(UserEvent::Continuity(restarts, restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }

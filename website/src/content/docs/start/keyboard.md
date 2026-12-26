@@ -20,7 +20,7 @@ description: "Find the default shortcuts and inspect your effective bindings."
 | Open or close the [Connections view](/terminal/connecting-machines/#the-connections-view) (**Not in release 2026.12.16**) | Cmd+Option+Shift+K |
 | View activity. The development branch opens the right panel’s Activity view (**Not in release 2026.12.16**). | Cmd+Option+0 |
 | [Undo a pane close](/terminal/session-state/) | Cmd+Shift+T or Cmd+P |
-| [Quit Seyal](/terminal/session-state/). In release 2026.12.16, the app exits and leaves the background service running. On the development branch, `quit.behavior = "ask"` stops the service without a dialog if the running list is empty, even if background work was filtered out. Use `"keep"` to leave work running. (**Not in release 2026.12.16** applies to `quit.behavior`.) | Cmd+Q |
+| [Quit Seyal](/terminal/session-state/). In release 2026.12.16, the app exits and leaves the service running. On the development branch, `quit.behavior = "ask"` keeps idle shells running and asks what to do when work is active. (**Not in release 2026.12.16** applies to `quit.behavior`.) | Cmd+Q |
 | Rename the pane / tab / workspace | Ctrl+Shift+F2 / Ctrl+Shift+F3 / Ctrl+Shift+F4 |
 | Show changes / files | Cmd+Shift+G / Cmd+Shift+O |
 | Jump to a blocked agent. Panes with pending requests also count on the development branch (**Not in release 2026.12.16**). | Cmd+J |

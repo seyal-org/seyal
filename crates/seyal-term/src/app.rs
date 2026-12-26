@@ -468,7 +468,7 @@ enum UserEvent {
     /// Desktop appearance from a probe that ran off the UI thread.
     OsAppearance(Option<bool>),
     /// `session.list`, read with the health poll, for the restored strips.
-    Continuity(Option<Value>),
+    Continuity(u64, Option<Value>),
     /// The service was stopped on purpose; there is nothing left to show.
     ServiceStopped,
     RuntimeEvents(Value),
@@ -690,9 +690,9 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
-    /// The service ran again while this window was open: its shells ended (#147). Until a key or
-    /// click.
-    service_restarted: bool,
+    /// An unexpected service restart, dismissible after its banner was presented.
+    service_interruption: Option<restore_flow::InterruptionNotice>,
+    scene_interruption: Option<String>,
     /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until

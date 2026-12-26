@@ -344,9 +344,9 @@ impl App {
         self.refresh_menu();
         let restarts = self.rt.restarts();
         if restarts != self.seen_restarts {
-            // A different service run: its terminals are new ones, whatever their ids.
+            // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
-            self.service_restarted = true;
+            self.restore_notices = restore_notice::Notices::default();
             self.themed_sessions.clear();
             self.pane_sizes.clear();
             self.generation.clear();
@@ -919,9 +919,7 @@ impl App {
                     .or(self.update_notice.as_deref())
             }
         });
-        if let Some(message) = banner {
-            chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
-        }
+        let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         self.recovery_refresh();
         popover::draw_pane_close(self, &mut chrome, &geometry);
@@ -1036,6 +1034,7 @@ impl App {
             self.cell_offsets = cell_offsets;
             self.underlay = underlay;
             self.chrome = chrome;
+            self.scene_interruption = scene_interruption;
             self.cursor_transform = cursor_transform;
             self.screen = Some(s);
             if let Some(pane) = accessible_panes.iter().find(|pane| pane.id == self.focused)
@@ -1396,6 +1395,7 @@ impl App {
         let swap_fade = self.fading_in();
         let popover_origin = self.popover_origin;
         let mut clipped = false;
+        let mut presented = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
                 w,
@@ -1414,11 +1414,15 @@ impl App {
                 },
                 &mut self.profiler,
             ) {
-                Ok(()) => clipped = g.painter.approval_clipped(),
+                Ok(did_present) => {
+                    presented = did_present;
+                    clipped = g.painter.approval_clipped();
+                }
                 Err(e) => eprintln!("terminal frame failed: {e}"),
             }
         }
         self.note_frame_clipped(clipped);
+        self.acknowledge_presented_interruption(presented);
         self.profiler.frame_end();
     }
 }

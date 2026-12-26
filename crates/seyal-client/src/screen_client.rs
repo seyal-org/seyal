@@ -330,6 +330,11 @@ fn set_connected(shared: &Shared, up: bool) {
     }
 }
 
+/// The first valid epoch establishes the baseline. Only a different observed epoch is a restart.
+fn observe_epoch(previous: &mut Option<u64>, next: u64) -> bool {
+    previous.replace(next).is_some_and(|old| old != next)
+}
+
 /// One `screen.sync` call for `sessions`; applies what comes back. Err: the connection failed.
 fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64) -> Result<bool> {
     let held: Vec<Value> = {
@@ -354,11 +359,15 @@ fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64)
     {
         let mut e = shared.epoch.locked();
         let mut m = shared.mirrors.locked();
-        if *e != new_epoch {
+        if let Some(next) = new_epoch
+            && *e != Some(next)
+        {
             // A different service run: every held generation is meaningless.
             m.clear();
-            *e = new_epoch;
-            shared.restarts.fetch_add(1, Ordering::Relaxed);
+            if observe_epoch(&mut e, next) {
+                shared.restarts.fetch_add(1, Ordering::Relaxed);
+                changed = true;
+            }
         }
         for frame in answer["frames"].as_array().into_iter().flatten() {
             let Some(id) = frame["session"].as_str() else {
@@ -390,4 +399,19 @@ fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64)
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(answer["pending"].as_bool().unwrap_or(false))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::observe_epoch;
+
+    #[test]
+    fn only_a_change_after_first_contact_counts_as_a_restart() {
+        let mut epoch = None;
+        assert!(!observe_epoch(&mut epoch, 123));
+        assert_eq!(epoch, Some(123));
+        assert!(!observe_epoch(&mut epoch, 123));
+        assert!(observe_epoch(&mut epoch, 456));
+        assert!(!observe_epoch(&mut epoch, 456));
+    }
 }

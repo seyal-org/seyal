@@ -4,7 +4,10 @@
 //! instructions (`instructions`): a folder holding `SKILL.md`, or a block inside a file. Nothing
 //! here names a kind. Placement is diff-first: without `confirm` nothing is written.
 
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use serde_json::{Value, json};
 
@@ -29,7 +32,7 @@ pub(crate) fn guide() -> String {
 }
 
 /// Where `profile` puts the guide for the home directory `home`.
-fn target(home: &std::path::Path, profile: &Instructions) -> PathBuf {
+fn target(home: &Path, profile: &Instructions) -> PathBuf {
     let mut p = home.to_path_buf();
     p.extend(&profile.path);
     if profile.mode == "skill_dir" {
@@ -338,19 +341,58 @@ impl Runtime {
 /// sits beside it.
 fn mcp_launch() -> Option<Vec<String>> {
     let exe = std::env::current_exe().ok()?;
-    let beside = std::fs::canonicalize(&exe)
+    term_mcp_launch(&exe)
+}
+
+fn term_mcp_launch(exe: &Path) -> Option<Vec<String>> {
+    let beside = std::fs::canonicalize(exe)
         .ok()?
         .with_file_name("seyal-mcp")
         .exists();
     let app = exe
         .file_name()
         .is_some_and(|n| n.to_string_lossy().starts_with("seyal-term"));
-    (!beside && app).then(|| vec![exe.to_string_lossy().into_owned(), "--mcp".into()])
+    if beside || !app {
+        return None;
+    }
+    // The bundled service only accepts service arguments. Its sibling link names the outer app.
+    if exe.ends_with("SeyalService.app/Contents/MacOS/seyal-term-service") {
+        return crate::integrations::app_launch(&exe.with_file_name("seyal-term")).ok();
+    }
+    Some(vec![exe.to_string_lossy().into_owned(), "--mcp".into()])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_launch_resolves_a_sibling_link_to_the_window_executable() {
+        let root = crate::test_support::unique_dir("mcp-bundle");
+        let window = root.join("seyal-term");
+        std::fs::File::create(&window).unwrap();
+        let helper = root.join("SeyalService.app/Contents/MacOS");
+        std::fs::create_dir_all(&helper).unwrap();
+        let service = helper.join("seyal-term-service");
+        std::fs::File::create(&service).unwrap();
+        assert_eq!(term_mcp_launch(&service), None);
+        std::os::unix::fs::symlink(&window, helper.join("seyal-term")).unwrap();
+        assert_eq!(
+            term_mcp_launch(&service),
+            Some(crate::integrations::app_launch(&window).unwrap())
+        );
+        std::fs::File::create(helper.join("seyal-mcp")).unwrap();
+        assert_eq!(term_mcp_launch(&service), None);
+        let standalone = root.join("seyal-term-beta");
+        std::fs::File::create(&standalone).unwrap();
+        assert_eq!(
+            term_mcp_launch(&standalone),
+            Some(vec![
+                standalone.to_string_lossy().into_owned(),
+                "--mcp".into()
+            ])
+        );
+    }
 
     fn block() -> Instructions {
         Instructions {
