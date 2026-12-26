@@ -701,3 +701,79 @@ fn return_on_a_dropdown_or_the_disclosure_opens_it_and_saves_nothing() {
     press_return(&mut app);
     assert_eq!(acted(&app), ["host.add", "remote.open_session"]);
 }
+
+/// Nothing a person pastes into New Host is cut to fit and then saved.
+#[test]
+fn new_host_never_saves_a_cut_line() {
+    let mut app = form(stub(), None);
+    let long = format!("ssh ops@h.example echo {}", "x".repeat(4100));
+    app.cx_text(&long);
+    assert_eq!(app.cx.sheets.add.draft.address, long);
+    app.cx.sheets.focus = Some(Ctl::Save);
+    app.cx_key(
+        &winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+        None,
+    );
+    assert!(acted(&app).is_empty());
+    assert!(
+        drawn(&app).iter().any(|t| t.contains("Too long")),
+        "{:?}",
+        drawn(&app)
+    );
+    // A field with its own limit takes all of a paste or none of it.
+    let mut app = form(stub(), None);
+    app.cx.sheets.focus = Some(Ctl::Name);
+    app.cx_text("web");
+    app.cx_text(&"y".repeat(600));
+    assert_eq!(super::new_host::value(&app.cx.sheets.add, Ctl::Name), "web");
+    assert!(drawn(&app).iter().any(|t| t.contains("Too long")));
+}
+
+/// The reply of a request this card is not waiting for.
+fn stale(mut reply: Value, owner: &str) -> Value {
+    reply["cx_asked"] = crate::app::cx::requests::tag(owner, 0);
+    reply
+}
+
+#[test]
+fn a_late_test_or_key_reply_is_not_shown_on_a_later_card() {
+    let mut app = testing();
+    let earlier = stale(check_reply(Some(2), "from the earlier run"), "check");
+    app.cx_answered("host.check", &earlier);
+    assert!(!page(&app).contains("from the earlier run"));
+    app.cx_answered("host.check", &check_reply(None, "fine"));
+    assert!(page(&app).contains("Ready: Linux on x86_64"));
+
+    let mut app = testing();
+    app.cx_answered("host.check", &check_reply(Some(2), "denied"));
+    app.cx_card(Card::InstallKey {
+        host_id: "h1".into(),
+        key: Some("/home/x/.ssh/id_ed25519".into()),
+    });
+    let preview = |command: &str| json!({"command": command, "fingerprint": "SHA256:x"});
+    app.cx_answered(
+        "host.install_key",
+        &stale(preview("earlier-command"), "key"),
+    );
+    assert!(!drawn(&app).iter().any(|t| t.contains("earlier-command")));
+    app.cx_answered("host.install_key", &preview("this-command"));
+    assert!(
+        drawn(&app).iter().any(|t| t.contains("this-command")),
+        "{:?}",
+        drawn(&app)
+    );
+}
+
+#[test]
+fn a_late_export_is_not_shown_for_another_selection() {
+    let mut app = form(stub(), None);
+    crate::app::cx::cards::import::open_export(&mut app, vec!["h1".into()]);
+    let text = |t: &str| json!({"text": t, "refused": []});
+    app.cx_answered(
+        "host.export_ssh_config",
+        &stale(text("Host earlier"), "export"),
+    );
+    assert!(!drawn(&app).iter().any(|t| t.contains("Host earlier")));
+    app.cx_answered("host.export_ssh_config", &text("Host chosen"));
+    assert!(drawn(&app).iter().any(|t| t.contains("Host chosen")));
+}

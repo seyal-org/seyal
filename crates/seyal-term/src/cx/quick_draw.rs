@@ -157,8 +157,9 @@ fn hint_words(mac: bool, selected: Option<&Target>) -> Vec<(String, &'static str
     match selected {
         None => Vec::new(),
         Some(Target::Local | Target::SaveAs(_)) => vec![enter("go")],
+        Some(Target::Fill { .. }) => vec![enter("put in the field")],
         // Enter itself opens a new tab for a host that is only in the config file.
-        Some(Target::Config(_)) => vec![enter("new tab"), split],
+        Some(Target::Config(..)) => vec![enter("new tab"), split],
         Some(Target::Typed(_) | Target::Connect(_) | Target::Kube { .. }) => {
             vec![enter("go"), tab, split]
         }
@@ -218,7 +219,12 @@ fn frame(app: &App, list: &[Item]) -> Frame {
     let [_, _, width, height] = app.geometry().viewport;
     let card = card(width, height);
     let chosen = selected(app, list).map(|(_, row)| &row.target);
-    let keys = flow::hints(app, chosen).unwrap_or_else(|| hint_words(kit::MAC, chosen));
+    // With the keyboard on one of the card's controls, its key is the only one.
+    let keys = if super::link_focused(app, list).is_some() {
+        vec![("\u{23ce}".to_owned(), "go")]
+    } else {
+        flow::hints(app, chosen).unwrap_or_else(|| hint_words(kit::MAC, chosen))
+    };
     let (hints, lines) = place_hints(card[0], card[2], keys);
     let foot = if lines == 0 {
         0.0

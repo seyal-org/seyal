@@ -14,11 +14,21 @@ pub(crate) struct TypedSsh {
     pub port: Option<u16>,
     /// The saved host the destination matches.
     pub saved_label: Option<String>,
+    /// The remembered entry that is this very route, when Core names one.
+    pub typed_id: Option<String>,
+    /// False when the command said something a replay would drop.
+    pub replay: bool,
 }
 
 impl TypedSsh {
     pub(super) fn parse(typed: &Value) -> Option<Self> {
+        let typed_id = typed["typed_id"]
+            .as_str()
+            .filter(|id| !id.is_empty() && id.len() <= 64)
+            .map(str::to_owned);
         Some(Self {
+            typed_id,
+            replay: typed["replay"] != false,
             destination: opt(&typed["destination"], 255)?,
             user: opt(&typed["user"], 64),
             port: typed["port"]

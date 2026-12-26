@@ -16,6 +16,7 @@ pub(in crate::app) const SHOW_OUTPUT: &str = "Show Output";
 pub(in crate::app) const SAVE_AS: &str = "Save as Host\u{2026}";
 pub(in crate::app) const REMOVE: &str = "Remove";
 pub(in crate::app) const GO: &str = "Go to Pane";
+const FILL: &str = "Put in the field";
 pub(in crate::app) const CONNECT: &str = "Connect";
 pub(in crate::app) const NOTE: &str =
     "These work now. Save them to add groups, labels and forwards.";
@@ -41,7 +42,12 @@ pub(in crate::app) enum Target {
         context: String,
         namespace: Option<String>,
     },
-    Config(String),
+    Config(String, Option<String>),
+    /// A remembered entry that cannot be replayed: Return puts its address in the field.
+    Fill {
+        id: String,
+        text: String,
+    },
     Local,
     /// Connect to what is typed.
     Connect(String),
@@ -254,16 +260,21 @@ fn host_row(host: &Host, panes: &[String], now: u64) -> Row {
 
 fn typed_row(typed: &Typed, now: u64) -> Row {
     let idle = format!("You typed this, {}", hosts::ago(typed.last_ms, now));
-    let mut row = Row::new(
-        Target::Typed(typed.id.clone()),
-        Tile::Host,
-        typed.display.clone(),
-        idle,
-    );
+    let target = if typed.replay {
+        Target::Typed(typed.id.clone())
+    } else {
+        Target::Fill {
+            id: typed.id.clone(),
+            text: typed.display.clone(),
+        }
+    };
+    let mut row = Row::new(target, Tile::Host, typed.display.clone(), idle);
     let mut words = vec!["Typed".to_owned()];
     words.extend(typed.key_name.as_ref().map(|k| format!("key {k}")));
     words.extend(typed.config_file.as_ref().map(|c| format!("config {c}")));
-    if typed.other_options {
+    if !typed.replay {
+        words.push(hosts::LOSSY.to_owned());
+    } else if typed.other_options {
         words.push("used other options".to_owned());
     }
     row.selected_subtitle = Some(words.join(" \u{b7} "));
@@ -271,7 +282,12 @@ fn typed_row(typed: &Typed, now: u64) -> Row {
     row.buttons = vec![Button::Save, Button::Remove];
     row.buttons_below = true;
     row.spoken = format!("{}, not saved, {}", typed.display, row.subtitle);
-    row.acting(CONNECT)
+    if typed.replay {
+        row.acting(CONNECT)
+    } else {
+        row.spoken = format!("{}, {}", row.spoken, hosts::LOSSY);
+        row.acting(FILL)
+    }
 }
 
 fn kube_row(data: &Data, recent: &KubeRecent) -> Row {
@@ -474,7 +490,7 @@ fn config_rows(data: &Data, query: &str) -> Vec<Row> {
         .filter(|c| matches_fields(&[&c.alias, &c.address], query).is_some())
         .map(|c| {
             let row = Row::new(
-                Target::Config(c.alias.clone()),
+                Target::Config(c.alias.clone(), c.file.clone()),
                 Tile::Host,
                 c.alias.clone(),
                 c.address.clone(),
@@ -497,12 +513,14 @@ fn config_section(data: &Data, query: &str, out: &mut Vec<Item>) -> bool {
 
 /// What the typed text itself offers: to connect to it, and to save it.
 fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
+    let named = |name: &str, user: Option<&str>| {
+        name.eq_ignore_ascii_case(query) && !hosts::another_user(query, user)
+    };
     let known = data
         .hosts
         .iter()
-        .flat_map(|h| [h.label.as_str(), h.address.as_str()])
-        .chain(config_listed(data).map(|c| c.alias.as_str()))
-        .any(|name| name.eq_ignore_ascii_case(query));
+        .any(|h| named(&h.label, h.user.as_deref()) || hosts::same_address(query, &h.address))
+        || config_listed(data).any(|c| named(&c.alias, user_in(config_address(c))));
     // Core reads a word and an option as ssh arguments without `ssh`. A line like that with
     // nothing that says "a machine" is more likely a shell command typed here by mistake, so
     // no row runs it.
@@ -576,11 +594,14 @@ fn names_exactly(
         address.is_some_and(|a| bare(host) == bare(&a.host) && a.port.is_none_or(|p| port == p))
             && signs_in(user)
     };
+    let named = |name: &str, user: Option<&str>| is(name) && !hosts::another_user(query, user);
     match target {
         Target::Host(id) => data.hosts.iter().find(|h| h.id == *id).and_then(|h| {
-            if is(&h.label) {
+            if named(&h.label, h.user.as_deref()) {
                 Some(BY_NAME)
-            } else if is(&h.address) || parts(&h.host, h.user.as_ref(), h.port) {
+            } else if hosts::same_address(query, &h.address)
+                || parts(&h.host, h.user.as_ref(), h.port)
+            {
                 Some(BY_ADDRESS)
             } else {
                 // Never one that would sign in as another user than the one typed.
@@ -589,16 +610,30 @@ fn names_exactly(
             }
         }),
         Target::Typed(id) => data.typed.iter().find(|t| t.id == *id).and_then(|t| {
-            (is(&t.display) || parts(&t.host, t.user.as_ref(), t.port)).then_some(BY_ADDRESS)
+            (hosts::same_address(query, &t.display) || parts(&t.host, t.user.as_ref(), t.port))
+                .then_some(BY_ADDRESS)
         }),
-        Target::Config(alias) => (is(alias)
-            || data.config.iter().any(|c| {
-                c.alias == *alias && is(c.address.split(" \u{b7} ").next().unwrap_or_default())
-            }))
-        .then_some(BY_ADDRESS),
+        Target::Config(alias, _) => data
+            .config
+            .iter()
+            .any(|c| {
+                let shown = config_address(c);
+                c.alias == *alias
+                    && (named(alias, user_in(shown)) || hosts::same_address(query, shown))
+            })
+            .then_some(BY_ADDRESS),
         Target::Kube { context, .. } => is(context).then_some(BY_NAME),
         _ => None,
     }
+}
+
+/// A config host's `user@host[:port]`, without the jump host shown after it.
+fn config_address(host: &ConfigHost) -> &str {
+    host.address.split(" \u{b7} ").next().unwrap_or_default()
+}
+
+fn user_in(address: &str) -> Option<&str> {
+    address.rsplit_once('@').map(|(user, _)| user)
 }
 
 const BY_NAME: u8 = 0;
@@ -676,7 +711,9 @@ pub(in crate::app) fn default_row(
                 .map(|(line, _)| line);
         }
     }
-    rows(list).next().map(|(line, _)| line)
+    rows(list)
+        .find(|(_, r)| !matches!(&r.target, Target::Fill { text, .. } if text == query))
+        .map(|(line, _)| line)
 }
 
 /// The rows of `items`, in order, each with its place in the list.

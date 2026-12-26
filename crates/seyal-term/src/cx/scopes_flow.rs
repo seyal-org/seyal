@@ -82,6 +82,19 @@ fn load(app: &mut App) {
     }
 }
 
+/// A query too long to be run lists only that, and no search for an earlier one replaces it.
+fn too_long(app: &mut App) {
+    app.palette_seq += 1;
+    app.palette_latest
+        .store(app.palette_seq, std::sync::atomic::Ordering::Release);
+    app.palette_pending = false;
+    app.scopes.items.clear();
+    app.filtered = vec![json!({"title": super::super::TOO_LONG, "note": true,
+        "available": false, "section": "", "chips": []})];
+    app.selected = app.filtered.len();
+    redraw(app);
+}
+
 /// The hosts the palette could not read, read again.
 pub(super) fn reload_hosts(app: &mut App) {
     load_hosts(app);
@@ -115,7 +128,8 @@ fn load_hosts(app: &mut App) {
 /// host's name, else they follow the commands.
 fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     app.scopes.items.clear();
-    let query = app.query.trim().to_lowercase();
+    // As typed: a user is matched exactly.
+    let query = app.query.trim().to_owned();
     if query.is_empty() || scopes::is_command_line(&app.query) {
         return;
     }
@@ -142,7 +156,7 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
             && data
                 .hosts
                 .iter()
-                .any(|h| h.label.to_lowercase().starts_with(&query));
+                .any(|h| h.label.to_lowercase().starts_with(&query.to_lowercase()));
     let at = if leads {
         0
     } else {
@@ -666,6 +680,18 @@ fn new_forward(app: &mut App, there: u16) {
 /// Quick Connect's own code does.
 pub(super) fn activate(app: &mut App, target: &Target) -> bool {
     match target {
+        // Nothing connects: the address is the person's to run or change.
+        Target::Fill { text, .. } => {
+            app.cx.quick.picked = None;
+            app.cx.quick.focus = None;
+            set_field(app, text.clone());
+            if app.overlay == Overlay::Palette {
+                app.refilter();
+            } else {
+                super::changed(app);
+            }
+            redraw(app);
+        }
         Target::Offer => {
             make_pill(app);
         }
@@ -996,7 +1022,7 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     }
     if app.chord_held() {
         if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-            && let Some(text) = app.clipboard_line()
+            && let Some(text) = app.clipboard_query()
         {
             app.push_palette_query(&text);
             app.refilter();
@@ -1134,6 +1160,10 @@ impl App {
         {
             self.scopes.held = None;
         }
+        if super::super::over(&self.query) {
+            too_long(self);
+            return true;
+        }
         if self.overlay != Overlay::Palette || self.pending_action.is_some() {
             return false;
         }
@@ -1217,6 +1247,11 @@ impl App {
         let how = how(self);
         run_in_palette(self, &target, how);
         true
+    }
+
+    /// Whether a palette query of this text can be run as typed, so it must never be cut.
+    pub(in crate::app) fn scopes_runs(&self, query: &str) -> bool {
+        self.scopes.pilled() || scopes::is_command_line(query)
     }
 
     /// The pills to draw in the palette's header and the field's placeholder under them.

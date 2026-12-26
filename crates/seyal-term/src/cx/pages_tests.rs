@@ -955,12 +955,80 @@ fn cancel_leaves_no_pending_forward_and_nothing_launches_on_the_answer() {
     stub_up(&mut app);
     answered(&mut app, "host.connect", &json!({"state": "connected"}));
     assert_eq!(launched(&app).len(), 1, "{:?}", launched(&app));
-    // Cancelled from elsewhere: Core's event says which host.
+    // Cancelled from elsewhere: the answer says which connect it was.
     let mut app = self::app();
     let lines = page(&app, Page::Forwards);
     press(&mut app, &lines, "SOCKS 1080, switch, off");
-    app.cx_event(&json!({"kind": "host.state",
-        "data": {"host_id": "h2", "state": "disconnected", "cancelled": true}}));
+    let reply = connect_reply(&app, "h2", cancelled);
+    assert!(app.cx_answered("host.connect", &reply));
     assert!(app.cx.pages.0.borrow().pending.is_empty());
     assert!(app.conn.connecting.is_empty());
+}
+
+fn connect_reply(app: &App, host: &str, mut reply: Value) -> Value {
+    let n = app.cx.pages.0.borrow().attempts[host];
+    let mut asked = crate::app::cx::requests::tag("connect", n);
+    asked["host"] = json!(host);
+    reply["cx_asked"] = asked;
+    reply
+}
+
+fn two_down() -> App {
+    let mut list = json!([
+        host("h1", "orders-db", "disconnected", 3),
+        host("h2", "staging-web", "disconnected", 2),
+    ]);
+    list[0]["forwards_open"] = json!(0);
+    app_with(stub().with("host.list", list))
+}
+
+fn now_up(app: &App, host_id: &str) {
+    let up = json!([host(host_id, "up", "connected", 3)]);
+    let mut state = app.cx.pages.0.borrow_mut();
+    let stub = state.stub.as_mut().unwrap();
+    stub.replies.insert("host.list".to_owned(), Ok(up));
+}
+
+/// One host's connect answering says nothing about another's.
+#[test]
+fn a_failed_connect_leaves_the_other_hosts_connecting_and_their_rules_pending() {
+    let mut app = two_down();
+    turn_on(&mut app, "h1", "r2");
+    turn_on(&mut app, "h2", "r2");
+    let failed = json!({"error": {"code": "auth_failed", "message": "denied"}});
+    let reply = connect_reply(&app, "h2", failed);
+    app.cx_answered("host.connect", &reply);
+    app.hosts_answered();
+    assert!(app.conn.connecting.contains("h1") && !app.conn.connecting.contains("h2"));
+    now_up(&app, "h1");
+    let reply = connect_reply(&app, "h1", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    assert_eq!(
+        launched(&app).last().unwrap(),
+        &(
+            "forward.open".to_owned(),
+            json!({"host_id": "h1", "rule_id": "r2"})
+        )
+    );
+}
+
+/// Cancel, then the same switch on again at once: what the first attempt still says is not about
+/// the second.
+#[test]
+fn the_first_attempts_cancel_does_not_clear_the_second() {
+    let mut app = two_down();
+    turn_on(&mut app, "h2", "r2");
+    let cancelled = json!({"error": {"code": "cancelled", "message": "the connect was cancelled"}});
+    let first = connect_reply(&app, "h2", cancelled);
+    super::super::quick::cancel_connect(&mut app, "h2");
+    turn_on(&mut app, "h2", "r2");
+    app.cx_event(&json!({"kind": "host.state",
+        "data": {"host_id": "h2", "state": "disconnected", "cancelled": true}}));
+    app.cx_answered("host.connect", &first);
+    assert!(app.conn.connecting.contains("h2"));
+    assert_eq!(app.cx.pages.0.borrow().pending.len(), 1);
+    now_up(&app, "h2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    assert_eq!(launched(&app).last().unwrap().0, "forward.open");
 }

@@ -144,36 +144,51 @@ fn save_as_host_opens_new_host_with_the_address() {
     }
 }
 
+/// A pane's `ssh` line can say more than an address. Only Core can name its own route
+/// (`typed_id`); without that the person chooses, whatever else was typed to that address.
 #[test]
-fn new_pane_here_reruns_the_typed_address_beside_the_pane() {
+fn new_pane_here_opens_only_the_panes_own_route_and_else_asks() {
     let remembered = json!({"enabled": true, "hosts": [
-        {"id": "t_1", "user": "other", "host": "10.0.4.40", "port": null},
         {"id": "t_2", "user": "deploy", "host": "10.0.4.40", "port": null}]});
-    for (list, port, extra) in [
-        (Value::Null, None, ("text", "deploy@10.0.4.40")),
-        (
-            Value::Null,
-            Some(2222),
-            ("text", "ssh -p 2222 deploy@10.0.4.40"),
-        ),
-        (remembered, None, ("typed_id", "t_2")),
-    ] {
+    let row = |port: Option<u16>, id: Option<&str>, replay: bool| {
+        json!({"identity": {"typed": {"destination": "10.0.4.40", "user": "deploy",
+            "port": port, "typed_id": id, "replay": replay}}})
+    };
+    let new_pane = |list: &Value, row: Value| {
         let (mut app, _) = window();
-        app.cx
-            .recovery
-            .stub
-            .as_mut()
-            .expect("stub")
-            .replies
-            .insert("host.typed_list".into(), list);
-        typed(&mut app, "10.0.4.40", Some("deploy"), port);
+        let stub = app.cx.recovery.stub.as_mut().expect("stub");
+        stub.replies.insert("host.typed_list".into(), list.clone());
+        set_row(&mut app, row);
         assert!(press_chip(&mut app));
         pick(&mut app, "New Pane Here");
-        let mut params = json!({"pane": app.focused, "placement": "split", "dir": "right"});
-        params[extra.0] = json!(extra.1);
+        let opened: Vec<_> = asked(&app)
+            .into_iter()
+            .filter(|(name, _)| name == "remote.open_typed")
+            .collect();
+        (app, opened)
+    };
+    let (app, opened) = new_pane(&remembered, row(None, Some("t_9"), true));
+    let want =
+        json!({"pane": app.focused, "placement": "split", "dir": "right", "typed_id": "t_9"});
+    assert_eq!(opened, [("remote.open_typed".into(), want)]);
+    for (list, port, id, replay, text) in [
+        (&remembered, None, None, true, "deploy@10.0.4.40"),
+        (&Value::Null, None, None, true, "deploy@10.0.4.40"),
+        (
+            &Value::Null,
+            Some(2222),
+            None,
+            true,
+            "deploy@10.0.4.40:2222",
+        ),
+        (&remembered, None, Some("t_2"), false, "deploy@10.0.4.40"),
+    ] {
+        let (app, opened) = new_pane(list, row(port, id, replay));
+        assert!(opened.is_empty(), "{opened:?}");
+        assert_eq!(app.overlay, Overlay::QuickConnect);
         assert_eq!(
-            asked(&app).last(),
-            Some(&("remote.open_typed".into(), params))
+            app.cx.request.as_ref().and_then(|r| r.text.as_deref()),
+            Some(text)
         );
     }
 }

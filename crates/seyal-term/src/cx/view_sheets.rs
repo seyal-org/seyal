@@ -15,7 +15,7 @@ pub(super) fn forget_typed(app: &mut App, added: &str) {
             .data
             .hosts
             .iter()
-            .any(|h| h.id == added && h.address.eq_ignore_ascii_case(&address))
+            .any(|h| h.id == added && crate::app::cx::hosts::same_address(&address, &h.address))
     {
         app.cx.view.saving = None;
         // A failure leaves the entry listed, where it can be removed by hand.
@@ -62,7 +62,7 @@ pub(in super::super) fn keys_known(app: &App) -> bool {
 
 /// Whether a dry run of the config that the view or the panel asked is still out.
 pub(in super::super) fn dry_run_pending(app: &App) -> bool {
-    app.cx.view.awaiting_config || panel::awaiting(app)
+    app.cx.view.awaiting_config.is_some() || panel::awaiting(app)
 }
 
 /// `Save to a File…` of the export page: the path is asked over the view.

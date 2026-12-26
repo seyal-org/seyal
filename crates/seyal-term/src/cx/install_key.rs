@@ -36,6 +36,8 @@ pub(in crate::app) struct Install {
     /// The public key file, once a key is chosen.
     file: Option<String>,
     preview: Option<Result<Preview, String>>,
+    /// Which preview this card waits for.
+    n: u64,
     /// Why the run did not start.
     pub(in crate::app) error: Option<String>,
     /// The command's first shown line and the first key listed.
@@ -63,6 +65,7 @@ pub(super) fn start(app: &mut App, host_id: String, key: Option<String>) {
         label,
         file: None,
         preview: None,
+        n: 0,
         error: None,
         scroll: 0.0,
     });
@@ -82,8 +85,10 @@ fn choose_key(app: &mut App, key: &str) {
     install.file = Some(file);
     install.preview = None;
     install.scroll = 0.0;
+    install.n = super::super::requests::next();
+    let asked = super::super::requests::tag("key", install.n);
     app.cx.sheets.focus = Some(Ctl::Cancel);
-    view::panel_launch(app, ACTION, params);
+    view::panel_launch_asked(app, ACTION, params, asked);
 }
 
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
@@ -96,7 +101,8 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     let other = value["host_id"]
         .as_str()
         .is_some_and(|h| h != install.host_id);
-    if install.preview.is_some() || install.file.is_none() || other {
+    let mine = super::super::requests::answers(value, "key", install.n);
+    if install.preview.is_some() || install.file.is_none() || other || !mine {
         return false;
     }
     let preview = match value.get("error") {

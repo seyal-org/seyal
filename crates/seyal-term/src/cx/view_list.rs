@@ -178,6 +178,10 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
     let mut out = Vec::new();
     out.extend(view.error.clone().map(Line::Error));
     out.extend(view.data.unread.clone().map(Line::Error));
+    if super::super::over(&view.query) {
+        out.push(Line::Error(super::super::TOO_LONG.to_owned()));
+        return out;
+    }
     if nothing_saved(app) {
         out.push(Line::Empty);
         return out;
@@ -279,12 +283,15 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
         let is = |text: &str| text.eq_ignore_ascii_case(query);
         match line {
             Line::Host(h) => {
-                if is(&h.label) || is(&h.address) || is(&h.host) {
+                if is(&h.label) && !hosts::another_user(query, h.user.as_deref())
+                    || hosts::same_address(query, &h.address)
+                    || is(&h.host)
+                {
                     return Some(0);
                 }
                 hosts::matches(h, query).map(|rank| rank + 1)
             }
-            Line::Typed(t) if is(&t.display) => Some(0),
+            Line::Typed(t) if hosts::same_address(query, &t.display) => Some(0),
             // A typed host has no name: it ranks as a saved one matched by its address.
             Line::Typed(t) => matches_fields(&[&t.display], query).map(|rank| rank + 4),
             _ => None,
@@ -876,7 +883,9 @@ pub(super) fn typed_under(typed: &Typed, selected: bool) -> String {
     let mut words = vec!["Typed".to_owned()];
     words.extend(typed.key_name.as_ref().map(|k| format!("key {k}")));
     words.extend(typed.config_file.as_ref().map(|c| format!("config {c}")));
-    if typed.other_options {
+    if !typed.replay {
+        words.push(hosts::LOSSY.to_owned());
+    } else if typed.other_options {
         words.push("used other options".to_owned());
     }
     words.join(" \u{b7} ")

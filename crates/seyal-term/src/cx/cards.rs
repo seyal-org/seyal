@@ -102,15 +102,6 @@ pub(in crate::app) struct State {
     pub(super) focus: Option<Ctl>,
 }
 
-/// The longest text a paste or a commit brings: a whole ssh command goes into Address.
-pub(super) fn text_max(app: &App) -> usize {
-    if new_host::typing_address(app) {
-        new_host::ADDRESS_MAX
-    } else {
-        super::TEXT_MAX
-    }
-}
-
 impl App {
     /// Only ever from a person's press: a test signs in once.
     pub(in crate::app) fn cx_card(&mut self, card: Card) {

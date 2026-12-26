@@ -19,6 +19,8 @@ pub(in crate::app) struct Typed {
     /// The file name of a recorded config file.
     pub config_file: Option<String>,
     pub other_options: bool,
+    /// Its line can be run again as it was.
+    pub replay: bool,
     pub last_ms: u64,
 }
 
@@ -37,6 +39,8 @@ pub(in crate::app) struct ConfigHost {
     pub address: String,
     /// No saved host stands for it.
     pub new: bool,
+    /// The file it was read from, when that is not the default one ssh reads by itself.
+    pub file: Option<String>,
 }
 
 /// An address or ssh line as `host.read_address` read it back.
@@ -119,6 +123,7 @@ pub(in crate::app) fn typed_from(reply: &Value) -> Vec<Typed> {
                 key_name: text(&h["key_name"], 96),
                 config_file: text(&h["config_file"], 512).map(|p| file_name(&p)),
                 other_options: h["other_options"] == true,
+                replay: super::super::hosts::replayable(h),
                 last_ms: h["last_ms"].as_u64().unwrap_or(0),
             })
         })
@@ -161,6 +166,14 @@ pub(in crate::app) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
 
 /// The hosts a dry run of `host.import_ssh_config` lists; entries ssh could not read are not.
 pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
+    // As Core does for a saved host: the default file needs no `-F`, which would also skip the
+    // system-wide config.
+    let default = std::env::var("HOME")
+        .ok()
+        .map(|home| format!("{}/.ssh/config", home.trim_end_matches('/')));
+    let file = reply["path"]
+        .as_str()
+        .filter(|path| !path.is_empty() && Some(*path) != default.as_deref());
     reply["candidates"]
         .as_array()
         .into_iter()
@@ -180,6 +193,7 @@ pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
                 address = format!("{address} \u{b7} through {jump}");
             }
             Some(ConfigHost {
+                file: file.map(str::to_owned),
                 new: c["status"] == "new",
                 alias,
                 address,

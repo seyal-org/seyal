@@ -816,6 +816,22 @@ pub(in super::super) fn draw(app: &App, scene: &mut UiScene, width: f32, height:
             _ => {}
         }
     }
+    // The ring of the control the keyboard is on.
+    if let Some(on) = super::link_focused(app, &list) {
+        let shown = layout
+            .hits
+            .iter()
+            .find(|(_, hit)| std::mem::discriminant(hit) == std::mem::discriminant(&on));
+        if let Some(([x, y, w, h], _)) = shown {
+            scene.shape(UiShape {
+                rect: [x - 2.0, y - 2.0, w + 4.0, h + 4.0],
+                border: tokens::accent_ink(colors.accent, colors.dark),
+                border_width: Some(2.0),
+                radii: [8.0; 4],
+                ..UiShape::default()
+            });
+        }
+    }
     if let Some(foot) = layout.foot {
         line(scene, x, foot, w, colors);
     }

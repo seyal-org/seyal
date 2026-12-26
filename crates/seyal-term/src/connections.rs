@@ -454,12 +454,9 @@ impl App {
         self.cx_ask(params);
     }
 
-    /// An answer from a `host.*` action: the connect is over, and the hosts changed.
-    pub(super) fn hosts_answered(&mut self, name: &str) {
-        if name == "host.connect" {
-            // The id is not in the reply of a failure; nothing is connecting any more.
-            self.conn.connecting.clear();
-        }
+    /// An answer from a `host.*` action: the hosts may have changed. Which connect is over is
+    /// for what launched it to say (`cx/pages.rs`).
+    pub(super) fn hosts_answered(&mut self) {
         self.refresh_hosts();
     }
 

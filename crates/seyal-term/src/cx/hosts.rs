@@ -299,6 +299,34 @@ fn starts_word(field: &str, word: &str) -> bool {
     })
 }
 
+/// Whether a remembered entry can be run again as it was typed. Without Core's word for it, one
+/// that used other options cannot.
+pub(in crate::app) fn replayable(entry: &serde_json::Value) -> bool {
+    entry["replay"]
+        .as_bool()
+        .unwrap_or(entry["other_options"] != true && entry["other"] != true)
+}
+
+/// Why such an entry only fills the field.
+pub(in crate::app) const LOSSY: &str = "Used other ssh options";
+
+/// Whether the typed `text` asks for another user than `user`: ssh takes a user exactly as it
+/// is written, so such a host is never what was typed, whatever it is called.
+pub(in crate::app) fn another_user(text: &str, user: Option<&str>) -> bool {
+    text.rsplit_once('@')
+        .is_some_and(|(typed, _)| user != Some(typed))
+}
+
+/// `[user@]host[:port]` against the same: the user and the port exactly, the host without regard
+/// to case.
+pub(in crate::app) fn same_address(typed: &str, address: &str) -> bool {
+    let parts = |text: &str| match text.rsplit_once('@') {
+        Some((user, host)) => (Some(user.to_owned()), host.to_lowercase()),
+        None => (None, text.to_lowercase()),
+    };
+    parts(typed) == parts(address)
+}
+
 /// Whether every word of `query` is in one of `fields`: 0 when each starts one (or starts a word
 /// of one), else 1.
 pub(in crate::app) fn matches_fields(fields: &[&str], query: &str) -> Option<u8> {

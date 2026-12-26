@@ -53,6 +53,8 @@ pub(in crate::app) struct Test {
     pub(super) host_id: String,
     label: String,
     started: std::time::Instant,
+    /// Which run this card waits for.
+    pub(super) n: u64,
     /// `host.check`'s reply; `None` while it runs.
     reply: Option<Value>,
 }
@@ -63,21 +65,24 @@ pub(super) fn start(app: &mut App, host_id: String) {
         .into_iter()
         .find(|h| h.id == host_id)
         .map_or_else(|| host_id.clone(), |h| h.label);
+    let n = super::super::requests::next();
     app.cx.sheets.test = Some(Test {
         host_id: host_id.clone(),
         label,
         started: std::time::Instant::now(),
+        n,
         reply: None,
     });
     app.cx.sheets.install = None;
     app.cx.sheets.focus = Some(Ctl::Done);
     let params = json!({"host_id": host_id});
+    let asked = super::super::requests::tag("check", n);
     #[cfg(test)]
     if app.cx.recovery.stub.is_some() {
-        app.hook_launch(CHECK, params);
+        app.hook_launch_asked(CHECK, params, asked);
         return;
     }
-    view::panel_launch(app, CHECK, params);
+    view::panel_launch_asked(app, CHECK, params, asked);
 }
 
 pub(super) fn running(app: &App) -> bool {
@@ -97,7 +102,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     };
     // The answer of a test of another host, asked before this one.
     let other = value["host_id"].as_str().is_some_and(|h| h != test.host_id);
-    if test.reply.is_some() || other {
+    if test.reply.is_some() || other || !super::super::requests::answers(value, "check", test.n) {
         return false;
     }
     test.reply = Some(value.clone());

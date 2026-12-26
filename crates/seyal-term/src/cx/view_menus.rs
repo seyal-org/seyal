@@ -8,8 +8,8 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use super::super::hosts::Host;
 use super::rail::{self, Entry};
 use super::{
-    App, Frame, IMPORT_DRY_RUN, Overlay, Page, UiRect, UiScene, call, cards, contains, launch,
-    list, panel, read_hosts, read_labels, refused,
+    App, Frame, IMPORT_DRY_RUN, Overlay, Page, UiRect, UiScene, call, cards, contains, list, panel,
+    read_hosts, read_labels, refused,
 };
 use crate::app::appearance::ChromeColors;
 use crate::app::confirm::{Confirm, Rich};
@@ -172,9 +172,11 @@ pub(super) fn open(app: &mut App, kind: MenuKind, point: Option<[f32; 2]>) {
     };
     // How many hosts of the config are not saved: a local dry run, asked when the menu opens.
     if kind == MenuKind::More {
-        app.cx.view.awaiting_config = true;
+        let n = super::super::requests::next();
+        app.cx.view.awaiting_config = Some(n);
         app.cx.view.data.unsaved = None;
-        launch(app, IMPORT_DRY_RUN, json!({}));
+        let asked = super::super::requests::tag("view", n);
+        super::launch_asked(app, IMPORT_DRY_RUN, json!({}), asked);
     }
     app.cx.view.menu = Some(Menu {
         kind,

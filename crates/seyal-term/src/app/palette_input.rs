@@ -8,8 +8,8 @@ use super::palette_rows::{self, SEARCH_LIMIT};
 use super::*;
 use std::sync::atomic::Ordering;
 
-/// The longest search the palette sends to the service.
-const MAX_QUERY_CHARS: usize = 200;
+/// The most of a plain search, and of any query the command search is asked about.
+const SEARCH_QUERY_CHARS: usize = 200;
 
 /// Whether a row's parameters include a saved layout to choose.
 fn names_a_layout(args: &Value) -> bool {
@@ -84,7 +84,8 @@ impl App {
             json!({"query": "", "visibility": ["advanced"], "catalogued": true,
                 "context": self.palette_scope(), "limit": SEARCH_LIMIT, "brief": true})
         });
-        let request = json!({"query": self.query.trim(), "visibility": visibility,
+        let asked: String = self.query.trim().chars().take(SEARCH_QUERY_CHARS).collect();
+        let request = json!({"query": asked, "visibility": visibility,
             "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
             "offset": offset, "brief": true});
         if self.palette_dispatch.is_none() {
@@ -907,6 +908,10 @@ impl App {
 
     /// The first line of the clipboard, cleaned and bounded.
     pub(super) fn clipboard_line(&self) -> Option<String> {
+        self.clipboard_first_line(1024)
+    }
+
+    fn clipboard_first_line(&self, most: usize) -> Option<String> {
         // Tests read a stand-in, never the person's clipboard.
         #[cfg(test)]
         let text = self.fake_clipboard.clone();
@@ -915,7 +920,7 @@ impl App {
             use crate::clipboard::Clipboard;
             crate::clipboard::RealClipboard.get_text().ok()
         };
-        text.map(|t| form::clean_line(&t, 1024))
+        text.map(|t| form::clean_line(&t, most))
             .filter(|t| !t.is_empty())
     }
 
@@ -967,12 +972,26 @@ impl App {
         self.form_outcome(outcome);
     }
 
-    /// Adds typed or pasted text to the palette's search: no control or direction characters, and
-    /// at most `MAX_QUERY_CHARS` in all, so a huge paste cannot become a huge search request.
+    /// Puts typed or pasted text in the search. A line that can be run (under a pill, or an ssh
+    /// command line) stays whole, or is refused rather than cut. Anything else only searches,
+    /// and is cut so a huge paste cannot become a huge search.
     pub(super) fn push_palette_query(&mut self, text: &str) {
-        let room = MAX_QUERY_CHARS.saturating_sub(self.query.chars().count());
-        self.query.push_str(&form::clean_line(text, room));
+        let line = form::clean_line(text, crate::app::cx::HOLD_MAX + 1);
+        if self.scopes_runs(&format!("{}{line}", self.query)) {
+            if self.query.len() + line.len() > crate::app::cx::HOLD_MAX {
+                return self.failed("Not pasted", crate::app::cx::NOT_ADDED);
+            }
+            self.query.push_str(&line);
+        } else {
+            let room = SEARCH_QUERY_CHARS.saturating_sub(self.query.chars().count());
+            self.query.extend(line.chars().take(room));
+        }
         self.scopes_palette_typed();
+    }
+
+    /// The clipboard's first line for the search, which takes a whole command line.
+    pub(super) fn clipboard_query(&self) -> Option<String> {
+        self.clipboard_first_line(crate::app::cx::HOLD_MAX + 1)
     }
 
     /// Keys while the palette list is showing. Returns after handling.
@@ -1003,7 +1022,7 @@ impl App {
         if self.chord_held() {
             // A shortcut is never text; V pastes the first line into the search.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
-                && let Some(text) = self.clipboard_line()
+                && let Some(text) = self.clipboard_query()
             {
                 self.push_palette_query(&text);
                 self.refilter();

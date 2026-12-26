@@ -1003,7 +1003,12 @@ fn a_full_address_no_host_equals_selects_nothing() {
         app.cx.view.query = text.to_owned();
         changed(app);
     };
-    for text in ["10.0.4.4", "root@10.0.4.41", "10.0.4.41:2222"] {
+    for text in [
+        "10.0.4.4",
+        "root@10.0.4.41",
+        "10.0.4.41:2222",
+        "Ops@10.0.4.41",
+    ] {
         search(&mut app, text);
         assert_eq!(list::cursor(&app), None, "{text}");
         let before = sent(&app).len();
@@ -1023,4 +1028,37 @@ fn a_full_address_no_host_equals_selects_nothing() {
             "{text}"
         );
     }
+}
+
+/// Recent follows the same rule: an entry that cannot be replayed opens Quick Connect with its
+/// address rather than connecting.
+#[test]
+fn a_recent_entry_that_cannot_be_replayed_is_not_connected() {
+    let typed = json!({"enabled": true, "hosts": [{"id": "t1", "display": "deploy@old.example",
+        "other_options": true, "replay": false, "last_ms": 5}]});
+    let mut app = opened_with(stub_with(vec![]).with("host.typed_list", typed));
+    set_page(&mut app, Page::Recent);
+    assert_eq!(list::cursor(&app), Some(Cursor::Typed("t1".into())));
+    named(&mut app, NamedKey::Enter);
+    assert!(
+        sent(&app).iter().all(|(n, _)| n != "remote.open_typed"),
+        "{:?}",
+        sent(&app)
+    );
+    let asked = app.cx.request.clone().expect("asked");
+    assert_eq!(asked.text.as_deref(), Some("deploy@old.example"));
+    assert_eq!(app.overlay, Overlay::QuickConnect);
+}
+
+#[test]
+fn a_search_too_long_to_read_says_so_and_selects_nothing() {
+    let mut app = opened_with(stub_with(vec![
+        json!({"host_id": "h1", "label": "a".repeat(10), "host": "a.example"}),
+    ]));
+    app.cx_text(&"a".repeat(4097));
+    assert_eq!(app.cx.view.query.len(), 4097, "nothing cut");
+    assert_eq!(list::cursor(&app), None);
+    let before = sent(&app).len();
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(sent(&app).len(), before);
 }

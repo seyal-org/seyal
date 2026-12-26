@@ -7,8 +7,7 @@ use super::draw::Hit;
 use super::read_config;
 use super::rows::{Button, Target};
 use super::{
-    App, Overlay, call, current_hosts, flow, focus_pane, launch, read_hosts, read_typed, refused,
-    show,
+    App, Overlay, call, current_hosts, flow, focus_pane, read_hosts, read_typed, refused, show,
 };
 use seyal_protocol::ErrorBody;
 
@@ -79,6 +78,16 @@ fn open_typed(app: &mut App, params: Value, how: How) {
     open(app, "remote.open_typed", params);
 }
 
+/// `word` as one word of an ssh line, read back exactly.
+fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "._/@-:+".contains(c);
+    if !word.is_empty() && word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
 /// The pane of `panes` most likely used last: the focused one, else the one a tab of the shown
 /// workspace remembers, else one any tab remembers, else the first.
 pub(super) fn recent_pane(app: &App, panes: &[String]) -> Option<String> {
@@ -120,7 +129,13 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
             }
         }
         Target::Typed(id) => open_typed(app, json!({"typed_id": id}), how),
-        Target::Config(text) | Target::Connect(text) => {
+        Target::Connect(text) => open_typed(app, json!({"text": text}), how),
+        // The alias means what it means in the file the row came from.
+        Target::Config(alias, file) => {
+            let text = match file {
+                Some(file) => format!("ssh -F {} {}", quoted(file), quoted(alias)),
+                None => alias.clone(),
+            };
             open_typed(app, json!({"text": text}), how);
         }
         Target::Kube { context, namespace } => {
@@ -134,11 +149,13 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
             }
             // It runs kubectl, so it goes to the worker; a second press asks nothing more. The
             // card stays up for the answer, while the palette closes and a failure is a notice.
-            if app.cx.quick.opening_kube {
+            if app.cx.quick.opening_kube.is_some() {
                 return;
             }
-            app.cx.quick.opening_kube = app.overlay == Overlay::QuickConnect;
-            launch(app, "kube.open_pane", params);
+            let n = super::super::requests::next();
+            app.cx.quick.opening_kube = (app.overlay == Overlay::QuickConnect).then_some(n);
+            let asked = super::super::requests::tag("quick-kube", n);
+            super::launch_asked(app, "kube.open_pane", params, asked);
         }
         Target::Local => {
             let local: Vec<String> = app
@@ -166,7 +183,8 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
         | Target::NewForward(_)
         | Target::Forward(_)
         | Target::Command(_)
-        | Target::SearchAll => {}
+        | Target::SearchAll
+        | Target::Fill { .. } => {}
     }
 }
 
@@ -208,7 +226,7 @@ pub(super) fn press_button(app: &mut App, target: &Target, button: Button) {
                 _ => {}
             }
         }
-        (Target::Typed(id), Button::Remove) => {
+        (Target::Typed(id) | Target::Fill { id, .. }, Button::Remove) => {
             match call(app, "host.typed_remove", json!({"id": id})) {
                 Ok(_) => {
                     app.cx.quick.picked = None;
@@ -218,7 +236,7 @@ pub(super) fn press_button(app: &mut App, target: &Target, button: Button) {
                 Err(e) => refused(app, &e),
             }
         }
-        (Target::Typed(id), Button::Save) => {
+        (Target::Typed(id) | Target::Fill { id, .. }, Button::Save) => {
             let typed = &app.cx.quick.data.typed;
             let Some(display) = typed
                 .iter()

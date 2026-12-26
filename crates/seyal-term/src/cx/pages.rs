@@ -346,6 +346,8 @@ struct Inner {
     error: Option<String>,
     /// Rules to open once their host has signed in.
     pending: Vec<(String, String)>,
+    /// The request number of each host's latest connect from here.
+    attempts: std::collections::HashMap<String, u64>,
     #[cfg(test)]
     stub: Option<tests::Stub>,
     #[cfg(test)]
@@ -367,12 +369,16 @@ fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult
 }
 
 fn launch(app: &mut App, name: &str, params: Value) {
+    launch_asked(app, name, params, Value::Null);
+}
+
+fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.pages.0.borrow_mut().stub.as_mut() {
         stub.launched.push((name.to_owned(), params));
         return;
     }
-    app.launch_action(name.to_owned(), params);
+    app.launch_asked(name.to_owned(), params, asked);
 }
 
 /// Forgets what was read, so the next look reads it again.
@@ -389,6 +395,7 @@ pub(super) fn closed(app: &mut App) {
     let mut state = app.cx.pages.0.borrow_mut();
     let fresh = Inner {
         pending: std::mem::take(&mut state.pending),
+        attempts: std::mem::take(&mut state.attempts),
         #[cfg(test)]
         stub: state.stub.take(),
         #[cfg(test)]
@@ -401,12 +408,6 @@ pub(super) fn closed(app: &mut App) {
 /// A Core event that says what is listed may have changed.
 pub(super) fn core_event(app: &mut App, event: &Value) {
     let kind = event["kind"].as_str().unwrap_or("");
-    if kind == "host.state"
-        && event["data"]["cancelled"] == true
-        && let Some(host) = event["data"]["host_id"].as_str()
-    {
-        forget_connect(app, host);
-    }
     if ["host.", "forward.", "token."]
         .iter()
         .any(|prefix| kind.starts_with(prefix))
@@ -429,7 +430,6 @@ pub(super) fn forget_connect(app: &mut App, host: &str) {
 
 /// An action answered. Never takes it from anyone else.
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
-    let failed = value.get("error").is_some();
     if name == "sshkey.list" {
         let reply = match value.get("error") {
             Some(error) => Err(panels::plain(error["message"].as_str().unwrap_or(""), 200)),
@@ -438,35 +438,64 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
         app.cx.pages.0.borrow_mut().keys = Some(reply);
         app.force_dirty = true;
     } else if name == "host.connect" {
-        // The reply of a failure names no host: nothing is connecting any more.
-        app.conn.connecting.clear();
-        let pending = std::mem::take(&mut app.cx.pages.0.borrow_mut().pending);
-        changed(app);
-        if failed || pending.is_empty() {
-            return;
-        }
-        let data = data(app);
-        for (host, rule) in pending {
-            let up = data.hosts.iter().any(|h| h.id == host && h.connected);
-            let open = data.forwards.iter().any(|(id, rows)| {
-                *id == host
-                    && rows.iter().any(|r| {
-                        r.rule_id.as_deref() == Some(rule.as_str())
-                            && r.state == forwards::State::Open
-                    })
-            });
-            if !up {
-                app.cx.pages.0.borrow_mut().pending.push((host, rule));
-            } else if !open {
-                launch(
-                    app,
-                    "forward.open",
-                    json!({"host_id": host, "rule_id": rule}),
-                );
-            }
-        }
+        connected(app, value);
     } else if name.starts_with("forward.") || name == "token.revoke" {
         changed(app);
+    }
+}
+
+/// A `host.connect` answered: for the host it was launched for, and only when nothing newer was
+/// launched for that host since. The reply itself names no host; what went with the launch does.
+fn connected(app: &mut App, value: &Value) {
+    let asked = super::requests::asked(value);
+    let hosts: Vec<String> = {
+        let mut state = app.cx.pages.0.borrow_mut();
+        match asked["host"].as_str() {
+            Some(host) => {
+                if state.attempts.get(host).copied() != asked["n"].as_u64() {
+                    return;
+                }
+                state.attempts.remove(host);
+                vec![host.to_owned()]
+            }
+            // Only a test's hand-made reply has no tag: it stands for whatever is waiting.
+            None if cfg!(test) => state.pending.iter().map(|(h, _)| h.clone()).collect(),
+            None => Vec::new(),
+        }
+    };
+    let pending = {
+        let mut state = app.cx.pages.0.borrow_mut();
+        let (mine, others): (Vec<_>, Vec<_>) = std::mem::take(&mut state.pending)
+            .into_iter()
+            .partition(|(h, _)| hosts.contains(h));
+        state.pending = others;
+        mine
+    };
+    for host in &hosts {
+        app.conn.connecting.remove(host);
+    }
+    changed(app);
+    if value.get("error").is_some() || pending.is_empty() {
+        return;
+    }
+    let data = data(app);
+    for (host, rule) in pending {
+        let up = data.hosts.iter().any(|h| h.id == host && h.connected);
+        let open = data.forwards.iter().any(|(id, rows)| {
+            *id == host
+                && rows.iter().any(|r| {
+                    r.rule_id.as_deref() == Some(rule.as_str()) && r.state == forwards::State::Open
+                })
+        });
+        if !up {
+            app.cx.pages.0.borrow_mut().pending.push((host, rule));
+        } else if !open {
+            launch(
+                app,
+                "forward.open",
+                json!({"host_id": host, "rule_id": rule}),
+            );
+        }
     }
 }
 
@@ -493,7 +522,16 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
             json!({"host_id": host})
         };
         app.conn.connecting.insert(host.to_owned());
-        launch(app, "host.connect", params);
+        let n = super::requests::next();
+        app.cx
+            .pages
+            .0
+            .borrow_mut()
+            .attempts
+            .insert(host.to_owned(), n);
+        let mut asked = super::requests::tag("connect", n);
+        asked["host"] = json!(host);
+        launch_asked(app, "host.connect", params, asked);
     }
     app.force_dirty = true;
 }

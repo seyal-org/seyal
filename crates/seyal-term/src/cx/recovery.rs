@@ -173,7 +173,7 @@ pub(in crate::app) struct State {
     /// The key list was asked for, to copy a public key from: the pane and its button.
     picking: Option<(String, UiRect)>,
     /// The known-hosts path was asked for.
-    finding_path: bool,
+    finding_path: Option<u64>,
 }
 
 // ---------------------------------------------------------------- asking Core
@@ -209,11 +209,15 @@ impl App {
 
     /// A read that may be slow: it runs on the window's worker.
     pub(super) fn hook_launch(&mut self, name: &str, params: Value) {
+        self.hook_launch_asked(name, params, Value::Null);
+    }
+
+    pub(super) fn hook_launch_asked(&mut self, name: &str, params: Value, asked: Value) {
         #[cfg(test)]
         if self.stubbed(name, &params).is_some() {
             return;
         }
-        self.launch_action(name.to_owned(), params);
+        self.launch_asked(name.to_owned(), params, asked);
     }
 }
 
@@ -609,8 +613,10 @@ impl App {
             },
             Act::Test => self.cx_card(super::cards::Card::Test { host_id }),
             Act::CopyKnownHostsPath => {
-                self.cx.recovery.finding_path = true;
-                self.hook_launch("host.known_hosts_path", json!({"host_id": host_id}));
+                let n = super::requests::next();
+                self.cx.recovery.finding_path = Some(n);
+                let asked = super::requests::tag("known-hosts", n);
+                self.hook_launch_asked("host.known_hosts_path", json!({"host_id": host_id}), asked);
             }
         }
         self.force_dirty = true;
@@ -745,8 +751,14 @@ impl App {
                 }
                 true
             }
-            "host.known_hosts_path" if self.cx.recovery.finding_path => {
-                self.cx.recovery.finding_path = false;
+            "host.known_hosts_path"
+                if self
+                    .cx
+                    .recovery
+                    .finding_path
+                    .is_some_and(|n| super::requests::answers(value, "known-hosts", n)) =>
+            {
+                self.cx.recovery.finding_path = None;
                 if let Some(error) = value.get("error") {
                     let code = error["code"].as_str().unwrap_or("");
                     let message = error["message"].as_str().unwrap_or("");

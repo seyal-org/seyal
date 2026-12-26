@@ -628,3 +628,18 @@ fn the_card_leaves_sshs_last_lines_in_sight_on_a_full_screen() {
     let unknown = super::words("dropped", "web", None, None);
     assert_eq!(unknown.title, "ssh ended, likely a lost connection");
 }
+
+#[test]
+fn a_late_known_hosts_path_of_an_earlier_press_is_not_copied() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "host_key_changed");
+    RealClipboard::reset();
+    press(&mut app, Act::CopyKnownHostsPath);
+    let asked = crate::app::cx::requests::tag("known-hosts", 0);
+    let late = json!({"path": "/other/host/known_hosts", "cx_asked": asked});
+    assert!(!app.recovery_answered("host.known_hosts_path", &late));
+    assert_ne!(
+        RealClipboard::peek().as_deref(),
+        Some("/other/host/known_hosts")
+    );
+}

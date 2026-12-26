@@ -29,7 +29,6 @@ const FROM_GROUP: &str = "From group";
 const NEW_GROUP: &str = "New group\u{2026}";
 
 /// Core's own limit of a typed line, so a paste is never cut into another command.
-pub(super) const ADDRESS_MAX: usize = 4096;
 const FIELD_MAX: usize = fields::FIELD_MAX;
 
 /// What Core read in the address.
@@ -143,10 +142,6 @@ pub(super) fn shown(app: &App) -> bool {
     app.cx.sheets.add.open && view::panel_rect(app).is_some()
 }
 
-pub(super) fn typing_address(app: &App) -> bool {
-    shown(app) && view::focus(app) == Column::Panel && app.cx.sheets.focus == Some(Ctl::Address)
-}
-
 /// The view was asked for: `new_host` shows the form, with `text` in Address.
 pub(super) fn opened(app: &mut App) {
     let request = app.cx.request.clone();
@@ -198,6 +193,10 @@ fn discard(app: &mut App) {
 /// Asks Core what the address says.
 fn read(app: &mut App) {
     let text = app.cx.sheets.add.draft.address.trim().to_owned();
+    if super::super::over(&text) {
+        app.cx.sheets.add.read = Some(Err(super::super::TOO_LONG.to_owned()));
+        return;
+    }
     let read = (!text.is_empty()).then(|| {
         match view::panel_call(app, "host.read_address", json!({"text": text})) {
             Ok(reply) => Read::from(&reply).ok_or_else(|| "That address is not valid.".to_owned()),
@@ -498,14 +497,20 @@ pub(super) fn text(app: &mut App, line: &str) {
         return;
     };
     let add = &app.cx.sheets.add;
-    let max = if ctl == Ctl::Address {
-        ADDRESS_MAX
-    } else {
-        FIELD_MAX
-    };
     let mut chars: Vec<char> = value(add, ctl).chars().collect();
     let caret = add.caret.min(chars.len());
-    let added: Vec<char> = line.chars().take(max.saturating_sub(chars.len())).collect();
+    // All of an insert or none of it: a cut line must never be saved.
+    let fits = if ctl == Ctl::Address {
+        value(add, ctl).len() + line.len() <= super::super::HOLD_MAX
+    } else {
+        chars.len() + line.chars().count() <= FIELD_MAX
+    };
+    if !fits {
+        app.cx.sheets.add.refusal = Some(super::super::NOT_ADDED.to_owned());
+        app.force_dirty = true;
+        return;
+    }
+    let added: Vec<char> = line.chars().collect();
     app.cx.sheets.add.caret = caret + added.len();
     chars.splice(caret..caret, added);
     let whole: String = chars.into_iter().collect();

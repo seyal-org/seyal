@@ -423,7 +423,7 @@ fn an_address_that_is_a_saved_host_selects_it_instead() {
 fn typed() -> Value {
     json!({"enabled": true, "hosts": [{"id": "t1", "display": "deploy@10.0.4.40",
         "key_name": "deploy_ed25519", "config_file": "/home/me/work.conf",
-        "other_options": true, "last_ms": super::now() - 20 * MINUTE}]})
+        "other_options": true, "replay": true, "last_ms": super::now() - 20 * MINUTE}]})
 }
 
 #[test]

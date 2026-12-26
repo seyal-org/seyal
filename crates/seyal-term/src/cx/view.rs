@@ -15,8 +15,8 @@ use seyal_protocol::ErrorBody;
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
 use super::{
-    App, Overlay, TEXT_MAX, UiRect, UiScene, Width, cards, contains, hosts, kube_page, pages,
-    panel, panels, view_rect, width_of,
+    App, Overlay, UiRect, UiScene, Width, cards, contains, hosts, kube_page, pages, panel, panels,
+    view_rect, width_of,
 };
 use crate::app::backend::CallResult;
 use crate::app::connections::Link;
@@ -154,6 +154,8 @@ pub(super) struct Typed {
     pub key_name: Option<String>,
     pub config_file: Option<String>,
     pub other_options: bool,
+    /// Its line can be run again as it was.
+    pub replay: bool,
     pub last_ms: u64,
 }
 
@@ -217,7 +219,8 @@ pub(in crate::app) struct State {
     error: Option<String>,
     awaiting_contexts: bool,
     awaiting_keys: bool,
-    awaiting_config: bool,
+    /// The request number of the config's dry run the view's menu waits for.
+    awaiting_config: Option<u64>,
     /// When a failed read is tried again.
     retry: Option<Instant>,
     /// A typed host on its way to being saved: its id and address.
@@ -290,12 +293,17 @@ fn call(app: &mut App, name: &str, params: Value) -> CallResult {
 
 /// A read that may be slow: it runs on the window's worker and answers to [`answered`].
 fn launch(app: &mut App, name: &str, params: Value) {
+    launch_asked(app, name, params, Value::Null);
+}
+
+/// [`launch`], for a reply that must be this request's (`requests`).
+fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.view.stub.as_mut() {
         stub.launched.push((name.to_owned(), params));
         return;
     }
-    app.launch_action(name.to_owned(), params);
+    app.launch_asked(name.to_owned(), params, asked);
 }
 
 /// Shows `why` over the list.
@@ -411,8 +419,12 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 ));
             }
         }
-        IMPORT_DRY_RUN if state.awaiting_config => {
-            state.awaiting_config = false;
+        IMPORT_DRY_RUN
+            if state
+                .awaiting_config
+                .is_some_and(|n| super::requests::answers(value, "view", n)) =>
+        {
+            state.awaiting_config = None;
             state.data.unsaved = value["candidates"]
                 .as_array()
                 .filter(|_| !failed)
@@ -462,8 +474,8 @@ pub(super) fn panel_call(app: &mut App, name: &str, params: Value) -> CallResult
     call(app, name, params)
 }
 
-pub(super) fn panel_launch(app: &mut App, name: &str, params: Value) {
-    launch(app, name, params);
+pub(super) fn panel_launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
+    launch_asked(app, name, params, asked);
 }
 
 pub(super) fn panel_show(app: &mut App, params: Value) {
@@ -479,7 +491,7 @@ pub(super) fn record_sent(app: &mut App, name: &str, params: Value) {
 
 /// The view's own dry run of the config is out.
 pub(super) fn awaiting_config(app: &App) -> bool {
-    app.cx.view.awaiting_config
+    app.cx.view.awaiting_config.is_some()
 }
 
 /// Where the panel is, when it shows.
@@ -736,7 +748,20 @@ fn connect(app: &mut App, target: &Cursor, how: How) {
                 None => open(app, "remote.open_session", json!({"host_id": id}), how),
             }
         }
-        Cursor::Typed(id) => open(app, "remote.open_typed", json!({"typed_id": id}), how),
+        Cursor::Typed(id) => {
+            let filled = app
+                .cx
+                .view
+                .data
+                .typed
+                .iter()
+                .find(|t| t.id == *id && !t.replay);
+            match filled.map(|t| t.display.clone()) {
+                // Its line cannot be run again as it was: the person decides.
+                Some(text) => app.cx_ask(json!({"view": "quick", "text": text})),
+                None => open(app, "remote.open_typed", json!({"typed_id": id}), how),
+            }
+        }
         Cursor::Header(key) => toggle(app, key, None),
     }
 }
@@ -1082,13 +1107,15 @@ pub(super) fn text(app: &mut App, line: &str) {
     if app.cx.view.menu.is_some() || app.cx.view.page.search_words().is_none() {
         return;
     }
-    let field = &mut app.cx.view.query;
-    let room = TEXT_MAX.saturating_sub(field.chars().count());
-    if room > 0 && !line.is_empty() {
-        field.extend(line.chars().take(room));
-        app.cx.view.searching = true;
-        changed(app);
+    if line.is_empty() {
+        return;
     }
+    if app.cx.view.query.len() + line.len() > super::HOLD_MAX {
+        return report(app, super::NOT_ADDED.to_owned());
+    }
+    app.cx.view.query.push_str(line);
+    app.cx.view.searching = true;
+    changed(app);
 }
 
 fn slide_up(app: &mut App) {

@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
 use super::panels;
-use super::{App, Overlay, TEXT_MAX, UiRect, contains, hosts, quick_rect};
+use super::{App, HOLD_MAX, Overlay, UiRect, contains, hosts, quick_rect};
 use crate::app::backend::CallResult;
 use crate::app::connections::Link;
 use crate::app::keyboard;
@@ -71,7 +71,7 @@ pub(in crate::app) struct State {
     /// The text `read` answers for.
     read_for: Option<String>,
     /// The card asked for a Kubernetes pane and waits for the answer.
-    opening_kube: bool,
+    opening_kube: Option<u64>,
     /// A Return pressed while the busy service had not read this text yet: it is acted on once
     /// that very text is read, and forgotten at any edit, Esc or move of the selection.
     return_for: Option<(String, How)>,
@@ -81,7 +81,7 @@ pub(in crate::app) struct State {
     read_due: Option<Instant>,
     awaiting_contexts: bool,
     /// Dry runs of the config not yet answered, and when the last one was asked.
-    config_reads: usize,
+    config_asked: Option<u64>,
     config_at: Option<Instant>,
     /// The card is being set up: what is in the field was not typed here.
     opening: bool,
@@ -91,6 +91,8 @@ pub(in crate::app) struct State {
     held: Option<Target>,
     /// The button of the selected row that has the keyboard.
     focus: Option<usize>,
+    /// The keyboard is on one of the card's own controls ([`links`]), not on a row.
+    link: Option<usize>,
     /// The first line of the list that shows.
     first: usize,
     wheel: f32,
@@ -136,12 +138,17 @@ fn refused(app: &mut App, error: &ErrorBody) {
 
 /// A read that may be slow: it runs on the window's worker and answers to [`answered`].
 fn launch(app: &mut App, name: &str, params: Value) {
+    launch_asked(app, name, params, Value::Null);
+}
+
+/// [`launch`], for a reply that must be this request's (`requests`).
+fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.quick.stub.as_mut() {
         stub.launched.push((name.to_owned(), params));
         return;
     }
-    app.launch_action(name.to_owned(), params);
+    app.launch_asked(name.to_owned(), params, asked);
 }
 
 /// Asks Core to show something else, which replaces this card.
@@ -189,9 +196,11 @@ fn read_typed(app: &mut App) {
 
 fn read_config(app: &mut App) {
     app.cx.quick.data.reading_config = true;
-    app.cx.quick.config_reads += 1;
+    let n = super::requests::next();
+    app.cx.quick.config_asked = Some(n);
     app.cx.quick.config_at = Some(Instant::now());
-    launch(app, IMPORT_DRY_RUN, json!({}));
+    let asked = super::requests::tag("quick", n);
+    launch_asked(app, IMPORT_DRY_RUN, json!({}), asked);
 }
 
 pub(super) fn opened(app: &mut App) {
@@ -201,7 +210,7 @@ pub(super) fn opened(app: &mut App) {
         field: text.unwrap_or_default(),
         announced: before.announced,
         saving: before.saving,
-        config_reads: before.config_reads,
+        config_asked: before.config_asked,
         config_at: before.config_at,
         opening: true,
         #[cfg(test)]
@@ -260,6 +269,9 @@ fn read_address(app: &mut App) {
     app.cx.quick.read = Read::Nothing;
     app.cx.quick.read_for = None;
     app.cx.quick.read_due = None;
+    if super::over(&text) {
+        return;
+    }
     if app
         .cx
         .quick
@@ -361,8 +373,12 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     }
     let state = &mut app.cx.quick;
     match name {
-        "kube.open_pane" if state.opening_kube => {
-            state.opening_kube = false;
+        "kube.open_pane"
+            if state
+                .opening_kube
+                .is_some_and(|n| super::requests::answers(value, "quick-kube", n)) =>
+        {
+            state.opening_kube = None;
             act::opened_kube(app, name, value);
         }
         "kube.contexts" if state.awaiting_contexts => {
@@ -371,9 +387,13 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 state.data.kube = rows::recent_contexts(value);
             }
         }
-        IMPORT_DRY_RUN if state.config_reads > 0 => {
-            state.config_reads -= 1;
-            if state.config_reads == 0 {
+        IMPORT_DRY_RUN
+            if state
+                .config_asked
+                .is_some_and(|n| super::requests::answers(value, "quick", n)) =>
+        {
+            state.config_asked = None;
+            {
                 state.data.reading_config = false;
                 // Config rows are extras under what was typed, so a failed read lists none and
                 // claims nothing; it is not remembered as read, and is made again shortly.
@@ -413,7 +433,7 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
         && let Ok(list) = call(app, "host.list", json!({}))
         && hosts::hosts_from(&list)
             .iter()
-            .any(|h| h.id == id && h.address.eq_ignore_ascii_case(&address))
+            .any(|h| h.id == id && hosts::same_address(&address, &h.address))
     {
         app.cx.quick.saving = None;
         // A failure leaves the entry listed, where it can be removed by hand.
@@ -463,6 +483,10 @@ const NARROW_CARD: f32 = 520.0;
 
 fn items(app: &App) -> Vec<Item> {
     let state = &app.cx.quick;
+    // Nothing is listed for a line that cannot be run: Return has nothing to act on.
+    if super::over(flow::field(app)) {
+        return vec![Item::Message(super::TOO_LONG.to_owned())];
+    }
     if let Some(level) = app.scopes.pills.level()
         && let Some(list) = flow::level_items(app, level)
     {
@@ -541,6 +565,7 @@ fn announce_troubles(app: &mut App) {
 }
 
 fn select_step(app: &mut App, down: bool) {
+    app.cx.quick.link = None;
     app.cx.quick.return_for = None;
     let items = items(app);
     let list: Vec<(usize, &Row)> = rows::rows(&items).collect();
@@ -566,6 +591,7 @@ fn select_step(app: &mut App, down: bool) {
 }
 
 fn changed(app: &mut App) {
+    app.cx.quick.link = None;
     let state = &mut app.cx.quick;
     state.picked = None;
     state.held = None;
@@ -581,9 +607,46 @@ fn changed(app: &mut App) {
     }
 }
 
+/// The card's own controls, beside its rows: the empty card's two buttons, else the two links
+/// under the list. A pill's level has neither.
+fn links(app: &App, list: &[Item]) -> Vec<Hit> {
+    if app.scopes.pilled() || super::over(flow::field(app)) {
+        Vec::new()
+    } else if list.contains(&Item::Empty) {
+        vec![Hit::NewHost, Hit::ChooseConfig]
+    } else {
+        vec![Hit::NewHost, Hit::Manage]
+    }
+}
+
+/// The control with the keyboard, for drawing its ring and telling a screen reader.
+fn link_focused(app: &App, list: &[Item]) -> Option<Hit> {
+    links(app, list).get(app.cx.quick.link?).cloned()
+}
+
+/// `Tab` goes round a row's buttons, or a saved host's actions; from a row with neither, or with
+/// no row at all, it goes to the card's own controls.
 fn tab_key(app: &mut App, back: bool) {
     let items = items(app);
-    let Some((_, row)) = selected(app, &items) else {
+    let row = selected(app, &items).map(|(_, row)| row);
+    let links = links(app, &items).len();
+    let onto = links.checked_sub(1).map(|last| if back { last } else { 0 });
+    if let Some(at) = app.cx.quick.link {
+        let next = if back {
+            at.checked_sub(1)
+        } else {
+            Some(at + 1)
+        };
+        app.cx.quick.link = match next.filter(|next| *next < links) {
+            Some(next) => Some(next),
+            // Past either end: back to the row, or round again.
+            None if row.is_some() => None,
+            None => onto,
+        };
+        return;
+    }
+    let Some(row) = row else {
+        app.cx.quick.link = onto;
         return;
     };
     let stops = row.buttons.len() + 1;
@@ -596,6 +659,8 @@ fn tab_key(app: &mut App, back: bool) {
         draw::reveal(app, &items);
     } else if let Target::Host(id) = &row.target {
         open_actions(app, id, &row.title);
+    } else {
+        app.cx.quick.link = onto;
     }
 }
 
@@ -674,6 +739,14 @@ fn chord_on_host(app: &mut App, key: &WinitKey) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
+    if app.cx.quick.link.is_some()
+        && matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space))
+    {
+        if let Some(control) = link_focused(app, &items(app)) {
+            hit(app, control);
+        }
+        return true;
+    }
     let row = selected(app, &items(app)).map(|(_, row)| row.clone());
     if flow::card_key(app, key, row) {
         return true;
@@ -703,13 +776,16 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
 }
 
 pub(super) fn text(app: &mut App, line: &str) {
-    let field = &mut app.cx.quick.field;
-    let room = TEXT_MAX.saturating_sub(field.chars().count());
-    if room > 0 && !line.is_empty() {
-        field.extend(line.chars().take(room));
-        changed(app);
-        flow::typed(app);
+    if line.is_empty() {
+        return;
     }
+    if app.cx.quick.field.len() + line.len() > HOLD_MAX {
+        app.cx.quick.error = Some(super::NOT_ADDED.to_owned());
+        return;
+    }
+    app.cx.quick.field.push_str(line);
+    changed(app);
+    flow::typed(app);
 }
 
 pub(super) fn click(app: &mut App) {

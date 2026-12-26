@@ -89,6 +89,7 @@ fn typed_from(reply: &Value) -> Vec<Typed> {
                 config_file: text(&h["config_file"], 512)
                     .map(|p| p.rsplit('/').next().unwrap_or(&p).to_owned()),
                 other_options: h["other_options"] == true,
+                replay: hosts::replayable(h),
                 last_ms: h["last_ms"].as_u64().unwrap_or(0),
             })
         })

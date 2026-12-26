@@ -18,11 +18,12 @@ impl App {
     }
 
     /// Runs an action on this thread (no event loop): a refusal is read, not dropped.
-    pub(super) fn call_in_place(&mut self, name: &str, params: Value) {
-        let reply = self
+    pub(super) fn call_in_place(&mut self, name: &str, params: Value, asked: &Value) {
+        let mut reply = self
             .rt
             .call(name, params)
             .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
+        cx::requests::attach(&mut reply, asked);
         if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }

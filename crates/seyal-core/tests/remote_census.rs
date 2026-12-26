@@ -130,12 +130,6 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "connections.rs",
-        "host.connect",
-        1,
-        "handling the answer to a connect the person asked for (calls nothing)",
-    ),
-    (
-        "connections.rs",
         "host.status",
         1,
         "a focus change to a pane on a saved, connected host: local `ssh -O check`, no remote command",

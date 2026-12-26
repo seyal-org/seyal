@@ -101,8 +101,8 @@ struct Inner {
     error: Option<&'static str>,
     suggesting: Option<usize>,
     pods: Option<Pods>,
-    /// The context and namespace a read is on its way for.
-    loading: Option<(String, String)>,
+    /// The context, namespace and request number a read is on its way for.
+    loading: Option<(String, String, u64)>,
     pod: usize,
     focus: Focus,
     ring: bool,
@@ -127,12 +127,16 @@ fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult
 }
 
 fn launch(app: &mut App, name: &str, params: Value) {
+    launch_asked(app, name, params, Value::Null);
+}
+
+fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     #[cfg(test)]
     if let Some(stub) = app.cx.kube.0.borrow_mut().stub.as_mut() {
         stub.launched.push((name.to_owned(), params));
         return;
     }
-    app.launch_action(name.to_owned(), params);
+    app.launch_asked(name.to_owned(), params, asked);
 }
 
 pub(super) fn closed(app: &mut App) {
@@ -200,8 +204,18 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     if name != "kube.pods" {
         return false;
     }
-    let Some((context, namespace)) = app.cx.kube.0.borrow_mut().loading.take() else {
-        return false;
+    // A reply to anything but the read on its way (an earlier context's, or one made before the
+    // view was closed) is dropped.
+    let waited = {
+        let mut state = app.cx.kube.0.borrow_mut();
+        let answers = state
+            .loading
+            .as_ref()
+            .is_some_and(|(.., n)| super::requests::answers(value, "pods", *n));
+        state.loading.take_if(|_| answers)
+    };
+    let Some((context, namespace, _)) = waited else {
+        return true;
     };
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -390,7 +404,7 @@ fn loading(app: &App, context: &Context) -> bool {
         .borrow()
         .loading
         .as_ref()
-        .is_some_and(|(c, n)| *c == context.name && *n == namespace)
+        .is_some_and(|(c, n, _)| *c == context.name && *n == namespace)
 }
 
 fn heading(pods: Option<&Pods>) -> String {
@@ -1106,17 +1120,19 @@ fn load(app: &mut App) {
         redraw(app);
         return;
     };
+    let n = super::requests::next();
     {
         let mut state = app.cx.kube.0.borrow_mut();
         if state.loading.is_some() {
             return;
         }
-        state.loading = Some((context.name.clone(), namespace.clone()));
+        state.loading = Some((context.name.clone(), namespace.clone(), n));
     }
-    launch(
+    launch_asked(
         app,
         "kube.pods",
         json!({"context": context.name, "namespace": namespace}),
+        super::requests::tag("pods", n),
     );
     redraw(app);
 }
@@ -1326,11 +1342,14 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     } else {
         namespace(app, &context)
     };
-    let room = 63_usize.saturating_sub(value.chars().count());
-    value.extend(line.chars().take(room));
+    // All of an insert or none of it: a cut namespace would name another one.
+    let fits = value.chars().count() + line.chars().count() <= 63;
+    if fits {
+        value.push_str(line);
+    }
     let mut state = app.cx.kube.0.borrow_mut();
     state.typed = Some((context.name, value));
-    state.error = None;
+    state.error = (!fits).then_some(NAMESPACE_RULE);
     state.suggesting = None;
     drop(state);
     redraw(app);

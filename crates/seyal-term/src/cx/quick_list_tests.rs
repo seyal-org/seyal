@@ -1060,3 +1060,337 @@ fn contexts_that_arrive_late_do_not_move_the_default_of_an_untouched_card() {
     enter(&mut app, ModifiersState::empty());
     assert_eq!(acts(&app)[0].0, "remote.open_session");
 }
+
+/// ssh takes a user as it is written and a host without regard to case: `Root@h` is not
+/// `root@h`, whether the row is saved, typed before or from the SSH config.
+#[test]
+fn a_typed_user_that_differs_in_any_way_never_selects_the_host() {
+    let at = |id: &str, label: &str, host: &str| {
+        json!({"host_id": id, "label": label, "host": host, "user": "root", "favorite": true,
+            "state": "disconnected"})
+    };
+    let typed_before = json!({"enabled": true, "hosts": [
+        {"id": "t1", "display": "root@typed.example", "user": "root", "host": "typed.example",
+         "last_ms": 5}]});
+    let open = |fleet: &[Value], text: &str| {
+        let mut stub = hosts(fleet).with("host.typed_list", typed_before.clone());
+        stub.replies
+            .insert("host.read_address".into(), Ok(read_of(text)));
+        let mut app = opened_with(stub);
+        type_in(&mut app, text);
+        app
+    };
+    let fleet = [
+        at("h1", "box", "h.example"),
+        at("h2", "ops@two", "two.example"),
+    ];
+    for text in [
+        "Root@h.example",
+        "ROOT@typed.example",
+        // A name with a user in it is still not that user.
+        "ops@two",
+    ] {
+        let app = open(&fleet, text);
+        assert_eq!(chosen(&app), Target::Connect(text.into()), "{text}");
+    }
+    let app = open(&fleet, "root@H.Example");
+    assert_eq!(chosen(&app), Target::Host("h1".into()));
+    // A config host.
+    let mut app = opened_with(Stub::default());
+    answer(&mut app, IMPORT_DRY_RUN, dry_run());
+    let text = "Me@bastion.example.com";
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies
+        .insert("host.read_address".into(), Ok(read_of(text)));
+    type_in(&mut app, text);
+    assert_eq!(chosen(&app), Target::Connect(text.into()));
+
+    // The palette's rows.
+    let mut app = opened_with(ssh_pill(hosts(&fleet)));
+    app.cx_close();
+    app.set_overlay(Overlay::Palette);
+    app.query = "Root@h.example".to_owned();
+    let mut rows = Vec::new();
+    app.scopes_decorate(&mut rows);
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
+/// A row read from the file `remote.ssh_config_path` names opens with that file: its alias in
+/// the default config can be another machine.
+#[test]
+fn a_row_of_another_config_file_opens_with_that_file() {
+    for path in [
+        "/srv/team/ssh_config",
+        "/srv/my configs/o'brien \"x\" $y/~/config",
+    ] {
+        let mut app = opened_with(Stub::default());
+        let mut reply = dry_run();
+        reply["path"] = json!(path);
+        answer(&mut app, IMPORT_DRY_RUN, reply);
+        // Choosing the row, not typing: the second host of the list.
+        named(&mut app, NamedKey::ArrowDown);
+        enter(&mut app, ModifiersState::empty());
+        let ran = acts(&app);
+        assert_eq!(ran[0].0, "remote.open_typed");
+        let text = ran[0].1["text"].as_str().expect("text").to_owned();
+        // Core's own reader gets the very file and alias back.
+        let read = app
+            .rt
+            .call("host.read_address", json!({"text": text}))
+            .unwrap_or_else(|e| panic!("{text}: {}", e.message));
+        assert_eq!(read["config_file"], json!(path), "{text}");
+        assert_eq!(read["host"], "staging-web", "{text}");
+    }
+}
+
+fn remembered(replay: Value) -> Value {
+    let mut entry = json!({"id": "t1", "display": "deploy@old.example", "user": "deploy",
+        "host": "old.example", "other_options": true, "last_ms": 5});
+    if !replay.is_null() {
+        entry["replay"] = replay;
+    }
+    json!({"enabled": true, "hosts": [entry]})
+}
+
+/// An entry whose line cannot be run again as it was stays listed and says why; Return puts its
+/// address in the field, for the person to decide. In the card and under the `SSH \u{203a}` pill.
+#[test]
+fn an_entry_that_cannot_be_replayed_fills_the_field_instead_of_connecting() {
+    // An absent answer with other options is not a yes.
+    for replay in [json!(false), Value::Null] {
+        for pill in [false, true] {
+            let stub =
+                ssh_pill(Stub::default().with("host.typed_list", remembered(replay.clone())));
+            let mut app = opened_with(stub);
+            if pill {
+                type_in(&mut app, "ssh ");
+                type_in(&mut app, "old");
+            }
+            let entry = row(&app, "deploy@old.example");
+            assert_eq!(
+                entry.selected_subtitle.as_deref(),
+                Some("Typed \u{b7} Used other ssh options"),
+                "{replay} {pill}"
+            );
+            enter(&mut app, ModifiersState::empty());
+            assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+            assert_eq!(app.overlay, Overlay::QuickConnect);
+            assert_eq!(app.cx.quick.field, "deploy@old.example");
+        }
+    }
+    // Options that change nothing about where it goes leave it one press away.
+    let stub = Stub::default().with("host.typed_list", remembered(json!(true)));
+    let mut app = opened_with(stub);
+    let entry = row(&app, "deploy@old.example");
+    assert_eq!(
+        entry.selected_subtitle.as_deref(),
+        Some("Typed \u{b7} used other options")
+    );
+    enter(&mut app, ModifiersState::empty());
+    assert_eq!(acts(&app)[0].1["typed_id"], "t1");
+}
+
+/// The filled field then connects to what it says, and only that.
+#[test]
+fn a_filled_address_connects_as_typed() {
+    let mut stub = Stub::default().with("host.typed_list", remembered(json!(false)));
+    stub.replies.insert(
+        "host.read_address".into(),
+        Ok(read_of("deploy@old.example")),
+    );
+    let mut app = opened_with(stub);
+    enter(&mut app, ModifiersState::empty());
+    assert_eq!(chosen(&app), Target::Connect("deploy@old.example".into()));
+    enter(&mut app, ModifiersState::empty());
+    let ran = acts(&app);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].1["text"], "deploy@old.example");
+}
+
+/// A line is run whole or not at all: never the part of it that fitted.
+#[test]
+fn a_long_line_is_kept_whole_and_past_the_limit_says_so_and_runs_nothing() {
+    let line = |n: usize| {
+        let head = "ssh ops@long.example echo ";
+        format!("{head}{}", "x".repeat(n - head.len()))
+    };
+    let typed_in = |text: &str| {
+        let mut stub = Stub::default();
+        stub.replies.insert(
+            "host.read_address".into(),
+            Ok(
+                json!({"kind": "command", "display": "ops@long.example", "user": "ops",
+                "host": "long.example", "remote_command": true}),
+            ),
+        );
+        let mut app = opened_with(stub);
+        app.cx_text(text);
+        app
+    };
+    for n in [600, 4096] {
+        let mut app = typed_in(&line(n));
+        enter(&mut app, ModifiersState::empty());
+        assert_eq!(acts(&app)[0].1["text"], line(n), "{n}");
+    }
+    let mut app = typed_in(&line(4097));
+    assert_eq!(app.cx.quick.field, line(4097), "kept as it came");
+    assert!(says(
+        &app,
+        "Too long: shorten it to 4096 bytes or less to run or save it."
+    ));
+    enter(&mut app, ModifiersState::empty());
+    assert!(acts(&app).is_empty());
+    assert!(
+        sent(&app).iter().all(|(n, p)| n != "host.read_address"
+            || p["text"].as_str().is_some_and(|t| t.len() <= 4096))
+    );
+    // Shortened, it is a line again.
+    named(&mut app, NamedKey::Backspace);
+    enter(&mut app, ModifiersState::empty());
+    assert_eq!(acts(&app)[0].1["text"], line(4096));
+
+    // The palette's query, pilled or not.
+    let mut app = opened_with(Stub::default());
+    app.cx_close();
+    app.set_overlay(Overlay::Palette);
+    app.push_palette_query(&line(4097));
+    app.refilter();
+    app.settle_palette();
+    assert_eq!(app.query, line(4097));
+    assert!(
+        app.filtered.iter().all(|r| r["available"] == false),
+        "{:?}",
+        app.filtered
+    );
+    assert!(
+        app.filtered[0]["title"]
+            .as_str()
+            .expect("title")
+            .starts_with("Too long")
+    );
+    named(&mut app, NamedKey::Enter);
+    assert!(acts(&app).is_empty());
+    assert_eq!(app.overlay, Overlay::Palette);
+}
+
+/// Each reply belongs to the card that asked: an earlier card's refused pane or config read is
+/// not shown on this one.
+#[test]
+fn a_late_reply_of_an_earlier_card_is_not_shown_on_this_one() {
+    let stale = |mut reply: Value, owner: &str| {
+        reply["cx_asked"] = crate::app::cx::requests::tag(owner, 0);
+        reply
+    };
+    let mut app = opened_with(Stub::default());
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": [{"context": "dev", "namespace": null, "last_ms": 4}]}),
+    );
+    app.cx.quick.picked = Some(Target::Kube {
+        context: "dev".into(),
+        namespace: None,
+    });
+    enter(&mut app, ModifiersState::empty());
+    let refused = json!({"error": {"code": "denied", "message": "earlier refusal"}});
+    app.cx_answered("kube.open_pane", &stale(refused, "quick-kube"));
+    assert!(!says(&app, "earlier refusal"));
+    // The config read the card waits for is its own; another surface's is not taken for it.
+    let other = stale(dry_run(), "panel");
+    app.cx_answered(IMPORT_DRY_RUN, &other);
+    assert!(!says(&app, "From your SSH config"));
+    answer(&mut app, IMPORT_DRY_RUN, dry_run());
+    assert!(says(&app, "From your SSH config"));
+}
+
+/// The window's own prefill stays in the window: Core's event reaches every reader, and Core
+/// refuses text that is not a plain search or a clean address.
+#[test]
+fn what_the_window_prefills_is_never_sent_to_core() {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (1280, 720);
+    let line = "ssh -o ProxyCommand=nc-helper ops@h.example";
+    for view in ["quick", "manage"] {
+        app.cx_ask(json!({"view": view, "new_host": view == "manage", "text": line}));
+        assert_eq!(
+            app.cx.request.as_ref().and_then(|r| r.text.as_deref()),
+            Some(line),
+            "{view}"
+        );
+        app.cx_close();
+    }
+    let events = app
+        .rt
+        .call("events.poll", json!({"after": 0}))
+        .expect("events");
+    let shown: Vec<&Value> = events
+        .as_array()
+        .expect("events")
+        .iter()
+        .filter(|e| e["kind"] == "connections.show")
+        .collect();
+    assert_eq!(shown.len(), 2, "{events}");
+    assert!(!events.to_string().contains("nc-helper"), "{events}");
+}
+
+/// With no row to stand on, `Tab` goes round the card's own controls, and each says it has the
+/// keyboard and answers to Return and Space.
+#[test]
+fn tab_reaches_every_control_of_a_card_with_no_row() {
+    let focused = |app: &App| {
+        app.cx_accessible()
+            .rows
+            .into_iter()
+            .filter(|r| r.2)
+            .map(|r| r.1)
+            .collect::<Vec<_>>()
+    };
+    let tab = |app: &mut App, back: bool| {
+        let mods = if back {
+            ModifiersState::SHIFT
+        } else {
+            ModifiersState::empty()
+        };
+        app.modifiers = mods;
+        named(app, NamedKey::Tab);
+        app.modifiers = ModifiersState::empty();
+    };
+    // Nothing saved and nothing in the config.
+    let empty = || {
+        let mut app = opened_with(Stub::default());
+        answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+        app
+    };
+    let mut app = empty();
+    for want in [
+        "New Host\u{2026}",
+        "Choose an SSH Config File\u{2026}",
+        "New Host\u{2026}",
+    ] {
+        tab(&mut app, false);
+        assert_eq!(focused(&app), [want]);
+    }
+    tab(&mut app, true);
+    assert_eq!(focused(&app), ["Choose an SSH Config File\u{2026}"]);
+    for key in [NamedKey::Enter, NamedKey::Space] {
+        let mut app = empty();
+        tab(&mut app, false);
+        named(&mut app, key);
+        let asked = sent(&app).iter().rfind(|(n, _)| n == "connections.show");
+        assert_eq!(
+            asked.map(|a| a.1["new_host"].clone()),
+            Some(json!(true)),
+            "{key:?}"
+        );
+    }
+    // A search that finds nothing has the links under it.
+    let mut app = opened_with(hosts(&[host("h1", "db", json!({}))]));
+    type_in(&mut app, "zz zz");
+    for want in ["New Host\u{2026}", "Manage Connections", "New Host\u{2026}"] {
+        tab(&mut app, false);
+        assert_eq!(focused(&app), [want]);
+    }
+    // Typing takes the keyboard back.
+    type_in(&mut app, "z");
+    assert!(focused(&app).iter().all(|f| f != "New Host\u{2026}"));
+}

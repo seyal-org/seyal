@@ -34,6 +34,8 @@ pub(super) mod queued;
 pub(super) mod quick;
 #[path = "recovery.rs"]
 pub(super) mod recovery;
+#[path = "requests.rs"]
+pub(in crate::app) mod requests;
 #[path = "scopes.rs"]
 pub(super) mod scopes;
 #[path = "script.rs"]
@@ -84,6 +86,20 @@ pub(super) fn connected(hosts: &[hosts::Host]) -> Vec<String> {
 
 /// Longest text taken from a `connections.show` event or typed into a field.
 pub(super) const TEXT_MAX: usize = 256;
+/// The most bytes of a line that can be run: Core's own limit (`ssh_text::MAX_TEXT`). Past it a
+/// field says so, and nothing runs or saves until it is shortened.
+pub(super) const RUN_MAX: usize = 4096;
+/// The most a field of such a line takes in; an insert past it is refused whole, so that nothing
+/// is ever cut to fit.
+pub(super) const HOLD_MAX: usize = 16 * RUN_MAX;
+pub(super) const TOO_LONG: &str = "Too long: shorten it to 4096 bytes or less to run or save it.";
+/// An insert a field with a limit of its own refused.
+pub(super) const NOT_ADDED: &str = "Too long for this field. Nothing was added.";
+
+/// Whether `text` is too long to be run.
+pub(super) fn over(text: &str) -> bool {
+    text.len() > RUN_MAX
+}
 
 /// Whether an accessibility panel is one that holds the keyboard while it is up.
 pub(super) fn owns(panel: u64) -> bool {
@@ -164,7 +180,7 @@ impl Show {
             new_host: data["new_host"] == true,
             text: data["text"]
                 .as_str()
-                .map(|value| super::form::clean_line(value, TEXT_MAX))
+                .map(|value| super::form::clean_line(value, HOLD_MAX))
                 .filter(|value| !value.is_empty()),
         })
     }
@@ -279,7 +295,13 @@ impl App {
     /// is shown as any failed action is. It does not wait for the event: what is typed right
     /// after the chord would go to the pane until the event came.
     pub(super) fn cx_ask(&mut self, params: Value) {
-        match self.rt.call("connections.show", params.clone()) {
+        // What this window prefills stays in it: Core's event reaches every reader, and a pasted
+        // line can hold more than a search or an address.
+        let mut sent = params.clone();
+        if let Some(sent) = sent.as_object_mut() {
+            sent.remove("text");
+        }
+        match self.rt.call("connections.show", sent) {
             Ok(_) => {
                 self.result = None;
                 if let Some(show) = Show::parse(&params) {
@@ -569,7 +591,8 @@ impl App {
         if self.chip_menu_open() {
             return;
         }
-        let line = super::form::clean_line(text, cards::text_max(self));
+        // One past what a field takes, so that a field can tell and refuse it whole.
+        let line = super::form::clean_line(text, HOLD_MAX + 1);
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
             Overlay::ConnectionsView => view::typed(self, &line),
@@ -699,12 +722,11 @@ impl App {
 
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
-        // A connect the person cancelled is not a failure: nothing is shown for it, and the
-        // reply names no host, so other connects are left as they are (the cancel's own host
-        // is forgotten at the press and at Core's event).
+        // A connect the person cancelled is not a failure: nothing is shown for it. What went
+        // with its launch says which one it was.
         if name == "host.connect" && value["error"]["code"] == "cancelled" {
             self.refresh_hosts();
-            pages::changed(self);
+            pages::answered(self, name, value);
             self.force_dirty = true;
             return true;
         }

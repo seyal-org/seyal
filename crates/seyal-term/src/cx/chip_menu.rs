@@ -83,6 +83,8 @@ struct Typed {
     user: Option<String>,
     host: String,
     port: u16,
+    /// The pane's own remembered route, when it can be run again as it was.
+    route: Option<String>,
 }
 
 impl Typed {
@@ -299,6 +301,7 @@ impl App {
                     .map(|u| panels::plain(u, 64).trim().to_owned()),
                 host: panels::plain(&typed.destination, 255).trim().to_owned(),
                 port: typed.port.unwrap_or(22),
+                route: typed.typed_id.clone().filter(|_| typed.replay),
             }),
             host_id: None,
         })
@@ -554,37 +557,17 @@ impl App {
         }
     }
 
-    /// The same address again, beside `pane`. A remembered entry of it carries the key and the
-    /// jump host the person typed.
+    /// The pane's own route again, beside `pane`. Without one nothing is guessed: its `ssh` line
+    /// may have said more than an address (a key, a jump host), so Quick Connect opens with the
+    /// address in it and the person chooses.
     fn new_pane_typed(&mut self, pane: &str, typed: &Typed) {
-        // Without the entry the key and the jump host typed before would be left out.
-        let list = match self.hook_call("host.typed_list", json!({})) {
-            Ok(list) => list,
-            Err(e) => {
-                let why = super::unread("the remembered hosts", &e);
-                return self.failed("Couldn\u{2019}t open the pane", why);
-            }
-        };
-        let id = list["hosts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|entry| {
-                entry["host"] == typed.host.as_str()
-                    && entry["user"].as_str() == typed.user.as_deref()
-                    && entry["port"].as_u64().unwrap_or(22) == u64::from(typed.port)
-            })
-            .and_then(|entry| entry["id"].as_str());
-        let mut params = json!({"pane": pane, "placement": "split", "dir": "right"});
-        match id {
-            Some(id) => params["typed_id"] = json!(id),
-            // `host:port` is not something ssh reads: the port goes as its option.
-            None if typed.port != 22 => {
-                params["text"] = json!(format!("ssh -p {} {}", typed.port, typed.address()));
-            }
-            None => params["text"] = json!(typed.address()),
+        match &typed.route {
+            Some(id) => self.hook_action(
+                "remote.open_typed",
+                json!({"typed_id": id, "pane": pane, "placement": "split", "dir": "right"}),
+            ),
+            None => self.cx_ask(json!({"view": "quick", "text": typed.with_port()})),
         }
-        self.hook_action("remote.open_typed", params);
     }
 
     /// With a file chooser the pick goes to the same card a dropped file does.

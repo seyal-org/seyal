@@ -549,7 +549,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 // The host chip counts hosts' states and open forwards.
                 if name.starts_with("host.") || name.starts_with("forward.") {
-                    self.hosts_answered(&name);
+                    self.hosts_answered();
                 }
                 self.settings_action_done(&name, &value);
                 // A failed task is shown in its reopened form, not as a second notice.

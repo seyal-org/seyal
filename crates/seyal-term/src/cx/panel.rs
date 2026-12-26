@@ -84,7 +84,8 @@ pub(in crate::app) struct State {
     unlocked: BTreeSet<String>,
     /// What `ssh -G` makes of a host's alias, by host.
     effective: HashMap<String, Effective>,
-    awaiting: Option<(String, String)>,
+    /// The host, alias and request number of the dry run the panel waits for.
+    awaiting: Option<(String, String, u64)>,
     keys: Vec<KeyRow>,
     menu: Option<menu::Menu>,
     scroll: f32,
@@ -235,8 +236,10 @@ pub(super) fn sync(app: &mut App) {
         && !app.cx.panel.effective.contains_key(&record.id)
         && app.cx.panel.awaiting.is_none()
     {
-        app.cx.panel.awaiting = Some((record.id.clone(), alias.clone()));
-        view::panel_launch(app, IMPORT_DRY_RUN, json!({"path": source}));
+        let n = super::requests::next();
+        app.cx.panel.awaiting = Some((record.id.clone(), alias.clone(), n));
+        let asked = super::requests::tag("panel", n);
+        view::panel_launch_asked(app, IMPORT_DRY_RUN, json!({"path": source}), asked);
     }
 }
 
@@ -518,9 +521,12 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         }
         IMPORT_DRY_RUN => {
             // The view's own dry run (its menu) asks for no path.
-            let Some((host, alias)) = app.cx.panel.awaiting.clone() else {
+            let Some((host, alias, n)) = app.cx.panel.awaiting.clone() else {
                 return false;
             };
+            if !super::requests::answers(value, "panel", n) {
+                return false;
+            }
             app.cx.panel.awaiting = None;
             let found = fields::effective(value, &alias).unwrap_or_default();
             app.cx.panel.effective.insert(host, found);
@@ -810,8 +816,12 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     };
     let mut chars: Vec<char> = text_of(app, &record, field).chars().collect();
     let caret = app.cx.panel.caret.min(chars.len());
-    let room = fields::FIELD_MAX.saturating_sub(chars.len());
-    let added: Vec<char> = line.chars().take(room).collect();
+    // All of an insert or none of it: a cut value must never be saved.
+    if chars.len() + line.chars().count() > fields::FIELD_MAX {
+        view::report(app, crate::app::cx::NOT_ADDED.to_owned());
+        return true;
+    }
+    let added: Vec<char> = line.chars().collect();
     app.cx.panel.caret = caret + added.len();
     chars.splice(caret..caret, added);
     let whole: String = chars.into_iter().collect();

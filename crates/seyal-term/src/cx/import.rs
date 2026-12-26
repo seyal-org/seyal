@@ -27,12 +27,16 @@ type Exported = Result<(String, Vec<(String, String)>), String>;
 
 pub(in crate::app) enum Page {
     Import {
+        /// Which request of the config the page waits for.
+        asked: u64,
         group: String,
         /// The group's name is being typed.
         naming: bool,
         scroll: f32,
     },
     Export {
+        /// Which export the page waits for.
+        asked: u64,
         ids: Vec<String>,
         reply: Option<Exported>,
         /// The outcome of `Save to a File…`.
@@ -45,14 +49,17 @@ pub(in crate::app) enum Page {
 pub(in super::super) fn open_import(app: &mut App) {
     close(app);
     super::new_host::hide(app);
+    let n = super::super::requests::next();
     app.cx.sheets.page = Some(Page::Import {
+        asked: n,
         group: String::new(),
         naming: false,
         scroll: 0.0,
     });
     app.cx.sheets.focus = Some(Ctl::SaveHosts);
     app.ssh_import_page_begin();
-    view::panel_launch(app, IMPORT, json!({}));
+    let asked = super::super::requests::tag("import", n);
+    view::panel_launch_asked(app, IMPORT, json!({}), asked);
     app.force_dirty = true;
 }
 
@@ -69,14 +76,17 @@ pub(in super::super) fn open_export(app: &mut App, ids: Vec<String>) {
     close(app);
     super::new_host::hide(app);
     let params = export_params(&ids);
+    let n = super::super::requests::next();
     app.cx.sheets.page = Some(Page::Export {
+        asked: n,
         ids,
         reply: None,
         saved: None,
         scroll: 0.0,
     });
     app.cx.sheets.focus = Some(Ctl::Done);
-    view::panel_launch(app, EXPORT, params);
+    let asked = super::super::requests::tag("export", n);
+    view::panel_launch_asked(app, EXPORT, params, asked);
     app.force_dirty = true;
 }
 
@@ -91,7 +101,9 @@ pub(super) fn close(app: &mut App) {
 
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     match (name, &app.cx.sheets.page) {
-        (IMPORT, Some(Page::Import { .. })) => {
+        (IMPORT, Some(Page::Import { asked, .. }))
+            if super::super::requests::answers(value, "import", *asked) =>
+        {
             // A dry run the view or the panel asked before answers them first.
             if value["dry_run"] == true && view::dry_run_pending(app) {
                 return false;
@@ -109,7 +121,9 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             }
             true
         }
-        (EXPORT, Some(Page::Export { .. })) => {
+        (EXPORT, Some(Page::Export { asked, .. }))
+            if super::super::requests::answers(value, "export", *asked) =>
+        {
             exported(app, value);
             true
         }
@@ -297,8 +311,12 @@ pub(super) fn text(app: &mut App, line: &str) {
     }) = app.cx.sheets.page.as_mut()
         && focused
     {
-        let room = 48usize.saturating_sub(group.chars().count());
-        group.extend(line.chars().take(room));
+        // A group's name is saved: all of an insert or none of it.
+        if group.chars().count() + line.chars().count() <= 48 {
+            group.push_str(line);
+        } else {
+            app.announce(super::super::NOT_ADDED.to_owned());
+        }
     }
     app.force_dirty = true;
 }
@@ -335,12 +353,13 @@ pub(super) fn activate(app: &mut App, ctl: Ctl) {
         }
         Ctl::Cancel | Ctl::Done => close(app),
         Ctl::SaveHosts => {
-            let Some(Page::Import { group, .. }) = &app.cx.sheets.page else {
+            let Some(Page::Import { group, asked, .. }) = &app.cx.sheets.page else {
                 return;
             };
-            let group = group.trim().to_owned();
+            let (group, n) = (group.trim().to_owned(), *asked);
             if let Some(params) = app.ssh_import_page_request(&group) {
-                view::panel_launch(app, IMPORT, params);
+                let asked = super::super::requests::tag("import", n);
+                view::panel_launch_asked(app, IMPORT, params, asked);
             }
         }
         Ctl::Copy => {
@@ -461,6 +480,7 @@ pub(super) fn layout(app: &App, scene: Option<&mut UiScene>, area: UiRect) -> Ve
             group,
             naming,
             scroll,
+            ..
         }) => app.ssh_import_draw_in(&mut pen, area, group, *naming, *scroll),
         Some(Page::Export { .. }) => place_export(app, &mut pen, area),
         None => {}

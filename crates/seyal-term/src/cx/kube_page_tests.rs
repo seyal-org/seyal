@@ -372,3 +372,39 @@ fn a_missing_kubectl_is_not_reported_as_having_no_contexts() {
     let app = app_with(json!({"contexts": []}));
     assert!(said(&app).iter().any(|w| w.starts_with(NONE_TITLE)));
 }
+
+/// A reply is shown only for the very request it answers: not for another context's, and not
+/// for one made before the view was closed.
+#[test]
+fn a_late_pod_reply_is_never_shown_as_another_requests() {
+    let reply = |n: u64, pod: &str| {
+        json!({"pods": [{"name": pod, "status": "Running", "ready": "1/1", "restarts": 0}],
+            "omitted": 0, "as_of": "14:20",
+            "cx_asked": crate::app::cx::requests::tag("pods", n)})
+    };
+    let waiting = |app: &App| app.cx.kube.0.borrow().loading.as_ref().map(|l| l.2);
+    let mut app = app();
+    pick_context(&mut app, "prod-eu");
+    load(&mut app);
+    let first = waiting(&app).expect("asked");
+    // Closed and opened again, on another context.
+    closed(&mut app);
+    let mut stub = Stub::default();
+    stub.replies.insert(
+        "connections.environments".to_owned(),
+        Ok(json!({"labels": []})),
+    );
+    app.cx.kube.0.borrow_mut().stub = Some(stub);
+    take_contexts(&app, &contexts());
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    let second = waiting(&app).expect("asked");
+    assert_ne!(first, second);
+    assert!(app.cx_answered("kube.pods", &reply(first, "from-prod")));
+    assert_eq!(waiting(&app), Some(second), "still waiting for its own");
+    let staging = selected(&app).expect("context");
+    assert!(pods_of(&app, &staging).is_none());
+    assert!(app.cx_answered("kube.pods", &reply(second, "from-staging")));
+    let shown = pods_of(&app, &staging).expect("listed");
+    assert_eq!(shown.rows[0].name, "from-staging");
+}

@@ -18,6 +18,7 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     let list = items(app);
     let chosen = selected(app, &list).map(|(line, _)| line);
     let focus = app.cx.quick.focus;
+    let link = super::link_focused(app, &list);
     let typed = &app.cx.quick.field;
     let field = if let Some(words) = super::flow::spoken(app) {
         format!("{words} {typed}").trim_end().to_owned()
@@ -55,13 +56,17 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
             Item::Rule => {}
             Item::Row(row) => {
                 let here = chosen == Some(i);
-                out.push((id, row.spoken.clone(), here && focus.is_none()));
+                out.push((
+                    id,
+                    row.spoken.clone(),
+                    here && focus.is_none() && link.is_none(),
+                ));
                 if !row.buttons_below || expanded(row, here, app.cx.quick.held.as_ref()) {
                     for (k, button) in row.buttons.iter().enumerate() {
                         out.push((
                             id + 1 + k as u64,
                             format!("{}: {}", button.label(), row.title),
-                            here && focus == Some(k),
+                            here && focus == Some(k) && link.is_none(),
                         ));
                     }
                 }
@@ -75,6 +80,15 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     }
     if !list.contains(&Item::Empty) && !app.scopes.pilled() {
         out.push((MANAGE_ID, MANAGE.into(), false));
+    }
+    let control = link.as_ref().and_then(|hit| match hit {
+        Hit::NewHost => Some(NEW_ID),
+        Hit::Manage => Some(MANAGE_ID),
+        Hit::ChooseConfig => Some(CHOOSE_ID),
+        _ => None,
+    });
+    for row in &mut out {
+        row.2 |= Some(row.0) == control;
     }
     panels::AccessiblePanel {
         id: A11Y_QUICK,
