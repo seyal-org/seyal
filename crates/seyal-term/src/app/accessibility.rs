@@ -44,6 +44,8 @@ pub(super) const A11Y_CARD: u64 = 0x7600_0000;
 const MAX_TABS: usize = 0x3fff;
 
 // The navigation list has its own range below the pane IDs (which start at 1 << 32).
+const A11Y_ACTIVITY: u64 = 0x7900_0000;
+const A11Y_ACTIVITY_TARGETS: u64 = A11Y_ACTIVITY + 0x1000;
 pub(super) const A11Y_NAVIGATION: u64 = 0x7100_0000;
 pub(super) const A11Y_SIDEBAR_MENU_FIRST: u64 = 0x7001_0001;
 /// Node ids of the palette's form.
@@ -64,8 +66,9 @@ pub(super) enum NavigationTarget {
     Sidebar,
     /// The tray behind the title-bar tabs, for its menu.
     TabTray,
-    /// An agent or a background process of the sidebar's pinned section.
-    Activity(String),
+    /// An agent in the sidebar’s pinned section.
+    Agent(String),
+    ViewActivity,
 }
 
 /// Text from a terminal, a program or a remote host, made safe for a screen reader: control,
@@ -98,6 +101,8 @@ pub(super) struct AccessibilityIds {
     next_tab: u64,
     navigation: HashMap<NavigationTarget, u64>,
     next_navigation: u64,
+    activity: HashMap<(String, panels::Place), u64>,
+    next_activity: u64,
     pub(super) next: u64,
 }
 pub(super) enum AccessibleOverlay<'a> {
@@ -608,7 +613,8 @@ pub(super) fn accessibility_tree(
                 NavigationTarget::Pane(_) => "Pane actions",
                 NavigationTarget::Sidebar => "Sidebar actions",
                 NavigationTarget::TabTray => "Tab placement",
-                NavigationTarget::Activity(_) => "Actions",
+                NavigationTarget::Agent(_) => "Agent actions",
+                NavigationTarget::ViewActivity => panels::VIEW_ACTIVITY,
             });
             let options: Vec<_> = context
                 .actions
@@ -900,7 +906,9 @@ pub(super) fn accessibility_tree(
             let mut node = Node::new(Role::ListItem);
             node.set_label(safe_text(text, 600));
             node.set_selected(*selected);
-            node.add_action(Action::Click);
+            if panel.id != A11Y_ACTIVITY || *row_id >= A11Y_ACTIVITY_TARGETS {
+                node.add_action(Action::Click);
+            }
             if navigation_nodes.contains(row_id) {
                 node.add_action(Action::ShowContextMenu);
             }
@@ -991,6 +999,7 @@ impl AccessibilityIds {
         &mut self,
         state: &panels::PanelsState,
         appearance: Appearance,
+        show_activity_link: bool,
     ) -> panels::AccessiblePanel {
         let mut previous = std::mem::take(&mut self.navigation);
         let mut rows = vec![(A11Y_NEW_TAB.0, "New tab".into(), false)];
@@ -1072,13 +1081,13 @@ impl AccessibilityIds {
             rows.push((id, text, active));
             self.navigation.insert(target, id);
         }
-        // The pinned section: agents, then the processes that run.
+        // The pinned Agents section.
         let labels = state.agent_labels();
         for (key, item) in state.activity_items() {
             let Some(text) = state.item_description_with(item, &labels) else {
                 continue;
             };
-            let target = NavigationTarget::Activity(key);
+            let target = NavigationTarget::Agent(key);
             let id = previous.remove(&target).unwrap_or_else(|| {
                 let id = A11Y_NAVIGATION + 2 + self.next_navigation;
                 self.next_navigation += 1;
@@ -1089,6 +1098,18 @@ impl AccessibilityIds {
             }
             rows.push((id, text, false));
             self.navigation.insert(target, id);
+        }
+        if show_activity_link {
+            let target = NavigationTarget::ViewActivity;
+            let id = previous.remove(&target).unwrap_or_else(|| {
+                let id = A11Y_NAVIGATION + 2 + self.next_navigation;
+                self.next_navigation += 1;
+                id
+            });
+            if id < A11Y_NAVIGATION_LIMIT {
+                rows.push((id, panels::VIEW_ACTIVITY.into(), false));
+                self.navigation.insert(target, id);
+            }
         }
         panels::AccessiblePanel {
             id: A11Y_NAVIGATION,
@@ -1105,6 +1126,52 @@ impl AccessibilityIds {
 
     pub(super) fn clear_navigation(&mut self) {
         self.navigation.clear();
+    }
+
+    pub(super) fn activity_panel(
+        &mut self,
+        state: &panels::PanelsState,
+    ) -> panels::AccessiblePanel {
+        let mut previous = std::mem::take(&mut self.activity);
+        let mut rows = Vec::new();
+        for (index, row) in state.act_rows().into_iter().enumerate() {
+            let key = row.key.zip(row.place);
+            let id = if let Some(key) = key {
+                let id = previous.remove(&key).unwrap_or_else(|| {
+                    let id = A11Y_ACTIVITY_TARGETS + self.next_activity;
+                    self.next_activity += 1;
+                    id
+                });
+                self.activity.insert(key, id);
+                id
+            } else {
+                A11Y_ACTIVITY + 1 + index as u64
+            };
+            let status = row
+                .chip
+                .as_ref()
+                .map_or(String::new(), |chip| format!(", {}", chip.0));
+            rows.push((
+                id,
+                format!("{}{status}, {}", row.name, row.sub),
+                index == state.act_sel,
+            ));
+        }
+        panels::AccessiblePanel {
+            id: A11Y_ACTIVITY,
+            label: "Activity".into(),
+            rows,
+        }
+    }
+
+    pub(super) fn clear_activity(&mut self) {
+        self.activity.clear();
+    }
+
+    pub(super) fn activity_target(&self, node: NodeId) -> Option<&panels::Place> {
+        self.activity
+            .iter()
+            .find_map(|((_, place), id)| (*id == node.0).then_some(place))
     }
 
     /// The node slot of a tab: stable while the tab lives, the next free one when it appears.

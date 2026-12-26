@@ -822,8 +822,23 @@ impl App {
         self.sync();
     }
 
+    pub(super) fn activate_accessible_activity(&mut self, node: accesskit::NodeId) -> bool {
+        if self.panels.mode != RightMode::Activity || self.geometry().right_panel.is_none() {
+            return false;
+        }
+        let Some(place) = self.accessibility_ids.activity_target(node).cloned() else {
+            return false;
+        };
+        self.goto_place(&place);
+        true
+    }
+
     pub(super) fn activate_accessible_navigation(&mut self, target: NavigationTarget) {
-        if let NavigationTarget::Activity(key) = &target {
+        if target == NavigationTarget::ViewActivity {
+            self.set_panel("activity", true, true);
+            return;
+        }
+        if let NavigationTarget::Agent(key) = &target {
             let item = self
                 .panels
                 .activity_items()
@@ -865,14 +880,14 @@ impl App {
 
     /// Takes the person to a pane: its workspace and tab first, then the pane itself, shown
     /// even when another pane is zoomed over it.
-    /// A click or Show on a row of the agents and processes section: takes the person there.
+    /// A click or Show on a row of the Agents section: takes the person there.
     pub(super) fn activate_agent_item(&mut self, item: super::panels::AgentItem) {
         if let Some(place) = self.panels.item_place(item).cloned() {
             self.goto_place(&place);
         }
     }
 
-    /// Folds the agents and processes section to its header, or opens it again.
+    /// Folds the Agents section to its header, or opens it again.
     pub(super) fn toggle_agents_section(&mut self) {
         if self.panels.tabs_titlebar {
             // It is the whole sidebar then: there is nothing to fold it into.

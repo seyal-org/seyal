@@ -319,6 +319,8 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
+                    } else if self.activate_accessible_activity(request.target_node) {
+                        // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self
                         .accessibility_ids
                         .tab_of_node(request.target_node)

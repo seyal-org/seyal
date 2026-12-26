@@ -1,10 +1,9 @@
-//! What `activity.state` parses to: the agents with their lineage, and the processes the
-//! agents started.
+//! What `activity.state` parses to: agents with their lineage, and jobs and processes.
 use super::{Dot, Wait, opt, plain};
 use serde_json::Value;
 
 /// Where something lives, so a click can take the person there.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub(in crate::app) struct Place {
     pub workspace: String,
     pub tab: String,
@@ -47,15 +46,12 @@ pub(in crate::app) struct BgItem {
     pub label: String,
     /// The program's name, for its tile.
     pub program: String,
-    /// In front of its shell (the pane's running program), not left behind a prompt.
+    /// Whether this program is in the foreground of its pane.
     pub foreground: bool,
     pub owner: Option<String>,
-    /// Core's id for the row (the process id, or the job id), to key it for assistive tech.
     pub id: Option<String>,
     pub secs: u64,
     pub place: Option<Place>,
-    /// How many identical shells of one agent this row stands for (1 for any other row).
-    pub count: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,9 +61,6 @@ pub(in crate::app) struct Activity {
     /// Every background job and process Core reported (the Activity view and the inbox list all
     /// of them).
     pub background: Vec<BgItem>,
-    /// What the sidebar's Processes group lists: only what an agent started, each agent's rows
-    /// together in the agents' order, its background shells folded into one counted row.
-    pub owned: Vec<BgItem>,
     /// The sidebar's order of `agents`: lineage children right under their parent, the most
     /// urgent family first. Every agent is in it once.
     pub tree: Vec<usize>,
@@ -152,20 +145,17 @@ pub(in crate::app) fn parse_activity(state: &Value) -> Activity {
             owner: opt(&x["agent"], 48),
             id: x["id"]
                 .as_u64()
-                .map(|n| n.to_string())
+                .map(|id| id.to_string())
                 .or_else(|| opt(&x["id"], 64)),
             secs: x["secs"].as_u64().unwrap_or(0),
             place: place(x),
-            count: 1,
         })
         .collect();
-    let owned = owned_processes(&background, &agents, &tree);
     Activity {
         subagent_total: agents.iter().map(|g| g.subagents.len()).sum(),
         blocked: agents.iter().filter(|g| g.dot.needs_you()).count(),
         agents,
         background,
-        owned,
         tree,
         active_workspace: opt(&a["active"]["workspace"], 64).unwrap_or_default(),
         active_tab: opt(&a["active"]["tab"], 64).unwrap_or_default(),
@@ -259,51 +249,4 @@ pub(in crate::app) fn tree_order(agents: &mut [AgentNode]) -> Vec<usize> {
         agents[*i].depth = (*depth).min(MAX_DEPTH);
     }
     order.into_iter().map(|(i, _)| i).collect()
-}
-
-/// What the Processes group lists: what an agent started (a process of an agent's pane; a job only if Core
-/// names its agent, which today it never does), each agent's rows together in the agents' sidebar
-/// order, with its background shells folded into one counted row so they do not drown servers,
-/// language servers and watchers. What a shell is is the icon manifest's call.
-pub(in crate::app) fn owned_processes(
-    all: &[BgItem],
-    agents: &[AgentNode],
-    tree: &[usize],
-) -> Vec<BgItem> {
-    let manifest = crate::app::process_manifest::installed();
-    let is_shell =
-        |item: &BgItem| manifest.is_shell(&crate::app::process_tile::program_name(&item.program));
-    let mut out: Vec<BgItem> = Vec::new();
-    for item in all {
-        let item = item.clone();
-        if item.owner.is_none() {
-            continue;
-        }
-        if !item.foreground
-            && is_shell(&item)
-            && let Some(row) = out.iter_mut().find(|row| {
-                row.owner == item.owner && row.program == item.program && !row.foreground
-            })
-        {
-            row.count += 1;
-            row.secs = row.secs.max(item.secs);
-            continue;
-        }
-        out.push(item);
-    }
-    for row in &mut out {
-        if row.count > 1 {
-            row.label = format!("{} shells", row.count);
-        }
-    }
-    let rank = |owner: &Option<String>| {
-        owner
-            .as_deref()
-            .and_then(|name| agents.iter().position(|a| a.name == name))
-            .and_then(|index| tree.iter().position(|t| *t == index))
-            .unwrap_or(usize::MAX)
-    };
-    // Real processes first; the folded shells are the tail of the agent's group.
-    out.sort_by_key(|row| (rank(&row.owner), row.count > 1));
-    out
 }

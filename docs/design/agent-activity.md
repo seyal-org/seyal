@@ -1,8 +1,8 @@
 # Agent activity in the sidebar
 
-**Goal.** Below the session list, two collapsible sections with counts: **Agents (n)** — every running
-agent in every workspace, each with its subagents nested — and **Background (n)** — work that runs
-without being the thing you look at: managed jobs and processes left running by a terminal or an agent.
+**Goal.** The sidebar lists tracked agents across workspaces and indents child agents under their
+recorded parent. **View activity** opens the right panel, where **Processes & jobs** lists running
+terminal work and managed jobs.
 
 ## Options
 1. Term derives it by calling `agent.list`, `job.list`, … itself. Rejected: ADR-0002 (no UI-only logic),
@@ -15,7 +15,7 @@ without being the thing you look at: managed jobs and processes left running by 
 - **Subagents:** an agent's own subagents (e.g. Claude Code's Task tool) are not processes, so the
   agent's hooks would report them through the proposed `agent.subagent {event: start|stop, id, kind?}` (**Not in release 2026.12.16**) (`seyalctl agent subagent
   start|stop` reads the hook's JSON on stdin; `hooks.install` adds the entries). A claim, shown as such,
-  bounded per agent (64) and dropped when the agent's session ends.
+  shown as a count on the agent's row, bounded per agent (64) and dropped when its session ends.
 - **Background:** (a) managed jobs, `job.list` state `running`, labelled with `started_by`;
   (b) the foreground program of each pane (`foreground:true`): the leader of the terminal's
   foreground group when it is not the shell, not an interactive shell, not ignored, and has run
@@ -25,7 +25,7 @@ without being the thing you look at: managed jobs and processes left running by 
   snapshot per call, bounded (`activity.max_items`, default 100).
 - **Noise control is data:** `activity.ignore` (comma list of program names, default empty) hides
   matching background processes in release 2026.12.16. The development branch also filters foreground
-  programs in **Agents & processes** and **Activity**. The development [quit](quit-and-background.md) and
+  programs in **Activity**. The development [quit](quit-and-background.md) and
   [pane-close](../term-keys.md) checks apply the filter only to background processes. (**Not in release 2026.12.16** applies to the development rules.) No program name is built in.
 
 ## Cost

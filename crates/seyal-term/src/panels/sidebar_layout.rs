@@ -105,7 +105,7 @@ pub(in crate::app) struct SidebarLayout {
     pub scroll_area: Rect,
     /// The rail's "+N" tile under a list that overflows: where, and how many tabs are out of view.
     pub more: Option<(Rect, usize)>,
-    /// The pinned agents and processes section under the tab list.
+    /// The pinned Agents section under the tab list.
     pub agents: super::AgentsLayout,
     /// The host chip (the tile on the rail) under the section; empty when the sidebar is too short.
     pub host: Rect,
@@ -366,10 +366,11 @@ pub(in crate::app) fn sidebar_layout_shaped(
 pub(in crate::app) enum SidebarHit {
     Row(usize),
     NewTab,
-    /// A row of the agents and processes section.
+    /// A row of the Agents section.
     Agent(super::AgentItem),
     /// The section's header: folds or opens it.
     AgentsHeader,
+    ViewActivity,
     /// The strip between the tabs and the section that resizes it.
     AgentsDivider,
     /// The host chip in the footer: opens Connections.
@@ -386,6 +387,12 @@ pub(in crate::app) fn sidebar_hit(layout: &SidebarLayout, point: Point) -> Optio
     }
     if contains(agents.header, point) {
         return Some(SidebarHit::AgentsHeader);
+    }
+    if agents
+        .activity_link
+        .is_some_and(|rect| contains(rect, point))
+    {
+        return Some(SidebarHit::ViewActivity);
     }
     if let Some((_, item)) = agents.rows.iter().find(|(r, _)| contains(*r, point)) {
         return Some(SidebarHit::Agent(*item));

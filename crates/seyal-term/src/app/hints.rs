@@ -156,7 +156,7 @@ fn tool_tip(app: &App, tool: &Tool) -> Option<(&'static str, Option<String>)> {
         ),
         Tool::NewTab => ("New tab", chord(Command::NewTab)),
         Tool::Sessions => ("All tabs", None),
-        Tool::RailEmpty => ("No agents or processes running", None),
+        Tool::RailEmpty => ("No agents to show", None),
         Tool::RailHost => ("Host and connections", None),
         _ => return None,
     })

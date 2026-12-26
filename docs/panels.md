@@ -38,8 +38,7 @@ window side; both have tests).
   Click a tab row to select it and, if it has several panes, open them; click the selected tab again to
   fold them. Use the chevron on any multi-pane tab to toggle its panes without changing the selection. Click a pane row to focus that pane. With
   sidebar focus, use Left and Right to fold and unfold, and Left on a pane to select its tab.
-  A list longer than the room scrolls with the wheel (by whole rows), fills the space down to Agents &
-  processes and shows a scroll cue (a fade and a thin thumb) at the edge that has more; a pane row
+  A list longer than the room scrolls with the wheel (by whole rows), fills the space down to Agents and shows a scroll cue (a fade and a thin thumb) at the edge that has more; a pane row
   scrolled into view brings its tab row with it, so panes never appear without their tab.
   A fresh session starts in **Workspace**. A new workspace made without a name, from the dropdown, ⇧⌘N or
   `workspace.create`, gets a generated name such as **quiet-harbor** (word lists in
@@ -69,19 +68,20 @@ window side; both have tests).
   Title Bar** (`ui.tabs`). With the tabs in the title bar they are capsules in a tray after the
   workspace button; the active one is raised. The tabs are in the title bar too whenever the sidebar is
   hidden or has given way to the right panel in a narrow window. Either way the pane grid starts right under the title bar. (**Not in release 2026.12.16**)
-- **Agents & processes.** The visible sidebar lists every agent in every workspace and tab (up to `activity.max_items`, 100 by default, needing-you first),
-  including agents started by another agent and agents Seyal only observes, in any state. An agent row has three lines: its name with its state word; then its workspace, kind and branch; then its folder, cut in the middle when long. The state word is on every agent row, also while the pointer is over it, and takes its width before the name does (the name gives way, never the word). The words are Needs you, Needs input, Working, Background, Failed, Done, Idle, Unknown (and Running on a process row). Tab rows in the sidebar have two lines, name with the same word, then program, branch and last folder; they never show the workspace and never swap the word for a dot. The compact placements (the rail, and tabs in the title bar) show the state as a dot on the tile, and the word in the item's accessible name. Every tab's accessible name, in any placement, uses the full wording where the visible tag is shorter: an approval is "Approval" (the tag says "Needs you") and a background wait keeps its count ("Waiting on background (3)", the tag says "Background"). A row is
+- **Agents.** The visible sidebar lists every agent in every workspace and tab (up to `activity.max_items`, 100 by default, needing-you first),
+  including agents started by another agent and agents Seyal only observes, in any state. An agent row has three lines: its name with its state word; then its workspace, kind and branch; then its folder, cut in the middle when long. The state word is on every agent row, also while the pointer is over it, and takes its width before the name does (the name gives way, never the word). The words are Needs you, Needs input, Working, Background, Failed, Done, Idle, Unknown. Tab rows in the sidebar have two lines, name with the same word, then program, branch and last folder; they never show the workspace and never swap the word for a dot. The compact placements (the rail, and tabs in the title bar) show the state as a dot on the tile, and the word in the item's accessible name. Every tab's accessible name, in any placement, uses the full wording where the visible tag is shorter: an approval is "Approval" (the tag says "Needs you") and a background wait keeps its count ("Waiting on background (3)", the tag says "Background"). A row is
   named by the agent's own name, else the title of its pane. An agent that another agent started
   is indented under it (by the real parent link, never by name) and stays a row of its own.
-  Processes are only what agents started (language servers, servers, watchers, jobs), listed
-  after the agents, grouped by agent and naming it; your own shells and panes are not listed. An
-  agent's background shell wrappers fold into one counted row (`3 shells`). A pane that hosts an
-  agent is never a process row. A job names no agent: Core has no identity for who started one (a pane program cannot start jobs, and a grant that can carries no pane), so jobs are shown in the Activity panel and the inbox, not under an agent here. A process that leaves its agent's process tree (a daemon) is not
-  listed. Each built-in agent kind has its own glyph (see Process icons in
-  `config.md`). Select a row with a pane location to go there. With tabs in the full sidebar, click the section header to fold or
-  open it and drag the divider above the open section to resize it. Seyal remembers the height
+  Subagents reported through an agent's hooks appear as a count on that agent's row.
+  Select a row with a pane to jump there. With tabs in the full sidebar, click the section header
+  to fold it and drag the divider above the open section to resize it. Seyal remembers the height
   (`ui.agents_height`) and folded state. With `ui.tabs = titlebar`, the section fills the sidebar.
-  On the rail, agents and processes are small tiles and **+N** counts items that do not fit.
+  On the rail, agents are small tiles and **+N** counts agents that do not fit.
+  **View activity** in the expanded section opens the right-side **Activity** panel through
+  `panel.toggle` with `panel: "activity", on: true`. Its **Processes & jobs** section lists running
+  terminal work and managed jobs. It shows the agent's name for processes Core attributes to an
+  agent and can jump to the associated pane. The Activity shortcut also works with the sidebar
+  collapsed or hidden.
   (**Not in release 2026.12.16**)
 - **Modes.** The sidebar is full, the rail (`ui.sidebar = collapsed`) or hidden. Cmd+\ switches
   full and rail (`panel.toggle {panel: compact}`); Cmd+Option+\ shows or hides it. The sidebar's
@@ -107,7 +107,7 @@ window side; both have tests).
   hides when the bar lacks room beside the workspace button, and tabs in the title bar keep their room
   before it does.
 - **Rail overflow.** When the rail has more tabs than its share of the height, the list ends in a "+N" tile
-  (the wheel scrolls it) and the agents and processes keep their own share, with their own "+N" tile.
+  (the wheel scrolls it) and the agents keep their own share, with their own "+N" tile.
 - **Scroll cues.** A scrolling tab list draws its thumb in the sidebar's margin beside the rows, never over a
   row's content or selection.
 - **Rail and width.** `ui.sidebar = collapsed` is a rail about 80 pt wide: one process tile per tab with a
@@ -139,7 +139,7 @@ window side; both have tests).
   which; see [agent waiting](agent-waiting.md)). Unknown states have no dot. The runtime still
   records shell prompt and command exit states. **Idle** means the shell reached its prompt,
   and **Succeeded** means the preceding command exited with zero. Those states stay out of
-  ordinary shell and tool labels. Agents and Background remain global.
+  ordinary shell and tool labels. Agents and Processes & jobs remain global.
 - **Right panel.** The release has Changes and Files. The development branch adds Activity and
   keeps the panel closed until you open it (`ui.right_panel = hidden`, the default). Drag its left edge
   to resize (`ui.right_panel_width`, double-click resets). (**Not in release 2026.12.16** applies to
@@ -150,7 +150,7 @@ window side; both have tests).
   agent or its repository has changes.
 - **Narrow windows** never ignore a request. The terminal card keeps at least 320 pt after the gaps and margins around it. When both panels do not
   fit, they shrink toward their minimums first (the sidebar to 210 pt, where its rows, chips and footer stay readable, the right panel to 240 pt); then the
-  full sidebar becomes the rail, with its agent and process tiles, when the rail, the right panel at its
+  full sidebar becomes the rail, with its agent tiles, when the rail, the right panel at its
   minimum and the terminal all fit; otherwise the panel you asked for last keeps its room and the other one
   steps aside (its setting is kept, and it returns when there is room or the other closes). Only the layout
   adapts; `ui.sidebar`, `ui.sidebar_width` and `ui.right_panel` are never rewritten.

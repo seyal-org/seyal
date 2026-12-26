@@ -32,17 +32,18 @@ fn the_agents_section_is_pinned_under_the_tabs_and_the_tab_list_keeps_the_rest()
         "pinned to the bottom, above the host footer"
     );
     assert!(layout.rows.iter().all(|(row, _)| row[1] + row[3] <= sy));
+    assert_eq!(layout.agents.rows.len(), 3);
+    let link = layout.agents.activity_link.unwrap();
     assert_eq!(
-        layout.agents.rows.len(),
-        5,
-        "three agents and two processes"
+        sidebar_hit(&layout, [link[0] + 4.0, link[1] + 4.0]),
+        Some(SidebarHit::ViewActivity)
     );
-    let captions: Vec<_> = layout.agents.captions.iter().map(|(_, c)| *c).collect();
-    assert_eq!(captions, ["Agents", "Processes"]);
     let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
-    for word in ["Agents & processes", "a0", "a2", "job0", "job1"] {
+    for word in ["Agents", "a0", "a2", "View activity"] {
         assert!(words.iter().any(|w| w == word), "{word} in {words:?}");
     }
+    assert_eq!(words.iter().filter(|word| *word == "Agents").count(), 1);
+    assert!(words.iter().all(|word| word != "job0" && word != "job1"));
 }
 
 #[test]
@@ -53,23 +54,17 @@ fn the_agents_section_folds_to_its_header_and_never_disappears() {
     state.agents_collapsed = true;
     let folded = state.sidebar_view(rect).agents;
     assert!(folded.rows.is_empty());
+    assert!(folded.activity_link.is_none());
     assert!(
         folded.section[3] >= super::agents::AGENTS_HEADER && folded.section[3] < open.section[3]
     );
     assert!(folded.header[3] > 0.0, "the header stays");
-    assert!(
-        words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]))
-            .contains(&"Agents & processes".to_owned())
-    );
+    assert!(words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0])).contains(&"Agents".to_owned()));
     // With nothing running it still says so.
     let empty = PanelsState::new();
     let words = words_of(&drawn_sidebar(&empty, rect, [-1.0, -1.0]));
-    assert!(words.iter().any(|w| w == "Agents & processes"));
-    assert!(
-        words
-            .iter()
-            .any(|w| w.starts_with("No agents or processes"))
-    );
+    assert!(words.iter().any(|w| w == "Agents"));
+    assert!(words.iter().any(|w| w.starts_with("No agents to show")));
 }
 
 #[test]
@@ -113,18 +108,14 @@ fn with_the_tabs_in_the_title_bar_the_sidebar_is_only_the_agents_section_at_full
 }
 
 #[test]
-fn on_the_rail_agents_and_processes_are_small_tiles_below_the_tabs() {
+fn on_the_rail_agents_are_small_tiles_below_the_tabs() {
     let rect = [0.0, 0.0, 80.0, 600.0];
     let mut state = busy(2, 1);
     state.rail = true;
     let layout = state.sidebar_view(rect);
-    assert_eq!(
-        layout.agents.rows.len(),
-        3,
-        "the agents, then the process, as small tiles"
-    );
+    assert_eq!(layout.agents.rows.len(), 2, "only agents get tiles");
     assert!(layout.agents.rows.iter().all(|(r, _)| r[2] <= 80.0 - 16.0));
-    assert!(layout.agents.captions.is_empty());
+    assert!(layout.agents.activity_link.is_none());
     state.activity = Activity::default();
     assert!(
         state.sidebar_view(rect).agents.empty.is_some(),
@@ -1004,24 +995,14 @@ fn a_program_in_front_of_a_pane_is_a_running_process_row() {
          "pane":"p1","workspace":"w1","tab":"t1"},
         {"kind":"process","label":"node","program":"node","foreground":false,"secs":9}]}}));
     assert_eq!(activity.background.len(), 2);
-    assert!(activity.background[0].foreground);
     assert_eq!(activity.background[0].program, "sleep");
-    assert!(!activity.background[1].foreground);
     let mut state = PanelsState::new();
     state.activity = activity;
-    // Nobody owns them: the Activity view and inbox list both, the sidebar's Processes neither.
     assert_eq!(state.agents_count(), 0);
-    assert!(state.activity.owned.is_empty());
-    state.activity.background[0].owner = Some("helper".into());
-    state.activity.owned = vec![state.activity.background[0].clone()];
-    assert_eq!(
-        state
-            .item_description(crate::app::panels::agents::Item::Process(0))
-            .as_deref(),
-        Some("Process sleep, Running, helper \u{b7} 7s ago")
-    );
-    let rows = right::act_background(&state.activity);
+    let rows = state.act_rows();
     assert_eq!(rows[0].tile.as_deref(), Some("sleep"));
+    assert_eq!(rows[0].place.as_ref().unwrap().pane, "p1");
+    assert_eq!(rows[1].name, "node");
     let entries = inbox_entries(
         &[
             json!({"type":"background","bg":0,"label":"sleep","program":"sleep",
@@ -1096,12 +1077,12 @@ fn the_agents_section_follows_its_content_and_the_room_the_tabs_leave() {
     let small_h = small.sidebar_view(rect).agents.section[3];
     assert!((super::agents::AGENTS_HEADER + 56.0..224.0).contains(&small_h));
     // A lot of things and an empty workspace: it takes the room, and shows every row.
-    let many = busy(3, 7);
+    let many = busy(8, 7);
     let layout = many.sidebar_view(rect).agents;
     assert!(layout.section[3] > 224.0, "{}", layout.section[3]);
     assert!(layout.more.is_none() || layout.section[3] >= 700.0 * 0.7);
     // Many tabs: the section keeps its default height and scrolls, with a count of the rest.
-    let mut crowded = busy(3, 7);
+    let mut crowded = busy(10, 7);
     crowded.navigator = (0..12)
         .map(|_| NavigatorRow::Tab(plain_tab(1, None)))
         .collect();
@@ -1127,31 +1108,20 @@ fn the_agents_section_follows_its_content_and_the_room_the_tabs_leave() {
             .iter()
             .any(|w| w == &format!("{hidden} more"))
     );
-    // Processes are listed with the agents.
     let roomy = busy(2, 3);
-    let rows = roomy.sidebar_view(rect).agents.rows;
-    assert!(
-        rows.iter()
-            .any(|(_, item)| matches!(item, super::agents::Item::Process(_)))
-    );
-    assert_eq!(rows.len(), 5, "every row fits when there is room");
+    assert_eq!(roomy.sidebar_view(rect).agents.rows.len(), 2);
 }
 
 #[test]
-fn the_rail_lists_agents_and_processes_and_counts_what_does_not_fit() {
+fn the_rail_lists_agents_and_counts_what_does_not_fit() {
     let rect = [0.0, 0.0, RAIL_WIDTH, 560.0];
-    let mut state = busy(3, 7);
+    let mut state = busy(20, 7);
     state.rail = true;
     let layout = state.sidebar_view(rect).agents;
     assert!(layout.rail);
-    let processes = layout
-        .rows
-        .iter()
-        .filter(|(_, item)| matches!(item, super::agents::Item::Process(_)))
-        .count();
     let (tile, hidden) = layout.more.expect("a +N tile");
-    assert_eq!(layout.rows.len() + hidden, 10);
-    assert!(hidden > 0 && processes + 3 >= layout.rows.len().min(3));
+    assert_eq!(layout.rows.len() + hidden, 20);
+    assert!(hidden > 0);
     assert!(
         layout
             .rows
@@ -1164,17 +1134,17 @@ fn the_rail_lists_agents_and_processes_and_counts_what_does_not_fit() {
             .iter()
             .any(|w| w == &format!("+{hidden}"))
     );
-    // With room for all of them there is no tile, and processes show after the agents.
+    // When both agents fit, there is no overflow tile.
     let mut few = busy(2, 2);
     few.rail = true;
     let layout = few.sidebar_view([0.0, 0.0, RAIL_WIDTH, 700.0]).agents;
     assert!(layout.more.is_none());
-    assert_eq!(layout.rows.len(), 4);
+    assert_eq!(layout.rows.len(), 2);
 }
 
 #[test]
 fn a_full_sidebar_never_shows_narrower_than_its_readable_minimum() {
-    // The header ("Agents & processes" with its count and chevron), a row with its chip and
+    // The header ("Agents" with its count and chevron), a row with its chip and
     // the host footer need this much; below it the rail takes over.
     const { assert!(SIDEBAR_MIN_WIDTH >= 200.0) };
     assert_eq!(RAIL_SNAP, SIDEBAR_MIN_WIDTH);
@@ -1198,7 +1168,7 @@ fn the_agents_header_fits_the_narrowest_full_sidebar() {
     use crate::app::kit::{Weight, text_width_w};
     // Left pad 14, title, 10 gap, a two digit count, then the chevron centred 20 in from the
     // right edge (about 4 pt either side).
-    let title = text_width_w("Agents & processes", 11.5, Weight::Semibold);
+    let title = text_width_w("Agents", 11.5, Weight::Semibold);
     let count = text_width_w("10", 11.5, Weight::Regular);
     let end_of_count = 14.0 + title + 10.0 + count;
     let chevron_left = SIDEBAR_MIN_WIDTH - 20.0 - 6.0;
@@ -1287,9 +1257,12 @@ fn the_scroll_thumb_sits_in_the_margin_beside_the_rows() {
 
 #[test]
 fn the_rail_shares_its_height_between_tabs_and_agents_with_a_cue_on_each() {
-    let mut state = busy(5, 6);
+    let mut state = busy(12, 6);
     state.sidebar_on = true;
     state.rail = true;
+    state.navigator = (0..12)
+        .map(|_| NavigatorRow::Tab(plain_tab(1, None)))
+        .collect();
     let rect = [0.0, 0.0, RAIL_WIDTH, 560.0];
     let layout = state.sidebar_view(rect);
     assert!(state.rail_shown());

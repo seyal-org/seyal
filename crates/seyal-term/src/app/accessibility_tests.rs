@@ -413,7 +413,7 @@ fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         &mut Default::default(),
     );
     let mut ids = AccessibilityIds::default();
-    let nav = ids.navigation_panel(&state, Appearance::default());
+    let nav = ids.navigation_panel(&state, Appearance::default(), false);
     assert!(
         !nav.rows
             .iter()
@@ -475,7 +475,7 @@ fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         panels::TreeDepth::Panes,
         &mut Default::default(),
     );
-    let nav = ids.navigation_panel(&state, Appearance::default());
+    let nav = ids.navigation_panel(&state, Appearance::default(), false);
     assert!(nav.rows.iter().any(|(id, text, selected)| *id == tab_node.0
         && text == "Tab Build jobs, collapsed, 2 panes"
         && *selected));
@@ -489,7 +489,7 @@ fn navigation_keeps_stable_nodes_separate_from_the_tab_strip() {
         panels::TreeDepth::Panes,
         &mut Default::default(),
     );
-    let nav = ids.navigation_panel(&state, Appearance::default());
+    let nav = ids.navigation_panel(&state, Appearance::default(), false);
     assert!(
         nav.rows
             .iter()
@@ -515,7 +515,7 @@ fn a_tab_row_names_its_program_and_status_in_words() {
         &mut Default::default(),
     );
     let mut ids = AccessibilityIds::default();
-    let nav = ids.navigation_panel(&state, Appearance::default());
+    let nav = ids.navigation_panel(&state, Appearance::default(), false);
     assert!(
         nav.rows
             .iter()
@@ -526,7 +526,7 @@ fn a_tab_row_names_its_program_and_status_in_words() {
     // Hidden status hides it from the label too.
     let mut hidden = Appearance::default();
     hidden.show_status = false;
-    let nav = ids.navigation_panel(&state, hidden);
+    let nav = ids.navigation_panel(&state, hidden, false);
     assert!(
         nav.rows
             .iter()
@@ -557,7 +557,7 @@ fn workspace_group_headers_and_their_tabs_are_named_and_target_core_rows() {
         &mut Default::default(),
     );
     let mut ids = AccessibilityIds::default();
-    let nav = ids.navigation_panel(&state, Appearance::default());
+    let nav = ids.navigation_panel(&state, Appearance::default(), false);
     let texts: Vec<(&str, bool)> = nav
         .rows
         .iter()
@@ -1174,4 +1174,28 @@ fn a_long_picker_exposes_every_option_and_the_selected_one() {
         .map(|n| n.label())
         .collect();
     assert_eq!(selected, [Some("worktree-23")]);
+}
+
+#[test]
+fn view_activity_is_an_accessible_action_when_the_link_is_visible() {
+    let state = panels::PanelsState::new();
+    let mut ids = AccessibilityIds::default();
+    let nav = ids.navigation_panel(&state, Appearance::default(), true);
+    let (id, _, _) = nav
+        .rows
+        .iter()
+        .find(|(_, text, _)| text == panels::VIEW_ACTIVITY)
+        .unwrap();
+    let node = NodeId(*id);
+    assert_eq!(
+        ids.navigation_target(node),
+        Some(NavigationTarget::ViewActivity)
+    );
+    let nav = ids.navigation_panel(&state, Appearance::default(), false);
+    assert!(
+        nav.rows
+            .iter()
+            .all(|(_, text, _)| text != panels::VIEW_ACTIVITY)
+    );
+    assert_eq!(ids.navigation_target(node), None);
 }

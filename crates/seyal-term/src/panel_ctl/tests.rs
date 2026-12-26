@@ -775,3 +775,74 @@ fn show_changes_on_an_agent_row_lists_its_repositories_and_escape_goes_back() {
     assert!(app.panel_key(&WinitKey::Named(NamedKey::Escape)));
     assert!(app.panels.agent_changes.is_none());
 }
+
+#[test]
+fn view_activity_from_the_sidebar_opens_and_focuses_the_right_panel() {
+    let mut app = sidebar_app();
+    let pane = app.focused.clone();
+    let sidebar = app.geometry().left_panel.unwrap();
+    let link = app
+        .panels
+        .sidebar_view(sidebar)
+        .agents
+        .activity_link
+        .unwrap();
+    app.pointer = (f64::from(link[0] + 8.0), f64::from(link[1] + 8.0));
+    assert!(app.panel_click_at_pointer());
+    assert_eq!(app.panels.mode, RightMode::Activity);
+    assert_eq!(app.panels.focus, Some(PanelFocus::Right));
+    assert!(app.geometry().right_panel.is_some());
+    assert_eq!(app.focused, pane);
+
+    app.set_panel("activity", false, false);
+    app.activate_accessible_navigation(NavigationTarget::ViewActivity);
+    assert_eq!(app.panels.mode, RightMode::Activity);
+    assert_eq!(app.panels.focus, Some(PanelFocus::Right));
+}
+
+#[test]
+fn an_accessible_activity_process_opens_its_pane_after_reordering() {
+    let mut app = sidebar_app();
+    let pane = app.focused.clone();
+    let tab = app.tab.clone();
+    app.new_tab();
+    assert_ne!(app.focused, pane);
+    app.set_panel("activity", true, false);
+    let mut processes: Vec<_> = (0..120)
+        .map(|id| {
+            json!({
+                "id": id, "label": format!("process-{id}"), "pane": pane, "tab": tab
+            })
+        })
+        .collect();
+    let mut ids = super::super::accessibility::AccessibilityIds::default();
+    app.panels.activity =
+        super::super::panels::parse_activity(&json!({"activity":{"background": processes}}));
+    assert_eq!(app.panels.list_len(), 120);
+    assert_eq!(app.panels.act_items().len(), 121);
+    let tree = app.accessible_tree(&mut ids, &[], &app.geometry());
+    let (id, node) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| {
+            node.label()
+                .is_some_and(|label| label.starts_with("process-119,"))
+        })
+        .expect("last process is exposed");
+    assert!(node.supports_action(accesskit::Action::Click));
+    let id = *id;
+
+    processes.reverse();
+    app.panels.activity =
+        super::super::panels::parse_activity(&json!({"activity":{"background": processes}}));
+    let tree = app.accessible_tree(&mut ids, &[], &app.geometry());
+    assert!(tree.nodes.iter().any(|(node_id, node)| {
+        *node_id == id
+            && node
+                .label()
+                .is_some_and(|label| label.starts_with("process-119,"))
+    }));
+    app.accessibility_ids = ids;
+    assert!(app.activate_accessible_activity(id));
+    assert_eq!(app.focused, pane);
+}
