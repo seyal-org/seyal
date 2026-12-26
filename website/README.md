@@ -20,7 +20,7 @@ changing it, and use the same value for the build and for `npm run e2e`); `make 
 
 ## Hosting
 
-`SITE_URL`, `BASE_PATH`, and `HOST_TARGET` are build inputs. The full static export for `https://seyal.sh` is built with an empty base path and `HOST_TARGET=cloudflare`, then uploaded to Cloudflare Pages project `seyal-prod`. The existing GitHub Pages workflow serves the interim docs address separately. The production language gate checks only spellings in the public hero (`scripts/launch-gate.mjs`, LAUNCH.md). Release-based deployment is tracked in #685.
+`SITE_URL`, `BASE_PATH`, and `HOST_TARGET` are build inputs. Cloudflare Pages project `seyal-prod` serves `https://seyal.sh`; the existing GitHub Pages workflow serves the interim docs address separately. This branch cannot produce a production build until PR #690 supplies the public-name allowlist (`scripts/launch-gate.mjs`, LAUNCH.md). Release-based deployment is tracked in #685.
 
 ## Run, build, preview
 
@@ -74,7 +74,7 @@ The copy says "native terminal", not "fast": the plan requires an adjective like
   takes over. A change of device pixel ratio (`resolution` media query) rebuilds the canvas; scrolling hides the tooltip.
   Names whose glyphs this machine lacks (the missing-glyph box, or nothing) are left out of the drawing by
   `isMissingGlyph` in `atlas.ts` and stay in the list. Forced colours: the canvas is hidden and the word is plain text.
-- **Names.** The public hero loads only `site/public-langs.ts`: the canonical `Seyal` spelling and Tamil `செயல்`, its documented source word. The 64 candidate spellings remain in `site/langs.ts` for later native-speaker review and do not ship in the browser bundle.
+- **Names.** This branch still has 64 candidate spellings in `site/langs.ts`, so its production build is blocked. PR #690 adds `site/public-langs.ts` with only the canonical `Seyal` spelling and its documented Tamil source word `செயல்` in the public hero.
 - **Brand assets** come from `scripts/make-icon.py` (repo root) and `scripts/make-wordmark.mjs`; see `ASSETS.md`.
 - **Checks specific to this slice** (`e2e/hero.spec.ts`): no-JS content, non-blank canvas pixels, h1 is the largest contentful
   paint, zero rAF and zero draws over 3 s at idle, context loss, missing WebGL2, motion off, pointer tooltip, resize, keyboard,
@@ -209,7 +209,7 @@ One list of everything that differs from `PRODUCTION-PLAN.md` or was decided dur
 - Blog (owner decision): off for launch behind `BLOG_ENABLED` (Feature switches).
 - Home (2026-12-23): the v7 section "One checkout per change" is **not** built. The docs support worktrees and review (`terminal/test-in-a-worktree`, `terminal/git-review`) and the Features page covers them with their status chips, but a Home section needs its own claim, demo and wording review against those docs, and an unreviewed claim on the front page is worse than the omission. Add it as a typed claim plus demo in a separate change.
 - Hosting: the GitHub Pages workflow serves the interim docs address (`/seyal`) through redirect stubs. The production export for `seyal.sh` is uploaded separately to Cloudflare Pages project `seyal-prod` with `HOST_TARGET=cloudflare` and an empty base path. See Hosting.
-- Launch gate: a production-host build fails if the published list contains an unreviewed spelling beyond the canonical brand and Tamil source word (`scripts/launch-gate.mjs`); `ALLOW_UNREVIEWED_LANGS=1` overrides.
+- Launch gate: this branch's production-host build fails on the 64 unreviewed spellings (`scripts/launch-gate.mjs`); PR #690 supplies the public-name list. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate and must remain unset for production.
 - Update-check wording (2026-12-23): the site, the FAQ and the docs now say the update check is the one network call Seyal makes by itself (on request, or daily if `update.auto_check` is on, which is off by default); this follows `crates/seyal-term/src/update.rs`.
 - Not built: `docs/index.json`, sitemap index with child files, `humans.txt` (the plan skips it), `/agents.md` (not in the plan), per-post OG images.
 

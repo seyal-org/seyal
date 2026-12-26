@@ -1,7 +1,7 @@
 # Launch checklist
 
 Short and factual. Build details are in [README.md](README.md). The production domain is `https://seyal.sh`.
-Cloudflare Pages project `seyal-prod` serves the domain. The public build uses only the canonical name and its documented Tamil source word.
+Cloudflare Pages project `seyal-prod` serves the domain. This branch is not a production build: PR #690 adds the public-name allowlist required by the launch gate. Do not redeploy `seyal.sh` from this branch.
 
 ## Build inputs
 
@@ -40,7 +40,7 @@ privacy text before enabling it. A build counts only on the host of `SITE_URL`.
 
 ## Language review gate
 
-The public hero reads `site/public-langs.ts`, which contains only `Seyal` and the Tamil source word `செயல்` (Tamil Lexicon, p. 1604). The 64 proposed spellings in `site/langs.ts` stay out of the public browser bundle. `scripts/launch-gate.mjs` checks the public list on production builds and rejects any additional unreviewed spelling. After native-speaker review, add a spelling to the public list with `reviewed: true`. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate on purpose and is printed in the build log; leave it unset for production.
+This branch still includes the 64 proposed spellings in `site/langs.ts`, so `scripts/launch-gate.mjs` rejects a production build. PR #690 adds `site/public-langs.ts` with only `Seyal` and the documented Tamil source word `செயல்` (Tamil Lexicon, p. 1604) in the public hero. After native-speaker review, a spelling can be added to that public list with `reviewed: true`. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate on purpose; leave it unset for production.
 
 The Tamil saying stays off the page until the owner confirms its spelling.
 
