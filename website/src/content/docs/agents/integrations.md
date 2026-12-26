@@ -84,6 +84,8 @@ The desktop attempts to register its MCP server with installed clients at startu
 
 MCP registration tells the client how to launch the server. A fresh installation enables `mcp.grant` by default, so a local client without a token can use the shared profile as soon as it connects. Actions that require approval still ask. Existing installations keep their earlier choice. (**Not in release 2026.12.16**) In the release the shared profile defaults to off.
 
+**Not in release 2026.12.16.** Seyal finds agent programs using `agents.command_path`, the app's PATH, and the login shell's PATH, in that order. This lets the desktop find shell-installed agents when opened from Finder. Once a new agent session has loaded the Seyal MCP tools, you can ask it to open a new Seyal pane and run an installed coding agent there.
+
 For access limited to a specific client, issue a scoped token. See [MCP setup and permissions](/reference/mcp/) for manual registration, scoped tokens, and revocation.
 
 ## Resume a provider conversation

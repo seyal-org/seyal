@@ -1,4 +1,7 @@
 name: Deploy website
+# Builds the full static website from a published release tag and deploys it to
+# Cloudflare Pages project seyal-prod when release clearance and readiness are set.
+# The old GitHub Pages address retains its last deployment as a historical snapshot.
 on:
   workflow_call:
     inputs:

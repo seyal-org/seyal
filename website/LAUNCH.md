@@ -1,27 +1,28 @@
 # Launch checklist
 
-Merge website and documentation changes to `main`. After **Release Seyal** publishes a beta or stable
-release, it builds and deploys `https://seyal.sh` from that release tag. Between releases the public site
-serves the last successful deployment. Use the local build in [README.md](README.md) to review changes.
+Cloudflare Pages project `seyal-prod` serves `https://seyal.sh`; the current public build was uploaded
+directly. For later releases, merge website and documentation changes to `main` before publishing the tag.
+After **Release Seyal** publishes a cleared beta or stable release, it builds and deploys from that tag.
+Between releases the public site serves the last successful deployment. Use the local build in
+[README.md](README.md) to review changes.
 
 ## One-time setup
 
-1. Create a Cloudflare Pages [Direct Upload project](https://developers.cloudflare.com/pages/get-started/direct-upload/)
-   such as `seyal-prod` with the Pages production branch set to `main`. This Pages deployment label makes the
-   upload the production deployment. GitHub Actions checks out the chosen release tag as build input.
+1. The Cloudflare Pages [Direct Upload project](https://developers.cloudflare.com/pages/get-started/direct-upload/)
+   `seyal-prod` already exists with `seyal.sh` attached. Keep its production branch set to `main`.
+   This Pages deployment label makes the upload the production deployment. GitHub Actions checks out the
+   chosen release tag as build input.
 2. In GitHub **Settings → Environments**, create `website-production` and restrict deployments to `main`.
    Add the environment secret `CLOUDFLARE_API_TOKEN` using an account-scoped **Cloudflare Pages: Edit** token.
    The production environment can require a reviewer.
 3. In **Settings → Secrets and variables → Actions → Variables**, set `CLOUDFLARE_ACCOUNT_ID` and
    `CLOUDFLARE_PRODUCTION_PROJECT`.
-4. Before the first public cutover, finish the language review below and resolve the
-   [public website gate](https://github.com/seyal-org/seyal/issues/8) and
-   [release gate](https://github.com/seyal-org/seyal/issues/26). Prepare the docs for that release in `main`.
-   Set `CLOUDFLARE_PRODUCTION_READY=1`, run **Release Seyal** on `main` for the approved tag, and verify the
-   successful production Pages deployment. Add `seyal.sh` in the production project's **Custom domains**.
-   Follow the DNS changes Cloudflare displays and confirm TLS, the home page, Download, docs, sitemap and
-   `/.well-known/security.txt` on the public domain. Set `SECURITY_TXT_URL` for its weekly freshness check.
-   Keep the last GitHub Pages deployment at the old `github.io` address during migration.
+4. For automated release deployment, resolve the [public website gate](https://github.com/seyal-org/seyal/issues/8)
+   and [release gate](https://github.com/seyal-org/seyal/issues/26). The published beta.3 exception in those
+   issues does not clear a future release. Prepare the docs in `main`, set `CLOUDFLARE_PRODUCTION_READY=1`,
+   run **Release Seyal** for the approved tag, and verify the production Pages deployment. Confirm TLS,
+   Home, Download, docs, sitemap and `/.well-known/security.txt` on the public domain. Set
+   `SECURITY_TXT_URL` for its weekly freshness check.
 
 For later releases, merge the release docs into `main` before running **Release Seyal**. Check the tag and the
 Cloudflare deployment after the run. If the build or upload fails, the previous public deployment stays live.
@@ -54,6 +55,8 @@ effective at the host root, so a custom domain is required for them.
 | GitHub Pages | none (meta CSP and redirect stubs only; no response headers) | The old deployment remains available during cutover. |
 | nginx | `deploy/nginx.conf` | Include it in the `server` block, serve `out/`. |
 
+For local verification, build the full site with `SITE_URL=https://seyal.sh BASE_PATH='' HOST_TARGET=cloudflare npm run build`. The production workflow uploads `out/` to `seyal-prod` only after a cleared release. The custom domain is already attached.
+
 ## Analytics (default off)
 
 Set `ANALYTICS_PROVIDER=plausible`, `ANALYTICS_DOMAIN=<site domain>` (and `ANALYTICS_ENDPOINT` for a proxy) at build time, create the
@@ -63,10 +66,7 @@ privacy text before enabling it. A build counts only on the host of `SITE_URL`.
 
 ## Language review gate
 
-All 64 entries in `site/langs.ts` are `reviewed: false`. `scripts/launch-gate.mjs` runs in `prebuild` and fails the build when `SITE_URL`
-is a production host (not localhost, example.*, `*.github.io`, `*.pages.dev`, `*.vercel.app`, `*.netlify.app`) and any entry is
-unreviewed. After a native speaker confirms an entry set `reviewed: true` (and update the matching assertion in `tests/langs.test.ts`),
-or remove the entry. The release workflow requires the language gate to pass.
+The public hero reads `site/public-langs.ts`, which contains only `Seyal` and the Tamil source word `செயல்` (Tamil Lexicon, p. 1604). The 64 proposed spellings in `site/langs.ts` stay out of the public browser bundle. `scripts/launch-gate.mjs` checks the public list on production builds and rejects any additional unreviewed spelling. After native-speaker review, add a spelling to the public list with `reviewed: true`. `ALLOW_UNREVIEWED_LANGS=1` overrides the gate on purpose and is printed in the build log; leave it unset for production.
 
 The Tamil saying stays off the page until the owner confirms its spelling.
 
@@ -82,7 +82,8 @@ The Tamil saying stays off the page until the owner confirms its spelling.
 ## Rollback
 
 Use the production project's [Pages rollback](https://developers.cloudflare.com/pages/configuration/rollbacks/)
-to restore a previous production deployment. Unset `CLOUDFLARE_PRODUCTION_READY` to pause future deploy jobs.
+to restore a previous production deployment. Unset `CLOUDFLARE_PRODUCTION_READY` to pause future deploy jobs,
+then restore the source in a follow-up PR. The old GitHub Pages address retains its previous snapshot.
 
 ## Search engines
 

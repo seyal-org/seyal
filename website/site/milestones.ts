@@ -13,10 +13,10 @@ export type Milestone = {
 
 export const MILESTONES: readonly Milestone[] = [
   {
-    id: 'first-public-beta',
-    claim: 'planned-first-public-beta',
-    title: 'First public beta',
-    body: 'Not scheduled. Gated by developer signing, notarization and build provenance.',
+    id: 'release-assurance',
+    claim: 'planned-release-assurance',
+    title: 'Release assurance',
+    body: 'Developer signing, notarization and build provenance remain open for the public beta.',
     source: 'website/src/content/docs/help/release-status.md',
     link: { label: 'Issue #26', href: 'https://github.com/seyal-org/seyal/issues/26' },
   },

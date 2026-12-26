@@ -3,6 +3,25 @@
 
 use super::*;
 
+#[derive(PartialEq, Eq)]
+enum NoticePhase {
+    Pending,
+    Shown,
+    Dismissed,
+}
+
+pub(super) struct InterruptionNotice {
+    pub(super) boot: String,
+    phase: NoticePhase,
+}
+
+pub(super) fn acknowledge_interruption(rt: &Backend, boot: &str) {
+    let _ = rt.call_background(
+        "notice.claim",
+        json!({"notice":"service-interruption","expected_boot":boot}),
+    );
+}
+
 impl App {
     /// A click on a restored pane's strip: Dismiss clears it, the rest of the strip is used up so
     /// the click does not reach the terminal beneath. True when the click was the strip's.
@@ -53,6 +72,21 @@ impl App {
         restore_notice::area_above(geometry.workspace, strips)
     }
 
+    pub(super) fn draw_workspace_banner(
+        &self,
+        scene: &mut gpu::UiScene,
+        geometry: &scene::Geometry,
+        colors: chrome::ChromeColors,
+        banner: Option<&str>,
+    ) -> Option<String> {
+        let message = banner?;
+        chrome::banner(scene, self.banner_area(geometry), colors, message);
+        self.service_interruption
+            .as_ref()
+            .filter(|_| Some(message) == self.restart_banner())
+            .map(|notice| notice.boot.clone())
+    }
+
     /// The strips of restored panes, over each pane's bottom edge.
     pub(super) fn draw_restore_strips(
         &self,
@@ -69,20 +103,64 @@ impl App {
         }
     }
 
-    /// The banner line after the service ran again under an open window. It says what ended and,
-    /// only when panes really came back, that the layout did. It goes first, until the
-    /// next key or click: what `core.health` says stays up, so it is still there afterwards.
+    pub(super) fn observe_service_interruption(&mut self, boot: Option<&str>) {
+        let current = self.service_interruption.as_ref();
+        match boot {
+            Some(boot) if current.is_none_or(|notice| notice.boot != boot) => {
+                self.service_interruption = Some(InterruptionNotice {
+                    boot: boot.to_owned(),
+                    phase: NoticePhase::Pending,
+                });
+                self.force_dirty = true;
+            }
+            None if current.is_some_and(|notice| notice.phase == NoticePhase::Pending) => {
+                // Another window may have presented and acknowledged it first.
+                self.service_interruption = None;
+                self.force_dirty = true;
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
-        self.service_restarted
-            .then_some(if self.restore_notices.any_shown() {
-                "Service restarted · shells ended · layout restored"
-            } else {
-                "Service restarted · shells ended"
-            })
+        self.service_interruption
+            .as_ref()
+            .filter(|notice| notice.phase != NoticePhase::Dismissed)
+            .map(|_| "Background service stopped unexpectedly")
+    }
+
+    /// Acknowledge only after the surface presented a frame containing this incident.
+    pub(super) fn interruption_presented(&mut self) -> Option<String> {
+        let notice = self.service_interruption.as_mut()?;
+        if notice.phase == NoticePhase::Pending
+            && self.scene_interruption.as_deref() == Some(notice.boot.as_str())
+        {
+            notice.phase = NoticePhase::Shown;
+            Some(notice.boot.clone())
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn acknowledge_presented_interruption(&mut self, presented: bool) {
+        if presented && let Some(boot) = self.interruption_presented() {
+            let rt = self.rt.clone();
+            std::thread::spawn(move || acknowledge_interruption(&rt, &boot));
+        }
+    }
+
+    pub(super) fn presented_interruption(&self) -> Option<&str> {
+        self.service_interruption
+            .as_ref()
+            .filter(|notice| notice.phase != NoticePhase::Pending)
+            .map(|notice| notice.boot.as_str())
     }
 
     pub(super) fn dismiss_restart_banner(&mut self) {
-        if std::mem::take(&mut self.service_restarted) {
+        if let Some(notice) = self.service_interruption.as_mut()
+            && notice.phase == NoticePhase::Shown
+        {
+            notice.phase = NoticePhase::Dismissed;
             self.force_dirty = true;
         }
     }

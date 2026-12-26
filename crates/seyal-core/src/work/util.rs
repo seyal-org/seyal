@@ -75,11 +75,7 @@ pub fn redact(v: &Value) -> Value {
                         mask_next = false;
                         continue;
                     }
-                    mask_next = x.as_str().is_some_and(|s| {
-                        s.starts_with('-')
-                            && !s.contains('=')
-                            && secret_key(s.trim_start_matches('-'))
-                    });
+                    mask_next = x.as_str().is_some_and(crate::redact::is_secret_flag);
                     out.push(go(x, depth + 1));
                 }
                 Value::Array(out)

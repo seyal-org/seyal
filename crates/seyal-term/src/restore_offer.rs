@@ -88,13 +88,12 @@ pub(crate) fn headline(offer: &Offer) -> String {
 pub(crate) fn card(offer: &Offer, index: usize) -> Option<Confirm> {
     let item = offer.items.get(index)?;
     let n = offer.items.len();
+    let explanation =
+        "This pane opened a fresh shell. Resume starts the saved program in its original folder.";
     let lead = if index == 0 {
-        format!(
-            "{} Everything came back as a fresh shell and nothing was run again.",
-            headline(offer)
-        )
+        format!("{} {explanation}", headline(offer))
     } else {
-        "This program also ended with the restart. Its pane has a fresh shell.".to_owned()
+        explanation.to_owned()
     };
     let mut rows = vec![("Program".to_owned(), item.program.clone())];
     if !item.folder.is_empty() {
@@ -198,7 +197,7 @@ mod tests {
         assert_eq!(first.focus, 0);
         let lead = first.rich.as_ref().unwrap().lead.clone();
         assert!(
-            lead.contains("fresh shell") && lead.contains("nothing was run again"),
+            lead.contains("This pane opened a fresh shell") && lead.contains("saved program"),
             "{lead}"
         );
         assert!(

@@ -28,7 +28,7 @@ Seyal’s menu items show and register no shortcuts, including Hide, Hide Others
 
 **Cmd+,** opens **Settings…** even though its menu item has no shortcut label. (**Not in release 2026.12.16**)
 
-On the development branch, **Cmd+Q** follows `quit.behavior`. With `"ask"`, it stops the service without a dialog when the running list is empty, even if a background command was filtered out by `activity.ignore`. Use `"keep"` to leave work running when you quit. **Quit Seyal** from the menu-bar icon also exits the app and leaves the service running. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/).
+On the development branch, **Cmd+Q** follows `quit.behavior`. With `"ask"`, it keeps the service running quietly when the running list is empty and asks what to do when work is active. **Quit Seyal** from the menu-bar icon also exits the app and leaves the service running. (**Not in release 2026.12.16**) See [session state](/terminal/session-state/).
 
 ## The menu-bar icon
 

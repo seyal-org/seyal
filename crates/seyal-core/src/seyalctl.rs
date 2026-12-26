@@ -244,8 +244,24 @@ pub fn run(argv: Vec<String>) -> anyhow::Result<()> {
                     anyhow::bail!("denied: MCP registration requires consent (mcp.grant)");
                 }
             }
+            let command_path = match client.as_mut() {
+                Some(c) if !dry => c.call(
+                    "settings.get",
+                    serde_json::json!({"key": "agents.command_path"}),
+                )?["value"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned(),
+                _ => String::new(),
+            };
             for a in agents {
-                let (outcome, cmd) = crate::integrations::register_in(&manifest, &a, dry, None);
+                let (outcome, cmd) = crate::integrations::register_in_on_path(
+                    &manifest,
+                    &a,
+                    dry,
+                    None,
+                    &command_path,
+                );
                 println!(
                     "{a}: {outcome:?}{}",
                     if cmd.is_empty() {

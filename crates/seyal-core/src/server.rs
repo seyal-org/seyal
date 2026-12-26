@@ -3,7 +3,7 @@
 use std::{
     fs,
     os::unix::{
-        fs::PermissionsExt,
+        fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
     },
     path::{Path, PathBuf},
@@ -323,6 +323,7 @@ fn serve_inner(
     };
     migrate_legacy(path, others)?;
     // A takeover leaves the predecessor's socket in place until `bind_private` swaps it.
+    let mut interrupted = false;
     if takeover.is_none() && path.exists() {
         // A live daemon answers; a stale socket file does not.
         if UnixStream::connect(path).is_ok() {
@@ -330,6 +331,15 @@ fn serve_inner(
                 "a seyal-core daemon is already listening on {}",
                 path.display()
             );
+        }
+        // An orderly stop removes the socket. A stale socket from a previous system boot is
+        // routine recovery after a reboot, so only count a socket created on this boot.
+        if let Ok(socket) = fs::symlink_metadata(path)
+            && socket.file_type().is_socket()
+            && let Ok(modified) = socket.modified()
+            && let Some(boot) = crate::platform::process::boot_time()
+        {
+            interrupted = modified >= boot;
         }
         fs::remove_file(path)?;
     }
@@ -339,6 +349,9 @@ fn serve_inner(
     }
     if let Some(after) = after_bind {
         // Clients that connect meanwhile wait in the listen queue.
+        rt.st
+            .service_interruption
+            .store(interrupted, std::sync::atomic::Ordering::Relaxed);
         after();
     }
     serve_listener(rt, listener)

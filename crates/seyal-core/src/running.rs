@@ -1,7 +1,5 @@
 //! What a person would lose by quitting or closing everything: the programs and agents running
-//! across all panes, in one typed call, and the one-time notice marker the first background
-//! close shows. Read-only apart from the marker; a client builds its confirmation from this and
-//! nothing here is UI-only.
+//! across all panes, in one typed call, and claims for one-time notices.
 
 use std::sync::Arc;
 
@@ -21,9 +19,9 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "notice.claim",
-        description: "Record that a one-time notice (letters, digits, - or _) is being shown: first is true for the first caller only, ever, and is kept in Seyal's state directory (not in config). Without a state directory first is always true",
+        description: "Record a one-time notice (letters, digits, - or _) after showing it. For service-interruption, pass the expected_boot from core.health to acknowledge that incident. Other notices are kept in state and first is always true without a state directory",
         scope: "control",
-        params: "{notice}",
+        params: "{notice, expected_boot?:string}",
     },
 ];
 
@@ -46,6 +44,7 @@ struct Running {
 #[serde(deny_unknown_fields)]
 struct Notice {
     notice: String,
+    expected_boot: Option<String>,
 }
 
 fn valid_notice(name: &str) -> bool {
@@ -68,6 +67,20 @@ impl Runtime {
                     return Err(err(
                         "invalid_params",
                         "notice is 1 to 32 letters, digits, - or _",
+                    ));
+                }
+                if a.notice == "service-interruption" {
+                    let first = a.expected_boot.as_deref() == Some(self.st.boot.as_str())
+                        && self
+                            .st
+                            .service_interruption
+                            .swap(false, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(json!({"first": first, "kept": false}));
+                }
+                if a.expected_boot.is_some() {
+                    return Err(err(
+                        "invalid_params",
+                        "expected_boot is for service-interruption",
                     ));
                 }
                 let Some(dir) = self

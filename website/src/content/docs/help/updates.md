@@ -15,15 +15,15 @@ The CLI command `seyal --ctl update.latest` uses the built-in GitHub address by 
 seyal --ctl update.latest '{"source":"https://example.com/releases/latest"}'
 ```
 
-The check reports whether a newer release exists. The v2026.12.16 download was withdrawn; no public release is currently available. When a release is published, install it yourself from its GitHub release page or the channel cask.
+The check reports whether a newer release exists. The v2026.12.16 download was withdrawn; a public beta is now available. Install it yourself from its GitHub release page or the beta cask.
 
 ## Homebrew
 
-Stable and beta casks are planned. (**Not in release 2026.12.16**.) When they are available, use `brew upgrade --cask seyal-org/tap/seyal` for stable or `brew upgrade --cask seyal-org/tap/seyal@beta` for beta.
+The beta cask is available; use `brew upgrade --cask seyal-org/tap/seyal@beta`. There is no stable release or stable cask yet. (**Not in release 2026.12.16** applies to the beta cask.)
 
 ## Direct download
 
-Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the existing app. No public ZIP is currently available.
+Download the matching Apple Silicon ZIP from [Seyal releases](https://github.com/seyal-org/seyal/releases), verify it against `SHA256SUMS`, then replace the existing app.
 
 ## Before restarting the service
 

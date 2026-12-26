@@ -88,9 +88,6 @@ pub struct State {
     pub(crate) rlive: Mutex<remote::Live>,
     /// JSON type of the last successful result per action (capability registry evidence).
     pub(crate) observed: std::sync::RwLock<std::collections::HashMap<String, &'static str>>,
-    /// Serializes saved-history writes with privacy deletion and invalidates in-flight snapshots.
-    pub(crate) history_gate: Mutex<()>,
-    pub(crate) history_epoch: std::sync::atomic::AtomicU64,
 }
 
 impl State {
@@ -109,8 +106,6 @@ impl State {
             live: Mutex::default(),
             rlive: Mutex::default(),
             observed: Default::default(),
-            history_gate: Mutex::new(()),
-            history_epoch: std::sync::atomic::AtomicU64::new(0),
         }
     }
 

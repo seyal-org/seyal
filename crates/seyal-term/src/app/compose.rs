@@ -8,7 +8,7 @@ const TAB_SWAP_RISE: f32 = 5.0;
 
 /// The rail's empty tile as a screen reader sees it, and as a tooltip says it.
 const A11Y_RAIL_EMPTY: u64 = 0x7801_0100;
-pub(super) const RAIL_EMPTY_TEXT: &str = "No agents or processes running";
+pub(super) const RAIL_EMPTY_TEXT: &str = "No agents to show";
 
 /// Room kept beside the active tab when the strip scrolls it into view.
 const FOLLOW_MARGIN: f32 = 14.0;
@@ -344,9 +344,9 @@ impl App {
         self.refresh_menu();
         let restarts = self.rt.restarts();
         if restarts != self.seen_restarts {
-            // A different service run: its terminals are new ones, whatever their ids.
+            // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
-            self.service_restarted = true;
+            self.restore_notices = restore_notice::Notices::default();
             self.themed_sessions.clear();
             self.pane_sizes.clear();
             self.generation.clear();
@@ -931,9 +931,7 @@ impl App {
                     .or(self.update_notice.as_deref())
             }
         });
-        if let Some(message) = banner {
-            chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
-        }
+        let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
@@ -1047,6 +1045,7 @@ impl App {
             self.cell_offsets = cell_offsets;
             self.underlay = underlay;
             self.chrome = chrome;
+            self.scene_interruption = scene_interruption;
             self.cursor_transform = cursor_transform;
             self.screen = Some(s);
             if let Some(pane) = accessible_panes.iter().find(|pane| pane.id == self.focused)
@@ -1159,7 +1158,7 @@ impl App {
                 (text, laid.controls)
             });
         let mut panel_nodes =
-            panels::accessible_panels(&self.panels, geometry.right_panel.is_some());
+            panels::accessible_panels(&self.panels, geometry.right_panel.is_some(), ids);
         // Pop-ups that are up: one row each (press it to dismiss), so a reader can reach them.
         let popups = self.popup_layout();
         if !popups.is_empty() {
@@ -1215,12 +1214,21 @@ impl App {
             // The rail's quiet tile has no text: say what it stands for.
             panel_nodes.push(panels::AccessiblePanel {
                 id: A11Y_RAIL_EMPTY - 1,
-                label: "Agents and processes".into(),
+                label: "Agents".into(),
                 rows: vec![(A11Y_RAIL_EMPTY, RAIL_EMPTY_TEXT.into(), false)],
             });
         }
-        if geometry.left_panel.is_some() {
-            panel_nodes.insert(0, ids.navigation_panel(&self.panels, self.appearance));
+        if let Some(rect) = geometry.left_panel {
+            let show_activity_link = self
+                .panels
+                .sidebar_view(rect)
+                .agents
+                .activity_link
+                .is_some();
+            panel_nodes.insert(
+                0,
+                ids.navigation_panel(&self.panels, self.appearance, show_activity_link),
+            );
         } else {
             ids.clear_navigation();
         }
@@ -1398,6 +1406,7 @@ impl App {
         let swap_fade = self.fading_in();
         let popover_origin = self.popover_origin;
         let mut clipped = false;
+        let mut presented = false;
         if let (Some(w), Some(g), Some(s)) = (&self.window, &mut self.gpu, &self.screen) {
             match g.draw_animated(
                 w,
@@ -1416,11 +1425,15 @@ impl App {
                 },
                 &mut self.profiler,
             ) {
-                Ok(()) => clipped = g.painter.approval_clipped(),
+                Ok(did_present) => {
+                    presented = did_present;
+                    clipped = g.painter.approval_clipped();
+                }
                 Err(e) => eprintln!("terminal frame failed: {e}"),
             }
         }
         self.note_frame_clipped(clipped);
+        self.acknowledge_presented_interruption(presented);
         self.profiler.frame_end();
     }
 }

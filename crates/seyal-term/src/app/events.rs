@@ -127,9 +127,17 @@ impl ApplicationHandler<UserEvent> for App {
             match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
             {
                 Ok(launch) => {
+                    let command_path = self
+                        .rt
+                        .call("settings.get", json!({"key": "agents.command_path"}))
+                        .ok()
+                        .and_then(|reply| reply["value"].as_str().map(str::to_owned))
+                        .unwrap_or_default();
                     std::thread::spawn(move || {
-                        let outcomes =
-                            seyal_core::integrations::ensure_registered(false, Some(launch));
+                        let outcomes = seyal_core::integrations::ensure_registered_on_path(
+                            launch,
+                            &command_path,
+                        );
                         let newly_registered = outcomes.iter().any(|(_, outcome)| {
                             *outcome == seyal_core::integrations::Outcome::Registered
                         });
@@ -319,6 +327,8 @@ impl ApplicationHandler<UserEvent> for App {
                         .navigation_target(request.target_node)
                     {
                         self.activate_accessible_navigation(target);
+                    } else if self.activate_accessible_activity(request.target_node) {
+                        // Activity rows own their stable targets independently of the sidebar.
                     } else if let Some(id) = self
                         .accessibility_ids
                         .tab_of_node(request.target_node)
@@ -473,12 +483,17 @@ impl ApplicationHandler<UserEvent> for App {
                 if self.health.update(Instant::now(), health.as_ref()) {
                     self.force_dirty = true;
                 }
+                if let Some(health) = health {
+                    self.observe_service_interruption(health["service_interruption"].as_str());
+                }
             }
             UserEvent::OsAppearance(dark) => {
                 self.apply_os_appearance(dark);
             }
-            UserEvent::Continuity(data) => {
-                if let Some(data) = data {
+            UserEvent::Continuity(restarts, data) => {
+                if restarts == self.rt.restarts()
+                    && let Some(data) = data
+                {
                     if self.restore_notices.update(&data["sessions"]) {
                         self.force_dirty = true;
                     }
@@ -740,9 +755,20 @@ impl ApplicationHandler<UserEvent> for App {
         {
             self.health_pending = true;
             let rt = self.rt.clone();
+            let presented = self.presented_interruption().map(str::to_owned);
             std::thread::spawn(move || {
                 let health = health_banner::read(|m| rt.call_background(m, json!({})).ok());
-                let _ = proxy.send_event(UserEvent::Continuity(restore_poll(&rt)));
+                // Retry if the acknowledgment sent on presentation did not reach Core.
+                if let Some(boot) = presented
+                    && health
+                        .as_ref()
+                        .and_then(|h| h["service_interruption"].as_str())
+                        == Some(boot.as_str())
+                {
+                    restore_flow::acknowledge_interruption(&rt, &boot);
+                }
+                let restarts = rt.restarts();
+                let _ = proxy.send_event(UserEvent::Continuity(restarts, restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }

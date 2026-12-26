@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 // @ts-expect-error plain .mjs script without types
 import { checkLaunchGate, isProductionHost } from '../scripts/launch-gate.mjs';
+import { PUBLIC_LANGS } from '@site/public-langs.ts';
 
 const some = [
   { code: 'a', reviewed: true },
@@ -9,6 +10,11 @@ const some = [
 const all = [{ code: 'a', reviewed: true }];
 
 describe('launch gate', () => {
+  it('publishes only the canonical brand and documented Tamil source word', () => {
+    expect(PUBLIC_LANGS.map(({ code, text }) => [code, text])).toEqual([['en', 'Seyal'], ['ta', 'செயல்']]);
+    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }).ok).toBe(true);
+    expect(checkLaunchGate({ SITE_URL: 'https://seyal.sh' }, [{ code: 'ta', lang: 'ta', text: 'different', origin: true, reviewed: false }]).ok).toBe(false);
+  });
   it('treats custom domains as production and previews, interim and local hosts as not', () => {
     expect(isProductionHost('https://seyal.sh')).toBe(true);
     for (const u of ['http://127.0.0.1:8768', 'https://example.org', 'https://seyal-org.github.io', 'https://x.pages.dev', 'https://x.vercel.app', 'https://x.netlify.app', undefined, 'nonsense']) {

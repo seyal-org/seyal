@@ -34,7 +34,7 @@ impl App {
                         .panels
                         .activity_items()
                         .into_iter()
-                        .find_map(|(key, i)| (i == item).then_some(NavigationTarget::Activity(key)))
+                        .find_map(|(key, i)| (i == item).then_some(NavigationTarget::Agent(key)))
                         .unwrap_or(NavigationTarget::Sidebar),
                     // Empty space, the section's rows and header: the sidebar's own menu.
                     _ => NavigationTarget::Sidebar,
@@ -162,8 +162,8 @@ impl App {
                 },
             ],
             NavigationTarget::TabTray => vec![MoveTabsToSidebar],
-            NavigationTarget::Activity(key) if key.starts_with("agent:") => vec![ShowAgentChanges],
-            NavigationTarget::Activity(_) => return,
+            NavigationTarget::Agent(_) => vec![ShowAgentChanges],
+            NavigationTarget::ViewActivity => return,
         };
         self.panels.workspace_menu = Some(SidebarMenu {
             target,
@@ -325,9 +325,7 @@ impl App {
                         }
                     }
                 }
-                (ShowAgentChanges, NavigationTarget::Activity(key)) => {
-                    self.open_agent_changes(&key)
-                }
+                (ShowAgentChanges, NavigationTarget::Agent(key)) => self.open_agent_changes(&key),
                 (RenameTab, NavigationTarget::Tab(id)) => self.rename_tab_at(&id),
                 (RenamePane, NavigationTarget::Pane(id)) => self.rename_pane_at(&id),
                 (DownloadFromHost, NavigationTarget::Pane(id)) => self.open_download(&id),
@@ -403,6 +401,7 @@ impl App {
                 }
                 Some(SidebarHit::NewTab) => self.new_tab(),
                 Some(SidebarHit::Agent(item)) => self.activate_agent_item(item),
+                Some(SidebarHit::ViewActivity) => self.set_panel("activity", true, true),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
                 Some(SidebarHit::Host) => self.toggle_connections(),
@@ -705,7 +704,18 @@ impl App {
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)
                 }
-                (_, RightMode::Activity) => self.panels.act_sel = move_to(self.panels.act_sel),
+                (_, RightMode::Activity) => {
+                    self.panels.act_sel = move_to(self.panels.act_sel);
+                    if let Some(rect) = geometry.right_panel {
+                        let layout = right_layout(rect, RightMode::Activity, rows);
+                        self.panels.act_first = act_keep_visible(
+                            &self.panels.act_items(),
+                            self.panels.act_first,
+                            self.panels.act_sel,
+                            layout.list[3],
+                        );
+                    }
+                }
             }
         }
         if focus == PanelFocus::Sidebar
