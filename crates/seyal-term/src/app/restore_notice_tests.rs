@@ -31,26 +31,14 @@ fn restored_window() -> (App, String) {
 }
 
 #[test]
-fn a_restored_pane_says_so_until_the_first_input() {
+fn an_ordinary_restored_pane_keeps_its_continuity_without_a_strip() {
     let (mut app, session) = restored_window();
     let sessions = app.call("session.list", json!({}));
     assert!(app.restore_notices.update(&sessions));
-    assert_eq!(
-        app.restore_notices.kind(&session),
-        Some(restore_notice::Kind::RestoredLayout)
-    );
-    let words = restore_notice::Kind::RestoredLayout.text();
-    assert!(words.contains("original program ended") && words.contains("fresh shell"));
-
-    app.terminal_input(
-        "session.type_text",
-        json!({"session": session, "text": "x"}),
-    );
+    assert_eq!(sessions[0]["continuity"], "restored_layout");
+    assert!(app.restore_notices.layout_restored());
     assert_eq!(app.restore_notices.kind(&session), None);
-    // The next poll does not bring it back.
-    let sessions = app.call("session.list", json!({}));
-    app.restore_notices.update(&sessions);
-    assert_eq!(app.restore_notices.kind(&session), None);
+    assert_eq!(app.restart_banner(), None);
 }
 
 #[test]
@@ -219,14 +207,14 @@ fn the_card_can_be_turned_off_and_a_pane_already_typed_into_is_not_offered() {
 }
 
 #[test]
-fn a_service_restart_says_shells_ended_and_claims_the_layout_only_when_panes_came_back() {
+fn a_service_restart_banner_requires_evidence_of_a_cold_restore() {
     let (mut app, _session) = restored_window();
     app.service_restarted = true;
-    // Nothing read yet: the shells ended is all that is known.
-    assert_eq!(
-        app.restart_banner(),
-        Some("Service restarted · shells ended")
-    );
+    assert_eq!(app.restart_banner(), None);
+    app.restore_notices.update(&json!([
+        {"session":"s1","origin":"handed_off","continuity":"live"}
+    ]));
+    assert_eq!(app.restart_banner(), None, "live handoff kept the shell");
     let sessions = app.call("session.list", json!({}));
     app.restore_notices.update(&sessions);
     assert_eq!(
@@ -258,16 +246,17 @@ fn a_restored_ssh_pane_never_claims_the_connection_resumed() {
 #[test]
 fn only_typing_a_key_or_a_dropped_path_clears_the_strip_not_mouse_reports_wheel_or_focus() {
     let (mut app, session) = restored_window();
-    let sessions = app.call("session.list", json!({}));
+    let mut sessions = app.call("session.list", json!({}));
+    sessions[0]["previous_host"] = json!("build box");
     app.restore_notices.update(&sessions);
-    let shown = || Some(restore_notice::Kind::RestoredLayout);
+    let shown = Some(restore_notice::Kind::RestoredRemote);
     app.terminal_input(
         "session.mouse",
         json!({"session": session, "event": {"action":"Motion","button":0,"x":1,"y":1}}),
     );
     app.terminal_input("session.wheel", json!({"session": session, "lines": 1}));
     app.terminal_input("pane.focus", json!({"pane": "p1"}));
-    assert_eq!(app.restore_notices.kind(&session), shown());
+    assert_eq!(app.restore_notices.kind(&session), shown);
     app.terminal_input("session.send_key", json!({"session": session, "key": "a"}));
     assert_eq!(app.restore_notices.kind(&session), None);
 }

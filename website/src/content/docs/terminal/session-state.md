@@ -8,14 +8,14 @@ description: "Understand when shells stay live and when Seyal opens fresh ones."
 | Action | Result |
 | --- | --- |
 | Close a window connected to the background service | Release 2026.12.16 leaves the service and its shells running. On the development branch, the default `quit.behavior = "ask"` prompts when the running list has items and keeps the service running without a prompt when it is empty. Use `"keep"` or choose **Keep running in background and close** if prompted. (**Not in release 2026.12.16**) |
-| Press **Cmd+Q** on macOS | Release 2026.12.16 quits the app and leaves the background service and its shells running. On the development branch, the default `quit.behavior = "ask"` shows a dialog when `session.running` lists programs, agents, or jobs. An empty list makes **Cmd+Q** stop the service without asking. The list filters background commands matched by `activity.ignore`. A foreground program hidden from Activity can still trigger the dialog. If the query fails, Seyal closes the window and leaves the service running. Set `quit.behavior = "keep"` to leave the service and shells running when you quit. (**Not in release 2026.12.16** applies to `quit.behavior` and its dialog.) |
+| Press **Cmd+Q** on macOS | Release 2026.12.16 quits the app and leaves the service and its shells running. On the development branch, the default `quit.behavior = "ask"` keeps idle shells running and asks when programs, agents, or jobs are active. Choose **Keep running in background and quit** to preserve them. If the running list cannot be read, Seyal leaves the service running. (**Not in release 2026.12.16** applies to `quit.behavior` and its dialog.) |
 | Choose **Quit** from the macOS app menu | In both versions, the menu item quits the app without a Seyal quit dialog and leaves the background service and its shells running. |
 | Close a pane | Press **Cmd+Shift+T** or **Cmd+P** to reopen a retained pane with its shell if its tab is still open and unchanged. Closing a tab’s last pane also removes that tab without a second prompt if another tab remains in the workspace. Undo is unavailable in that case. On the development branch, closing the last pane of a workspace’s only tab closes the workspace if another workspace remains. That also prevents undo. (**Not in release 2026.12.16** applies to closing the workspace.) |
 | Stop the service from the palette | In release 2026.12.16, select `app.quit_all` and confirm. On the development branch, search for and choose **Quit Seyal and End All Shells** (`core.stop`), and confirm in the card even if the running list is empty. (**Not in release 2026.12.16** applies to the development command.) Stopping ends the shells and keeps the saved layout. |
 | Restart the service or Mac | Seyal can restore the layout and working directories with fresh shells. Restart any programs you still need. |
 
 
-On macOS, a newly started background service stays out of the Dock and app switcher. Reopen Seyal from Finder or the Dock to return to the same shells. This applies after the previous service hands off or stops. (**Not in release 2026.12.16**.) If an older service still appears in the Dock, quitting that entry ends its shells.
+On macOS, a newly started background service stays out of the Dock and app switcher. Reopen Seyal from Finder or the Dock to return to the live shells in the default runtime. This applies after the previous service hands off or stops. (**Not in release 2026.12.16**.) If an older service still appears in the Dock, quitting that entry ends its shells.
 
 ## Confirm a pane, tab, or workspace close
 
@@ -50,11 +50,11 @@ Seyal never runs a command again for you after a restart, and a restored pane is
 
 ## After a restart
 
-Restored panes say so. Each pane whose original process ended shows a strip at its bottom edge with an icon and words, for example "Restored layout · the original program ended · fresh shell". It goes away when you type in the pane or choose **Dismiss**. The strip is drawn by the window, so nothing is written into the pane's own output. (**Not in release 2026.12.16**)
+An ordinary layout restore opens fresh local shells quietly. Pane strips give specific recovery information when an SSH connection ended or a program needs attention. A strip goes away when you type in its pane or choose **Dismiss**. (**Not in release 2026.12.16**)
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice". (**Not in release 2026.12.16**)
 
-If the service ran again while the window was open, the banner line says "Service restarted · shells ended · layout restored" until your next key or click. A line about [something that could not be restored](#when-something-could-not-be-restored) follows it. It says "layout restored" only when panes really came back. (**Not in release 2026.12.16**)
+If the service restarted while the window was open and restored panes with fresh shells, a single banner summarizes the interruption until your next key or click. [Restore failures](#when-something-could-not-be-restored) have their own notice. Reopening onto a running service or handing over live shells does not show a restart banner. (**Not in release 2026.12.16**)
 
 When a program that ended can be resumed, each window asks once while it is open, on one card per program (typing in the pane ends the offer in every window): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
 

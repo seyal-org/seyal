@@ -3,6 +3,17 @@ use std::cell::RefCell;
 
 /// Runs the decision against a scripted service and returns what it asked for.
 fn run(layout: Value, live: Value, remote: bool) -> (Bootstrap, Vec<(String, Value)>) {
+    let schema =
+        json!({"methods":[{"name":"pane.restore","inputs":[{"name":"expected_missing_session"}]}]});
+    run_with_schema(layout, live, remote, schema)
+}
+
+fn run_with_schema(
+    layout: Value,
+    live: Value,
+    remote: bool,
+    schema: Value,
+) -> (Bootstrap, Vec<(String, Value)>) {
     let calls = RefCell::new(Vec::new());
     let result = bootstrap_layout(
         &|name, params| {
@@ -10,6 +21,7 @@ fn run(layout: Value, live: Value, remote: bool) -> (Bootstrap, Vec<(String, Val
             match name {
                 "layout.get" => layout.clone(),
                 "session.list" => live.clone(),
+                "api.schema" => schema.clone(),
                 "workspace.create" => json!({"workspace":"w1"}),
                 _ => json!({}),
             }
@@ -63,15 +75,13 @@ fn an_existing_layout_restores_only_panes_without_a_live_shell() {
                 p["pane"].as_str().unwrap().to_owned(),
                 p["cols"].clone(),
                 p["rows"].clone(),
+                p["expected_missing_session"].clone(),
             )
         })
         .collect();
     assert_eq!(
         restored,
-        [
-            ("p2".into(), json!(80), json!(24)),
-            ("p3".into(), json!(80), json!(24))
-        ]
+        [("p2".into(), json!(80), json!(24), json!("gone"))]
     );
     assert!(!names(&calls).contains(&"workspace.create"));
     // Without a service every pane is restored, and nothing asks which shells are live.
@@ -82,8 +92,30 @@ fn an_existing_layout_restores_only_panes_without_a_live_shell() {
             .iter()
             .filter(|n| **n == "pane.restore")
             .count(),
-        3
+        2
     );
+}
+
+#[test]
+fn failed_and_malformed_session_inventory_never_attempt_a_restore() {
+    let layout = json!({"model":{"workspaces":[{"id":"w"}],"panes":[
+        {"id":"p1","session":"live-shell"}
+    ]}});
+    for inventory in [json!({"error":"link broken"}), json!([{"session":0}])] {
+        let (result, calls) = run(layout.clone(), inventory, true);
+        assert_eq!(result, Bootstrap::Ready { created: None });
+        assert_eq!(names(&calls), ["layout.get", "session.list"]);
+    }
+}
+
+#[test]
+fn an_older_service_without_the_restore_guard_never_gets_an_automatic_restore() {
+    let layout = json!({"model":{"workspaces":[{"id":"w"}],"panes":[
+        {"id":"p1","session":"missing"}
+    ]}});
+    let schema = json!({"methods":[{"name":"pane.restore","inputs":[{"name":"pane"}]}]});
+    let (_, calls) = run_with_schema(layout, json!([]), true, schema);
+    assert_eq!(names(&calls), ["layout.get", "session.list", "api.schema"]);
 }
 
 #[test]

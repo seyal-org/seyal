@@ -114,18 +114,6 @@ fn toasts_off(rt: &Arc<Runtime>) -> bool {
         .is_ok_and(|v| v["value"] == "off")
 }
 
-/// Shows a notification and waits (briefly) for it to be handed over, for a window that is about
-/// to exit and would otherwise take the notifying thread with it.
-pub(crate) fn show_now(title: &str, body: &str) {
-    let (done, wait) = std::sync::mpsc::channel();
-    let (title, body) = (title.to_owned(), body.to_owned());
-    std::thread::spawn(move || {
-        deliver(&title, &body, "");
-        let _ = done.send(());
-    });
-    let _ = wait.recv_timeout(Duration::from_millis(1500));
-}
-
 fn show(title: &str, body: &str, sound: &str) {
     let (title, body, sound) = (title.to_owned(), body.to_owned(), sound.to_owned());
     std::thread::spawn(move || deliver(&title, &body, &sound));

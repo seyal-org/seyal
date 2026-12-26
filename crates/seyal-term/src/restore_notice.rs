@@ -1,5 +1,4 @@
-//! The "restored" strip of a pane (#147): after a restart the layout is back but the programs are
-//! not, and the pane says so in words and an icon until the person types or dismisses it. The
+//! Recovery strips for panes that need specific context after a restart (#147). The
 //! strip is window chrome drawn over the pane's bottom edge; nothing is written into the pane's
 //! own stream (terminal output is untrusted, and a restored shell must not be made to look as if
 //! it had printed this). Facts come from `session.list` `continuity`, over the versioned client.
@@ -36,8 +35,6 @@ pub(crate) const DISMISS_LABEL: &str = "Dismiss";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// The layout came back; the shell is new and the original program ended.
-    RestoredLayout,
     /// The pane used to be an SSH connection. The new shell is local; connecting again is a new
     /// session, never a continuation.
     RestoredRemote,
@@ -52,10 +49,9 @@ impl Kind {
     fn parse(continuity: &str, previous_host: bool) -> Option<Self> {
         match continuity {
             "restored_layout" | "agent_unavailable" if previous_host => Some(Self::RestoredRemote),
-            "restored_layout" => Some(Self::RestoredLayout),
             "restarted_shell" => Some(Self::RestartedShell),
             "agent_unavailable" => Some(Self::AgentUnavailable),
-            // `live`, and anything a newer service adds: nothing to say, nothing invented.
+            // An ordinary restored shell, a live pane, or an unknown state needs no strip.
             _ => None,
         }
     }
@@ -63,7 +59,6 @@ impl Kind {
     /// Plain words, never colour alone. None of them says anything is running again.
     pub(crate) fn text(self) -> &'static str {
         match self {
-            Self::RestoredLayout => "Restored layout · the original program ended · fresh shell",
             Self::RestoredRemote => {
                 "Restored layout · the SSH connection ended · this is a local shell · connecting again starts a new session"
             }
@@ -78,6 +73,7 @@ impl Kind {
 #[derive(Default)]
 pub(crate) struct Notices {
     by_session: HashMap<String, Kind>,
+    layout_restored: bool,
     /// Sessions whose strip was dismissed or whose first input arrived. Interior mutability so
     /// the input path, which only borrows the window, can clear it.
     dismissed: RefCell<HashSet<String>>,
@@ -86,10 +82,14 @@ pub(crate) struct Notices {
 impl Notices {
     /// Takes a `session.list` reply. True when what is shown may have changed.
     pub(crate) fn update(&mut self, sessions: &Value) -> bool {
+        let sessions = sessions.as_array().into_iter().flatten();
+        let layout_restored = sessions.clone().any(|s| {
+            matches!(
+                s["continuity"].as_str(),
+                Some("restored_layout" | "agent_unavailable")
+            )
+        });
         let next: HashMap<String, Kind> = sessions
-            .as_array()
-            .into_iter()
-            .flatten()
             .filter_map(|s| {
                 let kind = Kind::parse(
                     s["continuity"].as_str()?,
@@ -100,15 +100,15 @@ impl Notices {
             .collect();
         // A session that is gone, or no longer restored, is forgotten, so the set stays bounded.
         self.dismissed.borrow_mut().retain(|s| next.contains_key(s));
-        let changed = next != self.by_session;
+        let changed = next != self.by_session || layout_restored != self.layout_restored;
+        self.layout_restored = layout_restored;
         self.by_session = next;
         changed
     }
 
-    /// Whether any pane still shows a strip.
-    pub(crate) fn any_shown(&self) -> bool {
-        let dismissed = self.dismissed.borrow();
-        self.by_session.keys().any(|s| !dismissed.contains(s))
+    /// Whether the service reports any cold-restored panes.
+    pub(crate) fn layout_restored(&self) -> bool {
+        self.layout_restored
     }
 
     /// The strip to show for `session`, if any.
@@ -228,11 +228,12 @@ mod tests {
     }
 
     #[test]
-    fn only_sessions_that_are_not_the_original_process_get_a_strip() {
+    fn ordinary_restoration_is_quiet_and_actionable_recovery_stays_visible() {
         let mut n = Notices::default();
         assert!(n.update(&list()));
         assert_eq!(n.kind("s1"), None);
-        assert_eq!(n.kind("s2"), Some(Kind::RestoredLayout));
+        assert_eq!(n.kind("s2"), None);
+        assert!(n.layout_restored());
         assert_eq!(n.kind("s3"), Some(Kind::AgentUnavailable));
         assert_eq!(n.kind("s4"), Some(Kind::RestartedShell));
         assert_eq!(n.kind("s5"), None);
@@ -244,14 +245,14 @@ mod tests {
     fn first_input_or_dismiss_clears_it_for_good_and_only_for_that_pane() {
         let mut n = Notices::default();
         n.update(&list());
-        assert!(n.clear("s2"));
-        assert!(!n.clear("s2"), "already cleared");
+        assert!(n.clear("s4"));
+        assert!(!n.clear("s4"), "already cleared");
         assert!(!n.clear("s1"), "a live pane never had one");
-        assert_eq!(n.kind("s2"), None);
+        assert_eq!(n.kind("s4"), None);
         assert_eq!(n.kind("s3"), Some(Kind::AgentUnavailable));
         // A later poll with the same session does not bring it back.
         n.update(&list());
-        assert_eq!(n.kind("s2"), None);
+        assert_eq!(n.kind("s4"), None);
     }
 
     #[test]
@@ -271,26 +272,29 @@ mod tests {
                 && t.contains("new session"),
             "{t}"
         );
-        assert!(n.any_shown());
+        assert!(n.layout_restored());
         n.clear("s1");
         n.clear("s2");
-        assert!(!n.any_shown());
+        assert!(
+            n.layout_restored(),
+            "dismissing a strip does not change the restore"
+        );
     }
 
     #[test]
     fn a_gone_session_is_forgotten() {
         let mut n = Notices::default();
         n.update(&list());
-        n.clear("s2");
+        n.clear("s3");
         n.update(&json!([{"session": "s1", "continuity": "live"}]));
         assert!(n.dismissed.borrow().is_empty());
-        assert_eq!(n.kind("s2"), None);
+        assert_eq!(n.kind("s3"), None);
+        assert!(!n.layout_restored());
     }
 
     #[test]
     fn no_text_claims_a_program_is_running() {
         for k in [
-            Kind::RestoredLayout,
             Kind::RestartedShell,
             Kind::AgentUnavailable,
             Kind::RestoredRemote,
@@ -302,7 +306,6 @@ mod tests {
             );
         }
         assert!(Kind::AgentUnavailable.text().contains("not running"));
-        assert!(Kind::RestoredLayout.text().contains("ended"));
     }
 
     #[test]

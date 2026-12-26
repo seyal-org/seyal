@@ -69,16 +69,11 @@ impl App {
         }
     }
 
-    /// The banner line after the service ran again under an open window. It says what ended and,
-    /// only when panes really came back, that the layout did. It goes first, until the
-    /// next key or click: what `core.health` says stays up, so it is still there afterwards.
+    /// The banner line after a cold restore under an open window. The new service's continuity
+    /// data confirms that fresh shells came back. A live handoff has no cold-restored panes.
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
-        self.service_restarted
-            .then_some(if self.restore_notices.any_shown() {
-                "Service restarted · shells ended · layout restored"
-            } else {
-                "Service restarted · shells ended"
-            })
+        (self.service_restarted && self.restore_notices.layout_restored())
+            .then_some("Service restarted · shells ended · layout restored")
     }
 
     pub(super) fn dismiss_restart_banner(&mut self) {

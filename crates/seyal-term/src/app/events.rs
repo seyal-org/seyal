@@ -477,8 +477,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::OsAppearance(dark) => {
                 self.apply_os_appearance(dark);
             }
-            UserEvent::Continuity(data) => {
-                if let Some(data) = data {
+            UserEvent::Continuity(restarts, data) => {
+                if restarts == self.rt.restarts()
+                    && let Some(data) = data
+                {
                     if self.restore_notices.update(&data["sessions"]) {
                         self.force_dirty = true;
                     }
@@ -742,7 +744,8 @@ impl ApplicationHandler<UserEvent> for App {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
                 let health = health_banner::read(|m| rt.call_background(m, json!({})).ok());
-                let _ = proxy.send_event(UserEvent::Continuity(restore_poll(&rt)));
+                let restarts = rt.restarts();
+                let _ = proxy.send_event(UserEvent::Continuity(restarts, restore_poll(&rt)));
                 let _ = proxy.send_event(UserEvent::Health(health));
             });
         }

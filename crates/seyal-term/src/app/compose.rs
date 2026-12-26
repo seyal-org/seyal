@@ -344,9 +344,10 @@ impl App {
         self.refresh_menu();
         let restarts = self.rt.restarts();
         if restarts != self.seen_restarts {
-            // A different service run: its terminals are new ones, whatever their ids.
+            // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
             self.service_restarted = true;
+            self.restore_notices = restore_notice::Notices::default();
             self.themed_sessions.clear();
             self.pane_sizes.clear();
             self.generation.clear();
