@@ -297,18 +297,34 @@ impl Transport for LocalTransport {
     }
 }
 
-/// Ok only if the command exited 0; otherwise the remote's own message.
+/// Prefix [`ok`] puts on an error the remote command itself reported (a non-zero exit other than
+/// ssh's own 255), so a caller can tell a remote-side failure (a filesystem permission error, a
+/// missing path) from an ssh transport failure and never block the host as if its credentials had
+/// failed. `host.copy_*` strips it before the message is shown.
+pub const REMOTE_FAIL: &str = "[remote] ";
+
+/// Ok only if the command exited 0; otherwise the remote's own message. ssh's own failure is exit
+/// 255 (or no exit status when it was killed or timed out); any other non-zero status is the
+/// remote command's own exit, so its message is tagged [`REMOTE_FAIL`] to keep it from being
+/// mistaken for an ssh authentication or host-key failure.
 pub fn ok(o: Output, what: &str) -> R<Output> {
     if o.status == Some(0) {
-        Ok(o)
-    } else if o.stderr.is_empty() {
-        Err(match o.status {
+        return Ok(o);
+    }
+    let remote = matches!(o.status, Some(code) if code != 255);
+    let body = if o.stderr.is_empty() {
+        match o.status {
             Some(code) => format!("{what} failed (exit {code})"),
             None => format!("{what} failed (no exit status: killed or timed out)"),
-        })
+        }
     } else {
-        Err(o.stderr)
-    }
+        o.stderr
+    };
+    Err(if remote {
+        format!("{REMOTE_FAIL}{body}")
+    } else {
+        body
+    })
 }
 
 /// Reads stdin and prints its sha256 (hex), with whichever tool exists.

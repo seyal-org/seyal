@@ -493,10 +493,21 @@ struct Access {
 fn capped_caller(origin: &crate::pane_peer::Origin) -> Caller {
     let mut caller = Caller::full();
     caller.scopes = origin.scopes();
-    if let crate::pane_peer::Origin::Pane { session, pane } = origin {
-        caller.sessions = Some(vec![session.clone()]);
-        caller.panes = pane.as_ref().map(|p| vec![p.clone()]);
-        caller.hosts = Some(vec![]);
+    match origin {
+        crate::pane_peer::Origin::Pane { session, pane } => {
+            caller.sessions = Some(vec![session.clone()]);
+            caller.panes = pane.as_ref().map(|p| vec![p.clone()]);
+            caller.hosts = Some(vec![]);
+        }
+        // Could not be placed (the peer already left, or the process table could not be read):
+        // read only, and bounded to no target so it cannot read sessions it was never shown to
+        // belong to — it reaches only the open/untargeted actions. A real token still resets it.
+        crate::pane_peer::Origin::Unplaced => {
+            caller.sessions = Some(vec![]);
+            caller.panes = Some(vec![]);
+            caller.hosts = Some(vec![]);
+        }
+        crate::pane_peer::Origin::Job => {}
     }
     caller
 }
@@ -1009,4 +1020,39 @@ fn send_reply(
         g.write_timeouts.fetch_add(1, Relaxed);
     }
     sent
+}
+
+#[cfg(test)]
+mod capped_tests {
+    use super::capped_caller;
+    use crate::pane_peer::Origin;
+
+    /// An unplaced client is read-only and bounded to no target, so it cannot read sessions it was
+    /// never shown to belong to; a placed pane is bounded to its own session.
+    #[test]
+    fn an_unplaced_client_reaches_no_session_and_a_job_is_unbounded_read() {
+        let unplaced = capped_caller(&Origin::Unplaced);
+        assert_eq!(unplaced.scopes, ["read"]);
+        assert_eq!(unplaced.sessions.as_deref(), Some(&[][..]));
+        assert_eq!(unplaced.panes.as_deref(), Some(&[][..]));
+        assert!(
+            unplaced.restricted(),
+            "an unplaced client must be target-restricted, not reach every session"
+        );
+        // It cannot read an arbitrary session.
+        assert!(
+            unplaced
+                .authorize(
+                    "session.read",
+                    "read",
+                    &serde_json::json!({"session": "s1"})
+                )
+                .is_err()
+        );
+        let pane = capped_caller(&Origin::Pane {
+            session: "s1".into(),
+            pane: Some("p1".into()),
+        });
+        assert_eq!(pane.sessions.as_deref(), Some(&["s1".to_string()][..]));
+    }
 }

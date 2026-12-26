@@ -210,6 +210,14 @@ pub fn for_host(labels: &[Label], own: Option<&str>, group: Option<&str>) -> Opt
         .map(|l| l.name.clone())
 }
 
+/// The host identity of an ssh destination for the protected-target match: the `user@` prefix
+/// dropped (protection is about which machine is reached, not which account) and lowercased, so
+/// `root@Prod-DB` and `ops@prod-db` resolve to the same identity (`prod-db`).
+fn host_identity(dest: &str) -> String {
+    let host = dest.rsplit_once('@').map_or(dest, |(_, h)| h);
+    host.trim().to_ascii_lowercase()
+}
+
 /// The label of a Kubernetes context: the first label that lists it (names are exact).
 pub fn for_context(labels: &[Label], context: &str) -> Option<String> {
     labels
@@ -374,15 +382,22 @@ impl crate::runtime::Runtime {
         )
     }
 
-    /// The label of an ssh destination: that of a saved host with the same destination, a
-    /// protected one first when several match. `None` when no saved host has it.
+    /// The label of an ssh destination: that of a saved host that points at the same machine, a
+    /// protected one first when several match. The match is on host identity, not raw text — the
+    /// `user@` part is dropped and the comparison ignores case — so a different user name or a
+    /// difference in spelling cannot slip a protected machine past the check. `None` when no saved
+    /// host points at it.
     pub(crate) fn destination_environment(&self, dest: &str) -> Option<String> {
+        let want = host_identity(dest);
         let labels = self.labels();
         let h = self.rx().hosts.locked();
         let found: Vec<String> = h
             .profiles
             .iter()
-            .filter(|x| super::ssh::destination(x) == dest || x.host == dest)
+            .filter(|x| {
+                host_identity(&super::ssh::destination(x)) == want
+                    || x.host.eq_ignore_ascii_case(&want)
+            })
             .filter_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
             .collect();
         drop(h);
@@ -669,6 +684,51 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(e.code, "protected_target");
+    }
+
+    #[test]
+    fn an_ssh_destination_matches_by_host_identity_not_raw_text() {
+        assert_eq!(host_identity("root@Prod-DB"), "prod-db");
+        assert_eq!(host_identity("prod-db"), "prod-db");
+        assert_eq!(host_identity(" ops@PROD-DB "), "prod-db");
+        assert_eq!(host_identity("root@PROD-DB"), host_identity("ops@prod-db"));
+    }
+
+    /// A protected ssh destination cannot be dodged by a different user name or spelling: the
+    /// protected-target check matches the machine, not the raw `user@host` text (#449 hardening).
+    #[test]
+    fn a_protected_ssh_destination_cannot_be_dodged_by_user_or_case() {
+        use crate::access::Caller;
+        let rt = crate::runtime::Runtime::new();
+        rt.call(
+            "host.add",
+            json!({"label": "db", "host": "prod-db", "user": "root", "environment": "prod"}),
+        )
+        .unwrap();
+        // The saved host is root@prod-db; a grant naming the same machine another way still hits it.
+        assert_eq!(
+            rt.destination_environment("ops@PROD-DB").as_deref(),
+            Some("prod")
+        );
+        assert_eq!(
+            rt.destination_environment("prod-db").as_deref(),
+            Some("prod")
+        );
+        let mut grant = Caller::full();
+        grant.scopes = vec!["read".into(), "control".into()];
+        grant.token = Some("tok-not-protected".into());
+        for dest in ["ops@PROD-DB", "prod-db", "root@prod-db"] {
+            let e = rt
+                .protected_gate(
+                    &grant,
+                    "remote.exec",
+                    &json!({"host": dest, "command": "true"}),
+                )
+                .unwrap_err();
+            assert_eq!(e.code, "protected_target", "{dest}");
+        }
+        // A genuinely different machine is not protected by this host.
+        assert_eq!(rt.destination_environment("root@other-box"), None);
     }
 
     #[test]

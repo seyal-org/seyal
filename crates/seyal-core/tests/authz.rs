@@ -415,6 +415,9 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             // F09: cancelling the work of a revoked grant is the runtime acting for itself.
             "events/sched.rs",
             "grant_work.rs",
+            // CONN-012: the pane/tab/workspace creation and focus of a kube pane action are the
+            // action's own steps, run after the caller was authorized for the context.
+            "kube/mod.rs",
             "pane_new.rs"
         ],
         "new ambient widening needs review"

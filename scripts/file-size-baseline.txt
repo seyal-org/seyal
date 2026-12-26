@@ -54,7 +54,7 @@ crates/seyal-core/tests/layout_ops.rs 863
 crates/seyal-core/tests/live_ssh.rs 1023
 crates/seyal-core/tests/more.rs 2129
 crates/seyal-core/tests/packaging.rs 838
-crates/seyal-core/tests/remote_ext.rs 1530
+crates/seyal-core/tests/remote_ext.rs 1751
 crates/seyal-core/tests/script_ext.rs 863
 crates/seyal-core/tests/sec_core.rs 1344
 crates/seyal-core/tests/security.rs 615
