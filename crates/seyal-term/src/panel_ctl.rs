@@ -79,12 +79,14 @@ impl App {
 
     pub(super) fn panel_plan(&self) -> PanelPlan {
         let window_width = self.viewport_size.0 as f32 / self.scale;
+        // The Connections view takes room from the sidebar in a smaller window.
+        let yields = self.cx_sidebar_yields(window_width);
         let planned = plan(
             window_width,
             PanelAsk {
-                sidebar: self.panels.sidebar_on,
+                sidebar: self.panels.sidebar_on && yields != Some(true),
                 // Dragging the rail out previews the full sidebar at the dragged width.
-                rail: self.panels.rail
+                rail: (self.panels.rail || yields.is_some())
                     && self
                         .sidebar_drag
                         .as_ref()
@@ -100,7 +102,7 @@ impl App {
                 pad: self.card_pad(),
             },
         );
-        self.panels.rail_fit.set(planned.rail);
+        self.panels.rail_fit.set(planned.rail || yields.is_some());
         planned
     }
 

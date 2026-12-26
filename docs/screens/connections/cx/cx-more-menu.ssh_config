@@ -1,0 +1,7 @@
+Host db-replica
+  HostName 10.0.8.13
+  User ops
+
+Host ci-cache
+  HostName cache.example.com
+  User ci

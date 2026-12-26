@@ -719,7 +719,11 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                         );
                     }
                     let label = [r[0] + 34.0, r[1], 150.0, r[3]];
-                    text(scene, label, o.label.as_str(), ink, 14.0, true);
+                    // With nothing beside it, a long label has the row.
+                    let alone = o.detail.is_none() && o.badge.is_none();
+                    let shown = if alone { r[2] - 46.0 } else { label[2] };
+                    let shown = [label[0], label[1], shown.max(0.0), label[3]];
+                    text(scene, shown, o.label.as_str(), ink, 14.0, true);
                     let badge_w = o.badge.as_ref().map_or(0.0, |b| badge_width(b));
                     if let Some(detail) = &o.detail {
                         text(

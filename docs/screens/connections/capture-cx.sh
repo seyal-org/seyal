@@ -3,7 +3,8 @@
 # HOME, an `ssh` stub (SEYAL_SSH), throwaway keys in a private agent and a `kubectl` stub.
 # Run from anywhere after `cargo build --release -p seyal-term`:
 #   capture-cx.sh [--light] [--size WxH] [name...]      (no name: every cx/*.json)
-# 1280x720 logical pixels and scale 3 unless --size says otherwise. Each scene writes the PNG
+# 1280x720 logical pixels and scale 3 unless --size says otherwise (the cx-* scenes have their
+# own sizes). Each scene writes the PNG
 # its snapshot step names; --light captures the same steps in the light appearance, so point
 # the output somewhere else first if both are to be kept.
 set -eu
@@ -176,11 +177,18 @@ for name in $names; do
     chmod 600 "$work/state-$name/ext/typed-hosts.json"
   fi
   scene_size="$size"
-  case "$name" in *-narrow) scene_size=440x720 ;; esac
+  scene_scale=3
+  case "$name" in
+    *-narrow | cx-440*) scene_size=440x720 ;;
+    cx-980) scene_size=980x720 ;;
+    # The Connections view at the size of its design, where it has all three columns; a
+    # snapshot is at most 4096 pixels, so at scale 2.
+    cx-*) if [ "$size" = 1280x720 ]; then scene_size=1488x846; scene_scale=2; fi ;;
+  esac
   (
     export PATH="$work/bin:$PATH" KUBECONFIG="$work/kube/config"
     printf "PS1='seyal\$ '\nPATH='%s':\"\$PATH\"\n" "$work/bin" > "$HOME/.profile"
     SEYAL_SNAPSHOT_STATE="$work/state-$name" "$term" --snapshot "$work/last.png" \
-      --size "$scene_size" --scale 3 --script "$script"
+      --size "$scene_size" --scale "$scene_scale" --script "$script"
   )
 done

@@ -257,6 +257,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                     };
                     app.wheel(delta);
                 }
+                "right" if app.cx_right_press() => {}
                 "right" => app.open_workspace_row_menu(),
                 "down" if app.link_modifier_held() => app.press_with_modifier(),
                 "down" => {

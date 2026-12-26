@@ -264,6 +264,7 @@ impl App {
                 .values()
                 .any(|tween| tween.deadline(now).is_some())
             || self.panel_widths_moving(now)
+            || self.cx_sliding(now)
             || self
                 .sidebar_lens
                 .as_ref()

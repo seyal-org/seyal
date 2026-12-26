@@ -567,7 +567,9 @@ impl App {
                 continue;
             }
             let target_size = (cw as u16, ch as u16);
-            if self.pane_sizes.get(&view.pane) != Some(&target_size) {
+            if self.pane_sizes.get(&view.pane) != Some(&target_size)
+                && !self.cx_keeps_size(&view.pane)
+            {
                 let cell = (self.cell.0.round() as u32, self.cell.1.round() as u32);
                 let params =
                     self.rt

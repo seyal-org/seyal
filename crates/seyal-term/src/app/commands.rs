@@ -3,6 +3,9 @@ use serde_json::json;
 
 impl App {
     pub(super) fn launch_action(&mut self, name: String, params: Value) {
+        if self.cx_action(&name, &params) {
+            return;
+        }
         if name == "tab.create" {
             self.create_tab(params);
             return;

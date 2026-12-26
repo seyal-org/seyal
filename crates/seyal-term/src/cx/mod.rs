@@ -21,6 +21,12 @@ pub(super) mod chip_menu;
 mod chip_rect;
 #[path = "hosts.rs"]
 pub(super) mod hosts;
+#[path = "kube_page.rs"]
+pub(super) mod kube_page;
+#[path = "pages.rs"]
+pub(super) mod pages;
+#[path = "panel.rs"]
+pub(super) mod panel;
 #[path = "quick.rs"]
 pub(super) mod quick;
 #[path = "recovery.rs"]
@@ -304,6 +310,7 @@ impl App {
         {
             quick::hosts_changed(self, event);
         }
+        view::core_event(self, event);
         if event["kind"] != "connections.show" {
             return;
         }
@@ -522,8 +529,12 @@ impl App {
             let geometry = self.geometry();
             let [_, _, width, height] = geometry.viewport;
             if !contains(pane_area(&geometry, width, height), point) {
+                // A sidebar that gave the view room moves back as it closes: the press would
+                // land on another row than the one pressed, so it only closes.
+                let moved = self.cx_sidebar_yields(width).is_some()
+                    && geometry.left_panel.is_some_and(|r| contains(r, point));
                 self.cx_close();
-                return false;
+                return moved;
             }
             view::click(self);
         }

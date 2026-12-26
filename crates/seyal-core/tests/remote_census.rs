@@ -75,6 +75,48 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Close pressed on an open forward in the Forwards view",
     ),
     (
+        "cx/view.rs",
+        "host.import_ssh_config",
+        1,
+        "the Connections view's menu opened: a dry run that counts unsaved aliases with local `ssh -G`, no connection",
+    ),
+    (
+        "cx/view.rs",
+        "remote.open_session",
+        1,
+        "Enter pressed on a saved host in the Connections view",
+    ),
+    (
+        "cx/view.rs",
+        "remote.open_typed",
+        1,
+        "Enter pressed on a typed host of the Connections view's Recent page",
+    ),
+    (
+        "cx/view.rs",
+        "sshkey.list",
+        2,
+        "the Connections view opened: the SSH Keys count (local `ssh -G`, no connection), and handling the answer",
+    ),
+    (
+        "cx/view_menus.rs",
+        "host.export_ssh_config",
+        1,
+        "the form of Export as SSH Config in the view's menu: writes a local file, contacts nothing",
+    ),
+    (
+        "cx/view_menus.rs",
+        "remote.open_session",
+        1,
+        "a pane opened from the view's row menu closes the view (calls nothing)",
+    ),
+    (
+        "cx/view_menus.rs",
+        "remote.open_typed",
+        1,
+        "the same for a typed host (calls nothing)",
+    ),
+    (
         "palette_rows.rs",
         "remote.open_session",
         1,

@@ -1,0 +1,870 @@
+//! The Connections view against a stand-in for Core: what each call would answer is given, and
+//! every call asked is recorded, so no test opens ssh.
+
+use std::collections::HashMap;
+
+use serde_json::{Value, json};
+use seyal_core::proto::ErrorBody;
+use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
+
+use super::list::{Cursor, Line};
+use super::*;
+use crate::app::cx::{Show, View};
+use crate::app::ui_tests::app_with_real_tabs;
+
+/// Stands in for Core: canned answers, and the list of what was asked.
+#[derive(Default)]
+pub(super) struct Stub {
+    pub replies: HashMap<String, CallResult>,
+    /// Actions asked that answer at once.
+    pub sent: Vec<(String, Value)>,
+    /// Slow reads asked of the window's worker; their replies are injected by a test.
+    pub launched: Vec<(String, Value)>,
+}
+
+impl Stub {
+    pub(super) fn call(&mut self, name: &str, params: Value) -> CallResult {
+        // A setting is answered by its key.
+        let asked = match params["key"].as_str() {
+            Some(key) => format!("{name} {key}"),
+            None => name.to_owned(),
+        };
+        self.sent.push((name.to_owned(), params));
+        self.replies.get(&asked).cloned().unwrap_or(Ok(Value::Null))
+    }
+
+    fn with(mut self, name: &str, reply: Value) -> Self {
+        self.replies.insert(name.to_owned(), Ok(reply));
+        self
+    }
+}
+
+fn prod() -> Value {
+    json!({"name": "prod", "display": "prod", "color": "#C8463D", "protected": true})
+}
+
+fn host(id: &str, label: &str, group: Option<&str>, extra: Value) -> Value {
+    let mut host = json!({"host_id": id, "label": label, "host": format!("{label}.example"),
+        "user": "ops", "state": "disconnected", "forwards_open": 0, "favorite": false,
+        "group": group, "tags": [], "environment": null, "environment_label": null});
+    for (key, value) in extra.as_object().into_iter().flatten() {
+        host[key] = value.clone();
+    }
+    host
+}
+
+/// Five hosts in three groups and one without a group; Production is protected by its label.
+fn fleet() -> Vec<Value> {
+    let protected = || json!({"environment_label": prod()});
+    vec![
+        host("h1", "orders-db", Some("Production"), protected()),
+        host("h2", "orders-api", Some("Production"), protected()),
+        host(
+            "h3",
+            "staging-web",
+            Some("Staging"),
+            json!({"tags": ["web"], "environment_label":
+                {"name": "staging", "display": "staging", "protected": false}}),
+        ),
+        host("h4", "build-1", Some("Build"), json!({})),
+        host("h5", "bastion", None, json!({"favorite": true})),
+    ]
+}
+
+fn labels() -> Value {
+    json!({"protection": true, "labels": [
+        {"name": "prod", "display": "prod", "protected": true, "groups": ["Production"]},
+        {"name": "staging", "display": "staging", "protected": false, "groups": []},
+    ]})
+}
+
+fn stub_with(hosts: Vec<Value>) -> Stub {
+    Stub::default()
+        .with("host.list", Value::Array(hosts))
+        .with("connections.environments", labels())
+        .with("host.typed_list", json!({"hosts": []}))
+        .with("token.list", json!([]))
+}
+
+fn stub() -> Stub {
+    stub_with(fleet())
+}
+
+fn manage() -> Show {
+    Show {
+        view: View::Manage,
+        host_id: None,
+        page: None,
+        tab: None,
+        group: None,
+        new_host: false,
+        text: None,
+    }
+}
+
+fn app_at(width: u32, stub: Stub, show: Show) -> App {
+    let (mut app, _) = app_with_real_tabs(1);
+    app.viewport_size = (width, 846);
+    app.cell = (8.0, 16.0);
+    app.reduced_motion = true;
+    app.animations = false;
+    app.window_focused = true;
+    app.cx.view.stub = Some(stub);
+    app.cx_show(show);
+    app
+}
+
+fn opened_with(stub: Stub) -> App {
+    app_at(1488, stub, manage())
+}
+
+fn press_key(app: &mut App, mods: ModifiersState, key: WinitKey, text: Option<&str>) {
+    app.modifiers = mods;
+    app.cx_key(&key, text);
+    app.modifiers = ModifiersState::empty();
+}
+
+fn named(app: &mut App, key: NamedKey) {
+    press_key(app, ModifiersState::empty(), WinitKey::Named(key), None);
+}
+
+fn primary_mod() -> ModifiersState {
+    if cfg!(target_os = "macos") {
+        ModifiersState::SUPER
+    } else {
+        ModifiersState::CONTROL
+    }
+}
+
+/// A click at the middle of the first thing that means `wanted`.
+fn click_on(app: &mut App, wanted: &Hit, mods: ModifiersState) {
+    let frame = super::frame(app);
+    let mut all = rail::hits(app, &frame);
+    all.extend(list::hits(app, &frame));
+    let [x, y, w, h] = all
+        .iter()
+        .find(|(_, hit)| hit == wanted)
+        .unwrap_or_else(|| panic!("nothing means {wanted:?} in {all:?}"))
+        .0;
+    app.pointer = (
+        f64::from((x + w * 0.5) * app.scale),
+        f64::from((y + h * 0.5) * app.scale),
+    );
+    app.modifiers = mods;
+    super::click(app);
+    app.modifiers = ModifiersState::empty();
+}
+
+fn sent(app: &App) -> &[(String, Value)] {
+    &app.cx.view.stub.as_ref().expect("stub").sent
+}
+
+fn launched(app: &App) -> &[(String, Value)] {
+    &app.cx.view.stub.as_ref().expect("stub").launched
+}
+
+fn sent_named<'a>(app: &'a App, name: &str) -> Vec<&'a Value> {
+    sent(app)
+        .iter()
+        .filter(|(n, _)| n == name)
+        .map(|(_, p)| p)
+        .collect()
+}
+
+/// The calls that would open, change or close something.
+const ACTS: [&str; 9] = [
+    "remote.open_session",
+    "remote.open_typed",
+    "remote.reopen_session",
+    "kube.open_pane",
+    "host.connect",
+    "host.disconnect",
+    "host.edit",
+    "host.rename_group",
+    "forward.open",
+];
+
+fn acted(app: &App) -> Vec<String> {
+    sent(app)
+        .iter()
+        .chain(launched(app))
+        .map(|(n, _)| n.clone())
+        .filter(|n| ACTS.contains(&n.as_str()))
+        .collect()
+}
+
+fn headers(app: &App) -> Vec<(String, usize, bool, bool)> {
+    list::lines(app)
+        .into_iter()
+        .filter_map(|line| match line {
+            Line::Header {
+                name,
+                count,
+                protected,
+                open,
+                ..
+            } => Some((name, count, protected.is_some(), open)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn counts(app: &App) -> Vec<(String, Option<usize>)> {
+    rail::entries(app)
+        .into_iter()
+        .filter_map(|e| match e {
+            rail::Entry::Section { title, count, .. } => Some((title, count)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn count_of(app: &App, title: &str) -> Option<usize> {
+    counts(app)
+        .into_iter()
+        .find(|(t, _)| t == title)
+        .unwrap_or_else(|| panic!("no rail section {title}"))
+        .1
+}
+
+fn spoken_rows(app: &App) -> Vec<String> {
+    app.cx_accessible()
+        .rows
+        .into_iter()
+        .map(|(_, text, _)| text)
+        .collect()
+}
+
+/// Selects `ids` together, as command-clicks do.
+fn select(app: &mut App, ids: &[&str]) {
+    app.cx.view.cursor = Some(Cursor::Host(ids[0].to_owned()));
+    for id in &ids[1..] {
+        click_on(
+            app,
+            &Hit::Row(Cursor::Host((*id).to_owned())),
+            primary_mod(),
+        );
+    }
+    assert_eq!(app.cx.view.marked, ids);
+}
+
+/// Answers the form that is up after `fill` sets its one field.
+fn submit(app: &mut App, fill: impl FnOnce(&mut crate::app::form::Field)) {
+    assert!(app.overlay == Overlay::Palette, "a form is up");
+    assert!(app.cx_is_under(), "the view stays under it");
+    let mut form = app.form.clone().expect("form");
+    fill(&mut form.fields[0]);
+    app.run_form(form);
+}
+
+fn pick(value: &'static str) -> impl Fn(&mut crate::app::form::Field) {
+    move |field| {
+        let at = field.options().iter().position(|c| c.value == value);
+        field.index = at.expect("choice");
+        field.unset = false;
+    }
+}
+
+#[test]
+fn the_view_covers_the_panes_and_done_or_esc_brings_them_back() {
+    let mut app = opened_with(stub());
+    assert!(app.overlay == Overlay::ConnectionsView && app.cx_open());
+    let frame = super::frame(&app);
+    let [_, _, width, height] = app.geometry().viewport;
+    assert_eq!(frame.view, view_rect(&app, width, height));
+    assert_eq!(frame.mode, Width::Full);
+    assert_eq!(frame.rail.expect("rail")[2], 182.0);
+    assert_eq!(frame.panel.expect("panel")[2], 404.0);
+    named(&mut app, NamedKey::Escape);
+    assert!(app.overlay == Overlay::None, "Esc closes");
+    app.cx_show(manage());
+    click_on(&mut app, &Hit::Done, ModifiersState::empty());
+    assert!(app.overlay == Overlay::None, "Done closes");
+}
+
+#[test]
+fn rail_counts_come_from_core_and_unknown_is_blank() {
+    let mut app = opened_with(stub());
+    assert_eq!(count_of(&app, "All Hosts"), Some(5));
+    assert_eq!(count_of(&app, "Favorites"), Some(1));
+    assert_eq!(count_of(&app, "Open Now"), Some(0), "known, so 0 shows");
+    assert_eq!(count_of(&app, "Forwards"), Some(0));
+    assert_eq!(count_of(&app, "Agent Access"), Some(0));
+    assert_eq!(count_of(&app, "Kubernetes"), None, "not answered yet");
+    assert_eq!(count_of(&app, "SSH Keys"), None);
+    assert_eq!(count_of(&app, "Activity"), None);
+    assert!(app.cx_answered("kube.contexts", &json!({"contexts": [{}, {}, {}]})));
+    assert!(app.cx_answered(
+        "sshkey.list",
+        &json!({"error": {"code": "io", "message": "x"}})
+    ));
+    assert_eq!(count_of(&app, "Kubernetes"), Some(3));
+    assert_eq!(count_of(&app, "SSH Keys"), None, "a failure is not 0");
+    let grants = json!([
+        {"active": true, "revoked": false, "hosts": ["h1"]},
+        {"active": true, "revoked": true, "hosts": ["h1"]},
+        {"active": true, "revoked": false, "hosts": []},
+    ]);
+    let app = opened_with(stub().with("token.list", grants));
+    assert_eq!(count_of(&app, "Agent Access"), Some(1));
+    let app = opened_with(Stub::default());
+    assert_eq!(count_of(&app, "All Hosts"), None, "no answer, no 0");
+}
+
+#[test]
+fn hosts_are_grouped_a_to_z_with_no_group_last() {
+    let app = opened_with(stub());
+    let names: Vec<String> = headers(&app).into_iter().map(|h| h.0).collect();
+    assert_eq!(names, ["Build", "Production", "Staging", "No group"]);
+    assert_eq!(list::hosts_shown(&app), ["h4", "h1", "h2", "h3", "h5"]);
+}
+
+#[test]
+fn a_protected_group_shows_a_lock() {
+    let app = opened_with(stub());
+    let locked: Vec<String> = headers(&app)
+        .into_iter()
+        .filter(|h| h.2)
+        .map(|h| h.0)
+        .collect();
+    assert_eq!(locked, ["Production"]);
+    // Labels on the hosts alone protect a group only when all of them are protected.
+    let own = vec![
+        host("h1", "a", Some("Lab"), json!({"environment_label": prod()})),
+        host("h2", "b", Some("Lab"), json!({})),
+        host(
+            "h3",
+            "c",
+            Some("Core"),
+            json!({"environment_label": prod()}),
+        ),
+    ];
+    let app = opened_with(stub_with(own));
+    let locked: Vec<bool> = headers(&app).into_iter().map(|h| h.2).collect();
+    assert_eq!(locked, [true, false]);
+}
+
+#[test]
+fn collapsing_a_group_hides_its_rows_and_survives_a_refresh() {
+    let mut app = opened_with(stub());
+    click_on(
+        &mut app,
+        &Hit::Header("production".into()),
+        ModifiersState::empty(),
+    );
+    assert_eq!(list::hosts_shown(&app), ["h4", "h3", "h5"]);
+    app.cx_event(&json!({"kind": "host.edited", "data": {"host_id": "h1"}}));
+    assert_eq!(list::hosts_shown(&app), ["h4", "h3", "h5"]);
+    named(&mut app, NamedKey::ArrowRight);
+    assert_eq!(list::hosts_shown(&app).len(), 5, "Right expands");
+    named(&mut app, NamedKey::ArrowLeft);
+    assert_eq!(list::hosts_shown(&app).len(), 3, "Left collapses");
+}
+
+#[test]
+fn search_filters_groups_tags_and_labels() {
+    for (query, want) in [
+        ("produc", vec!["h1", "h2"]),
+        ("web", vec!["h3"]),
+        ("prod", vec!["h1", "h2"]),
+        ("bast", vec!["h5"]),
+    ] {
+        let mut app = opened_with(stub());
+        app.cx_text(query);
+        assert_eq!(list::hosts_shown(&app), want, "{query}");
+    }
+    let mut app = opened_with(stub());
+    app.cx_text("zzz");
+    assert!(headers(&app).is_empty(), "a group with no match goes");
+    let spoken = spoken_rows(&app);
+    assert!(spoken.contains(&"No host matches \u{201c}zzz\u{201d}.".to_owned()));
+    assert!(spoken.contains(&"New Host\u{2026}".to_owned()));
+    named(&mut app, NamedKey::Escape);
+    assert!(app.overlay == Overlay::ConnectionsView, "Esc clears first");
+    assert_eq!(list::hosts_shown(&app).len(), 5);
+}
+
+#[test]
+fn tab_cycles_rail_list_panel() {
+    let mut app = opened_with(stub());
+    assert_eq!(app.cx.view.focus, Column::List);
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        named(&mut app, NamedKey::Tab);
+        seen.push(app.cx.view.focus);
+    }
+    assert_eq!(
+        seen,
+        [
+            Column::Panel,
+            Column::Header(0),
+            Column::Header(1),
+            Column::Header(2),
+            Column::Rail,
+            Column::List
+        ]
+    );
+    press_key(
+        &mut app,
+        ModifiersState::SHIFT,
+        WinitKey::Named(NamedKey::Tab),
+        None,
+    );
+    assert_eq!(app.cx.view.focus, Column::Rail);
+    named(&mut app, NamedKey::ArrowDown);
+    assert_eq!(app.cx.view.page, Page::Favorites, "arrows move in the rail");
+}
+
+#[test]
+fn shift_arrows_select_several_and_show_the_bar() {
+    let mut app = opened_with(stub());
+    for _ in 0..2 {
+        press_key(
+            &mut app,
+            ModifiersState::SHIFT,
+            WinitKey::Named(NamedKey::ArrowDown),
+            None,
+        );
+    }
+    assert_eq!(app.cx.view.marked, ["h4", "h1", "h2"]);
+    assert!(list::layout(&app, &super::frame(&app)).bar.is_some());
+    assert!(!panel_shown(&app), "the bar replaces the panel");
+    let spoken = spoken_rows(&app);
+    for want in ["3 selected", "Group\u{2026}", "Label\u{2026}"] {
+        assert!(spoken.contains(&want.to_owned()), "{want}");
+    }
+    named(&mut app, NamedKey::Escape);
+    assert!(app.cx.view.marked.is_empty() && app.overlay == Overlay::ConnectionsView);
+    click_on(
+        &mut app,
+        &Hit::Row(Cursor::Host("h5".into())),
+        ModifiersState::SHIFT,
+    );
+    assert_eq!(app.cx.view.marked, ["h2", "h3", "h5"], "Shift-click");
+}
+
+#[test]
+fn group_for_three_hosts_edits_each() {
+    let mut app = opened_with(stub());
+    select(&mut app, &["h3", "h4", "h5"]);
+    click_on(&mut app, &Hit::BarGroup, ModifiersState::empty());
+    submit(&mut app, |field| field.text = "Lab".into());
+    assert_eq!(
+        sent_named(&app, "host.edit"),
+        [
+            &json!({"host_id": "h3", "group": "Lab"}),
+            &json!({"host_id": "h4", "group": "Lab"}),
+            &json!({"host_id": "h5", "group": "Lab"}),
+        ]
+    );
+    assert!(app.overlay == Overlay::ConnectionsView);
+    // Empty clears the group.
+    click_on(&mut app, &Hit::BarGroup, ModifiersState::empty());
+    submit(&mut app, |_| {});
+    assert_eq!(
+        sent_named(&app, "host.edit").last(),
+        Some(&&json!({"host_id": "h5", "group": null}))
+    );
+}
+
+#[test]
+fn removing_a_protected_label_asks_first_and_cancel_is_default() {
+    let mut app = opened_with(stub());
+    select(&mut app, &["h1", "h2", "h3"]);
+    click_on(&mut app, &Hit::BarLabel, ModifiersState::empty());
+    submit(&mut app, pick("staging"));
+    let card = app.confirm.clone().expect("asks");
+    assert_eq!(card.title, "Remove the prod label from 2 hosts?");
+    assert_eq!(card.detail, "They will no longer be protected.");
+    assert_eq!(card.label, "Remove Label");
+    assert_eq!((card.focus, card.cancel_label()), (0, "Cancel"));
+    app.confirm_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(
+        sent_named(&app, "host.edit").is_empty(),
+        "Cancel is default"
+    );
+    assert!(app.overlay == Overlay::ConnectionsView);
+    click_on(&mut app, &Hit::BarLabel, ModifiersState::empty());
+    submit(&mut app, pick("staging"));
+    app.close_confirm(true);
+    assert_eq!(sent_named(&app, "host.edit").len(), 3);
+    // The group's own label keeps them protected: nothing to ask.
+    click_on(&mut app, &Hit::BarLabel, ModifiersState::empty());
+    submit(&mut app, pick(""));
+    assert!(app.confirm.is_none());
+    assert_eq!(
+        sent_named(&app, "host.edit").last(),
+        Some(&&json!({"host_id": "h3", "environment": null}))
+    );
+    // Moving out of the group that carries the label asks too.
+    click_on(&mut app, &Hit::BarGroup, ModifiersState::empty());
+    submit(&mut app, |field| field.text = "Lab".into());
+    assert_eq!(
+        app.confirm.as_ref().map(|c| c.title.as_str()),
+        Some("Remove the prod label from 2 hosts?")
+    );
+}
+
+#[test]
+fn rename_group_calls_core_and_shows_a_refusal() {
+    let mut refusing = stub();
+    refusing.replies.insert(
+        "host.rename_group".into(),
+        Err(ErrorBody::new(
+            "protected_target",
+            "The prod label covers the group",
+        )),
+    );
+    let mut app = opened_with(refusing);
+    let kind = MenuKind::Group("production".into());
+    let titles: Vec<String> = menus::items(&app, &kind)
+        .into_iter()
+        .map(|i| i.title)
+        .collect();
+    assert_eq!(
+        titles,
+        ["Rename Group\u{2026}", "Protected by the prod label"]
+    );
+    menus::open(&mut app, kind, None);
+    named(&mut app, NamedKey::Enter);
+    submit(&mut app, |field| {
+        assert_eq!(field.text, "Production");
+        field.text = "Prod".into();
+    });
+    assert_eq!(
+        sent_named(&app, "host.rename_group"),
+        [&json!({"from": "Production", "to": "Prod"})]
+    );
+    assert_eq!(
+        app.cx.view.error.as_deref(),
+        Some("The prod label covers the group")
+    );
+    assert!(spoken_rows(&app).contains(&"The prod label covers the group".to_owned()));
+}
+
+fn typed_at(last_ms: u64) -> Value {
+    json!({"hosts": [{"id": "t1", "display": "deploy@10.0.4.40", "host": "10.0.4.40",
+        "key_name": "deploy_ed25519", "last_ms": last_ms}]})
+}
+
+fn typed() -> Value {
+    typed_at(1)
+}
+
+fn recent() -> Show {
+    let mut show = manage();
+    show.page = Some("recent".into());
+    show
+}
+
+#[test]
+fn the_recent_page_lists_typed_hosts_and_the_switch_sets_the_setting() {
+    let stub = stub().with("host.typed_list", typed()).with(
+        "settings.get connections.remember_typed",
+        json!({"value": false}),
+    );
+    let mut app = app_at(1488, stub, recent());
+    assert_eq!(count_of(&app, "Recent"), Some(1));
+    let lines = list::lines(&app);
+    assert!(matches!(&lines[..], [Line::Typed(t), Line::Card] if t.id == "t1"));
+    let spoken = spoken_rows(&app);
+    assert!(spoken.contains(&"Remember hosts I type, switch, off".to_owned()));
+    assert!(spoken.contains(&"Save as Host\u{2026}: deploy@10.0.4.40".to_owned()));
+    click_on(&mut app, &Hit::Switch, ModifiersState::empty());
+    assert_eq!(
+        sent_named(&app, "settings.set")[0]["value"],
+        json!(true),
+        "off turns on without asking"
+    );
+    assert!(app.confirm.is_none());
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(
+        sent_named(&app, "remote.open_typed")[0]["typed_id"],
+        json!("t1")
+    );
+}
+
+#[test]
+fn turning_remembering_off_offers_remove_all_and_keeps_by_default() {
+    let mut app = app_at(1488, stub().with("host.typed_list", typed()), recent());
+    click_on(&mut app, &Hit::Switch, ModifiersState::empty());
+    assert_eq!(sent_named(&app, "settings.set")[0]["value"], json!(false));
+    let card = app.confirm.clone().expect("asks");
+    assert_eq!(card.title, "Stop remembering hosts you type?");
+    assert_eq!(
+        card.detail,
+        "1 remembered host is kept until you remove it."
+    );
+    assert_eq!((card.label.as_str(), card.focus), ("Remove All", 0));
+    assert_eq!(card.cancel_label(), "Keep Them");
+    assert_eq!(card.action, "host.typed_remove");
+    assert_eq!(card.accepted_params(), json!({"all": true}));
+    app.confirm_key(&WinitKey::Named(NamedKey::Enter));
+    assert!(sent_named(&app, "host.typed_remove").is_empty());
+    assert!(app.overlay == Overlay::ConnectionsView);
+}
+
+#[test]
+fn medium_width_puts_the_rail_in_a_menu() {
+    let mut app = app_at(1100, stub(), manage());
+    let frame = super::frame(&app);
+    assert_eq!(frame.mode, Width::Medium);
+    assert!(frame.rail.is_none() && frame.panel.is_some());
+    assert!(spoken_rows(&app).contains(&"All Hosts, menu button".to_owned()));
+    click_on(&mut app, &Hit::PageMenu, ModifiersState::empty());
+    let spoken = spoken_rows(&app);
+    assert!(spoken.contains(&"All Hosts, 5".to_owned()));
+    assert!(spoken.contains(&"Agent Access, 0".to_owned()));
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(app.cx.view.page, Page::Favorites);
+    assert!(spoken_rows(&app).contains(&"Favorites, menu button".to_owned()));
+}
+
+#[test]
+fn narrow_width_shows_one_thing_at_a_time_and_esc_goes_back() {
+    let mut app = app_at(700, stub(), manage());
+    let frame = super::frame(&app);
+    assert_eq!(frame.mode, Width::Narrow);
+    assert!(frame.rail.is_none() && frame.panel.is_none());
+    assert_eq!(frame.list[2], frame.view[2]);
+    click_on(
+        &mut app,
+        &Hit::Row(Cursor::Host("h1".into())),
+        ModifiersState::empty(),
+    );
+    let frame = super::frame(&app);
+    assert_eq!(frame.panel, Some(frame.list), "the panel is over the list");
+    assert!(!app.cx_sliding(Instant::now()), "reduced motion: no slide");
+    named(&mut app, NamedKey::Escape);
+    assert!(super::frame(&app).panel.is_none());
+    assert!(app.overlay == Overlay::ConnectionsView);
+    click_on(&mut app, &Hit::SearchIcon, ModifiersState::empty());
+    assert!(rail::head(&app, &super::frame(&app)).search.is_some());
+    named(&mut app, NamedKey::Escape);
+    named(&mut app, NamedKey::Escape);
+    assert!(app.overlay == Overlay::None);
+}
+
+#[test]
+fn return_follows_the_quick_connect_rule() {
+    let ready = |app: &mut App| {
+        app.panels
+            .rows
+            .append(&mut panels::pane_rows(&json!({"rows": [
+            {"pane": "p9", "session": "p9", "title": "t", "tab": "t1",
+             "host": "ops@orders-db.example",
+             "saved_host": {"id": "h1", "label": "orders-db",
+                 "endpoint": "ops@orders-db.example"}}]})));
+        app.cx.view.cursor = Some(Cursor::Host("h1".into()));
+    };
+    let mut app = opened_with(stub());
+    ready(&mut app);
+    named(&mut app, NamedKey::Enter);
+    assert_eq!(sent_named(&app, "pane.focus"), [&json!({"pane": "p9"})]);
+    for (mods, placement) in [(primary_mod(), "new_tab"), (ModifiersState::ALT, "split")] {
+        let mut app = opened_with(stub());
+        ready(&mut app);
+        press_key(&mut app, mods, WinitKey::Named(NamedKey::Enter), None);
+        let asked = sent_named(&app, "remote.open_session");
+        assert_eq!(asked[0]["placement"], json!(placement));
+        assert!(app.overlay == Overlay::None);
+    }
+    let mut app = opened_with(stub());
+    app.cx.view.cursor = Some(Cursor::Host("h1".into()));
+    named(&mut app, NamedKey::Enter);
+    let asked = sent_named(&app, "remote.open_session");
+    assert_eq!(asked[0]["host_id"], json!("h1"));
+    assert_eq!(asked[0]["placement"], json!("new_tab"));
+}
+
+#[test]
+fn opening_at_a_host_selects_it_and_its_group_is_expanded() {
+    let mut app = opened_with(stub());
+    click_on(
+        &mut app,
+        &Hit::Header("staging".into()),
+        ModifiersState::empty(),
+    );
+    named(&mut app, NamedKey::Escape);
+    let mut show = manage();
+    show.host_id = Some("h3".into());
+    app.cx_show(show);
+    assert_eq!(app.cx_selected_host().as_deref(), Some("h3"));
+    assert!(list::hosts_shown(&app).contains(&"h3".to_owned()));
+    let mut show = manage();
+    show.group = Some("Production".into());
+    app.cx_show(show);
+    assert_eq!(app.cx.view.page, Page::Group("production".into()));
+    assert_eq!(list::hosts_shown(&app), ["h1", "h2"]);
+}
+
+#[test]
+fn hostile_group_and_tag_names_are_cleaned() {
+    let evil = vec![host(
+        "h1",
+        "a\u{202e}b\u{7}",
+        Some("Gr\u{1b}[31m\nup\u{2066}"),
+        json!({"tags": ["t\u{202e}ag\r\n"]}),
+    )];
+    let app = opened_with(stub_with(evil));
+    let shown: Vec<String> = spoken_rows(&app)
+        .into_iter()
+        .chain(counts(&app).into_iter().map(|c| c.0))
+        .collect();
+    let hidden =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    for text in shown {
+        assert!(!text.chars().any(hidden), "{text:?}");
+    }
+}
+
+#[test]
+fn nothing_connects_while_browsing() {
+    let mut app = opened_with(stub().with("host.typed_list", typed()));
+    for key in [
+        NamedKey::ArrowDown,
+        NamedKey::ArrowDown,
+        NamedKey::ArrowUp,
+        NamedKey::Tab,
+        NamedKey::Tab,
+    ] {
+        named(&mut app, key);
+    }
+    app.cx_text("orders");
+    named(&mut app, NamedKey::Escape);
+    for hit in [
+        Hit::Rail(Page::Recent),
+        Hit::Rail(Page::Open),
+        Hit::Rail(Page::Keys),
+        Hit::Rail(Page::All),
+        Hit::Header("build".into()),
+        Hit::Row(Cursor::Host("h2".into())),
+        Hit::More,
+    ] {
+        click_on(&mut app, &hit, ModifiersState::empty());
+    }
+    super::hover(&mut app);
+    super::right_click(&mut app);
+    assert_eq!(acted(&app), Vec::<String>::new());
+}
+
+#[test]
+fn rows_and_headers_are_announced() {
+    let app = opened_with(stub());
+    let spoken = spoken_rows(&app);
+    for want in [
+        "Connections sections, list",
+        "All Hosts, 5",
+        "Production, 2, protected",
+        "Production, 2 hosts, protected, expanded",
+        "orders-db, Production, prod, protected",
+        "bastion, favorite",
+    ] {
+        assert!(spoken.contains(&want.to_owned()), "{want}: {spoken:#?}");
+    }
+    let empty = opened_with(stub_with(Vec::new()));
+    let chord = if cfg!(target_os = "macos") {
+        "\u{21e7}\u{2318}K"
+    } else {
+        "Ctrl+Shift+K"
+    };
+    assert!(spoken_rows(&empty).contains(&format!(
+        "No saved hosts. Type an address in Quick Connect ({chord}) to connect, or add one here."
+    )));
+}
+
+#[test]
+fn export_asks_for_a_new_file_over_the_view() {
+    let mut app = opened_with(stub());
+    click_on(&mut app, &Hit::More, ModifiersState::empty());
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::ArrowDown);
+    named(&mut app, NamedKey::Enter);
+    let form = app.form.as_ref().expect("form");
+    assert_eq!(form.action, "host.export_ssh_config");
+    assert_eq!(form.fields[0].key, "path");
+    assert!(
+        !form.fields[0].optional,
+        "without a file nothing would show"
+    );
+    assert!(app.cx_is_under(), "the view stays under the form");
+    app.set_overlay(Overlay::None);
+    assert!(app.overlay == Overlay::ConnectionsView, "and comes back");
+}
+
+#[test]
+fn recent_is_one_list_newest_first_of_saved_and_typed() {
+    let opened = |id: &str, when: u64| {
+        let extra = json!({"last_opened_ms": when});
+        host(id, id, Some("Lab"), extra)
+    };
+    let stub =
+        stub_with(vec![opened("old", 10), opened("new", 30)]).with("host.typed_list", typed_at(20));
+    let app = app_at(1488, stub, recent());
+    let order: Vec<String> = list::lines(&app)
+        .into_iter()
+        .map(|line| match line {
+            Line::Host(h) => h.id.clone(),
+            Line::Typed(t) => t.id,
+            Line::Card => "card".into(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(order, ["new", "t1", "old", "card"]);
+}
+
+#[test]
+fn a_narrow_window_lists_hosts_without_headers_and_the_menu_picks_a_group() {
+    let mut app = app_at(500, stub(), manage());
+    assert!(headers(&app).is_empty());
+    assert_eq!(list::hosts_shown(&app), ["h4", "h1", "h2", "h3", "h5"]);
+    click_on(&mut app, &Hit::PageMenu, ModifiersState::empty());
+    let at = menus::items(&app, &MenuKind::Pages)
+        .iter()
+        .position(|i| i.title == "Production")
+        .expect("the group");
+    menus::press_item(&mut app, at);
+    assert_eq!(list::hosts_shown(&app), ["h1", "h2"]);
+}
+
+#[test]
+fn a_menu_opened_by_a_press_has_no_row_lit_until_something_moves() {
+    let mut app = opened_with(stub());
+    let at = |app: &App| app.cx.view.menu.as_ref().expect("menu").at;
+    click_on(&mut app, &Hit::More, ModifiersState::empty());
+    assert_eq!(at(&app), None);
+    named(&mut app, NamedKey::Enter);
+    assert!(app.cx.view.menu.is_some(), "Enter has nothing to choose");
+    named(&mut app, NamedKey::ArrowUp);
+    assert_eq!(at(&app), Some(3));
+    named(&mut app, NamedKey::Escape);
+    named(&mut app, NamedKey::ArrowUp);
+    menus::open(&mut app, MenuKind::More, None);
+    assert_eq!(at(&app), Some(0), "opened by keyboard");
+}
+
+#[test]
+fn a_smaller_window_takes_the_room_from_the_sidebar_while_the_view_is_up() {
+    for (width, during) in [(1488, None), (980, Some(false)), (500, Some(true))] {
+        let mut app = app_at(width, stub(), manage());
+        named(&mut app, NamedKey::Escape);
+        let before = app.geometry().left_panel.map(|r| r[2]);
+        let kept = app.panels.rail;
+        app.pane_sizes.insert("p".into(), (80, 24));
+        app.cx_show(manage());
+        assert_eq!(app.cx_sidebar_yields(width as f32), during, "{width}");
+        let now = app.geometry().left_panel.map(|r| r[2]);
+        match during {
+            None => assert_eq!(now, before),
+            Some(false) => assert!(now < before, "the rail: {now:?} {before:?}"),
+            Some(true) => assert_eq!(now, None),
+        }
+        assert_eq!(app.cx_keeps_size("p"), during.is_some());
+        assert_eq!(app.panels.rail, kept, "no setting changes");
+        named(&mut app, NamedKey::Escape);
+        assert_eq!(app.geometry().left_panel.map(|r| r[2]), before, "{width}");
+        assert!(!app.cx_keeps_size("p"));
+    }
+}

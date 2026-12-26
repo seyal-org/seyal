@@ -687,7 +687,7 @@ pub(super) fn accessibility_tree(
             kids.extend([cancel_id, accept_id]);
             dialog.set_children(kids);
             let mut cancel = Node::new(Role::Button);
-            cancel.set_label("Cancel");
+            cancel.set_label(card.cancel_label());
             cancel.set_keyboard_shortcut("Escape");
             let mut accept = Node::new(Role::Button);
             accept.set_label(safe_text(&card.label, 100));
