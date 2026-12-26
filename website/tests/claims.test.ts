@@ -27,7 +27,7 @@ describe('claims registry', () => {
   });
 
   it('the release pin is the current beta, but no claim is marked shipped from the older evidence', () => {
-    expect(releasePinTag()).toBe('v0.0.1-beta.2');
+    expect(releasePinTag()).toBe('v0.0.1-beta.3');
     expect(CLAIMS.some((c) => c.status === 'shipped')).toBe(false);
   });
 

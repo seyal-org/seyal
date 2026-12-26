@@ -14,7 +14,7 @@ export function Hero({ releaseState = DOWNLOAD_STATE }: { releaseState?: Downloa
   const status = releaseState === 'stable'
     ? 'Stable release for macOS on Apple Silicon.'
     : releaseState === 'prerelease-available'
-      ? 'Public beta for macOS on Apple Silicon. No stable release yet.'
+      ? 'Public beta for macOS on Apple Silicon. Signing and notarization are pending; no stable release yet.'
       : 'Preview for macOS on Apple Silicon. No public release yet.';
   return (
       <section className={styles.hero} aria-labelledby="hero-title">

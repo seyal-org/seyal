@@ -3,7 +3,7 @@ title: "Install Seyal"
 description: "Install, verify, update, and remove the Apple Silicon desktop app."
 ---
 
-The [public beta](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.2) is an early test release for Apple Silicon macOS. It is not signed with an Apple Developer ID or notarized, so macOS blocks it on first launch; read the release notes before installing. There is no stable release yet. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
+The [public beta](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.3) is an early test release for Apple Silicon macOS. It is not signed with an Apple Developer ID or notarized, so macOS blocks it on first launch; read the release notes before installing. There is no stable release yet. The former v2026.12.16 download has been withdrawn. See [release status](/help/release-status/) for evidence and current limits.
 
 ## Check your Mac
 
@@ -15,7 +15,7 @@ The result must be `arm64`. If it prints `x86_64`, there is no supported desktop
 
 ## Download and install
 
-The published beta includes an app-only ZIP and `SHA256SUMS` on its [release page](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.2). Download both, verify the archive, then extract `Seyal.app` and move it to `/Applications`.
+The published beta includes an app-only ZIP and `SHA256SUMS` on its [release page](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.3). Download both, verify the archive, then extract `Seyal.app` and move it to `/Applications`.
 
 ```sh
 cd ~/Downloads

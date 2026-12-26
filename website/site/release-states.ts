@@ -6,7 +6,7 @@ import { RELEASE_STATES, TAG_PATTERN, type ReleaseState } from './releases-schem
 // `v*` tag is missing here (add it) and when a tag listed here is missing from Git (a shallow clone: fetch
 // tags, or set RELEASES_ALLOW_SHALLOW=1 for a local scratch build only).
 //
-// Checked 2026-12-26 against the GitHub release pages: v0.0.1-beta.1 and v0.0.1-beta.2 are
+// Checked 2026-12-26 against the GitHub release pages: v0.0.1-beta.1 through v0.0.1-beta.3 are
 // published prereleases. The older v2026.12.21 and v2026.12.22 releases remain drafts.
 // v2026.12.16 was withdrawn; its tag, with v2026.12.15, is no longer on GitHub, so neither
 // appears here. Issue #26 still tracks signing, notarization and provenance limits.
@@ -59,5 +59,9 @@ export const RELEASE_TABLE: StateTable = parseStateTable({
   'v0.0.1-beta.2': {
     state: 'beta',
     evidence: { url: `${REPO_RELEASES}v0.0.1-beta.2`, checked: '2026-12-26' },
+  },
+  'v0.0.1-beta.3': {
+    state: 'beta',
+    evidence: { url: `${REPO_RELEASES}v0.0.1-beta.3`, checked: '2026-12-26' },
   },
 });

@@ -5,7 +5,7 @@ description: What release 2026.12.16 supports, what is experimental, what is pla
 
 This page covers release **2026.12.16** (tag `v2026.12.16`, commit `795f3d59`, macOS Apple Silicon). Evidence links point at the repository as tagged for that release. A feature that exists is not the same as a feature that has been verified, so the tables separate them.
 
-The v2026.12.16 GitHub download has been withdrawn. The evidence below records that historical candidate; it does not qualify the [public beta](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.2) published later. The beta is ad-hoc signed and not notarized. Developer signing, notarization and provenance remain open in [issue #26](https://github.com/seyal-org/seyal/issues/26). There is no stable release.
+The v2026.12.16 GitHub download has been withdrawn. The evidence below records that historical candidate; it does not qualify the [public beta](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.3) published later. The beta is ad-hoc signed and not notarized. Developer signing, notarization and provenance remain open in [issue #26](https://github.com/seyal-org/seyal/issues/26). There is no stable release.
 
 :::note[Newer than this release]
 The development branch is ahead of this release. Guides on this site mark behavior that is only on the development branch as **Not in release 2026.12.16**. It will become available in a later release.
