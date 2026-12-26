@@ -54,6 +54,15 @@ if [[ $- == *i* && -t 1 && -z ${_SEYAL_INTEG-} ]]; then
   __seyal_pb() {
     local ret=$?
     [[ $PS1 == *"$__seyal_pe" ]] || PS1+=$__seyal_pe
+    # A Kubernetes pane: say whether KUBECONFIG still starts with the pane's own file. Here,
+    # after the user's hooks, so that a change they made at this prompt is seen.
+    if [[ -n ${SEYAL_KUBE_FRONT-} ]]; then
+      if [[ ${KUBECONFIG-}: == "$SEYAL_KUBE_FRONT":* ]]; then
+        printf '\e]7502;kube;1\a'
+      else
+        printf '\e]7502;kube;0\a'
+      fi
+    fi
     return "$ret"
   }
 

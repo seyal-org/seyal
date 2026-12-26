@@ -345,8 +345,16 @@ impl Runtime {
                     .iter()
                     .find(|pane| pane.id == a.pane)
                     .map(|pane| pane.session.clone());
-                if old_session.is_none() {
+                let Some(old_session) = old_session else {
                     return Err(err("not_found", format!("no pane {}", a.pane)));
+                };
+                // The layout mutation gate serializes this check with other pane edits. An
+                // automatic restore is conditional and never replaces an existing shell.
+                if let Some(expected) = &a.expected_missing_session
+                    && (expected != &old_session
+                        || self.sessions.locked().contains_key(&old_session))
+                {
+                    return answer(json!({"pane":a.pane,"session":old_session,"skipped":true}));
                 }
                 let session = self.new_session_for(
                     &a.argv,
@@ -362,11 +370,8 @@ impl Runtime {
                         // Reported by `restore.summary` while the pane has no process at all. Only
                         // a plain shell for a pane without one: a refused program, or a pane whose
                         // process is still there, lost nothing.
-                        if a.argv.is_empty()
-                            && let Some(old) = old_session
-                            && !self.sessions.locked().contains_key(&old)
-                        {
-                            self.st.restore_failed.locked().insert(old);
+                        if a.argv.is_empty() && !self.sessions.locked().contains_key(&old_session) {
+                            self.st.restore_failed.locked().insert(old_session);
                         }
                         return Err(error);
                     }
@@ -374,7 +379,13 @@ impl Runtime {
                 // A new shell where a program ended: say so, so a window can tell it from the
                 // original process (#147). Never claims the old program is running.
                 if let Some(m) = self.st.meta.locked().get_mut(&session) {
-                    m.origin = Some("restarted");
+                    m.origin = Some(
+                        if a.expected_missing_session.is_some() && a.argv.is_empty() {
+                            "restored"
+                        } else {
+                            "restarted"
+                        },
+                    );
                 }
                 let replaced = {
                     let mut model = self.model.locked();

@@ -44,36 +44,55 @@ pub(super) fn bootstrap_layout(call: &dyn Fn(&str, Value) -> Value, remote: bool
         };
     }
     // A service restored its shells itself; only panes without a live one get a fresh shell.
-    let live: HashSet<String> = if remote {
-        let listed = call("session.list", json!({}));
-        // A session list that could not be read is not an empty one. Taking it as empty would
-        // mark every pane dead and `pane.restore` each — starting a fresh shell and ending the
-        // session that is still running. An error/non-array read is Unreadable: restore nothing.
-        let Some(sessions) = listed.as_array() else {
-            return Bootstrap::Unreadable(
-                listed["error"]
-                    .as_str()
-                    .unwrap_or("session list unreadable")
-                    .to_owned(),
-            );
-        };
+    restore_missing_panes(call, remote, &l["model"]["panes"]);
+    Bootstrap::Ready { created: None }
+}
+
+fn restore_missing_panes(call: &dyn Fn(&str, Value) -> Value, remote: bool, panes: &Value) {
+    let inventory = if remote {
+        call("session.list", json!({}))
+    } else {
+        json!([])
+    };
+    let Some(live) = inventory.as_array().and_then(|sessions| {
         sessions
             .iter()
-            .filter_map(|s| s["session"].as_str().map(str::to_owned))
-            .collect()
-    } else {
-        HashSet::new()
+            .map(|s| s["session"].as_str())
+            .collect::<Option<HashSet<_>>>()
+    }) else {
+        return;
     };
-    if let Some(panes) = l["model"]["panes"].as_array() {
-        for pane in panes {
-            if let Some(id) = pane["id"].as_str()
-                && !pane["session"].as_str().is_some_and(|s| live.contains(s))
-            {
-                let _ = call("pane.restore", json!({"pane":id,"cols":80,"rows":24}));
-            }
+    let missing = || {
+        panes.as_array().into_iter().flatten().filter_map(|pane| {
+            let session = pane["session"].as_str()?;
+            (!live.contains(session)).then_some((pane["id"].as_str()?, session))
+        })
+    };
+    if remote && missing().next().is_some() {
+        // Older services may interpret pane.restore as an unconditional replacement.
+        let schema = call("api.schema", json!({"action":"pane.restore"}));
+        let supports_guard = schema["methods"].as_array().is_some_and(|methods| {
+            methods.iter().any(|method| {
+                method["name"] == "pane.restore"
+                    && method["inputs"].as_array().is_some_and(|inputs| {
+                        inputs
+                            .iter()
+                            .any(|arg| arg["name"] == "expected_missing_session")
+                    })
+            })
+        });
+        if !supports_guard {
+            return;
         }
     }
-    Bootstrap::Ready { created: None }
+    for (pane, session) in missing() {
+        let _ = call(
+            "pane.restore",
+            json!({
+                "pane":pane,"cols":80,"rows":24,"expected_missing_session":session
+            }),
+        );
+    }
 }
 
 /// The running background bootstrap: the one owner of its result.

@@ -12,34 +12,24 @@ use super::*;
 pub(super) enum Decision {
     /// Ask in the dialog.
     Ask,
-    /// Close the window and leave everything running; `notice` says whether the first-time
-    /// "still running in the background" notice may be shown.
-    Keep { notice: bool },
-    /// End everything (nothing would be lost, or the person chose "always stop").
+    /// Close the window and leave everything running.
+    Keep,
+    /// End everything when the person chose "always stop".
     Stop,
 }
 
 /// The `quit.behavior` setting and what is running decide. Only an agent that is working or
 /// waiting, or a pending request, makes "stop" ask; an idle terminal never asks anything.
-pub(super) fn decide(verb: quit::Verb, behavior: &str, running: &Value) -> Decision {
+pub(super) fn decide(behavior: &str, running: &Value) -> Decision {
     let any = quit::running_count(running) > 0;
     match behavior {
-        "keep" => Decision::Keep { notice: false },
+        "keep" => Decision::Keep,
         "stop" if quit::needs_attention(running) => Decision::Ask,
         "stop" => Decision::Stop,
         _ if any => Decision::Ask,
-        // Nothing running: quitting ends the idle shells (nothing is lost, so nothing is asked and
-        // there is no notice because nothing stays running); closing the window leaves them.
-        _ if verb == quit::Verb::Quit => Decision::Stop,
-        _ => Decision::Keep { notice: true },
+        _ => Decision::Keep,
     }
 }
-
-/// What the first background close says, in the system's notification centre.
-pub(super) const NOTICE: (&str, &str) = (
-    "Seyal is still running in the background",
-    "Idle terminals are kept. Open Seyal from the Dock to continue.",
-);
 
 impl App {
     /// Cmd+Q (macOS). A second press while the dialog is open never means yes: the dialog's own
@@ -76,13 +66,8 @@ impl App {
             self.close_window = true;
             return;
         };
-        match decide(verb, &behavior, &running) {
-            Decision::Keep { notice } => {
-                if notice {
-                    self.show_background_notice();
-                }
-                self.close_window = true;
-            }
+        match decide(&behavior, &running) {
+            Decision::Keep => self.close_window = true,
             Decision::Stop => self.stop_everything(),
             Decision::Ask => {
                 self.refresh_layout();
@@ -115,24 +100,6 @@ impl App {
 
     fn stop_everything(&mut self) {
         self.launch_action("app.quit_all".into(), json!({"confirm": true}));
-    }
-
-    /// The first background close: one system notification, ever, unless notifications are off.
-    /// Returns the text when it is due (the caller shows it).
-    pub(super) fn background_notice(&mut self) -> Option<(&'static str, &'static str)> {
-        let channel = self.call("settings.get", json!({"key":"notify.channel"}));
-        if channel["value"] == "off" {
-            return None;
-        }
-        let claim = self.call("notice.claim", json!({"notice":"background"}));
-        (claim["first"] == true).then_some(NOTICE)
-    }
-
-    fn show_background_notice(&mut self) {
-        #[cfg(feature = "embedded")]
-        if let Some((title, body)) = self.background_notice() {
-            notify::show_now(title, body);
-        }
     }
 
     pub(super) fn quit_key(&mut self, key: &WinitKey) {

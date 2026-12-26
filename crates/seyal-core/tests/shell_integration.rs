@@ -105,15 +105,7 @@ impl Fixture {
             _ => unreachable!(),
         };
         std::fs::write(home.join(rc.0), rc.1).unwrap();
-        // SAFETY: every test that reads or writes these variables holds ENV_LOCK.
-        unsafe {
-            std::env::set_var("SHELL", shell);
-            std::env::set_var("HOME", &home);
-            std::env::remove_var("ZDOTDIR");
-            // The runner may itself be inside a Seyal pane or another terminal that sets it.
-            std::env::remove_var("TERM_PROGRAM");
-            std::env::set_var("SEYAL_CLI", env!("CARGO_BIN_EXE_seyalctl"));
-        }
+        use_shell(shell, &home);
         let rt = Runtime::with_state(Some(root.join("state/terminal-runtime.json")));
         let ws = s(&ok(&rt, "workspace.create", json!({"name": "w"}))["workspace"]);
         let t = ok(
@@ -144,6 +136,20 @@ impl Fixture {
 
     fn prompts(&self, sid: &str) -> Value {
         ok(&self.rt, "session.prompts", json!({"session": sid}))
+    }
+}
+
+/// Points the next panes at `shell` with `home` as the home directory. The caller holds ENV_LOCK.
+fn use_shell(shell: &str, home: &Path) {
+    // SAFETY: every test that reads or writes these variables holds ENV_LOCK.
+    unsafe {
+        std::env::set_var("SHELL", shell);
+        std::env::set_var("HOME", home);
+        std::env::remove_var("ZDOTDIR");
+        std::env::remove_var("XDG_CONFIG_HOME");
+        // The runner may itself be inside a Seyal pane or another terminal that sets it.
+        std::env::remove_var("TERM_PROGRAM");
+        std::env::set_var("SEYAL_CLI", env!("CARGO_BIN_EXE_seyalctl"));
     }
 }
 
@@ -807,5 +813,121 @@ fn command_and_option_keys_edit_the_line_in_real_shells() {
             let t = text(r, &sid);
             t.contains("❯ echo done") && !t.contains("Atwo")
         });
+    }
+}
+
+/// The prompt report a Kubernetes pane's badge rests on, in each installed shell: the pane's own
+/// KUBECONFIG, one the person exports (here also from a hook that runs at each prompt, as a
+/// directory environment tool does), and back.
+#[test]
+fn a_kube_pane_reports_a_changed_kubeconfig_in_real_shells() {
+    let _l = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut list = shells();
+    list.extend(
+        ["/usr/bin/fish", "/bin/fish", "/opt/homebrew/bin/fish"]
+            .into_iter()
+            .find(|p| Path::new(p).exists()),
+    );
+    for shell in list {
+        let root = tmp("kube");
+        let home = root.join("home");
+        std::fs::create_dir_all(home.join(".config/fish")).unwrap();
+        let hook = root.join("hook-on");
+        let flag = hook.display();
+        std::fs::write(
+            home.join(".zshrc"),
+            format!("setopt sh_glob\nPROMPT='$ '\n_h() {{ [[ -e '{flag}' ]] && export KUBECONFIG=/from/hook }}\nprecmd_functions+=(_h)\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".bash_profile"),
+            format!("PS1='$ '\n_h() {{ [ -e '{flag}' ] && export KUBECONFIG=/from/hook; }}\nPROMPT_COMMAND=_h\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".config/fish/config.fish"),
+            format!("function _h --on-event fish_prompt\n  test -e '{flag}'; and set -gx KUBECONFIG /from/hook\nend\n"),
+        )
+        .unwrap();
+        use_shell(shell, &home);
+        let kubectl = root.join("kubectl");
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\necho '{\"clusters\":[{\"name\":\"c\",\"cluster\":{}}],\"users\":[{\"name\":\"u\",\"user\":{}}],\"contexts\":[{\"name\":\"dev\",\"context\":{\"cluster\":\"c\",\"user\":\"u\"}}]}'\n",
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = root.join("config.yaml");
+        std::fs::write(&config, "").unwrap();
+        let rt = Runtime::with_state(Some(root.join("state/terminal-runtime.json")));
+        for (key, value) in [
+            ("kube.kubectl_path", &kubectl),
+            ("kube.kubeconfig", &config),
+        ] {
+            ok(
+                &rt,
+                "settings.set",
+                json!({"key": key, "value": value.to_str().unwrap()}),
+            );
+        }
+        ok(
+            &rt,
+            "pane.new",
+            json!({"argv": ["/bin/sh", "-c", "sleep 120"]}),
+        );
+        let opened = ok(&rt, "kube.open_pane", json!({"context": "dev"}));
+        let (pane, sid) = (s(&opened["pane"]), s(&opened["session"]));
+        let source = || s(&ok(&rt, "kube.pane_context", json!({"pane": pane}))["source"]);
+        let expect = |want: &str, what: &str| {
+            until(&format!("{shell}: {what}"), || source() == want);
+        };
+        expect("open_pane", "the pane's context");
+        let (export, keep, restore) = if shell.ends_with("fish") {
+            (
+                "set -gx KUBECONFIG /elsewhere",
+                "set -g KEEP $KUBECONFIG",
+                "set -gx KUBECONFIG $KEEP",
+            )
+        } else {
+            (
+                "export KUBECONFIG=/elsewhere",
+                "KEEP=$KUBECONFIG",
+                "export KUBECONFIG=$KEEP",
+            )
+        };
+        send(&rt, &sid, keep);
+        let finished = || {
+            ok(&rt, "session.screen", json!({"session": sid}))["commands_finished"]
+                .as_u64()
+                .unwrap_or(0)
+        };
+        // The context is unknown while any command runs: look only once the prompt is back.
+        let settled_unknown = |line: &str, what: &str| {
+            let before = finished();
+            send(&rt, &sid, line);
+            until(&format!("{shell}: {what}"), || finished() > before);
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            assert_eq!(source(), "unknown", "{shell}: {what}");
+        };
+        settled_unknown(export, "after an export");
+        send(&rt, &sid, restore);
+        expect("open_pane", "after restoring it");
+        std::fs::write(&hook, "").unwrap();
+        settled_unknown("true", "after a prompt hook changed it");
+        // A shell that takes this one's place and marks its own prompts reports nothing. The
+        // system bash on macOS marks no command start, which the docs list as a limit.
+        if !(cfg!(target_os = "macos") && shell == "/bin/bash") {
+            std::fs::remove_file(&hook).unwrap();
+            send(&rt, &sid, restore);
+            expect("open_pane", "restored once more");
+            send(
+                &rt,
+                &sid,
+                "exec sh -c 'printf \"\\033]133;A\\007\"; sleep 30'",
+            );
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            assert_eq!(source(), "unknown", "{shell}: after exec");
+        }
     }
 }

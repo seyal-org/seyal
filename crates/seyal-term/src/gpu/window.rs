@@ -95,7 +95,7 @@ impl WindowGpu {
         blink_visible: bool,
         animation: FrameAnimation,
         profiler: &mut FrameProfiler,
-    ) -> Result<(), String> {
+    ) -> Result<bool, String> {
         let drawn = crate::trace::enabled().then(std::time::Instant::now);
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
@@ -107,16 +107,16 @@ impl WindowGpu {
                     .map_err(|e| e.to_string())?;
                 self.surface.configure(self.painter.device(), &self.config);
                 window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.surface.configure(self.painter.device(), &self.config);
                 window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Timeout => {
                 window.request_redraw();
-                return Ok(());
+                return Ok(false);
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
                 crate::trace::mark("surface_occluded");
@@ -128,7 +128,7 @@ impl WindowGpu {
                 // without this a covered window grew by tens of MiB for every pane opened.
                 self.painter.queue.submit(std::iter::empty());
                 let _ = self.painter.device().poll(wgpu::PollType::Poll);
-                return Ok(());
+                return Ok(false);
             }
             status => return Err(format!("surface unavailable: {status:?}")),
         };
@@ -189,6 +189,6 @@ impl WindowGpu {
         } else {
             &screen.title
         });
-        Ok(())
+        Ok(true)
     }
 }
