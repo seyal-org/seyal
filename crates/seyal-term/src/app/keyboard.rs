@@ -677,15 +677,12 @@ impl App {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();
-                        if self.rename_focused(&action, &params) {
-                            self.sync();
-                            return;
-                        }
-                        if params.is_object() {
-                            self.action(&action, params);
-                            self.sync();
-                            return;
-                        }
+                        // One path runs the binding: null params become `{}`, the scope the action
+                        // declares is filled in, destructive window actions ask first, and a matched
+                        // chord is always consumed (never leaked on to the shell).
+                        self.run_user_binding(&action, &params);
+                        self.sync();
+                        return;
                     }
                     KeySequenceStep::Prefix(prefix) => {
                         self.pending_key_sequence = Some((prefix, Instant::now()));

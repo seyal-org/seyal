@@ -27,6 +27,21 @@ fn type_word(app: &mut App, word: &str) {
 }
 
 #[test]
+fn quit_and_end_all_stops_nothing_when_the_running_read_fails() {
+    let mut app = app();
+    app.fail_running_read = true;
+    app.request_end_all();
+    assert!(app.quit.is_none(), "no quit dialog is opened");
+    assert_ne!(app.overlay, Overlay::Quit);
+    assert!(
+        app.result
+            .as_ref()
+            .is_some_and(|(t, _)| t.contains("nothing was stopped")),
+        "and it says what happened"
+    );
+}
+
+#[test]
 fn the_registry_declares_the_word_privacy_delete_needs() {
     let app = app();
     let describe = |name: &str| {

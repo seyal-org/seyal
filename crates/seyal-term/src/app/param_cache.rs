@@ -56,14 +56,22 @@ impl App {
         }
     }
 
-    /// The methods whose parameters are not known yet.
+    /// The methods whose parameters are not known yet: the portable settings actions, and the
+    /// actions a person's own keybindings run (so a custom binding can have the pane, tab,
+    /// workspace or session it declares filled in without a service call on the key path).
     pub(super) fn unknown_param_methods(&self) -> Vec<String> {
         let cache = self.param_cache.lock().unwrap_or_else(|e| e.into_inner());
-        PORTABLE_ACTIONS
-            .iter()
-            .filter(|m| !cache.contains_key(**m))
-            .map(|m| (*m).to_owned())
-            .collect()
+        let mut methods: Vec<String> = PORTABLE_ACTIONS.iter().map(|m| (*m).to_owned()).collect();
+        for binding in &self.user_bindings {
+            if binding["default"] == false
+                && let Some(action) = binding["action"].as_str()
+                && !methods.iter().any(|m| m == action)
+            {
+                methods.push(action.to_owned());
+            }
+        }
+        methods.retain(|m| !cache.contains_key(m));
+        methods
     }
 
     pub(super) fn portable_unknown(&self) -> bool {

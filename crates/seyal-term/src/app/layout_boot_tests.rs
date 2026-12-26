@@ -87,6 +87,25 @@ fn an_existing_layout_restores_only_panes_without_a_live_shell() {
 }
 
 #[test]
+fn an_unreadable_session_list_restores_nothing() {
+    // The layout reads, but the service cannot say which shells are live. Taking that as "none
+    // live" would restore every pane — a fresh shell in each, ending the running sessions. It is
+    // Unreadable instead, so nothing is restored and nothing is created.
+    let layout = json!({"model":{"workspaces":[{"id":"w"}],"panes":[
+        {"id":"p1","session":"s1"},{"id":"p2","session":"s2"}]}});
+    for bad in [json!({"error":"busy"}), json!({}), Value::Null] {
+        let (result, calls) = run(layout.clone(), bad, true);
+        assert!(matches!(result, Bootstrap::Unreadable(_)), "{result:?}");
+        assert!(
+            !names(&calls).contains(&"pane.restore"),
+            "no pane is restored on an unreadable session list"
+        );
+    }
+    let (result, _) = run(layout, json!({"error":"busy"}), true);
+    assert_eq!(result, Bootstrap::Unreadable("busy".into()));
+}
+
+#[test]
 fn setup_layout_takes_the_background_result_and_creates_nothing_itself() {
     let rt = Runtime::new();
     let mut app = App::with_runtime(None, rt.clone());

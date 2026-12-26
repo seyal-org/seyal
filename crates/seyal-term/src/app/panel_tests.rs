@@ -1010,6 +1010,40 @@ fn workspace_groups_switch_workspaces_activate_tabs_and_fold_through_core_action
     assert_eq!(header(&app, &second), Some((true, false)));
 }
 
+#[test]
+fn only_a_verified_local_pane_folder_may_widen_the_file_roots() {
+    use super::panels::pane_rows;
+    let make = |row: serde_json::Value| pane_rows(&json!({"rows": [row]})).remove(0);
+    // A pane on this machine whose directory the process table vouches for: trusted.
+    assert!(
+        make(json!({"pane":"p","cwd":"/work",
+            "identity":{"connection":"local","cwd_source":"process"}}))
+        .cwd_trusted_as_root(),
+        "a process-vouched local folder may widen the roots"
+    );
+    // Claimed only by the shell (an OSC 7 path a remote host can forge): not trusted.
+    assert!(
+        !make(json!({"pane":"p","cwd":"/work",
+            "identity":{"connection":"local","cwd_source":"shell_report"}}))
+        .cwd_trusted_as_root(),
+        "a shell-claimed folder must not widen the roots"
+    );
+    // A remote.session pane, a pane Core judged remote, and a pane Core could not place: none.
+    for remote in [
+        json!({"pane":"p","cwd":"/work","host":"box",
+            "identity":{"connection":"remote","cwd_source":"process"}}),
+        json!({"pane":"p","cwd":"/work",
+            "identity":{"connection":"remote","cwd_source":"process"}}),
+        json!({"pane":"p","cwd":"/work","endpoint":"unknown",
+            "identity":{"connection":"local","cwd_source":"process"}}),
+    ] {
+        assert!(
+            !make(remote).cwd_trusted_as_root(),
+            "a remote or unplaced pane must not widen the roots"
+        );
+    }
+}
+
 /// Refreshes the panes until `pane`'s row satisfies `ok`, then returns that row.
 fn pane_row_when(
     app: &mut App,

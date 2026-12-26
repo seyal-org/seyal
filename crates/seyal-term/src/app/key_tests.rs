@@ -387,6 +387,76 @@ fn a_user_key_sequence_runs_its_action_and_escape_cancels_a_started_one() {
     assert_eq!(app.active_workspace_name(), "Chained");
 }
 
+#[test]
+fn a_custom_binding_with_null_params_runs_through_the_window_flow() {
+    // A binding whose params are null must still run (and be consumed, not leaked to the shell).
+    // tab.create needs a workspace, which the window flow fills from the current scope.
+    let sock = serve_for_window_tests(Runtime::new());
+    let mut app = window_on(&sock);
+    let before = active_workspace_tabs(&app.last_layout).len();
+    app.user_bindings =
+        vec![json!({"default":false,"chord":"ctrl+alt+k","action":"tab.create","params":null})];
+    press_char(&mut app, ModifiersState::CONTROL | ModifiersState::ALT, "k");
+    app.refresh_layout();
+    assert_eq!(
+        active_workspace_tabs(&app.last_layout).len(),
+        before + 1,
+        "the null-params binding created a tab instead of leaking the key"
+    );
+}
+
+#[test]
+fn a_custom_binding_has_the_scope_it_declares_filled_in() {
+    // pane.focus_directional requires a pane; a binding that gives only the direction must have
+    // the focused pane filled from the window's scope, or it would fail with invalid_params.
+    let (mut app, _) = app_with_real_tabs(1);
+    let right = app.focused.clone();
+    app.action("pane.split", json!({"pane":right,"dir":"right"}));
+    app.refresh_layout();
+    let newly = app.focused.clone();
+    assert_ne!(newly, right, "the split focused the new pane");
+    app.user_bindings = vec![json!({
+        "default":false,"chord":"ctrl+alt+h",
+        "action":"pane.focus_directional","params":{"direction":"left"}
+    })];
+    app.warm_param_cache();
+    press_char(&mut app, ModifiersState::CONTROL | ModifiersState::ALT, "h");
+    app.refresh_layout();
+    assert_eq!(
+        app.focused, right,
+        "focus moved left, so the binding ran with the pane filled in"
+    );
+}
+
+#[test]
+fn a_busy_read_keeps_settings_keybindings_hosts_and_the_inbox() {
+    // A slow action holding the window connection makes UI-thread reads come back busy (#420).
+    // A refresh must then keep what it has, never read "busy" as "everything at its default".
+    let (mut app, _) = app_with_real_tabs(1);
+    app.user_bindings = vec![json!({
+        "default":false,"chord":"ctrl+alt+k","action":"workspace.create","params":{"name":"x"}
+    })];
+    app.conn.hosts = connections::parse_hosts(&json!([{"host_id":"h1","host":"box"}]));
+    app.pending_requests = vec![json!({"id":"r1","status":"pending"})];
+    app.pending_total = 1;
+    app.font_size = 20.0;
+    let theme = app.current_theme.clone();
+    app.fail_reads = true;
+    app.reload_user_bindings();
+    app.refresh_hosts();
+    app.refresh_pending();
+    app.settings();
+    assert_eq!(app.user_bindings.len(), 1, "keybindings are kept");
+    assert_eq!(app.conn.hosts.len(), 1, "saved hosts are kept");
+    assert_eq!(app.pending_requests.len(), 1, "the approval inbox is kept");
+    assert_eq!(app.pending_total, 1);
+    assert_eq!(app.font_size, 20.0, "the font is not reset to its default");
+    assert_eq!(
+        app.current_theme, theme,
+        "the theme is not reset to its default"
+    );
+}
+
 fn font_setting_of(app: &App) -> f32 {
     app.font_size
 }

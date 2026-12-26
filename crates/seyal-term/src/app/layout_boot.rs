@@ -45,10 +45,20 @@ pub(super) fn bootstrap_layout(call: &dyn Fn(&str, Value) -> Value, remote: bool
     }
     // A service restored its shells itself; only panes without a live one get a fresh shell.
     let live: HashSet<String> = if remote {
-        call("session.list", json!({}))
-            .as_array()
-            .into_iter()
-            .flatten()
+        let listed = call("session.list", json!({}));
+        // A session list that could not be read is not an empty one. Taking it as empty would
+        // mark every pane dead and `pane.restore` each — starting a fresh shell and ending the
+        // session that is still running. An error/non-array read is Unreadable: restore nothing.
+        let Some(sessions) = listed.as_array() else {
+            return Bootstrap::Unreadable(
+                listed["error"]
+                    .as_str()
+                    .unwrap_or("session list unreadable")
+                    .to_owned(),
+            );
+        };
+        sessions
+            .iter()
             .filter_map(|s| s["session"].as_str().map(str::to_owned))
             .collect()
     } else {

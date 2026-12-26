@@ -236,7 +236,11 @@ impl App {
     }
 
     pub(super) fn refresh_hosts(&mut self) {
-        let list = self.call("host.list", json!({}));
+        // A busy or failed read is not "no saved hosts": keep the current list rather than empty
+        // the Connections view while a slow action holds the window connection (#420).
+        let Some(list) = self.read_ok("host.list", json!({})) else {
+            return;
+        };
         self.conn.hosts = parse_hosts(&list);
         self.count_agent_grants();
         self.force_dirty = true;

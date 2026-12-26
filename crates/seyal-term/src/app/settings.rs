@@ -3,14 +3,21 @@ use super::*;
 
 impl App {
     pub(super) fn settings(&mut self) {
+        // A busy or failed read must not be taken as "everything is at its default": doing so
+        // resets the theme, font and appearance mid-session while a slow action holds the window
+        // connection (#420). Read the ui section with error awareness; if it does not answer, keep
+        // what is applied and read again on the next settings refresh. Once it answers the lock is
+        // free, so the per-key reads below read the real values too.
+        let Some(ui) = self.read_ok("settings.list", json!({"section":"ui"})) else {
+            return;
+        };
         #[cfg(target_os = "macos")]
         {
             self.status_item = self.call("settings.get", json!({"key":"ui.status_item"}))["value"]
                 .as_bool()
                 .unwrap_or(true);
         }
-        self.appearance =
-            Appearance::from_settings(&self.call("settings.list", json!({"section":"ui"})));
+        self.appearance = Appearance::from_settings(&ui);
         process_manifest::install(
             self.call("settings.get", json!({"key":"ui.process_icons"}))["value"]
                 .as_str()
@@ -185,7 +192,10 @@ impl App {
     /// Asks the desktop for its appearance when the window cannot report a live value.
     /// The probe runs off the UI thread and is bounded, so a hung child cannot stall input.
     pub(super) fn poll_os_appearance(&mut self) {
-        if self.window.is_none() || self.os_probe_pending {
+        // A fully hidden window shows no colours, so there is nothing to keep in step: skip the
+        // desktop probe (a `defaults`/`gsettings` process) while occluded. Unoccluding requests a
+        // redraw, which probes again at once if the cadence has lapsed.
+        if self.window.is_none() || self.os_probe_pending || self.window_occluded {
             return;
         }
         let follows = self.appearance.follows_system();
@@ -211,7 +221,7 @@ impl App {
 
     /// When the next desktop appearance poll should wake an idle window.
     pub(super) fn os_appearance_poll_due(&self) -> Option<Instant> {
-        if self.window.is_none() || self.os_probe_pending {
+        if self.window.is_none() || self.os_probe_pending || self.window_occluded {
             return None;
         }
         let follows = self.appearance.follows_system();

@@ -600,6 +600,10 @@ struct App {
     worktree_retry: Option<Value>,
     #[cfg(test)]
     fail_running_read: bool,
+    /// Tests set this to make `read_ok` behave as a busy/failed read, to check that a refresh
+    /// keeps the theme, font, keybindings, hosts and approval inbox instead of wiping them.
+    #[cfg(test)]
+    fail_reads: bool,
     /// The undo notice after a pane closed, and the one waiting for its close to finish.
     undo_toast: Option<pane_close::UndoToast>,
     pending_undo: Option<(pane_close::Toast, Instant)>,

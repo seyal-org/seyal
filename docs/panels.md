@@ -162,7 +162,10 @@ window side; both have tests).
   keyboard back to the terminal. Rows have accessible names ("Modified src/main.rs", "Panes: seyal, branch
   main, agent claude working, observed").
 - **Folders you may browse.** `files.*` only reads inside the roots set with `files.roots` (empty by
-  default). A folder outside them shows "not allowed for browsing"; Enter adds exactly that folder.
+  default). Opening the Files panel on a pane that runs on this machine, whose folder the process
+  table vouches for, adds that pane's own folder (and its repository); a folder reported only by the
+  shell (OSC 7), or one that belongs to a pane on another machine, is never added on its own. A
+  folder outside the roots shows "not allowed for browsing"; Enter adds exactly that folder.
 - **Cost.** Everything is read when something changes (focus, layout, agent state) and otherwise every
   3 s while the panels are on screen and the window is focused (10 s while the right panel is hidden).
   Changes are read off the UI thread, and only when the focused terminal printed something since the last

@@ -236,7 +236,7 @@ impl App {
     }
 
     /// What runs now, or nothing when it cannot be read (the tests can make it fail).
-    fn read_running(&self) -> Option<Value> {
+    pub(super) fn read_running(&self) -> Option<Value> {
         #[cfg(test)]
         if self.fail_running_read {
             return None;
