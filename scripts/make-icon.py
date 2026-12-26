@@ -7,7 +7,7 @@ the standard library. No fonts, no external assets.
   make-icon.py --svg out.svg           the same geometry as a scalable SVG (website favicon)
   make-icon.py --web-set DIR           the website set: favicon-32.png, favicon.png (48), apple-touch-icon.png (180, opaque),
                                        icon-192.png, icon-512.png, icon-maskable-512.png (full bleed), icon.svg
-  make-icon.py --brand DIR             the logo on its own (SVG and 1024 PNG) and beside the name, for dark
+  make-icon.py --brand DIR             the logo on its own (square and round, SVG and 1024 PNG) and beside the name, for dark
                                        and light backgrounds
 """
 import os, struct, sys, zlib
@@ -24,6 +24,11 @@ CURSOR = (_p(66, 81), _p(82, 81))
 STROKE = 12.5 * .88 / 100                   # round caps and joins
 MASKABLE_SCALE = .88                        # keeps the cursor inside the 80 percent safe circle
 WHITE = (255, 255, 255)
+# The round logo: the same mark, centred on its own bounds (the square icon keeps its cursor to the
+# right of centre, which a circle would show) and drawn at 90 percent.
+ROUND_SCALE = .9
+ROUND_CENTRE = ((PROMPT[0][0] - STROKE / 2 + CURSOR[1][0] + STROKE / 2) / 2,
+                (TOP_LINE[0][1] - STROKE / 2 + CURSOR[1][1] + STROKE / 2) / 2)
 GLYPH = (120, 220, 170)
 DEV_GLYPH = (240, 180, 80)
 TOP, BOTTOM = (24, 28, 42), (42, 48, 72)    # vertical gradient, top to bottom
@@ -31,18 +36,22 @@ TOP, BOTTOM = (24, 28, 42), (42, 48, 72)    # vertical gradient, top to bottom
 def _colour(y):
     return (24 + int(18 * y), 28 + int(20 * y), 42 + int(30 * y))
 
-def png_bytes(n, maskable=False, circle_safe=False):
+def png_bytes(n, maskable=False, circle_safe=False, circle=False):
     """maskable: full-bleed square (no rounded corners, no transparent edge) for OS-applied masks.
-    circle_safe: shrink the mark for masks that may crop to a circle."""
+    circle_safe: shrink the mark for masks that may crop to a circle.
+    circle: the round logo, a full-width disc on a transparent background."""
     def inside(x, y):  # rounded square
         if maskable:
             return True
+        if circle:
+            return (x - n / 2) ** 2 + (y - n / 2) ** 2 <= (n / 2) ** 2
         r = n * RADIUS; m = n * INSET
         cx = min(max(x, m + r), n - m - r); cy = min(max(y, m + r), n - m - r)
         return (x - cx) ** 2 + (y - cy) ** 2 <= r * r
-    k = MASKABLE_SCALE if circle_safe else 1
+    k = ROUND_SCALE if circle else MASKABLE_SCALE if circle_safe else 1
+    ox, oy = ROUND_CENTRE if circle else (.5, .5)
     def place(p):  # unit coordinates to pixels
-        return ((.5 + (p[0] - .5) * k) * n, (.5 + (p[1] - .5) * k) * n)
+        return ((.5 + (p[0] - ox) * k) * n, (.5 + (p[1] - oy) * k) * n)
     half = STROKE * k * n / 2
     def segments(points):
         return [(place(a), place(b)) for a, b in zip(points, points[1:])]
@@ -80,7 +89,7 @@ def png_bytes(n, maskable=False, circle_safe=False):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", n, n, 8, 6, 0, 0, 0)) \
         + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
-def svg_text():
+def svg_text(circle=False):
     s = 1024
     f = lambda v: f"{v * s:g}"
     hex_ = lambda c: "#%02x%02x%02x" % c
@@ -88,12 +97,19 @@ def svg_text():
         d = "M" + "L".join(f"{f(x)} {f(y)}" for x, y in points)
         return (f'<path d="{d}" fill="none" stroke="{hex_(ink)}" stroke-width="{f(STROKE)}" '
                 'stroke-linecap="round" stroke-linejoin="round"/>\n')
+    mark = path(TOP_LINE, WHITE) + path(PROMPT, GLYPH) + path(CURSOR, GLYPH)
+    tile = (f'<rect x="{f(INSET)}" y="{f(INSET)}" width="{f(1 - 2 * INSET)}" height="{f(1 - 2 * INSET)}" '
+            f'rx="{f(RADIUS)}" fill="url(#g)"/>\n')
+    if circle:
+        tile = f'<circle cx="{f(.5)}" cy="{f(.5)}" r="{f(.5)}" fill="url(#g)"/>\n'
+        ox, oy = ROUND_CENTRE
+        mark = (f'<g transform="translate({f(.5)} {f(.5)}) scale({ROUND_SCALE}) translate({f(-ox)} {f(-oy)})">\n'
+                f'{mark}</g>\n')
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {s} {s}" width="{s}" height="{s}">\n'
         f'<defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="{hex_(TOP)}"/>'
         f'<stop offset="1" stop-color="{hex_(BOTTOM)}"/></linearGradient></defs>\n'
-        f'<rect x="{f(INSET)}" y="{f(INSET)}" width="{f(1 - 2 * INSET)}" height="{f(1 - 2 * INSET)}" rx="{f(RADIUS)}" fill="url(#g)"/>\n'
-        + path(TOP_LINE, WHITE) + path(PROMPT, GLYPH) + path(CURSOR, GLYPH) +
+        + tile + mark +
         '</svg>\n'
     )
 
@@ -126,6 +142,8 @@ def main(argv):
         d = argv[1]; os.makedirs(d, exist_ok=True)
         open(os.path.join(d, "seyal-logo.svg"), "w").write(svg_text())
         open(os.path.join(d, "seyal-logo-1024.png"), "wb").write(png_bytes(1024))
+        open(os.path.join(d, "seyal-logo-round.svg"), "w").write(svg_text(circle=True))
+        open(os.path.join(d, "seyal-logo-round-1024.png"), "wb").write(png_bytes(1024, circle=True))
         for background in NAME_INK:
             open(os.path.join(d, f"seyal-logo-name-on-{background}.svg"), "w").write(lockup_svg(background))
     elif argv[:1] == ["--web-set"]:
