@@ -69,6 +69,66 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "the scene runner's own step (a screenshot fixture, never at runtime)",
     ),
     (
+        "backend.rs",
+        "forward.close",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "forward.open",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.check",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.connect",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.export_ssh_config",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.import_ssh_config",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.install_key",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.known_hosts_path",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "host.status",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
+        "backend.rs",
+        "sshkey.list",
+        1,
+        "names the actions that get their own connection (calls nothing)",
+    ),
+    (
         "connections.rs",
         "host.connect",
         1,
@@ -401,8 +461,14 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/view.rs",
         "sshkey.list",
-        2,
-        "the Connections view opened: the SSH Keys count (local `ssh -G`, no connection), and handling the answer",
+        1,
+        "handling the answer of the keys read (calls nothing)",
+    ),
+    (
+        "cx/view_data.rs",
+        "sshkey.list",
+        1,
+        "the SSH Keys page entered, a Key list or New Host opened, or Install Key pressed: the keys are read once (local `ssh -G`, no connection)",
     ),
     (
         "cx/view_menus.rs",

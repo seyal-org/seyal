@@ -97,7 +97,14 @@ fn forwards_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
         NEW_FORWARD,
         Look::Button,
     );
-    if lines.is_empty() {
+    let none = lines.is_empty();
+    if let Some(why) = &data.hosts_problem {
+        lines.insert(0, Line::new(Body::Problem(why.clone())));
+    }
+    if none && data.hosts_problem.is_some() {
+        return lines;
+    }
+    if none {
         let inside = forward_form::this_machine_inside();
         let detail =
             format!("A forward lets {inside} use a port on a host, or the other way round.");
@@ -190,13 +197,18 @@ fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
     }
     tools = tools.with(Control::new(Cmd::Export, EXPORT, Look::Button));
     let mut lines = vec![tools];
+    if let Some(why) = &read.problem {
+        lines.push(Line::new(Body::Problem(why.clone())));
+    }
     let now = now_ms();
     let query = typed.to_lowercase();
     for record in read.records.iter().filter(|r| found(r, &query)) {
         let age = hosts::ago(record.time_ms, now);
         lines.push(Line::new(Body::Record(Box::new(record.clone()), age)));
     }
-    if lines.len() == 1 {
+    let listed = lines.iter().any(|l| matches!(l.body, Body::Record(..)));
+    // A record that could not be read says so, never that nothing ran.
+    if !listed && (read.problem.is_none() || !read.records.is_empty()) {
         let words = if read.records.is_empty() {
             NOTHING_RAN.to_owned()
         } else {
@@ -240,7 +252,12 @@ fn agent_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
             );
         }
     }
-    if lines.is_empty() {
+    let none = lines.is_empty();
+    if let Some(why) = data.grants_problem.as_ref().or(data.hosts_problem.as_ref()) {
+        lines.insert(0, Line::new(Body::Problem(why.clone())));
+    }
+    // Only a list that was read can say that nobody has access.
+    if none && data.grants_known && (!data.hosts.is_empty() || data.hosts_problem.is_none()) {
         let words = if only.is_some() {
             NO_AGENT
         } else {

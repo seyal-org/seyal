@@ -557,9 +557,14 @@ impl App {
     /// The same address again, beside `pane`. A remembered entry of it carries the key and the
     /// jump host the person typed.
     fn new_pane_typed(&mut self, pane: &str, typed: &Typed) {
-        let list = self
-            .hook_call("host.typed_list", json!({}))
-            .unwrap_or(Value::Null);
+        // Without the entry the key and the jump host typed before would be left out.
+        let list = match self.hook_call("host.typed_list", json!({})) {
+            Ok(list) => list,
+            Err(e) => {
+                let why = super::unread("the remembered hosts", &e);
+                return self.failed("Couldn\u{2019}t open the pane", why);
+            }
+        };
         let id = list["hosts"]
             .as_array()
             .into_iter()

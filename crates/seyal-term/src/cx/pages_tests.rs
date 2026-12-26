@@ -2,6 +2,7 @@
 //! every call asked is recorded.
 
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
@@ -871,4 +872,55 @@ fn a_click_on_a_switch_in_a_host_tab_toggles_it() {
     );
     assert!(app.cx_click());
     assert_eq!(opened_rules(&app), 1, "{:?}", launched(&app));
+}
+
+fn failing(app: &App, name: &str) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    let stub = state.stub.as_mut().expect("stub");
+    let busy = seyal_core::proto::ErrorBody::new("busy", "the service is busy");
+    stub.replies.insert(name.to_owned(), Err(busy));
+}
+
+fn says(lines: &[Line], words_: &str) -> bool {
+    words(lines).iter().any(|line| line.contains(words_))
+}
+
+#[test]
+fn agent_access_never_says_nobody_can_reach_the_hosts_when_it_could_not_read() {
+    let mut app = app();
+    failing(&app, "token.list");
+    let shown = page(&app, Page::Agents);
+    assert!(says(
+        &shown,
+        "Could not read what agents can reach: the service is busy"
+    ));
+    assert!(!says(&shown, "No agent can reach"));
+    assert!(!says(&tab(&app, "h2", Tab::Agents), "No agent can reach"));
+    // It is read again once due, and then what Core says is shown.
+    let stub = app.cx.pages.0.borrow_mut().stub.as_mut().map(|stub| {
+        stub.replies.insert("token.list".into(), Ok(grants()));
+    });
+    assert!(stub.is_some());
+    assert!(app.cx_tick(Instant::now()).is_some(), "not yet due");
+    app.cx_tick(Instant::now() + Duration::from_secs(3));
+    let shown = page(&app, Page::Agents);
+    assert!(says(&shown, "deploy-bot") && !says(&shown, "Could not read"));
+    // A later failure keeps what was read.
+    failing(&app, "token.list");
+    changed(&mut app);
+    let shown = page(&app, Page::Agents);
+    assert!(says(&shown, "deploy-bot") && says(&shown, "Could not read"));
+}
+
+#[test]
+fn a_record_that_cannot_be_read_is_not_an_empty_record() {
+    let mut app = app();
+    failing(&app, "activity.remote_list");
+    let shown = page(&app, Page::Activity);
+    assert!(says(&shown, "Could not read the record of remote activity"));
+    assert!(!says(&shown, NOTHING_RAN));
+    failing(&app, "host.list");
+    changed(&mut app);
+    let shown = page(&app, Page::Forwards);
+    assert!(says(&shown, "Could not read your saved hosts") && !says(&shown, NO_FORWARDS));
 }

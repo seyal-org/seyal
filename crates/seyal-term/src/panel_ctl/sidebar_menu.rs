@@ -5,9 +5,6 @@ impl App {
         if self.cx_right_press() {
             return;
         }
-        if self.cx_right_press() {
-            return;
-        }
         let anchor = self.logical_pointer();
         let geometry = self.geometry();
         if self.overlay == Overlay::Workspaces {

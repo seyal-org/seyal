@@ -130,10 +130,6 @@ pub(super) fn build(
         }
         return out;
     }
-    let named = matches!(read, Read::Is(a) if a.saved_host_id.is_some());
-    if named {
-        return out;
-    }
     if none && !data.commands.is_empty() {
         out.push(Item::Message(format!(
             "No host called \u{201c}{query}\u{201d}."

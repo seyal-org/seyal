@@ -265,11 +265,7 @@ fn typing_ssh_space_address_goes_straight_through() {
     typing(&mut app, "ssh deploy@10.0.4.41");
     assert_eq!(pills(&app), ["SSH \u{203a}"]);
     assert_eq!(app.query, "deploy@10.0.4.41");
-    app.cx_answered("host.read_address", &address("deploy@10.0.4.41"));
-    // The earlier asks are answered too; only the last one is for what is typed.
-    for _ in 0..40 {
-        app.cx_answered("host.read_address", &address("deploy@10.0.4.41"));
-    }
+    answer(&mut app, "host.read_address", address("deploy@10.0.4.41"));
     assert_eq!(
         titles(&app),
         ["Connect to deploy@10.0.4.41", "Save as Host\u{2026}"]
@@ -290,9 +286,10 @@ fn a_pasted_whole_command_is_read_not_pilled() {
     app.push_palette_query(line);
     app.refilter_now();
     assert!(pills(&app).is_empty());
-    app.cx_answered(
+    answer(
+        &mut app,
         "host.read_address",
-        &json!({"kind": "command", "display": "ops@10.0.4.41:2222", "user": "ops",
+        json!({"kind": "command", "display": "ops@10.0.4.41:2222", "user": "ops",
             "host": "10.0.4.41", "port": 2222, "key_name": "ci"}),
     );
     app.settle_palette();
@@ -589,7 +586,7 @@ fn kubernetes_pill_lists_contexts_then_namespaces_without_asking_a_cluster() {
         .collect();
     assert!(!asked.contains(&"kube.pods"), "{asked:?}");
     key(&mut app, NamedKey::Enter);
-    let open = sent(&app)
+    let open = launched(&app)
         .iter()
         .find(|(n, _)| n == "kube.open_pane")
         .expect("open");
@@ -728,4 +725,27 @@ fn a_press_on_a_palette_row_does_what_return_does() {
         .expect("a second row");
     assert!(app.palette_click(width, height, at));
     assert!(sent(&app).iter().any(|(n, _)| n == "remote.open_session"));
+}
+
+#[test]
+fn a_pasted_command_and_return_in_one_batch_run_that_command() {
+    let line = "ssh -i ~/.ssh/ci -p 2222 ops@10.0.4.41";
+    let mut app = palette();
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies.insert(
+        "host.read_address".into(),
+        Ok(
+            json!({"kind": "command", "display": "ops@10.0.4.41:2222", "user": "ops",
+            "host": "10.0.4.41", "port": 2222, "key_name": "ci"}),
+        ),
+    );
+    // Not settled: the palette's own search has not answered yet.
+    app.push_palette_query(line);
+    app.refilter();
+    key(&mut app, NamedKey::Enter);
+    let ran = sent(&app)
+        .iter()
+        .find(|(n, _)| n == "remote.open_typed")
+        .expect("ran what was pasted");
+    assert_eq!(ran.1["text"], line);
 }

@@ -278,7 +278,10 @@ impl Backend {
     }
 
     /// Arbitrary palette commands keep the window connection, including commands that share
-    /// transfers, buffers or other connection-scoped state. These independent actions can be slow.
+    /// transfers, buffers or other connection-scoped state. These independent actions can be slow
+    /// (they run `ssh`, `kubectl` or a key tool), so they must not hold the lock the window's own
+    /// calls need. Core keeps nothing of them on the connection that asked: what they open or
+    /// start belongs to the daemon, or to the grant that asked.
     pub(crate) fn independent_action(method: &str) -> bool {
         matches!(
             method,
@@ -292,6 +295,22 @@ impl Backend {
                 | "kube.contexts"
                 | "kube.pane_context"
                 | "activity.remote_list"
+                | "sshkey.list"
+                | "host.read_address"
+                | "host.import_ssh_config"
+                | "host.export_ssh_config"
+                | "host.check"
+                | "host.connect"
+                | "host.status"
+                | "host.known_hosts_path"
+                | "host.install_key"
+                | "forward.open"
+                | "forward.close"
+                | "kube.pods"
+                | "kube.open_pane"
+                | "kube.exec_pane"
+                | "kube.logs_pane"
+                | "kube.port_forward"
         )
     }
 

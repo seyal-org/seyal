@@ -594,7 +594,10 @@ impl Runtime {
             return Err(err("not_found", "the new pane ended before it started"));
         }
         self.call("pane.focus", json!({"pane": pane}))?;
-        self.kube_remember(&ctx.name, a.namespace.as_deref());
+        // Recent is the person's own list, as for typed ssh: an agent's opens are not in it.
+        if crate::remote::the_person_asks() {
+            self.kube_remember(&ctx.name, a.namespace.as_deref());
+        }
         Ok(
             json!({"pane": pane, "session": session, "context": ctx.name,
             "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file,

@@ -506,6 +506,7 @@ pub(super) fn focus_key(app: &mut App) {
     switch_tab(app, 0);
     view::set_focus(app, Column::Panel);
     go(app, Stop::Field(Field::Key));
+    view::need_keys(app);
 }
 
 /// A slow read answered. True when it was the panel's alone.

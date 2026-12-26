@@ -311,6 +311,8 @@ fn rail_counts_come_from_core_and_unknown_is_blank() {
     assert_eq!(count_of(&app, "Kubernetes"), None, "not answered yet");
     assert_eq!(count_of(&app, "SSH Keys"), None);
     assert_eq!(count_of(&app, "Activity"), None);
+    // The keys are read when their page asks.
+    set_page(&mut app, Page::Keys);
     assert!(app.cx_answered("kube.contexts", &json!({"contexts": [{}, {}, {}]})));
     assert!(app.cx_answered(
         "sshkey.list",
@@ -915,4 +917,79 @@ fn opening_the_view_checks_the_hosts_that_look_connected() {
         .map(|(_, params)| params)
         .collect();
     assert_eq!(asked, [&json!({"host_id": "h1"})]);
+}
+
+#[test]
+fn hosts_the_view_cannot_read_again_stay_listed_with_the_reason() {
+    let host = json!({"host_id": "h1", "label": "orders-db", "host": "orders.example"});
+    let mut app = opened_with(stub_with(vec![host]));
+    let stub = app.cx.view.stub.as_mut().expect("stub");
+    let gone = seyal_core::proto::ErrorBody::new("unavailable", "gone");
+    stub.replies.insert("host.list".into(), Err(gone));
+    app.cx_event(&json!({"kind": "host.state", "data": {"host_id": "h1"}}));
+    assert_eq!(app.cx.view.data.hosts.len(), 1);
+    assert_eq!(
+        app.cx.view.data.unread.as_deref(),
+        Some("Could not read your saved hosts: gone")
+    );
+    let stub = app.cx.view.stub.as_mut().expect("stub");
+    let back = json!([{"host_id": "h1", "label": "orders-db", "host": "orders.example"}]);
+    stub.replies.insert("host.list".into(), Ok(back));
+    app.cx_tick(std::time::Instant::now() + std::time::Duration::from_secs(3));
+    assert!(app.cx.view.data.unread.is_none());
+}
+
+/// Reading the keys runs `ssh -G`, `ssh-keygen` and `ssh-add`, so only what shows them asks.
+#[test]
+fn opening_the_view_does_not_read_keys_but_entering_the_keys_page_does() {
+    let asked = |app: &App| {
+        launched(app)
+            .iter()
+            .filter(|(name, _)| name == "sshkey.list")
+            .count()
+    };
+    let mut app = opened_with(stub());
+    assert_eq!(asked(&app), 0);
+    assert_eq!(count_of(&app, "SSH Keys"), None);
+    set_page(&mut app, Page::Keys);
+    assert_eq!(asked(&app), 1);
+    assert!(app.cx_answered("sshkey.list", &json!({"keys": [{}, {}]})));
+    assert_eq!(count_of(&app, "SSH Keys"), Some(2));
+    set_page(&mut app, Page::All);
+    set_page(&mut app, Page::Keys);
+    assert_eq!(asked(&app), 1, "once known they are not read again");
+    let mut show = manage();
+    show.page = Some("keys".into());
+    let mut app = opened_with(stub());
+    app.cx_show(show);
+    assert_eq!(asked(&app), 1);
+}
+
+/// Return in the search connects to the selected row, so it is the named or best match and not
+/// whichever group is drawn first.
+#[test]
+fn a_search_selects_the_exact_or_best_match_wherever_its_group_sits() {
+    let host = |id: &str, label: &str, group: &str| json!({"host_id": id, "label": label, "host": format!("{id}.example"), "group": group});
+    let mut app = opened_with(stub_with(vec![
+        host("h120", "host-120", "group-0"),
+        host("h112", "my-host-7", "group-1"),
+        host("h12", "host-12", "group-9"),
+        host("h7", "host-77", "group-9"),
+    ]));
+    let chosen = |app: &App| match list::cursor(app) {
+        Some(Cursor::Host(id)) => id,
+        other => panic!("{other:?}"),
+    };
+    let search = |app: &mut App, text: &str| {
+        app.cx.view.query = text.to_owned();
+        changed(app);
+    };
+    search(&mut app, "host-12");
+    assert_eq!(chosen(&app), "h12", "named exactly");
+    assert_eq!(list::hosts_shown(&app)[0], "h120", "the drawn order stands");
+    // The name's start beats a word inside an earlier group's name.
+    search(&mut app, "host-7");
+    assert_eq!(chosen(&app), "h7");
+    search(&mut app, "host-1");
+    assert_eq!(chosen(&app), "h120", "equals go by the drawn order");
 }

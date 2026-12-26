@@ -819,3 +819,41 @@ fn the_chip_rectangle_is_where_the_header_draws_the_chip() {
     );
     assert!(drawn[1] >= rect[1] - 1.0 && drawn[1] < rect[1] + rect[3]);
 }
+
+/// The palette is as modal as the two connection surfaces: no file and no wheel goes under it,
+/// with or without a pill, and the wheel moves its own list.
+#[test]
+fn the_palette_keeps_the_wheel_and_dropped_files_from_the_pane() {
+    for pill in [false, true] {
+        let mut rec = recording("drop", "");
+        let app = &mut rec.app;
+        let at = low_in_pane(app);
+        app.set_overlay(Overlay::Palette);
+        app.refilter_now();
+        if pill {
+            app.push_palette_query("ssh ");
+            app.refilter_now();
+        }
+        move_to(app, at);
+        app.drop_hover();
+        assert!(app.drops.highlight.is_none(), "{pill}");
+        app.dropped_file(std::path::Path::new("/etc/hostname"));
+        assert!(app.pending_upload.is_none() && app.overlay == Overlay::Palette);
+        let before = app.selected;
+        app.wheel_phased(
+            winit::event::MouseScrollDelta::LineDelta(0.0, -1.0),
+            winit::event::TouchPhase::Moved,
+        );
+        if app
+            .filtered
+            .iter()
+            .filter(|r| r["available"] != false)
+            .count()
+            > 1
+        {
+            assert_ne!(app.selected, before, "{pill}: the list moved");
+        }
+        app.set_overlay(Overlay::None);
+        assert_eq!(rec.received(), SENTINEL, "{pill}");
+    }
+}

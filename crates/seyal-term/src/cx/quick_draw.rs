@@ -3,6 +3,7 @@
 
 use super::super::UiRect;
 use super::flow;
+use super::paint;
 use super::rows::{self, Button, Tile};
 use super::{App, Item, Row, Target, card, contains, selected};
 use crate::app::{keys, kit};
@@ -113,11 +114,23 @@ pub(super) fn expanded(row: &Row, chosen: bool, held: Option<&Target>) -> bool {
     row.buttons_below && (chosen || held == Some(&row.target))
 }
 
-fn height_of(item: &Item, line: usize, chosen: Option<usize>, held: Option<&Target>) -> f32 {
+fn height_of(
+    item: &Item,
+    line: usize,
+    chosen: Option<usize>,
+    held: Option<&Target>,
+    width: f32,
+) -> f32 {
     match item {
         Item::Caption(_) | Item::ConfigCaption(_) => CAPTION,
         Item::Rule => RULE,
-        Item::ReadAs(_) | Item::Message(_) => LINE,
+        Item::ReadAs(chips) => {
+            let last = paint::chip_places(chips, width)
+                .last()
+                .map_or(0.0, |p| p[1]);
+            LINE + last
+        }
+        Item::Message(_) => LINE,
         Item::Row(row) if matches!(row.tile, Tile::Line(_)) => flow::height(item),
         Item::Row(row) if expanded(row, chosen == Some(line), held) => ROW + BELOW,
         Item::Row(_) | Item::Reading => ROW,
@@ -246,10 +259,12 @@ fn last_first(heights: &[f32], avail: f32) -> usize {
 
 fn heights(app: &App, list: &[Item]) -> (Vec<f32>, Option<usize>) {
     let chosen = selected(app, list).map(|(line, _)| line);
+    let [_, _, width, height] = app.geometry().viewport;
+    let row = card(width, height)[2] - 2.0 * PAD;
     let heights = list
         .iter()
         .enumerate()
-        .map(|(i, item)| height_of(item, i, chosen, app.cx.quick.held.as_ref()))
+        .map(|(i, item)| height_of(item, i, chosen, app.cx.quick.held.as_ref(), row))
         .collect();
     (heights, chosen)
 }

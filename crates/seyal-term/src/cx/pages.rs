@@ -10,7 +10,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
@@ -292,11 +292,16 @@ pub(super) struct Host {
 }
 
 /// What the records say about hosts, forwards and grants.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Data {
     pub hosts: Vec<Host>,
     pub forwards: Vec<(String, Vec<Forward>)>,
     pub grants: Value,
+    /// `token.list` answered at least once; until then nothing is said about who has access.
+    pub grants_known: bool,
+    /// Why the hosts or forwards, and the grants, shown are not what Core holds now.
+    pub hosts_problem: Option<String>,
+    pub grants_problem: Option<String>,
 }
 
 struct Activity {
@@ -304,6 +309,7 @@ struct Activity {
     host: Option<String>,
     records: Vec<Record>,
     damaged: u64,
+    problem: Option<String>,
 }
 
 /// A small list over the page: what a `···` offers, or the hosts to pick one from.
@@ -321,6 +327,11 @@ pub(super) struct Popup {
 struct Inner {
     data: Option<Rc<Data>>,
     activity: Option<Rc<Activity>>,
+    /// What is kept is to be read again; it stays shown until that read answers.
+    stale: bool,
+    activity_stale: bool,
+    /// When a read that failed is tried again.
+    retry: Option<Instant>,
     keys: Option<Result<KeyList, String>>,
     shown: Option<Scope>,
     area: UiRect,
@@ -367,8 +378,8 @@ fn launch(app: &mut App, name: &str, params: Value) {
 /// Forgets what was read, so the next look reads it again.
 pub(super) fn changed(app: &mut App) {
     let mut state = app.cx.pages.0.borrow_mut();
-    state.data = None;
-    state.activity = None;
+    state.stale = true;
+    state.activity_stale = true;
     drop(state);
     app.force_dirty = true;
 }
@@ -469,13 +480,24 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
     app.force_dirty = true;
 }
 
-fn read_data(app: &App) -> Data {
-    let list = call(app, "host.list", json!({})).unwrap_or(Value::Null);
-    let users = hosts::hosts_from(&list);
-    let mut data = Data {
-        grants: call(app, "token.list", json!({})).unwrap_or(Value::Null),
-        ..Data::default()
+/// Reads the records. What a failed call would have said is kept from `before`, with why.
+fn read_data(app: &App, before: Option<&Data>) -> Data {
+    let mut data = before.cloned().unwrap_or_default();
+    (data.hosts_problem, data.grants_problem) = (None, None);
+    match call(app, "token.list", json!({})) {
+        Ok(grants) => (data.grants, data.grants_known) = (grants, true),
+        Err(e) => data.grants_problem = Some(super::unread("what agents can reach", &e)),
+    }
+    let list = match call(app, "host.list", json!({})) {
+        Ok(list) => list,
+        Err(e) => {
+            data.hosts_problem = Some(super::unread("your saved hosts", &e));
+            return data;
+        }
     };
+    let users = hosts::hosts_from(&list);
+    let known = std::mem::take(&mut data.forwards);
+    data.hosts.clear();
     for entry in &parse_hosts(&list) {
         let more = users.iter().find(|h| h.id == entry.id);
         data.hosts.push(Host {
@@ -491,8 +513,16 @@ fn read_data(app: &App) -> Data {
         }
         let rules = call(app, "forward.rule_list", json!({"host_id": entry.id}));
         let open = call(app, "forward.list", json!({"host_id": entry.id}));
-        let rows =
-            forwards::parse_rows(&rules.unwrap_or(Value::Null), &open.unwrap_or(Value::Null));
+        let rows = match (rules, open) {
+            (Ok(rules), Ok(open)) => forwards::parse_rows(&rules, &open),
+            (Err(e), _) | (_, Err(e)) => {
+                data.hosts_problem = Some(super::unread("the forwards", &e));
+                known
+                    .iter()
+                    .find(|(id, _)| *id == entry.id)
+                    .map_or_else(Vec::new, |(_, rows)| rows.clone())
+            }
+        };
         if !rows.is_empty() {
             data.forwards.push((entry.id.clone(), rows));
         }
@@ -501,12 +531,34 @@ fn read_data(app: &App) -> Data {
 }
 
 pub(super) fn data(app: &App) -> Rc<Data> {
-    let kept = app.cx.pages.0.borrow().data.clone();
-    kept.unwrap_or_else(|| {
-        let data = Rc::new(read_data(app));
-        app.cx.pages.0.borrow_mut().data = Some(data.clone());
-        data
-    })
+    let (kept, stale) = {
+        let state = app.cx.pages.0.borrow();
+        (state.data.clone(), state.stale)
+    };
+    if let Some(kept) = &kept
+        && !stale
+    {
+        return kept.clone();
+    }
+    let data = Rc::new(read_data(app, kept.as_deref()));
+    let mut state = app.cx.pages.0.borrow_mut();
+    if data.hosts_problem.is_some() || data.grants_problem.is_some() {
+        state.retry = Some(Instant::now() + super::READ_RETRY);
+    }
+    state.data = Some(data.clone());
+    state.stale = false;
+    data
+}
+
+/// A read that failed is due again: the next look makes it.
+pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
+    let due = app.cx.pages.0.borrow().retry;
+    if due.is_some_and(|due| due <= now) {
+        app.cx.pages.0.borrow_mut().retry = None;
+        changed(app);
+        return None;
+    }
+    due
 }
 
 fn caller_param(caller: u8, host: Option<&str>) -> Value {
@@ -541,23 +593,38 @@ fn activity_of(app: &App, host: Option<&str>) -> Rc<Activity> {
         let state = app.cx.pages.0.borrow();
         (state.caller, state.activity.clone())
     };
-    if let Some(kept) = kept
-        && kept.caller == caller
-        && kept.host.as_deref() == host
+    let same = kept.filter(|kept| kept.caller == caller && kept.host.as_deref() == host);
+    if let Some(kept) = &same
+        && !app.cx.pages.0.borrow().activity_stale
     {
-        return kept;
+        return kept.clone();
     }
     let grants = data(app);
     let mut params = caller_param(caller, host);
     params["limit"] = json!(RECORDS);
-    let reply = call(app, "activity.remote_list", params).unwrap_or(Value::Null);
-    let read = Rc::new(Activity {
-        caller,
-        host: host.map(str::to_owned),
-        records: activity::page_lines(&reply, &labels(&grants.grants)),
-        damaged: reply["damaged"].as_u64().unwrap_or(0),
-    });
-    app.cx.pages.0.borrow_mut().activity = Some(read.clone());
+    let read = match call(app, "activity.remote_list", params) {
+        Ok(reply) => Activity {
+            caller,
+            host: host.map(str::to_owned),
+            records: activity::page_lines(&reply, &labels(&grants.grants)),
+            damaged: reply["damaged"].as_u64().unwrap_or(0),
+            problem: None,
+        },
+        Err(e) => {
+            app.cx.pages.0.borrow_mut().retry = Some(Instant::now() + super::READ_RETRY);
+            Activity {
+                caller,
+                host: host.map(str::to_owned),
+                records: same.as_ref().map_or_else(Vec::new, |k| k.records.clone()),
+                damaged: same.as_ref().map_or(0, |k| k.damaged),
+                problem: Some(super::unread("the record of remote activity", &e)),
+            }
+        }
+    };
+    let read = Rc::new(read);
+    let mut state = app.cx.pages.0.borrow_mut();
+    state.activity = Some(read.clone());
+    state.activity_stale = false;
     read
 }
 

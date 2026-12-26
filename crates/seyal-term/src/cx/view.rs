@@ -24,6 +24,8 @@ use crate::app::keyboard;
 
 #[path = "view_a11y.rs"]
 mod a11y;
+#[path = "view_data.rs"]
+mod data;
 #[path = "view_list.rs"]
 mod list;
 #[path = "view_menus.rs"]
@@ -32,6 +34,8 @@ mod menus;
 mod rail;
 #[path = "view_sheets.rs"]
 mod sheets;
+pub(super) use data::{need_keys, tick};
+use data::{read_grants, read_hosts, read_labels, read_setting, read_typed};
 #[cfg(test)]
 #[path = "view_tests.rs"]
 pub(super) mod tests;
@@ -167,6 +171,8 @@ pub(super) struct Label {
 pub(super) struct Data {
     pub hosts: Vec<hosts::Host>,
     pub hosts_known: bool,
+    /// Why something listed is not what Core holds now.
+    pub unread: Option<String>,
     /// What is saved of each host, for the panel.
     pub records: Vec<panel::fields::Record>,
     /// The `token.list` answer the grant counts come from.
@@ -189,7 +195,7 @@ pub(in crate::app) struct State {
     page: Page,
     data: Data,
     /// What is typed in the search field.
-    query: String,
+    pub(in crate::app) query: String,
     cursor: Option<Cursor>,
     /// Hosts selected together; empty when only the cursor is.
     marked: Vec<String>,
@@ -212,6 +218,8 @@ pub(in crate::app) struct State {
     awaiting_contexts: bool,
     awaiting_keys: bool,
     awaiting_config: bool,
+    /// When a failed read is tried again.
+    retry: Option<Instant>,
     /// A typed host on its way to being saved: its id and address.
     saving: Option<(String, String)>,
     #[cfg(test)]
@@ -290,6 +298,11 @@ fn launch(app: &mut App, name: &str, params: Value) {
     app.launch_action(name.to_owned(), params);
 }
 
+/// Shows `why` over the list.
+pub(super) fn report(app: &mut App, why: String) {
+    app.cx.view.error = Some(why);
+}
+
 /// Keeps Core's words for why something did not happen, and says them.
 fn refused(app: &mut App, error: &ErrorBody) {
     let why = panels::plain(&error.message, 300);
@@ -305,142 +318,6 @@ fn show(app: &mut App, params: Value) {
         return;
     }
     app.cx_ask(params);
-}
-
-fn read_hosts(app: &mut App) {
-    let Ok(reply) = call(app, "host.list", json!({})) else {
-        return;
-    };
-    let data = &mut app.cx.view.data;
-    data.hosts = hosts::hosts_from(&reply);
-    data.records = reply
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(panel::fields::record)
-        .collect();
-    data.hosts_known = reply.is_array();
-    data.own_label = reply
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|row| {
-            Some((
-                panels::plain(row["host_id"].as_str()?, 32),
-                panels::plain(row["environment"].as_str()?, 32),
-            ))
-        })
-        .collect();
-    // A group exists only while a host has it.
-    if let Page::Group(key) = &app.cx.view.page
-        && data_known(&app.cx.view.data)
-        && !app
-            .cx
-            .view
-            .data
-            .hosts
-            .iter()
-            .any(|h| list::group_key(h.group.as_deref()) == *key)
-    {
-        app.cx.view.page = Page::All;
-    }
-}
-
-/// Whether there are hosts to judge by.
-fn data_known(data: &Data) -> bool {
-    data.hosts_known && !data.hosts.is_empty()
-}
-
-fn read_typed(app: &mut App) {
-    let reply = call(app, "host.typed_list", json!({}));
-    let data = &mut app.cx.view.data;
-    data.typed_known = reply.is_ok();
-    data.typed = reply.map_or_else(|_| Vec::new(), |v| typed_from(&v));
-}
-
-fn typed_from(reply: &Value) -> Vec<Typed> {
-    let text = |v: &Value, max: usize| {
-        v.as_str()
-            .map(|s| panels::plain(s, max))
-            .filter(|s| !s.is_empty())
-    };
-    reply["hosts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|h| {
-            Some(Typed {
-                id: text(&h["id"], 64)?,
-                display: text(&h["display"], 255)?,
-                key_name: text(&h["key_name"], 96),
-                config_file: text(&h["config_file"], 512)
-                    .map(|p| p.rsplit('/').next().unwrap_or(&p).to_owned()),
-                other_options: h["other_options"] == true,
-                last_ms: h["last_ms"].as_u64().unwrap_or(0),
-            })
-        })
-        .take(256)
-        .collect()
-}
-
-fn read_labels(app: &mut App) {
-    let Ok(reply) = call(app, "connections.environments", json!({})) else {
-        return;
-    };
-    app.cx.view.data.labels = reply["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|l| {
-            let name = panels::plain(l["name"].as_str()?, 32);
-            let display = panels::plain(l["display"].as_str().unwrap_or(""), 32);
-            Some(Label {
-                display: if display.is_empty() {
-                    name.clone()
-                } else {
-                    display
-                },
-                protected: l["protected"] == true,
-                groups: l["groups"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_str)
-                    .map(|g| panels::plain(g, 48))
-                    .collect(),
-                name,
-            })
-        })
-        .take(32)
-        .collect();
-}
-
-fn read_setting(app: &mut App) {
-    if let Ok(reply) = call(
-        app,
-        "settings.get",
-        json!({"key": "connections.remember_typed"}),
-    ) {
-        app.cx.view.data.remember = reply["value"] != false;
-    }
-}
-
-/// How many agent grants are live and name at least one host.
-fn read_grants(app: &mut App) {
-    let reply = call(app, "token.list", json!({}));
-    app.cx.view.data.tokens = reply.clone().unwrap_or(Value::Null);
-    app.cx.view.data.grants = reply.ok().and_then(|reply| {
-        let all = reply.as_array()?;
-        Some(
-            all.iter()
-                .filter(|g| {
-                    g["active"] == true
-                        && g["revoked"] != true
-                        && g["hosts"].as_array().is_some_and(|h| !h.is_empty())
-                })
-                .count(),
-        )
-    });
 }
 
 pub(super) fn opened(app: &mut App) {
@@ -471,8 +348,6 @@ pub(super) fn opened(app: &mut App) {
     }
     app.cx.view.awaiting_contexts = true;
     launch(app, "kube.contexts", json!({}));
-    app.cx.view.awaiting_keys = true;
-    launch(app, "sshkey.list", json!({}));
 
     if let Some(request) = request {
         let view = &mut app.cx.view;
@@ -500,6 +375,9 @@ pub(super) fn opened(app: &mut App) {
         }
         view.panel_up |= request.new_host;
     }
+    if app.cx.view.page == Page::Keys {
+        need_keys(app);
+    }
     if app.cx.view.cursor.is_none() {
         app.cx.view.cursor = list::default_cursor(app);
     }
@@ -523,6 +401,15 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         "sshkey.list" if state.awaiting_keys => {
             state.awaiting_keys = false;
             state.data.keys = value["keys"].as_array().map(Vec::len);
+            if let (Some(install), Some(why)) = (
+                app.cx.sheets.install.as_mut(),
+                value["error"]["message"].as_str(),
+            ) {
+                install.error = Some(format!(
+                    "Could not read your keys: {}",
+                    panels::plain(why, 200)
+                ));
+            }
         }
         IMPORT_DRY_RUN if state.awaiting_config => {
             state.awaiting_config = false;
@@ -885,6 +772,9 @@ fn set_page(app: &mut App, page: Page) {
     view.error = None;
     view.cursor = None;
     app.cx.view.cursor = list::default_cursor(app);
+    if app.cx.view.page == Page::Keys {
+        need_keys(app);
+    }
 }
 
 /// The search changed: the first host that still matches is selected.

@@ -241,7 +241,6 @@ fn command_action(
 /// The default chord of `action` (with `variant`: a split's `dir`, or the `view` of
 /// `connections.show`), found by asking [`command`] itself, so
 /// the table above stays the only source. Fewest modifiers first.
-/// `variant` tells an action's rows apart: a split's `dir`, the `view` of `connections.show`.
 pub(crate) fn default_chord(mac: bool, action: &str, dir: Option<&str>) -> Option<(Mods, Key)> {
     type Entry = (&'static str, Option<&'static str>, Mods, Key);
     static TABLES: [std::sync::OnceLock<Vec<Entry>>; 2] =

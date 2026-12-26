@@ -673,3 +673,30 @@ fn new_host_over_a_page_takes_what_is_typed() {
         assert!(says(&app, "10.0.4.9"), "{page}: and it is read back");
     }
 }
+
+#[test]
+fn return_on_a_dropdown_or_the_disclosure_opens_it_and_saves_nothing() {
+    let added = stub().with("host.add", json!({"host_id": "h9"}));
+    let mut app = typed(added, "ops@10.0.4.9");
+    let press_return = |app: &mut App| {
+        let enter = winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter);
+        app.cx_key(&enter, None);
+    };
+    app.cx.sheets.focus = Some(Ctl::More);
+    press_return(&mut app);
+    assert!(
+        super::new_host::stops(&app).contains(&Ctl::User),
+        "the disclosure opened"
+    );
+    for ctl in [Ctl::Key, Ctl::Environment, Ctl::ThroughPick, Ctl::Group] {
+        app.cx.sheets.focus = Some(ctl);
+        press_return(&mut app);
+        let open = app.cx.sheets.picker.as_ref().map(|p| p.at);
+        assert_eq!(open, Some(ctl));
+        app.cx.sheets.picker = None;
+    }
+    assert!(acted(&app).is_empty(), "nothing was saved or connected");
+    app.cx.sheets.focus = Some(Ctl::Name);
+    press_return(&mut app);
+    assert_eq!(acted(&app), ["host.add", "remote.open_session"]);
+}

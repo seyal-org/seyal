@@ -173,6 +173,8 @@ pub(super) fn opened(app: &mut App) {
     app.cx.sheets.focus = Some(Ctl::Address);
     view::set_focus(app, Column::Panel);
     read(app);
+    // The form has a Key field.
+    view::need_keys(app);
 }
 
 /// Leaves the form for now; what is in it stays.
@@ -537,7 +539,14 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
             view::set_focus(app, Column::List);
         }
         NamedKey::Enter => match focus {
-            Some(Ctl::Cancel) => activate(app, Ctl::Cancel),
+            // A control that opens or chooses something does that; only the text fields and
+            // Save and Connect save the host and connect.
+            Some(
+                ctl @ (Ctl::Cancel | Ctl::More | Ctl::Key | Ctl::Environment | Ctl::ThroughPick),
+            ) => {
+                activate(app, ctl);
+            }
+            Some(Ctl::Group) if !app.cx.sheets.add.draft.group_typed => activate(app, Ctl::Group),
             Some(Ctl::Save) => save(app, false),
             Some(Ctl::Tags) if !app.cx.sheets.add.draft.tag.trim().is_empty() => add_tag(app),
             _ => save(app, true),

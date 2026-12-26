@@ -177,6 +177,7 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
     let view = &app.cx.view;
     let mut out = Vec::new();
     out.extend(view.error.clone().map(Line::Error));
+    out.extend(view.data.unread.clone().map(Line::Error));
     if nothing_saved(app) {
         out.push(Line::Empty);
         return out;
@@ -264,13 +265,46 @@ pub(super) fn hosts_shown(app: &App) -> Vec<String> {
         .collect()
 }
 
-/// The first host or typed host that shows, else the first header.
+/// The row selected while the person has not chosen one: see [`preferred`].
 pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
-    let all = stops(app);
-    all.iter()
-        .find(|c| !matches!(c, Cursor::Header(_)))
-        .or_else(|| all.first())
-        .cloned()
+    preferred(app, &lines(app))
+}
+
+/// Among `lines` as drawn: under a search, the host the text names exactly, else the best
+/// match wherever its group sits (the first drawn among equals), since Return connects to it.
+/// Else the first host or typed host, else the first header.
+fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
+    let query = app.cx.view.query.trim();
+    let rank = |line: &Line| -> Option<u8> {
+        let is = |text: &str| text.eq_ignore_ascii_case(query);
+        match line {
+            Line::Host(h) => {
+                if is(&h.label) || is(&h.address) || is(&h.host) {
+                    return Some(0);
+                }
+                hosts::matches(h, query).map(|rank| rank + 1)
+            }
+            Line::Typed(t) if is(&t.display) => Some(0),
+            // A typed host has no name: it ranks as a saved one matched by its address.
+            Line::Typed(t) => matches_fields(&[&t.display], query).map(|rank| rank + 4),
+            _ => None,
+        }
+    };
+    let rows = || {
+        lines
+            .iter()
+            .filter(|l| !matches!(cursor_of(l), None | Some(Cursor::Header(_))))
+    };
+    let best = if query.is_empty() {
+        None
+    } else {
+        rows()
+            .filter_map(|line| Some((rank(line)?, line)))
+            .min_by_key(|(rank, _)| *rank)
+            .and_then(|(_, line)| cursor_of(line))
+    };
+    best.or_else(|| rows().find_map(cursor_of))
+        .or_else(|| lines.iter().find_map(cursor_of))
 }
 
 /// The cursor, when what it names shows; else the default.
@@ -283,13 +317,7 @@ fn cursor_in(app: &App, lines: &[Line]) -> Option<Cursor> {
     let mut all = lines.iter().filter_map(cursor_of);
     match &app.cx.view.cursor {
         Some(cursor) if all.any(|c| c == *cursor) => Some(cursor.clone()),
-        _ => {
-            let row = lines
-                .iter()
-                .filter_map(cursor_of)
-                .find(|c| !matches!(c, Cursor::Header(_)));
-            row.or_else(|| lines.iter().find_map(cursor_of))
-        }
+        _ => preferred(app, lines),
     }
 }
 

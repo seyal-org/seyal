@@ -574,6 +574,12 @@ pub(in crate::app) struct Active {
     pub menu: Option<Menu>,
     /// `N more` was pressed.
     pub expanded: bool,
+    /// The row the palette's list selected by itself; another one is the person's choice.
+    pub defaulted: Option<usize>,
+    /// Wheel travel over the palette not yet a whole row.
+    pub wheel: f32,
+    /// Why the contexts listed are not what the kubeconfig holds now.
+    pub contexts_problem: Option<String>,
     pub rules: Vec<Rule>,
     /// The palette's lists were read since it opened.
     pub loaded: bool,

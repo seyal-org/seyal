@@ -57,6 +57,8 @@ const WHEEL_LINE: f32 = 40.0;
 const IMPORT_DRY_RUN: &str = "host.import_ssh_config";
 /// How long a read of the config serves a search before typing reads it again.
 const CONFIG_FRESH: Duration = Duration::from_secs(300);
+/// How soon a read the busy service refused is asked again.
+const READ_AGAIN: Duration = Duration::from_millis(30);
 
 #[derive(Default)]
 pub(in crate::app) struct State {
@@ -64,8 +66,17 @@ pub(in crate::app) struct State {
     pub field: String,
     data: Data,
     read: Read,
-    /// `host.read_address` asks not yet answered; only the last answer is for what is typed.
-    reads: usize,
+    /// The text `read` answers for.
+    read_for: Option<String>,
+    /// The card asked for a Kubernetes pane and waits for the answer.
+    opening_kube: bool,
+    /// A Return pressed while the busy service had not read this text yet: it is acted on once
+    /// that very text is read, and forgotten at any edit, Esc or move of the selection.
+    return_for: Option<(String, How)>,
+    /// When hosts that could not be read are read again.
+    retry: Option<Instant>,
+    /// The service was busy when the address was to be read: it is asked again then.
+    read_due: Option<Instant>,
     awaiting_contexts: bool,
     /// Dry runs of the config not yet answered, and when the last one was asked.
     config_reads: usize,
@@ -153,15 +164,25 @@ fn focus_pane(app: &mut App, pane: &str) {
 }
 
 fn read_hosts(app: &mut App) {
-    if let Ok(list) = call(app, "host.list", json!({})) {
-        app.cx.quick.data.hosts = hosts::hosts_from(&list);
+    match call(app, "host.list", json!({})) {
+        Ok(list) => {
+            app.cx.quick.data.hosts = hosts::hosts_from(&list);
+            app.cx.quick.data.unread = None;
+            app.cx.quick.retry = None;
+        }
+        // The hosts read before stay, and the card says why it could not read them again.
+        Err(e) => {
+            app.cx.quick.data.unread = Some(super::unread("your saved hosts", &e));
+            app.cx.quick.retry = Some(Instant::now() + super::READ_RETRY);
+        }
     }
     announce_troubles(app);
 }
 
 fn read_typed(app: &mut App) {
-    let typed = call(app, "host.typed_list", json!({}));
-    app.cx.quick.data.typed = typed.map_or_else(|_| Vec::new(), |v| rows::typed_from(&v));
+    if let Ok(typed) = call(app, "host.typed_list", json!({})) {
+        app.cx.quick.data.typed = rows::typed_from(&typed);
+    }
 }
 
 fn read_config(app: &mut App) {
@@ -178,7 +199,6 @@ pub(super) fn opened(app: &mut App) {
         field: text.unwrap_or_default(),
         announced: before.announced,
         saving: before.saving,
-        reads: before.reads,
         config_reads: before.config_reads,
         config_at: before.config_at,
         opening: true,
@@ -186,6 +206,11 @@ pub(super) fn opened(app: &mut App) {
         stub: before.stub,
         ..State::default()
     };
+    // What was read before stands until it is read again.
+    app.cx.quick.data.hosts = before.data.hosts;
+    app.cx.quick.data.typed = before.data.typed;
+    app.cx.quick.data.kube = before.data.kube;
+    app.cx.quick.data.contexts = before.data.contexts;
     app.cx.quick.data.config = before.data.config;
     app.cx.quick.data.config_path = before.data.config_path;
     app.cx.quick.data.reading_config = before.data.reading_config;
@@ -206,7 +231,7 @@ pub(super) fn opened(app: &mut App) {
     }
     app.cx.quick.awaiting_contexts = true;
     launch(app, "kube.contexts", json!({}));
-    if app.cx.quick.data.hosts.is_empty() {
+    if app.cx.quick.data.hosts.is_empty() && app.cx.quick.data.unread.is_none() {
         // Nothing read earlier stands in while the file is read again.
         app.cx.quick.data.config.clear();
         read_config(app);
@@ -226,14 +251,86 @@ fn check_connected(app: &mut App) {
     }
 }
 
+/// Reads what is typed as an address. Core runs nothing and reads no file for it, so it is
+/// asked at once: an answer is always for the text it was asked about.
 fn read_address(app: &mut App) {
     let text = flow::field(app).trim().to_owned();
     app.cx.quick.read = Read::Nothing;
+    app.cx.quick.read_for = None;
+    app.cx.quick.read_due = None;
+    if app
+        .cx
+        .quick
+        .return_for
+        .as_ref()
+        .is_some_and(|(asked, _)| *asked != text)
+    {
+        app.cx.quick.return_for = None;
+    }
     if text.is_empty() {
         return;
     }
-    app.cx.quick.reads += 1;
-    launch(app, "host.read_address", json!({"text": text}));
+    let reply = match call(app, "host.read_address", json!({"text": text})) {
+        Ok(reply) => reply,
+        Err(e) if e.code == "busy" => {
+            app.cx.quick.read_due = Some(Instant::now() + READ_AGAIN);
+            return;
+        }
+        Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
+    };
+    app.cx.quick.read = rows::address_from(&reply);
+    app.cx.quick.read_for = Some(text);
+}
+
+/// Remembers a Return that found nothing to act on because the text is still to be read.
+fn hold_return(app: &mut App, how: How) {
+    if app.cx.quick.read_due.is_some() {
+        let text = flow::field(app).trim().to_owned();
+        app.cx.quick.return_for = Some((text, how));
+    }
+}
+
+fn press_held_return(app: &mut App) {
+    let text = flow::field(app).trim().to_owned();
+    if app.cx.quick.read_for.as_ref() != Some(&text) {
+        return;
+    }
+    let Some((asked, how)) = app.cx.quick.return_for.take() else {
+        return;
+    };
+    if asked != text {
+        return;
+    }
+    if app.overlay == Overlay::Palette {
+        flow::run_selected(app, how);
+    } else if app.overlay == Overlay::QuickConnect && app.cx_open() {
+        let items = items(app);
+        let target = selected(app, &items).map(|(_, row)| row.target.clone());
+        if let Some(target) = target {
+            connect(app, &target, how);
+        }
+    }
+}
+
+/// Asks again for an address the busy service did not read; returns when to look next.
+pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
+    if app.cx.quick.read_due.is_some_and(|due| due <= now) {
+        read_address(app);
+        flow::refresh(app);
+        press_held_return(app);
+    }
+    if app.cx.quick.retry.is_some_and(|due| due <= now) {
+        app.cx.quick.retry = None;
+        if app.cx_open() && app.overlay == Overlay::QuickConnect {
+            read_hosts(app);
+            read_typed(app);
+            app.force_dirty = true;
+        }
+    }
+    [app.cx.quick.read_due, app.cx.quick.retry]
+        .into_iter()
+        .flatten()
+        .min()
 }
 
 /// A reply to one of the slow reads. True when it was one of this card's, which is then shown
@@ -241,21 +338,22 @@ fn read_address(app: &mut App) {
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     let state = &mut app.cx.quick;
     match name {
-        "host.read_address" if state.reads > 0 => {
-            state.reads -= 1;
-            let last = state.reads == 0;
-            if last && !flow::field(app).trim().is_empty() {
-                app.cx.quick.read = rows::address_from(value);
-            }
+        "kube.open_pane" if state.opening_kube => {
+            state.opening_kube = false;
+            act::opened_kube(app, name, value);
         }
         "kube.contexts" if state.awaiting_contexts => {
             state.awaiting_contexts = false;
-            state.data.kube = rows::recent_contexts(value);
+            if value.get("error").is_none() {
+                state.data.kube = rows::recent_contexts(value);
+            }
         }
         IMPORT_DRY_RUN if state.config_reads > 0 => {
             state.config_reads -= 1;
             if state.config_reads == 0 {
                 state.data.reading_config = false;
+                // Config rows are extras under what was typed, so a failed read lists none and
+                // claims nothing; it is not remembered as read, and is made again shortly.
                 state.data.config = rows::config_from(value);
                 let home = std::env::var("HOME").ok();
                 state.data.config_path = rows::home_as_tilde(
@@ -264,12 +362,13 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 );
                 // No config file is not a failure: the card then says how to start. A search
                 // among saved hosts says nothing either.
-                if value.get("error").is_some()
-                    && value["error"]["code"] != "not_found"
-                    && state.data.hosts.is_empty()
-                {
-                    let message = value["error"]["message"].as_str().unwrap_or("");
-                    state.error = Some(panels::plain(message, 200));
+                if value.get("error").is_some() && value["error"]["code"] != "not_found" {
+                    if state.data.hosts.is_empty() {
+                        let message = value["error"]["message"].as_str().unwrap_or("");
+                        state.error = Some(panels::plain(message, 200));
+                    }
+                    // Not at once: with no worker the answer arrives inside the ask.
+                    state.config_at = Instant::now().checked_sub(CONFIG_FRESH - super::READ_RETRY);
                 }
             }
         }
@@ -380,19 +479,29 @@ fn items(app: &App) -> Vec<Item> {
     }
 }
 
-/// The selected row and its line: the one chosen, else the saved host the typed address names,
-/// else the first.
+/// The selected row and its line: the one the person chose, else what [`rows::default_row`]
+/// says Return may act on. `None` while it may act on nothing.
 fn selected<'a>(app: &App, items: &'a [Item]) -> Option<(usize, &'a Row)> {
     let state = &app.cx.quick;
-    let named = match &state.read {
-        Read::Is(address) => address.saved_host_id.clone().map(Target::Host),
-        _ => None,
+    state
+        .picked
+        .as_ref()
+        .and_then(|target| rows::rows(items).find(|(_, row)| row.target == *target))
+        .or_else(|| {
+            let line = default_line(app, items)?;
+            rows::rows(items).find(|(at, _)| *at == line)
+        })
+}
+
+fn default_line(app: &App, items: &[Item]) -> Option<usize> {
+    let state = &app.cx.quick;
+    let query = flow::field(app);
+    let current = state.read_for.as_deref() == Some(query.trim());
+    let data = Data {
+        hosts: current_hosts(app),
+        ..state.data.clone()
     };
-    [state.picked.as_ref(), named.as_ref()]
-        .into_iter()
-        .flatten()
-        .find_map(|target| rows::rows(items).find(|(_, row)| row.target == *target))
-        .or_else(|| rows::rows(items).next())
+    rows::default_row(items, &data, query, &state.read, current)
 }
 
 fn announce_troubles(app: &mut App) {
@@ -409,16 +518,23 @@ fn announce_troubles(app: &mut App) {
 }
 
 fn select_step(app: &mut App, down: bool) {
+    app.cx.quick.return_for = None;
     let items = items(app);
     let list: Vec<(usize, &Row)> = rows::rows(&items).collect();
-    let Some((line, _)) = selected(app, &items) else {
+    if list.is_empty() {
         return;
-    };
-    let at = list.iter().position(|(l, _)| *l == line).unwrap_or(0);
-    let next = if down {
-        (at + 1).min(list.len() - 1)
-    } else {
-        at.saturating_sub(1)
+    }
+    let next = match selected(app, &items) {
+        Some((line, _)) => {
+            let at = list.iter().position(|(l, _)| *l == line).unwrap_or(0);
+            if down {
+                (at + 1).min(list.len() - 1)
+            } else {
+                at.saturating_sub(1)
+            }
+        }
+        // Return may act on nothing yet: the first arrow chooses a row.
+        None => 0,
     };
     app.cx.quick.picked = list.get(next).map(|(_, row)| row.target.clone());
     app.cx.quick.focus = None;
@@ -462,14 +578,6 @@ fn tab_key(app: &mut App, back: bool) {
 
 fn enter(app: &mut App) {
     let items = items(app);
-    let Some((_, row)) = selected(app, &items) else {
-        return;
-    };
-    let target = row.target.clone();
-    if let Some(button) = app.cx.quick.focus.and_then(|at| row.buttons.get(at)) {
-        press_button(app, &target, *button);
-        return;
-    }
     let how = if app.modifiers.alt_key() {
         How::SplitRight
     } else if primary(app) {
@@ -477,6 +585,14 @@ fn enter(app: &mut App) {
     } else {
         How::Return
     };
+    let Some((_, row)) = selected(app, &items) else {
+        return hold_return(app, how);
+    };
+    let target = row.target.clone();
+    if let Some(button) = app.cx.quick.focus.and_then(|at| row.buttons.get(at)) {
+        press_button(app, &target, *button);
+        return;
+    }
     connect(app, &target, how);
 }
 
@@ -601,6 +717,7 @@ pub(super) fn hover(app: &mut App) {
         }
         app.cx.quick.picked = Some(target);
         app.cx.quick.focus = None;
+        app.cx.quick.return_for = None;
     }
     app.force_dirty = true;
 }

@@ -535,6 +535,30 @@ fn draw_link(
     }
 }
 
+/// How far apart the lines of `Read as` chips are.
+pub(super) const CHIP_LINE: f32 = 26.0;
+
+/// Where each `Read as` chip goes in a line `w` wide: `[left, top, width]`, from the line's own
+/// corner. Chips that do not fit go on a further line: none is ever left out, since they are
+/// what a person checks before running a pasted command.
+pub(super) fn chip_places(chips: &[String], w: f32) -> Vec<[f32; 3]> {
+    let start = 16.0 + kit::text_width(READ_AS, 12.0);
+    let room = (w - 6.0 - start).max(40.0);
+    let (mut left, mut top) = (start, 0.0);
+    chips
+        .iter()
+        .map(|chip| {
+            let width = (kit::text_width(chip, 11.5) + 14.0).min(room);
+            if left > start && left + width > start + room {
+                (left, top) = (start, top + CHIP_LINE);
+            }
+            let place = [left, top, width];
+            left += width + 6.0;
+            place
+        })
+        .collect()
+}
+
 pub(in crate::app) fn draw_line(
     app: &App,
     scene: &mut UiScene,
@@ -580,27 +604,22 @@ pub(in crate::app) fn draw_line(
                 second,
                 Weight::Regular,
             );
-            let mut left = x + 16.0 + kit::text_width(READ_AS, 12.0);
-            for chip in chips {
-                let width = kit::text_width(chip, 11.5) + 14.0;
-                if left + width > x + w - 6.0 {
-                    break;
-                }
+            for (chip, [left, top, width]) in chips.iter().zip(chip_places(chips, w)) {
+                let [left, top] = [x + left, y + top];
                 fill(
                     scene,
-                    [left, y + 5.0, width, 22.0],
+                    [left, top + 5.0, width, 22.0],
                     6.0,
                     tokens::field(colors.dark),
                 );
                 words(
                     scene,
-                    [left + 7.0, y + 6.0, width - 7.0, 20.0],
-                    chip.clone(),
+                    [left + 7.0, top + 6.0, width - 7.0, 20.0],
+                    kit::fit_end(chip, 11.5, Weight::Regular, width - 14.0),
                     11.5,
                     second,
                     Weight::Regular,
                 );
-                left += width + 6.0;
             }
         }
         Item::Message(text) => words(

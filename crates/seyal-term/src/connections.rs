@@ -179,7 +179,10 @@ impl App {
     }
 
     pub(super) fn refresh_hosts(&mut self) {
-        let list = self.call("host.list", json!({}));
+        // A read that failed keeps what was known: the next event reads again.
+        let Ok(list) = self.rt.call("host.list", json!({})) else {
+            return;
+        };
         self.conn.hosts = parse_hosts(&list);
         self.force_dirty = true;
     }

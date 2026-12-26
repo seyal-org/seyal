@@ -910,6 +910,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .needs_pulse_tick(now)

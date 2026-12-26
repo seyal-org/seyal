@@ -23,6 +23,9 @@ use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
 use crate::app::tokens;
 
+#[path = "kube_a11y.rs"]
+mod a11y;
+pub(super) use a11y::{accessible, accessible_click};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
 mod tests;
@@ -30,6 +33,8 @@ mod tests;
 pub(in crate::app) const CAPTION: &str = "Contexts in your kubeconfig";
 pub(in crate::app) const READING: &str = "Reading your kubeconfig\u{2026}";
 pub(in crate::app) const NONE_TITLE: &str = "No Kubernetes contexts";
+/// With no kubectl to read them, nothing is known about the contexts.
+pub(in crate::app) const NO_KUBECTL: &str = "kubectl was not found";
 pub(in crate::app) const NONE_DETAIL: &str = "Seyal reads the contexts in your kubeconfig with your own kubectl. Nothing is called until you ask.";
 pub(in crate::app) const NAMESPACE_RULE: &str = "A namespace is lowercase letters, digits and -.";
 pub(in crate::app) const OPEN_SHELL: &str = "Open Shell";
@@ -85,11 +90,14 @@ struct Recent {
 struct Inner {
     contexts: Option<Vec<Context>>,
     problem: Option<String>,
+    /// The last read failed because there is no kubectl to run.
+    missing: bool,
     recent: Vec<Recent>,
     labels: Option<Vec<(String, EnvTag)>>,
     selected: Option<String>,
-    /// What is typed in the namespace field, when it is not the context's own.
-    typed: Option<String>,
+    /// What is typed in the namespace field, when it is not the context's own, with the
+    /// context it was typed for: it is never used for another one.
+    typed: Option<(String, String)>,
     error: Option<&'static str>,
     suggesting: Option<usize>,
     pods: Option<Pods>,
@@ -166,6 +174,16 @@ fn take_contexts(app: &App, value: &Value) {
         Some(panels::plain(said, 200))
     });
     let mut state = app.cx.kube.0.borrow_mut();
+    // Core's words for a program the system does not have.
+    state.missing = value["error"]["code"] == "unavailable"
+        && value["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("(os error 2)"));
+    // A read that failed replaces nothing that was read before.
+    if value.get("error").is_some() && state.contexts.as_ref().is_some_and(|c| !c.is_empty()) {
+        state.problem = problem;
+        return;
+    }
     state.contexts = Some(listing.contexts);
     state.problem = problem;
     state.recent = recent;
@@ -205,6 +223,18 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         }
         None => (read.rows, read.omitted) = pods::page_rows(value, now),
     }
+    if value.get("error").is_some() {
+        // The pods listed before stay under the reason the new read failed.
+        let state = app.cx.kube.0.borrow();
+        if let Some(before) = state
+            .pods
+            .as_ref()
+            .filter(|p| p.context == read.context && p.namespace == read.namespace)
+        {
+            read.rows.clone_from(&before.rows);
+            read.omitted = before.omitted;
+        }
+    }
     {
         let mut state = app.cx.kube.0.borrow_mut();
         state.pod = state.pod.min(read.rows.len().saturating_sub(1));
@@ -217,11 +247,26 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     true
 }
 
+fn none_title(app: &App) -> &'static str {
+    if app.cx.kube.0.borrow().missing {
+        NO_KUBECTL
+    } else {
+        NONE_TITLE
+    }
+}
+
 fn labels(app: &App) -> Vec<(String, EnvTag)> {
     if let Some(labels) = app.cx.kube.0.borrow().labels.clone() {
         return labels;
     }
-    let reply = call(app, "connections.environments", json!({})).unwrap_or(Value::Null);
+    // A failed read is not kept: the next look asks again, and says so.
+    let reply = match call(app, "connections.environments", json!({})) {
+        Ok(reply) => reply,
+        Err(e) => {
+            app.cx.kube.0.borrow_mut().problem = Some(super::unread("the environment labels", &e));
+            return Vec::new();
+        }
+    };
     let labels: Vec<(String, EnvTag)> = reply["labels"]
         .as_array()
         .into_iter()
@@ -251,7 +296,12 @@ fn shown(app: &App) -> Vec<Context> {
         .contexts
         .iter()
         .flatten()
-        .filter(|c| query.is_empty() || c.name.to_lowercase().contains(&query))
+        .filter(|c| {
+            [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|word| word.to_lowercase().contains(&query))
+        })
         .cloned()
         .collect()
 }
@@ -295,7 +345,9 @@ fn namespace(app: &App, context: &Context) -> String {
         .0
         .borrow()
         .typed
-        .clone()
+        .as_ref()
+        .filter(|(of, _)| *of == context.name)
+        .map(|(_, value)| value.clone())
         .unwrap_or_else(|| own_namespace(context).to_owned())
 }
 
@@ -937,7 +989,14 @@ pub(super) fn draw(
             words(scene, rect, value, size, color, weight);
         };
         let top = y + (h * 0.3).min(160.0);
-        centred(scene, top, NONE_TITLE, 14.0, colors.text, Weight::Semibold);
+        centred(
+            scene,
+            top,
+            none_title(app),
+            14.0,
+            colors.text,
+            Weight::Semibold,
+        );
         let mut lines = kit::wrap_lines(NONE_DETAIL, wide, 12.0, 4);
         lines.extend(
             problem
@@ -1171,12 +1230,13 @@ fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
 }
 
 fn pick(app: &mut App, name: Option<String>) {
+    let context = selected(app).map(|c| c.name);
     {
         let mut state = app.cx.kube.0.borrow_mut();
         state.suggesting = None;
         state.error = None;
-        if name.is_some() {
-            state.typed = name;
+        if let Some(picked) = context.zip(name) {
+            state.typed = Some(picked);
         }
     }
     redraw(app);
@@ -1231,7 +1291,7 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
             let mut value = namespace(app, &context);
             value.pop();
             let mut state = app.cx.kube.0.borrow_mut();
-            state.typed = Some(value);
+            state.typed = Some((context.name, value));
             state.error = None;
         }
         WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
@@ -1252,7 +1312,15 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
         return false;
     };
     // The first key replaces the value the field started with.
-    let fresh = app.cx.kube.0.borrow().typed.is_none();
+    let typed_here = app
+        .cx
+        .kube
+        .0
+        .borrow()
+        .typed
+        .as_ref()
+        .is_some_and(|t| t.0 == context.name);
+    let fresh = !typed_here;
     let mut value = if fresh {
         String::new()
     } else {
@@ -1261,7 +1329,7 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     let room = 63_usize.saturating_sub(value.chars().count());
     value.extend(line.chars().take(room));
     let mut state = app.cx.kube.0.borrow_mut();
-    state.typed = Some(value);
+    state.typed = Some((context.name, value));
     state.error = None;
     state.suggesting = None;
     drop(state);
@@ -1346,132 +1414,6 @@ pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool
         } else {
             let most = (count as f32 * ROW - (area[3] - 34.0)).max(0.0);
             state.list_first = (state.list_first + travel).clamp(0.0, most);
-        }
-    }
-    redraw(app);
-    true
-}
-
-// ---------------------------------------------------------------- what a screen reader is told
-
-/// What a press on a node does.
-#[derive(Clone, Debug, PartialEq)]
-enum Node {
-    None,
-    Context(String),
-    Namespace,
-    Open,
-    Load,
-    Pod(usize, Option<Act>),
-}
-
-fn nodes(app: &App) -> Vec<(Node, String, bool)> {
-    let mut out = vec![(Node::None, "Kubernetes, heading".to_owned(), false)];
-    let listed = app.cx.kube.0.borrow().contexts.clone();
-    let mut say = |node: Node, words: String, on: bool| out.push((node, words, on));
-    let Some(listed) = listed else {
-        say(Node::None, READING.to_owned(), false);
-        return out;
-    };
-    if listed.is_empty() {
-        say(Node::None, format!("{NONE_TITLE}. {NONE_DETAIL}"), false);
-        return out;
-    }
-    let labels = labels(app);
-    let here = selected(app);
-    let (focus, pod) = {
-        let s = app.cx.kube.0.borrow();
-        (s.focus, s.pod)
-    };
-    say(Node::None, format!("{CAPTION}, list"), false);
-    for context in shown(app) {
-        let mut words = format!("{}, namespace {}", context.name, own_namespace(&context));
-        if let Some(tag) = tag_of(&labels, &context.name) {
-            words.push_str(&format!(", {}", tag.words()));
-        }
-        if context.current {
-            words.push_str(", your default");
-        }
-        let on = here.as_ref().is_some_and(|c| c.name == context.name);
-        say(
-            Node::Context(context.name.clone()),
-            words,
-            on && focus == Focus::List,
-        );
-    }
-    let Some(context) = here else {
-        return out;
-    };
-    let value = namespace(app, &context);
-    let mut field = format!("Namespace, text field: {value}");
-    if app.cx.kube.0.borrow().error.is_some() {
-        field = format!("Namespace, invalid. {NAMESPACE_RULE}");
-    }
-    say(Node::Namespace, field, focus == Focus::Namespace);
-    say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
-    let read = pods_of(app, &context);
-    say(
-        Node::None,
-        format!("{}, heading", heading(read.as_ref())),
-        false,
-    );
-    let label = if read.is_some() { REFRESH } else { SHOW_PODS };
-    say(Node::Load, label.to_owned(), focus == Focus::Load);
-    let Some(read) = read else {
-        return out;
-    };
-    if let Some(problem) = &read.problem {
-        say(Node::None, problem.clone(), false);
-    }
-    for (i, row) in read.rows.iter().enumerate() {
-        let words = format!("{}, {}", row.name, pod_line(row).replace(" \u{b7}", ","));
-        let lit = i == pod && matches!(focus, Focus::Pods(_));
-        say(Node::Pod(i, None), words, lit);
-        if i == pod {
-            for (k, act) in pods::ACTS.iter().enumerate() {
-                let label = act.label().trim_end_matches('\u{2026}');
-                say(
-                    Node::Pod(i, Some(*act)),
-                    format!("{label}: {}", row.name),
-                    focus == Focus::Pods(k),
-                );
-            }
-        }
-    }
-    if read.omitted > 0 {
-        say(Node::None, omitted_words(read.omitted), false);
-    }
-    out
-}
-
-pub(super) fn accessible(app: &App, _page: Page) -> Vec<(u64, String, bool)> {
-    follow_search(app);
-    nodes(app)
-        .into_iter()
-        .map(|(_, words, on)| (0, words, on))
-        .collect()
-}
-
-/// A screen reader's press on the `at`th node of [`accessible`].
-pub(super) fn accessible_click(app: &mut App, at: usize) -> bool {
-    let Some((node, ..)) = nodes(app).into_iter().nth(at) else {
-        return true;
-    };
-    match node {
-        Node::None => return true,
-        Node::Context(name) => {
-            choose(app, &name);
-            focus_on(app, Focus::List);
-        }
-        Node::Namespace => focus_on(app, Focus::Namespace),
-        Node::Open => open_shell(app, false),
-        Node::Load => load(app),
-        Node::Pod(i, act) => {
-            app.cx.kube.0.borrow_mut().pod = i;
-            focus_on(app, Focus::Pods(0));
-            if let Some(act) = act {
-                run(app, act, false);
-            }
         }
     }
     redraw(app);

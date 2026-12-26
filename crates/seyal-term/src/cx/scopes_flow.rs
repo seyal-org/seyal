@@ -37,12 +37,14 @@ fn set_field(app: &mut App, text: String) {
     }
 }
 
-pub(super) fn words(app: &mut App) -> &scopes::Scopes {
-    if app.scopes.words.is_none() {
-        let reply = call(app, "palette.scopes", json!({})).unwrap_or(Value::Null);
+/// The words that apply now. A read that failed is not kept: the next one asks again.
+pub(super) fn words(app: &mut App) -> scopes::Scopes {
+    if app.scopes.words.is_none()
+        && let Ok(reply) = call(app, "palette.scopes", json!({}))
+    {
         app.scopes.words = Some(scopes::Scopes::from_reply(&reply));
     }
-    app.scopes.words.get_or_insert_default()
+    app.scopes.words.clone().unwrap_or_default()
 }
 
 /// The scope whose word is all the field holds, while no pill is in.
@@ -69,6 +71,7 @@ fn load(app: &mut App) {
     app.scopes.loaded = true;
     app.cx.quick.picked = None;
     app.cx.quick.read = rows::Read::Nothing;
+    app.cx.quick.return_for = None;
     app.cx.quick.error = None;
     load_hosts(app);
     super::read_typed(app);
@@ -84,9 +87,13 @@ fn load_hosts(app: &mut App) {
     if app.scopes.hosts_read {
         return;
     }
-    app.scopes.hosts_read = true;
-    if let Ok(list) = call(app, "host.list", json!({})) {
-        app.cx.quick.data.hosts = hosts::hosts_from(&list);
+    match call(app, "host.list", json!({})) {
+        Ok(list) => {
+            app.scopes.hosts_read = true;
+            app.cx.quick.data.hosts = hosts::hosts_from(&list);
+            app.cx.quick.data.unread = None;
+        }
+        Err(e) => app.cx.quick.data.unread = Some(super::super::unread("your saved hosts", &e)),
     }
     if let Ok(reply) = call(app, "connections.environments", json!({})) {
         app.cx.quick.data.contexts = rows::context_labels(&reply);
@@ -112,11 +119,20 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
         only: Some(Only::UnderOffer),
         ..Data::default()
     };
-    let leads = data
-        .hosts
-        .iter()
-        .any(|h| h.label.to_lowercase().starts_with(&query));
-    let list = rows::build(&data, &query, &rows::Read::Nothing, &[], now());
+    let mut list = rows::build(&data, &query, &rows::Read::Nothing, &[], now());
+    // These rows can be the default, so Return must not open another machine than one typed in
+    // full: the host named exactly leads, and a full address that names none lists no host
+    // where nothing else would be ahead of it.
+    let named = rows::named_first(&mut list, &data, &query);
+    if !named && rows::is_full(&query) && commands.is_empty() {
+        return;
+    }
+    let leads = named
+        || !rows::is_full(&query)
+            && data
+                .hosts
+                .iter()
+                .any(|h| h.label.to_lowercase().starts_with(&query));
     let at = if leads {
         0
     } else {
@@ -169,11 +185,18 @@ pub(super) fn level_items(app: &App, level: &Level) -> Option<Vec<Item>> {
             let now = host_now(app, host_id);
             scopes::action_items(kit::MAC, menu, &now, app.scopes.expanded, query)
         }
-        Level::Contexts => scopes::context_items(
-            app.scopes.contexts.as_deref(),
-            &app.cx.quick.data.contexts,
-            query,
-        ),
+        Level::Contexts => {
+            let listed = app.scopes.contexts.as_deref();
+            match &app.scopes.contexts_problem {
+                Some(why) if listed.is_none() => vec![Item::Message(why.clone())],
+                problem => {
+                    let mut list =
+                        scopes::context_items(listed, &app.cx.quick.data.contexts, query);
+                    list.extend(problem.clone().map(Item::Message));
+                    list
+                }
+            }
+        }
         Level::Namespaces { context } => {
             let default = app
                 .scopes
@@ -368,6 +391,10 @@ fn push(app: &mut App, title: &str, level: Level, rest: String) {
     } else {
         String::new()
     };
+    if level == Level::Contexts && app.scopes.contexts_problem.take().is_some() {
+        app.cx.quick.awaiting_contexts = true;
+        launch(app, "kube.contexts", json!({}));
+    }
     app.scopes.pills.push(title, level, before);
     set_field(app, rest);
     entered(app);
@@ -502,8 +529,13 @@ fn open_forward(app: &mut App, id: &str) {
 }
 
 fn read_rules(app: &mut App, host: &str) {
-    let reply = call(app, "forward.rule_list", json!({"host_id": host}));
-    app.scopes.rules = reply.map_or_else(|_| Vec::new(), |v| scopes::rules_from(&v));
+    match call(app, "forward.rule_list", json!({"host_id": host})) {
+        Ok(reply) => app.scopes.rules = scopes::rules_from(&reply),
+        Err(e) => {
+            let why = super::super::unread("the saved forwards", &e);
+            app.failed("Couldn\u{2019}t list the forwards", why);
+        }
+    }
 }
 
 // ---------------------------------------------------------------- what a row does
@@ -693,6 +725,8 @@ fn run_in_palette(app: &mut App, target: &Target, how: How) {
 
 // ---------------------------------------------------------------- the palette's rows
 
+const READ_AS_CHARS: usize = 56;
+
 fn row_value(at: usize, row: &Row, section: &str) -> Value {
     let mut detail = vec![row.subtitle.clone()];
     detail.extend(row.env.as_ref().map(|e| e.words()));
@@ -717,14 +751,37 @@ fn values(list: &[Item]) -> Vec<Value> {
             Item::ConfigCaption(_) => FROM_CONFIG.clone_into(&mut section),
             Item::Row(row) => out.push(row_value(at, row, &section)),
             Item::Message(text) => out.push(note(text.clone(), &section)),
+            // A note is one line: a long reading takes more than one rather than be cut.
             Item::ReadAs(chips) => {
-                out.push(note(format!("Read as {}", chips.join(", ")), &section));
+                for line in read_as_lines(chips) {
+                    out.push(note(line, &section));
+                }
             }
             Item::Reading => out.push(note(rows::READING.to_owned(), &section)),
             Item::Rule | Item::Note | Item::Empty => {}
         }
     }
     out
+}
+
+/// The `Read as` chips as lines short enough for the narrowest palette.
+fn read_as_lines(chips: &[String]) -> Vec<String> {
+    let mut lines = vec!["Read as".to_owned()];
+    for chip in chips {
+        let last = lines.len() - 1;
+        let line = &mut lines[last];
+        if line == "Read as" {
+            line.push(' ');
+        } else if line.chars().count() + chip.chars().count() > READ_AS_CHARS {
+            line.push(',');
+            lines.push(chip.clone());
+            continue;
+        } else {
+            line.push_str(", ");
+        }
+        line.push_str(chip);
+    }
+    lines
 }
 
 /// The item of the palette's row `index`.
@@ -738,7 +795,8 @@ pub(super) fn row_at(app: &App, index: usize) -> Option<&Row> {
 
 /// Lists the pill's level in the palette. `keep` holds the selection on the same row.
 fn rebuild(app: &mut App, keep: bool) {
-    let selected = keep
+    // Only a row the person moved to is held: the default is chosen again.
+    let selected = (keep && app.scopes.defaulted != Some(app.selected))
         .then(|| row_at(app, app.selected).map(|r| r.target.clone()))
         .flatten();
     let list = items(app);
@@ -748,19 +806,15 @@ fn rebuild(app: &mut App, keep: bool) {
     }
     app.scopes.items = list;
     app.filtered = filtered;
-    let named = match &app.cx.quick.read {
-        rows::Read::Is(address) => address.saved_host_id.clone().map(Target::Host),
-        _ => None,
-    };
     let find = |target: &Target| {
         (0..app.filtered.len()).find(|i| row_at(app, *i).is_some_and(|r| r.target == *target))
     };
-    app.selected = selected
-        .as_ref()
-        .and_then(find)
-        .or_else(|| named.as_ref().and_then(find))
-        .or_else(|| (0..app.filtered.len()).find(|i| row_at(app, *i).is_some()))
-        .unwrap_or(0);
+    let default = super::default_line(app, &app.scopes.items)
+        .and_then(|line| (0..app.filtered.len()).find(|i| app.filtered[*i]["pill_row"] == line));
+    // Past the last row nothing is selected, and Return does nothing.
+    let none = app.filtered.len();
+    app.selected = selected.as_ref().and_then(find).or(default).unwrap_or(none);
+    app.scopes.defaulted = Some(default.unwrap_or(none));
 }
 
 /// What is listed may have changed: a read answered.
@@ -817,6 +871,23 @@ fn how(app: &App) -> How {
 fn space(key: &WinitKey) -> bool {
     matches!(key, WinitKey::Named(NamedKey::Space))
         || matches!(key, WinitKey::Character(c) if c.as_str() == " ")
+}
+
+/// Holds a Return until the text is read; false when it is not waiting for that.
+fn held(app: &mut App) -> bool {
+    if app.cx.quick.read_due.is_none() {
+        return false;
+    }
+    let how = how(app);
+    super::hold_return(app, how);
+    true
+}
+
+/// A held Return in the palette: what its selected row does.
+pub(super) fn run_selected(app: &mut App, how: How) {
+    if let Some(target) = row_at(app, app.selected).map(|r| r.target.clone()) {
+        run_in_palette(app, &target, how);
+    }
 }
 
 /// The saved host of the selected row, for `⇥`, the actions key and `⌘I`.
@@ -878,6 +949,10 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
         run_in_palette(app, &row.target.clone(), how);
         return true;
     }
+    // The text is still to be read by the busy service: the Return waits for it.
+    if enter && (app.scopes.pilled() || scopes::is_command_line(&app.query)) && held(app) {
+        return true;
+    }
     if !app.scopes.pilled() {
         return false;
     }
@@ -890,8 +965,17 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
         }
         return true;
     }
+    if matches!(
+        key,
+        WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Escape)
+    ) {
+        app.cx.quick.return_for = None;
+    }
     match key {
         WinitKey::Named(NamedKey::Escape) => pop(app),
+        WinitKey::Named(NamedKey::ArrowDown) if app.selected >= app.filtered.len() => {
+            app.selected = crate::app::palette_rows::first_selectable(&app.filtered);
+        }
         WinitKey::Named(NamedKey::ArrowDown) => {
             app.selected = crate::app::palette_rows::step_selection(&app.filtered, app.selected, 1);
         }
@@ -1018,6 +1102,12 @@ impl App {
         } else if scopes::is_command_line(&self.query) {
             load(self);
             text_changed(self);
+            // What would run shows at once: a Return that follows the text in the same moment
+            // must not act on a row of the search before it.
+            let mut rows = Vec::new();
+            self.scopes_decorate(&mut rows);
+            self.selected = crate::app::palette_rows::first_selectable(&rows);
+            self.filtered = rows;
         }
         false
     }
@@ -1085,10 +1175,20 @@ impl App {
 
     /// A slow read answered.
     pub(in crate::app) fn scopes_answered(&mut self, name: &str, value: &Value) {
-        if name == "kube.contexts" && value.get("error").is_none() {
-            self.scopes.contexts = Some(scopes::contexts_from(value));
-        } else if name == "kube.contexts" {
-            self.scopes.contexts = Some(Vec::new());
+        if name == "kube.contexts" {
+            match value["error"]["message"].as_str() {
+                None => {
+                    self.scopes.contexts = Some(scopes::contexts_from(value));
+                    self.scopes.contexts_problem = None;
+                }
+                // What was listed stays; entering the level again reads them again.
+                Some(why) => {
+                    self.scopes.contexts_problem = Some(format!(
+                        "Could not read your contexts: {}",
+                        super::super::panels::plain(why, 200)
+                    ));
+                }
+            }
         }
         if name.starts_with("forward.")
             && let Some(Level::ForwardPort { host_id, .. }) = self.scopes.pills.level().cloned()

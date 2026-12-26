@@ -51,6 +51,9 @@ pub(in crate::app) struct Address {
     pub port: Option<u16>,
     /// The host reads as a machine's name: it has a `.` or a `:`.
     pub dotted: bool,
+    /// It says nothing but user, host and port: a command with a key, a jump host or any other
+    /// option is more than the machine it names.
+    pub plain: bool,
     /// The `Read as` chips of a command.
     pub chips: Vec<String>,
     pub saved_host_id: Option<String>,
@@ -77,6 +80,8 @@ pub(in crate::app) struct Data {
     /// The config file that was read, home shown as `~`.
     pub config_path: String,
     pub reading_config: bool,
+    /// Why the saved hosts could not be read: nothing is said to be missing then.
+    pub unread: Option<String>,
     pub workspaces: usize,
     /// A scope pill (or the offer of one) narrows the list to saved hosts.
     pub only: Option<super::Only>,
@@ -215,6 +220,10 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
     if let Some(key) = text(&reply["key_name"], 48) {
         chips.push(format!("key {key}"));
     }
+    // The jump host is what the connection goes through: a person checks it before running.
+    if let Some(jump) = text(&reply["jump"], 96) {
+        chips.push(format!("through {jump}"));
+    }
     match reply["other_count"].as_u64().unwrap_or(0) {
         0 => {}
         1 => chips.push("and 1 other option".to_owned()),
@@ -225,6 +234,12 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
         host: text(&reply["host"], 255).unwrap_or_default(),
         user: text(&reply["user"], 64),
         port: port_of(&reply["port"]),
+        plain: reply["kind"] != "command"
+            || ["identity_file", "config_file", "jump"]
+                .iter()
+                .all(|key| reply[*key].is_null())
+                && reply["other_count"].as_u64().unwrap_or(0) == 0
+                && reply["remote_command"] != true,
         dotted: text(&reply["host"], 255).is_some_and(|h| h.contains(['.', ':'])),
         display,
         chips,

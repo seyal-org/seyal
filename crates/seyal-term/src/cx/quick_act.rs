@@ -6,7 +6,11 @@ use super::draw::Hit;
 #[cfg(all(target_os = "macos", not(test)))]
 use super::read_config;
 use super::rows::{Button, Target};
-use super::{App, call, current_hosts, flow, focus_pane, read_hosts, read_typed, refused, show};
+use super::{
+    App, Overlay, call, current_hosts, flow, focus_pane, launch, read_hosts, read_typed, refused,
+    show,
+};
+use seyal_core::proto::ErrorBody;
 
 /// Which pane a connect asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +46,25 @@ fn open(app: &mut App, name: &str, params: Value) -> bool {
         Err(e) => {
             refused(app, &e);
             false
+        }
+    }
+}
+
+/// The worker's answer to a Kubernetes pane the card asked for.
+pub(super) fn opened_kube(app: &mut App, name: &str, value: &Value) {
+    match value.get("error") {
+        Some(error) => refused(
+            app,
+            &ErrorBody::new(
+                error["code"].as_str().unwrap_or_default(),
+                error["message"].as_str().unwrap_or_default(),
+            ),
+        ),
+        None => {
+            app.result = None;
+            app.cx_close();
+            app.after_action(name, value);
+            app.refresh_layout();
         }
     }
 }
@@ -109,7 +132,13 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
             if how != How::SplitRight {
                 params["tab"] = json!(true);
             }
-            open(app, "kube.open_pane", params);
+            // It runs kubectl, so it goes to the worker; a second press asks nothing more. The
+            // card stays up for the answer, while the palette closes and a failure is a notice.
+            if app.cx.quick.opening_kube {
+                return;
+            }
+            app.cx.quick.opening_kube = app.overlay == Overlay::QuickConnect;
+            launch(app, "kube.open_pane", params);
         }
         Target::Local => {
             let local: Vec<String> = app

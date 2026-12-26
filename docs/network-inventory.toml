@@ -264,12 +264,12 @@ id = "reconnect time"
 kind = "program"
 where = ["crates/seyal-core/src/runtime/reopen_pane.rs"]
 finds = ["spawn:\"date\""]
-purpose = "Your system `date`, for the local time in the line a reconnected pane shows under its old output"
-trigger = "user action"
-default = "off"
+purpose = "Your system `date`, for the local time shown in the line under a reconnected pane's old output, on the card of a saved host whose ssh failed, and as the time of a pod list"
+trigger = "automatic"
+default = "on"
 data_sent = "Nothing leaves the machine"
 data_kept = "Nothing"
-turn_off = "Do not press Reconnect"
+turn_off = "None; it only tells the time of something you already opened"
 pack = "remote"
 
 [[entry]]

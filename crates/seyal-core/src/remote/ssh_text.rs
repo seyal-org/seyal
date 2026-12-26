@@ -58,6 +58,14 @@ pub(crate) enum ScanError {
     Unknown,
 }
 
+/// The option of the cluster `letters` (`-vF` is `vF`) whose value is the next word.
+pub(crate) fn value_follows(letters: &str) -> Option<char> {
+    let (at, letter) = letters
+        .char_indices()
+        .find(|(_, c)| WITH_VALUE.contains(*c))?;
+    (at + letter.len_utf8() == letters.len()).then_some(letter)
+}
+
 /// Reads the words that follow the program name.
 pub(crate) fn scan<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Words<'a>, ScanError> {
     let mut words = words.into_iter();
@@ -379,11 +387,26 @@ pub(crate) fn masked<'a>(words: impl IntoIterator<Item = &'a str>) -> String {
 /// `[user@]host:port` typed alone, as the words ssh reads it by. ssh takes no port in that form,
 /// and a person who writes it means nothing else. A `ssh ` line is left exactly as written.
 fn host_and_port(word: &str) -> Option<Vec<String>> {
+    if let Some(read) = bracketed(word) {
+        return Some(read);
+    }
     let (address, port) = word.rsplit_once(':')?;
     let host = address.rsplit('@').next()?;
     let plain = !word.contains("://") && !address.contains(':') && host_ok(host);
     (plain && port_of(port).is_ok())
         .then(|| vec!["-p".to_owned(), port.to_owned(), address.to_owned()])
+}
+
+/// `[user@][ipv6]:port`, as [`Address::display`] writes it.
+fn bracketed(word: &str) -> Option<Vec<String>> {
+    let (user, rest) = match word.rsplit_once('@') {
+        Some((user, rest)) => (&word[..=user.len()], rest),
+        None => ("", word),
+    };
+    let (host, port) = rest.strip_prefix('[')?.split_once("]:")?;
+    let plain = !word.contains("://") && host.contains(':') && host_ok(host);
+    (plain && port_of(port).is_ok())
+        .then(|| vec!["-p".to_owned(), port.to_owned(), format!("{user}{host}")])
 }
 
 /// Reads one typed or pasted line.
@@ -566,6 +589,21 @@ pub(crate) fn suggested_name(host: &str, taken: impl Fn(&str) -> bool) -> String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_shown_for_an_ipv6_address_and_port_reads_back() {
+        for line in ["ssh -p 2222 -l ops fe80::1", "ssh -p 2222 2001:db8::7"] {
+            let shown = read(line).display();
+            let back = read(&shown);
+            assert_eq!(back.display(), shown, "{line}");
+            assert_eq!(back.port, Some(2222));
+            assert!(!back.command, "{shown}");
+        }
+        assert_eq!(read("ops@[fe80::1]:2222").host, "fe80::1");
+        for bad in ["[fe80::1]:0", "ops:pw@[::1]:22"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
 
     fn read(line: &str) -> Address {
         parse(line).unwrap_or_else(|e| panic!("{line}: {e:?}"))

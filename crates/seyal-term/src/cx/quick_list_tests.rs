@@ -135,7 +135,19 @@ fn a_recent_kubernetes_context_opens_with_its_namespace() {
     assert_eq!(row(&app, "dev").subtitle, "Kubernetes");
     enter(&mut app, ModifiersState::empty());
     let want = json!({"context": "staging-eu", "namespace": "payments", "tab": true});
-    assert_eq!(acts(&app), [("kube.open_pane".into(), want)]);
+    // It runs kubectl, so it goes to the worker, once however often Return is pressed.
+    enter(&mut app, ModifiersState::empty());
+    let asked: Vec<_> = launched(&app)
+        .iter()
+        .filter(|(name, _)| name == "kube.open_pane")
+        .cloned()
+        .collect();
+    assert_eq!(asked, [("kube.open_pane".to_owned(), want)]);
+    assert!(acts(&app).is_empty());
+    assert_eq!(app.overlay, Overlay::QuickConnect);
+    let refused = json!({"error": {"code": "denied", "message": "no kubectl"}});
+    answer(&mut app, "kube.open_pane", refused);
+    assert!(says(&app, "no kubectl"), "{:?}", listed(&app));
 }
 
 #[test]
@@ -768,4 +780,218 @@ fn letters_of_a_name_do_not_hide_the_connect_row() {
 fn ssh_pill(stub: Stub) -> Stub {
     let words = json!({"scopes": [{"id": "ssh", "words": ["ssh"]}]});
     stub.with("palette.scopes", words)
+}
+
+/// What Core reads `text` as: `[user@]host`.
+fn read_of(text: &str) -> Value {
+    let (user, host) = match text.split_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, text),
+    };
+    json!({"kind": "address", "display": text, "user": user, "host": host})
+}
+
+fn saved(id: &str, label: &str, host: &str) -> Value {
+    json!({"host_id": id, "label": label, "host": host, "user": "deploy", "favorite": true,
+        "state": "disconnected"})
+}
+
+/// The saved `.41` must never take the Return meant for a `.4` typed in full, and `api-1` must
+/// not give way to an open `api-10`; in the card and under the `SSH \u{203a}` pill.
+#[test]
+fn return_never_opens_another_machine_than_one_typed_in_full() {
+    let fleet = [
+        saved("h41", "web", "10.0.4.41"),
+        saved("h10", "api-10", "api-10.example"),
+        saved("h1", "api-1", "api-1.example"),
+    ];
+    for pill in [false, true] {
+        let open = |text: &str, read: bool| {
+            let mut app = opened_with(ssh_pill(hosts(&fleet)));
+            panes_on(&mut app, "h10", "api-10", &["p10"]);
+            if pill {
+                type_in(&mut app, "ssh ");
+                assert!(app.scopes.pilled());
+            }
+            if read {
+                let stub = app.cx.quick.stub.as_mut().expect("stub");
+                stub.replies
+                    .insert("host.read_address".into(), Ok(read_of(text)));
+            }
+            type_in(&mut app, text);
+            app
+        };
+        let ran = |app: &mut App| -> Vec<(String, Value)> {
+            enter(app, ModifiersState::empty());
+            acts(app)
+        };
+        // A full address no listed host equals: what was typed is opened.
+        for text in ["deploy@10.0.4.4", "root@10.0.4.41"] {
+            let mut app = open(text, true);
+            assert_eq!(chosen(&app), Target::Connect(text.into()), "{text} {pill}");
+            let ran = ran(&mut app);
+            assert_eq!(ran[0].0, "remote.open_typed", "{text}");
+            assert_eq!(ran[0].1["text"], text);
+        }
+        // Until the address is read, Return does nothing rather than take a partial match.
+        let mut app = open("deploy@10.0.4.4", false);
+        assert!(ran(&mut app).is_empty(), "{pill}");
+        assert_eq!(app.overlay, Overlay::QuickConnect);
+        // The host named exactly, by name or address, wins over an open longer one.
+        for (text, host) in [
+            ("api-1", "h1"),
+            ("API-1", "h1"),
+            ("deploy@10.0.4.41", "h41"),
+            ("10.0.4.41", "h41"),
+        ] {
+            let app = open(text, true);
+            assert_eq!(chosen(&app), Target::Host(host.into()), "{text} {pill}");
+        }
+        // Some letters of names still take the first match.
+        let app = open("api", true);
+        assert_eq!(chosen(&app), Target::Host("h10".into()), "{pill}");
+    }
+}
+
+#[test]
+fn the_palettes_host_rows_never_lead_with_another_machine() {
+    let fleet = [
+        saved("h41", "web", "10.0.4.41"),
+        saved("h10", "api-10", "api-10.example"),
+        saved("h1", "api-1", "api-1.example"),
+    ];
+    let titled = |text: &str| -> Vec<String> {
+        let mut app = opened_with(ssh_pill(hosts(&fleet)));
+        panes_on(&mut app, "h10", "api-10", &["p10"]);
+        app.cx_close();
+        app.set_overlay(Overlay::Palette);
+        app.query = text.to_owned();
+        let mut rows = Vec::new();
+        app.scopes_decorate(&mut rows);
+        rows.iter()
+            .filter_map(|r| r["title"].as_str().map(str::to_owned))
+            .collect()
+    };
+    assert_eq!(titled("api-1")[0], "api-1");
+    assert!(titled("deploy@10.0.4.4").is_empty());
+    assert_eq!(titled("deploy@10.0.4.41"), ["web"]);
+    assert_eq!(titled("api")[0], "api-10");
+}
+
+#[test]
+fn hosts_that_cannot_be_read_are_not_an_empty_card() {
+    let mut stub = Stub::default();
+    stub.replies.insert(
+        "host.list".into(),
+        Err(ErrorBody::new("busy", "the service is busy")),
+    );
+    let mut app = opened_with(stub);
+    assert!(says(
+        &app,
+        "Could not read your saved hosts: the service is busy"
+    ));
+    assert!(!says(&app, "No saved hosts"));
+    assert_eq!(config_reads(&app), 0, "nothing says there is no saved host");
+    // Read again once due.
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    let found = json!([host("h1", "db", json!({}))]);
+    stub.replies.insert("host.list".into(), Ok(found));
+    app.cx_tick(Instant::now() + Duration::from_secs(3));
+    assert_eq!(listed(&app), ["# Saved hosts", "db"]);
+    // A later failure keeps what was read.
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    let gone = ErrorBody::new("unavailable", "gone");
+    stub.replies.insert("host.list".into(), Err(gone));
+    app.cx_close();
+    show_quick(&mut app);
+    assert_eq!(listed(&app), ["# Saved hosts", "db"]);
+    assert!(says(&app, "Could not read your saved hosts: gone"));
+}
+
+#[test]
+fn an_address_the_busy_service_did_not_read_is_read_on_the_next_tick() {
+    let mut stub = Stub::default();
+    stub.replies.insert(
+        "host.read_address".into(),
+        Err(ErrorBody::new("busy", "busy")),
+    );
+    let mut app = opened_with(stub);
+    type_in(&mut app, "deploy@10.0.4.4");
+    assert!(listed(&app).is_empty());
+    enter(&mut app, ModifiersState::empty());
+    assert!(acts(&app).is_empty());
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies
+        .insert("host.read_address".into(), Ok(read_of("deploy@10.0.4.4")));
+    app.cx_tick(Instant::now() + Duration::from_secs(1));
+    assert_eq!(chosen(&app), Target::Connect("deploy@10.0.4.4".into()));
+}
+
+#[test]
+fn the_palettes_host_rows_lead_with_the_best_match() {
+    let fleet = [
+        saved("h9", "my-web", "10.0.0.9"),
+        saved("h1", "web-1", "10.0.0.1"),
+    ];
+    let mut app = opened_with(ssh_pill(hosts(&fleet)));
+    app.cx_close();
+    app.set_overlay(Overlay::Palette);
+    app.query = "web".to_owned();
+    let mut rows = Vec::new();
+    app.scopes_decorate(&mut rows);
+    assert_eq!(rows[0]["title"], "web-1");
+}
+
+#[test]
+fn return_in_the_same_batch_as_the_text_opens_exactly_what_was_typed() {
+    let mut stub = Stub::default();
+    stub.replies
+        .insert("host.read_address".into(), Ok(read_of("h0.example")));
+    let mut app = opened_with(stub);
+    type_in(&mut app, "h0.example");
+    enter(&mut app, ModifiersState::empty());
+    let ran = acts(&app);
+    assert_eq!(ran.len(), 1);
+    assert_eq!(ran[0].0, "remote.open_typed");
+    assert_eq!(ran[0].1["text"], "h0.example");
+}
+
+/// The busy service reads the text a moment later: the Return waits for that text and no other.
+#[test]
+fn a_return_that_has_to_wait_is_kept_for_that_text_only() {
+    let busy = || Err(ErrorBody::new("busy", "busy"));
+    let later = || Instant::now() + Duration::from_secs(1);
+    let typed = || {
+        let mut stub = Stub::default();
+        stub.replies.insert("host.read_address".into(), busy());
+        let mut app = opened_with(stub);
+        type_in(&mut app, "h0.example");
+        enter(&mut app, ModifiersState::empty());
+        app
+    };
+    let answered = |app: &mut App, text: &str| {
+        let stub = app.cx.quick.stub.as_mut().expect("stub");
+        stub.replies
+            .insert("host.read_address".into(), Ok(read_of(text)));
+        app.cx_tick(later());
+    };
+    let mut app = typed();
+    answered(&mut app, "h0.example");
+    assert_eq!(acts(&app).len(), 1);
+    assert_eq!(acts(&app)[0].1["text"], "h0.example");
+    app.cx_tick(later());
+    assert_eq!(acts(&app).len(), 1, "once");
+    // An edit, a move or Esc takes it back.
+    let mut app = typed();
+    type_in(&mut app, "x");
+    answered(&mut app, "h0.examplex");
+    assert!(acts(&app).is_empty());
+    let mut app = typed();
+    named(&mut app, NamedKey::ArrowDown);
+    answered(&mut app, "h0.example");
+    assert!(acts(&app).is_empty());
+    let mut app = typed();
+    named(&mut app, NamedKey::Escape);
+    answered(&mut app, "h0.example");
+    assert!(acts(&app).is_empty());
 }

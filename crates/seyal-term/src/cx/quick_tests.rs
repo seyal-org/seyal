@@ -157,7 +157,23 @@ fn acts(app: &App) -> Vec<(String, Value)> {
         .collect()
 }
 
+/// What Core answers. An address is read at once, so its answer is given and the field read
+/// again, as the next key would.
 fn answer(app: &mut App, name: &str, value: Value) {
+    if name == "host.read_address" {
+        let reply = match value["error"].as_object() {
+            Some(e) => Err(ErrorBody::new(
+                e["code"].as_str().unwrap_or_default(),
+                e["message"].as_str().unwrap_or_default(),
+            )),
+            None => Ok(value),
+        };
+        let stub = app.cx.quick.stub.as_mut().expect("stub");
+        stub.replies.insert(name.to_owned(), reply);
+        read_address(app);
+        flow::refresh(app);
+        return;
+    }
     assert!(
         app.cx_answered(name, &value),
         "{name} was not Quick Connect's"
@@ -291,8 +307,9 @@ fn qc_return_opens_a_new_tab_and_saves_nothing() {
     let mut app = opened_with(Stub::default());
     let pane = app.focused.clone();
     type_in(&mut app, "deploy@10.0.4.41");
+    // Asked at once, on no worker.
     assert_eq!(
-        launched(&app).last(),
+        sent(&app).last(),
         Some(&(
             "host.read_address".into(),
             json!({"text": "deploy@10.0.4.41"})
@@ -312,12 +329,9 @@ fn qc_return_opens_a_new_tab_and_saves_nothing() {
 }
 
 #[test]
-fn only_the_last_address_reply_counts_and_save_asks_for_the_view() {
+fn the_row_that_saves_the_typed_address_asks_for_the_view() {
     let mut app = opened_with(Stub::default());
-    type_in(&mut app, "deploy@10.0.4.4");
-    type_in(&mut app, "1");
-    answer(&mut app, "host.read_address", address("deploy@10.0.4.4"));
-    assert!(listed(&app).is_empty(), "an old answer lists nothing");
+    type_in(&mut app, "deploy@10.0.4.41");
     answer(&mut app, "host.read_address", address("deploy@10.0.4.41"));
     named(&mut app, NamedKey::ArrowDown);
     enter(&mut app, ModifiersState::empty());
@@ -398,6 +412,8 @@ fn an_address_that_is_a_saved_host_selects_it_instead() {
     ]));
     type_in(&mut app, "ssh ops@orders.example");
     let mut reply = address("ops@orders.example");
+    reply["user"] = json!("ops");
+    reply["host"] = json!("orders.example");
     reply["saved_host_id"] = json!("h2");
     answer(&mut app, "host.read_address", reply);
     assert_eq!(listed(&app), ["orders"]);
@@ -527,3 +543,52 @@ mod list;
 
 #[path = "scopes_tests.rs"]
 mod scopes;
+
+#[test]
+fn no_part_of_a_long_reading_is_left_out_on_a_narrow_card() {
+    let mut app = opened_with(Stub::default());
+    app.viewport_size = (440, 700);
+    type_in(&mut app, "ssh -J j -i k -v deploy@production.example");
+    answer(
+        &mut app,
+        "host.read_address",
+        json!({"kind": "command", "display": "deploy@production.example", "user": "deploy",
+            "host": "production.example", "port": 2222, "key_name": "production-deploy-key",
+            "jump": "ops@bastion.internal.example", "other_count": 2}),
+    );
+    let list = items(&app);
+    let chips = list
+        .iter()
+        .find_map(|item| match item {
+            Item::ReadAs(chips) => Some(chips.clone()),
+            _ => None,
+        })
+        .expect("read as");
+    assert!(chips.contains(&"through ops@bastion.internal.example".to_owned()));
+    assert!(chips.contains(&"and 2 other options".to_owned()));
+    let width = 424.0;
+    let places = super::paint::chip_places(&chips, width);
+    assert_eq!(places.len(), chips.len());
+    assert!(
+        places
+            .iter()
+            .all(|[left, _, w]| left + w <= width - 6.0 + 0.5),
+        "{places:?}"
+    );
+    assert!(places.iter().any(|p| p[1] > 0.0), "it takes a further line");
+    // Every chip is drawn, on a line tall enough for them all.
+    let shown = drawn(&app);
+    for chip in &chips {
+        let word = chip.split(' ').next().expect("word");
+        assert!(
+            shown.iter().any(|t| t.starts_with(word)),
+            "{chip}: {shown:?}"
+        );
+    }
+    let spoken = app.cx_accessible().rows;
+    assert!(
+        spoken
+            .iter()
+            .any(|r| r.1.contains("through ops@bastion.internal.example"))
+    );
+}

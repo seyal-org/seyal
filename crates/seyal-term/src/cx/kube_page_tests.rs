@@ -340,3 +340,35 @@ fn rows_are_announced() {
     accessible_click(&mut app, at);
     assert_eq!(launched(&app).len(), 2);
 }
+
+#[test]
+fn a_typed_namespace_stays_with_its_context_and_the_search_reads_cluster_and_namespace() {
+    let mut app = app();
+    pick_context(&mut app, "prod-eu");
+    app.cx.kube.0.borrow_mut().focus = Focus::Namespace;
+    assert!(text(&mut app, "ledger"));
+    let prod = selected(&app).expect("selected");
+    assert_eq!(namespace(&app, &prod), "ledger");
+    // The search moves the panel to another context: it keeps its own namespace.
+    app.cx.view.query = "kind".into();
+    let names: Vec<String> = shown(&app).into_iter().map(|c| c.name).collect();
+    assert_eq!(names, ["dev-local"]);
+    let dev = selected(&app).expect("selected");
+    assert_eq!(namespace(&app, &dev), "default");
+    app.cx.view.query = "payments".into();
+    assert_eq!(shown(&app).len(), 2);
+}
+
+#[test]
+fn a_missing_kubectl_is_not_reported_as_having_no_contexts() {
+    let app = app_with(json!({"error": {"code": "unavailable",
+        "message": "could not run kubectl (set kube.kubectl_path): No such file or directory (os error 2)"}}));
+    let words = said(&app);
+    assert!(words.iter().any(|w| w.starts_with(NO_KUBECTL)), "{words:?}");
+    assert!(
+        !words.iter().any(|w| w.starts_with(NONE_TITLE)),
+        "{words:?}"
+    );
+    let app = app_with(json!({"contexts": []}));
+    assert!(said(&app).iter().any(|w| w.starts_with(NONE_TITLE)));
+}

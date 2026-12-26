@@ -60,6 +60,17 @@ pub(super) const A11Y_RECOVERY: u64 = A11Y_CX + 0x30_0000;
 /// Core's check of a connection: a local `ssh -O check`, which opens none.
 pub(super) const STATUS: &str = "host.status";
 
+/// How soon a list that could not be read is read again.
+pub(super) const READ_RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a list says when Core did not answer it: never an empty list in its place.
+pub(super) fn unread(what: &str, error: &seyal_core::proto::ErrorBody) -> String {
+    format!(
+        "Could not read {what}: {}",
+        panels::plain(&error.message, 200)
+    )
+}
+
 /// The hosts that look connected, to be checked again when their list opens.
 pub(super) fn connected(hosts: &[hosts::Host]) -> Vec<String> {
     hosts
@@ -316,6 +327,41 @@ impl App {
             self.cx_closed();
         }
         next
+    }
+
+    /// The wheel over the palette moves the selection by whole rows, which scrolls its list.
+    fn palette_wheel(&mut self, delta: MouseScrollDelta) {
+        let travel = match delta {
+            MouseScrollDelta::LineDelta(_, y) => -y * super::kit::ROW_TWO_LINE,
+            MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / self.scale,
+        };
+        if !travel.is_finite() {
+            return;
+        }
+        self.scopes.wheel += travel;
+        let steps = (self.scopes.wheel / super::kit::ROW_TWO_LINE).trunc();
+        self.scopes.wheel -= steps * super::kit::ROW_TWO_LINE;
+        for _ in 0..(steps.abs() as usize).min(self.filtered.len()) {
+            self.selected = super::palette_rows::step_selection(
+                &self.filtered,
+                self.selected,
+                steps.signum() as isize,
+            );
+        }
+        self.force_dirty = true;
+    }
+
+    /// Work that waits for a moment: an address to read again, a list that could not be read.
+    /// Returns when to be woken next.
+    pub(super) fn cx_tick(&mut self, now: Instant) -> Option<Instant> {
+        [
+            quick::tick(self, now),
+            pages::tick(self, now),
+            view::tick(self, now),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// One Core event.
@@ -613,6 +659,10 @@ impl App {
 
     /// True when the wheel is the overlay's: no pane, sidebar or tab strip scrolls.
     pub(super) fn cx_wheel(&mut self, delta: MouseScrollDelta) -> bool {
+        if self.overlay == Overlay::Palette {
+            self.palette_wheel(delta);
+            return true;
+        }
         if !self.cx_open() {
             return false;
         }
@@ -627,6 +677,11 @@ impl App {
 
     /// Files hovering (`None`) or dropped. True: the overlay has them, no pane is a target.
     pub(super) fn cx_drop(&mut self, path: Option<&Path>) -> bool {
+        // Nothing reaches a pane while the palette is up.
+        if self.overlay == Overlay::Palette {
+            self.drop_hover_ended();
+            return true;
+        }
         if !self.cx_open() {
             return false;
         }

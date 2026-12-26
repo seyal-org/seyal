@@ -274,6 +274,9 @@ mod ui_tests;
 mod update;
 #[path = "wake.rs"]
 mod wake;
+#[cfg(all(test, feature = "embedded"))]
+#[path = "app/window_slow_tests.rs"]
+mod window_slow_tests;
 #[cfg(feature = "embedded")]
 #[path = "windows.rs"]
 mod windows;

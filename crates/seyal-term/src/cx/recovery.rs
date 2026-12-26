@@ -254,7 +254,6 @@ fn enter_cap(act: Act) -> bool {
     matches!(act, Act::Retry | Act::Reconnect | Act::EditHost)
 }
 
-/// The card in `body`, or `None` when the pane has no room for even one line.
 impl Layout {
     /// Moves everything up by `by`.
     fn lift(&mut self, by: f32) {
@@ -270,6 +269,7 @@ impl Layout {
     }
 }
 
+/// The card in `body`, or `None` when the pane has no room for even one line.
 pub(in crate::app) fn layout(body: UiRect, words: &Words) -> Option<Layout> {
     let [bx, by, bw, bh] = body;
     let (x, w) = (bx + INSET, bw - 2.0 * INSET);
@@ -462,7 +462,10 @@ impl App {
     }
 
     fn read_host_key(&mut self, host_id: &str) {
-        let hosts = self.call("host.list", json!({}));
+        // A read that failed is not taken for "no key": it is made again.
+        let Ok(hosts) = self.rt.call("host.list", json!({})) else {
+            return;
+        };
         let file = hosts
             .as_array()
             .into_iter()

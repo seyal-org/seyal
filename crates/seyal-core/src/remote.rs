@@ -23,6 +23,7 @@ pub mod install_key;
 pub(crate) mod list_file;
 pub mod modes;
 mod open_typed;
+pub(crate) use open_typed::the_person_asks;
 pub mod ports;
 pub mod profile;
 mod reopen;

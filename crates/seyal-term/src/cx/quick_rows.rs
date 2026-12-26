@@ -420,7 +420,7 @@ pub(in crate::app) fn build(
         }
     }
 
-    let first_run = data.hosts.is_empty();
+    let first_run = data.hosts.is_empty() && data.unread.is_none();
     // Beside saved hosts the config's others are found only by typing.
     if searching && !first_run {
         config_section(data, query, &mut out);
@@ -446,7 +446,10 @@ pub(in crate::app) fn build(
         }
     }
 
-    if searching && saved.is_none() {
+    if let Some(why) = &data.unread {
+        out.insert(0, Item::Message(why.clone()));
+    }
+    if searching {
         address_rows(data, query, read, &mut out);
     }
     out
@@ -503,7 +506,8 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
             && !query.contains('@')
             && query.split_whitespace().next() != Some("ssh")
     };
-    let listed_already = |a: &Address| !a.command && names_a_listed_host(data, out, a);
+    let listed_already =
+        |a: &Address| rows(out).any(|(_, row)| names_exactly(data, &row.target, query, Some(a)));
     match read {
         Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
             if a.command {
@@ -547,26 +551,106 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
     }
 }
 
-/// Whether a listed saved or typed host is what the address names: the same host, and the same
+/// Whether the machine `target` stands for is exactly what was typed: its name, alias or
+/// address, whatever the case; or, once the text has been read, the same host with the same
 /// user and port where the text gives them.
-fn names_a_listed_host(data: &Data, out: &[Item], address: &Address) -> bool {
+fn names_exactly(data: &Data, target: &Target, query: &str, address: Option<&Address>) -> bool {
+    let is = |text: &str| text.eq_ignore_ascii_case(query);
     let bare = |host: &str| host.trim_end_matches('.').to_lowercase();
-    let is = |host: &str, user: Option<&String>, port: u16| {
-        bare(host) == bare(&address.host)
-            && address.user.as_ref().is_none_or(|u| user == Some(u))
-            && address.port.is_none_or(|p| port == p)
+    let parts = |host: &str, user: Option<&String>, port: u16| {
+        address.is_some_and(|a| {
+            a.plain
+                && bare(host) == bare(&a.host)
+                && a.user.as_ref().is_none_or(|u| user == Some(u))
+                && a.port.is_none_or(|p| port == p)
+        })
     };
-    rows(out).any(|(_, row)| match &row.target {
-        Target::Host(id) => data
-            .hosts
-            .iter()
-            .any(|h| h.id == *id && is(&h.host, h.user.as_ref(), h.port)),
+    match target {
+        Target::Host(id) => data.hosts.iter().any(|h| {
+            h.id == *id
+                && (is(&h.label) || is(&h.address) || parts(&h.host, h.user.as_ref(), h.port))
+        }),
         Target::Typed(id) => data
             .typed
             .iter()
-            .any(|t| t.id == *id && is(&t.host, t.user.as_ref(), t.port)),
+            .any(|t| t.id == *id && (is(&t.display) || parts(&t.host, t.user.as_ref(), t.port))),
+        Target::Config(alias) => {
+            is(alias)
+                || data.config.iter().any(|c| {
+                    c.alias == *alias && is(c.address.split(" \u{b7} ").next().unwrap_or_default())
+                })
+        }
         _ => false,
-    })
+    }
+}
+
+/// Whether the text names one machine in full, rather than being some letters of a name.
+fn full_address(query: &str, address: Option<&Address>) -> bool {
+    address.is_some_and(|a| a.command)
+        || query.contains(['@', '.', ':'])
+        || query.starts_with('[')
+        || query.starts_with("ssh ")
+}
+
+/// Whether `query` is a full address by its look alone.
+pub(in crate::app) fn is_full(query: &str) -> bool {
+    full_address(query.trim(), None)
+}
+
+/// Moves the row Return should act on to the first row's place: the one the text names
+/// exactly (true is returned), else the best-ranked saved host.
+pub(in crate::app) fn named_first(list: &mut [Item], data: &Data, query: &str) -> bool {
+    let query = query.trim();
+    let named = rows(list)
+        .find(|(_, r)| names_exactly(data, &r.target, query, None))
+        .map(|(line, _)| line);
+    let best = named.or_else(|| {
+        rows(list)
+            .filter_map(|(line, r)| {
+                let Target::Host(id) = &r.target else {
+                    return None;
+                };
+                let host = data.hosts.iter().find(|h| h.id == *id)?;
+                Some((hosts::matches(host, query)?, line))
+            })
+            .min_by_key(|(rank, _)| *rank)
+            .map(|(_, line)| line)
+    });
+    let first = rows(list).next().map(|(line, _)| line);
+    if let (Some(first), Some(best)) = (first, best) {
+        list[first..=best].rotate_right(1);
+    }
+    named.is_some()
+}
+
+/// The line Return acts on while the person has not chosen a row. Return must never open
+/// another machine than one typed in full: (1) the listed host the text names exactly; (2) for
+/// a full address, the row that connects to what was typed, and nothing while the text is not
+/// read (`current` is false) or does not read; (3) else the first row.
+pub(in crate::app) fn default_row(
+    list: &[Item],
+    data: &Data,
+    query: &str,
+    read: &Read,
+    current: bool,
+) -> Option<usize> {
+    let query = query.trim();
+    let address = match read {
+        Read::Is(address) if current => Some(address),
+        _ => None,
+    };
+    if !query.is_empty() {
+        let named = rows(list).find(|(_, r)| names_exactly(data, &r.target, query, address));
+        if let Some((line, _)) = named {
+            return Some(line);
+        }
+        if full_address(query, address) {
+            return rows(list)
+                .find(|(_, r)| matches!(r.target, Target::Connect(_)))
+                .map(|(line, _)| line);
+        }
+    }
+    rows(list).next().map(|(line, _)| line)
 }
 
 /// The rows of `items`, in order, each with its place in the list.

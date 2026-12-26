@@ -151,7 +151,7 @@ impl Runtime {
 
 /// Whether the person at this computer is asking: not a token, an approved call, another
 /// machine's grant or a narrowed caller.
-pub(super) fn the_person_asks() -> bool {
+pub(crate) fn the_person_asks() -> bool {
     let c = crate::access::current();
     crate::access::acts_for_person(&c)
         && c.token.is_none()
@@ -160,14 +160,31 @@ pub(super) fn the_person_asks() -> bool {
 }
 
 /// ssh expands a leading `~/` itself in `-i` but not in `-F`, where the person's shell would have
-/// done it: without this a pasted `ssh -F ~/work.conf host` fails. No other word changes.
+/// done it: without this a pasted `ssh -F ~/work.conf host` fails. No other word changes. It
+/// reads as far as ssh reads options: nothing of a remote command is touched.
 fn expand_config(mut words: Vec<String>, home: Option<&std::path::Path>) -> Vec<String> {
-    let options = words.iter().position(|w| w == "--").unwrap_or(words.len());
-    if let Some(at) = words[..options].iter().position(|w| w == "-F")
-        && let (Some(home), Some(word)) = (home, words.get_mut(at + 1))
-        && let Some(rest) = word.strip_prefix("~/")
-    {
-        *word = home.join(rest).display().to_string();
+    let (mut at, mut destination) = (0, false);
+    while let Some(word) = words.get(at) {
+        if word == "--" {
+            break;
+        }
+        let Some(letters) = word.strip_prefix('-').filter(|l| !l.is_empty()) else {
+            if destination {
+                break;
+            }
+            destination = true;
+            at += 1;
+            continue;
+        };
+        let follows = ssh_text::value_follows(letters);
+        at += 1;
+        if follows == Some('F')
+            && let (Some(home), Some(value)) = (home, words.get_mut(at))
+            && let Some(rest) = value.strip_prefix("~/")
+        {
+            *value = home.join(rest).display().to_string();
+        }
+        at += usize::from(follows.is_some());
     }
     words
 }
@@ -197,6 +214,11 @@ mod tests {
         assert_eq!(run("-F ~/w.conf -i ~/k h"), "-F /h/me/w.conf -i ~/k h");
         assert_eq!(run("-F /etc/x h"), "-F /etc/x h");
         assert_eq!(run("h ls ~/x"), "h ls ~/x");
+        assert_eq!(run("h ls -F ~/x"), "h ls -F ~/x");
+        assert_eq!(run("-l me h cat -F ~/x"), "-l me h cat -F ~/x");
+        // ssh still reads options right after the destination.
+        assert_eq!(run("-vF ~/w h"), "-vF /h/me/w h");
+        assert_eq!(run("h -F ~/w uptime"), "h -F /h/me/w uptime");
         assert_eq!(run("-- h -F ~/x"), "-- h -F ~/x");
     }
 }

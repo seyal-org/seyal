@@ -98,7 +98,13 @@ fn row(title: impl Into<String>, hint: Option<String>, act: Act) -> Row {
 /// What the host's row can do, as Core describes it.
 pub(super) fn core_menu(app: &mut App, host: &Host) -> row_actions::Menu {
     let asked = json!({"row": "host", "context": app.palette_scope(), "limit": 20});
-    let reply = view::panel_call(app, "actions.search", asked).unwrap_or(Value::Null);
+    let reply = match view::panel_call(app, "actions.search", asked) {
+        Ok(reply) => reply,
+        Err(e) => {
+            view::report(app, super::super::unread("what this host can do", &e));
+            Value::Null
+        }
+    };
     let subject = row_actions::Subject {
         kind: "host".into(),
         id: host.id.clone(),
@@ -381,6 +387,9 @@ pub(super) fn open_pick(app: &mut App, field: Field) {
     let Some((host, _)) = shown(app) else {
         return;
     };
+    if field == Field::Key {
+        view::need_keys(app);
+    }
     if field == Field::Through {
         put(app, Kind::Pick(field), host.id, Some(0), None);
         return;

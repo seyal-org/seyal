@@ -37,7 +37,7 @@ pub(in crate::app) struct Install {
     file: Option<String>,
     preview: Option<Result<Preview, String>>,
     /// Why the run did not start.
-    error: Option<String>,
+    pub(in crate::app) error: Option<String>,
     /// The command's first shown line and the first key listed.
     scroll: f32,
 }
@@ -56,6 +56,7 @@ pub(super) fn start(app: &mut App, host_id: String, key: Option<String>) {
         .find(|h| h.id == host_id)
         .map_or_else(|| host_id.clone(), |h| h.label);
     let key = key.or_else(|| view::record(app, &host_id).and_then(|r| r.identity_file.clone()));
+    view::need_keys(app);
     app.cx.sheets.test = None;
     app.cx.sheets.install = Some(Install {
         host_id,
