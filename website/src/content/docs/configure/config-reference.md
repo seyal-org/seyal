@@ -175,6 +175,8 @@ Text values go in quotes, numbers and `true` or `false` do not. `ui.workspace_co
 | `palette.favorite_key` | `"ctrl+d"` | The key that adds the selected palette row to Favorites or removes it. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+f"`. A palette shortcut on the same key is reported under **Keyboard Shortcuts…** and on **Settings › Shortcuts**. (Not in release 2026.12.16) |
 | `palette.actions_key` | `""` | The key that opens the actions menu of the highlighted row in the palette and its lists. Empty means **Cmd+K** on macOS and **Ctrl+K** elsewhere. Write one chord with `ctrl`, `alt` or `cmd`, modifiers in the order `ctrl`, `alt`, `shift`, `cmd`, for example `"ctrl+shift+k"`. It is never used in a terminal pane. (Not in release 2026.12.16) |
 
+**Scope words.** A table in the configuration file, `[palette.scopes.<id>]` with a `words` list, sets the words that narrow Quick Connect and the palette to one kind of thing. The scopes and their shipped words are `ssh` (`ssh`, `host`), `kubernetes` (`k8s`, `kube`, `kubectl`) and `forward` (`forward`, `fwd`). A list replaces that scope's words: up to 8 words of 1 to 24 lower-case letters, digits or `-`. `words = []` switches them off. A word belongs to the first scope that has it. See [Connecting machines](/terminal/connecting-machines/#words-that-narrow-the-list-ssh-k8s-forward). (**Not in release 2026.12.16**)
+
 ### Advanced
 
 | Key | Default | Use |
@@ -217,7 +219,7 @@ Environment labels and protected targets. See [Environment labels](/terminal/con
 | --- | --- | --- |
 | `connections.revoke_close_panes` | `false` | When you revoke an agent's grant (or it ends), also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them, because you may be working in one; the port forwards it opened always close. **Not in release 2026.12.16.** |
 | `connections.protection` | `true` | **Settings > General > Connections > Protect production targets.** On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent needs a grant that includes protected targets. Typing is never intercepted. Off turns every protection off; the labels still show. **Not in release 2026.12.16.** |
-| `connections.remember_typed` | `true` | **Settings > General > Connections > Remember hosts I type.** On: an `ssh` you typed that stays for 30 seconds is remembered on this computer (user, host, port, jump host and the paths of a key or config file). Off records nothing and hides what was remembered; it deletes nothing. **Not in release 2026.12.16.** |
+| `connections.remember_typed` | `true` | **Settings > General > Connections > Remember hosts I type.** On: an `ssh` you typed, or a host you opened by address, that stays for 30 seconds is remembered on this computer (user, host, port, jump host and the paths of a key or config file). Off records nothing and hides what was remembered; it deletes nothing. **Not in release 2026.12.16.** |
 
 ### Kubernetes
 

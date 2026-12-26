@@ -31,7 +31,7 @@ Key bindings run with your own authority when you press the key, so only you can
 
 ## What Seyal runs on your machines
 
-Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or refreshing the Connections popover, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
+Seyal runs nothing on a remote machine unless you, or an agent you granted access to that host, ask for it. Typing `ssh` in a pane, saving a host, opening or searching Quick Connect or Connections, checking a connection's state and restoring a layout run no remote command. A saved-host pane opens only your interactive login shell, and the remote shell history holds only what you type. Seyal installs nothing remotely and never changes remote files or shell startup files on its own. (**Not in release 2026.12.16**)
 
 The first table lists each action that can touch a remote machine and exactly what it runs there. "No command" means the action opens or closes the connection, or asks your local ssh client for a forward or the connection's state: it runs no command, though a sign-in and a forward request can appear in the remote's ssh log. The second table lists actions that reach a host only by calling one of the first table's actions. (**Not in release 2026.12.16**)
 

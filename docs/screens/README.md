@@ -115,6 +115,23 @@ Offscreen captures of a synthetic Git repository at `~/demo`.
 
 Offscreen captures of synthetic `.example` hosts. The badge scene uses a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. Quick Connect and the Connections view are captured by `connections/capture-cx.sh` from `connections/cx/*.json`. (**Not in release 2026.12.16**)
 
+## Connections (`connections/cx/`)
+
+Made by `connections/capture-cx.sh [--light] [--size WxH] [name...]`, after `cargo build --release --locked -p seyal-term` (`SEYAL_TERM=<binary>` points it at another build). With no name it runs every `cx/*.json`. Each scene has a private `HOME` and state, an `ssh` stand-in (`SEYAL_SSH`), throwaway keys and a `kubectl` stand-in, so no host or cluster is contacted. The default is 1280×720 at scale 3; the `cx-*` view scenes are 1488×846 at scale 2 (`cx-980` is 980×720, `*-narrow` and `cx-440*` are 440×720, at scale 3). These are offscreen software-renderer captures: they qualify no GPU, macOS presentation or screen reader. A scene writes the PNG that its snapshot step names into `connections/cx/`. (**Not in release 2026.12.16**)
+
+| Surface | Scripts (`cx/<name>.json` → `cx/<name>.png`) |
+|---|---|
+| Quick Connect | `qc-first-run`, `qc-empty`, `qc-main`, `qc-address`, `qc-command`, `qc-typed`, `qc-trouble`, `qc-narrow`, `qc-light` |
+| Scope pills | `pill-offer`, `pill-ssh`, `pill-filter`, `pill-actions`, `pill-address`, `pill-command`, `pill-nothing`, `pill-keys`, `pill-k8s`, `pill-forward`, `pill-qc`, `pill-light` |
+| Connections view | `cx-main`, `cx-empty`, `cx-search`, `cx-multi`, `cx-group-menu`, `cx-more-menu`, `cx-recent`, `cx-light`, `cx-980`, `cx-440`, `cx-440-light` |
+| Host panel | `cx-panel`, `cx-panel-menu`, `cx-panel-more-options`, `cx-panel-port-error`, `cx-panel-config-host`, `cx-panel-light`, `cx-panel-440` |
+| New Host, test, install key, SSH config | `cx-new-host`, `cx-new-host-more`, `cx-new-host-error`, `cx-new-host-light`, `cx-test-ok`, `cx-test-failed`, `cx-install-key`, `cx-import`, `cx-export` |
+| Forwards, keys, activity, agents | `cx-forwards-page`, `cx-forwards-tab`, `cx-forward-new` (also `cx-forward-new-local`, `cx-forward-new-remote`), `cx-forward-port-in-use`, `cx-keys-page`, `cx-activity-page`, `cx-agents-page`, `cx-agents-tab`, `cx-pages-light` |
+| Kubernetes | `cx-kube`, `cx-kube-pods`, `cx-kube-pod-actions`, `cx-kube-empty`, `cx-kube-light` |
+| Pane chip menus | `chip-saved-menu`, `chip-saved-menu-light`, `chip-typed`, `chip-typed-menu` |
+| Recovery cards | `rec-no-answer`, `rec-sign-in`, `rec-host-key`, `rec-dropped`, `rec-unknown`, `rec-running` (no card while ssh runs), `rec-full`, `rec-narrow`, `rec-light` |
+| Overlay plumbing | `t0-quick-empty`, `t0-view-empty` |
+
 ## Visual findings
 
 - The captures use rounded pane chrome, proportional system text and a single blue accent. Review passes adjusted label spacing, tab attention and hover states, panel contrast and the composition behind overlays. Each 4K PNG is under 500 KB.

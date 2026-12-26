@@ -6,6 +6,7 @@ One place for what is shipped, what is verified and what is open. Detail lives i
 
 - **`seyal-core`**: headless runtime (`seyald`, `seyalctl`, `seyal-mcp`). Sessions (PTY + libghostty-vt), layout, agents and activity, jobs, requests and approvals, plugins, git worktrees/checkpoints/ship, ssh hosts, scoped tokens, persistence with recovery. Everything is a typed action in one registry ([architecture](architecture.md)).
 - **`seyal-term`**: the native client (wgpu, winit, AccessKit). A window is a client of a persistent service (`seyal-term --service`); `--local` embeds a runtime. Also `--ctl` and `--mcp` ([service](service.md), [keys](term-keys.md), [panels](panels.md), [config](config.md)).
+- **Connections** (#445 build order A and B, #555; not in a release yet): Quick Connect (⇧⌘K), the Connections view (⌥⇧⌘K) with New Host, connection test, forwards, keys, activity, agent access and Kubernetes pages, scope pills, typed-host memory and recovery cards for a saved-host pane whose ssh failed. Checked on Linux by unit and scene tests (`crates/seyal-core/tests/{open_typed,typed_hosts,ended}.rs`, `crates/seyal-term/src/cx/*_tests.rs`, [scenes](screens/README.md)). macOS presentation, GPU and screen reader are **not verified**. Cloud accounts, run on many hosts, shared settings and a known-hosts list are not built.
 - **Agent browser** (BROWSER-001..007): Core drives a system Chromium-family browser for agents over the debugging pipe: accessibility snapshot with refs, actions that answer their consequence, `browser.events` back to the agent, `browser.pick` for the person. Verified headless on Linux; headed, macOS and a live model session not yet ([design](design/agent-browser.md)).
 - **`seyal-protocol`, `seyal-client`**: the wire contract and the typed client shared by both ([architecture](architecture.md), section 7).
 - Behaviour contracts: [limits](limits.md), [recovery](recovery.md), [runtime](runtime.md), [security](security.md), [MCP permissions](mcp-permissions.md). Changes that affect existing users: [upgrade notes](upgrade.md).
@@ -41,7 +42,7 @@ The workflow runs a macOS Arm64 unit-test PR gate and a weekly and manual Linux 
 
 ## Open
 
-- Accessibility: AccessKit tree has unit tests only; no screen-reader, zoom or contrast run ([accessibility](accessibility.md)).
+- Accessibility: AccessKit tree (Connections surfaces included) has unit tests only; no screen-reader, zoom or contrast run ([accessibility](accessibility.md)).
 - Real agent sessions: Claude Code and Codex are not exercised live (no authenticated session was run); fixtures and stand-ins only ([baseline](baseline.md)).
 - No remote network transport (local Unix socket only); no sixel; one window per client process (no tear-off or global hotkey).
 - Perf rows the harness reports as `unsupported` (input-to-present latency, atlas pressure, idle wakeups): [perf-harness](perf-harness.md). Scale is measured, not unsupported: the `service` row records seyald and child RSS at 1, 4, 16 and 50 panes with the per-pane increment (F15); other scale columns (search, scrollback, reconnect under load) are not measured.
