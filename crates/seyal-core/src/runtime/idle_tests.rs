@@ -166,7 +166,11 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
     // The live, suspended group moves out of the foreground and keeps its record and mail.
     crate::platform::sys::signal_group(program, Signal::STOP).expect("suspend the agent job");
     wait_until("the suspended agent gives up the foreground", || {
-        rt.get(&sid).unwrap().pids().1.is_some_and(|fg| fg != program)
+        rt.get(&sid)
+            .unwrap()
+            .pids()
+            .1
+            .is_some_and(|fg| fg != program)
     });
     for _ in 0..3 {
         sweep(&rt);
