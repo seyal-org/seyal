@@ -349,11 +349,11 @@ fn term_mcp_launch(exe: &Path) -> Option<Vec<String>> {
     if beside || !app {
         return None;
     }
-    // The bundled service has a sibling link to the outer app's executable.
-    let app = exe.with_file_name("seyal-term");
-    crate::integrations::app_launch(&app)
-        .or_else(|_| crate::integrations::app_launch(exe))
-        .ok()
+    // The bundled service only accepts service arguments. Its sibling link names the outer app.
+    if exe.ends_with("SeyalService.app/Contents/MacOS/seyal-term-service") {
+        return crate::integrations::app_launch(&exe.with_file_name("seyal-term")).ok();
+    }
+    Some(vec![exe.to_string_lossy().into_owned(), "--mcp".into()])
 }
 
 #[cfg(test)]
@@ -365,10 +365,11 @@ mod tests {
         let root = crate::test_support::unique_dir("mcp-bundle");
         let window = root.join("seyal-term");
         std::fs::File::create(&window).unwrap();
-        let helper = root.join("helper");
-        std::fs::create_dir(&helper).unwrap();
+        let helper = root.join("SeyalService.app/Contents/MacOS");
+        std::fs::create_dir_all(&helper).unwrap();
         let service = helper.join("seyal-term-service");
         std::fs::File::create(&service).unwrap();
+        assert_eq!(term_mcp_launch(&service), None);
         std::os::unix::fs::symlink(&window, helper.join("seyal-term")).unwrap();
         assert_eq!(
             term_mcp_launch(&service),
@@ -376,6 +377,12 @@ mod tests {
         );
         std::fs::File::create(helper.join("seyal-mcp")).unwrap();
         assert_eq!(term_mcp_launch(&service), None);
+        let standalone = root.join("seyal-term-beta");
+        std::fs::File::create(&standalone).unwrap();
+        assert_eq!(
+            term_mcp_launch(&standalone),
+            Some(vec![standalone.to_string_lossy().into_owned(), "--mcp".into()])
+        );
     }
 
     fn block() -> Instructions {
