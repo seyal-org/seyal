@@ -164,8 +164,8 @@ purpose = "At release window startup, list installed agents' MCP servers and add
 trigger = "automatic"
 default = "on"
 data_sent = "Nothing over the network from Seyal; it writes Seyal's own entry into the agent tool's local configuration. The agent tool itself may use the network"
-data_kept = "The result line in your settings"
-turn_off = "`integrations.auto_register = false`, or turn off `mcp.grant` (Settings > Agents > Integrate with installed agents)"
+data_kept = "The registration result in your settings and bounded probe output in memory"
+turn_off = "`integrations.auto_register = false`, or turn off `mcp.grant` (Settings > Agents > Integrate with installed agents). Omit version and preset verification flags to skip probes"
 pack = "core"
 
 [[entry]]
