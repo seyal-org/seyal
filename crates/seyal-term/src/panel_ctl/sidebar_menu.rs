@@ -704,7 +704,18 @@ impl App {
                 (_, RightMode::Files) => {
                     self.panels.files.selected = move_to(self.panels.files.selected)
                 }
-                (_, RightMode::Activity) => self.panels.act_sel = move_to(self.panels.act_sel),
+                (_, RightMode::Activity) => {
+                    self.panels.act_sel = move_to(self.panels.act_sel);
+                    if let Some(rect) = geometry.right_panel {
+                        let layout = right_layout(rect, RightMode::Activity, rows);
+                        self.panels.act_first = act_keep_visible(
+                            &self.panels.act_items(),
+                            self.panels.act_first,
+                            self.panels.act_sel,
+                            layout.list[3],
+                        );
+                    }
+                }
             }
         }
         if focus == PanelFocus::Sidebar

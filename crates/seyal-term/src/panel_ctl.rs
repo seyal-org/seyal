@@ -741,8 +741,8 @@ impl App {
         p.act_sel = p
             .act_sel
             .min((p.act_agents.len() + p.activity.background.len()).saturating_sub(1));
-        let items = p.act_items();
-        p.act_first = act_keep_visible(&items, p.act_first, p.act_sel, layout.list[3]);
+        // A refresh bounds the wheel offset. Only keyboard navigation follows the selection.
+        p.act_first = p.act_first.min(p.act_items().len().saturating_sub(1));
         let f = &mut p.files;
         f.selected = f.selected.min(f.row_count().saturating_sub(1));
         f.first = keep_visible(f.first, f.selected, rows, f.row_count());

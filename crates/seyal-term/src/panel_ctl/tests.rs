@@ -794,10 +794,48 @@ fn view_activity_from_the_sidebar_opens_and_focuses_the_right_panel() {
     assert!(app.geometry().right_panel.is_some());
     assert_eq!(app.focused, pane);
 
+    let tree = app.accessible_tree(&mut Default::default(), &[], &app.geometry());
+    let (_, link) = tree
+        .nodes
+        .iter()
+        .find(|(_, node)| node.label() == Some("View activity"))
+        .unwrap();
+    assert!(link.supports_action(accesskit::Action::Click));
+    assert!(!link.supports_action(accesskit::Action::ShowContextMenu));
+
     app.set_panel("activity", false, false);
     app.activate_accessible_navigation(NavigationTarget::ViewActivity);
     assert_eq!(app.panels.mode, RightMode::Activity);
     assert_eq!(app.panels.focus, Some(PanelFocus::Right));
+}
+
+#[test]
+fn activity_refresh_preserves_wheel_scroll_and_keyboard_navigation_follows_selection() {
+    let mut app = sidebar_app();
+    app.set_panel("activity", true, true);
+    let processes: Vec<_> = (0..120)
+        .map(|id| json!({"id":id,"label":"worker"}))
+        .collect();
+    let state = json!({"rows": [], "activity":{"background":processes}});
+    app.apply_panel_state(state.clone());
+    let panel = app.geometry().right_panel.unwrap();
+    let layout = right_layout(panel, RightMode::Activity, app.panels.list_len());
+    app.pointer = (
+        f64::from(layout.list[0] + 8.0),
+        f64::from(layout.list[1] + 8.0),
+    );
+    assert!(app.panel_wheel(25));
+    assert_eq!(app.panels.act_first, 25);
+    assert_eq!(app.panels.act_sel, 0);
+    app.apply_panel_state(state);
+    assert_eq!(app.panels.act_first, 25);
+
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::End)));
+    assert_eq!(app.panels.act_sel, 119);
+    assert!(app.panels.act_first > 25);
+    assert!(app.panel_key(&WinitKey::Named(NamedKey::Home)));
+    assert_eq!(app.panels.act_sel, 0);
+    assert_eq!(app.panels.act_first, 0);
 }
 
 #[test]

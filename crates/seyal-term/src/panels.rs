@@ -194,7 +194,7 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
             rail: false,
         };
     }
-    // The full sidebar steps down to the rail (agent and process tiles stay reachable) when the
+    // The full sidebar steps down to the rail (agent tiles stay reachable) when the
     // rail, the right panel at its minimum and the terminal all fit.
     if ask.sidebar
         && !ask.rail

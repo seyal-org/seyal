@@ -895,7 +895,11 @@ pub(super) fn accessibility_tree(
     status.set_value(safe_text(announcement, 400));
     nodes.push((status_id, status));
     children.push(status_id);
-    let navigation_nodes: HashSet<_> = ids.navigation.values().copied().collect();
+    let navigation_nodes: HashSet<_> = ids
+        .navigation
+        .iter()
+        .filter_map(|(target, &id)| (*target != NavigationTarget::ViewActivity).then_some(id))
+        .collect();
     for panel in panels {
         let id = NodeId::from(panel.id);
         let mut group = Node::new(Role::List);
