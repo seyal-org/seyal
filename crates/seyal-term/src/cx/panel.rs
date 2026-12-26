@@ -1,0 +1,922 @@
+//! The panel of the selected host, beside the Connections view's list (over it in a narrow
+//! window): its state, what has the keyboard, and what each control does. A field saves when it
+//! is left; what Core does not take stays typed, with the rule under it. The field model is in
+//! `panel_fields.rs`, the menus in `panel_menu.rs`, the drawing in `panel_draw.rs`. Showing a
+//! host contacts no machine; only a press on a button or a menu row does.
+
+use std::collections::{BTreeSet, HashMap};
+
+use serde_json::{Value, json};
+use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
+
+use super::cards::Card;
+use super::hosts::Host;
+use super::view::{self, Column, How};
+use super::{App, Overlay, UiRect, UiScene, contains, pages};
+use crate::app::confirm::{Confirm, Rich};
+
+#[path = "panel_draw.rs"]
+mod draw;
+#[path = "panel_fields.rs"]
+pub(in crate::app) mod fields;
+#[path = "panel_menu.rs"]
+mod menu;
+#[cfg(test)]
+#[path = "panel_tests.rs"]
+mod tests;
+
+pub(super) use draw::{accessible, accessible_click};
+use fields::{Check, Drafts, Effective, Field, KeyRow, Record};
+pub(super) use menu::{hop_of, open_host_menu};
+
+pub(super) const GO_TO_PANE: &str = "Go to Pane";
+pub(super) const CONNECT: &str = "Connect";
+pub(super) const UPLOAD: &str = "Upload\u{2026}";
+pub(super) const DOWNLOAD: &str = "Download\u{2026}";
+pub(super) const NEED_PANE: &str = "Open a pane on this host first";
+pub(super) const CLOSE_FIRST: &str = "Close panes first";
+pub(super) const TEST: &str = "Test Connection";
+pub(super) const SAVES: &str = "Edits save as you go";
+pub(super) const REMOVE: &str = "Remove\u{2026}";
+pub(super) const APPLIES: &str = "Applies on next connect";
+const TABS: [&str; 4] = ["details", "forwards", "activity", "agents"];
+/// The submit names of the panel's own forms and cards; they are not Core's.
+const NEW_GROUP: &str = "cx.panel.new_group";
+const FORWARD_AGENT: &str = "cx.panel.forward_agent";
+const IMPORT_DRY_RUN: &str = "host.import_ssh_config";
+
+/// The control of the panel that has the keyboard. `Tab` goes through them in the order
+/// [`stops`] lists: fields, then buttons.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Stop {
+    Star,
+    Primary,
+    Chevron,
+    Upload,
+    Download,
+    Dots,
+    Tabs,
+    /// The controls of the Forwards, Activity or Agents tab (`pages.rs` steps through them).
+    Content,
+    CardOpen,
+    CardEdit,
+    Field(Field),
+    MoreOptions,
+    Test,
+    Remove,
+    #[default]
+    None,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct State {
+    pub(super) stop: Stop,
+    /// The text field that had the keyboard when input was last handled, by host.
+    active: Option<(String, Field)>,
+    /// The host shown when input was last handled.
+    shown: Option<String>,
+    caret: usize,
+    /// Typed and not saved; kept while the view is closed and another host is shown.
+    pub(in crate::app) drafts: Drafts,
+    tab: usize,
+    more: bool,
+    /// Hosts of the SSH config whose fields are edited here.
+    unlocked: BTreeSet<String>,
+    /// What `ssh -G` makes of a host's alias, by host.
+    effective: HashMap<String, Effective>,
+    awaiting: Option<(String, String)>,
+    keys: Vec<KeyRow>,
+    menu: Option<menu::Menu>,
+    scroll: f32,
+    /// Hosts changed in a way that open panes do not have yet.
+    applies: BTreeSet<String>,
+}
+
+// ---------------------------------------------------------------- what is shown
+
+/// The host the panel is about, when it is shown.
+fn shown(app: &App) -> Option<(Host, Record)> {
+    view::panel_rect(app)?;
+    // New Host takes the panel's place.
+    if app.cx.sheets.add.is_shown() {
+        return None;
+    }
+    let host = view::selected_host(app)?;
+    let record = view::record(app, &host.id)?.clone();
+    Some((host, record))
+}
+
+/// Whether the host follows the SSH config and its fields are not yet edited here.
+fn read_only(app: &App, record: &Record) -> bool {
+    record.ssh_alias.is_some() && !app.cx.panel.unlocked.contains(&record.id)
+}
+
+fn tab_of(app: &App) -> usize {
+    app.cx.panel.tab
+}
+
+/// The stops the panel has now, in Tab order.
+pub(super) fn stops(app: &App) -> Vec<Stop> {
+    let Some((_, record)) = shown(app) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    if tab_of(app) == 0 {
+        let locked = read_only(app, &record);
+        if record.ssh_alias.is_some() {
+            out.push(Stop::CardOpen);
+            if locked {
+                out.push(Stop::CardEdit);
+            }
+        }
+        if !locked {
+            if record.ssh_alias.is_none() {
+                out.push(Stop::Field(Field::Address));
+            }
+            out.extend(
+                [
+                    Field::User,
+                    Field::Port,
+                    Field::Through,
+                    Field::Key,
+                    Field::Group,
+                    Field::Environment,
+                    Field::Tags,
+                ]
+                .map(Stop::Field),
+            );
+        }
+        out.push(Stop::MoreOptions);
+        if app.cx.panel.more && !locked {
+            out.push(Stop::Field(Field::UploadDir));
+            out.push(Stop::Field(Field::ForwardAgent));
+            if record.identity_file.is_some() {
+                out.push(Stop::Field(Field::IdentitiesOnly));
+            }
+        }
+        out.extend([Stop::Test, Stop::Remove]);
+    }
+    out.extend([
+        Stop::Star,
+        Stop::Primary,
+        Stop::Chevron,
+        Stop::Upload,
+        Stop::Download,
+        Stop::Dots,
+        Stop::Tabs,
+    ]);
+    if shown_tab(app).is_some_and(|(host, tab)| pages::host_tab_controls(app, &host, tab) > 0) {
+        out.push(Stop::Content);
+    }
+    out
+}
+
+/// The host and the name of the tab that lists what a page does, when one shows.
+fn shown_tab(app: &App) -> Option<(String, &'static str)> {
+    let (_, record) = shown(app)?;
+    let tab = tab_of(app);
+    (tab != 0).then(|| (record.id, TABS[tab]))
+}
+
+/// Whether the keyboard is among a tab's controls, so its focus ring shows.
+pub(super) fn in_tab(app: &App) -> bool {
+    app.cx.panel.stop == Stop::Content && view::focus(app) == Column::Panel && view::ring(app)
+}
+
+/// The text field with the keyboard, when the panel has it.
+fn typing(app: &App) -> Option<(String, Field)> {
+    let up = app.overlay == Overlay::ConnectionsView || app.cx_is_under();
+    if !up || view::focus(app) != Column::Panel {
+        return None;
+    }
+    let (_, record) = shown(app)?;
+    match app.cx.panel.stop {
+        Stop::Field(field) if field.typed() && stops(app).contains(&app.cx.panel.stop) => {
+            Some((record.id, field))
+        }
+        _ => None,
+    }
+}
+
+/// What a text field holds: what is typed, else what is saved (nothing, for a field that adds).
+fn text_of(app: &App, record: &Record, field: Field) -> String {
+    match app.cx.panel.drafts.get(&record.id, field) {
+        Some(draft) => draft.text.clone(),
+        None => record.saved(field),
+    }
+}
+
+// ---------------------------------------------------------------- after any input
+
+/// Called after everything the view handles: a field that was left saves, and a host that just
+/// came up is read.
+pub(super) fn sync(app: &mut App) {
+    let now = typing(app);
+    if app.cx.panel.active != now {
+        if let Some((host, field)) = app.cx.panel.active.take() {
+            commit(app, &host, field);
+        }
+        if let Some((host, field)) = &now {
+            let length = view::record(app, host)
+                .map_or(0, |record| text_of(app, record, *field).chars().count());
+            app.cx.panel.caret = length;
+        }
+        app.cx.panel.active = now;
+    }
+    let host = shown(app).map(|(_, record)| record);
+    let id = host.as_ref().map(|r| r.id.clone());
+    if app.cx.panel.shown != id {
+        app.cx.panel.shown = id;
+        app.cx.panel.scroll = 0.0;
+        app.cx.panel.menu = None;
+    }
+    if let Some(record) = host
+        && let (Some(alias), Some(source)) = (&record.ssh_alias, &record.source)
+        && !app.cx.panel.effective.contains_key(&record.id)
+        && app.cx.panel.awaiting.is_none()
+    {
+        app.cx.panel.awaiting = Some((record.id.clone(), alias.clone()));
+        view::panel_launch(app, IMPORT_DRY_RUN, json!({"path": source}));
+    }
+}
+
+/// The view was asked for: what `connections.show` named is taken. Drafts stay.
+pub(super) fn opened(app: &mut App) {
+    let request = app.cx.request.clone();
+    let panel = &mut app.cx.panel;
+    panel.menu = None;
+    panel.effective.clear();
+    panel.awaiting = None;
+    panel.unlocked.clear();
+    panel.scroll = 0.0;
+    panel.tab = request
+        .and_then(|show| show.tab)
+        .and_then(|tab| TABS.iter().position(|t| *t == tab))
+        .unwrap_or(0);
+    sync(app);
+}
+
+/// The view is closing: a field that was left this way saves too.
+pub(super) fn closed(app: &mut App) {
+    app.cx.panel.menu = None;
+    if let Some((host, field)) = app.cx.panel.active.take() {
+        commit(app, &host, field);
+    }
+}
+
+/// Saves what is typed in `field`, or says why not and keeps it.
+fn commit(app: &mut App, host: &str, field: Field) {
+    let Some(draft) = app.cx.panel.drafts.get(host, field) else {
+        return;
+    };
+    // A refused value is not sent again until it is typed differently.
+    if draft.error.is_some() {
+        return;
+    }
+    let text = draft.text.clone();
+    let Some(record) = view::record(app, host).cloned() else {
+        return;
+    };
+    match fields::check(&record, field, &text) {
+        Check::Unchanged => {
+            app.cx.panel.drafts.drop(host, field);
+        }
+        Check::Invalid(rule) => refuse(app, host, field, rule.to_owned()),
+        Check::Send(mut params) => {
+            params["host_id"] = json!(host);
+            match view::panel_call(app, "host.edit", params) {
+                Ok(_) => {
+                    app.cx.panel.drafts.drop(host, field);
+                    changed(app, host, field);
+                }
+                Err(e) => refuse(app, host, field, fields::refusal(&e.message)),
+            }
+        }
+    }
+}
+
+fn refuse(app: &mut App, host: &str, field: Field, why: String) {
+    app.announce(format!("{}, invalid. {why}", field.label()));
+    app.cx.panel.drafts.refuse(host, field, why);
+    app.force_dirty = true;
+}
+
+/// A value was saved: read it back.
+fn changed(app: &mut App, host: &str, field: Field) {
+    view::reload(app);
+    if field.of_the_connection()
+        && view::hosts(app)
+            .iter()
+            .any(|h| h.id == host && !h.panes.is_empty())
+    {
+        app.cx.panel.applies.insert(host.to_owned());
+    }
+    app.force_dirty = true;
+}
+
+/// `host.edit` of one value chosen or switched, not typed.
+fn set(app: &mut App, host: &str, field: Field, mut params: Value) {
+    params["host_id"] = json!(host);
+    app.cx.panel.drafts.drop(host, field);
+    match view::panel_call(app, "host.edit", params) {
+        Ok(_) => changed(app, host, field),
+        Err(e) => {
+            let why = fields::refusal(&e.message);
+            app.cx.panel.drafts.set(host, field, String::new());
+            refuse(app, host, field, why);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what the controls do
+
+/// Whether a pane of the host is open.
+fn open_pane(host: &Host) -> Option<&str> {
+    host.panes.first().map(|p| p.pane.as_str())
+}
+
+fn connect(app: &mut App, host: &str, how: How) {
+    view::connect_host(app, host, how);
+}
+
+fn switch_tab(app: &mut App, tab: usize) {
+    app.cx.panel.tab = tab.min(TABS.len() - 1);
+    app.cx.panel.scroll = 0.0;
+    app.force_dirty = true;
+}
+
+/// The Upload flow of the host's row menu: its form, over the view.
+fn upload(app: &mut App, host: &Host) {
+    if host.panes.is_empty() {
+        app.announce(NEED_PANE.to_owned());
+        return;
+    }
+    let menu = menu::core_menu(app, host);
+    let Some(at) = menu.items.iter().position(|i| i.action == "host.copy_to") else {
+        return;
+    };
+    app.cx_keep_under();
+    app.query.clear();
+    app.pick = None;
+    app.set_overlay(Overlay::Palette);
+    app.run_row_item(&menu, at);
+    app.force_dirty = true;
+}
+
+fn download(app: &mut App, host: &Host) {
+    let Some(pane) = open_pane(host).map(str::to_owned) else {
+        app.announce(NEED_PANE.to_owned());
+        return;
+    };
+    app.cx_keep_under();
+    app.open_download(&pane);
+}
+
+/// A card over the view whose first button, the default, does nothing.
+fn card(app: &mut App, title: String, detail: &str, action: &str, params: Value, label: &str) {
+    app.cx_keep_under();
+    app.confirm = Some(Confirm {
+        title,
+        subject: String::new(),
+        detail: detail.to_owned(),
+        agents: None,
+        action: action.to_owned(),
+        params,
+        label: label.to_owned(),
+        focus: 0,
+        remember: None,
+        dont_ask: false,
+        confirm_value: None,
+        rich: Some(Rich {
+            lead: detail.to_owned(),
+            rows: Vec::new(),
+            note: None,
+            typed: None,
+        }),
+    });
+    app.set_overlay(Overlay::Confirm);
+    app.force_dirty = true;
+}
+
+fn remove(app: &mut App, host: &Host) {
+    if !host.panes.is_empty() {
+        app.announce(CLOSE_FIRST.to_owned());
+        return;
+    }
+    card(
+        app,
+        format!("Remove {}?", host.label),
+        "Its saved forwards are removed too. Nothing on the host changes.",
+        "host.remove",
+        json!({"host_id": host.id}),
+        "Remove Host",
+    );
+}
+
+fn forward_agent(app: &mut App, host: &Host, record: &Record) {
+    if record.forward_agent {
+        set(
+            app,
+            &host.id,
+            Field::ForwardAgent,
+            json!({"forward_agent": false}),
+        );
+        return;
+    }
+    card(
+        app,
+        format!("Forward your ssh agent to {}?", host.label),
+        "Programs on the host can use your keys while you are connected.",
+        FORWARD_AGENT,
+        json!({"host_id": host.id}),
+        "Forward Agent",
+    );
+}
+
+/// A form or card of the panel was submitted.
+pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
+    let host = params["host_id"].as_str().unwrap_or("").to_owned();
+    match name {
+        FORWARD_AGENT => set(
+            app,
+            &host,
+            Field::ForwardAgent,
+            json!({"forward_agent": true}),
+        ),
+        NEW_GROUP => {
+            let group = params["group"].as_str().map(str::trim).unwrap_or("");
+            if !group.is_empty() {
+                view::set_group(app, &host, Some(group));
+            }
+        }
+        _ => return false,
+    }
+    app.force_dirty = true;
+    true
+}
+
+/// `New group…`: one name, asked over the view.
+fn ask_group(app: &mut App, host: &str) {
+    use crate::app::form::{Control, Field as Asked, Form};
+    let mut asked = Asked::new("group", "Group", Control::Text);
+    asked.hint = Some("string".to_owned());
+    let mut form = Form::new(NEW_GROUP, "New Group", "Set Group", vec![asked]);
+    form.preset.insert("host_id".into(), json!(host));
+    app.cx_keep_under();
+    app.query.clear();
+    app.pick = None;
+    app.set_overlay(Overlay::Palette);
+    app.form = Some(form);
+    app.force_dirty = true;
+}
+
+fn open_file(app: &mut App, path: &str) {
+    let mut url = String::from("file://");
+    for byte in path.bytes() {
+        if byte.is_ascii_alphanumeric() || b"/-._~".contains(&byte) {
+            url.push(char::from(byte));
+        } else {
+            url.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    #[cfg(test)]
+    view::record_sent(app, "open_file", json!({"url": url}));
+    #[cfg(not(test))]
+    app.activate_link(&url);
+}
+
+fn test(app: &mut App, host: &str) {
+    app.cx_card(Card::Test {
+        host_id: host.to_owned(),
+    });
+}
+
+/// Whether a read of an imported host's settings is out.
+pub(super) fn awaiting(app: &App) -> bool {
+    app.cx.panel.awaiting.is_some()
+}
+
+/// The keys `sshkey.list` last answered with.
+pub(super) fn keys(app: &App) -> &[KeyRow] {
+    &app.cx.panel.keys
+}
+
+/// The keyboard goes to the Key field (`Use Another Key…`).
+pub(super) fn focus_key(app: &mut App) {
+    switch_tab(app, 0);
+    view::set_focus(app, Column::Panel);
+    go(app, Stop::Field(Field::Key));
+    view::need_keys(app);
+}
+
+/// A slow read answered. True when it was the panel's alone.
+pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    match name {
+        "sshkey.list" => {
+            app.cx.panel.keys = fields::keys(value);
+            false
+        }
+        IMPORT_DRY_RUN => {
+            // The view's own dry run (its menu) asks for no path.
+            let Some((host, alias)) = app.cx.panel.awaiting.clone() else {
+                return false;
+            };
+            app.cx.panel.awaiting = None;
+            let found = fields::effective(value, &alias).unwrap_or_default();
+            app.cx.panel.effective.insert(host, found);
+            app.force_dirty = true;
+            !view::awaiting_config(app)
+        }
+        _ => false,
+    }
+}
+
+/// Activates the stop that has the keyboard (Enter, Space or a press).
+fn activate(app: &mut App, stop: Stop) {
+    let Some((host, record)) = shown(app) else {
+        return;
+    };
+    match stop {
+        Stop::Star => view::toggle_favorite(app, &host.id),
+        Stop::Primary => connect(app, &host.id, How::Return),
+        Stop::Chevron => menu::open_split(app, &host),
+        Stop::Upload => upload(app, &host),
+        Stop::Download => download(app, &host),
+        Stop::Dots => menu::open_host_menu(app, &host.id, None),
+        Stop::Tabs => switch_tab(app, (tab_of(app) + 1) % TABS.len()),
+        Stop::CardOpen => {
+            if let Some(source) = &record.source {
+                open_file(app, source);
+            }
+        }
+        Stop::CardEdit => {
+            app.cx.panel.unlocked.insert(record.id);
+            app.cx.panel.stop = Stop::Field(Field::User);
+        }
+        Stop::MoreOptions => app.cx.panel.more = !app.cx.panel.more,
+        Stop::Test => test(app, &host.id),
+        Stop::Remove => remove(app, &host),
+        Stop::Field(field) => match field {
+            Field::ForwardAgent => forward_agent(app, &host, &record),
+            Field::IdentitiesOnly => set(
+                app,
+                &host.id,
+                field,
+                json!({"identities_only": !record.identities_only}),
+            ),
+            Field::Key | Field::Group | Field::Environment | Field::Through => {
+                menu::open_pick(app, field);
+            }
+            Field::Address | Field::User | Field::Port | Field::Tags | Field::UploadDir => {
+                commit(app, &record.id, field);
+            }
+        },
+        Stop::Content | Stop::None => {}
+    }
+    app.force_dirty = true;
+}
+
+// ---------------------------------------------------------------- keys and text
+
+/// Gives the panel the keyboard at one of its stops.
+fn go(app: &mut App, stop: Stop) {
+    app.cx.panel.stop = stop;
+    draw::reveal(app);
+}
+
+/// Tab moved onto a stop: into a tab's controls it starts at their first, or their last.
+fn arrive(app: &mut App, stop: Stop, back: bool) {
+    go(app, stop);
+    if stop == Stop::Content
+        && let Some((host, tab)) = shown_tab(app)
+    {
+        pages::host_tab_enter(app, &host, tab, back);
+    }
+}
+
+/// Tab came to the panel from the view.
+pub(super) fn entered(app: &mut App, back: bool) {
+    let all = stops(app);
+    let stop = if back { all.last() } else { all.first() };
+    arrive(app, stop.copied().unwrap_or_default(), back);
+}
+
+/// ⌘I: the panel's Address (or the first thing that can be edited).
+pub(super) fn focus_address(app: &mut App) {
+    switch_tab(app, 0);
+    let all = stops(app);
+    let address = Stop::Field(Field::Address);
+    let stop = if all.contains(&address) {
+        Some(address)
+    } else {
+        all.first().copied()
+    };
+    go(app, stop.unwrap_or_default());
+}
+
+/// Whether one of the panel's menus is open; it then has the keyboard and the pointer.
+pub(super) fn menu_open(app: &App) -> bool {
+    app.cx.panel.menu.is_some()
+}
+
+/// A key while the panel has the keyboard, or its menu is open. False leaves it to the view.
+pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
+    if app.cx.panel.menu.is_some() {
+        return menu::key(app, key);
+    }
+    let Some((host, record)) = shown(app) else {
+        return false;
+    };
+    let mods = app.modifiers;
+    let chorded = mods.control_key() || mods.super_key();
+    let primary = if cfg!(target_os = "macos") {
+        mods.super_key()
+    } else {
+        mods.control_key()
+    };
+    let all = stops(app);
+    let stop = app.cx.panel.stop;
+    let at = all.iter().position(|s| *s == stop);
+    let field = match stop {
+        Stop::Field(field) if field.typed() && at.is_some() => Some(field),
+        _ => None,
+    };
+    // A tab's controls (and a menu one of them opened) take their keys first.
+    if stop == Stop::Content
+        && !chorded
+        && let Some((id, tab)) = shown_tab(app)
+        && pages::host_tab_key(app, &id, tab, key)
+    {
+        app.force_dirty = true;
+        return true;
+    }
+    let WinitKey::Named(named) = key else {
+        return false;
+    };
+    match named {
+        NamedKey::Tab => {
+            let back = mods.shift_key();
+            let next = match at {
+                Some(at) if back => at.checked_sub(1),
+                Some(at) => Some(at + 1).filter(|i| *i < all.len()),
+                None => Some(0),
+            };
+            // Past either end the view's own columns take over.
+            let Some(next) = next.and_then(|i| all.get(i)) else {
+                return false;
+            };
+            arrive(app, *next, back);
+        }
+        NamedKey::Enter if primary => connect(app, &host.id, How::NewTab),
+        NamedKey::Enter if mods.alt_key() => connect(app, &host.id, How::SplitRight),
+        NamedKey::Enter => match field {
+            Some(Field::Through) => {
+                if app
+                    .cx
+                    .panel
+                    .drafts
+                    .get(&record.id, Field::Through)
+                    .is_some()
+                {
+                    commit(app, &record.id, Field::Through);
+                } else {
+                    menu::open_pick(app, Field::Through);
+                }
+            }
+            Some(field) => commit(app, &record.id, field),
+            None => activate(app, stop),
+        },
+        NamedKey::Space if field.is_some() || chorded => return false,
+        NamedKey::Space => activate(app, stop),
+        NamedKey::Escape => {
+            let dropped = matches!(stop, Stop::Field(f) if app.cx.panel.drafts.drop(&record.id, f));
+            if !dropped {
+                return false;
+            }
+            app.cx.panel.caret = field.map_or(0, |f| record.saved(f).chars().count());
+        }
+        NamedKey::Backspace | NamedKey::Delete => {
+            if let Some(field) = field {
+                erase(app, &record, field, *named == NamedKey::Delete);
+            }
+        }
+        NamedKey::ArrowLeft | NamedKey::ArrowRight => {
+            let right = *named == NamedKey::ArrowRight;
+            if let Some(field) = field {
+                let length = text_of(app, &record, field).chars().count();
+                let caret = app.cx.panel.caret.min(length);
+                app.cx.panel.caret = if right {
+                    (caret + 1).min(length)
+                } else {
+                    caret.saturating_sub(1)
+                };
+            } else if stop == Stop::Tabs {
+                let tab = tab_of(app);
+                switch_tab(
+                    app,
+                    if right {
+                        tab + 1
+                    } else {
+                        tab.saturating_sub(1)
+                    },
+                );
+            }
+        }
+        NamedKey::Home => app.cx.panel.caret = 0,
+        NamedKey::End => {
+            app.cx.panel.caret = field.map_or(0, |f| text_of(app, &record, f).chars().count());
+        }
+        NamedKey::ArrowDown | NamedKey::ArrowUp => match stop {
+            Stop::Field(f @ (Field::Key | Field::Group | Field::Environment | Field::Through)) => {
+                menu::open_pick(app, f)
+            }
+            _ => draw::scroll_by(
+                app,
+                if *named == NamedKey::ArrowDown {
+                    40.0
+                } else {
+                    -40.0
+                },
+            ),
+        },
+        _ => return false,
+    }
+    app.force_dirty = true;
+    true
+}
+
+/// Backspace (or Delete) in a text field; on an empty field that adds, the last one goes.
+fn erase(app: &mut App, record: &Record, field: Field, forward: bool) {
+    let mut chars: Vec<char> = text_of(app, record, field).chars().collect();
+    if chars.is_empty() && field.adds() && !forward {
+        let params = match field {
+            Field::Tags if !record.tags.is_empty() => {
+                json!({"tags": record.tags[..record.tags.len() - 1]})
+            }
+            Field::Through if !record.hops().is_empty() => {
+                let hops = record.hops();
+                let rest = hops[..hops.len() - 1].join(",");
+                let value = (!rest.is_empty()).then_some(rest);
+                json!({"proxy_jump": value})
+            }
+            _ => return,
+        };
+        set(app, &record.id, field, params);
+        return;
+    }
+    let caret = app.cx.panel.caret.min(chars.len());
+    if forward {
+        if caret >= chars.len() {
+            return;
+        }
+        chars.remove(caret);
+    } else {
+        if caret == 0 {
+            return;
+        }
+        chars.remove(caret - 1);
+        app.cx.panel.caret = caret - 1;
+    }
+    typed(app, record, field, chars.into_iter().collect());
+}
+
+/// What the field now holds. Back at the saved value there is no draft.
+fn typed(app: &mut App, record: &Record, field: Field, text: String) {
+    let same = if field.adds() {
+        text.is_empty()
+    } else {
+        text == record.saved(field)
+    };
+    if same {
+        app.cx.panel.drafts.drop(&record.id, field);
+    } else {
+        app.cx.panel.drafts.set(&record.id, field, text);
+    }
+}
+
+/// Typed text, a commit of an input method, or a paste. False when no field of the panel takes
+/// it.
+pub(super) fn text(app: &mut App, line: &str) -> bool {
+    if app.cx.panel.menu.is_some() && !menu::filters(app) {
+        return true;
+    }
+    let Some((host, field)) = typing(app) else {
+        // With the keyboard on another control, typing is not a search: that would take the
+        // host, and this panel, away.
+        return view::focus(app) == Column::Panel && shown(app).is_some();
+    };
+    let Some(record) = view::record(app, &host).cloned() else {
+        return false;
+    };
+    let mut chars: Vec<char> = text_of(app, &record, field).chars().collect();
+    let caret = app.cx.panel.caret.min(chars.len());
+    let room = fields::FIELD_MAX.saturating_sub(chars.len());
+    let added: Vec<char> = line.chars().take(room).collect();
+    app.cx.panel.caret = caret + added.len();
+    chars.splice(caret..caret, added);
+    let whole: String = chars.into_iter().collect();
+    if field == Field::Tags && whole.contains(',') {
+        // A comma adds what is before it, as Return does.
+        let mut parts: Vec<&str> = whole.split(',').collect();
+        let rest = parts.pop().unwrap_or("").to_owned();
+        for part in parts {
+            let Some(record) = view::record(app, &host).cloned() else {
+                break;
+            };
+            typed(app, &record, field, part.to_owned());
+            commit(app, &host, field);
+            if app.cx.panel.drafts.get(&host, field).is_some() {
+                return true;
+            }
+        }
+        if let Some(record) = view::record(app, &host).cloned() {
+            app.cx.panel.caret = rest.chars().count();
+            typed(app, &record, field, rest);
+        }
+    } else {
+        typed(app, &record, field, whole);
+        if field == Field::Through {
+            menu::open_suggestions(app);
+        }
+    }
+    app.force_dirty = true;
+    true
+}
+
+// ---------------------------------------------------------------- pointer
+
+/// A press, before the view handles it: true when the panel's open menu took it.
+pub(super) fn click_menu(app: &mut App, point: [f32; 2]) -> bool {
+    if app.cx.panel.menu.is_none() {
+        return false;
+    }
+    menu::click(app, point);
+    true
+}
+
+/// A press inside the panel.
+pub(super) fn click(app: &mut App, point: [f32; 2]) {
+    if shown(app).is_none() {
+        return;
+    }
+    if let Some((host, tab)) = shown_tab(app)
+        && draw::in_body(app, &host, point)
+        && pages::host_tab_click(app, &host, tab, point)
+    {
+        app.cx.panel.stop = Stop::Content;
+        return;
+    }
+    let Some((stop, tab)) = draw::stop_at(app, point) else {
+        app.cx.panel.stop = Stop::None;
+        return;
+    };
+    app.cx.panel.stop = stop;
+    if stop == Stop::Tabs {
+        switch_tab(app, tab);
+        return;
+    }
+    match stop {
+        // A press in a typed field only places the keyboard there.
+        Stop::Field(field) if field.typed() && field != Field::Through => {
+            if let Some((_, record)) = shown(app) {
+                app.cx.panel.caret = text_of(app, &record, field).chars().count();
+            }
+        }
+        _ => activate(app, stop),
+    }
+}
+
+pub(super) fn hover(app: &mut App) {
+    menu::hover(app);
+}
+
+/// The wheel over the panel. True when it was the panel's.
+pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
+    if app.cx.panel.menu.is_some() {
+        return true;
+    }
+    let point = app.logical_pointer();
+    if !view::panel_rect(app).is_some_and(|r| contains(r, point)) {
+        return false;
+    }
+    let by = match delta {
+        MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
+        MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
+    };
+    if tab_of(app) == 0 {
+        draw::scroll_by(app, by);
+    } else {
+        pages::host_tab_wheel(app, delta);
+    }
+    true
+}
+
+/// Draws the panel into `rect`.
+pub(super) fn draw(app: &App, scene: &mut UiScene, rect: UiRect) {
+    draw::draw(app, scene, rect);
+}
+
+/// Draws the panel's open menu, over everything of the view.
+pub(super) fn draw_menu(app: &App, scene: &mut UiScene, view: UiRect) {
+    menu::paint(app, scene, view);
+}

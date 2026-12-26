@@ -1,0 +1,7 @@
+# Sourced by the ssh stand-in: what this scene's pane prints.
+printf '%s\r\n' "WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!" \
+  "The fingerprint for the ED25519 key sent by the remote" \
+  "host is SHA256:m1Tb...x0Cw." \
+  "Offending ED25519 key in /Users/me/.ssh/known_hosts:12" \
+  "Host key verification failed."
+exit 255

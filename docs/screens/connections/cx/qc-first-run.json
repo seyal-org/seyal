@@ -1,0 +1,6 @@
+[
+  {"wait_ms": 200},
+  {"key": "Cmd+Shift+K"},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/qc-first-run.png"}
+]

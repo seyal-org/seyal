@@ -45,6 +45,7 @@ pub(crate) struct Hosts {
     pub(crate) profiles: Vec<Profile>,
     pub(crate) next: u64,
     pub(crate) conns: std::collections::HashMap<String, Conn>,
+    pub(crate) connects: super::cancel::Connects,
 }
 
 pub struct State {
@@ -55,6 +56,12 @@ pub struct State {
     pub(crate) ctl_live: std::sync::OnceLock<PathBuf>,
     ctl_init: Mutex<()>,
     pub(crate) hosts: Mutex<Hosts>,
+    /// The hosts a person typed into `ssh` (`typed-hosts.json`).
+    pub(crate) typed: Mutex<super::typed_hosts::TypedHosts>,
+    /// The contexts `kube.open_pane` opened (`kube-recent.json`).
+    pub(crate) kube_recent: Mutex<super::list_file::Raw>,
+    /// How saved-host panes ended (see `ended`).
+    pub(crate) ended: Mutex<super::ended::Ends>,
     pub(crate) fwd: Mutex<Forwards>,
     /// State-changing remote requests by idempotency key (see `host_calls::run_op`).
     /// Running transfers by id: the host they belong to and the flag `host.copy_cancel` sets.
@@ -175,9 +182,16 @@ impl State {
             ctl_init: Mutex::new(()),
             hosts: Mutex::new(Hosts {
                 conns: Default::default(),
+                connects: Default::default(),
                 profiles,
                 next,
             }),
+            ended: Default::default(),
+            typed: Mutex::new(super::typed_hosts::TypedHosts::load(
+                dir.as_deref(),
+                handed_off,
+            )),
+            kube_recent: Mutex::new(super::list_file::kube_recent(dir.as_deref(), handed_off)),
             fwd: Mutex::new(Forwards::default()),
             transfers: Mutex::new(Default::default()),
             ops: Mutex::new(Default::default()),
@@ -215,6 +229,10 @@ impl State {
             let _writes = crate::sync::LockExt::locked(&self.hosts);
             crate::sync::LockExt::locked(&self.hosts_frozen).get_or_insert_with(|| reason.into());
         }
+        crate::sync::LockExt::locked(&self.typed).freeze(reason);
+        crate::sync::LockExt::locked(&self.kube_recent)
+            .0
+            .freeze(reason);
         crate::sync::LockExt::locked(&self.reached).freeze(reason);
     }
 
@@ -234,6 +252,10 @@ impl State {
                 }
             }
         }
+        crate::sync::LockExt::locked(&self.typed).thaw(reason);
+        crate::sync::LockExt::locked(&self.kube_recent)
+            .0
+            .thaw(reason);
         crate::sync::LockExt::locked(&self.reached).thaw(reason);
     }
 

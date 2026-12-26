@@ -1,0 +1,8 @@
+[
+  {"type": "text", "session": "focused", "text": "printf '\\033[?1000h\\033[?1006h'; clear; cat -v\n"},
+  {"wait_ms": 700},
+  {"drop": "/tmp/LEAKDROP", "x": 700, "y": 500},
+  {"wait_ms": 500},
+  {"assert_pane_text": {"pane": 0, "contains": "LEAKDROP"}},
+  {"snapshot": "docs/screens/connections/cx/e2e-leak-positive-1.png"}
+]

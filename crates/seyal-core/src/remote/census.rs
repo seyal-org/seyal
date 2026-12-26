@@ -236,6 +236,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "",
     ),
     row(
+        "remote.open_typed",
+        Session,
+        "ssh <your words>",
+        "the ssh command line the person typed or pasted, run in a pane; nothing is added. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] -- <host>`, from the fields kept of a remembered typed host",
+    ),
+    row(
+        "remote.reopen_session",
+        Session,
+        "ssh -tt [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -a|-A [-o ServerAliveInterval=<n>] -- <dest>",
+        "Reconnect: the saved host of the pane, again in that pane",
+    ),
+    row(
         "host.install_key",
         Session,
         "ssh-copy-id -i <key.pub> [-F <file>] [-p <port>] [-o IdentityFile=<identity>] [-o IdentitiesOnly=yes] [-o ProxyJump=<jump>] <dest>",
@@ -252,6 +264,12 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         NoCommand,
         "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
         "once per saved host: prints what your local ssh config gives the host; connects to nothing (any `Match exec` command in your config still runs, as for every ssh run)",
+    ),
+    row(
+        "host.known_hosts_path",
+        NoCommand,
+        "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
+        "one local evaluation of your ssh config, to say which known_hosts file the host uses; connects to nothing (`Match exec` commands in your config still run)",
     ),
     row(
         "remote.session",
@@ -307,6 +325,10 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
         "`[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config",
     ),
     ("<alias>", "a `Host` name from your ssh config"),
+    (
+        "<your words>",
+        "the words you typed or pasted after `ssh`, unchanged and in order",
+    ),
     (
         "<file>",
         "the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead)",
@@ -416,7 +438,7 @@ pub fn markdown() -> Vec<String> {
     for (k, v) in PLACEHOLDERS {
         let words = matches!(
             *k,
-            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>"
+            "<dest>" | "<host>" | "<part>" | "<user-base>" | "<alias>" | "<file>" | "<your words>"
         );
         out.push(format!("| `{k}` | {} |", cell(v, !words)));
     }

@@ -2,6 +2,9 @@ use super::*;
 
 impl App {
     pub(in crate::app) fn open_workspace_row_menu(&mut self) {
+        if self.cx_right_press() {
+            return;
+        }
         let anchor = self.logical_pointer();
         let geometry = self.geometry();
         if self.overlay == Overlay::Workspaces {
@@ -404,7 +407,7 @@ impl App {
                 Some(SidebarHit::ViewActivity) => self.set_panel("activity", true, true),
                 Some(SidebarHit::AgentsHeader) => self.toggle_agents_section(),
                 Some(SidebarHit::AgentsDivider) => {}
-                Some(SidebarHit::Host) => self.toggle_connections(),
+                Some(SidebarHit::Host) => self.open_connections_at_focus(),
                 _ => {
                     self.panels.focus = Some(PanelFocus::Sidebar);
                     self.panels.keyboard_focus = false;

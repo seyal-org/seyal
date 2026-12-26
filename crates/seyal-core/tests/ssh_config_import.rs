@@ -285,6 +285,44 @@ fn effective_values_come_from_ssh() {
 }
 
 #[test]
+fn import_with_a_group_puts_every_imported_host_in_it_and_a_dry_run_ignores_it() {
+    if under_wrapper("import_with_a_group_puts_every_imported_host_in_it_and_a_dry_run_ignores_it")
+        .is_none()
+    {
+        return;
+    }
+    let (r, d) = rt("group");
+    let path = stage("01-basic", &d);
+    let dry = ok(
+        &r,
+        "host.import_ssh_config",
+        json!({"path": path, "group": "bad\ngroup"}),
+    );
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(ok(&r, "host.list", json!({})), json!([]));
+    let mut ask = json!({"path": path, "confirm": true, "select": ["nas", "build"],
+        "group": "bad\ngroup"});
+    assert_eq!(
+        r.call("host.import_ssh_config", ask.clone())
+            .unwrap_err()
+            .code,
+        "invalid_params"
+    );
+    assert_eq!(ok(&r, "host.list", json!({})), json!([]));
+    ask["group"] = json!(" Home lab ");
+    let v = ok(&r, "host.import_ssh_config", ask);
+    assert_eq!(v["imported"].as_array().unwrap().len(), 2, "{v:#}");
+    let hosts = ok(&r, "host.list", json!({}));
+    let groups: Vec<&Value> = hosts
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|h| &h["group"])
+        .collect();
+    assert_eq!(groups, ["Home lab", "Home lab"]);
+}
+
+#[test]
 fn import_is_explicit_idempotent_and_never_overwrites() {
     if under_wrapper("import_is_explicit_idempotent_and_never_overwrites").is_none() {
         return;

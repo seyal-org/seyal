@@ -271,6 +271,9 @@ pub struct SessMeta {
     pub endpoint_unknown: bool,
     /// The environment label the session was opened with (CONN-004), by name.
     pub environment: Option<String>,
+    /// Opened with `remote.open_typed`: its program is the `ssh` a person asked for, which is
+    /// remembered like one typed at a prompt.
+    pub typed_open: bool,
 }
 
 /// The opaque origin of a pane's program: the pack that launched it plus that pack's own identity

@@ -41,6 +41,8 @@ mod confirm;
 mod confirm_flow;
 #[path = "confirm_generic.rs"]
 mod confirm_generic;
+#[path = "cx/mod.rs"]
+mod cx;
 #[path = "damage.rs"]
 mod damage;
 #[cfg(feature = "embedded")]
@@ -107,8 +109,6 @@ mod connections_forwards;
 mod connections_keys;
 #[path = "connections_kube.rs"]
 mod connections_kube;
-#[path = "connections_list.rs"]
-mod connections_list;
 #[path = "connections_pods.rs"]
 mod connections_pods;
 #[cfg(test)]
@@ -274,6 +274,9 @@ mod ui_tests;
 mod update;
 #[path = "wake.rs"]
 mod wake;
+#[cfg(all(test, feature = "embedded"))]
+#[path = "app/window_slow_tests.rs"]
+mod window_slow_tests;
 #[cfg(feature = "embedded")]
 #[path = "windows.rs"]
 mod windows;
@@ -418,8 +421,10 @@ enum Overlay {
     Settings,
     /// The title-bar workspace dropdown (`workspaces`).
     Workspaces,
-    /// The Connections popover from the sidebar footer (`connections`).
-    Connections,
+    /// Quick Connect (`cx`).
+    QuickConnect,
+    /// The Connections view, over the pane area (`cx`).
+    ConnectionsView,
 }
 const DEFAULT_WORKSPACE_NAME: &str = "Workspace";
 
@@ -635,6 +640,10 @@ struct App {
     overflow_first: usize,
     /// Saved hosts, what is connecting, and the Connections list position.
     conn: connections::State,
+    /// Quick Connect, the Connections view and the pane hooks.
+    cx: cx::State,
+    /// The scope pills of the palette and Quick Connect.
+    scopes: cx::scopes::Active,
     /// Wheel travel over the overflow list not yet worth a whole row.
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).

@@ -1,0 +1,3 @@
+# Sourced by the ssh stand-in: what this scene's pane prints.
+printf '%s\r\n' "kex_exchange_identification: read: Connection reset by peer"
+exit 255

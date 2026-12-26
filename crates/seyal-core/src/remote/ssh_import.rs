@@ -30,6 +30,8 @@ struct ImportArgs {
     select: Option<Vec<String>>,
     #[serde(default)]
     confirm: bool,
+    /// Every imported host gets this group.
+    group: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -234,6 +236,11 @@ impl Runtime {
                 "confirm needs select: the aliases to import",
             ));
         }
+        // A dry run saves nothing, so it has no use for the group.
+        let group = a.group.as_deref().filter(|_| a.confirm).map(str::trim);
+        if group.is_some_and(|g| !super::profile::valid_group(g)) {
+            return Err(err("invalid_params", super::profile::group_rule()));
+        }
         let home = ssh_config::home().ok_or_else(|| err("not_configured", "HOME is not set"))?;
         let path = self.ssh_config_path(a.path, &home)?;
         let listing = ssh_config::list_aliases(&path, &home).map_err(|e| err("not_found", e.0))?;
@@ -335,6 +342,7 @@ impl Runtime {
             for mut prof in take {
                 h.next += 1;
                 prof.id = format!("h{}", h.next);
+                prof.group = group.map(str::to_owned);
                 imported.push(json!({"alias": prof.ssh_alias, "host_id": prof.id}));
                 h.profiles.push(prof);
             }

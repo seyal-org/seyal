@@ -386,6 +386,13 @@ An administrator can lock a pack off, `mcp.grant` off or `update.auto_check` off
 | `palette.favorite_key` | `"ctrl+d"` | app data | Chord that adds the selected palette row to Favorites or takes it out. One chord in normal form (modifiers in the order `ctrl`, `alt`, `shift`, `cmd`) with `ctrl`, `alt` or `cmd`. (**Not in release 2026.12.16**) |
 | `palette.actions_key` | `""` | app data | Chord that opens the actions menu of the highlighted row in the palette and its lists. Empty: ⌘K on macOS, Ctrl+K elsewhere. One chord in normal form with `ctrl`, `alt` or `cmd`. Only palette and list keys: a terminal pane keeps the chord. (**Not in release 2026.12.16**) |
 
+**Palette scope words** (`[palette.scopes.<id>]`, a file table). A scope word narrows the palette to one kind of thing. The scopes and their shipped words are `ssh` (`ssh`, `host`), `kubernetes` (`k8s`, `kube`, `kubectl`) and `forward` (`forward`, `fwd`). `words` replaces one scope's list: up to 8 words of 1 to 24 lower-case letters, digits or `-` (capitals are read as lower case); `words = []` switches the scope's words off. A word belongs to the first scope that has it, in that order. A mistake is reported by `config check`, and the action `palette.scopes` lists the words in force. (**Not in release 2026.12.16**)
+
+```toml
+[palette.scopes.ssh]
+words = ["ssh", "host", "box"]
+```
+
 ### Advanced
 
 | Key | Default | Saved by the Settings window to | What it does |
@@ -428,6 +435,7 @@ Environment labels and protected targets (CONN-004). Labels themselves are the `
 | --- | --- | --- | --- |
 | `connections.revoke_close_panes` | `false` | app data | When a grant is revoked or ends, also close the saved-host, ssh and Kubernetes panes it opened. Off keeps them; the forwards the grant opened are always closed (**Not in release 2026.12.16**) |
 | `connections.protection` | `true` | app data | The one switch for protected targets (Settings > General > Connections). On: a paste of several lines, broadcast input and turning broadcast on reach a protected pane only after you confirm, and an agent's input or commands there need a grant issued with `protected:true` (`protected_target` otherwise). Ordinary typing is never intercepted. Off turns every protection off; labels still show (**Not in release 2026.12.16**) |
+| `connections.remember_typed` | `true` | app data | Settings > General > Connections, "Remember hosts I type". On: when an `ssh` you typed in a local pane, or a host you opened by address, stays in front for 30 seconds, Seyal keeps its user, host, port, jump host and the paths of a key (`-i`) or config (`-F`) file in `typed-hosts.json` on this computer, at most 50. Off records nothing and hides what was remembered (`host.typed_list` returns none); it deletes nothing, so remove entries with `host.typed_remove` (**Not in release 2026.12.16**) |
 
 **Environment labels** (`[environments.<name>]`, a file table like `[workspace_colors]`). Seyal ships `dev`, `staging` and `prod`; only `prod` is protected. A table with a shipped name changes it; any other lowercase name (letters, digits, `-`, `_`, up to 32 characters; at most 16 `[environments.*]` tables) adds one. Fields, all optional: `display` (shown text), `color` (`#RRGGBB`), `protected` (bool), `groups` (saved-host groups, matched without case) and `contexts` (Kubernetes context names, matched exactly). A table with a bad field is left out whole and reported by `config check`. A saved host's own `environment` (`host.add` / `host.edit`) wins over its group; an ssh pane opened on the same destination as a saved host takes that host's label; a pane opened with `kube.open_pane` takes the label listing its context. The pane keeps its label across attach, restart and live handoff. `connections.environments` lists the labels in force. (**Not in release 2026.12.16**)
 

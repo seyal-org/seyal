@@ -61,9 +61,8 @@ own binding wins. Advanced commands (found only by typing; no switch, Tab opens 
 | Interrupt Agent | Agents | — | — | `agent.interrupt` |
 | Go to Agent That Needs You | Agents | — | ⌘J / Ctrl+Shift+J | `attention.jump` |
 | Show / Hide Panel | View | — | — | `panel.toggle` |
-| Add Remote Host… | Connections | ssh, connection, remote, server, save host | — | `host.add` |
-| Connect to Host… | Connections | ssh, connection, remote, server, connect | — | `host.connect` |
-| Disconnect Host | Connections | — | — | `host.disconnect` |
+| Connections | Connections | ssh, host, server, remote, kubernetes, quick connect | ⇧⌘K / Ctrl+Shift+K | `connections.show` |
+| Manage Connections | Connections | — | ⌥⇧⌘K / Ctrl+Alt+Shift+K | `connections.show#Manage Connections` |
 | Reset Settings… | Settings | preferences, options, defaults | — | `settings.reset` |
 | Keep Mac Awake | Settings | — | — | `power.keep_awake` |
 | Choose Terminal Theme… | Appearance | — | — | `theme.apply` |
@@ -94,3 +93,22 @@ what they remove cannot be recovered.
 | Paste that needs a check | Pasting several lines or control characters without bracketed paste | Cancel, Paste | Cancel; Tab then Enter pastes, Y pastes | No | `decision_keys_tests`, `key_tests` |
 | Agent approval | An agent asks to run an approval-gated action | Deny, Allow | Deny; Esc sets it aside unanswered | No | `request_ui_tests` |
 | Agent question | An agent asks a question (pick, text or several) | Open pane (when it has one), Not now, Send | Send; Esc sets it aside unanswered | Only as the answer itself | `request_ui_tests` |
+
+The questions of Quick Connect and the Connections view are the **Confirm an action** card (the
+safe button has the focus, Tab then Enter accepts, Esc cancels). They are listed here so their safe
+answers are on record; they have no rows of their own above. (**Not in release 2026.12.16**)
+
+- **Stop remembering typed hosts** (turning the switch off in Connections): **Keep Them** (default),
+  **Remove All**. (**Not in release 2026.12.16**)
+- **Remove a protected label from hosts** (a group or label change): **Cancel** (default),
+  **Remove Label**. (**Not in release 2026.12.16**)
+- **Forward your ssh agent to a host**: **Cancel** (default), **Forward Agent**.
+  (**Not in release 2026.12.16**)
+- **Remove a host**: **Cancel** (default), **Remove Host**. It waits until the host's panes are
+  closed. (**Not in release 2026.12.16**)
+- **Stop an agent's access** (Agent Access): **Cancel** (default), **Stop Access**.
+  (**Not in release 2026.12.16**)
+
+**Install Key** is a card of its own inside Connections, not the card above: it shows the command and
+the key fingerprint, opens with **Cancel** focused, and only **Run in a Pane** runs it. Esc cancels.
+(**Not in release 2026.12.16**)

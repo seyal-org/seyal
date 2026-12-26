@@ -1,0 +1,8 @@
+[
+  {"action": "settings.set", "params": {"key": "ui.appearance", "value": "light"}},
+  {"action": "host.add", "params": {"label": "gpu-box", "host": "gpu-box.example", "user": "me", "environment": "dev"}},
+  {"action": "remote.open_session", "params": {"host_id": "h1", "placement": "new_tab"}},
+  {"wait_ms": 2500},
+  {"wait_ms": 500},
+  {"snapshot": "docs/screens/connections/cx/rec-light.png"}
+]

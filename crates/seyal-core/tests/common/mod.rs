@@ -100,6 +100,12 @@ pub fn stub_ssh() -> PathBuf {
     dir
 }
 
+/// Makes `program` the ssh of this test binary (`SEYAL_SSH`), for a stand-in of its own. Call it
+/// once per binary, before any of its tests starts a program.
+pub fn use_ssh(program: &Path) {
+    set_test_env("SEYAL_SSH", program);
+}
+
 /// Sets one process environment variable for this test binary. Call it from the pre-main
 /// constructor, or from a test before that binary starts a program that reads the name.
 fn set_test_env(k: &str, v: impl AsRef<std::ffi::OsStr>) {

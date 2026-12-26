@@ -260,6 +260,136 @@ fn contexts_come_from_kubectl_names_only_and_nothing_runs_until_asked() {
     let _ = common::remove_own(&d);
 }
 
+/// A fake kubectl whose listing is `contexts`, and a runtime that uses it.
+fn recent_rt(d: &Path, contexts: &[&str]) -> Arc<Runtime> {
+    let fake = d.join("kubectl");
+    write_exec(&fake, FAKE_KUBECTL);
+    std::fs::write(d.join("cfg.yaml"), "not read by the fake").unwrap();
+    list_contexts(d, contexts);
+    let r = rt_in(d);
+    set(&r, "kube.kubectl_path", fake.to_str().unwrap());
+    set(&r, "kube.kubeconfig", d.join("cfg.yaml").to_str().unwrap());
+    ok(
+        &r,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    r
+}
+
+fn list_contexts(d: &Path, names: &[&str]) {
+    let contexts: Vec<Value> = names
+        .iter()
+        .map(|n| json!({"name": n, "context": {"cluster": "c", "user": "u", "namespace": "own"}}))
+        .collect();
+    std::fs::write(
+        d.join("cfg.yaml.view"),
+        json!({"contexts": contexts}).to_string(),
+    )
+    .unwrap();
+}
+
+/// `(context, namespace)` of `recent`, in order.
+fn recent(r: &Arc<Runtime>) -> Vec<(String, Value)> {
+    ok(r, "kube.contexts", json!({}))["recent"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            assert!(i["last_ms"].as_u64().is_some_and(|t| t > 0), "{i}");
+            (
+                i["context"].as_str().unwrap().to_owned(),
+                i["namespace"].clone(),
+            )
+        })
+        .collect()
+}
+
+fn open(r: &Arc<Runtime>, context: &str, namespace: Option<&str>) {
+    let mut p = json!({"context": context, "tab": true});
+    if let Some(ns) = namespace {
+        p["namespace"] = json!(ns);
+    }
+    ok(r, "kube.open_pane", p);
+    // Two opens never share a millisecond.
+    std::thread::sleep(Duration::from_millis(3));
+}
+
+#[test]
+fn opening_a_context_stamps_it_and_contexts_lists_it_newest_first() {
+    let d = dir("recent-order");
+    let r = recent_rt(&d, &["dev", "prod"]);
+    assert_eq!(recent(&r), []);
+    open(&r, "dev", None);
+    open(&r, "prod", None);
+    assert_eq!(
+        recent(&r),
+        [("prod".into(), Value::Null), ("dev".into(), Value::Null)]
+    );
+    open(&r, "dev", None);
+    assert_eq!(recent(&r)[0].0, "dev");
+    assert_eq!(recent(&r).len(), 2);
+    let _ = common::remove_own(&d);
+}
+
+#[test]
+fn a_namespace_is_remembered_per_context() {
+    let d = dir("recent-ns");
+    let r = recent_rt(&d, &["dev", "prod"]);
+    open(&r, "dev", Some("web"));
+    open(&r, "prod", Some("web"));
+    open(&r, "dev", Some("payments"));
+    assert_eq!(
+        recent(&r),
+        [
+            ("dev".into(), json!("payments")),
+            ("prod".into(), json!("web")),
+            ("dev".into(), json!("web")),
+        ]
+    );
+    let _ = common::remove_own(&d);
+}
+
+#[test]
+fn a_failed_or_refused_open_stamps_nothing() {
+    let d = dir("recent-failed");
+    let r = recent_rt(&d, &["dev"]);
+    for (p, code) in [
+        (json!({"context": "nope"}), "not_found"),
+        (
+            json!({"context": "dev", "namespace": "Bad_NS"}),
+            "invalid_params",
+        ),
+        (json!({"context": "dev", "dir": "left"}), "invalid_params"),
+    ] {
+        let e = r.call("kube.open_pane", p.clone()).unwrap_err();
+        assert_eq!(e.code, code, "{p}");
+    }
+    let mut caller = seyal_core::access::Caller::full();
+    caller.kube_contexts = Some(vec!["other".into()]);
+    let e = seyal_core::access::with_caller(Some(caller), || {
+        r.call("kube.open_pane", json!({"context": "dev"}))
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "missing_scope", "{}", e.message);
+    assert_eq!(recent(&r), []);
+    assert!(!all_text(&d.join("state")).contains("last_ms"));
+    let _ = common::remove_own(&d);
+}
+
+#[test]
+fn a_context_that_left_the_kubeconfig_is_not_returned() {
+    let d = dir("recent-gone");
+    let r = recent_rt(&d, &["dev", "prod"]);
+    open(&r, "dev", None);
+    open(&r, "prod", None);
+    list_contexts(&d, &["prod"]);
+    assert_eq!(recent(&r), [("prod".into(), Value::Null)]);
+    list_contexts(&d, &["dev", "prod"]);
+    assert_eq!(recent(&r).len(), 2, "kept, only not returned");
+    let _ = common::remove_own(&d);
+}
+
 #[test]
 fn real_kubectl_lists_merged_fixtures_and_never_touches_credentials() {
     let Some(kubectl) = real_kubectl() else {
@@ -710,4 +840,78 @@ fn a_kube_pane_does_not_keep_its_context_after_its_shell_leaves_it() {
     wait_for("unknown after exec", || context()["source"] == "unknown");
     std::thread::sleep(Duration::from_millis(500));
     assert_eq!(context()["source"], "unknown");
+}
+
+/// After a pane leaves the context it was opened on, a plain label goes (it may no longer be
+/// true) and comes back with the context; a protected one stays, so a switch never drops a lock.
+/// A program in front of an unchanged shell drops nothing.
+#[test]
+fn a_label_goes_when_the_pane_leaves_its_context_and_a_protected_one_stays() {
+    let d = dir("label-left");
+    let fake = d.join("kubectl");
+    write_exec(&fake, FAKE_KUBECTL);
+    let r = rt_in(&d);
+    let config = d.join("state").join("config.toml");
+    std::fs::write(
+        &config,
+        "version = 1\n[environments.prod]\ncontexts = [\"live\"]\n[environments.staging]\ncontexts = [\"trial\"]\n",
+    )
+    .unwrap();
+    ok(&r, "config.reload", json!({"path": config}));
+    set(&r, "kube.kubectl_path", fake.to_str().unwrap());
+    let cfg = d.join("merged.yaml");
+    std::fs::write(&cfg, "not read by the fake").unwrap();
+    std::fs::write(
+        d.join("merged.yaml.view"),
+        r#"{"kind":"Config","clusters":[{"name":"c","cluster":{}}],"users":[{"name":"u","user":{}}],
+            "contexts":[{"name":"live","context":{"cluster":"c","user":"u"}},{"name":"trial","context":{"cluster":"c","user":"u"}}],"current-context":"trial"}"#,
+    )
+    .unwrap();
+    set(&r, "kube.kubeconfig", cfg.to_str().unwrap());
+    ok(&r, "pane.new", json!({"argv": []}));
+    for (context, label, protected) in [("trial", "staging", false), ("live", "prod", true)] {
+        let pane = ok(&r, "kube.open_pane", json!({"context": context}));
+        let session = pane["session"].as_str().unwrap();
+        let shown = || {
+            ok(&r, "panel.state", json!({}))["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["pane"] == pane["pane"])
+                .unwrap()["environment"]["name"]
+                .clone()
+        };
+        let source =
+            || ok(&r, "kube.pane_context", json!({"pane": pane["pane"]}))["source"].clone();
+        assert_eq!(shown(), label);
+        run_in(&r, session, "KEEP=$KUBECONFIG; true", "READY");
+        wait_for("the pane's context", || source() == "open_pane");
+        assert_eq!(shown(), label);
+
+        let text = |text: &str| {
+            ok(
+                &r,
+                "session.type_text",
+                json!({"session": session, "text": text}),
+            );
+        };
+        text("sleep 30\n");
+        wait_for("another program in front", || source() == "unknown");
+        assert_eq!(shown(), label, "a program in front changes no label");
+        text("\u{3}");
+        wait_for("the prompt again", || source() == "open_pane");
+
+        run_in(&r, session, "export KUBECONFIG=/tmp/somewhere-else", "LEFT");
+        if protected {
+            wait_for("the badge to say so", || source() == "unknown");
+            std::thread::sleep(Duration::from_millis(500));
+            assert_eq!(shown(), label, "a protected label stays");
+        } else {
+            wait_for("the label to go", || shown().is_null());
+        }
+        run_in(&r, session, "export KUBECONFIG=$KEEP", "BACK");
+        wait_for("the label with its context", || {
+            source() == "open_pane" && shown() == label
+        });
+    }
 }

@@ -23,6 +23,7 @@
 mod front;
 mod jobs;
 mod pane;
+mod recent;
 
 pub(crate) use jobs::audit_command;
 pub(crate) use jobs::{JobKind, PaneJob};
@@ -125,6 +126,15 @@ pub(crate) struct PanelView {
 }
 
 impl PanelView {
+    /// Whether the pane is known to have left the context it was opened on: its front file was
+    /// changed, or its shell said KUBECONFIG no longer starts with it. A program in front of an
+    /// unchanged shell is not that.
+    pub(crate) fn left_context(&self, session: &str, running: Option<&Session>) -> bool {
+        self.launched.get(session).is_some_and(|place| {
+            place.is_none() || running.is_some_and(|s| s.kube_front() == Some(false))
+        })
+    }
+
     /// Adds `kube` (the context and namespace `kube.open_pane` started the pane on) and
     /// `kube_tool` (a `kube.tools` program holds the pane's terminal: `front` is its process
     /// group when that is not the pane's own command) to a row. The program is found as
@@ -337,7 +347,12 @@ fn namespace_ok(ns: &str) -> bool {
 }
 
 /// The `kube.contexts` reply.
-fn contexts_reply(view: &View, paths: &[PathBuf], source: Source) -> Value {
+fn contexts_reply(
+    view: &View,
+    paths: &[PathBuf],
+    source: Source,
+    recent: &[recent::Item],
+) -> Value {
     let missing: Vec<&PathBuf> = paths.iter().filter(|p| !p.exists()).collect();
     json!({
         "current_context": view.current,
@@ -350,6 +365,7 @@ fn contexts_reply(view: &View, paths: &[PathBuf], source: Source) -> Value {
         "kubeconfig_source": source.name(),
         "missing": missing,
         "omitted": view.omitted,
+        "recent": recent,
     })
 }
 
@@ -363,7 +379,8 @@ impl Runtime {
                 let _: None_ = params(p)?;
                 let (paths, source) = self.kube_paths();
                 let view = self.kube_view(&join_paths(&paths), None, MAX_CONTEXTS)?;
-                Ok(contexts_reply(&view, &paths, source))
+                let recent = self.kube_recent(&view);
+                Ok(contexts_reply(&view, &paths, source, &recent))
             }
             "kube.open_pane" => self.kube_open_pane(p),
             "kube.pane_context" => pane::pane_context(self, p),
@@ -600,6 +617,10 @@ impl Runtime {
             return Err(err("not_found", "the new pane ended before it started"));
         }
         self.call("pane.focus", json!({"pane": pane}))?;
+        // Recent is the person's own list, as for typed ssh: an agent's opens are not in it.
+        if crate::remote::the_person_asks() {
+            self.kube_remember(&ctx.name, a.namespace.as_deref());
+        }
         Ok(
             json!({"pane": pane, "session": session, "context": ctx.name,
             "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file,
@@ -718,7 +739,7 @@ mod tests {
     /// The largest listing (every context and name at its cap) fits the metadata frame its reply
     /// class gives it.
     #[test]
-    fn the_largest_listing_fits_its_frame() {
+    fn the_reply_still_fits_its_frame() {
         let long = "n".repeat(MAX_NAME);
         let view = View {
             current: Some(long.clone()),
@@ -735,7 +756,8 @@ mod tests {
         let paths: Vec<PathBuf> = (0..MAX_PATHS)
             .map(|_| PathBuf::from("p".repeat(MAX_PATH_BYTES)))
             .collect();
-        let reply = contexts_reply(&view, &paths, Source::Setting).to_string();
+        let recent = recent::largest(&long);
+        let reply = contexts_reply(&view, &paths, Source::Setting, &recent).to_string();
         assert_eq!(
             seyal_protocol::limits::reply_class("kube.contexts"),
             seyal_protocol::limits::FrameClass::Metadata

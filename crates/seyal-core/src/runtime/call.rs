@@ -229,6 +229,7 @@ impl Runtime {
                 ))
             }
             "actions.search" => self.actions_search(p),
+            "palette.scopes" => Ok(self.palette_scopes()),
             "packs.list" => self.packs_list(),
             "policy.status" => self.policy_status(),
             "core.info" => Ok(crate::remote::version::info()),

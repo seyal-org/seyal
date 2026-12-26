@@ -1,0 +1,1345 @@
+//! The pages of the Connections view that are not a list of hosts (Forwards, SSH Keys, Activity,
+//! Agent Access) and the same lists for one host, as a tab of its panel. Kubernetes is
+//! `kube_page.rs`'s.
+//!
+//! What is listed comes from local records (`host.list`, `forward.rule_list`, `forward.list`,
+//! `token.list`, `activity.remote_list`), read when first shown and again after an event; the keys
+//! come from the `sshkey.list` the view asks for when it opens. Opening a page or a tab contacts
+//! no machine: only a person's press opens a forward, a pane or a card. The rows and controls are
+//! built here, laid out and drawn in `pages_draw.rs`, and worded by the four sub-views.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
+
+use super::view::Page;
+use super::{App, Overlay, UiRect, UiScene, contains, forward_form, hosts, kube_page, panels};
+use crate::app::confirm::{Confirm, Rich};
+use crate::app::connections::{Link, parse_hosts};
+use crate::app::connections_activity::{self as activity, Line as Record};
+use crate::app::connections_agents as agents;
+use crate::app::connections_forwards::{self as forwards, Row as Forward};
+use crate::app::connections_keys::{self as keys, KeyList, KeyRow};
+
+#[path = "pages_lines.rs"]
+mod listed;
+#[path = "pages_draw.rs"]
+mod paint;
+#[cfg(test)]
+#[path = "pages_tests.rs"]
+mod tests;
+
+pub(in crate::app) const FOOTER_NOTE: &str = "Off means the port is closed";
+pub(in crate::app) const NEW_FORWARD: &str = "New Forward\u{2026}";
+pub(in crate::app) const NO_FORWARDS: &str = "No forwards yet";
+pub(in crate::app) const CREATE_KEY: &str = "Create Key\u{2026}";
+pub(in crate::app) const INSTALL: &str = "Install on Host\u{2026}";
+pub(in crate::app) const LOAD: &str = "Load Key\u{2026}";
+pub(in crate::app) const READING_KEYS: &str = "Reading your keys\u{2026}";
+pub(in crate::app) const KEYS_NOTE: &str = "Seyal shows your keys and runs your own ssh tools. It never opens a private key or sees a passphrase.";
+pub(in crate::app) const FIND: &str = "Find a host or command";
+pub(in crate::app) const PRIVATE: &str = if cfg!(target_os = "macos") {
+    "Kept on this Mac only. Never what you type in a pane, never output."
+} else {
+    "Kept on this computer only. Never what you type in a pane, never output."
+};
+pub(in crate::app) const EXPORT: &str = "Copy as JSON Lines";
+pub(in crate::app) const NOTHING_RAN: &str = "Nothing has run on your hosts yet.";
+pub(in crate::app) const NO_AGENT: &str = "No agent can reach this host.";
+pub(in crate::app) const STOP: &str = "Stop Access";
+pub(in crate::app) const CALLERS: [&str; 3] = ["Everyone", "Me", "Agents"];
+
+/// The most records the page loads.
+const RECORDS: usize = 100;
+/// The most pages of `activity.remote_export` one press copies.
+const EXPORT_PAGES: usize = 64;
+/// The blocks of accessibility ids: the page's rows follow the view's own ids.
+pub(super) const PAGE_ID: u64 = super::A11Y_VIEW + 0x3000;
+
+fn name(page: &Page) -> &'static str {
+    match page {
+        Page::Kubernetes => "Kubernetes",
+        Page::Forwards => "Forwards",
+        Page::Keys => "SSH Keys",
+        Page::Activity => "Activity",
+        Page::Agents => "Agent Access",
+        _ => "",
+    }
+}
+
+// ---------------------------------------------------------------- what is shown
+
+/// A tab of the host panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tab {
+    Forwards,
+    Activity,
+    Agents,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Scope {
+    Page(Page),
+    Tab(String, Tab),
+}
+
+impl Scope {
+    fn host(&self) -> Option<&str> {
+        match self {
+            Scope::Tab(host, _) => Some(host),
+            Scope::Page(_) => None,
+        }
+    }
+
+    fn section(&self) -> Option<Tab> {
+        Some(match self {
+            Scope::Tab(_, tab) => *tab,
+            Scope::Page(Page::Forwards) => Tab::Forwards,
+            Scope::Page(Page::Activity) => Tab::Activity,
+            Scope::Page(Page::Agents) => Tab::Agents,
+            Scope::Page(_) => return None,
+        })
+    }
+}
+
+/// What a control does.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Cmd {
+    Open {
+        host: String,
+        rule: String,
+    },
+    Close(String),
+    ForwardMenu {
+        host: String,
+        row: Box<Forward>,
+    },
+    /// New Forward; without a host, it is picked first.
+    NewForward(Option<String>),
+    Edit {
+        host: String,
+        row: Box<Forward>,
+        /// Put the keyboard on the port that would not open.
+        port: bool,
+    },
+    RemoveRule {
+        host: String,
+        rule: String,
+    },
+    Browser(u16),
+    CreateKey,
+    Load(String),
+    PickInstall(String),
+    Install {
+        host: String,
+        key: String,
+    },
+    KeyMenu(String),
+    Stop {
+        token: String,
+        label: String,
+    },
+    Search,
+    Caller(u8),
+    Export,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Look {
+    Switch(bool),
+    Button,
+    Danger,
+    Dots,
+    Link,
+    Search,
+    Segment(bool),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Control {
+    pub cmd: Cmd,
+    pub label: String,
+    pub look: Look,
+    /// What a screen reader is told.
+    pub spoken: String,
+}
+
+impl Control {
+    fn new(cmd: Cmd, label: impl Into<String>, look: Look) -> Self {
+        let label = label.into();
+        Self {
+            cmd,
+            spoken: label.clone(),
+            label,
+            look,
+        }
+    }
+
+    fn said(mut self, spoken: String) -> Self {
+        self.spoken = spoken;
+        self
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Tone {
+    Plain,
+    Ok,
+    Bad,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Body {
+    /// A page's name, with the key folder beside it on the keys page.
+    Head(String, String),
+    Group(String),
+    Forward {
+        title: String,
+        sentence: String,
+        word: String,
+        tone: Tone,
+    },
+    /// Why a port did not open; its control is the words `use another port`.
+    Note {
+        before: String,
+        bold: String,
+        after: String,
+    },
+    Key {
+        name: String,
+        state: String,
+        detail: String,
+    },
+    Agent {
+        label: String,
+        detail: String,
+    },
+    Tools,
+    Record(Box<Record>, String),
+    /// A quiet line.
+    Quiet(String),
+    Footer(String),
+    Empty(String, String),
+    Problem(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Line {
+    pub body: Body,
+    pub controls: Vec<Control>,
+}
+
+impl Line {
+    fn new(body: Body) -> Self {
+        Self {
+            body,
+            controls: Vec::new(),
+        }
+    }
+
+    fn with(mut self, control: Control) -> Self {
+        self.controls.push(control);
+        self
+    }
+
+    /// What a screen reader is told of the line itself.
+    pub(super) fn words(&self) -> String {
+        match &self.body {
+            Body::Head(title, sub) if sub.is_empty() => format!("{title}, heading"),
+            Body::Head(title, sub) => format!("{title} {sub}, heading"),
+            Body::Group(name) => format!("{name}, heading"),
+            Body::Forward {
+                title,
+                sentence,
+                word,
+                ..
+            } => format!("{title}, {sentence}, {word}"),
+            Body::Note {
+                before,
+                bold,
+                after,
+            } => format!("{before}{bold}{after}"),
+            Body::Key {
+                name,
+                state,
+                detail,
+            } => format!("{name}, {state}, {detail}"),
+            Body::Agent { label, detail } => format!("{label}, {detail}"),
+            Body::Tools => PRIVATE.to_owned(),
+            Body::Record(r, age) => {
+                format!("{}, {}, {}, {}, {age}", r.who, r.host, r.what, r.outcome)
+            }
+            Body::Quiet(words) | Body::Problem(words) | Body::Footer(words) => words.clone(),
+            Body::Empty(title, detail) => format!("{title}. {detail}"),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- what is kept
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Host {
+    pub id: String,
+    pub label: String,
+    pub user: String,
+    pub address: String,
+    pub connected: bool,
+    /// The last connect failed.
+    pub failed: bool,
+}
+
+/// What the records say about hosts, forwards and grants.
+#[derive(Clone, Default)]
+pub(super) struct Data {
+    pub hosts: Vec<Host>,
+    pub forwards: Vec<(String, Vec<Forward>)>,
+    pub grants: Value,
+    /// `token.list` answered at least once; until then nothing is said about who has access.
+    pub grants_known: bool,
+    /// Why the hosts or forwards, and the grants, shown are not what Core holds now.
+    pub hosts_problem: Option<String>,
+    pub grants_problem: Option<String>,
+}
+
+struct Activity {
+    caller: u8,
+    host: Option<String>,
+    records: Vec<Record>,
+    damaged: u64,
+    problem: Option<String>,
+}
+
+/// A small list over the page: what a `···` offers, or the hosts to pick one from.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Popup {
+    pub title: String,
+    pub items: Vec<(String, Cmd)>,
+    pub at: usize,
+    pub first: usize,
+    /// Where it was asked for.
+    pub from: UiRect,
+}
+
+#[derive(Default)]
+struct Inner {
+    data: Option<Rc<Data>>,
+    activity: Option<Rc<Activity>>,
+    /// What is kept is to be read again; it stays shown until that read answers.
+    stale: bool,
+    activity_stale: bool,
+    /// When a read that failed is tried again.
+    retry: Option<Instant>,
+    keys: Option<Result<KeyList, String>>,
+    shown: Option<Scope>,
+    area: UiRect,
+    /// The line with the keyboard, among those with controls, and the control on it.
+    row: usize,
+    column: usize,
+    ring: bool,
+    scroll: f32,
+    query: String,
+    caller: u8,
+    popup: Option<Popup>,
+    error: Option<String>,
+    /// Rules to open once their host has signed in.
+    pending: Vec<(String, String)>,
+    #[cfg(test)]
+    stub: Option<tests::Stub>,
+    #[cfg(test)]
+    copied: Option<String>,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct State(RefCell<Inner>);
+
+// ---------------------------------------------------------------- asking Core
+
+/// A read or local change that answers at once.
+fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult {
+    #[cfg(test)]
+    if let Some(stub) = app.cx.pages.0.borrow_mut().stub.as_mut() {
+        return stub.call(name, params);
+    }
+    app.rt.call(name, params)
+}
+
+fn launch(app: &mut App, name: &str, params: Value) {
+    #[cfg(test)]
+    if let Some(stub) = app.cx.pages.0.borrow_mut().stub.as_mut() {
+        stub.launched.push((name.to_owned(), params));
+        return;
+    }
+    app.launch_action(name.to_owned(), params);
+}
+
+/// Forgets what was read, so the next look reads it again.
+pub(super) fn changed(app: &mut App) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    state.stale = true;
+    state.activity_stale = true;
+    drop(state);
+    app.force_dirty = true;
+}
+
+/// The view closed: everything goes but what a sign-in still waits for.
+pub(super) fn closed(app: &mut App) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    let fresh = Inner {
+        pending: std::mem::take(&mut state.pending),
+        #[cfg(test)]
+        stub: state.stub.take(),
+        #[cfg(test)]
+        copied: state.copied.take(),
+        ..Inner::default()
+    };
+    *state = fresh;
+}
+
+/// A Core event that says what is listed may have changed.
+pub(super) fn core_event(app: &mut App, event: &Value) {
+    let kind = event["kind"].as_str().unwrap_or("");
+    if kind == "host.state"
+        && event["data"]["cancelled"] == true
+        && let Some(host) = event["data"]["host_id"].as_str()
+    {
+        forget_connect(app, host);
+    }
+    if ["host.", "forward.", "token."]
+        .iter()
+        .any(|prefix| kind.starts_with(prefix))
+    {
+        changed(app);
+    }
+}
+
+/// A connect to `host` was cancelled: it is no longer running, and nothing follows it.
+pub(super) fn forget_connect(app: &mut App, host: &str) {
+    app.conn.connecting.remove(host);
+    app.cx
+        .pages
+        .0
+        .borrow_mut()
+        .pending
+        .retain(|(h, _)| h != host);
+    app.force_dirty = true;
+}
+
+/// An action answered. Never takes it from anyone else.
+pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
+    let failed = value.get("error").is_some();
+    if name == "sshkey.list" {
+        let reply = match value.get("error") {
+            Some(error) => Err(panels::plain(error["message"].as_str().unwrap_or(""), 200)),
+            None => Ok(keys::parse_list(value)),
+        };
+        app.cx.pages.0.borrow_mut().keys = Some(reply);
+        app.force_dirty = true;
+    } else if name == "host.connect" {
+        // The reply of a failure names no host: nothing is connecting any more.
+        app.conn.connecting.clear();
+        let pending = std::mem::take(&mut app.cx.pages.0.borrow_mut().pending);
+        changed(app);
+        if failed || pending.is_empty() {
+            return;
+        }
+        let data = data(app);
+        for (host, rule) in pending {
+            let up = data.hosts.iter().any(|h| h.id == host && h.connected);
+            let open = data.forwards.iter().any(|(id, rows)| {
+                *id == host
+                    && rows.iter().any(|r| {
+                        r.rule_id.as_deref() == Some(rule.as_str())
+                            && r.state == forwards::State::Open
+                    })
+            });
+            if !up {
+                app.cx.pages.0.borrow_mut().pending.push((host, rule));
+            } else if !open {
+                launch(
+                    app,
+                    "forward.open",
+                    json!({"host_id": host, "rule_id": rule}),
+                );
+            }
+        }
+    } else if name.starts_with("forward.") || name == "token.revoke" {
+        changed(app);
+    }
+}
+
+/// Opens a saved rule, signing in to its host first when it is not connected. The press is the
+/// person asking again, so a host whose sign-in failed is tried again (`force`; it trusts
+/// nothing).
+pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
+    if data(app).hosts.iter().any(|h| h.id == host && h.connected) {
+        launch(
+            app,
+            "forward.open",
+            json!({"host_id": host, "rule_id": rule}),
+        );
+    } else {
+        {
+            let mut state = app.cx.pages.0.borrow_mut();
+            state.pending.retain(|(h, r)| h != host || r != rule);
+            state.pending.push((host.to_owned(), rule.to_owned()));
+        }
+        let failed = data(app).hosts.iter().any(|h| h.id == host && h.failed);
+        let params = if failed {
+            json!({"host_id": host, "force": true})
+        } else {
+            json!({"host_id": host})
+        };
+        app.conn.connecting.insert(host.to_owned());
+        launch(app, "host.connect", params);
+    }
+    app.force_dirty = true;
+}
+
+/// Reads the records. What a failed call would have said is kept from `before`, with why.
+fn read_data(app: &App, before: Option<&Data>) -> Data {
+    let mut data = before.cloned().unwrap_or_default();
+    (data.hosts_problem, data.grants_problem) = (None, None);
+    match call(app, "token.list", json!({})) {
+        Ok(grants) => (data.grants, data.grants_known) = (grants, true),
+        Err(e) => data.grants_problem = Some(super::unread("what agents can reach", &e)),
+    }
+    let list = match call(app, "host.list", json!({})) {
+        Ok(list) => list,
+        Err(e) => {
+            data.hosts_problem = Some(super::unread("your saved hosts", &e));
+            return data;
+        }
+    };
+    let users = hosts::hosts_from(&list);
+    let known = std::mem::take(&mut data.forwards);
+    data.hosts.clear();
+    for entry in &parse_hosts(&list) {
+        let more = users.iter().find(|h| h.id == entry.id);
+        data.hosts.push(Host {
+            id: entry.id.clone(),
+            label: entry.label.clone(),
+            user: more.and_then(|h| h.user.clone()).unwrap_or_default(),
+            address: more.map(|h| h.host.clone()).unwrap_or_default(),
+            connected: entry.link == Link::Connected,
+            failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
+        });
+        if entry.forward_rules == 0 && entry.forwards_open == 0 {
+            continue;
+        }
+        let rules = call(app, "forward.rule_list", json!({"host_id": entry.id}));
+        let open = call(app, "forward.list", json!({"host_id": entry.id}));
+        let rows = match (rules, open) {
+            (Ok(rules), Ok(open)) => forwards::parse_rows(&rules, &open),
+            (Err(e), _) | (_, Err(e)) => {
+                data.hosts_problem = Some(super::unread("the forwards", &e));
+                known
+                    .iter()
+                    .find(|(id, _)| *id == entry.id)
+                    .map_or_else(Vec::new, |(_, rows)| rows.clone())
+            }
+        };
+        if !rows.is_empty() {
+            data.forwards.push((entry.id.clone(), rows));
+        }
+    }
+    data
+}
+
+pub(super) fn data(app: &App) -> Rc<Data> {
+    let (kept, stale) = {
+        let state = app.cx.pages.0.borrow();
+        (state.data.clone(), state.stale)
+    };
+    if let Some(kept) = &kept
+        && !stale
+    {
+        return kept.clone();
+    }
+    let data = Rc::new(read_data(app, kept.as_deref()));
+    let mut state = app.cx.pages.0.borrow_mut();
+    if data.hosts_problem.is_some() || data.grants_problem.is_some() {
+        state.retry = Some(Instant::now() + super::READ_RETRY);
+    }
+    state.data = Some(data.clone());
+    state.stale = false;
+    data
+}
+
+/// A read that failed is due again: the next look makes it.
+pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
+    let due = app.cx.pages.0.borrow().retry;
+    if due.is_some_and(|due| due <= now) {
+        app.cx.pages.0.borrow_mut().retry = None;
+        changed(app);
+        return None;
+    }
+    due
+}
+
+fn caller_param(caller: u8, host: Option<&str>) -> Value {
+    let mut params = json!({});
+    match caller {
+        1 => params["caller"] = json!("person"),
+        2 => params["caller"] = json!("agent"),
+        _ => {}
+    }
+    if let Some(host) = host {
+        params["host_id"] = json!(host);
+    }
+    params
+}
+
+fn labels(grants: &Value) -> Vec<(String, String)> {
+    grants
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|g| {
+            Some((
+                g["token_id"].as_str()?.to_owned(),
+                panels::plain(g["label"].as_str().filter(|l| !l.is_empty())?, 48),
+            ))
+        })
+        .collect()
+}
+
+fn activity_of(app: &App, host: Option<&str>) -> Rc<Activity> {
+    let (caller, kept) = {
+        let state = app.cx.pages.0.borrow();
+        (state.caller, state.activity.clone())
+    };
+    let same = kept.filter(|kept| kept.caller == caller && kept.host.as_deref() == host);
+    if let Some(kept) = &same
+        && !app.cx.pages.0.borrow().activity_stale
+    {
+        return kept.clone();
+    }
+    let grants = data(app);
+    let mut params = caller_param(caller, host);
+    params["limit"] = json!(RECORDS);
+    let read = match call(app, "activity.remote_list", params) {
+        Ok(reply) => Activity {
+            caller,
+            host: host.map(str::to_owned),
+            records: activity::page_lines(&reply, &labels(&grants.grants)),
+            damaged: reply["damaged"].as_u64().unwrap_or(0),
+            problem: None,
+        },
+        Err(e) => {
+            app.cx.pages.0.borrow_mut().retry = Some(Instant::now() + super::READ_RETRY);
+            Activity {
+                caller,
+                host: host.map(str::to_owned),
+                records: same.as_ref().map_or_else(Vec::new, |k| k.records.clone()),
+                damaged: same.as_ref().map_or(0, |k| k.damaged),
+                problem: Some(super::unread("the record of remote activity", &e)),
+            }
+        }
+    };
+    let read = Rc::new(read);
+    let mut state = app.cx.pages.0.borrow_mut();
+    state.activity = Some(read.clone());
+    state.activity_stale = false;
+    read
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+use listed::lines;
+
+// ---------------------------------------------------------------- what the view calls
+
+/// Takes `scope` as the one on screen: another one starts at its top.
+fn show(app: &App, scope: &Scope) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    if state.shown.as_ref() != Some(scope) {
+        state.shown = Some(scope.clone());
+        // The first line with a control below a page's head is where Return acts.
+        state.row = usize::from(matches!(scope, Scope::Page(Page::Keys)));
+        state.column = 0;
+        state.scroll = 0.0;
+        state.popup = None;
+        state.query.clear();
+        state.error = None;
+        state.ring = false;
+    }
+}
+
+fn draw_scope(app: &App, scene: &mut UiScene, scope: Scope, area: UiRect) {
+    show(app, &scope);
+    app.cx.pages.0.borrow_mut().area = area;
+    let lines = lines(app, &scope);
+    // A tab shows its focus ring only while the panel's keyboard is in it.
+    let ring = matches!(scope, Scope::Page(_)) || super::panel::in_tab(app);
+    paint::draw(app, scene, &lines, area, ring);
+}
+
+pub(super) fn draw(app: &App, scene: &mut UiScene, page: Page, area: UiRect) {
+    if page == Page::Kubernetes {
+        let context = app
+            .cx
+            .request
+            .as_ref()
+            .and_then(|show| show.group.as_deref());
+        kube_page::draw(app, scene, page, area, context);
+    } else {
+        draw_scope(app, scene, Scope::Page(page), area);
+    }
+}
+
+pub(super) fn key(app: &mut App, page: Page, key: &WinitKey) -> bool {
+    if page == Page::Kubernetes {
+        return kube_page::key(app, page, key);
+    }
+    let scope = Scope::Page(page);
+    show(app, &scope);
+    key_in(app, &scope, key)
+}
+
+pub(super) fn click(app: &mut App, page: Page, point: [f32; 2]) -> bool {
+    if page == Page::Kubernetes {
+        return kube_page::click(app, page, point);
+    }
+    let scope = Scope::Page(page);
+    show(app, &scope);
+    click_in(app, &scope, point)
+}
+
+pub(super) fn wheel(app: &mut App, page: Page, delta: MouseScrollDelta) -> bool {
+    if page == Page::Kubernetes {
+        return kube_page::wheel(app, page, delta);
+    }
+    scroll(app, delta);
+    true
+}
+
+/// What a screen reader is told of the page: `(id offset kept by the view, words, selected)`.
+pub(super) fn accessible(app: &App, page: Page) -> Vec<(u64, String, bool)> {
+    if page == Page::Kubernetes {
+        return kube_page::accessible(app, page);
+    }
+    let mut rows = vec![(0, format!("{}, heading", name(&page)), false)];
+    let scope = Scope::Page(page);
+    show(app, &scope);
+    rows.extend(spoken(app, &scope).into_iter().map(|(t, _, on)| (0, t, on)));
+    rows
+}
+
+/// A screen reader's press on a node of a page. False when it is not one.
+pub(super) fn accessible_click(app: &mut App, page: Page, node: u64) -> bool {
+    let Some(at) = node.checked_sub(PAGE_ID).filter(|at| *at < 0x2000) else {
+        return false;
+    };
+    if page == Page::Kubernetes {
+        return kube_page::accessible_click(app, at as usize);
+    }
+    let scope = Scope::Page(page);
+    let found = at
+        .checked_sub(1)
+        .and_then(|at| spoken(app, &scope).into_iter().nth(at as usize));
+    if let Some((_, Some(cmd), _)) = found {
+        let area = app.cx.pages.0.borrow().area;
+        run(app, cmd, area);
+    }
+    true
+}
+
+/// Each line and each of its controls, with what a press on it does.
+fn spoken(app: &App, scope: &Scope) -> Vec<(String, Option<Cmd>, bool)> {
+    let lines = lines(app, scope);
+    let state = app.cx.pages.0.borrow();
+    let mut out = Vec::new();
+    if let Some(popup) = &state.popup {
+        out.push((format!("{}, menu", popup.title), None, false));
+        for (i, (label, cmd)) in popup.items.iter().enumerate() {
+            out.push((label.clone(), Some(cmd.clone()), i == popup.at));
+        }
+    }
+    let mut focus = 0;
+    for line in &lines {
+        let here = !line.controls.is_empty() && focus == state.row;
+        let words = line.words();
+        if !words.is_empty() {
+            out.push((words, None, here && state.column == 0));
+        }
+        for (i, control) in line.controls.iter().enumerate() {
+            let on = here && i == state.column;
+            out.push((control.spoken.clone(), Some(control.cmd.clone()), on));
+        }
+        focus += usize::from(!line.controls.is_empty());
+    }
+    out
+}
+
+/// A tab of the host panel that lists what a page does, for one host.
+pub(super) fn host_tab(app: &App, scene: &mut UiScene, host_id: &str, tab: &str, area: UiRect) {
+    let Some(scope) = tab_scope(host_id, tab) else {
+        return;
+    };
+    let start = scene.len();
+    draw_scope(app, scene, scope, area);
+    scene.clip_from(start, area);
+}
+
+fn tab_scope(host_id: &str, tab: &str) -> Option<Scope> {
+    let tab = match tab.to_ascii_lowercase().as_str() {
+        "forwards" => Tab::Forwards,
+        "activity" => Tab::Activity,
+        "agents" => Tab::Agents,
+        _ => return None,
+    };
+    Some(Scope::Tab(host_id.to_owned(), tab))
+}
+
+/// Makes the tab the one input goes to.
+fn entered_tab(app: &App, host_id: &str, tab: &str) -> Option<Scope> {
+    let scope = tab_scope(host_id, tab)?;
+    show(app, &scope);
+    Some(scope)
+}
+
+/// The controls of each line that has any.
+fn controls(app: &App, scope: &Scope) -> Vec<Vec<Control>> {
+    lines(app, scope)
+        .into_iter()
+        .filter(|l| !l.controls.is_empty())
+        .map(|l| l.controls)
+        .collect()
+}
+
+/// How many controls the tab has, for the panel's Tab order.
+pub(super) fn host_tab_controls(app: &App, host_id: &str, tab: &str) -> usize {
+    tab_scope(host_id, tab).map_or(0, |scope| controls(app, &scope).iter().map(Vec::len).sum())
+}
+
+/// Tab came into the tab's controls: to the first, or (going back) the last.
+pub(super) fn host_tab_enter(app: &mut App, host_id: &str, tab: &str, back: bool) {
+    let Some(scope) = entered_tab(app, host_id, tab) else {
+        return;
+    };
+    let rows = controls(app, &scope);
+    let row = if back {
+        rows.len().saturating_sub(1)
+    } else {
+        0
+    };
+    let column = if back {
+        rows.get(row).map_or(0, |r| r.len().saturating_sub(1))
+    } else {
+        0
+    };
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        (state.row, state.column) = (row, column);
+        state.ring = true;
+    }
+    reveal(app, &scope);
+    redraw(app);
+}
+
+/// Tab among a tab's controls, one at a time. False past either end.
+fn walk(app: &mut App, scope: &Scope, back: bool) -> bool {
+    let rows = controls(app, scope);
+    let all: Vec<(usize, usize)> = rows
+        .iter()
+        .enumerate()
+        .flat_map(|(row, r)| (0..r.len()).map(move |column| (row, column)))
+        .collect();
+    let here = {
+        let state = app.cx.pages.0.borrow();
+        (state.row, state.column)
+    };
+    let at = all.iter().position(|c| *c == here).unwrap_or(0);
+    let next = if back {
+        at.checked_sub(1)
+    } else {
+        Some(at + 1)
+    };
+    let Some(&to) = next.and_then(|n| all.get(n)) else {
+        return false;
+    };
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        (state.row, state.column) = to;
+        state.ring = true;
+    }
+    reveal(app, scope);
+    redraw(app);
+    true
+}
+
+/// A key while the tab's controls have the keyboard. False leaves it to the panel.
+pub(super) fn host_tab_key(app: &mut App, host_id: &str, tab: &str, key: &WinitKey) -> bool {
+    let Some(scope) = entered_tab(app, host_id, tab) else {
+        return false;
+    };
+    let menu = app.cx.pages.0.borrow().popup.is_some();
+    if !menu && *key == WinitKey::Named(NamedKey::Tab) {
+        let back = app.modifiers.shift_key();
+        return walk(app, &scope, back);
+    }
+    key_in(app, &scope, key)
+}
+
+/// A press inside the area the tab draws in. False when it hit nothing of the tab.
+pub(super) fn host_tab_click(app: &mut App, host_id: &str, tab: &str, point: [f32; 2]) -> bool {
+    entered_tab(app, host_id, tab).is_some_and(|scope| click_in(app, &scope, point))
+}
+
+pub(super) fn host_tab_wheel(app: &mut App, delta: MouseScrollDelta) {
+    scroll(app, delta);
+}
+
+/// What a screen reader is told of the tab: `(words, selected)`.
+pub(super) fn host_tab_accessible(app: &App, host_id: &str, tab: &str) -> Vec<(String, bool)> {
+    entered_tab(app, host_id, tab).map_or_else(Vec::new, |scope| {
+        let all = spoken(app, &scope);
+        all.into_iter().map(|(words, _, on)| (words, on)).collect()
+    })
+}
+
+/// A screen reader's press on the `at`th of [`host_tab_accessible`].
+pub(super) fn host_tab_accessible_click(app: &mut App, host_id: &str, tab: &str, at: usize) {
+    let found =
+        entered_tab(app, host_id, tab).and_then(|scope| spoken(app, &scope).into_iter().nth(at));
+    if let Some((_, Some(cmd), _)) = found {
+        let area = app.cx.pages.0.borrow().area;
+        run(app, cmd, area);
+    }
+}
+
+/// The host of the tab input last went to, when it was a tab.
+fn tab_host(app: &App) -> Option<String> {
+    let shown = app.cx.pages.0.borrow().shown.clone();
+    shown.and_then(|s| s.host().map(str::to_owned))
+}
+
+// ---------------------------------------------------------------- input
+
+fn redraw(app: &mut App) {
+    app.force_dirty = true;
+    if let Some(window) = &app.window {
+        window.request_redraw();
+    }
+}
+
+fn scroll(app: &mut App, delta: MouseScrollDelta) {
+    let travel = match delta {
+        MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
+        MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
+    };
+    if travel.is_finite() {
+        let mut state = app.cx.pages.0.borrow_mut();
+        state.scroll = (state.scroll + travel).max(0.0);
+    }
+    redraw(app);
+}
+
+/// The activity page searches as it is typed into; nothing is asked.
+fn searching(scope: &Scope) -> bool {
+    matches!(scope, Scope::Page(Page::Activity))
+}
+
+/// Typed, committed or pasted text. True when a page took it.
+pub(super) fn text(app: &mut App, page: Page, line: &str) -> bool {
+    let scope = Scope::Page(page);
+    if !searching(&scope) {
+        return false;
+    }
+    show(app, &scope);
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        let room = super::TEXT_MAX.saturating_sub(state.query.chars().count());
+        state.query.extend(line.chars().take(room));
+        state.row = 0;
+        state.column = 0;
+        state.scroll = 0.0;
+    }
+    redraw(app);
+    true
+}
+
+fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
+    if app.cx.pages.0.borrow().popup.is_some() {
+        popup_key(app, key);
+        return true;
+    }
+    let chorded = app.modifiers.control_key() || app.modifiers.super_key();
+    if searching(scope) && !chorded {
+        match key {
+            WinitKey::Character(c) => return text(app, Page::Activity, c),
+            WinitKey::Named(NamedKey::Space) => return text(app, Page::Activity, " "),
+            _ => {}
+        }
+    }
+    let rows = controls(app, scope);
+    let last = |row: usize| rows.get(row).map_or(0, |r| r.len().saturating_sub(1));
+    let (row, column) = {
+        let state = app.cx.pages.0.borrow();
+        let row = state.row.min(rows.len().saturating_sub(1));
+        (row, state.column.min(last(row)))
+    };
+    let mut to = (row, column);
+    match key {
+        WinitKey::Named(NamedKey::ArrowDown) => {
+            to = ((row + 1).min(rows.len().saturating_sub(1)), 0);
+        }
+        WinitKey::Named(NamedKey::ArrowUp) => to = (row.saturating_sub(1), 0),
+        WinitKey::Named(NamedKey::ArrowRight) => to.1 = (column + 1).min(last(row)),
+        WinitKey::Named(NamedKey::ArrowLeft) => to.1 = column.saturating_sub(1),
+        WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
+            let cmd = rows.get(row).and_then(|r| r.get(column));
+            if let Some(cmd) = cmd.map(|c| c.cmd.clone()) {
+                let area = app.cx.pages.0.borrow().area;
+                run(app, cmd, area);
+            }
+        }
+        WinitKey::Named(NamedKey::Backspace) if searching(scope) => {
+            {
+                let mut state = app.cx.pages.0.borrow_mut();
+                state.query.pop();
+                state.row = 0;
+                state.column = 0;
+            }
+            redraw(app);
+            return true;
+        }
+        WinitKey::Named(NamedKey::Escape) => {
+            if app.cx.pages.0.borrow().query.is_empty() {
+                return false;
+            }
+            app.cx.pages.0.borrow_mut().query.clear();
+            redraw(app);
+            return true;
+        }
+        _ => return false,
+    }
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        (state.row, state.column) = to;
+        state.ring = true;
+    }
+    if to.0 != row {
+        reveal(app, scope);
+    }
+    redraw(app);
+    true
+}
+
+/// Scrolls so the line with the keyboard is in view.
+fn reveal(app: &mut App, scope: &Scope) {
+    let lines = lines(app, scope);
+    let (area, row, scroll) = {
+        let state = app.cx.pages.0.borrow();
+        (state.area, state.row, state.scroll)
+    };
+    let placed = paint::place(&lines, area, 0.0);
+    let found = placed
+        .iter()
+        .zip(&lines)
+        .filter(|(_, l)| !l.controls.is_empty())
+        .nth(row);
+    if let Some((at, _)) = found {
+        let top = at.rect[1] - area[1];
+        let bottom = top + at.rect[3];
+        let next = if row == 0 {
+            0.0
+        } else if top < scroll {
+            top
+        } else if bottom > scroll + area[3] {
+            bottom - area[3]
+        } else {
+            scroll
+        };
+        app.cx.pages.0.borrow_mut().scroll = next.max(0.0);
+    }
+}
+
+fn click_in(app: &mut App, scope: &Scope, point: [f32; 2]) -> bool {
+    let (popup, area) = {
+        let state = app.cx.pages.0.borrow();
+        (state.popup.clone(), state.area)
+    };
+    if let Some(popup) = popup {
+        let cmd = paint::popup_hit(&popup, area, point);
+        app.cx.pages.0.borrow_mut().popup = None;
+        if let Some(cmd) = cmd {
+            run(app, cmd, popup.from);
+        }
+        redraw(app);
+        return true;
+    }
+    if !contains(area, point) {
+        return false;
+    }
+    let lines = lines(app, scope);
+    let scroll = app.cx.pages.0.borrow().scroll;
+    let placed = paint::place(&lines, area, scroll);
+    let mut focus = 0;
+    for (at, line) in placed.iter().zip(&lines) {
+        for (i, (rect, control)) in at.controls.iter().zip(&line.controls).enumerate() {
+            if contains(*rect, point) {
+                {
+                    let mut state = app.cx.pages.0.borrow_mut();
+                    state.row = focus;
+                    state.column = i;
+                    state.ring = false;
+                }
+                run(app, control.cmd.clone(), *rect);
+                redraw(app);
+                return true;
+            }
+        }
+        focus += usize::from(!line.controls.is_empty());
+    }
+    false
+}
+
+fn popup_key(app: &mut App, key: &WinitKey) {
+    let Some(mut popup) = app.cx.pages.0.borrow().popup.clone() else {
+        return;
+    };
+    let last = popup.items.len().saturating_sub(1);
+    match key {
+        WinitKey::Named(NamedKey::ArrowDown) => popup.at = (popup.at + 1).min(last),
+        WinitKey::Named(NamedKey::ArrowUp) => popup.at = popup.at.saturating_sub(1),
+        WinitKey::Named(NamedKey::Enter) => {
+            app.cx.pages.0.borrow_mut().popup = None;
+            if let Some((_, cmd)) = popup.items.get(popup.at) {
+                run(app, cmd.clone(), popup.from);
+            }
+            redraw(app);
+            return;
+        }
+        WinitKey::Named(NamedKey::Escape | NamedKey::Backspace) => {
+            app.cx.pages.0.borrow_mut().popup = None;
+            redraw(app);
+            return;
+        }
+        _ => return,
+    }
+    popup.first =
+        crate::app::kit::keep_in_view(popup.first, popup.at, popup.items.len(), paint::POPUP_ROWS);
+    app.cx.pages.0.borrow_mut().popup = Some(popup);
+    redraw(app);
+}
+
+fn open_popup(app: &mut App, title: &str, items: Vec<(String, Cmd)>, from: UiRect) {
+    if !items.is_empty() {
+        app.cx.pages.0.borrow_mut().popup = Some(Popup {
+            title: title.to_owned(),
+            items,
+            at: 0,
+            first: 0,
+            from,
+        });
+    }
+}
+
+fn host_items(app: &App, make: impl Fn(String) -> Cmd) -> Vec<(String, Cmd)> {
+    data(app)
+        .hosts
+        .iter()
+        .map(|h| (h.label.clone(), make(h.id.clone())))
+        .collect()
+}
+
+fn label_of(app: &App, host: &str) -> String {
+    data(app)
+        .hosts
+        .iter()
+        .find(|h| h.id == host)
+        .map(|h| h.label.clone())
+        .unwrap_or_default()
+}
+
+/// Puts a forward form up over the view.
+fn ask_form(app: &mut App, form: crate::app::form::Form) {
+    app.cx_keep_under();
+    app.form = Some(form);
+    app.set_overlay(Overlay::Palette);
+}
+
+/// A call that opens a pane: the view closes when it did, and keeps Core's words when not.
+fn open_pane(app: &mut App, (name, params): (&'static str, Value)) {
+    match call(app, name, params) {
+        Ok(_) => {
+            app.cx_close();
+            app.refresh_layout();
+        }
+        Err(e) => {
+            app.cx.pages.0.borrow_mut().error = Some(panels::plain(&e.message, 200));
+        }
+    }
+}
+
+/// Asks before a grant is revoked: the person's press on the card is what revokes.
+fn ask_stop(app: &mut App, token: &str, label: &str) {
+    let detail =
+        "Its token stops working at once, and work it started on hosts is stopped.".to_owned();
+    app.cx_keep_under();
+    app.confirm = Some(Confirm {
+        title: format!("Stop access for {label}?"),
+        subject: String::new(),
+        detail: detail.clone(),
+        agents: None,
+        action: "token.revoke".to_owned(),
+        params: json!({"token_id": token}),
+        label: STOP.to_owned(),
+        focus: 0,
+        remember: None,
+        dont_ask: false,
+        confirm_value: None,
+        rich: Some(Rich {
+            lead: detail,
+            rows: Vec::new(),
+            note: None,
+            typed: None,
+        }),
+    });
+    app.set_overlay(Overlay::Confirm);
+}
+
+/// Copies the record, oldest first, one page of `activity.remote_export` at a time.
+fn export(app: &mut App, host: Option<&str>) {
+    let caller = app.cx.pages.0.borrow().caller;
+    let mut text = String::new();
+    let mut count = 0;
+    let mut after: Option<u64> = None;
+    for _ in 0..EXPORT_PAGES {
+        let mut params = caller_param(caller, host);
+        if let Some(after) = after {
+            params["after"] = json!(after);
+        }
+        let reply = match call(app, "activity.remote_export", params) {
+            Ok(reply) => reply,
+            Err(e) => {
+                app.failed("Couldn\u{2019}t copy the record", e.message);
+                return;
+            }
+        };
+        text.push_str(reply["jsonl"].as_str().unwrap_or(""));
+        count += reply["count"].as_u64().unwrap_or(0);
+        after = reply["next"].as_u64();
+        if after.is_none() {
+            break;
+        }
+    }
+    let said = if after.is_some() {
+        format!("Copied the oldest {count} records")
+    } else {
+        format!("Copied {count} records")
+    };
+    #[cfg(test)]
+    {
+        app.cx.pages.0.borrow_mut().copied = Some(text);
+        app.confirm(said);
+    }
+    #[cfg(not(test))]
+    if app.copy_text(&mut crate::clipboard::RealClipboard, "The record", &text) {
+        app.confirm(said);
+    }
+}
+
+fn run(app: &mut App, cmd: Cmd, from: UiRect) {
+    app.cx.pages.0.borrow_mut().error = None;
+    match cmd {
+        Cmd::Open { host, rule } => turn_on(app, &host, &rule),
+        Cmd::Close(id) => launch(app, "forward.close", json!({"forward_id": id})),
+        Cmd::ForwardMenu { host, row } => {
+            let edit = Cmd::Edit {
+                host: host.clone(),
+                row: row.clone(),
+                port: false,
+            };
+            let mut items = vec![("Edit".to_owned(), edit)];
+            if row.state == forwards::State::Open
+                && row.kind == "local"
+                && let Some(port) = row.listen_port
+            {
+                items.push(("Open in Browser".to_owned(), Cmd::Browser(port)));
+            }
+            if let Some(rule) = &row.rule_id {
+                let remove = Cmd::RemoveRule {
+                    host,
+                    rule: rule.clone(),
+                };
+                items.push(("Remove Rule".to_owned(), remove));
+            }
+            open_popup(app, &row.title, items, from);
+        }
+        Cmd::NewForward(Some(host)) => {
+            let label = label_of(app, &host);
+            ask_form(app, forward_form::new_form(&host, &label));
+        }
+        Cmd::NewForward(None) => {
+            let items = host_items(app, |id| Cmd::NewForward(Some(id)));
+            open_popup(app, "New Forward on", items, from);
+        }
+        Cmd::Edit { host, row, port } => {
+            let label = label_of(app, &host);
+            if let Some(mut form) = forward_form::edit(&host, &label, &row) {
+                if port && let Some(at) = form.fields.iter().position(|f| f.key == "listen_port") {
+                    form.focus = at;
+                    form.selected = true;
+                }
+                ask_form(app, form);
+            }
+        }
+        Cmd::RemoveRule { host, rule } => launch(
+            app,
+            "forward.rule_remove",
+            json!({"host_id": host, "rule_id": rule}),
+        ),
+        Cmd::Browser(port) => {
+            if let Err(e) = crate::app::links::open_web(&format!("http://127.0.0.1:{port}/")) {
+                app.failed("Couldn\u{2019}t open the browser", e);
+            }
+        }
+        Cmd::CreateKey => {
+            let call = keys::generate_call(&app.focused);
+            open_pane(app, call);
+        }
+        Cmd::Load(file) => {
+            let call = keys::add_to_agent_call(&file, &app.focused, cfg!(target_os = "macos"));
+            open_pane(app, call);
+        }
+        Cmd::KeyMenu(file) => {
+            let items = vec![
+                (LOAD.to_owned(), Cmd::Load(file.clone())),
+                (INSTALL.to_owned(), Cmd::PickInstall(file)),
+            ];
+            open_popup(app, "Key actions", items, from);
+        }
+        Cmd::PickInstall(key) => {
+            let items = host_items(app, |host| Cmd::Install {
+                host,
+                key: key.clone(),
+            });
+            open_popup(app, "Install on", items, from);
+        }
+        Cmd::Install { host, key } => app.cx_card(super::cards::Card::InstallKey {
+            host_id: host,
+            key: Some(key),
+        }),
+        Cmd::Stop { token, label } => ask_stop(app, &token, &label),
+        Cmd::Search => {}
+        Cmd::Caller(caller) => {
+            let mut state = app.cx.pages.0.borrow_mut();
+            state.caller = caller;
+            state.activity = None;
+            state.scroll = 0.0;
+        }
+        Cmd::Export => {
+            let host = tab_host(app);
+            export(app, host.as_deref());
+        }
+    }
+}

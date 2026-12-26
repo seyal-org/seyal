@@ -194,7 +194,7 @@ pub(crate) fn program(args: &str) -> &str {
 
 /// Controls and invisible formatting characters (bidi overrides, isolates, zero-width marks):
 /// what a process printed may not reorder or hide text in a label.
-fn is_unsafe_char(c: char) -> bool {
+pub(crate) fn is_unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{FEFF}')
 }

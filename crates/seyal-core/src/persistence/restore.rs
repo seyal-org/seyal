@@ -293,6 +293,31 @@ fn sanitize(line: &str) -> String {
     )
 }
 
+/// The newest screen rows of `session` as plain text for showing again in the same pane, within
+/// the bounds of saved history (`history.policy` `max_lines`, `MAX_LINE`). Kept nowhere.
+pub(crate) fn replay_lines(rt: &Runtime, session: &crate::session::Session) -> Vec<String> {
+    let max = rt
+        .more
+        .core
+        .d
+        .locked()
+        .restore
+        .policy
+        .max_lines
+        .clamp(1, 20_000);
+    let text = session
+        .history_text(0, max, false, false)
+        .ok()
+        .flatten()
+        .map(|(text, _)| text)
+        .unwrap_or_default();
+    let mut lines: Vec<String> = text.lines().map(|l| sanitize(l.trim_end())).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    lines
+}
+
 fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let (enabled, max) = {
         let d = rt.more.core.d.locked();

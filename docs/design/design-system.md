@@ -1,10 +1,10 @@
 # Seyal design system
 
-Status: approved direction (owner, 2026-12-18). Implemented on main as of 2026-12-22: the Porcelain and Graphite finishes with semantic tokens (checked by `contrast_tests.rs`), type, spacing, radii and the smaller chrome icons (#412, #437), with golden scene captures in `crates/seyal-term/tests/golden/`, rendered-pixel token checks and a per-side greyscale focus check (#142). The Porcelain focus ring is below the 3:1 non-text level against `surface.window`; the owner kept it (2026-12-22, #527). Still open: Glass finishes (§10), the Increase Contrast token set and Targets (§9), each marked where it appears; maintainer visual sign-off for #142 is pending. The palette's default commands and every decision card, with their safe defaults and keys, are listed in [palette entries and decision surfaces](palette-and-decisions.md) (#145). This document is the target for the desktop chrome. Where it changes a rule in [approved workspace UI](approved-workspace-ui.md), the decisions are listed in that document's "Design system decisions (2026-12-18)" section. Everything not listed there still applies.
+Status: approved direction (owner, 2026-12-18). Implemented on main as of 2026-12-22: the Porcelain and Graphite finishes with semantic tokens (checked by `contrast_tests.rs`), type, spacing, radii and the smaller chrome icons (#412, #437), with golden scene captures in `crates/seyal-term/tests/golden/`, rendered-pixel token checks and a per-side greyscale focus check (#142). The Porcelain focus ring is below the 3:1 non-text level against `surface.window`; the owner kept it (2026-12-22, #527). Still open: Glass finishes (§10) and the Increase Contrast token set, each marked where it appears. Targets (§9) was superseded on 2026-12-25 by the Connections view and Quick Connect (§9); maintainer visual sign-off for #142 is pending. The palette's default commands and every decision card, with their safe defaults and keys, are listed in [palette entries and decision surfaces](palette-and-decisions.md) (#145). This document is the target for the desktop chrome. Where it changes a rule in [approved workspace UI](approved-workspace-ui.md), the decisions are listed in that document's "Design system decisions (2026-12-18)" section. Everything not listed there still applies.
 
 The settings `ui.tabs`, `ui.shortcut_hints_delay_ms` and `ui.tab_hover_delay_ms` are for the development branch. (**Not in release 2026.12.16**)
 
-Seyal stays terminal-first. The chrome is calm, tactile and quick, with soft depth, rounded capsules and motion that explains a change, and the terminal keeps the largest share of the window. The design adds no product features: every control below is an entry point to an existing typed action. The exception is Targets (§9), which still needs its Core work and a design note.
+Seyal stays terminal-first. The chrome is calm, tactile and quick, with soft depth, rounded capsules and motion that explains a change, and the terminal keeps the largest share of the window. The design adds no product features: every control below is an entry point to an existing typed action. The exception was Targets (§9), superseded on 2026-12-25 by surfaces built on typed actions (§9).
 
 ## 1. Principles
 
@@ -131,7 +131,7 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
   - ⌘J jumps to the next waiting agent; ⇧⌘A opens approvals; ⌘⇧B opens the inbox.
 - **Toast:** bottom-right, tier 3. A toast that needs you is sticky, with a glyph tile, title, `workspace › tab · message`, Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
 - **Right panel:** one panel with a segmented control for Changes ⇧⌘G, Files ⇧⌘O and Activity ⌘⌥0, and a close button. It is resizable.
-- **Connections:** a host chip in the sidebar footer opens a popover.
+- **Connections:** a host chip in the sidebar footer opens the Connections view (§9). *(Owner decision 2026-12-25. Superseded text: "a host chip in the sidebar footer opens a popover", with the three items below.)* (**Not in release 2026.12.16**)
   - Live and saved hosts, each with Focus (open) or Open Pane (saved).
   - Add Host…, which runs the existing `host.add`.
   - Open SSH Pane Here….
@@ -183,11 +183,39 @@ Rules:
 | All agents and notifications | bell inbox | approvals, `agent.focus` |
 | Background work, review | right panel › Activity | activity view |
 | Git changes, files | right panel › Changes, Files | `changes.get`, `diff.view`, `files.list` |
-| SSH and remote runtimes | dropdown host groups, Connections popover, pane location chip | `host.*` |
-| Clusters, hosts, cloud accounts | sidebar › Targets, Jump, pane context chip | planned (§9) |
+| SSH and remote runtimes | dropdown host groups, Quick Connect, Connections view, pane location chip (**Not in release 2026.12.16** applies to Quick Connect and the view) | `host.*`, `remote.*`, `connections.show` |
+| Clusters and hosts | Quick Connect (`k8s` pill), Connections › Kubernetes, pane context chip (**Not in release 2026.12.16**) | `kube.*` |
+| Cloud accounts | none yet | not built |
 | Everything else | Jump / palette ⇧⌘P | action registry |
 
-## 9. Targets (approved direction; not built)
+## 9. Connections surfaces (owner decision 2026-12-25; built, not in release 2026.12.16)
+
+On 25 December 2026 the owner decided:
+
+- **Connections**, a view over the panes (⌥⇧⌘K; Ctrl+Alt+Shift+K elsewhere), replaces the planned Targets sidebar view.
+- **Quick Connect**, a centred card (⇧⌘K; Ctrl+Shift+K), replaces the Connections popover.
+- **New Host** opens inside Connections.
+- The **right panel** stays as approved: Changes, Files, Activity.
+
+Both surfaces are entry points to typed actions. Core's `connections.show` asks the window to show either one (a person only). Neither contacts a machine by being opened or searched. (**Not in release 2026.12.16**)
+
+Logical measurements as built (points):
+
+| Part | Measurement |
+|---|---|
+| Quick Connect card | 600 wide, centred, hung 74 from the top (higher in short windows), 16 margins in narrow windows; rows 48, field 40 |
+| Connections view | the pane area inset 8; the sidebar and title bar stay; header 54 (50 narrow) |
+| Rail | 182, shown from 1100 wide |
+| Host panel | 404 beside the list (at most 44 % of the space left when the rail is a menu); the list keeps at least 360; rows 44 (48 narrow) |
+| Breakpoints | view under 1100: the rail becomes a menu; under 640: one thing at a time, the panel slides over the list (200 ms, instant with reduced motion). While the view is open, the app sidebar is its rail under a 1100 window and hidden under 640 |
+
+States: Quick Connect has first run (SSH config hosts, or the empty card), sections, search, typed address or pasted command, scope pills and hosts in trouble. The view has its pages (hosts, Kubernetes, Forwards, SSH Keys, Activity, Agent Access), empty and no-match, multi-selection, the host panel's four tabs, New Host, the Test Connection and Install Key cards, and the SSH config pages. A pane whose saved-host `ssh` failed carries a recovery card. Destructive or widening steps use a confirmation card with the safe button focused ([palette entries and decision surfaces](palette-and-decisions.md)). (**Not in release 2026.12.16**)
+
+Not built (no part of the above): cloud accounts, a grid or run on many hosts, asking about a host, shared group settings, a known-hosts list and sharing.
+
+### History: Targets (superseded by the decision above)
+
+The text below is the direction approved before 25 December 2026. It was never built and is kept as history.
 
 Requirements: EXP-001, EXP-006, EXP-007, EXP-009 and EXP-010 in [role-based terminal experience](../product/role-based-terminal-experience.md); issues #146 and #162. Targets is a sidebar view next to Tabs that lists, read-only, the user's kubeconfig contexts, OpenSSH config hosts and cloud CLI profiles.
 

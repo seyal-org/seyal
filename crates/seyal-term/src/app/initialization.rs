@@ -127,6 +127,8 @@ impl App {
             ui_font: "system".into(),
             tab_strip: tabstrip::StripScroll::default(),
             overflow_first: 0,
+            cx: Default::default(),
+            scopes: Default::default(),
             conn: connections::State::default(),
             overflow_wheel: 0.0,
             tab_swap: None,

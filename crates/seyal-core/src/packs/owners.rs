@@ -77,6 +77,7 @@ pub(super) const PREFIXES: &[(&str, Owner)] = &[
     ("privacy", Core),
     ("api", Core),
     ("actions", Core),
+    ("palette", Core),
     ("inbox", Core),
     ("capability", Core),
     ("connection", Core),

@@ -56,15 +56,10 @@ fn words(text: &str) -> String {
         .join(" ")
 }
 
-/// The words of a lowercased query, as [`text_rank`] takes them.
-pub(super) fn query_words(query: &str) -> String {
-    words(query)
-}
-
 /// How well one text matches a lowercased query, best first: 0 the whole text, 1 its start (or
 /// the start of its words), 2 inside it, 3 the initials and starts of its words in order, 4 its
 /// letters in order anywhere; `None` when it does not match at all. The palette ranks command
-/// names with it, and the Connections popover ranks hosts with it.
+/// names with it.
 pub(super) fn text_rank(text: &str, query: &str, query_words: &str) -> Option<u8> {
     let text = text.to_lowercase();
     let text_words = words(&text);

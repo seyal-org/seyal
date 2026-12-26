@@ -7,6 +7,17 @@ use super::*;
 use super::{form_build, pick, row_actions};
 
 impl App {
+    /// The palette's favorite and actions chords are the lists' too; reads the live settings.
+    pub(super) fn read_list_keys(&mut self, read: impl Fn(&mut Self, &str) -> Option<String>) {
+        if let Some(chord) = read(self, "palette.favorite_key").filter(|c| !c.is_empty()) {
+            self.palette_favorite_key = chord;
+        }
+        if let Some(chord) = read(self, "palette.actions_key") {
+            self.palette_actions_key =
+                crate::app::row_actions::actions_key(&chord, cfg!(target_os = "macos"));
+        }
+    }
+
     /// Whether `key` is the chord that opens the highlighted row's actions.
     pub(super) fn is_actions_key(&self, key: &WinitKey) -> bool {
         keyboard::key_chord(key, self.modifiers).as_deref()

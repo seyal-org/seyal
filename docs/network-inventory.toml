@@ -260,6 +260,19 @@ turn_off = "None; it is part of showing what runs in a pane"
 pack = "core"
 
 [[entry]]
+id = "reconnect time"
+kind = "program"
+where = ["crates/seyal-core/src/runtime/reopen_pane.rs"]
+finds = ["spawn:\"date\""]
+purpose = "Your system `date`, for the local time shown in the line under a reconnected pane's old output, on the card of a saved host whose ssh failed, and as the time of a pod list"
+trigger = "automatic"
+default = "on"
+data_sent = "Nothing leaves the machine"
+data_kept = "Nothing"
+turn_off = "None; it only tells the time of something you already opened"
+pack = "remote"
+
+[[entry]]
 id = "shared process runner"
 kind = "program"
 where = ["crates/seyal-core/src/childenv.rs"]
@@ -340,7 +353,7 @@ pack = "browser"
 [[entry]]
 id = "open a link or file location"
 kind = "program"
-where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-term/src/connections_forwards.rs", "crates/seyal-core/src/remote/modes.rs"]
+where = ["crates/seyal-term/src/links.rs", "crates/seyal-term/src/menu_model.rs", "crates/seyal-term/src/connections_forwards.rs", "crates/seyal-term/src/cx/pages.rs", "crates/seyal-core/src/remote/modes.rs"]
 finds = ["spawn:program", "program:xdg-open", "program:rundll32", "program:open", "url:http://127.0.0.1", "url:https://seyal-org.github.io"]
 purpose = "Hand an http(s) link, a help page, or a folder to the system opener (`open`, `xdg-open`). Your browser then makes the request"
 trigger = "user action"
@@ -403,3 +416,13 @@ reason = "An XML namespace name inside a generated image, not an address that is
 where = ["crates/seyal-term/src/links.rs"]
 finds = ["program:osascript"]
 reason = "A file extension that link opening refuses"
+
+[[not_a_request]]
+where = ["crates/seyal-core/src/workspace/scopes.rs"]
+finds = ["program:kubectl"]
+reason = "A word that turns into the Kubernetes pill in the palette"
+
+[[not_a_request]]
+where = ["crates/seyal-term/src/cx/quick_paint.rs"]
+finds = ["program:kubectl"]
+reason = "The name of the icon a Kubernetes row shows"

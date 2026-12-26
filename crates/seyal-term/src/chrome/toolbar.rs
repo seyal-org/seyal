@@ -91,7 +91,7 @@ pub(in crate::app) enum Tool {
     /// The quiet tile of an empty rail (no hit in the bar: it only carries a tooltip).
     RailEmpty,
     /// The rail's host tile.
-    RailHost,
+    HostChip,
 }
 
 /// Icon buttons in the title bar are 30 pt squares, centred on the bar.
@@ -489,7 +489,7 @@ impl Toolbar {
                 }
                 Tool::Panel => Icon::PanelRight,
                 Tool::NewTab => Icon::Add,
-                Tool::Tab(_) | Tool::TabClose(_) | Tool::RailEmpty | Tool::RailHost => continue,
+                Tool::Tab(_) | Tool::TabClose(_) | Tool::RailEmpty | Tool::HostChip => continue,
             };
             // A panel toggle keeps its quiet ink while its panel is shown, as in the design; only
             // an open popover darkens its button.

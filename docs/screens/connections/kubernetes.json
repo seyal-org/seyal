@@ -1,7 +1,0 @@
-[
-  {"action": "host.add", "params": {"label": "bastion", "host": "bastion.example", "user": "me", "tags": ["jump"], "favorite": true}},
-  {"wait_ms": 200},
-  {"key": "Cmd+Shift+K"},
-  {"wait_ms": 200},
-  {"snapshot": "docs/screens/connections/kubernetes.png"}
-]

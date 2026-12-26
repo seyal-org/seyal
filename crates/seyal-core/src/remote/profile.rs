@@ -129,8 +129,25 @@ fn word(s: &str, max: usize) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
+/// A user name a saved or remembered host may hold.
+pub(crate) fn valid_user(u: &str) -> bool {
+    word(u, 64)
+}
+
 fn plain_host(h: &str) -> bool {
     valid_host(h) && !h.contains('@')
+}
+
+/// A `proxy_jump` value: `[user@]host` hops separated by commas.
+pub(crate) fn valid_jump(j: &str) -> bool {
+    !j.is_empty()
+        && j.len() <= 512
+        && j.split(',').all(|hop| {
+            let (u, h) = hop
+                .rsplit_once('@')
+                .map_or((None, hop), |(u, h)| (Some(u), h));
+            u.is_none_or(|u| word(u, 64)) && plain_host(h)
+        })
 }
 
 /// An ssh config alias that ssh can be given as one argv item: printable ASCII, no space, quote,
@@ -142,6 +159,19 @@ pub fn valid_alias(a: &str) -> bool {
         && a.chars().all(|c| {
             c.is_ascii_graphic() && !matches!(c, '"' | '\\' | '\'' | ',' | '*' | '?' | '!')
         })
+}
+
+/// The rule for a group name, surrounding space already removed.
+pub(crate) fn valid_group(g: &str) -> bool {
+    g.trim() == g
+        && !g.is_empty()
+        && g.chars().count() <= MAX_GROUP_CHARS
+        && !g.chars().any(char::is_control)
+}
+
+/// What [`valid_group`] asks, for a refusal.
+pub(crate) fn group_rule() -> String {
+    format!("group must be 1..{MAX_GROUP_CHARS} printable characters")
 }
 
 impl Profile {
@@ -170,18 +200,8 @@ impl Profile {
         {
             return Err("identity_file must be an absolute path".into());
         }
-        if let Some(j) = &self.proxy_jump {
-            let ok = !j.is_empty()
-                && j.len() <= 512
-                && j.split(',').all(|hop| {
-                    let (u, h) = hop
-                        .rsplit_once('@')
-                        .map_or((None, hop), |(u, h)| (Some(u), h));
-                    u.is_none_or(|u| word(u, 64)) && plain_host(h)
-                });
-            if !ok {
-                return Err("invalid proxy_jump".into());
-            }
+        if self.proxy_jump.as_deref().is_some_and(|j| !valid_jump(j)) {
+            return Err("invalid proxy_jump".into());
         }
         if self.keepalive_secs.is_some_and(|k| k > 300) {
             return Err("keepalive_secs must be 0..=300".into());
@@ -197,15 +217,8 @@ impl Profile {
         {
             return Err("source must be an absolute path".into());
         }
-        if let Some(g) = &self.group
-            && (g.trim() != g
-                || g.is_empty()
-                || g.chars().count() > MAX_GROUP_CHARS
-                || g.chars().any(char::is_control))
-        {
-            return Err(format!(
-                "group must be 1..{MAX_GROUP_CHARS} printable characters"
-            ));
+        if self.group.as_deref().is_some_and(|g| !valid_group(g)) {
+            return Err(group_rule());
         }
         if self
             .environment

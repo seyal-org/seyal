@@ -1,0 +1,18 @@
+[
+  {"action": "settings.set", "params": {"key": "ui.appearance", "value": "light"}},
+  {"action": "host.add", "params": {"label": "orders-db", "host": "10.0.4.21", "user": "ops", "group": "Production", "environment": "prod"}},
+  {"action": "host.add", "params": {"label": "staging-web", "host": "web.staging.example", "user": "deploy", "group": "Staging", "environment": "staging"}},
+  {"action": "host.add", "params": {"label": "bastion-eu", "host": "bastion.example", "user": "me"}},
+  {"action": "forward.rule_add", "params": {"host_id": "h1", "kind": "local", "listen_port": 5432, "label": "Orders database", "target_port": 5432}},
+  {"action": "forward.rule_add", "params": {"host_id": "h1", "kind": "local", "listen_port": 8080, "label": "Admin page", "target_host": "10.0.4.50", "target_port": 80}},
+  {"action": "forward.rule_add", "params": {"host_id": "h1", "kind": "local", "listen_port": 3000, "label": "Metrics", "target_port": 3000}},
+  {"action": "forward.rule_add", "params": {"host_id": "h2", "kind": "reverse", "listen_port": 9000, "label": "Webhook back", "target_port": 3000}},
+  {"action": "forward.rule_add", "params": {"host_id": "h2", "kind": "dynamic", "listen_port": 1080}},
+  {"action": "host.connect", "params": {"host_id": "h1"}},
+  {"wait_ms": 200},
+  {"action": "forward.open", "params": {"host_id": "h1", "rule_id": "r1"}},
+  {"wait_ms": 200},
+  {"action": "connections.show", "params": {"view": "manage", "page": "forwards"}},
+  {"wait_ms": 300},
+  {"snapshot": "docs/screens/connections/cx/cx-pages-light.png"}
+]

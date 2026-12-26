@@ -117,6 +117,9 @@ impl App {
     }
 
     pub(super) fn handle_paste(&mut self) {
+        if self.cx_open() {
+            return self.cx_paste();
+        }
         let Some(session) = self.active_session().map(str::to_owned) else {
             return;
         };
@@ -505,6 +508,9 @@ impl App {
             self.request_quit(quit::Verb::Quit);
             return;
         }
+        if self.cx_open() {
+            return self.cx_input(input, base);
+        }
         if self.strip_has_keys() {
             self.strip_key(&key);
             return;
@@ -563,8 +569,6 @@ impl App {
         };
         if palette_leader && matches!(key,WinitKey::Character(ref c) if c.eq_ignore_ascii_case("p"))
         {
-            // Saved hosts are palette rows ("Open SSH: ..."); read them as the list opens.
-            self.refresh_hosts();
             self.set_overlay(Overlay::Palette);
             self.force_dirty = true;
             self.query.clear();
@@ -798,10 +802,6 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-            return;
-        }
-        if self.overlay == Overlay::Connections {
-            self.connections_key(&key, input.text.as_deref());
             return;
         }
         if self.overlay == Overlay::Workspaces {
@@ -1223,6 +1223,9 @@ impl App {
         {
             return;
         }
+        if self.recovery_takes(&key) {
+            return;
+        }
         let key = input::pressed_key(&key, &input.bare, self.modifiers);
         if let Some(p) = key_press(&key, self.modifiers, input.text.clone()) {
             self.send(&p);
@@ -1244,7 +1247,9 @@ impl App {
             self.popover_transition = None;
             self.force_dirty = true;
         }
-        if self.settings_open() {
+        if self.cx_open() {
+            self.cx_text(&t);
+        } else if self.settings_open() {
             self.settings_text(&t);
         } else if self.overlay == Overlay::Confirm {
             // Committed composed text goes into the typed word, cleaned and bounded.
@@ -1296,10 +1301,7 @@ impl App {
             }
             self.force_dirty = true;
             self.sync();
-        } else if matches!(
-            self.overlay,
-            Overlay::Sessions | Overlay::Workspaces | Overlay::Connections
-        ) {
+        } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
             self.query.push_str(&t);
             self.selected = 0;
             self.overflow_first = 0;

@@ -70,6 +70,9 @@ pub(crate) enum TileKind<'a> {
     Action(&'a str),
     /// A remote host.
     Host,
+    /// A remote host in the Connections surfaces: the two servers on the host's hue. A host
+    /// glyph the user set in the manifest is kept.
+    Servers,
     /// A changed file's status letter (`M`, `A`, `D`, `R`, `C`, ...): a small lettered tile.
     FileStatus(char),
 }
@@ -147,6 +150,13 @@ pub(crate) fn draw_kind(
             icon
         }
         TileKind::Host => kind_icon("host"),
+        TileKind::Servers => {
+            let mut icon = kind_icon("host");
+            if icon.glyph == "remote" {
+                super::process_glyph::SERVERS.clone_into(&mut icon.glyph);
+            }
+            icon
+        }
         TileKind::FileStatus(_) => return,
     };
     let base = icon.color;

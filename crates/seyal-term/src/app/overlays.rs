@@ -11,6 +11,7 @@ impl App {
         if self.overlay == Overlay::Palette {
             self.palette_closed();
         }
+        let next = self.cx_leaving(next);
         // Another overlay replacing the paste prompt is a Cancel: a later Y must not paste.
         if self.overlay == Overlay::Paste && next != Overlay::Paste {
             self.pending_paste = None;
@@ -23,7 +24,10 @@ impl App {
             self.attention_query.clear();
             self.attention_shown_at = None;
             if self.motion_allowed()
-                && !matches!(self.overlay, Overlay::None | Overlay::WorkspaceMenu)
+                && !matches!(
+                    self.overlay,
+                    Overlay::None | Overlay::WorkspaceMenu | Overlay::ConnectionsView
+                )
             {
                 self.popover_transition = Some((Instant::now(), false));
             } else {
@@ -37,7 +41,8 @@ impl App {
             }
             self.popover_transition = (self.motion_allowed()
                 && !matches!(next, Overlay::WorkspaceMenu))
-            .then_some((Instant::now(), true));
+            .then_some((Instant::now(), true))
+            .filter(|_| next != Overlay::ConnectionsView);
         }
         self.force_dirty = true;
     }

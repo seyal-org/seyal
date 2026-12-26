@@ -1,9 +1,9 @@
 [
   {"action":"host.add","params":{"label":"web stage","host":"web-stage.example","user":"deploy","environment":"staging"}},
   {"action":"host.add","params":{"label":"orders db","host":"orders-db.example","user":"deploy","environment":"prod"}},
-  {"open_host_pane":"deploy@web-stage.example"},
+  {"action":"remote.open_session","params":{"host_id":"h1","placement":"split","dir":"right"}},
   {"wait_ms":300},
-  {"open_host_pane":"deploy@orders-db.example"},
+  {"action":"remote.open_session","params":{"host_id":"h2","placement":"split","dir":"right"}},
   {"wait_ms":500},
   {"assert_views":3},
   {"snapshot":"docs/screens/connections/environment-labels.png"},

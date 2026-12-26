@@ -61,6 +61,8 @@ pub(crate) fn recorded(m: &str) -> bool {
             | "forward.socket"
             | "forward.close"
             | "remote.open_session"
+            | "remote.open_typed"
+            | "remote.reopen_session"
             | "remote.exec"
             | "remote.read_file"
             | "remote.write_file"
@@ -149,9 +151,16 @@ fn command_of(m: &str, p: &Value, prof: Option<&super::profile::Profile>) -> Str
         }
         "forward.socket" => format!("-L <private socket>:{}", text(p, "remote_socket")),
         "forward.close" => format!("cancel {}", text(p, "forward_id")),
-        "remote.open_session" => prof
+        "remote.open_session" | "remote.reopen_session" => prof
             .map(|x| super::ssh::pane_argv(x).join(" "))
             .unwrap_or_else(|| "interactive ssh session".into()),
+        // Only a line that reads as one ssh call is kept: anything else may hold a password.
+        "remote.open_typed" => super::ssh_text::parse(&text(p, "text"))
+            .map(|a| {
+                let words = a.words.iter().map(String::as_str);
+                super::ssh_text::masked(std::iter::once("ssh").chain(words))
+            })
+            .unwrap_or_else(|_| "interactive ssh session".into()),
         "remote.session" => crate::remote::session_argv(&text(p, "host"))
             .map(|a| a.join(" "))
             .unwrap_or_else(|_| "interactive ssh session".into()),
@@ -358,6 +367,18 @@ impl Runtime {
                 .find(|x| x.id == id)
                 .map(|x| x.host_id.clone());
         }
+        if m == "remote.reopen_session" {
+            let pane = p["pane"].as_str()?;
+            let session = self
+                .model
+                .locked()
+                .panes
+                .iter()
+                .find(|x| x.id == pane)?
+                .session
+                .clone();
+            return self.remote_origin(&session);
+        }
         p["host_id"].as_str().map(str::to_string)
     }
 
@@ -387,6 +408,10 @@ impl Runtime {
         let prof = host.as_deref().and_then(|h| self.host(h).ok());
         let text = match (command, m, r) {
             (Some(command), _, _) => command,
+            // Looked up only for a call that ran: a refused one learns nothing about the id.
+            (None, "remote.open_typed", Ok(_)) if p["typed_id"].is_string() => {
+                self.typed_command(&text(p, "typed_id"))
+            }
             // The command was built (and shown) by the action itself, with the key's fingerprint.
             (None, "host.install_key", Ok(v)) => {
                 v["command"].as_str().unwrap_or_default().to_string()
@@ -424,6 +449,11 @@ impl Runtime {
         }
         if let Some(t) = p["host"].as_str().filter(|_| m.starts_with("remote.")) {
             rec["host"] = json!(cut(&self.scrub_text(t), MAX_FIELD));
+        }
+        if let (true, Ok(v)) = (m == "remote.open_typed", r)
+            && let Some(display) = v["display"].as_str()
+        {
+            rec["host"] = json!(cut(&self.scrub_text(display), MAX_FIELD));
         }
         if let (true, Ok(v)) = (m == "host.install_key", r)
             && let Some(fp) = v["fingerprint"].as_str()

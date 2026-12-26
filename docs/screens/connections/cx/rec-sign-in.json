@@ -1,0 +1,7 @@
+[
+  {"action": "host.add", "params": {"label": "orders-api-3", "host": "10.0.4.33", "user": "ops", "environment": "prod", "identity_file": "@HOME@/.ssh/id_ed25519"}},
+  {"action": "remote.open_session", "params": {"host_id": "h1", "placement": "new_tab"}},
+  {"wait_ms": 2500},
+  {"wait_ms": 500},
+  {"snapshot": "docs/screens/connections/cx/rec-sign-in.png"}
+]

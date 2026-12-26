@@ -202,6 +202,7 @@
     "clipboard.denied",
     "clipboard.written",
     "config.reloaded",
+    "connections.show",
     "dispatch.launched",
     "fan.selected",
     "forward.closed",
@@ -209,6 +210,7 @@
     "git.trust",
     "history.restored",
     "host.added",
+    "host.ended",
     "host.install_key_opened",
     "host.state",
     "host.transfer",
@@ -241,6 +243,7 @@
     "session.bell",
     "session.closed",
     "session.created",
+    "session.recovered_program",
     "session.renamed",
     "session.resize_owner",
     "session.restored",
@@ -358,7 +361,7 @@
       {
         "name": "context",
         "required": false,
-        "type": "{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?}"
+        "type": "{pane?, tab?, session?, workspace?, agent?, agents?, to?, task?, host_id?}"
       },
       {
         "name": "available",
@@ -2555,6 +2558,7 @@
         "type": "any"
       }
     ],
+    "clipboard.latest": [],
     "clipboard.policy": [
       {
         "name": "set",
@@ -2756,6 +2760,43 @@
     ],
     "connection.list": [],
     "connections.environments": [],
+    "connections.show": [
+      {
+        "name": "view",
+        "required": true,
+        "type": "'quick'|'manage'"
+      },
+      {
+        "name": "host_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "page",
+        "required": false,
+        "type": "'hosts'|'favorites'|'recent'|'open'|'kubernetes'|'forwards'|'keys'|'activity'|'agents'"
+      },
+      {
+        "name": "tab",
+        "required": false,
+        "type": "'details'|'forwards'|'activity'|'agents'"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "new_host",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      }
+    ],
     "context.get": [
       {
         "name": "agent",
@@ -4120,6 +4161,11 @@
         "name": "confirm",
         "required": false,
         "type": "bool"
+      },
+      {
+        "name": "group",
+        "required": false,
+        "type": "any"
       }
     ],
     "host.install_key": [
@@ -4159,6 +4205,13 @@
         "type": "'right'|'down'"
       }
     ],
+    "host.known_hosts_path": [
+      {
+        "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "host.list": [
       {
         "name": "group",
@@ -4193,9 +4246,28 @@
         "type": "any"
       }
     ],
+    "host.read_address": [
+      {
+        "name": "text",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "host.remove": [
       {
         "name": "host_id",
+        "required": true,
+        "type": "any"
+      }
+    ],
+    "host.rename_group": [
+      {
+        "name": "from",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "to",
         "required": true,
         "type": "any"
       }
@@ -4205,6 +4277,19 @@
         "name": "host_id",
         "required": true,
         "type": "any"
+      }
+    ],
+    "host.typed_list": [],
+    "host.typed_remove": [
+      {
+        "name": "id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "all",
+        "required": false,
+        "type": "bool"
       }
     ],
     "inbox.dismiss": [
@@ -4332,6 +4417,23 @@
     "integration.inventory": [
       {
         "name": "versions",
+        "required": false,
+        "type": "any"
+      }
+    ],
+    "integration.unregister": [
+      {
+        "name": "kind",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "any_install",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "confirm",
         "required": false,
         "type": "any"
       }
@@ -4981,6 +5083,7 @@
     "notify.log": [],
     "notify.test": [],
     "packs.list": [],
+    "palette.scopes": [],
     "pane.attach": [
       {
         "name": "session",
@@ -6184,6 +6287,33 @@
         "type": "'right'|'down'"
       }
     ],
+    "remote.open_typed": [
+      {
+        "name": "text",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "typed_id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "placement",
+        "required": true,
+        "type": "'split'|'new_tab'"
+      },
+      {
+        "name": "dir",
+        "required": false,
+        "type": "'right'|'down'"
+      }
+    ],
     "remote.open_url": [
       {
         "name": "host_id",
@@ -6225,6 +6355,13 @@
       {
         "name": "timeout_ms",
         "required": false,
+        "type": "any"
+      }
+    ],
+    "remote.reopen_session": [
+      {
+        "name": "pane",
+        "required": true,
         "type": "any"
       }
     ],
@@ -6516,6 +6653,48 @@
         "name": "cwd",
         "required": true,
         "type": "any"
+      }
+    ],
+    "resume.recovery": [
+      {
+        "name": "pane",
+        "required": true,
+        "type": "any"
+      },
+      {
+        "name": "argv",
+        "required": false,
+        "type": "[string]"
+      },
+      {
+        "name": "cwd",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "kind",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "id",
+        "required": false,
+        "type": "any"
+      },
+      {
+        "name": "record",
+        "required": false,
+        "type": "string"
+      },
+      {
+        "name": "off",
+        "required": false,
+        "type": "bool"
+      },
+      {
+        "name": "confirm",
+        "required": false,
+        "type": "true"
       }
     ],
     "resume.report": [
@@ -7991,6 +8170,13 @@
       }
     ],
     "sshkey.list": [],
+    "sshkey.public_key": [
+      {
+        "name": "file",
+        "required": true,
+        "type": "any"
+      }
+    ],
     "state.info": [],
     "state.rollback": [
       {

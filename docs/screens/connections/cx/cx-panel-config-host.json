@@ -1,0 +1,10 @@
+[
+  {"action": "host.import_ssh_config", "params": {"confirm": true, "select": ["nas-home"]}},
+  {"wait_ms": 300},
+  {"key": "Cmd+Alt+Shift+K"},
+  {"wait_ms": 400},
+  {"action": "connections.show", "params": {"view": "manage", "host_id": "h1"}},
+  {"wait_ms": 400},
+  {"wait_ms": 200},
+  {"snapshot": "docs/screens/connections/cx/cx-panel-config-host.png"}
+]

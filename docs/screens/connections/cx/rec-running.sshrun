@@ -1,0 +1,7 @@
+# Sourced by the ssh stand-in: what this scene's pane prints.
+printf '%s\r\n' "The authenticity of host 'edge-fra.example' can't be" \
+  "established." \
+  "ED25519 key fingerprint is SHA256:Zk3v...9QeM." \
+  "Are you sure you want to continue connecting"
+printf '(yes/no/[fingerprint])? '
+exec sleep 600

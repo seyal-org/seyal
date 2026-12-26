@@ -206,6 +206,15 @@ impl Layout {
 }
 
 impl Confirm {
+    /// What the button that does nothing is called.
+    pub(crate) fn cancel_label(&self) -> &'static str {
+        if self.action == "host.typed_remove" && self.params["all"] == true {
+            "Keep Them"
+        } else {
+            "Cancel"
+        }
+    }
+
     /// The action button works: always, except while a word must be typed and does not match yet.
     pub(crate) fn accept_enabled(&self) -> bool {
         self.rich

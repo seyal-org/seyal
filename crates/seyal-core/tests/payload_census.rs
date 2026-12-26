@@ -281,7 +281,7 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
     ("pane.new", "text over a message is typed in pieces"),
     (
         "kube.contexts",
-        "names only: at most 300 contexts with names of at most 253 bytes, in a metadata frame",
+        "names only: at most 300 contexts with names of at most 253 bytes and 30 recent ones with their namespaces, in a metadata frame",
     ),
     (
         "kube.open_pane",
@@ -424,6 +424,30 @@ const CONTENT_ACTIONS: &[(&str, &str)] = &[
         "control frame; every text field at most 128 characters",
     ),
     (
+        "connections.show",
+        "a search text of at most 256 characters, a group of at most 48 and a saved host's id: control frame",
+    ),
+    (
+        "host.read_address",
+        "a typed line of at most 4096 bytes; the reply holds fields cut from it (at most 16 other options of 64 characters): control frame",
+    ),
+    (
+        "host.typed_list",
+        "metadata listing: at most 50 remembered hosts of bounded fields (names of at most 255 bytes, jump 512, two paths of 1024): control frame",
+    ),
+    (
+        "remote.open_typed",
+        "a typed line of at most 4096 bytes: control frame",
+    ),
+    (
+        "sshkey.public_key",
+        "one public key line of at most 8 KiB, its fingerprint and its path: control frame",
+    ),
+    (
+        "host.known_hosts_path",
+        "one path of at most 1024 bytes: control frame",
+    ),
+    (
         "token.issue",
         "control frame (the word is `kube_contexts`, a list of context names)",
     ),
@@ -508,6 +532,8 @@ const FITS_CONTROL: &[&str] = &[
     "usage.budget.get",
     "usage.budget.check",
     "kube.pane_context",
+    // Three scopes of at most 8 words of 24 characters.
+    "palette.scopes",
     "power.status",
     "session.selection",
     "session.hyperlink_at",
@@ -792,6 +818,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
+    // Test-only file: it waits for a restored pane's program.
+    ("runtime/restore_no_shell_tests.rs", &[]),
     // The prompt path moved out of agents_api.rs: it waits for the submission to be taken.
     ("agents_api/prompt.rs", &["agent.prompt"]),
     ("childenv.rs", &[]),
@@ -816,6 +844,18 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("events/script.rs", &["script.invoke", "script.exec"]),
     ("work/tools.rs", &["tool.call"]),
     ("pool.rs", &[]),
+    // The one runner of a bounded ssh, scp or git: it kills one that outlives its time limit.
+    (
+        "remote.rs",
+        &[
+            "host.exec",
+            "remote.exec",
+            "remote.read_file",
+            "remote.write_file",
+        ],
+    ),
+    // A directory plugin's own program: it is killed at its time limit, at a cancel or a reload.
+    ("plugins/directory.rs", &[]),
     (
         "remote/conn.rs",
         &[
@@ -901,6 +941,8 @@ fn every_source_file_that_blocks_on_a_wait_is_reviewed_and_its_actions_are_waiti
         "recv_timeout",
         "wait_timeout",
         ".wait()",
+        // It kills a child's group and waits for the child.
+        "childenv::kill_group(",
     ];
     let mut found: Vec<String> = files
         .iter()
@@ -1269,6 +1311,7 @@ fn every_fits_control_action_stays_under_the_control_limit_on_a_large_state() {
         ("power.report", json!({})),
         ("packs.list", json!({})),
         ("policy.status", json!({})),
+        ("palette.scopes", json!({})),
         ("usage.summary", json!({})),
         ("usage.export", json!({})),
         ("usage.budget.get", json!({})),

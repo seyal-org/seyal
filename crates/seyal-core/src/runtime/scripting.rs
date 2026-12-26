@@ -444,6 +444,7 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
         let mut state: HashMap<String, Bell> = HashMap::new();
         // Sessions whose pane close was already tried: a close that fails is not retried every tick.
         let mut close_tried: std::collections::HashSet<String> = Default::default();
+        let mut ended_seen = crate::remote::ended::Watch::default();
         loop {
             if !life.sleep(Duration::from_millis(150)) {
                 return;
@@ -475,6 +476,7 @@ pub(crate) fn start_watchers(rt: &Arc<Runtime>) {
             }
             close_tried.retain(|k| sessions.iter().any(|(s, _)| s == k));
             rt.close_exited_panes(&sessions, &mut close_tried);
+            rt.note_ended_host_panes(&sessions, &mut ended_seen);
             for (id, s) in sessions {
                 if !s.take_bell() || mode == "none" {
                     continue;

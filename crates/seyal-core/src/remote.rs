@@ -4,28 +4,38 @@
 
 pub(crate) mod audit;
 mod calls;
+pub(crate) mod cancel;
 pub mod census;
 mod conn;
 pub mod copy;
 pub mod discover;
+pub(crate) mod ended;
 pub mod environments;
 mod exec_calls;
 pub mod forward;
 pub mod forward_rules;
 mod forwards;
 pub(crate) mod grants;
+mod groups;
 pub(crate) mod host_calls;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
 pub mod hosts;
 pub mod install_key;
+pub(crate) mod list_file;
 pub mod modes;
+mod open_typed;
+pub(crate) use open_typed::the_person_asks;
 pub mod ports;
 pub mod profile;
+mod reopen;
+mod show;
 mod specs;
 pub mod ssh;
 pub mod ssh_config;
 mod ssh_import;
+pub(crate) mod ssh_text;
 pub mod sshkeys;
+pub(crate) mod typed_hosts;
 pub mod version;
 
 use std::{

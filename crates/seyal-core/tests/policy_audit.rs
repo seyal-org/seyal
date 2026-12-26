@@ -252,6 +252,26 @@ const OBSERVE_REVIEWED: Reviewed = &[
         &["sshkey.list"],
     ),
     (
+        "sshkey.public_key: reads the .pub file beside a private key sshkey.list lists (one line, at most 16 KiB) and asks ssh-keygen -l for its fingerprint; opens no private key, contacts nothing and writes nothing; untargeted",
+        &["sshkey.public_key"],
+    ),
+    (
+        "host.known_hosts_path: runs the local ssh -G for one saved host and returns the first userknownhostsfile path; it contacts no machine (a `Match exec` line in the person's ssh config still runs, as for sshkey.list) and reads no file; limited by the host target",
+        &["host.known_hosts_path"],
+    ),
+    (
+        "host.read_address: reads back a line the caller gives; runs no program, reads no file and contacts nothing; it can say which saved host the line names (as host.list could), and refuses a password without repeating it; untargeted",
+        &["host.read_address"],
+    ),
+    (
+        "palette.scopes: returns the scope words held in memory from the config file; its description names SSH, but it reaches no host, runs no program, reads no file and changes nothing",
+        &["palette.scopes"],
+    ),
+    (
+        "host.typed_list: reads typed-hosts.json on this computer (the user, host, port, jump host and key or config paths of an ssh the person typed); runs no program and contacts nothing; untargeted, so a host- or pane-limited grant is denied",
+        &["host.typed_list"],
+    ),
+    (
         "local records only: names a host, forward or link but contacts nothing",
         &[
             "forward.list",
@@ -706,6 +726,12 @@ const SITES: &[Site] = &[
             "pane.terminate",
         ]),
         why: "a new pane runs a new session; the others only move, resize, close or reopen panes",
+    },
+    Site {
+        file: "runtime/reopen_pane.rs",
+        spawns: &["remote.reopen_session"],
+        complete: None,
+        why: "Reconnect: the saved host's ssh again, in the pane where it ended",
     },
     Site {
         file: "runtime/layout_call/ws_tab.rs",

@@ -1,0 +1,3 @@
+Host nas-home
+  HostName 10.0.0.20
+  User admin

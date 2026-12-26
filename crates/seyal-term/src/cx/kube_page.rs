@@ -1,0 +1,1421 @@
+//! The Kubernetes page of the Connections view: the contexts of the person's kubeconfig, and for
+//! the selected one a shell on it and, when asked, its pods.
+//!
+//! The contexts are the `kube.contexts` the view asks when it opens (Core reads the kubeconfig
+//! through the person's kubectl; no cluster is called). A cluster is asked only by a press of
+//! Show Pods or Refresh, once (`kube.pods`); nothing polls. Shell, Logs and Forward… are Core's
+//! typed actions on the selected pod.
+
+use std::cell::RefCell;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde_json::{Value, json};
+use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
+
+use super::view::Page;
+use super::{App, Overlay, UiRect, UiScene, contains, hosts, panels};
+use crate::app::appearance::ChromeColors;
+use crate::app::chrome;
+use crate::app::connections_kube::{Context, State as Listing};
+use crate::app::connections_pods::{self as pods, Act, PageRow};
+use crate::app::environment_tag::{self, EnvTag};
+use crate::app::gpu::{UiShape, UiText};
+use crate::app::kit::{self, ButtonKind, ButtonState, Weight};
+use crate::app::tokens;
+
+#[path = "kube_a11y.rs"]
+mod a11y;
+pub(super) use a11y::{accessible, accessible_click};
+#[cfg(test)]
+#[path = "kube_page_tests.rs"]
+mod tests;
+
+pub(in crate::app) const CAPTION: &str = "Contexts in your kubeconfig";
+pub(in crate::app) const READING: &str = "Reading your kubeconfig\u{2026}";
+pub(in crate::app) const NONE_TITLE: &str = "No Kubernetes contexts";
+/// With no kubectl to read them, nothing is known about the contexts.
+pub(in crate::app) const NO_KUBECTL: &str = "kubectl was not found";
+pub(in crate::app) const NONE_DETAIL: &str = "Seyal reads the contexts in your kubeconfig with your own kubectl. Nothing is called until you ask.";
+pub(in crate::app) const NAMESPACE_RULE: &str = "A namespace is lowercase letters, digits and -.";
+pub(in crate::app) const OPEN_SHELL: &str = "Open Shell";
+pub(in crate::app) const SHOW_PODS: &str = "Show Pods";
+pub(in crate::app) const REFRESH: &str = "Refresh";
+pub(in crate::app) const LOOK: &str = "Pods load only when you look.";
+pub(in crate::app) const FORWARD_HELP: &str =
+    "Opens a pane that holds the port. Close the pane and the port closes.";
+
+const DEFAULT: &str = "Your default";
+const ROW: f32 = 52.0;
+const POD: f32 = 48.0;
+const PANEL: f32 = 508.0;
+const PANEL_SHARE: f32 = 0.52;
+/// Under this width the page shows the list or the panel, not both.
+const ONE_COLUMN: f32 = 640.0;
+const INPUT: f32 = 34.0;
+const SMALL: f32 = 28.0;
+/// The most namespaces suggested.
+const SUGGESTED: usize = 8;
+
+/// The part of the page that has the keyboard.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Focus {
+    #[default]
+    List,
+    Namespace,
+    Open,
+    Load,
+    /// A pod row, on one of its three buttons.
+    Pods(usize),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Pods {
+    context: String,
+    namespace: String,
+    rows: Vec<PageRow>,
+    omitted: u64,
+    problem: Option<String>,
+    /// When the answer came (`14:20`).
+    at: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Recent {
+    context: String,
+    namespace: String,
+    last_ms: u64,
+}
+
+#[derive(Default)]
+struct Inner {
+    contexts: Option<Vec<Context>>,
+    problem: Option<String>,
+    /// The last read failed because there is no kubectl to run.
+    missing: bool,
+    recent: Vec<Recent>,
+    labels: Option<Vec<(String, EnvTag)>>,
+    selected: Option<String>,
+    /// What is typed in the namespace field, when it is not the context's own, with the
+    /// context it was typed for: it is never used for another one.
+    typed: Option<(String, String)>,
+    error: Option<&'static str>,
+    suggesting: Option<usize>,
+    pods: Option<Pods>,
+    /// The context and namespace a read is on its way for.
+    loading: Option<(String, String)>,
+    pod: usize,
+    focus: Focus,
+    ring: bool,
+    list_first: f32,
+    scroll: f32,
+    area: UiRect,
+    /// The view's search when last looked at.
+    query: String,
+    #[cfg(test)]
+    stub: Option<tests::Stub>,
+}
+
+#[derive(Default)]
+pub(in crate::app) struct State(RefCell<Inner>);
+
+fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult {
+    #[cfg(test)]
+    if let Some(stub) = app.cx.kube.0.borrow_mut().stub.as_mut() {
+        return stub.call(name, params);
+    }
+    app.rt.call(name, params)
+}
+
+fn launch(app: &mut App, name: &str, params: Value) {
+    #[cfg(test)]
+    if let Some(stub) = app.cx.kube.0.borrow_mut().stub.as_mut() {
+        stub.launched.push((name.to_owned(), params));
+        return;
+    }
+    app.launch_action(name.to_owned(), params);
+}
+
+pub(super) fn closed(app: &mut App) {
+    let mut state = app.cx.kube.0.borrow_mut();
+    let fresh = Inner {
+        #[cfg(test)]
+        stub: state.stub.take(),
+        ..Inner::default()
+    };
+    *state = fresh;
+}
+
+// ---------------------------------------------------------------- what Core says
+
+fn take_contexts(app: &App, value: &Value) {
+    let mut listing = Listing::default();
+    listing.listed(value);
+    let text = |v: &Value| {
+        v.as_str()
+            .map(|s| panels::plain(s, 253))
+            .filter(|s| !s.is_empty())
+    };
+    let mut recent: Vec<Recent> = value["recent"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(32)
+        .filter_map(|r| {
+            Some(Recent {
+                context: text(&r["context"])?,
+                namespace: text(&r["namespace"]).filter(|n| pods::namespace_ok(n))?,
+                last_ms: r["last_ms"].as_u64().unwrap_or(0),
+            })
+        })
+        .collect();
+    recent.sort_by_key(|r| std::cmp::Reverse(r.last_ms));
+    let problem = listing.problem.clone().or_else(|| {
+        let said = value["error"]["message"].as_str()?;
+        Some(panels::plain(said, 200))
+    });
+    let mut state = app.cx.kube.0.borrow_mut();
+    // Core's words for a program the system does not have.
+    state.missing = value["error"]["code"] == "unavailable"
+        && value["error"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("(os error 2)"));
+    // A read that failed replaces nothing that was read before.
+    if value.get("error").is_some() && state.contexts.as_ref().is_some_and(|c| !c.is_empty()) {
+        state.problem = problem;
+        return;
+    }
+    state.contexts = Some(listing.contexts);
+    state.problem = problem;
+    state.recent = recent;
+}
+
+/// An action answered. True when it was this page's own read, which says its failure itself.
+pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    let open = app.overlay == Overlay::ConnectionsView || app.cx_is_under();
+    if name == "kube.contexts" && open {
+        take_contexts(app, value);
+        app.force_dirty = true;
+        return false;
+    }
+    if name != "kube.pods" {
+        return false;
+    }
+    let Some((context, namespace)) = app.cx.kube.0.borrow_mut().loading.take() else {
+        return false;
+    };
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let mut read = Pods {
+        context,
+        namespace,
+        at: panels::plain(value["as_of"].as_str().unwrap_or(""), 5),
+        ..Pods::default()
+    };
+    match value.get("error") {
+        Some(error) => {
+            let said = panels::plain(error["message"].as_str().unwrap_or(""), 240);
+            read.problem = Some(if said.is_empty() {
+                "The pods could not be listed".to_owned()
+            } else {
+                said
+            });
+        }
+        None => (read.rows, read.omitted) = pods::page_rows(value, now),
+    }
+    if value.get("error").is_some() {
+        // The pods listed before stay under the reason the new read failed.
+        let state = app.cx.kube.0.borrow();
+        if let Some(before) = state
+            .pods
+            .as_ref()
+            .filter(|p| p.context == read.context && p.namespace == read.namespace)
+        {
+            read.rows.clone_from(&before.rows);
+            read.omitted = before.omitted;
+        }
+    }
+    {
+        let mut state = app.cx.kube.0.borrow_mut();
+        state.pod = state.pod.min(read.rows.len().saturating_sub(1));
+        state.pods = Some(read);
+    }
+    app.force_dirty = true;
+    if let Some(window) = &app.window {
+        window.request_redraw();
+    }
+    true
+}
+
+fn none_title(app: &App) -> &'static str {
+    if app.cx.kube.0.borrow().missing {
+        NO_KUBECTL
+    } else {
+        NONE_TITLE
+    }
+}
+
+fn labels(app: &App) -> Vec<(String, EnvTag)> {
+    if let Some(labels) = app.cx.kube.0.borrow().labels.clone() {
+        return labels;
+    }
+    // A failed read is not kept: the next look asks again, and says so.
+    let reply = match call(app, "connections.environments", json!({})) {
+        Ok(reply) => reply,
+        Err(e) => {
+            app.cx.kube.0.borrow_mut().problem = Some(super::unread("the environment labels", &e));
+            return Vec::new();
+        }
+    };
+    let labels: Vec<(String, EnvTag)> = reply["labels"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(32)
+        .filter_map(|label| Some((label, environment_tag::parse(label)?)))
+        .flat_map(|(label, tag)| {
+            let contexts = label["contexts"].as_array().into_iter().flatten();
+            contexts
+                .filter_map(Value::as_str)
+                .map(move |c| (panels::plain(c, 253), tag.clone()))
+        })
+        .collect();
+    app.cx.kube.0.borrow_mut().labels = Some(labels.clone());
+    labels
+}
+
+fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTag> {
+    labels.iter().find(|(c, _)| c == context).map(|(_, t)| t)
+}
+
+/// The contexts the search leaves, in kubeconfig order.
+fn shown(app: &App) -> Vec<Context> {
+    let query = app.cx_view_query().to_lowercase();
+    let state = app.cx.kube.0.borrow();
+    state
+        .contexts
+        .iter()
+        .flatten()
+        .filter(|c| {
+            [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|word| word.to_lowercase().contains(&query))
+        })
+        .cloned()
+        .collect()
+}
+
+/// The namespace a context starts with.
+fn own_namespace(context: &Context) -> &str {
+    context
+        .namespace
+        .as_deref()
+        .filter(|n| pods::namespace_ok(n))
+        .unwrap_or("default")
+}
+
+/// The context the panel is about: the one chosen, else the one `connections.show` named, else
+/// the current one, else the first.
+fn selected(app: &App) -> Option<Context> {
+    let shown = shown(app);
+    let kept = app.cx.kube.0.borrow().selected.clone();
+    let asked = app
+        .cx
+        .request
+        .as_ref()
+        .into_iter()
+        .flat_map(|r| [r.group.as_deref(), r.text.as_deref()])
+        .flatten()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+    let found = kept
+        .iter()
+        .chain(&asked)
+        .find_map(|name| shown.iter().find(|c| c.name.eq_ignore_ascii_case(name)));
+    found
+        .or_else(|| shown.iter().find(|c| c.current))
+        .or_else(|| shown.first())
+        .cloned()
+}
+
+fn namespace(app: &App, context: &Context) -> String {
+    app.cx
+        .kube
+        .0
+        .borrow()
+        .typed
+        .as_ref()
+        .filter(|(of, _)| *of == context.name)
+        .map(|(_, value)| value.clone())
+        .unwrap_or_else(|| own_namespace(context).to_owned())
+}
+
+/// The namespaces to offer: the context's own, then those opened before, newest first.
+fn suggestions(app: &App, context: &Context) -> Vec<(String, String)> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let own = own_namespace(context).to_owned();
+    let mut out = vec![(own, "Default".to_owned())];
+    for recent in &app.cx.kube.0.borrow().recent {
+        if recent.context == context.name {
+            let used = format!("Used {}", hosts::ago(recent.last_ms, now));
+            match out.iter_mut().find(|(n, _)| *n == recent.namespace) {
+                Some(there) if there.1 == "Default" => there.1 = used,
+                Some(_) => {}
+                None => out.push((recent.namespace.clone(), used)),
+            }
+        }
+    }
+    out.truncate(SUGGESTED);
+    out
+}
+
+/// The pods shown for `context` and what the namespace field says now.
+fn pods_of(app: &App, context: &Context) -> Option<Pods> {
+    let namespace = namespace(app, context);
+    let state = app.cx.kube.0.borrow();
+    state
+        .pods
+        .clone()
+        .filter(|p| p.context == context.name && p.namespace == namespace)
+}
+
+fn loading(app: &App, context: &Context) -> bool {
+    let namespace = namespace(app, context);
+    app.cx
+        .kube
+        .0
+        .borrow()
+        .loading
+        .as_ref()
+        .is_some_and(|(c, n)| *c == context.name && *n == namespace)
+}
+
+fn heading(pods: Option<&Pods>) -> String {
+    match pods {
+        Some(pods) if !pods.at.is_empty() => format!("Pods, as of {}", pods.at),
+        _ => "Pods".to_owned(),
+    }
+}
+
+fn pod_line(row: &PageRow) -> String {
+    if row.rest.is_empty() {
+        row.status.clone()
+    } else {
+        format!("{} \u{b7} {}", row.status, row.rest)
+    }
+}
+
+fn omitted_words(n: u64) -> String {
+    format!("and {n} more; narrow with a label")
+}
+
+// ---------------------------------------------------------------- places
+
+struct Places {
+    list: Option<UiRect>,
+    panel: Option<UiRect>,
+    rows: Vec<(usize, UiRect)>,
+    field: UiRect,
+    open: UiRect,
+    help: Vec<(UiRect, String)>,
+    rule: f32,
+    heading: UiRect,
+    load: UiRect,
+    /// Where the pod list, or the line in its place, starts.
+    below: f32,
+    pods: Vec<(usize, UiRect)>,
+    buttons: Vec<UiRect>,
+    suggest: Vec<(usize, UiRect)>,
+}
+
+fn places(app: &App, area: UiRect) -> Places {
+    let [x, y, w, h] = area;
+    let (focus, first, scroll, pod, suggesting) = {
+        let s = app.cx.kube.0.borrow();
+        (s.focus, s.list_first, s.scroll, s.pod, s.suggesting)
+    };
+    let one = w < ONE_COLUMN;
+    let panel_w = if one {
+        w
+    } else {
+        PANEL.min((w * PANEL_SHARE).round())
+    };
+    let in_panel = focus != Focus::List;
+    let list = (!one || !in_panel).then_some([x, y, if one { w } else { w - panel_w }, h]);
+    let panel = (!one || in_panel).then_some([x + w - panel_w, y, panel_w, h]);
+    let rows = list.map_or_else(Vec::new, |[lx, ly, lw, lh]| {
+        let count = shown(app).len();
+        let top = ly + 34.0;
+        (0..count)
+            .map(|i| (i, [lx + 8.0, top + i as f32 * ROW - first, lw - 16.0, ROW]))
+            .filter(|(_, r)| r[1] + r[3] > top && r[1] < ly + lh)
+            .collect()
+    });
+    let mut out = Places {
+        list,
+        panel,
+        rows,
+        field: [0.0; 4],
+        open: [0.0; 4],
+        help: Vec::new(),
+        rule: 0.0,
+        heading: [0.0; 4],
+        load: [0.0; 4],
+        below: 0.0,
+        pods: Vec::new(),
+        buttons: Vec::new(),
+        suggest: Vec::new(),
+    };
+    let (Some([px, py, pw, _]), Some(context)) = (panel, selected(app)) else {
+        return out;
+    };
+    let left = px + 14.0;
+    let wide = (pw - 28.0).max(0.0);
+    let mut top = py + 16.0 + 32.0 + 12.0 + 20.0;
+    let open_w = kit::button_width(OPEN_SHELL, None, false) + 18.0;
+    out.open = [left + wide - open_w, top, open_w, INPUT];
+    out.field = [left, top, wide - open_w - 8.0, INPUT];
+    if suggesting.is_some() {
+        let count = suggestions(app, &context).len();
+        out.suggest = (0..count)
+            .map(|i| {
+                let row = [
+                    left,
+                    top + INPUT + 6.0 + i as f32 * 30.0,
+                    out.field[2],
+                    30.0,
+                ];
+                (i, row)
+            })
+            .collect();
+    }
+    top += INPUT + 8.0;
+    let words = format!(
+        "Opens a pane set to {} and {}. Your other panes and kubeconfig stay as they are.",
+        context.name,
+        namespace(app, &context)
+    );
+    let error = app.cx.kube.0.borrow().error;
+    for line in error
+        .map(str::to_owned)
+        .into_iter()
+        .chain(kit::wrap_lines(&words, wide, 12.0, 4))
+    {
+        out.help.push(([left, top, wide, 18.0], line));
+        top += 18.0;
+    }
+    top += 10.0;
+    out.rule = top;
+    top += 12.0;
+    let pods = pods_of(app, &context);
+    let label = if pods.is_some() { REFRESH } else { SHOW_PODS };
+    let load_w = kit::button_width(label, None, true);
+    out.heading = [left, top, wide - load_w - 8.0, SMALL];
+    out.load = [left + wide - load_w, top, load_w, SMALL];
+    top += SMALL + 8.0;
+    out.below = top;
+    let from = top;
+    for (i, _) in pods.iter().flat_map(|p| &p.rows).enumerate() {
+        let row = [left - 4.0, from + i as f32 * POD - scroll, wide + 8.0, POD];
+        if row[1] + row[3] > from && row[1] < y + h {
+            out.pods.push((i, row));
+        }
+    }
+    if let Some((_, row)) = out.pods.iter().find(|(i, _)| *i == pod) {
+        let mut right = row[0] + row[2] - 10.0;
+        let mut buttons: Vec<UiRect> = pods::ACTS
+            .iter()
+            .rev()
+            .map(|act| {
+                let wide = kit::button_width(act.label(), None, true);
+                right -= wide;
+                let rect = [right, row[1] + (POD - SMALL) * 0.5, wide, SMALL];
+                right -= 6.0;
+                rect
+            })
+            .collect();
+        buttons.reverse();
+        out.buttons = buttons;
+    }
+    out
+}
+
+// ---------------------------------------------------------------- drawing
+
+fn words(
+    scene: &mut UiScene,
+    rect: UiRect,
+    value: &str,
+    size: f32,
+    color: [u8; 4],
+    weight: Weight,
+) {
+    if rect[2] > 0.0 && !value.is_empty() {
+        scene.text(UiText {
+            rect,
+            text: value.to_owned(),
+            color,
+            size,
+            weight: weight == Weight::Semibold,
+            medium: weight == Weight::Medium,
+            ..UiText::default()
+        });
+    }
+}
+
+/// The context tile: a seven-sided mark on the cluster's hue.
+fn tile(scene: &mut UiScene, [x, y]: [f32; 2], size: f32) {
+    scene.shape(UiShape {
+        rect: [x, y, size, size],
+        fill: [0x7d, 0x87, 0xea, 255],
+        fill_end: Some([0x4c, 0x57, 0xc4, 255]),
+        radii: [size * 0.28; 4],
+        ..UiShape::default()
+    });
+    let k = size * 0.62 / 16.0;
+    let o = [x + size * 0.19, y + size * 0.19];
+    let p = |a: f32, b: f32| [o[0] + a * k, o[1] + b * k];
+    let ring = [
+        p(8.0, 1.5),
+        p(13.2, 4.1),
+        p(14.3, 9.5),
+        p(10.7, 14.0),
+        p(5.3, 14.0),
+        p(1.7, 9.5),
+        p(2.8, 4.1),
+    ];
+    for i in 0..ring.len() {
+        let next = ring[(i + 1) % ring.len()];
+        scene.shape(UiShape::stroke(ring[i], next, 1.3, tokens::ON_LENS));
+    }
+    let centre = p(8.0, 8.2);
+    scene.shape(UiShape {
+        rect: [centre[0] - 2.0 * k, centre[1] - 2.0 * k, 4.0 * k, 4.0 * k],
+        border: tokens::ON_LENS,
+        border_width: Some(1.3),
+        radii: [2.0 * k; 4],
+        ..UiShape::default()
+    });
+}
+
+fn button(
+    app: &App,
+    scene: &mut UiScene,
+    rect: UiRect,
+    label: &str,
+    kind: ButtonKind,
+    colors: ChromeColors,
+) {
+    let state = ButtonState {
+        hot: contains(rect, app.logical_pointer()),
+        ..ButtonState::default()
+    };
+    kit::pill_button(scene, rect, label, kind, state, None, colors);
+}
+
+fn draw_list(
+    app: &App,
+    scene: &mut UiScene,
+    at: &Places,
+    list: UiRect,
+    labels: &[(String, EnvTag)],
+    colors: ChromeColors,
+) {
+    let [x, y, w, _] = list;
+    let second = tokens::text_secondary(colors.dark);
+    words(
+        scene,
+        [x + 18.0, y + 10.0, w - 36.0, 18.0],
+        CAPTION,
+        12.0,
+        second,
+        Weight::Semibold,
+    );
+    let contexts = shown(app);
+    let here = selected(app).map(|c| c.name);
+    let (focus, ring) = {
+        let s = app.cx.kube.0.borrow();
+        (s.focus, s.ring)
+    };
+    if contexts.is_empty() {
+        words(
+            scene,
+            [x + 18.0, y + 40.0, w - 36.0, 18.0],
+            "No context matches.",
+            12.0,
+            second,
+            Weight::Regular,
+        );
+    }
+    let start = scene.len();
+    for (i, rect) in &at.rows {
+        let context = &contexts[*i];
+        let [rx, ry, rw, rh] = *rect;
+        let on = here.as_deref() == Some(context.name.as_str());
+        if on {
+            scene.shape(super::view::raised_row(*rect, 10.0, colors.dark));
+            if ring && focus == Focus::List {
+                kit::focus_ring(scene, *rect, colors);
+            }
+        } else if contains(*rect, app.logical_pointer()) {
+            chrome::shape(scene, *rect, 10.0, tokens::hover(colors.dark), [0; 4]);
+        }
+        let mid = ry + rh * 0.5;
+        tile(scene, [rx + 10.0, mid - 12.0], 24.0);
+        let mut right = rx + rw - 10.0;
+        if let Some(tag) = tag_of(labels, &context.name) {
+            let wide = environment_tag::compact_width(tag);
+            right -= wide;
+            environment_tag::draw(scene, [right, mid - 10.0, wide, 20.0], tag, colors);
+            right -= 10.0;
+        }
+        if context.current {
+            let wide = kit::text_width(DEFAULT, 12.0) + 4.0;
+            right -= wide;
+            words(
+                scene,
+                [right, mid - 9.0, wide, 18.0],
+                DEFAULT,
+                12.0,
+                second,
+                Weight::Regular,
+            );
+            right -= 10.0;
+        }
+        let left = rx + 44.0;
+        let room = (right - left).max(0.0);
+        words(
+            scene,
+            [left, ry + 9.0, room, 18.0],
+            &kit::fit_end(&context.name, 13.0, Weight::Medium, room),
+            13.0,
+            colors.text,
+            Weight::Medium,
+        );
+        let namespace = format!("Namespace {}", own_namespace(context));
+        words(
+            scene,
+            [left, ry + 28.0, room, 16.0],
+            &kit::fit_end(&namespace, 12.0, Weight::Regular, room),
+            12.0,
+            second,
+            Weight::Regular,
+        );
+    }
+    scene.clip_from(start, [list[0], list[1] + 34.0, list[2], list[3] - 34.0]);
+}
+
+fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: ChromeColors) {
+    let (focus, bad) = {
+        let s = app.cx.kube.0.borrow();
+        (s.focus, s.error.is_some())
+    };
+    let focused = focus == Focus::Namespace;
+    let border = if bad {
+        colors.danger
+    } else if focused {
+        colors.accent
+    } else {
+        [0; 4]
+    };
+    let [x, y, w, h] = at.field;
+    scene.shape(UiShape {
+        rect: at.field,
+        fill: tokens::field(colors.dark),
+        border,
+        border_width: Some(if border == [0; 4] { 0.0 } else { 1.5 }),
+        radii: [9.0; 4],
+        ..UiShape::default()
+    });
+    let text = UiText {
+        rect: [x + 11.0, y, (w - 18.0).max(0.0), h],
+        text: if focused {
+            format!("{value}{}", app.preedit)
+        } else {
+            value.to_owned()
+        },
+        color: colors.text,
+        size: 13.0,
+        mono: true,
+        caret: focused,
+        ..UiText::default()
+    };
+    scene.text(text);
+}
+
+fn draw_panel(
+    app: &App,
+    scene: &mut UiScene,
+    at: &Places,
+    panel: UiRect,
+    labels: &[(String, EnvTag)],
+    colors: ChromeColors,
+) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let second = tokens::text_secondary(colors.dark);
+    let [px, py, pw, _] = panel;
+    let left = px + 14.0;
+    let mut right = px + pw - 14.0;
+    tile(scene, [left, py + 16.0], 32.0);
+    if let Some(tag) = tag_of(labels, &context.name) {
+        let wide = environment_tag::compact_width(tag);
+        right -= wide;
+        environment_tag::draw(scene, [right, py + 22.0, wide, 20.0], tag, colors);
+        right -= 10.0;
+    }
+    let room = (right - left - 42.0).max(0.0);
+    words(
+        scene,
+        [left + 42.0, py + 14.0, room, 20.0],
+        &kit::fit_end(&context.name, 16.0, Weight::Semibold, room),
+        16.0,
+        colors.text,
+        Weight::Semibold,
+    );
+    let cluster = context
+        .cluster
+        .as_ref()
+        .map_or_else(|| "No cluster named".to_owned(), |c| format!("Cluster {c}"));
+    words(
+        scene,
+        [left + 42.0, py + 35.0, room, 16.0],
+        &kit::fit_end(&cluster, 12.0, Weight::Regular, room),
+        12.0,
+        second,
+        Weight::Regular,
+    );
+    words(
+        scene,
+        [left, at.field[1] - 20.0, at.field[2], 16.0],
+        "Namespace",
+        12.0,
+        second,
+        Weight::Semibold,
+    );
+    let value = namespace(app, &context);
+    draw_field(app, scene, at, &value, colors);
+    button(app, scene, at.open, OPEN_SHELL, ButtonKind::Primary, colors);
+    let error = app.cx.kube.0.borrow().error;
+    for (rect, line) in &at.help {
+        let color = if Some(line.as_str()) == error {
+            colors.danger
+        } else {
+            second
+        };
+        words(scene, *rect, line, 12.0, color, Weight::Regular);
+    }
+    scene.shape(UiShape {
+        rect: [left, at.rule, pw - 28.0, 1.0],
+        fill: tokens::line(colors.dark),
+        ..UiShape::default()
+    });
+    let pods = pods_of(app, &context);
+    let [hx, hy, hw, hh] = at.heading;
+    words(
+        scene,
+        [hx, hy, hw, hh],
+        &heading(pods.as_ref()),
+        12.0,
+        second,
+        Weight::Semibold,
+    );
+    let label = if pods.is_some() { REFRESH } else { SHOW_PODS };
+    button(app, scene, at.load, label, ButtonKind::Secondary, colors);
+    let (focus, ring, pod) = {
+        let s = app.cx.kube.0.borrow();
+        (s.focus, s.ring, s.pod)
+    };
+    let line_at = |scene: &mut UiScene, top: f32, value: &str, color| {
+        for (i, row) in kit::wrap_lines(value, pw - 28.0, 12.0, 6)
+            .iter()
+            .enumerate()
+        {
+            let rect = [left, top + i as f32 * 18.0, pw - 28.0, 18.0];
+            words(scene, rect, row, 12.0, color, Weight::Regular);
+        }
+    };
+    match &pods {
+        _ if loading(app, &context) => line_at(scene, at.below, "Reading pods\u{2026}", second),
+        None => line_at(scene, at.below, LOOK, second),
+        Some(p) if p.problem.is_some() => {
+            let why = p.problem.clone().unwrap_or_default();
+            line_at(scene, at.below, &why, colors.danger);
+        }
+        Some(p) if p.rows.is_empty() => {
+            let none = format!("There are no pods in namespace {}.", p.namespace);
+            line_at(scene, at.below, &none, second);
+        }
+        Some(p) => {
+            let start = scene.len();
+            for (i, rect) in &at.pods {
+                let Some(row) = p.rows.get(*i) else { continue };
+                let [rx, ry, rw, rh] = *rect;
+                let on = *i == pod;
+                if on {
+                    scene.shape(super::view::raised_row(*rect, 10.0, colors.dark));
+                }
+                let tone = colors.status_color(pods::status_of(&row.status));
+                let mid = ry + rh * 0.5;
+                chrome::shape(scene, [rx + 10.0, mid - 4.0, 8.0, 8.0], 4.0, tone, [0; 4]);
+                let end = match at.buttons.first().filter(|_| on) {
+                    Some(first) => first[0] - 8.0,
+                    None => rx + rw - 10.0,
+                };
+                let text_left = rx + 28.0;
+                let room = (end - text_left).max(0.0);
+                words(
+                    scene,
+                    [text_left, ry + 7.0, room, 18.0],
+                    &kit::fit_end(&row.name, 13.0, Weight::Medium, room),
+                    13.0,
+                    colors.text,
+                    Weight::Medium,
+                );
+                let status_w = kit::text_width(&row.status, 12.0) + 2.0;
+                words(
+                    scene,
+                    [text_left, ry + 26.0, status_w.min(room), 16.0],
+                    &row.status,
+                    12.0,
+                    tone,
+                    Weight::Regular,
+                );
+                if !row.rest.is_empty() && room > status_w {
+                    let rest = format!(" \u{b7} {}", row.rest);
+                    let left = room - status_w;
+                    words(
+                        scene,
+                        [text_left + status_w, ry + 26.0, left, 16.0],
+                        &kit::fit_end(&rest, 12.0, Weight::Regular, left),
+                        12.0,
+                        second,
+                        Weight::Regular,
+                    );
+                }
+                if on {
+                    for (k, (rect, act)) in at.buttons.iter().zip(pods::ACTS).enumerate() {
+                        let kind = if act == Act::Shell {
+                            ButtonKind::Primary
+                        } else {
+                            ButtonKind::Secondary
+                        };
+                        button(app, scene, *rect, act.label(), kind, colors);
+                        if ring && focus == Focus::Pods(k) {
+                            kit::focus_ring(scene, *rect, colors);
+                        }
+                    }
+                }
+            }
+            let below = [panel[0], at.below, panel[2], panel[1] + panel[3] - at.below];
+            scene.clip_from(start, below);
+            if p.omitted > 0 {
+                let end = at.below + p.rows.len() as f32 * POD;
+                line_at(scene, end + 4.0, &omitted_words(p.omitted), second);
+            }
+        }
+    }
+    if ring {
+        match focus {
+            Focus::Open => kit::focus_ring(scene, at.open, colors),
+            Focus::Load => kit::focus_ring(scene, at.load, colors),
+            _ => {}
+        }
+    }
+    let suggesting = app.cx.kube.0.borrow().suggesting;
+    if let (Some(lit), Some(first), Some(last)) =
+        (suggesting, at.suggest.first(), at.suggest.last())
+    {
+        let surface = [
+            first.1[0],
+            first.1[1] - 4.0,
+            first.1[2],
+            last.1[1] + last.1[3] - first.1[1] + 8.0,
+        ];
+        kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
+        for ((i, rect), (name, note)) in at.suggest.iter().zip(suggestions(app, &context)) {
+            let row = [rect[0] + 4.0, rect[1], rect[2] - 8.0, rect[3]];
+            let spec = kit::RowSpec {
+                hint: Some(&note),
+                ..kit::RowSpec::new(&name)
+            };
+            let state = if *i == lit || contains(row, app.logical_pointer()) {
+                kit::RowState::Selected
+            } else {
+                kit::RowState::Normal
+            };
+            kit::menu_row(scene, row, &spec, state, colors);
+        }
+    }
+}
+
+/// `context` is the one `connections.show` named; [`selected`] reads it from the request.
+pub(super) fn draw(
+    app: &App,
+    scene: &mut UiScene,
+    _page: Page,
+    area: UiRect,
+    _context: Option<&str>,
+) {
+    let colors = app.chrome_colors();
+    follow_search(app);
+    app.cx.kube.0.borrow_mut().area = area;
+    let [x, y, w, h] = area;
+    let second = tokens::text_secondary(colors.dark);
+    let (listed, problem) = {
+        let s = app.cx.kube.0.borrow();
+        (s.contexts.clone(), s.problem.clone())
+    };
+    let Some(listed) = listed else {
+        words(
+            scene,
+            [x + 18.0, y + 12.0, w - 36.0, 18.0],
+            READING,
+            12.0,
+            second,
+            Weight::Regular,
+        );
+        return;
+    };
+    if listed.is_empty() {
+        let wide = (w - 32.0).min(440.0);
+        let centred = |scene: &mut UiScene, top: f32, value: &str, size, color, weight| {
+            let width = kit::text_width_w(value, size, weight) + 4.0;
+            let rect = [x + (w - width) * 0.5, top, width, 20.0];
+            words(scene, rect, value, size, color, weight);
+        };
+        let top = y + (h * 0.3).min(160.0);
+        centred(
+            scene,
+            top,
+            none_title(app),
+            14.0,
+            colors.text,
+            Weight::Semibold,
+        );
+        let mut lines = kit::wrap_lines(NONE_DETAIL, wide, 12.0, 4);
+        lines.extend(
+            problem
+                .iter()
+                .flat_map(|p| kit::wrap_lines(p, wide, 12.0, 4)),
+        );
+        for (i, line) in lines.iter().enumerate() {
+            let top = top + 26.0 + i as f32 * 18.0;
+            centred(scene, top, line, 12.0, second, Weight::Regular);
+        }
+        return;
+    }
+    let labels = labels(app);
+    let at = places(app, area);
+    if let Some(list) = at.list {
+        draw_list(app, scene, &at, list, &labels, colors);
+    }
+    if let Some(panel) = at.panel {
+        if at.list.is_some() {
+            scene.shape(UiShape {
+                rect: [panel[0], panel[1], 0.5, panel[3]],
+                fill: tokens::line(colors.dark),
+                ..UiShape::default()
+            });
+        }
+        draw_panel(app, scene, &at, panel, &labels, colors);
+    }
+}
+
+// ---------------------------------------------------------------- input
+
+fn redraw(app: &mut App) {
+    app.force_dirty = true;
+    if let Some(window) = &app.window {
+        window.request_redraw();
+    }
+}
+
+/// A search moves the list to its top and lets the first match be chosen.
+fn follow_search(app: &App) {
+    let query = app.cx_view_query().to_owned();
+    let mut state = app.cx.kube.0.borrow_mut();
+    if state.query != query {
+        state.query = query;
+        state.list_first = 0.0;
+        state.focus = Focus::List;
+    }
+}
+
+fn choose(app: &App, name: &str) {
+    let mut state = app.cx.kube.0.borrow_mut();
+    if state.selected.as_deref() != Some(name) {
+        state.selected = Some(name.to_owned());
+        state.typed = None;
+        state.error = None;
+        state.pod = 0;
+        state.scroll = 0.0;
+    }
+    state.suggesting = None;
+}
+
+fn focus_on(app: &App, focus: Focus) {
+    let mut state = app.cx.kube.0.borrow_mut();
+    state.focus = focus;
+    state.suggesting = None;
+}
+
+/// The namespace to use, when the field holds one; else the rule shows and nothing is asked.
+fn checked_namespace(app: &App, context: &Context) -> Option<String> {
+    let value = namespace(app, context);
+    let ok = pods::namespace_ok(&value);
+    app.cx.kube.0.borrow_mut().error = (!ok).then_some(NAMESPACE_RULE);
+    ok.then_some(value)
+}
+
+/// Whether the person chose a namespace other than leaving the context's own unset.
+fn chosen_namespace(context: &Context, value: &str) -> bool {
+    context.namespace.is_some() || value != own_namespace(context)
+}
+
+fn open_shell(app: &mut App, split: bool) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let Some(namespace) = checked_namespace(app, &context) else {
+        redraw(app);
+        return;
+    };
+    let mut params = json!({"context": context.name});
+    if chosen_namespace(&context, &namespace) {
+        params["namespace"] = json!(namespace);
+    }
+    if split {
+        params["dir"] = json!("right");
+    } else {
+        params["tab"] = json!(true);
+    }
+    launch(app, "kube.open_pane", params);
+}
+
+/// One read of the selected namespace's pods, unless one is on its way.
+fn load(app: &mut App) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let Some(namespace) = checked_namespace(app, &context) else {
+        redraw(app);
+        return;
+    };
+    {
+        let mut state = app.cx.kube.0.borrow_mut();
+        if state.loading.is_some() {
+            return;
+        }
+        state.loading = Some((context.name.clone(), namespace.clone()));
+    }
+    launch(
+        app,
+        "kube.pods",
+        json!({"context": context.name, "namespace": namespace}),
+    );
+    redraw(app);
+}
+
+fn run(app: &mut App, act: Act, split: bool) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let Some(read) = pods_of(app, &context) else {
+        return;
+    };
+    let pod = app.cx.kube.0.borrow().pod;
+    let Some(row) = read.rows.get(pod) else {
+        return;
+    };
+    let shown = pods::View {
+        context: read.context.clone(),
+        namespace: read.namespace.clone(),
+    };
+    if act == Act::Forward {
+        let mut form = pods::forward_form(&shown, &row.name);
+        form.description = Some(FORWARD_HELP.to_owned());
+        app.cx_keep_under();
+        app.form = Some(form);
+        app.set_overlay(Overlay::Palette);
+        return;
+    }
+    let named = pods::Row {
+        name: row.name.clone(),
+    };
+    if let Some((name, params)) = pods::pane_call(&shown, &named, act, !split) {
+        // The new pane would be hidden under the view.
+        app.cx_close();
+        launch(app, name, params);
+    }
+}
+
+/// The focus stops Tab goes through in the panel.
+fn stops(app: &App) -> Vec<Focus> {
+    let mut out = vec![Focus::List];
+    let Some(context) = selected(app) else {
+        return out;
+    };
+    out.extend([Focus::Namespace, Focus::Open, Focus::Load]);
+    if pods_of(app, &context).is_some_and(|p| !p.rows.is_empty()) {
+        out.extend((0..pods::ACTS.len()).map(Focus::Pods));
+    }
+    out
+}
+
+fn move_context(app: &App, down: bool) {
+    let contexts = shown(app);
+    let at = selected(app).and_then(|c| contexts.iter().position(|o| o.name == c.name));
+    let Some(at) = at else {
+        return;
+    };
+    let next = if down {
+        (at + 1).min(contexts.len() - 1)
+    } else {
+        at.saturating_sub(1)
+    };
+    choose(app, &contexts[next].name);
+    let mut state = app.cx.kube.0.borrow_mut();
+    let room = (state.area[3] - 34.0).max(ROW);
+    let top = next as f32 * ROW;
+    state.list_first = state.list_first.clamp((top + ROW - room).max(0.0), top);
+}
+
+fn move_pod(app: &App, down: bool) {
+    let Some(context) = selected(app) else {
+        return;
+    };
+    let count = pods_of(app, &context).map_or(0, |p| p.rows.len());
+    if count == 0 {
+        return;
+    }
+    let area = app.cx.kube.0.borrow().area;
+    let below = places(app, area).below;
+    let mut state = app.cx.kube.0.borrow_mut();
+    state.pod = if down {
+        (state.pod + 1).min(count - 1)
+    } else {
+        state.pod.saturating_sub(1)
+    };
+    let room = (area[1] + area[3] - below).max(POD);
+    let top = state.pod as f32 * POD;
+    state.scroll = state.scroll.clamp((top + POD - room).max(0.0), top);
+}
+
+fn suggest_key(app: &mut App, key: &WinitKey) -> bool {
+    let Some(at) = app.cx.kube.0.borrow().suggesting else {
+        return false;
+    };
+    let Some(context) = selected(app) else {
+        return false;
+    };
+    let all = suggestions(app, &context);
+    let next = match key {
+        WinitKey::Named(NamedKey::ArrowDown) => Some((at + 1).min(all.len() - 1)),
+        WinitKey::Named(NamedKey::ArrowUp) => Some(at.saturating_sub(1)),
+        WinitKey::Named(NamedKey::Enter) => {
+            pick(app, all.get(at).map(|s| s.0.clone()));
+            return true;
+        }
+        WinitKey::Named(NamedKey::Escape) => None,
+        _ => return false,
+    };
+    app.cx.kube.0.borrow_mut().suggesting = next;
+    redraw(app);
+    true
+}
+
+fn pick(app: &mut App, name: Option<String>) {
+    let context = selected(app).map(|c| c.name);
+    {
+        let mut state = app.cx.kube.0.borrow_mut();
+        state.suggesting = None;
+        state.error = None;
+        if let Some(picked) = context.zip(name) {
+            state.typed = Some(picked);
+        }
+    }
+    redraw(app);
+}
+
+pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
+    follow_search(app);
+    if suggest_key(app, key) {
+        return true;
+    }
+    let focus = app.cx.kube.0.borrow().focus;
+    let shift = app.modifiers.shift_key();
+    let split = app.modifiers.alt_key();
+    match key {
+        WinitKey::Named(NamedKey::Tab) => {
+            let all = stops(app);
+            let at = all.iter().position(|f| *f == focus).unwrap_or(0);
+            let next = if shift {
+                at.checked_sub(1)
+            } else {
+                Some(at + 1).filter(|n| *n < all.len())
+            };
+            app.cx.kube.0.borrow_mut().ring = true;
+            // Past either end the view's own columns are next.
+            let Some(next) = next else {
+                focus_on(app, Focus::List);
+                return false;
+            };
+            focus_on(app, all[next]);
+        }
+        WinitKey::Named(side @ (NamedKey::ArrowDown | NamedKey::ArrowUp)) => {
+            let down = *side == NamedKey::ArrowDown;
+            app.cx.kube.0.borrow_mut().ring = true;
+            match focus {
+                Focus::List => move_context(app, down),
+                Focus::Pods(_) => move_pod(app, down),
+                Focus::Namespace if down => {
+                    app.cx.kube.0.borrow_mut().suggesting = Some(0);
+                }
+                _ => {}
+            }
+        }
+        WinitKey::Named(NamedKey::Enter) => match focus {
+            Focus::Load => load(app),
+            Focus::Pods(k) => run(app, pods::ACTS[k.min(2)], split),
+            Focus::List | Focus::Namespace | Focus::Open => open_shell(app, split),
+        },
+        WinitKey::Named(NamedKey::Backspace) if focus == Focus::Namespace => {
+            let Some(context) = selected(app) else {
+                return true;
+            };
+            let mut value = namespace(app, &context);
+            value.pop();
+            let mut state = app.cx.kube.0.borrow_mut();
+            state.typed = Some((context.name, value));
+            state.error = None;
+        }
+        WinitKey::Named(NamedKey::Escape) if focus != Focus::List => {
+            focus_on(app, Focus::List);
+        }
+        _ => return false,
+    }
+    redraw(app);
+    true
+}
+
+/// Typed or pasted text, for the namespace field. False leaves it to the header's search.
+pub(super) fn text(app: &mut App, line: &str) -> bool {
+    if app.cx.kube.0.borrow().focus != Focus::Namespace {
+        return false;
+    }
+    let Some(context) = selected(app) else {
+        return false;
+    };
+    // The first key replaces the value the field started with.
+    let typed_here = app
+        .cx
+        .kube
+        .0
+        .borrow()
+        .typed
+        .as_ref()
+        .is_some_and(|t| t.0 == context.name);
+    let fresh = !typed_here;
+    let mut value = if fresh {
+        String::new()
+    } else {
+        namespace(app, &context)
+    };
+    let room = 63_usize.saturating_sub(value.chars().count());
+    value.extend(line.chars().take(room));
+    let mut state = app.cx.kube.0.borrow_mut();
+    state.typed = Some((context.name, value));
+    state.error = None;
+    state.suggesting = None;
+    drop(state);
+    redraw(app);
+    true
+}
+
+pub(super) fn click(app: &mut App, _page: Page, point: [f32; 2]) -> bool {
+    follow_search(app);
+    let area = app.cx.kube.0.borrow().area;
+    let at = places(app, area);
+    app.cx.kube.0.borrow_mut().ring = false;
+    let suggesting = app.cx.kube.0.borrow().suggesting.is_some();
+    if suggesting {
+        let picked = at.suggest.iter().find(|(_, r)| contains(*r, point));
+        let name = picked.and_then(|(i, _)| {
+            let context = selected(app)?;
+            suggestions(app, &context).get(*i).map(|s| s.0.clone())
+        });
+        let used = name.is_some();
+        pick(app, name);
+        if used {
+            return true;
+        }
+    }
+    let inside = |r: UiRect| r[2] > 0.0 && contains(r, point);
+    if let Some((i, _)) = at.rows.iter().find(|(_, r)| inside(*r)) {
+        if let Some(context) = shown(app).get(*i) {
+            choose(app, &context.name);
+            // A narrow page slides to the panel.
+            focus_on(
+                app,
+                if at.panel.is_none() {
+                    Focus::Open
+                } else {
+                    Focus::List
+                },
+            );
+        }
+    } else if inside(at.field) {
+        focus_on(app, Focus::Namespace);
+        app.cx.kube.0.borrow_mut().suggesting = Some(0);
+    } else if inside(at.open) {
+        focus_on(app, Focus::Open);
+        open_shell(app, app.modifiers.alt_key());
+    } else if inside(at.load) {
+        focus_on(app, Focus::Load);
+        load(app);
+    } else if let Some(k) = at.buttons.iter().position(|r| inside(*r)) {
+        focus_on(app, Focus::Pods(k));
+        run(app, pods::ACTS[k], app.modifiers.alt_key());
+    } else if let Some((i, _)) = at.pods.iter().find(|(_, r)| inside(*r)) {
+        app.cx.kube.0.borrow_mut().pod = *i;
+        focus_on(app, Focus::Pods(0));
+    } else {
+        return false;
+    }
+    redraw(app);
+    true
+}
+
+pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool {
+    let travel = match delta {
+        MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
+        MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
+    };
+    if !travel.is_finite() {
+        return true;
+    }
+    let area = app.cx.kube.0.borrow().area;
+    let at = places(app, area);
+    let pointer = app.logical_pointer();
+    let count = shown(app).len();
+    let pods = selected(app)
+        .and_then(|c| pods_of(app, &c))
+        .map_or(0, |p| p.rows.len() + 1);
+    {
+        let mut state = app.cx.kube.0.borrow_mut();
+        if at.panel.is_some_and(|r| contains(r, pointer)) {
+            let most = (pods as f32 * POD - (area[1] + area[3] - at.below)).max(0.0);
+            state.scroll = (state.scroll + travel).clamp(0.0, most);
+        } else {
+            let most = (count as f32 * ROW - (area[3] - 34.0)).max(0.0);
+            state.list_first = (state.list_first + travel).clamp(0.0, most);
+        }
+    }
+    redraw(app);
+    true
+}

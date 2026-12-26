@@ -169,7 +169,13 @@ pub(super) fn rows_from_search(
             .to_owned()
     };
     let main_preset = shown["preset"].clone();
-    let dir_of = |preset: &Value| preset["dir"].as_str().map(str::to_owned);
+    // What tells a row's default key apart: a split's direction, the view `connections.show` opens.
+    let dir_of = |preset: &Value| {
+        preset["dir"]
+            .as_str()
+            .or(preset["view"].as_str())
+            .map(str::to_owned)
+    };
     let mut row = json!({
         "name": result["id"],
         "title": text("title", "title"),
@@ -429,29 +435,6 @@ pub(super) fn jump_row(tab: &super::tab_jump::TabEntry) -> Value {
         "process": tab.process,
         "slot": tab.quick_slot(),
     });
-    row
-}
-
-/// The palette row that opens a pane on a saved host (`remote.open_session`, split beside
-/// `pane`). Its keywords carry the group and tags (the description is the destination), so a typed query finds the
-/// host by any of them.
-pub(super) fn open_ssh_row(host: &super::connections::HostEntry, pane: &str) -> Value {
-    let mut row = local_row(
-        &format!("Open SSH: {}", host.label),
-        &host.destination,
-        "Connections",
-        json!({"action": "remote.open_session",
-            "params": {"host_id": host.id, "pane": pane, "placement": "split", "dir": "right"}}),
-    );
-    row["key"] = json!(format!("remote.open_session:{}", host.id));
-    row["keywords"] = json!(
-        host.group
-            .iter()
-            .chain(&host.tags)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(" ")
-    );
     row
 }
 
@@ -824,9 +807,13 @@ mod tests {
                 continue;
             };
             let (action, variant) = id.split_once('#').map_or((id, None), |(a, v)| (a, Some(v)));
-            // The split's two rows are told apart by their direction.
-            let dir =
-                (action == "pane.split").then(|| if variant.is_some() { "down" } else { "right" });
+            // The split's two rows are told apart by their direction, the two Connections rows
+            // by the view they open.
+            let dir = match (action, variant.is_some()) {
+                ("pane.split", down) => Some(if down { "down" } else { "right" }),
+                ("connections.show", manage) => Some(if manage { "manage" } else { "quick" }),
+                _ => None,
+            };
             let on = |mac: bool| keys::default_chord(mac, action, dir).map(|c| written(mac, c));
             let want = match (on(true), on(false)) {
                 (None, None) => "\u{2014}".to_owned(),

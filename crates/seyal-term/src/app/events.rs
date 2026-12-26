@@ -246,7 +246,8 @@ impl ApplicationHandler<UserEvent> for App {
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
                         && request.action == Action::Click
-                        && self.accessible_connections_click(request.target_node) => {}
+                        && (self.cx_accessible_click(request.target_node)
+                            || self.accessible_chip_click(request.target_node)) => {}
                 // Pop-up rows first, by their own id range, whatever else is open.
                 accesskit_winit::WindowEvent::ActionRequested(request)
                     if request.target_tree == TreeId::ROOT
@@ -474,7 +475,7 @@ impl ApplicationHandler<UserEvent> for App {
                 self.sync();
             }
             UserEvent::PasteReady(session, text, result) => {
-                let keep_input = self.finish_paste(session, text, result);
+                let keep_input = self.paste_answered(session, text, result);
                 self.complete_input_transition(keep_input);
                 self.sync();
             }
@@ -524,6 +525,9 @@ impl ApplicationHandler<UserEvent> for App {
                     self.force_dirty = true;
                     return;
                 }
+                if self.cx_answered(&name, &value) {
+                    return self.sync();
+                }
                 if self.connection_read_answered(&name, &value) {
                     return self.sync();
                 }
@@ -543,20 +547,9 @@ impl ApplicationHandler<UserEvent> for App {
                 if name == "pane.reopen" && value.get("error").is_none() {
                     self.undo_toast = None;
                 }
-                if name == "remote.session" && value.get("error").is_none() {
-                    self.ssh_session_opened(&value);
-                }
-                if name.starts_with("host.") {
-                    self.hosts_answered(&name, &value);
-                }
-                if name == "token.revoke" {
-                    self.agents_answered();
-                }
-                if name.starts_with("forward.") {
-                    self.forwards_answered();
-                }
-                if name == "sshkey.list" {
-                    self.keys_listed(&value);
+                // The host chip counts hosts' states and open forwards.
+                if name.starts_with("host.") || name.starts_with("forward.") {
+                    self.hosts_answered(&name);
                 }
                 self.settings_action_done(&name, &value);
                 // A failed task is shown in its reopened form, not as a second notice.
@@ -933,6 +926,7 @@ impl ApplicationHandler<UserEvent> for App {
             let next = self.fade_due.map_or(next, |fade| next.min(fade));
             let next = self.poll_drop_hover().map_or(next, |wake| next.min(wake));
             let next = hints_due.map_or(next, |due| next.min(due));
+            let next = self.cx_tick(now).map_or(next, |due| next.min(due));
             let next = self.toast_wake(now).map_or(next, |wake| next.min(wake));
             let next = self
                 .needs_pulse_tick(now)

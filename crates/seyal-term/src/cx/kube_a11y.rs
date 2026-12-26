@@ -1,0 +1,131 @@
+//! The Kubernetes page as a screen reader is told it.
+
+use super::*;
+
+/// What a press on a node does.
+#[derive(Clone, Debug, PartialEq)]
+enum Node {
+    None,
+    Context(String),
+    Namespace,
+    Open,
+    Load,
+    Pod(usize, Option<Act>),
+}
+
+fn nodes(app: &App) -> Vec<(Node, String, bool)> {
+    let mut out = vec![(Node::None, "Kubernetes, heading".to_owned(), false)];
+    let listed = app.cx.kube.0.borrow().contexts.clone();
+    let mut say = |node: Node, words: String, on: bool| out.push((node, words, on));
+    let Some(listed) = listed else {
+        say(Node::None, READING.to_owned(), false);
+        return out;
+    };
+    if listed.is_empty() {
+        say(
+            Node::None,
+            format!("{}. {NONE_DETAIL}", none_title(app)),
+            false,
+        );
+        return out;
+    }
+    let labels = labels(app);
+    let here = selected(app);
+    let (focus, pod) = {
+        let s = app.cx.kube.0.borrow();
+        (s.focus, s.pod)
+    };
+    say(Node::None, format!("{CAPTION}, list"), false);
+    for context in shown(app) {
+        let mut words = format!("{}, namespace {}", context.name, own_namespace(&context));
+        if let Some(tag) = tag_of(&labels, &context.name) {
+            words.push_str(&format!(", {}", tag.words()));
+        }
+        if context.current {
+            words.push_str(", your default");
+        }
+        let on = here.as_ref().is_some_and(|c| c.name == context.name);
+        say(
+            Node::Context(context.name.clone()),
+            words,
+            on && focus == Focus::List,
+        );
+    }
+    let Some(context) = here else {
+        return out;
+    };
+    let value = namespace(app, &context);
+    let mut field = format!("Namespace, text field: {value}");
+    if app.cx.kube.0.borrow().error.is_some() {
+        field = format!("Namespace, invalid. {NAMESPACE_RULE}");
+    }
+    say(Node::Namespace, field, focus == Focus::Namespace);
+    say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
+    let read = pods_of(app, &context);
+    say(
+        Node::None,
+        format!("{}, heading", heading(read.as_ref())),
+        false,
+    );
+    let label = if read.is_some() { REFRESH } else { SHOW_PODS };
+    say(Node::Load, label.to_owned(), focus == Focus::Load);
+    let Some(read) = read else {
+        return out;
+    };
+    if let Some(problem) = &read.problem {
+        say(Node::None, problem.clone(), false);
+    }
+    for (i, row) in read.rows.iter().enumerate() {
+        let words = format!("{}, {}", row.name, pod_line(row).replace(" \u{b7}", ","));
+        let lit = i == pod && matches!(focus, Focus::Pods(_));
+        say(Node::Pod(i, None), words, lit);
+        if i == pod {
+            for (k, act) in pods::ACTS.iter().enumerate() {
+                let label = act.label().trim_end_matches('\u{2026}');
+                say(
+                    Node::Pod(i, Some(*act)),
+                    format!("{label}: {}", row.name),
+                    focus == Focus::Pods(k),
+                );
+            }
+        }
+    }
+    if read.omitted > 0 {
+        say(Node::None, omitted_words(read.omitted), false);
+    }
+    out
+}
+
+pub(in crate::app) fn accessible(app: &App, _page: Page) -> Vec<(u64, String, bool)> {
+    follow_search(app);
+    nodes(app)
+        .into_iter()
+        .map(|(_, words, on)| (0, words, on))
+        .collect()
+}
+
+/// A screen reader's press on the `at`th node of [`accessible`].
+pub(in crate::app) fn accessible_click(app: &mut App, at: usize) -> bool {
+    let Some((node, ..)) = nodes(app).into_iter().nth(at) else {
+        return true;
+    };
+    match node {
+        Node::None => return true,
+        Node::Context(name) => {
+            choose(app, &name);
+            focus_on(app, Focus::List);
+        }
+        Node::Namespace => focus_on(app, Focus::Namespace),
+        Node::Open => open_shell(app, false),
+        Node::Load => load(app),
+        Node::Pod(i, act) => {
+            app.cx.kube.0.borrow_mut().pod = i;
+            focus_on(app, Focus::Pods(0));
+            if let Some(act) = act {
+                run(app, act, false);
+            }
+        }
+    }
+    redraw(app);
+    true
+}

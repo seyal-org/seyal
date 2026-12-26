@@ -3,7 +3,7 @@
 # visibility: primary (palette), advanced (found by typing, after the primary commands), automation (CLI/MCP only).
 # A user overrides any field in config.toml under [actions."<id>"]. Ids not listed fall back to a
 # verb-first title generated from the id.
-# row: the entries of the row menu (⌘K) of a row of some kind (layout, agent, tab, pane, workspace): { kind, rank, title, description, preset }.
+# row: the entries of the row menu (⌘K) of a row of some kind (layout, agent, tab, pane, workspace, host): { kind, rank, title, description, preset }.
 #   The row's own identity fills the action's parameter that refers to that kind; the menu lists its entries by rank (lowest first).
 # settings_home: "section:Card title" when the Settings window now holds this command (a client may list it
 # among settings results and open that page). Shipped words only; not a user override.
@@ -651,11 +651,49 @@ description = "List the changed files of this pane's folder."
 group = "View"
 visibility = "automation"
 
+["connections.show"]
+title = "Connections"
+description = "Find a host and connect, or arrange your hosts."
+group = "Connections"
+visibility = "primary"
+keywords = ["ssh", "host", "server", "remote", "kubernetes", "quick connect"]
+preset = { view = "quick" }
+form = "run"
+variants = [{ title = "Manage Connections", description = "Hosts, groups, forwards, keys, activity and agent access.", preset = { view = "manage" } }]
+row = [{ kind = "host", rank = 3, title = "Forwards…", description = "See and open the host’s port forwards.", preset = { view = "manage", tab = "forwards" } }, { kind = "host", rank = 7, title = "Host Details", description = "See and edit what is saved for the host.", preset = { view = "manage", tab = "details" } }, { kind = "host", rank = 9, title = "Activity", description = "See what reached the host.", preset = { view = "manage", tab = "activity" } }, { kind = "host", rank = 10, title = "Agent Access", description = "See what agents may do on the host.", preset = { view = "manage", tab = "agents" } }]
+
+["remote.open_session"]
+title = "Open Session"
+description = "Open a pane on a saved host."
+group = "Connections"
+visibility = "advanced"
+row = [{ kind = "host", rank = 1, title = "New Tab", description = "Connect in a new tab.", preset = { placement = "new_tab" } }, { kind = "host", rank = 2, title = "Split Right", description = "Connect in a split to the right.", preset = { placement = "split", dir = "right" } }]
+
+["host.check"]
+title = "Check Host"
+description = "Test reachability, sign-in and host trust for a saved host."
+group = "Connections"
+visibility = "automation"
+row = [{ kind = "host", rank = 11, title = "Test Connection", description = "Check that the host can be reached and signed in to." }]
+
+["host.rename_group"]
+title = "Rename Group…"
+description = "Give every host of a group a new group name."
+group = "Connections"
+visibility = "advanced"
+
+["palette.scopes"]
+title = "Palette Scope Words"
+description = "The words that narrow the palette to SSH, Kubernetes or forwards."
+group = "App"
+visibility = "automation"
+keywords = ["scope", "words", "palette", "filter"]
+
 ["host.add"]
 title = "Add Remote Host…"
 description = "Save a host you connect to."
 group = "Connections"
-visibility = "primary"
+visibility = "automation"
 keywords = ["ssh", "connection", "remote", "server", "save host"]
 submit = "Add Host"
 fields = ["user", "port"]
@@ -663,7 +701,50 @@ labels = { host = "Host", label = "Name", user = "User", port = "Port" }
 hints = { host = "user@example.com or an ssh alias", label = "A name to recognise it by", user = "Defaults to your ssh config", port = "22" }
 
 # CONN-013 (#458): the window offers these per host (Download from <host>…, a drop on a host's pane).
+["host.read_address"]
+title = "Read an SSH Address"
+description = "Read a typed address or ssh command back as fields; nothing runs."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "address", "parse"]
+
+["host.typed_list"]
+title = "List Typed Hosts"
+description = "Hosts you reached by typing ssh in a pane."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "recent", "typed"]
+
+["host.typed_remove"]
+title = "Forget Typed Host"
+description = "Forget one remembered typed host, or all of them."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "recent", "typed", "privacy"]
+
+["remote.open_typed"]
+title = "Connect to an Address…"
+description = "Open a pane running the ssh command line you typed; nothing is saved."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "quick connect", "paste", "connect"]
+
+["remote.reopen_session"]
+title = "Reconnect"
+description = "Open the saved host again in the pane where its ssh ended."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "reconnect", "retry", "dropped"]
+
+["host.known_hosts_path"]
+title = "Copy Known Hosts Path"
+description = "Say which known_hosts file ssh uses for a saved host."
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "known_hosts", "host key"]
+
 ["host.copy_to"]
+row = [{ kind = "host", rank = 4, title = "Upload File…", description = "Copy a file from this computer to the host." }]
 title = "Upload to Host…"
 description = "Copy a file to a saved host and check it."
 group = "Connections"
@@ -671,6 +752,7 @@ visibility = "automation"
 keywords = ["upload", "scp", "copy", "send file"]
 
 ["host.copy_from"]
+row = [{ kind = "host", rank = 5, title = "Download File…", description = "Copy a file from the host to this computer." }]
 title = "Download from Host…"
 description = "Copy a file from a saved host and check it."
 group = "Connections"
@@ -688,20 +770,22 @@ keywords = ["upload", "download", "stop"]
 title = "Connect to Host…"
 description = "Open a terminal on a saved host."
 group = "Connections"
-visibility = "primary"
+visibility = "automation"
 keywords = ["ssh", "connection", "remote", "server", "connect"]
 
 ["host.disconnect"]
 title = "Disconnect Host"
 description = "Close the connection to a host."
 group = "Connections"
-visibility = "primary"
+visibility = "automation"
+row = [{ kind = "host", rank = 12, title = "Disconnect Host", description = "Close the connection to the host." }]
 
 ["host.edit"]
+row = [{ kind = "host", rank = 6, title = "Add to Favorites", description = "Keep the host at the top of the lists.", preset = { favorite = true } }]
 title = "Edit Host…"
 description = "Change a saved host."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 
 # Environment labels and protected targets (CONN-004).
 ["connections.environments"]
@@ -712,23 +796,24 @@ visibility = "automation"
 keywords = ["prod", "production", "staging", "protected", "label", "environment"]
 
 ["host.remove"]
+row = [{ kind = "host", rank = 13, title = "Remove Host", description = "Forget the saved host." }]
 title = "Remove Host…"
 description = "Forget a saved host."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 
 ["forward.open"]
 title = "Forward a Port…"
 description = "Reach a remote port from this computer."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 submit = "Open Forward"
 
 ["forward.close"]
 title = "Stop Port Forward"
 description = "Close a port forward."
 group = "Connections"
-visibility = "advanced"
+visibility = "automation"
 
 ["settings.set"]
 title = "Change Setting…"
@@ -1135,18 +1220,25 @@ visibility = "automation"
 keywords = ["audit", "export", "ssh", "remote"]
 # ---- SSH keys (CONN-010): the Keys section of the Connections popover drives these.
 ["sshkey.list"]
-title = "List SSH Keys"
-description = "See your SSH keys, which agent holds them and which saved hosts use them."
+title = "SSH Keys\u2026"
+description = "Your keys, and who uses them"
 group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "key", "agent", "fingerprint"]
 
-["sshkey.generate"]
-title = "Create SSH Key"
-description = "Open a pane running ssh-keygen to create a new key; you type its passphrase there."
+["sshkey.public_key"]
+title = "Copy Public Key"
+description = "Read the public half of an SSH key."
 group = "Connections"
 visibility = "automation"
-keywords = ["ssh", "key", "ssh-keygen", "new key"]
+keywords = ["ssh", "key", "public key", "copy"]
+
+["sshkey.generate"]
+title = "Create SSH Key\u2026"
+description = "Opens ssh-keygen in a pane"
+group = "Connections"
+visibility = "automation"
+keywords = ["ssh", "key", "keys", "ssh-keygen", "new key"]
 
 ["sshkey.add_to_agent"]
 title = "Add SSH Key to Agent"
@@ -1157,6 +1249,7 @@ keywords = ["ssh", "key", "agent", "ssh-add", "keychain"]
 
 # ---- Install a public key (CONN-011): the command is shown first; nothing runs without confirm.
 ["host.install_key"]
+row = [{ kind = "host", rank = 8, title = "Install Key…", description = "Add a public key to the host." }]
 title = "Install SSH Key on Host"
 description = "Add a public key to a saved host. You see the exact command and the key's fingerprint first; the password prompt appears in a pane."
 group = "Connections"

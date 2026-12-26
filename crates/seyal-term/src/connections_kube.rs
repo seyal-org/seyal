@@ -1,34 +1,26 @@
-//! Kubernetes in Connections (CONN-008): the popover's Kubernetes section and the context badge
-//! in a pane header.
+//! Kubernetes outside the Connections view (CONN-008): the context badge in a pane header, and
+//! reading a `kube.contexts` answer.
 //!
-//! Everything shown is what Core says. The contexts come from `kube.contexts`, asked when the
-//! popover opens (Core reads the kubeconfig locally through the person's kubectl; no cluster is
-//! called). A pane's context is the one `kube.open_pane` started it on (`kube` in its
-//! `panel.state` row), or, while a Kubernetes tool is in front of its shell (`kube_tool` in the
-//! row), what `kube.pane_context` answers for that pane, asked once per program. Anything else is
-//! no badge, and a tool whose context Core cannot tell is "unknown", never a guess. Nothing here
-//! polls, watches or keeps a timer.
+//! Everything shown is what Core says. A pane's context is the one `kube.open_pane` started it on
+//! (`kube` in its `panel.state` row), or, while a Kubernetes tool is in front of its shell
+//! (`kube_tool` in the row), what `kube.pane_context` answers for that pane, asked once per
+//! program. Anything else is no badge, and a tool whose context Core cannot tell is "unknown",
+//! never a guess. Nothing here polls, watches or keeps a timer.
 
 use std::collections::HashMap;
-use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::App;
 use super::connections::Chip;
-use super::connections_list::{Item, Kind, claim};
 use super::panels::{PaneRow, plain};
 
-/// The section's caption.
-pub(super) const SECTION: &str = "Kubernetes";
 /// What the badge says when a Kubernetes tool is in front and its context cannot be told.
 pub(super) const UNKNOWN: &str = "unknown";
 /// The longest context, cluster or namespace name shown (a Kubernetes name is at most 253).
 const NAME: usize = 253;
 /// The most reads still unanswered that are remembered as this window's own.
 const MAX_QUIET: usize = 64;
-/// How long a read may stay unanswered before it is taken as lost (Core gives kubectl 10 s).
-const QUIET_WAIT: Duration = Duration::from_secs(15);
 
 /// One context as `kube.contexts` reports it: names only.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -150,106 +142,6 @@ impl State {
     }
 }
 
-/// The id of a context's row.
-fn row_id(name: &str) -> String {
-    format!("context/{name}")
-}
-
-/// The context a row's id names.
-pub(super) fn context_of(item: &Item) -> Option<&str> {
-    item.id
-        .as_deref()
-        .filter(|_| item.kind == Kind::Context)?
-        .strip_prefix("context/")
-}
-
-/// What `kube.open_pane` is asked for a row: beside the focused pane, or in a new tab.
-pub(super) fn open_call(item: &Item, tab: bool) -> Option<(&'static str, Value)> {
-    let context = context_of(item)?;
-    Some((
-        "kube.open_pane",
-        if tab {
-            json!({"context": context, "tab": true})
-        } else {
-            json!({"context": context})
-        },
-    ))
-}
-
-/// The Kubernetes rows, before sections or a search sort them.
-pub(super) fn rows(app: &App) -> Vec<Item> {
-    let state = &app.conn.kube;
-    // A search lists rows without captions, so a context says what it is.
-    let searching = !app.query.trim().is_empty();
-    let mut all: Vec<Item> = state
-        .contexts
-        .iter()
-        .map(|context| {
-            let mut words = Vec::new();
-            if searching {
-                words.push("Kubernetes context".to_owned());
-            }
-            words.push(match &context.cluster {
-                Some(cluster) => format!("cluster {cluster}"),
-                None => "no cluster named".to_owned(),
-            });
-            if let Some(namespace) = &context.namespace {
-                words.push(format!("namespace {namespace}"));
-            }
-            if context.current {
-                words.push("current".to_owned());
-            }
-            Item {
-                kind: Kind::Context,
-                id: Some(row_id(&context.name)),
-                label: context.name.clone(),
-                subtitle: words.join(" \u{b7} "),
-                keywords: ["kubernetes".to_owned()]
-                    .into_iter()
-                    .chain(context.cluster.clone())
-                    .chain(context.namespace.clone())
-                    .collect(),
-                ..Item::default()
-            }
-        })
-        .collect();
-    let mut note = |id: &str, label: String, subtitle: String| {
-        all.push(Item {
-            kind: Kind::Note,
-            id: Some(id.to_owned()),
-            label,
-            subtitle,
-            keywords: vec!["kubernetes".to_owned()],
-            ..Item::default()
-        });
-    };
-    if state.omitted > 0 {
-        note(
-            "note/kube-omitted",
-            match state.omitted {
-                1 => "1 more context is not listed".to_owned(),
-                n => format!("{n} more contexts are not listed"),
-            },
-            "kube.contexts lists the first 300".to_owned(),
-        );
-    }
-    if let Some(problem) = &state.problem {
-        note(
-            "note/kube-problem",
-            "Contexts cannot be listed".to_owned(),
-            problem.clone(),
-        );
-    }
-    all
-}
-
-/// Moves the Kubernetes rows from `pool` to `out` under their caption.
-pub(super) fn section(pool: &mut Vec<Item>, out: &mut Vec<Item>) {
-    claim(pool, out, SECTION, |item| {
-        matches!(item.kind, Kind::Context | Kind::Note)
-    });
-}
-
 impl Chip {
     /// A pane header's context badge.
     fn context(place: Option<&Place>) -> Self {
@@ -276,13 +168,12 @@ impl App {
     /// [`App::connection_read_answered`], which shows nothing when the read fails. With no event
     /// loop (a scene, a test) the answer is taken in place.
     pub(super) fn ask_quietly(&mut self, name: &str, params: Value) {
-        let now = Instant::now();
         // An old entry stays until its answer or the cap takes it: a late answer must still find
         // its entry, or it would be shown as a failed action.
         if self.conn.quiet.len() >= MAX_QUIET {
             self.conn.quiet.remove(0);
         }
-        self.conn.quiet.push((name.to_owned(), now));
+        self.conn.quiet.push(name.to_owned());
         if self.proxy.is_some() {
             self.launch_action(name.to_owned(), params);
             return;
@@ -302,49 +193,16 @@ impl App {
             self.request_layout();
             return false;
         }
-        let Some(at) = self.conn.quiet.iter().position(|(asked, _)| asked == name) else {
+        let Some(at) = self.conn.quiet.iter().position(|asked| asked == name) else {
             return false;
         };
         self.conn.quiet.remove(at);
         match name {
-            "kube.contexts" => self.conn.kube.listed(value),
             "kube.pane_context" => self.conn.kube.resolved(value),
-            "kube.pods" => self.pods_answered(value),
-            "activity.remote_list" => self.conn.activity.listed(value),
             _ => return false,
         }
         self.force_dirty = true;
         true
-    }
-
-    /// Whether a read of `name` this window asked for is still on its way. The popover's reads
-    /// go through one worker, so opening it again does not queue the same read behind itself.
-    pub(super) fn awaiting(&self, name: &str) -> bool {
-        self.conn
-            .quiet
-            .iter()
-            .any(|(asked, at)| asked == name && at.elapsed() < QUIET_WAIT)
-    }
-
-    /// Asks for the contexts when the popover opens.
-    pub(super) fn ask_contexts(&mut self) {
-        if !self.awaiting("kube.contexts") {
-            self.ask_quietly("kube.contexts", json!({}));
-        }
-    }
-
-    /// Open Pane on a context row: a shell on that context beside the focused pane, or in a new
-    /// tab. Core runs the person's kubectl to check the context, so this is not run on the UI
-    /// thread when there is an event loop.
-    pub(super) fn open_context_pane(&mut self, item: &Item, tab: bool) {
-        let Some((name, params)) = open_call(item, tab) else {
-            return;
-        };
-        if self.proxy.is_some() {
-            self.launch_action(name.to_owned(), params);
-        } else {
-            self.action(name, params);
-        }
     }
 
     /// The pane rows changed: asks Core which context a pane is on when a Kubernetes tool has

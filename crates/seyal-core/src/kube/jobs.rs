@@ -672,6 +672,8 @@ impl Runtime {
         })?;
         let mut out = pods_reply(&ctx.name, &namespace, a.selector.as_deref(), &pods, omitted);
         out["command"] = json!(display(&argv));
+        // When the cluster answered, on this machine's clock: the list only ages from here.
+        out["as_of"] = json!(crate::runtime::local_time());
         Ok(out)
     }
 

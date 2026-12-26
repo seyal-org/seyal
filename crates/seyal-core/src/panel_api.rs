@@ -25,6 +25,7 @@ mod attention;
 mod identity;
 mod process;
 pub(crate) mod project;
+mod typed_record;
 mod typed_ssh;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
@@ -242,6 +243,7 @@ impl Runtime {
         let remote_programs = identity::parse_programs(&self.setting_str("ui.remote_programs"));
         let kube = self.kube_panel_view();
         let mut rows = Vec::with_capacity(pane_ids.len());
+        let mut fronts = Vec::new();
         for (pane, tab_id, tab_name, workspace) in pane_ids {
             let Some(t) = by_pane.get(pane.as_str()) else {
                 continue;
@@ -314,8 +316,14 @@ impl Runtime {
                 // Where this pane runs: the ssh destination it was opened with.
                 row["host"] = json!(host);
             }
-            if let Some(name) = self.session_environment(sid) {
-                // CONN-004: the label the pane carries, with whether it protects the pane now.
+            // CONN-004: the label the pane carries, with whether it protects the pane now. In a
+            // pane that left its Kubernetes context the label may no longer be true, so it goes;
+            // one that protects stays, so that no switch and no forged report drops a lock.
+            let left = kube.left_context(sid, session.as_deref());
+            if let Some(name) = self
+                .session_environment(sid)
+                .filter(|name| !left || self.label_protected(name))
+            {
                 row["environment"] = self.label_view(&name);
             }
             if endpoint == "unknown" {
@@ -324,6 +332,9 @@ impl Runtime {
             }
             if !t["saved_host"].is_null() {
                 row["saved_host"] = t["saved_host"].clone();
+            }
+            if let Some(ended) = self.ended_of(sid) {
+                row["ended"] = ended;
             }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
             let mut typed = None;
@@ -335,6 +346,7 @@ impl Runtime {
                 (phase, exit_code, marks) = (Some(shell), exit.filter(|_| !remote), finished);
                 let (child, foreground) = if remote { (None, None) } else { session.pids() };
                 inspected = inspect && !remote && foreground.is_some();
+                fronts.extend(self.typed_front(sid, &session, table));
                 exited = !remote && exit.is_some();
                 if inspect
                     && let Some(name) = foreground
@@ -496,6 +508,7 @@ impl Runtime {
             }
         }
         let activity = self.activity_view_with_table(&agents, background.then_some(table));
+        self.remember_typed_ssh(&fronts);
         Ok(json!({"tab": tab, "focused": focused, "rows": rows, "activity": activity}))
     }
 

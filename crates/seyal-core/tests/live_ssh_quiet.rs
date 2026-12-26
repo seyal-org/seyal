@@ -279,3 +279,82 @@ fn live_saved_host_panes_honour_the_users_control_master() {
         .output();
     let _ = common::remove_own(&cm);
 }
+
+/// Everything Quick Connect and the Connections view read before the person presses anything
+/// makes no connection to a saved host: sshd (at VERBOSE) logs nothing new.
+#[test]
+fn live_opening_connections_data_makes_no_connection() {
+    let l = need_live!();
+    let _g = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let (r, d) = rt("reads");
+    add(&r, "reads", "livebox", json!({}));
+    add(
+        &r,
+        "by-port",
+        "127.0.0.1",
+        json!({"port": l.port, "user": "tester"}),
+    );
+    anchor(&r);
+    // A config to import and a kubeconfig whose cluster is that same port.
+    let ssh_config = d.join("ssh_config");
+    std::fs::write(
+        &ssh_config,
+        format!("Host listed\n  HostName 127.0.0.1\n  Port {}\n", l.port),
+    )
+    .unwrap();
+    let kubectl = d.join("kubectl");
+    std::fs::write(
+        &kubectl,
+        format!(
+            "#!/bin/sh\necho '{{\"contexts\":[{{\"name\":\"c\",\"context\":{{\"cluster\":\"https://127.0.0.1:{}\"}}}}]}}'\n",
+            l.port
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(
+        &kubectl,
+        std::os::unix::fs::PermissionsExt::from_mode(0o755),
+    )
+    .unwrap();
+    ok(
+        &r,
+        "settings.set",
+        json!({"key": "kube.kubectl_path", "value": kubectl}),
+    );
+
+    // A real connection does show in this log, so silence below means something.
+    let _ = std::net::TcpStream::connect(("127.0.0.1", l.port)).unwrap();
+    let mut before = String::new();
+    wait_until("sshd to log the probe", 20, || {
+        before = l.sshd_log();
+        before.contains("Connection closed by") || before.contains("Connection from")
+    });
+    std::thread::sleep(Duration::from_millis(500));
+    let before = l.sshd_log();
+    let commands = l.exec_log().len();
+
+    assert_eq!(ok(&r, "host.list", json!({})).as_array().unwrap().len(), 2);
+    ok(&r, "host.typed_list", json!({}));
+    ok(
+        &r,
+        "host.read_address",
+        json!({"text": format!("ssh -p {} tester@127.0.0.1", l.port)}),
+    );
+    let dry = ok(&r, "host.import_ssh_config", json!({"path": ssh_config}));
+    assert_eq!(dry["dry_run"], true, "{dry}");
+    let contexts = ok(&r, "kube.contexts", json!({}));
+    assert_eq!(
+        contexts["contexts"].as_array().unwrap().len(),
+        1,
+        "{contexts}"
+    );
+    ok(&r, "palette.scopes", json!({}));
+    ok(&r, "connections.show", json!({"view": "quick"}));
+    ok(&r, "connections.show", json!({"view": "manage"}));
+    ok(&r, "panel.state", json!({}));
+
+    std::thread::sleep(Duration::from_secs(2));
+    let after = l.sshd_log();
+    assert_eq!(after, before, "a read contacted the host");
+    assert_eq!(l.exec_log().len(), commands);
+}

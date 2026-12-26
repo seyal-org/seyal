@@ -608,7 +608,9 @@ impl Runtime {
         let mut model = placement.as_ref().map(|_| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
             (Some((target, held)), Some(model)) => {
-                let saved = crate::layout::SavedHost {
+                // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
+                let typed = metadata.pane_origin.is_none() && metadata.host.is_some();
+                let saved = (!typed).then(|| crate::layout::SavedHost {
                     id: metadata
                         .pane_origin
                         .as_ref()
@@ -620,7 +622,7 @@ impl Runtime {
                         .map(|o| o.label.clone())
                         .unwrap_or_default(),
                     endpoint: metadata.host.clone().unwrap_or_default(),
-                };
+                });
                 let environment = metadata.environment.clone();
                 commit_pane_placement(model, id, target, held, saved, environment).map(|result| {
                     if let Some(before) = shape_before.as_ref() {
@@ -1083,7 +1085,7 @@ fn commit_pane_placement(
     session: &str,
     placement: &PanePlacement,
     held: &HeldIds,
-    saved_host: crate::layout::SavedHost,
+    saved_host: Option<crate::layout::SavedHost>,
     environment: Option<String>,
 ) -> Result<PlacedSession, ErrorBody> {
     let (pane, tab) = match placement {
@@ -1128,7 +1130,7 @@ fn commit_pane_placement(
         .iter_mut()
         .find(|entry| entry.id == pane)
         .ok_or_else(|| err("internal", "new saved-host pane was not recorded"))?;
-    record.saved_host = Some(saved_host);
+    record.saved_host = saved_host;
     record.environment = environment;
     Ok(PlacedSession { pane, tab })
 }

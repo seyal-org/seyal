@@ -1395,6 +1395,8 @@ fn tile_row(process: &str, cwd: &str, argv: &str) -> panels::PaneRow {
         kube_tool: false,
         identity: Default::default(),
         attention: Default::default(),
+        typed_ssh: None,
+        ended: None,
     }
 }
 

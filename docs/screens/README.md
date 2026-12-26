@@ -22,8 +22,6 @@ term=target/release/seyal-term
 "$term" --snapshot /tmp/settings.png --size 1180x760 --scale 3 --script docs/screens/settings.json
 # Mid-transition frames of a page change (animations on; times are approximate)
 "$term" --snapshot /tmp/settings-t.png --size 1190x790 --scale 3 --script docs/screens/settings-transition.json
-# Import from SSH Config in the Connections popover (40 to 42; runs the local ssh -G on docs/screens/ssh-import.config, no connection)
-"$term" --snapshot /tmp/import.png --size 1280x720 --scale 3 --script docs/screens/ssh-import.json
 # Environment labels, a protected pane's paste and broadcast checks (writes docs/screens/connections/).
 # SEYAL_SSH names a stand-in ssh that starts a local shell, so no host is contacted.
 SEYAL_SSH=/path/to/stand-in-ssh "$term" --snapshot /tmp/env.png --size 1280x720 --scale 2 --script docs/screens/environments.json
@@ -109,40 +107,32 @@ These are offscreen captures from the real renderer on Apple M5 Pro Metal. Full 
 
 Offscreen captures of a synthetic Git repository at `~/demo`.
 
-## Connections popover (captures in `connections/`, made by `connections/capture.sh`)
+## Connections (captures in `connections/`, made by `connections/capture.sh`)
 
 | State | Capture |
 |---|---|
-| No saved hosts | [empty](connections/empty.png) |
-| 22 hosts: Live, Favorites, Recent (three opened through an `ssh` stub, so no ssh runs), then groups | [many](connections/many.png) |
-| Search `db`: ranked matches, no captions | [search](connections/search.png) |
-| Group sections in name order | [groups](connections/groups.png) |
-| SSH Keys view: three throwaway keys made in the private home, one loaded into a private agent | [keys](connections/keys.png) |
-| Kubernetes section: three contexts with cluster, namespace and current | [kubernetes](connections/kubernetes.png) |
-| Recent activity section: three recorded calls, one that exited 3, one with a masked secret | [activity](connections/activity.png) |
 | Pane context badges: two panes opened on different contexts, and a tool whose context is unknown | [kubernetes-panes](connections/kubernetes-panes.png) |
-| Pods view (CONN-009): five synthetic pods (Running, ContainerCreating, CrashLoopBackOff, Completed, a long name), status colour plus word, age and node | [pods](connections/pods.png) |
-| Pods view with a row's actions (Shell, Logs, Forward…) on the lens | [pods-actions](connections/pods-actions.png) |
-| Forward… form: ports for one pod | [pods-forward](connections/pods-forward.png) |
-| Namespace… form | [pods-namespace](connections/pods-namespace.png) |
 
-Forwards view (CONN-005), made by `connections/capture-forwards.sh` with an `ssh` stand-in that plays only the local control connection:
+Offscreen captures of synthetic `.example` hosts. The badge scene uses a `kubectl` stand-in that prints three synthetic contexts and a copy of `sleep` named `k9s`. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. Quick Connect and the Connections view are captured by `connections/capture-cx.sh` from `connections/cx/*.json`. (**Not in release 2026.12.16**)
 
-| State | Capture |
+## Connections (`connections/cx/`)
+
+Made by `connections/capture-cx.sh [--light] [--size WxH] [name...]`, after `cargo build --release --locked -p seyal-term` (`SEYAL_TERM=<binary>` points it at another build). With no name it runs every `cx/*.json`. Each scene has a private `HOME` and state, an `ssh` stand-in (`SEYAL_SSH`), throwaway keys and a `kubectl` stand-in, so no host or cluster is contacted. The default is 1280×720 at scale 3; the `cx-*` view scenes are 1488×846 at scale 2 (`cx-980` is 980×720, `*-narrow` and `cx-440*` are 440×720, at scale 3). These are offscreen software-renderer captures: they qualify no GPU, macOS presentation or screen reader. A scene writes the PNG that its snapshot step names into `connections/cx/`. (**Not in release 2026.12.16**)
+
+Fifteen of the captures are kept in the repository as a reference, and `cx/before-popover.png` shows what the two surfaces replaced; run the script for the rest. They are software-rendered on Linux, so they show layout and wording, not GPU output. (**Not in release 2026.12.16**)
+
+| Surface | Scripts (`cx/<name>.json` → `cx/<name>.png`) |
 |---|---|
-| Host list: a connected host offers Forwards, its subtitle and the host chip count open forwards | [forwards-hosts](connections/forwards-hosts.png) |
-| Open (local with Browser, SOCKS), failed with the reason (port held by another Seyal forward), closed | [forwards](connections/forwards.png) |
-| Host not connected: rules offer Edit and Remove, not Open | [forwards-offline](connections/forwards-offline.png) |
-| No rules: empty state | [forwards-empty](connections/forwards-empty.png) |
-| Add Forward form (`forward.rule_add`) | [forwards-add](connections/forwards-add.png) |
-
-Agents view (#457), made by `connections/capture.sh` with synthetic grants: a saved host lists the agent grants that name it, each with families, expiry and Revoke (`token.revoke`).
-
-| State | Capture |
-|---|---|
-| Three grants on one host (one protected); a fourth grant names another host and is not listed | [agents](connections/agents.png) |
-
-Offscreen captures of synthetic `.example` hosts. The Kubernetes scenes use a `kubectl` stand-in that prints three synthetic contexts (and five synthetic pods for `get pods`, with ages relative to the capture time) and a copy of `sleep` named `k9s`; the activity scene makes its records through the `ssh` stub. No kubeconfig of the capturing machine is read, and no cluster or host is contacted. (**Not in release 2026.12.16**)
+| Quick Connect | `qc-first-run`, `qc-empty`, `qc-main`, `qc-address`, `qc-command`, `qc-typed`, `qc-trouble`, `qc-narrow`, `qc-light` |
+| Scope pills | `pill-offer`, `pill-ssh`, `pill-filter`, `pill-actions`, `pill-address`, `pill-command`, `pill-nothing`, `pill-keys`, `pill-k8s`, `pill-forward`, `pill-qc`, `pill-light` |
+| Connections view | `cx-main`, `cx-empty`, `cx-search`, `cx-multi`, `cx-group-menu`, `cx-more-menu`, `cx-recent`, `cx-light`, `cx-980`, `cx-440`, `cx-440-light` |
+| Host panel | `cx-panel`, `cx-panel-menu`, `cx-panel-more-options`, `cx-panel-port-error`, `cx-panel-config-host`, `cx-panel-light`, `cx-panel-440` |
+| New Host, test, install key, SSH config | `cx-new-host`, `cx-new-host-more`, `cx-new-host-error`, `cx-new-host-light`, `cx-test-ok`, `cx-test-failed`, `cx-install-key`, `cx-import`, `cx-export` |
+| Forwards, keys, activity, agents | `cx-forwards-page`, `cx-forwards-tab`, `cx-forward-new` (also `cx-forward-new-local`, `cx-forward-new-remote`), `cx-forward-port-in-use`, `cx-keys-page`, `cx-activity-page`, `cx-agents-page`, `cx-agents-tab`, `cx-pages-light` |
+| Kubernetes | `cx-kube`, `cx-kube-pods`, `cx-kube-pod-actions`, `cx-kube-empty`, `cx-kube-light` |
+| Pane chip menus | `chip-saved-menu`, `chip-saved-menu-light`, `chip-typed`, `chip-typed-menu` |
+| Recovery cards | `rec-no-answer`, `rec-sign-in`, `rec-host-key`, `rec-dropped`, `rec-unknown`, `rec-running` (no card while ssh runs), `rec-full`, `rec-narrow`, `rec-light` |
+| Overlay plumbing | `t0-quick-empty`, `t0-view-empty` |
 
 ## Visual findings
 

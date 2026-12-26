@@ -381,7 +381,8 @@ impl Runtime {
         let to = dur(p, 20_000);
         let mut checks = vec![];
         let mut push = |name: &str, ok: bool, detail: Value| {
-            checks.push(json!({"check": name, "ok": ok, "detail": detail}))
+            checks.push(json!({"check": name, "ok": ok, "detail": detail,
+                "state": if ok { "ok" } else { "failed" }, "code": null}))
         };
         // census: host.check
         let o = match self.host_run(&prof, super::census::CHECK_PROBE, None, to) {
@@ -407,7 +408,9 @@ impl Runtime {
                         "not reached".into()
                     }),
                 );
-                return Ok(json!({"host_id": prof.id, "ok": false, "checks": checks}));
+                push("platform", false, json!("not reached"));
+                failed_steps(&mut checks, &e.code);
+                return Ok(reply(&prof, false, checks));
             }
         };
         push("link", true, json!("ssh command ran"));
@@ -467,7 +470,9 @@ impl Runtime {
             }
         }
         let all = checks.iter().all(|c| c["ok"] == true);
-        Ok(json!({"host_id": prof.id, "ok": all, "checks": checks, "protocol": proto}))
+        let mut out = reply(&prof, all, checks);
+        out["protocol"] = proto;
+        Ok(out)
     }
 
     pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {
@@ -641,6 +646,35 @@ impl Runtime {
         }
         serde_json::from_slice(&o.stdout)
             .map_err(|e| err("remote_failed", format!("unreadable reply: {e}")))
+    }
+}
+
+/// What `host.check` answers, apart from the protocol.
+fn reply(prof: &Profile, ok: bool, checks: Vec<Value>) -> Value {
+    let host = prof.ssh_alias.as_deref().unwrap_or(&prof.host);
+    json!({"host_id": prof.id, "ok": ok, "checks": checks,
+        "reached": {"host": host, "via": prof.proxy_jump},
+        "user": prof.user, "identity_file": prof.identity_file})
+}
+
+/// Marks which of `link`, `host_trust`, `authentication` and `platform` the run failed at: the
+/// ones before it passed and the ones after it did not run.
+fn failed_steps(checks: &mut [Value], code: &str) {
+    let (at, code) = match code {
+        "host_key" => (1, "host_key"),
+        "auth_failed" => (2, "auth_failed"),
+        "network" => (0, "network"),
+        "timeout" => (0, "timeout"),
+        "connection_dropped" => (0, "dropped"),
+        _ => (0, "other"),
+    };
+    for (i, check) in checks.iter_mut().enumerate() {
+        check["state"] = json!(match i.cmp(&at) {
+            std::cmp::Ordering::Less => "ok",
+            std::cmp::Ordering::Equal => "failed",
+            std::cmp::Ordering::Greater => "not_run",
+        });
+        check["code"] = if i == at { json!(code) } else { Value::Null };
     }
 }
 

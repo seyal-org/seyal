@@ -72,8 +72,9 @@ forwards before it returns, which is what the one-second census test measures.
 
 ## Term
 
-The Connections popover shows, on each saved host and context row, the live grants that reach it
-(label, families, expiry) with a Revoke button that calls `token.revoke`. Term reads `token.list`
+The Connections view's **Agent Access** page and a host's **Agents** tab show the live grants that reach a host
+with a **Stop Access** button that asks first and calls `token.revoke` (this note first placed them in the
+Connections popover, which the owner replaced on 2026-12-25). Term reads `token.list`
 through the client interface and holds no grant data of its own.
 
 ## Out of scope

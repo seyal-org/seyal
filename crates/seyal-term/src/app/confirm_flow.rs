@@ -23,7 +23,7 @@ impl App {
             .rt
             .call(name, params)
             .unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
-        if self.worktree_form_complete(name, &reply) {
+        if self.cx_answered(name, &reply) || self.worktree_form_complete(name, &reply) {
             return;
         }
         if name == "worktree.remove" {
@@ -31,13 +31,6 @@ impl App {
         }
         self.settings_action_done(name, &reply);
         self.task_answered(name, &reply);
-        // Without an event loop the answer arrives here, not as `ActionComplete`.
-        if name == "remote.session" && reply.get("error").is_none() {
-            self.ssh_session_opened(&reply);
-        }
-        if name == "sshkey.list" {
-            self.keys_listed(&reply);
-        }
     }
 
     /// This action's typed schema (parameters and declared types) with the registry's
