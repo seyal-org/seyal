@@ -2,7 +2,7 @@
 
 use super::super::{A11Y_VIEW, panels};
 use super::rail::{self, Entry};
-use super::{App, Column, Hit, list, menus, pages};
+use super::{App, Column, Hit, list, menus, pages, panel};
 
 /// The node ids: fixed ones, then a block for the rail, the list (four per line) and the menu.
 const DONE_ID: u64 = A11Y_VIEW + 1;
@@ -20,6 +20,8 @@ const EMPTY_NEW_ID: u64 = A11Y_VIEW + 12;
 const RAIL_ID: u64 = A11Y_VIEW + 0x100;
 const MENU_ID: u64 = A11Y_VIEW + 0x2000;
 const PAGE_ID: u64 = A11Y_VIEW + 0x3000;
+const PANEL_ID: u64 = A11Y_VIEW + 0x4000;
+const BACK_ID: u64 = A11Y_VIEW + 13;
 const LINES_ID: u64 = A11Y_VIEW + 0x1_0000;
 const STRIDE: u64 = 4;
 
@@ -43,11 +45,18 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     }
     let at = match view.focus {
         Column::Header(at) if view.ring => {
-            rail::header_stops(frame.mode).get(usize::from(at)).cloned()
+            rail::stops(app, frame.mode).get(usize::from(at)).cloned()
         }
         _ => None,
     };
     let idle = view.menu.is_none();
+    if head.back.is_some() {
+        say(
+            BACK_ID,
+            format!("{}, back button", rail::page_title(app)),
+            at == Some(Hit::Back),
+        );
+    }
     if head.page_menu.is_some() {
         say(
             PAGES_ID,
@@ -63,11 +72,13 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
         };
         say(SEARCH_ID, text, false);
     }
-    say(
-        NEW_ID,
-        rail::NEW_HOST_BUTTON.into(),
-        at == Some(Hit::NewHost),
-    );
+    if head.back.is_none() {
+        say(
+            NEW_ID,
+            rail::NEW_HOST_BUTTON.into(),
+            at == Some(Hit::NewHost),
+        );
+    }
     say(MORE_ID, "More, menu button".into(), at == Some(Hit::More));
     say(DONE_ID, rail::DONE.into(), at == Some(Hit::Done));
     if frame.rail.is_some() {
@@ -142,6 +153,11 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
             say(PAGE_ID + i as u64, text, on);
         }
     }
+    if view.page.lists_hosts() {
+        for (offset, text, on) in panel::accessible(app) {
+            say(PANEL_ID + offset, text, on);
+        }
+    }
     panels::AccessiblePanel {
         id: A11Y_VIEW,
         label: super::TITLE.into(),
@@ -150,7 +166,15 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
 }
 
 pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId) {
-    let id = node.0;
+    press_node(app, node.0);
+    panel::sync(app);
+}
+
+fn press_node(app: &mut App, id: u64) {
+    if (PANEL_ID..LINES_ID).contains(&id) {
+        panel::accessible_click(app, id - PANEL_ID);
+        return;
+    }
     if app.cx.view.menu.is_some() && (MENU_ID + 1..PAGE_ID).contains(&id) {
         menus::press_item(app, (id - MENU_ID - 1) as usize);
         return;
@@ -162,6 +186,7 @@ pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId)
         MORE_ID => Some(Hit::More),
         SEARCH_ID => Some(Hit::Search),
         PAGES_ID => Some(Hit::PageMenu),
+        BACK_ID => Some(Hit::Back),
         ADD_GROUP_ID => Some(Hit::NewGroup),
         GROUP_ID => Some(Hit::BarGroup),
         LABEL_ID => Some(Hit::BarLabel),

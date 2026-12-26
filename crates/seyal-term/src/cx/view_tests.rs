@@ -14,12 +14,12 @@ use crate::app::ui_tests::app_with_real_tabs;
 
 /// Stands in for Core: canned answers, and the list of what was asked.
 #[derive(Default)]
-pub(super) struct Stub {
-    pub replies: HashMap<String, CallResult>,
+pub(in crate::app::cx) struct Stub {
+    pub(in crate::app::cx) replies: HashMap<String, CallResult>,
     /// Actions asked that answer at once.
-    pub sent: Vec<(String, Value)>,
+    pub(in crate::app::cx) sent: Vec<(String, Value)>,
     /// Slow reads asked of the window's worker; their replies are injected by a test.
-    pub launched: Vec<(String, Value)>,
+    pub(in crate::app::cx) launched: Vec<(String, Value)>,
 }
 
 impl Stub {
@@ -33,7 +33,7 @@ impl Stub {
         self.replies.get(&asked).cloned().unwrap_or(Ok(Value::Null))
     }
 
-    fn with(mut self, name: &str, reply: Value) -> Self {
+    pub(in crate::app::cx) fn with(mut self, name: &str, reply: Value) -> Self {
         self.replies.insert(name.to_owned(), Ok(reply));
         self
     }
@@ -43,7 +43,7 @@ fn prod() -> Value {
     json!({"name": "prod", "display": "prod", "color": "#C8463D", "protected": true})
 }
 
-fn host(id: &str, label: &str, group: Option<&str>, extra: Value) -> Value {
+pub(in crate::app::cx) fn host(id: &str, label: &str, group: Option<&str>, extra: Value) -> Value {
     let mut host = json!({"host_id": id, "label": label, "host": format!("{label}.example"),
         "user": "ops", "state": "disconnected", "forwards_open": 0, "favorite": false,
         "group": group, "tags": [], "environment": null, "environment_label": null});
@@ -78,7 +78,7 @@ fn labels() -> Value {
     ]})
 }
 
-fn stub_with(hosts: Vec<Value>) -> Stub {
+pub(in crate::app::cx) fn stub_with(hosts: Vec<Value>) -> Stub {
     Stub::default()
         .with("host.list", Value::Array(hosts))
         .with("connections.environments", labels())
@@ -90,7 +90,20 @@ fn stub() -> Stub {
     stub_with(fleet())
 }
 
-fn manage() -> Show {
+/// What the panel's tests share with these.
+pub(in crate::app::cx) fn fleet_hosts() -> Vec<Value> {
+    fleet()
+}
+
+pub(in crate::app::cx) fn select_host(app: &mut App, id: &str) {
+    click_on(
+        app,
+        &Hit::Row(Cursor::Host(id.to_owned())),
+        ModifiersState::empty(),
+    );
+}
+
+pub(in crate::app::cx) fn manage() -> Show {
     Show {
         view: View::Manage,
         host_id: None,
@@ -102,7 +115,7 @@ fn manage() -> Show {
     }
 }
 
-fn app_at(width: u32, stub: Stub, show: Show) -> App {
+pub(in crate::app::cx) fn app_at(width: u32, stub: Stub, show: Show) -> App {
     let (mut app, _) = app_with_real_tabs(1);
     app.viewport_size = (width, 846);
     app.cell = (8.0, 16.0);
@@ -114,21 +127,26 @@ fn app_at(width: u32, stub: Stub, show: Show) -> App {
     app
 }
 
-fn opened_with(stub: Stub) -> App {
+pub(in crate::app::cx) fn opened_with(stub: Stub) -> App {
     app_at(1488, stub, manage())
 }
 
-fn press_key(app: &mut App, mods: ModifiersState, key: WinitKey, text: Option<&str>) {
+pub(in crate::app::cx) fn press_key(
+    app: &mut App,
+    mods: ModifiersState,
+    key: WinitKey,
+    text: Option<&str>,
+) {
     app.modifiers = mods;
     app.cx_key(&key, text);
     app.modifiers = ModifiersState::empty();
 }
 
-fn named(app: &mut App, key: NamedKey) {
+pub(in crate::app::cx) fn named(app: &mut App, key: NamedKey) {
     press_key(app, ModifiersState::empty(), WinitKey::Named(key), None);
 }
 
-fn primary_mod() -> ModifiersState {
+pub(in crate::app::cx) fn primary_mod() -> ModifiersState {
     if cfg!(target_os = "macos") {
         ModifiersState::SUPER
     } else {
@@ -137,7 +155,7 @@ fn primary_mod() -> ModifiersState {
 }
 
 /// A click at the middle of the first thing that means `wanted`.
-fn click_on(app: &mut App, wanted: &Hit, mods: ModifiersState) {
+pub(in crate::app::cx) fn click_on(app: &mut App, wanted: &Hit, mods: ModifiersState) {
     let frame = super::frame(app);
     let mut all = rail::hits(app, &frame);
     all.extend(list::hits(app, &frame));
@@ -155,15 +173,15 @@ fn click_on(app: &mut App, wanted: &Hit, mods: ModifiersState) {
     app.modifiers = ModifiersState::empty();
 }
 
-fn sent(app: &App) -> &[(String, Value)] {
+pub(in crate::app::cx) fn sent(app: &App) -> &[(String, Value)] {
     &app.cx.view.stub.as_ref().expect("stub").sent
 }
 
-fn launched(app: &App) -> &[(String, Value)] {
+pub(in crate::app::cx) fn launched(app: &App) -> &[(String, Value)] {
     &app.cx.view.stub.as_ref().expect("stub").launched
 }
 
-fn sent_named<'a>(app: &'a App, name: &str) -> Vec<&'a Value> {
+pub(in crate::app::cx) fn sent_named<'a>(app: &'a App, name: &str) -> Vec<&'a Value> {
     sent(app)
         .iter()
         .filter(|(n, _)| n == name)
@@ -227,7 +245,7 @@ fn count_of(app: &App, title: &str) -> Option<usize> {
         .1
 }
 
-fn spoken_rows(app: &App) -> Vec<String> {
+pub(in crate::app::cx) fn spoken_rows(app: &App) -> Vec<String> {
     app.cx_accessible()
         .rows
         .into_iter()
@@ -388,10 +406,16 @@ fn search_filters_groups_tags_and_labels() {
 fn tab_cycles_rail_list_panel() {
     let mut app = opened_with(stub());
     assert_eq!(app.cx.view.focus, Column::List);
+    // Inside the panel Tab goes control by control (`panel_tests.rs`): a column is noted once.
     let mut seen = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..40 {
         named(&mut app, NamedKey::Tab);
-        seen.push(app.cx.view.focus);
+        if seen.last() != Some(&app.cx.view.focus) {
+            seen.push(app.cx.view.focus);
+        }
+        if app.cx.view.focus == Column::List {
+            break;
+        }
     }
     assert_eq!(
         seen,

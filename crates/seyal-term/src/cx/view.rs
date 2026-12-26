@@ -20,7 +20,7 @@ use super::{
 };
 use crate::app::backend::CallResult;
 use crate::app::connections::Link;
-use crate::app::{keyboard, kit};
+use crate::app::keyboard;
 
 #[path = "view_a11y.rs"]
 mod a11y;
@@ -32,10 +32,11 @@ mod menus;
 mod rail;
 #[cfg(test)]
 #[path = "view_tests.rs"]
-mod tests;
+pub(super) mod tests;
 
 pub(super) use a11y::{accessible, accessible_click};
 use list::Cursor;
+pub(super) use list::raised;
 use menus::{Menu, MenuKind};
 #[cfg(test)]
 pub(super) use rail::done_rect;
@@ -119,6 +120,8 @@ pub(super) enum Hit {
     NewHost,
     More,
     PageMenu,
+    /// `‹ All Hosts`: from a narrow window's panel back to the list.
+    Back,
     Search,
     SearchIcon,
     Rail(Page),
@@ -157,6 +160,10 @@ pub(super) struct Label {
 pub(super) struct Data {
     pub hosts: Vec<hosts::Host>,
     pub hosts_known: bool,
+    /// What is saved of each host, for the panel.
+    pub records: Vec<panel::fields::Record>,
+    /// The `token.list` answer the grant counts come from.
+    pub tokens: Value,
     /// A host's own label, when it has one of its own (not its group's).
     pub own_label: HashMap<String, String>,
     pub typed: Vec<Typed>,
@@ -250,7 +257,7 @@ impl App {
     /// An action launched by a form or card that this view opened, or one that opens a pane
     /// from the view's row menu. True when the view did it itself.
     pub(in crate::app) fn cx_action(&mut self, name: &str, params: &Value) -> bool {
-        menus::action(self, name, params)
+        panel::action(self, name, params) || menus::action(self, name, params)
     }
 }
 
@@ -298,6 +305,12 @@ fn read_hosts(app: &mut App) {
     };
     let data = &mut app.cx.view.data;
     data.hosts = hosts::hosts_from(&reply);
+    data.records = reply
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(panel::fields::record)
+        .collect();
     data.hosts_known = reply.is_array();
     data.own_label = reply
         .as_array()
@@ -406,7 +419,9 @@ fn read_setting(app: &mut App) {
 
 /// How many agent grants are live and name at least one host.
 fn read_grants(app: &mut App) {
-    app.cx.view.data.grants = call(app, "token.list", json!({})).ok().and_then(|reply| {
+    let reply = call(app, "token.list", json!({}));
+    app.cx.view.data.tokens = reply.clone().unwrap_or(Value::Null);
+    app.cx.view.data.grants = reply.ok().and_then(|reply| {
         let all = reply.as_array()?;
         Some(
             all.iter()
@@ -479,6 +494,7 @@ pub(super) fn opened(app: &mut App) {
         app.cx.view.cursor = list::default_cursor(app);
     }
     list::reveal(app);
+    panel::opened(app);
 }
 
 /// A reply to one of the slow reads, or to an action this view launched.
@@ -550,7 +566,117 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
             read_typed(app);
         }
     }
+    panel::sync(app);
     app.force_dirty = true;
+}
+
+// ---------------------------------------------------------------- what the panel uses
+
+pub(super) fn panel_call(app: &mut App, name: &str, params: Value) -> CallResult {
+    call(app, name, params)
+}
+
+pub(super) fn panel_launch(app: &mut App, name: &str, params: Value) {
+    launch(app, name, params);
+}
+
+pub(super) fn panel_show(app: &mut App, params: Value) {
+    show(app, params);
+}
+
+#[cfg(test)]
+pub(super) fn record_sent(app: &mut App, name: &str, params: Value) {
+    if let Some(stub) = app.cx.view.stub.as_mut() {
+        stub.sent.push((name.to_owned(), params));
+    }
+}
+
+/// The view's own dry run of the config is out.
+pub(super) fn awaiting_config(app: &App) -> bool {
+    app.cx.view.awaiting_config
+}
+
+/// Where the panel is, when it shows.
+pub(super) fn panel_rect(app: &App) -> Option<UiRect> {
+    (panel_shown(app) && app.cx.view.page.lists_hosts())
+        .then(|| frame(app).panel)
+        .flatten()
+}
+
+/// The whole view.
+pub(super) fn view_area(app: &App) -> UiRect {
+    frame(app).view
+}
+
+pub(super) fn hosts(app: &App) -> Vec<hosts::Host> {
+    current_hosts(app)
+}
+
+pub(super) fn selected_host(app: &App) -> Option<hosts::Host> {
+    let id = app.cx_selected_host()?;
+    current_hosts(app).into_iter().find(|h| h.id == id)
+}
+
+pub(super) fn record<'a>(app: &'a App, id: &str) -> Option<&'a panel::fields::Record> {
+    app.cx.view.data.records.iter().find(|r| r.id == id)
+}
+
+pub(super) fn labels(app: &App) -> &[Label] {
+    &app.cx.view.data.labels
+}
+
+pub(super) fn group_names(app: &App) -> Vec<String> {
+    list::groups(&app.cx.view.data.hosts)
+        .into_iter()
+        .filter(|(key, ..)| !key.is_empty())
+        .map(|(_, name, _)| name)
+        .collect()
+}
+
+/// Active grants that name the host.
+pub(super) fn grants(app: &App, id: &str) -> usize {
+    crate::app::connections_agents::count_for(&app.cx.view.data.tokens, id)
+}
+
+pub(super) fn focus(app: &App) -> Column {
+    app.cx.view.focus
+}
+
+pub(super) fn set_focus(app: &mut App, focus: Column) {
+    app.cx.view.focus = focus;
+}
+
+/// The keyboard has been used, so focus rings show.
+pub(super) fn ring(app: &App) -> bool {
+    app.cx.view.ring
+}
+
+pub(super) fn reload(app: &mut App) {
+    read_hosts(app);
+}
+
+pub(super) fn toggle_favorite(app: &mut App, id: &str) {
+    favorite(app, id);
+}
+
+/// The panel's primary button and its chords: what Enter on the row does.
+pub(super) fn connect_host(app: &mut App, id: &str, how: How) {
+    connect(app, &Cursor::Host(id.to_owned()), how);
+    if app.overlay == Overlay::ConnectionsView {
+        app.cx.view.focus = Column::Panel;
+    }
+}
+
+/// Changes a host's group, asking first when that takes a protected label off it.
+pub(super) fn set_group(app: &mut App, id: &str, group: Option<&str>) {
+    let params = json!({"ids": [id], "group": group.unwrap_or("")});
+    menus::action(app, menus::SET_GROUP, &params);
+}
+
+/// Changes a host's own label (`None`: its group's), asking first the same way.
+pub(super) fn set_environment(app: &mut App, id: &str, label: Option<&str>) {
+    let params = json!({"ids": [id], "environment": label.unwrap_or("")});
+    menus::action(app, menus::SET_LABEL, &params);
 }
 
 // ---------------------------------------------------------------- layout
@@ -867,10 +993,10 @@ fn columns(app: &App) -> Vec<Column> {
         out.push(Column::Rail);
     }
     out.push(Column::List);
-    if panel_shown(app) && mode != Width::Narrow {
+    if panel_shown(app) && (mode != Width::Narrow || app.cx.view.panel_up) {
         out.push(Column::Panel);
     }
-    out.extend((0..rail::header_stops(mode).len()).map(|i| Column::Header(i as u8)));
+    out.extend((0..rail::stops(app, mode).len()).map(|i| Column::Header(i as u8)));
     out
 }
 
@@ -882,6 +1008,9 @@ fn tab(app: &mut App, back: bool) {
         .unwrap_or(0);
     let step = if back { all.len() - 1 } else { 1 };
     app.cx.view.focus = all[(at + step) % all.len()];
+    if app.cx.view.focus == Column::Panel {
+        panel::entered(app, back);
+    }
 }
 
 // ---------------------------------------------------------------- input
@@ -897,8 +1026,24 @@ fn primary(app: &App) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
+    let taken = keyed(app, key, text);
+    panel::sync(app);
+    taken
+}
+
+fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
     if app.cx.view.menu.is_some() {
         menus::key(app, key);
+        return true;
+    }
+    if panel::menu_open(app) {
+        let chorded = app.modifiers.control_key() || app.modifiers.super_key();
+        if !panel::key(app, key)
+            && !chorded
+            && let Some(text) = text
+        {
+            app.cx_text(text);
+        }
         return true;
     }
     let page = app.cx.view.page.clone();
@@ -926,6 +1071,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
             app.cx.view.focus = Column::Panel;
             app.cx.view.ring = true;
             slide_up(app);
+            panel::focus_address(app);
         }
         return true;
     }
@@ -965,7 +1111,7 @@ fn sideways(app: &mut App, right: bool) {
     match (app.cx.view.focus, list::cursor(app)) {
         (Column::List, Some(Cursor::Header(key))) => toggle(app, &key, Some(right)),
         (Column::Header(at), _) => {
-            let n = rail::header_stops(frame(app).mode).len() as u8;
+            let n = rail::stops(app, frame(app).mode).len() as u8;
             app.cx.view.focus = Column::Header((at + if right { 1 } else { n - 1 }) % n);
         }
         _ => {}
@@ -1007,7 +1153,7 @@ fn arrow(app: &mut App, down: bool) {
 fn enter(app: &mut App) {
     match app.cx.view.focus {
         Column::Header(at) => {
-            let stops = rail::header_stops(frame(app).mode);
+            let stops = rail::stops(app, frame(app).mode);
             if let Some(hit) = stops.get(usize::from(at)).cloned() {
                 press(app, hit);
             }
@@ -1029,6 +1175,9 @@ fn enter(app: &mut App) {
 }
 
 pub(super) fn text(app: &mut App, line: &str) {
+    if app.cx.view.menu.is_none() && panel::text(app, line) {
+        return;
+    }
     if app.cx.view.menu.is_some() || app.cx.view.page.search_words().is_none() {
         return;
     }
@@ -1055,6 +1204,10 @@ fn press(app: &mut App, hit: Hit) {
         Hit::NewHost => show(app, json!({"view": "manage", "new_host": true})),
         Hit::More => menus::open(app, MenuKind::More, None),
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),
+        Hit::Back => {
+            app.cx.view.panel_up = false;
+            app.cx.view.focus = Column::List;
+        }
         Hit::Search => app.cx.view.focus = Column::List,
         Hit::SearchIcon => app.cx.view.searching = !app.cx.view.searching,
         Hit::Rail(page) => {
@@ -1118,13 +1271,25 @@ fn hit_at(app: &App, point: [f32; 2]) -> Option<Hit> {
 }
 
 pub(super) fn click(app: &mut App) {
+    clicked(app);
+    panel::sync(app);
+}
+
+fn clicked(app: &mut App) {
     let point = app.logical_pointer();
     app.cx.view.ring = false;
     if app.cx.view.menu.is_some() {
         menus::click(app, point);
         return;
     }
+    if panel::click_menu(app, point) {
+        return;
+    }
     if let Some(hit) = hit_at(app, point) {
+        // The keyboard leaves the panel with the press.
+        if app.cx.view.focus == Column::Panel {
+            app.cx.view.focus = Column::List;
+        }
         press(app, hit);
         unlit(app);
         return;
@@ -1159,17 +1324,21 @@ pub(super) fn right_click(app: &mut App) {
         Some(Hit::Row(cursor @ Cursor::Host(_))) => {
             app.cx.view.cursor = Some(cursor);
             app.cx.view.marked.clear();
-            menus::open_for_cursor(app);
+            if let Some(id) = app.cx_selected_host() {
+                panel::open_host_menu(app, &id, Some(point));
+            }
         }
         _ => {}
     }
     unlit(app);
+    panel::sync(app);
 }
 
 pub(super) fn hover(app: &mut App) {
     if app.cx.view.menu.is_some() {
         menus::hover(app);
     }
+    panel::hover(app);
     app.force_dirty = true;
 }
 
@@ -1181,7 +1350,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     let travel = app.cx.view.wheel + lines;
     let whole = travel.trunc();
     app.cx.view.wheel = travel - whole;
-    if app.cx.view.menu.is_some() {
+    if app.cx.view.menu.is_some() || panel::wheel(app, delta) {
         return;
     }
     let page = app.cx.view.page.clone();
@@ -1228,6 +1397,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         scene.clip_from(start, frame.page);
     }
     menus::draw(app, scene, &frame, colors);
+    panel::draw_menu(app, scene, frame.view);
 }
 
 fn draw_hosts(
@@ -1259,17 +1429,20 @@ fn draw_hosts(
     }
     let start = scene.len();
     if narrow {
+        // Inside the view's own border.
         scene.shape(UiShape {
-            rect,
+            rect: [rect[0] + 0.5, rect[1] + 0.5, rect[2] - 1.0, rect[3] - 1.0],
             fill: colors.surface,
+            radii: [
+                0.0,
+                0.0,
+                colors.metrics.pane_radius,
+                colors.metrics.pane_radius,
+            ],
             ..UiShape::default()
         });
     }
     panel::draw(app, scene, rect);
-    if app.cx.view.ring && app.cx.view.focus == Column::Panel {
-        let inner = [rect[0] + 4.0, rect[1] + 4.0, rect[2] - 8.0, rect[3] - 8.0];
-        kit::row_focus_ring(scene, inner, colors);
-    }
     if narrow {
         let t = app.cx.view.slid_at.map_or(1.0, |at| {
             (at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).clamp(0.0, 1.0)

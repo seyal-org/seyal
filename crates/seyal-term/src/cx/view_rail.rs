@@ -156,6 +156,24 @@ pub(super) fn header_stops(mode: Width) -> Vec<Hit> {
     }
 }
 
+/// The header's stops now: under a narrow window's panel only the way back and what stays.
+pub(super) fn stops(app: &App, mode: Width) -> Vec<Hit> {
+    if panel_covers(app, mode) {
+        vec![Hit::Back, Hit::More, Hit::Done]
+    } else {
+        header_stops(mode)
+    }
+}
+
+fn panel_covers(app: &App, mode: Width) -> bool {
+    mode == Width::Narrow && app.cx.view.panel_up && app.cx.view.page.lists_hosts()
+}
+
+/// The way back from a narrow window's panel.
+pub(super) fn back_words(app: &App) -> String {
+    format!("\u{2039} {}", page_title(app))
+}
+
 /// The name of the current page, as the menu button shows it.
 pub(super) fn page_title(app: &App) -> String {
     entries(app)
@@ -171,6 +189,7 @@ pub(super) fn page_title(app: &App) -> String {
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Head {
     pub page_menu: Option<UiRect>,
+    pub back: Option<UiRect>,
     pub search: Option<UiRect>,
     pub search_icon: Option<UiRect>,
     pub new_host: UiRect,
@@ -222,6 +241,12 @@ pub(super) fn head(app: &App, frame: &Frame) -> Head {
         more,
         ..Head::default()
     };
+    if panel_covers(app, frame.mode) {
+        let width = (kit::text_width_w(&back_words(app), 12.5, Weight::Medium) + 26.0)
+            .min((more[0] - x - 20.0).max(0.0));
+        head.back = Some([x + 12.0, mid - 14.0, width, 28.0]);
+        return head;
+    }
     if frame.mode == Width::Narrow {
         head.new_host = square(more[0] - 8.0);
         let icon = square(head.new_host[0] - 8.0);
@@ -286,11 +311,11 @@ fn add_rect([x, y, w, _]: UiRect) -> UiRect {
 
 pub(super) fn hits(app: &App, frame: &Frame) -> Vec<(UiRect, Hit)> {
     let head = head(app, frame);
-    let mut out = vec![
-        (head.done, Hit::Done),
-        (head.more, Hit::More),
-        (head.new_host, Hit::NewHost),
-    ];
+    let mut out = vec![(head.done, Hit::Done), (head.more, Hit::More)];
+    if head.back.is_none() {
+        out.push((head.new_host, Hit::NewHost));
+    }
+    out.extend(head.back.map(|r| (r, Hit::Back)));
     out.extend(head.page_menu.map(|r| (r, Hit::PageMenu)));
     out.extend(head.search_icon.map(|r| (r, Hit::SearchIcon)));
     out.extend(head.search.map(|r| (r, Hit::Search)));
@@ -318,7 +343,7 @@ fn hover(app: &App, scene: &mut UiScene, rect: UiRect, radius: f32, colors: Chro
 fn ring(app: &App, scene: &mut UiScene, mode: Width, hit: &Hit, rect: UiRect, c: ChromeColors) {
     if let Column::Header(at) = app.cx.view.focus
         && app.cx.view.ring
-        && header_stops(mode).get(usize::from(at)) == Some(hit)
+        && stops(app, mode).get(usize::from(at)) == Some(hit)
     {
         kit::focus_ring(scene, rect, c);
     }
@@ -423,6 +448,21 @@ fn draw_head(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors
             Weight::Semibold,
         );
     }
+    if let Some(rect) = head.back {
+        kit::pill_button(
+            scene,
+            rect,
+            &back_words(app),
+            ButtonKind::Secondary,
+            ButtonState {
+                hot: super::contains(rect, app.logical_pointer()),
+                ..ButtonState::default()
+            },
+            None,
+            colors,
+        );
+        ring(app, scene, frame.mode, &Hit::Back, rect, colors);
+    }
     if let Some(rect) = head.page_menu {
         draw_page_menu(app, scene, rect, colors);
         ring(app, scene, frame.mode, &Hit::PageMenu, rect, colors);
@@ -435,34 +475,36 @@ fn draw_head(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors
         chrome::icon(scene, [rect[0] + rect[2] * 0.5, mid], Icon::Search, second);
         ring(app, scene, frame.mode, &Hit::SearchIcon, rect, colors);
     }
-    if narrow {
-        hover(app, scene, head.new_host, 8.0, colors);
-        chrome::icon(
-            scene,
-            [head.new_host[0] + ICON * 0.5, mid],
-            Icon::Add,
-            second,
-        );
-    } else {
-        let [left, top, width, height] = head.new_host;
-        scene.shape(list::raised(head.new_host, 9.0, colors.dark));
-        hover(app, scene, head.new_host, 9.0, colors);
-        chrome::icon(
-            scene,
-            [left + 20.0, top + height * 0.5],
-            Icon::Add,
-            colors.text,
-        );
-        words(
-            scene,
-            [left + 34.0, mid - 10.0, width - 36.0, 20.0],
-            NEW_HOST_BUTTON,
-            12.5,
-            colors.text,
-            Weight::Medium,
-        );
+    if head.back.is_none() {
+        if narrow {
+            hover(app, scene, head.new_host, 8.0, colors);
+            chrome::icon(
+                scene,
+                [head.new_host[0] + ICON * 0.5, mid],
+                Icon::Add,
+                second,
+            );
+        } else {
+            let [left, top, width, height] = head.new_host;
+            scene.shape(list::raised(head.new_host, 9.0, colors.dark));
+            hover(app, scene, head.new_host, 9.0, colors);
+            chrome::icon(
+                scene,
+                [left + 20.0, top + height * 0.5],
+                Icon::Add,
+                colors.text,
+            );
+            words(
+                scene,
+                [left + 34.0, mid - 10.0, width - 36.0, 20.0],
+                NEW_HOST_BUTTON,
+                12.5,
+                colors.text,
+                Weight::Medium,
+            );
+        }
+        ring(app, scene, frame.mode, &Hit::NewHost, head.new_host, colors);
     }
-    ring(app, scene, frame.mode, &Hit::NewHost, head.new_host, colors);
     hover(app, scene, head.more, 8.0, colors);
     chrome::icon(
         scene,
@@ -489,7 +531,7 @@ fn draw_head(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors
             [left, done[1] + 4.0, done[0] + done[2] - left + 2.0, 17.0],
             ESC,
             ESC_SIZE,
-            second,
+            [link[0], link[1], link[2], 204],
             Weight::Regular,
         );
     }

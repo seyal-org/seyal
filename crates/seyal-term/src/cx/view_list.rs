@@ -27,6 +27,7 @@ pub(super) const LABEL_BUTTON: &str = "Label\u{2026}";
 pub(super) const SAVE_AS: &str = "Save as Host\u{2026}";
 pub(super) const REMOVE: &str = "Remove";
 pub(super) const NOT_SAVED: &str = "Not saved";
+pub(super) const UNSAVED: &str = "Unsaved";
 pub(super) const SWITCH: &str = "Remember hosts I type";
 
 /// The card of the Recent page: headings and what is under them.
@@ -614,7 +615,7 @@ fn tile(scene: &mut UiScene, at: [f32; 2], host: &Host, surface: UiColor, colors
 }
 
 /// A raised surface. On a white surface the fill alone does not show: it gets a hairline.
-pub(super) fn raised(rect: UiRect, radius: f32, dark: bool) -> UiShape {
+pub(in super::super) fn raised(rect: UiRect, radius: f32, dark: bool) -> UiShape {
     let mut shape = tokens::raised_shape(rect, radius, dark);
     if !dark {
         shape.border = tokens::line(dark);
@@ -781,9 +782,21 @@ fn draw_host(
         Weight::Regular,
     );
     if narrow {
+        if app.cx.panel.drafts.of_host(&host.id) {
+            let width = kit::text_width(UNSAVED, 11.5) + 14.0;
+            chip(scene, right - width, mid, UNSAVED, colors);
+        }
         return;
     }
     let start = left + column + 10.0;
+    if app.cx.panel.drafts.of_host(&host.id) {
+        let width = kit::text_width(UNSAVED, 11.5) + 14.0;
+        if right - width >= start {
+            right -= width;
+            chip(scene, right, mid, UNSAVED, colors);
+            right -= 8.0;
+        }
+    }
     if let Some(mut state) = state_words(host) {
         // The words give way to the capsule, not to the tags.
         let capsule = host
@@ -1136,6 +1149,9 @@ pub(super) fn line_spoken(app: &App, line: &Line) -> String {
         }
         Line::Host(host) => {
             let mut said = spoken(host);
+            if app.cx.panel.drafts.of_host(&host.id) {
+                said.push_str(", unsaved");
+            }
             if app.cx.view.marked.contains(&host.id) {
                 said.push_str(", selected");
             }

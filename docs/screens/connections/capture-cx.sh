@@ -176,10 +176,15 @@ for name in $names; do
       "$HOME/.ssh/deploy_ed25519" "$at" "$at" > "$work/state-$name/ext/typed-hosts.json"
     chmod 600 "$work/state-$name/ext/typed-hosts.json"
   fi
+  # A scene that names a file in the private HOME writes `@HOME@` for it.
+  if grep -q '@HOME@' "$script"; then
+    sed "s|@HOME@|$HOME|g" "$script" > "$work/$name.home.json"
+    script="$work/$name.home.json"
+  fi
   scene_size="$size"
   scene_scale=3
   case "$name" in
-    *-narrow | cx-440*) scene_size=440x720 ;;
+    *-narrow | *-440 | cx-440*) scene_size=440x720 ;;
     cx-980) scene_size=980x720 ;;
     # The Connections view at the size of its design, where it has all three columns; a
     # snapshot is at most 4096 pixels, so at scale 2.

@@ -71,6 +71,7 @@ pub(super) struct State {
     pub recovery: recovery::State,
     /// The card last asked for with `cx_card`.
     pub card: Option<cards::Card>,
+    pub panel: panel::State,
     /// When the overlay now up was asked for.
     #[allow(dead_code, reason = "read by the parts that animate or time out")]
     pub opened_at: Option<Instant>,
@@ -410,6 +411,7 @@ impl App {
 
     /// The overlay is being left, by whatever way (`set_overlay`).
     pub(super) fn cx_closed(&mut self) {
+        panel::closed(self);
         self.cx.request = None;
         self.preedit.clear();
     }
@@ -607,7 +609,10 @@ impl App {
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
         let listed = quick::answered(self, name, value);
         self.scopes_answered(name, value);
-        listed || view::answered(self, name, value) || self.recovery_answered(name, value)
+        listed
+            || panel::answered(self, name, value)
+            || view::answered(self, name, value)
+            || self.recovery_answered(name, value)
     }
 
     pub(super) fn cx_draw(&self, scene: &mut UiScene, width: f32, height: f32) {

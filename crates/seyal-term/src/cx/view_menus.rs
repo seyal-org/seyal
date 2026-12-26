@@ -1,6 +1,6 @@
 //! The menus of the Connections view (`···`, a group's, the narrow rail), the questions it asks
-//! (the group and label of several hosts, a group's new name, forgetting typed hosts), and the
-//! selected host's own menu, which is Core's (`actions.search {row: "host"}`).
+//! (the group and label of several hosts, a group's new name, forgetting typed hosts). A host's
+//! own menu is the panel's (`panel_menu.rs`).
 
 use serde_json::{Value, json};
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -9,7 +9,7 @@ use super::super::hosts::Host;
 use super::rail::{self, Entry};
 use super::{
     App, Frame, IMPORT_DRY_RUN, Overlay, Page, UiRect, UiScene, call, contains, launch, list,
-    read_hosts, read_labels, refused,
+    panel, read_hosts, read_labels, refused,
 };
 use crate::app::appearance::ChromeColors;
 use crate::app::confirm::{Confirm, Rich};
@@ -28,8 +28,8 @@ pub(super) const SETTINGS: &str = "Settings";
 const NONE_LABEL: &str = "None (use the group\u{2019}s)";
 
 /// The names the view's forms and cards submit under; they are not Core's.
-const SET_GROUP: &str = "cx.view.group";
-const SET_LABEL: &str = "cx.view.label";
+pub(super) const SET_GROUP: &str = "cx.view.group";
+pub(super) const SET_LABEL: &str = "cx.view.label";
 const RENAME_GROUP: &str = "cx.view.rename";
 
 /// The narrowest a menu is.
@@ -188,51 +188,8 @@ pub(super) fn open(app: &mut App, kind: MenuKind, point: Option<[f32; 2]>) {
 pub(super) fn open_for_cursor(app: &mut App) {
     match list::cursor(app) {
         Some(list::Cursor::Header(key)) => open(app, MenuKind::Group(key), None),
-        Some(list::Cursor::Host(id)) => host_menu(app, &id),
+        Some(list::Cursor::Host(id)) => panel::open_host_menu(app, &id, None),
         _ => {}
-    }
-}
-
-/// The selected host's menu, which Core describes, in the palette's list over the view.
-fn host_menu(app: &mut App, id: &str) {
-    let Some(label) = app
-        .cx
-        .view
-        .data
-        .hosts
-        .iter()
-        .find(|h| h.id == id)
-        .map(|h| h.label.clone())
-    else {
-        return;
-    };
-    let asked = json!({"row": "host", "context": app.palette_scope(), "limit": 20});
-    let Ok(reply) = call(app, "actions.search", asked) else {
-        return;
-    };
-    let subject = crate::app::row_actions::Subject {
-        kind: "host".into(),
-        id: id.to_owned(),
-        label,
-    };
-    let menu = crate::app::row_actions::Menu::from_reply(subject, &reply);
-    if menu.items.is_empty() {
-        return;
-    }
-    app.cx_keep_under();
-    app.query.clear();
-    app.reset_palette_items();
-    app.settle_palette();
-    app.set_overlay(Overlay::Palette);
-    let saved = crate::app::pick::Saved {
-        query: String::new(),
-        rows: Vec::new(),
-        selected: 0,
-    };
-    if let Some(mut chosen) = crate::app::pick::Pick::for_menu(menu, saved, None) {
-        // Esc goes back to the view, not to a command list the person never saw.
-        chosen.can_back = false;
-        app.enter_pick(chosen);
     }
 }
 

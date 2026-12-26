@@ -279,6 +279,29 @@ impl UiScene {
         }
     }
 
+    /// [`clip_from`](Self::clip_from) for a list that scrolls: what is above or below `area` is
+    /// cut away too. A shape wholly outside draws nothing.
+    pub(crate) fn clip_rows_from(&mut self, start: usize, area: UiRect) {
+        let bottom = area[1] + area[3];
+        let cut = |rect: UiRect| {
+            let top = rect[1].max(area[1]);
+            let tall = ((rect[1] + rect[3]).min(bottom) - top).max(0.0);
+            [rect[0], top, rect[2], tall]
+        };
+        for command in self.commands.iter_mut().skip(start) {
+            match &mut command.primitive {
+                Primitive::Shape(shape) => {
+                    shape.rect = cut(shape.rect);
+                    if shape.rect[3] == 0.0 {
+                        shape.rect[2] = 0.0;
+                    }
+                }
+                Primitive::Text(text) => text.clip = Some(cut(text.clip.unwrap_or(text.rect))),
+            }
+        }
+        self.clip_from(start, area);
+    }
+
     /// Move and scale the commands from `start` on: a scale about `origin` and then a shift of
     /// `dy` points down. This is the entry motion of a toast or a dialog (translate and scale on
     /// the spring); only rects, radii, shadows and strokes change, never the type size, so no
