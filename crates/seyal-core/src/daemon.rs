@@ -54,8 +54,14 @@ pub fn run(
     rt.start_config_watcher(std::time::Duration::from_secs(2));
     let weak = Arc::downgrade(&rt);
     rt.life.spawn("cwd-persist", move |life| {
+        let mut history_at = std::time::Instant::now();
         while let Some(rt) = weak.upgrade() {
             rt.save_if_cwd_changed();
+            if history_at.elapsed() >= std::time::Duration::from_secs(60) {
+                // This is off unless the person already enabled redacted history persistence.
+                crate::persistence::restore::save_all(&rt);
+                history_at = std::time::Instant::now();
+            }
             drop(rt);
             if !life.sleep(std::time::Duration::from_secs(3)) {
                 break;

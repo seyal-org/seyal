@@ -84,8 +84,6 @@ const PACK_STATE_ON_RUNTIME: &[HeldOnRuntime] = &[
             "live: Mutex<integ::Live>",
             "rlive: Mutex<remote::Live>",
             "observed: std::sync::RwLock<std::collections::HashMap<String, &'static str>>",
-            "history_gate: Mutex<()>",
-            "history_epoch: std::sync::atomic::AtomicU64",
         ],
     ),
     (

@@ -395,19 +395,33 @@ fn pid_alive(pid: i32) -> bool {
 /// a directory) is refused, so a planted entry cannot hang the daemon or fill its memory.
 /// `None` when it cannot be read that way.
 pub fn read_regular(path: &Path, cap: u64) -> Option<Vec<u8>> {
+    read_regular_if(path, cap, |_| true).ok()
+}
+
+/// Bounded read for a store that carries authority to start a process.
+pub(crate) fn read_owned_regular(path: &Path, cap: u64) -> std::io::Result<Vec<u8>> {
+    read_regular_if(path, cap, |m| {
+        m.uid() == crate::platform::sys::euid() && m.mode() & 0o077 == 0
+    })
+}
+
+fn read_regular_if(
+    path: &Path,
+    cap: u64,
+    allowed: impl FnOnce(&std::fs::Metadata) -> bool,
+) -> std::io::Result<Vec<u8>> {
     use std::io::Read;
-    use std::os::unix::fs::OpenOptionsExt;
     let f = std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)
-        .ok()?;
-    if !f.metadata().ok()?.file_type().is_file() {
-        return None;
+        .open(path)?;
+    let metadata = f.metadata()?;
+    if !metadata.is_file() || !allowed(&metadata) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
     }
     let mut buf = Vec::new();
-    f.take(cap).read_to_end(&mut buf).ok()?;
-    Some(buf)
+    f.take(cap).read_to_end(&mut buf)?;
+    Ok(buf)
 }
 
 /// Whether `rest` (what follows `<file>.`) names a copy Seyal keeps beside a store file:
