@@ -32,8 +32,18 @@ impl Runtime {
             return true;
         };
         if super::task::is_terminal(&status)
-            || matches!(status.as_str(), "closed" | "parent_closed")
+            || matches!(status.as_str(), "closed" | "parent_closed" | "result_ready")
         {
+            // Nothing left to watch. A handover or delegation never runs `finish_task`, so mark it
+            // finished here: otherwise its row — and this polling thread's slot — would sit in the
+            // shared 256-entry task table until a restart, since `evict_finished` only reclaims
+            // tasks whose closing steps are done. Its result, if any, was already mailed back to the
+            // parent, so reclaiming the row loses no reported work.
+            self.x_team(|i| {
+                if let Some(e) = i.tasks.get_mut(id).and_then(|t| t.ext.as_mut()) {
+                    e.finished = true;
+                }
+            });
             return true;
         }
         if status == "running"

@@ -368,15 +368,22 @@ pub(super) enum KeySequenceStep {
     Prefix(String),
     None,
 }
+/// A binding fires only in an active context. The window has no key-mode state, so only the
+/// always-on `global` context is active; a binding in a mode context (`focus`/`tab`/`pane`, used
+/// by the Modal shortcut style) must NOT match, or its plain keys (h/j/k/l, Escape, ...) would be
+/// swallowed in every terminal although no mode was ever entered. A missing context means global.
+fn binding_active(binding: &Value) -> bool {
+    binding["context"].as_str().unwrap_or("global") == "global"
+}
 pub(super) fn key_sequence_step(bindings: &[Value], candidate: &str) -> KeySequenceStep {
-    if let Some(binding) = bindings
-        .iter()
-        .find(|binding| binding["default"] == false && binding["chord"] == candidate)
-    {
+    if let Some(binding) = bindings.iter().find(|binding| {
+        binding["default"] == false && binding["chord"] == candidate && binding_active(binding)
+    }) {
         return KeySequenceStep::Exact(binding.clone());
     }
     if bindings.iter().any(|binding| {
         binding["default"] == false
+            && binding_active(binding)
             && binding["chord"]
                 .as_str()
                 .is_some_and(|chord| chord.starts_with(&format!("{candidate} ")))
@@ -450,13 +457,19 @@ impl App {
 
     /// Opens the key bindings overlay with the current bindings and their conflicts.
     pub(super) fn open_keymap(&mut self) {
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let actions = self.call("actions.list", json!({"presentation": true}));
-        super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
-        self.user_bindings = self.key_bindings.clone();
+        // Keep the current bindings if the read does not answer -- a slow action holding the
+        // window connection returns busy, and coercing that to an empty list would both show an
+        // empty keymap and wipe the active custom bindings until the next reload (#420).
+        if let Some(bindings) = self
+            .read_ok("keys.list", json!({}))
+            .and_then(|v| v["bindings"].as_array().cloned())
+        {
+            self.key_bindings = bindings;
+            let actions = self.call("actions.list", json!({"presentation": true}));
+            super::overlay_rows::name_bindings(&mut self.key_bindings, &actions);
+            self.user_bindings = self.key_bindings.clone();
+            self.warm_param_cache();
+        }
         let conflicts = self.call("keys.conflicts", json!({}));
         self.key_conflicts = conflicts["conflicts"]
             .as_array()
@@ -670,15 +683,12 @@ impl App {
                     KeySequenceStep::Exact(binding) => {
                         let action = binding["action"].as_str().unwrap_or("").to_owned();
                         let params = binding["params"].clone();
-                        if self.rename_focused(&action, &params) {
-                            self.sync();
-                            return;
-                        }
-                        if params.is_object() {
-                            self.action(&action, params);
-                            self.sync();
-                            return;
-                        }
+                        // One path runs the binding: null params become `{}`, the scope the action
+                        // declares is filled in, destructive window actions ask first, and a matched
+                        // chord is always consumed (never leaked on to the shell).
+                        self.run_user_binding(&action, &params);
+                        self.sync();
+                        return;
                     }
                     KeySequenceStep::Prefix(prefix) => {
                         self.pending_key_sequence = Some((prefix, Instant::now()));

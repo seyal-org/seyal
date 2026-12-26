@@ -489,7 +489,7 @@ pub fn dispatch(rt: &Runtime, ev: &Event) {
 /// Runs a plugin's startup hooks once, in order, on one tracked thread. Each goes through the same
 /// admission as an event hook (counted in before it starts, bounded, rate and breaker); a refused
 /// or failed one is logged and the next still runs. Nothing here can fail the activation.
-fn run_startup(rt: &Runtime, name: &str) {
+fn run_startup(rt: &Arc<Runtime>, name: &str) {
     let hooks: Vec<StartupHook> = {
         let pl = rt.px().table.locked();
         pl.items
@@ -504,12 +504,27 @@ fn run_startup(rt: &Runtime, name: &str) {
     let Ok(admission) = rt.life.admit() else {
         return;
     };
-    let host = rt.px().host.clone();
     let name = name.to_string();
     let body = json!({"kind": "plugin.startup", "data": {"plugin": name}}).to_string();
+    let rt2 = rt.clone();
     crate::runtime::lifecycle::spawn_tracked_in(&rt.life, move || {
         let _scope = admission.enter();
+        let host = rt2.px().host.clone();
         for h in hooks {
+            // The plugin can be disabled, removed or unlinked while its startup hooks run: stop at
+            // once rather than keep starting them. A linked plugin that has lost its link, or a
+            // plugin no longer active, is no longer runnable; an inline (directory-less) plugin
+            // runs its approved argv, so it is runnable while still active even though unlinked.
+            let active = rt2
+                .px()
+                .table
+                .locked()
+                .items
+                .iter()
+                .any(|s| s.active && s.manifest.name == name);
+            if !active || !(host.is_linked(&name) || host.is_inline(&name)) {
+                break;
+            }
             if host.admit_hook(&name, "plugin.startup").is_err() {
                 continue;
             }
@@ -627,6 +642,7 @@ impl Runtime {
                     return Err(err("not_found", format!("no plugin {}", a.name)));
                 }
                 drop(pl);
+                self.px().host.forget_inline(&a.name);
                 if was_active {
                     self.emit("plugin.deactivated", json!({"name": a.name, "reason": "removed"}));
                 }

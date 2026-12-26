@@ -400,6 +400,57 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     );
 }
 
+/// The verification is bound to the child's tree by a *content* fingerprint, so a change to an
+/// already-modified file is noticed (`void`); a digest of only `git status --porcelain` would be
+/// identical before and after and read as still-current.
+#[test]
+fn verify_void_detects_a_content_change_to_an_already_modified_file() {
+    let rt = Runtime::new();
+    let sock = tmp_sock(rt.clone());
+    ok(&rt, "agent.start", tab_child("boss9"));
+    let dir = git_repo("orch-void");
+    let g = |a: &[&str]| {
+        assert!(
+            Command::new("git")
+                .arg("-C")
+                .arg(&dir)
+                .args(a)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    g(&["config", "user.name", "t"]);
+    g(&["config", "user.email", "t@t"]);
+    std::fs::write(dir.join("f.txt"), "one\n").unwrap();
+    g(&["add", "."]);
+    g(&["commit", "-qm", "init"]);
+    // Already modified before the verify runs: `git status --porcelain` is ` M f.txt` and stays so.
+    std::fs::write(dir.join("f.txt"), "one\ntwo\n").unwrap();
+    let mut n = tab_child("vvoid");
+    n["cwd"] = json!(dir);
+    // The command appends to that same file: content changes, porcelain does not.
+    let cmd = format!("printf 'three\\n' >> '{}/f.txt'", dir.display());
+    let t = ok(
+        &rt,
+        "agent.task",
+        json!({"from": "boss9", "new": n, "task": "do it", "verify": {"command": cmd}}),
+    )["task"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    until("delivered", || {
+        screen(&rt, "vvoid").contains("got: Task").then_some(())
+    });
+    report(&rt, &sock, "vvoid", &t, "done");
+    let row = await_rt(&rt, &t, 15000);
+    assert_eq!(row["verify"]["ran"], true, "{row}");
+    assert!(
+        row["verify"]["void"].is_string(),
+        "a content change to an already-modified file must void the verification: {row}"
+    );
+}
+
 #[test]
 fn a_finished_task_wakes_an_idle_orchestrator_with_metadata_only() {
     let rt = Runtime::new();

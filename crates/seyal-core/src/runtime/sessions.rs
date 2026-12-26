@@ -741,7 +741,14 @@ impl Runtime {
             return;
         }
         for (id, s) in sessions {
-            if !s.is_login_shell() || !s.has_exited() || self.agent_of_session(id).is_some() {
+            // An engine-thread panic marks the session exited (SYS-05) though the child shell may
+            // still be running: never auto-close it — that would kill a live shell and drop the
+            // fault record (`core.health` reads it only while the session is in the table).
+            if !s.is_login_shell()
+                || !s.has_exited()
+                || s.engine_fault().is_some()
+                || self.agent_of_session(id).is_some()
+            {
                 continue;
             }
             let clean = matches!(s.exit_info(), Some((0, None)));
@@ -1040,6 +1047,15 @@ impl Runtime {
         for id in &gone {
             self.end_session(id);
         }
+    }
+
+    /// Drops any undo entry whose pane holds `session`, WITHOUT ending the session: used when the
+    /// session has been made visible again (`pane.attach`) so the undo timer cannot reclaim a now
+    /// on-screen session.
+    pub(super) fn forget_undo_for_session(&self, session: &str) {
+        self.undo_closed
+            .locked()
+            .retain(|c| c.pane.session != session);
     }
 
     pub(super) fn expire_closed(&self) {

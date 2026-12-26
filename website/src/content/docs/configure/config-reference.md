@@ -7,7 +7,7 @@ description: Find configuration keys and inspect the values your runtime uses.
 
 Run `seyal --ctl settings.list` to see each setting’s current value, type, description and default. The development response also includes allowed values (`allowed`) and a TOML example (`example`). (**Not in release 2026.12.16**)
 
-Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to omit settings whose source is the built-in default. The [example TOML](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml) lists the settings supported in release 2026.12.16.
+Run `seyal --ctl config print` to inspect the configuration. Add `--changed` to omit settings whose source is the built-in default. The [example TOML](https://github.com/seyal-org/seyal/blob/795f3d59/docs/config.example.toml) lists the settings supported in release 2026.12.16.
 
 ## All settings
 

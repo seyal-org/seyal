@@ -1052,22 +1052,31 @@ impl Runtime {
     }
 }
 
-/// What a blocked agent is asking, for whoever must decide: the last lines of its screen
-/// (masked, bounded) and how to answer. It is never answered for the person.
-pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
-    const LINES: usize = 14;
+/// The meaningful lines of a blocked screen, oldest-last: non-empty, non-separator, masked and
+/// bounded to 200 characters each. `limit` caps how many of the most recent are kept.
+pub(crate) fn prompt_lines(screen: &str, limit: usize) -> Vec<String> {
     let mut tail: Vec<String> = screen
         .lines()
         .rev()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.chars().all(|c| matches!(c, '─' | '━' | '-' | '═')))
-        .take(LINES)
+        .take(limit)
         .map(|l| manifest::redact(l).0.chars().take(200).collect())
         .collect();
     tail.reverse();
+    tail
+}
+
+/// How many lines of a blocked prompt are shown to the person (the digest that binds an answer
+/// covers more than this — see `shown_prompt`).
+pub(crate) const BLOCKED_PROMPT_LINES: usize = 14;
+
+/// What a blocked agent is asking, for whoever must decide: the last lines of its screen
+/// (masked, bounded) and how to answer. It is never answered for the person.
+pub(crate) fn blocked_prompt(screen: &str, rule: Option<&str>) -> Value {
     json!({
         "rule": rule,
-        "lines": tail,
+        "lines": prompt_lines(screen, BLOCKED_PROMPT_LINES),
         "answer": "Seyal never answers this for you: ask the person, or let them answer in the agent's own pane (agent.focus). agent.blocked lists what can be answered safely.",
     })
 }

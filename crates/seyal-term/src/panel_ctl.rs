@@ -649,9 +649,14 @@ impl App {
     }
 
     fn load_files_with_root(&mut self, dir: String, allowed: Option<String>) {
+        // The focused pane's own folder widens the allowlist only when Core places it on this
+        // machine and the process table vouches for it (SEC: an OSC 7 path a remote host claims
+        // must never silently extend `files.roots`). `allowed` is the folder the person already
+        // confirmed through "allow this folder", so it is always carried.
         let roots = self
             .panels
             .focused_row()
+            .filter(|row| row.cwd_trusted_as_root())
             .into_iter()
             .flat_map(|row| [row.cwd.as_ref(), row.repo.as_ref()])
             .flatten()

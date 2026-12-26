@@ -29,6 +29,25 @@ pub fn tighten_dir(dir: &Path) -> std::io::Result<()> {
 /// The largest state file read whole (a larger one is treated as unreadable and left untouched).
 pub const MAX_STATE_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Refuses a state-store body the loader could not read back. A file over [`MAX_STATE_BYTES`] is
+/// `InvalidData` to [`read_bounded`], so writing one would be silent data loss at the next start:
+/// the store would load empty and frozen while the change that caused it is gone. Serializers of
+/// a whole-file JSON store (the ones whose readers pass `MAX_STATE_BYTES`) call this before the
+/// write, so instead the previous, readable file is kept, the save fails loudly
+/// (`core.health.write_failures`), and memory stays the source of truth (F07) until the store is
+/// small enough to persist again. The write and read caps thus stay consistent.
+pub fn check_state_size(len: usize) -> std::io::Result<()> {
+    if len as u64 > MAX_STATE_BYTES {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!(
+                "state store body is {len} bytes, over the {MAX_STATE_BYTES}-byte cap the loader reads"
+            ),
+        ));
+    }
+    Ok(())
+}
+
 /// A point in an atomic write where a fault can be injected (F11). The order is the order of
 /// the steps: create the temp file, write it, sync it, rename it over the target, sync the
 /// directory, and remove the temp file after a failure.

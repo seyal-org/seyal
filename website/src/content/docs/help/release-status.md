@@ -17,12 +17,12 @@ Verified on Apple Silicon macOS by running the released app.
 
 | Capability | What we verified, and the evidence |
 | --- | --- |
-| Shells that survive the window | A shell variable set before ending the window process was still set after reopening. After the service was stopped, the layout returned with fresh shells. See the [quick start](/start/quick-start/) and [recovery](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/recovery.md). |
-| Workspaces, tabs, splits, Changes panel, settings | Created and split through the same actions the window uses, and the Changes panel showed a Git diff. Appearance, sidebar, and pane-header settings changed and validated. The key table is covered by unit tests. A person has not re-typed every shortcut on the released build. See the [keys](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/term-keys.md) and [panels](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/panels.md) references. |
+| Shells that survive the window | A shell variable set before ending the window process was still set after reopening. After the service was stopped, the layout returned with fresh shells. See the [quick start](/start/quick-start/) and [recovery](https://github.com/seyal-org/seyal/blob/795f3d59/docs/recovery.md). |
+| Workspaces, tabs, splits, Changes panel, settings | Created and split through the same actions the window uses, and the Changes panel showed a Git diff. Appearance, sidebar, and pane-header settings changed and validated. The key table is covered by unit tests. A person has not re-typed every shortcut on the released build. See the [keys](https://github.com/seyal-org/seyal/blob/795f3d59/docs/term-keys.md) and [panels](https://github.com/seyal-org/seyal/blob/795f3d59/docs/panels.md) references. |
 | CLI | `actions.list`, `session.list`, `config path`, `config check`, `core.health`, `settings.list`, and `keys.list` all ran against the released app. See the [CLI reference](/reference/cli/). |
-| Terminal compatibility | Byte-exact input and replies, hostile streams, and real programs. See [compatibility](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/compat.md) and the [macOS results](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/compat-results-macos.md). |
-| GPU renderer | Apple M5 Pro on Metal. No other adapter has been run. See the [baseline](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/baseline-perf.md). |
-| Local security boundary | Owner-only local socket, scoped tokens, and MCP off until you grant it. See [security](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/security.md) and [MCP permissions](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/mcp-permissions.md). Not run for this page: MCP calls against the released app. |
+| Terminal compatibility | Byte-exact input and replies, hostile streams, and real programs. See [compatibility](https://github.com/seyal-org/seyal/blob/795f3d59/docs/compat.md) and the [macOS results](https://github.com/seyal-org/seyal/blob/795f3d59/docs/compat-results-macos.md). |
+| GPU renderer | Apple M5 Pro on Metal. No other adapter has been run. See the [baseline](https://github.com/seyal-org/seyal/blob/795f3d59/docs/baseline-perf.md). |
+| Local security boundary | Owner-only local socket, scoped tokens, and MCP off until you grant it. See [security](https://github.com/seyal-org/seyal/blob/795f3d59/docs/security.md) and [MCP permissions](https://github.com/seyal-org/seyal/blob/795f3d59/docs/mcp-permissions.md). Not run for this page: MCP calls against the released app. |
 
 ## Experimental
 
@@ -53,4 +53,4 @@ Present in the release, but with limited or no verification. Don’t depend on t
 
 ## Planned
 
-Designed but not built: an agent platform with orchestration and monitored runs. The repository’s [status page](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/status.md) tracks planned work.
+Designed but not built: an agent platform with orchestration and monitored runs. The repository’s [status page](https://github.com/seyal-org/seyal/blob/795f3d59/docs/status.md) tracks planned work.

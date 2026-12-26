@@ -183,6 +183,31 @@ fn automation_cannot_send_as_another_agent_or_zero_the_failure_count() {
     assert_eq!(person["consecutive_failures"], 0, "{person}");
 }
 
+/// A dispatch.policy call that is refused after it would have set auto mode must not leave auto
+/// mode live in memory: the change is uncommitted, yet auto_tick reads live memory.
+#[test]
+fn a_refused_auto_policy_change_leaves_the_mode_unchanged() {
+    let r = Runtime::new();
+    // May set dispatch policy (admin) but may not approve unattended launches (no control).
+    let mut c = Caller::full();
+    c.scopes = ["read", "input", "task", "admin"]
+        .map(String::from)
+        .to_vec();
+    let e = access::with_caller(Some(c), || {
+        r.call(
+            "dispatch.policy",
+            json!({"mode": "auto", "confirm": true, "preset": {"kind": "standin"}}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(e.code, "denied", "{}", e.message);
+    assert_eq!(
+        ok(&r, "dispatch.status", json!({}))["policy"]["mode"],
+        "manual",
+        "a refused change must not leave auto mode live"
+    );
+}
+
 fn repo(name: &str) -> PathBuf {
     let d = std::env::temp_dir().join(format!("sytwf-{}-{name}", std::process::id()));
     let _ = common::remove_own(&d);

@@ -279,10 +279,16 @@ impl App {
     /// running would be lost, with Stop focused because ending everything is what was asked for;
     /// with only idle shells it just ends them.
     pub(super) fn request_end_all(&mut self) {
-        let running = self
-            .rt
-            .call("session.running", json!({}))
-            .unwrap_or_default();
+        // A busy or failed read is not "nothing is running": stopping everything on it would end
+        // running programs the person never saw a chance to keep. Say so and stop nothing.
+        let Some(running) = self.read_running() else {
+            self.result = Some((
+                "Could not check what is running, so nothing was stopped".into(),
+                Instant::now(),
+            ));
+            self.force_dirty = true;
+            return;
+        };
         if running["items"].as_array().is_none_or(Vec::is_empty) {
             self.launch_action("app.quit_all".into(), json!({"confirm": true}));
             return;

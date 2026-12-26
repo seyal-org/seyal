@@ -158,11 +158,22 @@ impl State {
                 assigned = true;
             }
         }
-        let next = profiles
+        let mut next = profiles
             .iter()
             .filter_map(|p| p.id.strip_prefix('h')?.parse::<u64>().ok())
             .max()
             .unwrap_or(0);
+        // Host ids are never reused: a grant can name a host id, so a freed id (a removed host)
+        // must not later reach a newly-added host. The high-water mark in the meta file only ever
+        // grows, so a restart continues past every id ever issued, not just the ones still present.
+        if let Some(d) = &dir
+            && let Ok(b) =
+                crate::private::read_bounded(&d.join(META_FILE), crate::private::MAX_STATE_BYTES)
+            && let Ok(hw) = serde_json::from_slice::<Value>(&b)
+            && let Some(hw) = hw["next_id"].as_u64()
+        {
+            next = next.max(hw);
+        }
         let uid = current_uid();
         let ctl = ctl_base(uid).join(format!(
             "{}-{}",
@@ -248,8 +259,11 @@ impl State {
         if let Ok(b) = serde_json::to_vec_pretty(&h.profiles) {
             // Durable (synced before the rename), like the other stores. The version marker goes
             // first: a build that cannot read it still finds `hosts.json` as it always was.
-            self.write_meta(d);
-            let r = crate::private::write_durable(&d.join("hosts.json"), &b);
+            self.write_meta(d, h.next);
+            // Refuse a file the loader could not read back (over MAX_STATE_BYTES): keep the
+            // previous, readable hosts.json rather than one that loads empty at the next start.
+            let r = crate::private::check_state_size(b.len())
+                .and_then(|()| crate::private::write_durable(&d.join("hosts.json"), &b));
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
         }
@@ -269,18 +283,19 @@ impl State {
         }
     }
 
-    /// Writes `hosts.meta.json` once: the store version and which profile fields a sync may carry
-    /// (`profile::SYNCABLE_FIELDS`) and which stay on this machine. Deleting it undoes nothing
-    /// else: `hosts.json` keeps the full profiles in the format older builds read.
-    fn write_meta(&self, d: &Path) {
+    /// Writes `hosts.meta.json`: the store version, which profile fields a sync may carry
+    /// (`profile::SYNCABLE_FIELDS`) and which stay on this machine, and the host-id high-water mark
+    /// `next_id`. Rewritten on each save so the high-water mark keeps up; `next` is monotonic (a
+    /// removed host never lowers it), so a freed id is never reissued. Deleting it undoes nothing
+    /// else: `hosts.json` keeps the full profiles in the format older builds read (they recompute
+    /// the next id from the present profiles, which can reuse a freed id — so the file is kept).
+    fn write_meta(&self, d: &Path, next: u64) {
         let f = d.join(META_FILE);
-        if f.exists() {
-            return;
-        }
         let meta = serde_json::json!({
             "version": STORE_VERSION,
             "syncable": super::profile::SYNCABLE_FIELDS,
             "machine_local": super::profile::MACHINE_LOCAL_FIELDS,
+            "next_id": next,
         });
         if let Ok(b) = serde_json::to_vec_pretty(&meta) {
             let _ = crate::private::write_durable(&f, &b);
@@ -314,7 +329,12 @@ impl State {
                     .map(|_| alt)
                     .map_err(|e| format!("{first}; fallback {e}"))
             })?;
-        reap_stale_masters(made.parent().unwrap_or(&made), &made);
+        // Only sweep our own shared control base, never an arbitrary parent such as `/tmp`: the
+        // fallback directory above lives directly under `/tmp`, whose siblings are not ours.
+        let base = ctl_base(current_uid());
+        if made.parent() == Some(base.as_path()) {
+            reap_stale_masters(&base, &made);
+        }
         Ok(self.ctl_live.get_or_init(|| made))
     }
 
@@ -377,9 +397,11 @@ fn io_note(dir: &Path, e: std::io::Error) -> std::io::Error {
 
 /// Ends masters a dead daemon left behind (they run detached, `ControlPersist`): every sibling
 /// `<pid>-<id>` directory of `base` whose pid is gone and that holds control sockets gets
-/// `ssh -O exit` on each socket, then is removed. The request needs no destination and no
-/// process id, so a reused pid cannot make it end the wrong process. Only private directories
-/// of ours are touched.
+/// `ssh -O exit` on each socket, then has its own `.sock`/`.err` files removed and is removed only
+/// if nothing else was in it (never a recursive delete). The request needs no destination and no
+/// process id, so a reused pid cannot make it end the wrong process. `base` is always Seyal's own
+/// control base (see `ctl_dir`), and only our own control artefacts are ever deleted: a directory
+/// holding anything we did not create is left in place.
 fn reap_stale_masters(base: &Path, own: &Path) {
     use std::os::unix::fs::MetadataExt;
     let Ok(rd) = std::fs::read_dir(base) else {
@@ -406,7 +428,8 @@ fn reap_stale_masters(base: &Path, own: &Path) {
         }
         for f in std::fs::read_dir(&path).into_iter().flatten().flatten() {
             let sock = f.path();
-            if sock.extension().is_some_and(|x| x == "sock") {
+            let ext = sock.extension().and_then(|x| x.to_str());
+            if ext == Some("sock") {
                 // census: host.disconnect (a master an earlier run left behind)
                 let mut c = crate::childenv::command(ssh::program());
                 c.args(["-o", "BatchMode=yes", "-o"])
@@ -414,8 +437,14 @@ fn reap_stale_masters(base: &Path, own: &Path) {
                     .args(["-O", "exit", "--", "seyal-stale-master"]);
                 let _ = crate::remote::run(c, None, Duration::from_secs(5));
             }
+            // Only our own control artefacts (sockets and their error logs) are removed; anything
+            // else is left, so a directory we did not create stays.
+            if matches!(ext, Some("sock" | "err")) {
+                let _ = std::fs::remove_file(&sock);
+            }
         }
-        let _ = std::fs::remove_dir_all(&path);
+        // Never a recursive delete: remove the directory only if our own files were all it held.
+        let _ = std::fs::remove_dir(&path);
     }
 }
 
@@ -531,6 +560,36 @@ mod tests {
         reap_stale_masters(&base, &base.join("own"));
         assert!(!dead.exists());
         assert!(live.exists());
+        let _ = crate::test_support::remove_own(&base);
+    }
+
+    /// EXT-04 (hardening): the sweep removes only our own control artefacts and never recursively
+    /// deletes a directory that holds anything we did not create.
+    #[test]
+    fn a_directory_with_foreign_content_is_never_recursively_deleted() {
+        let base = root("sweep-foreign");
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let dead = base.join("999999999-xyz");
+        std::fs::create_dir(&dead).unwrap();
+        std::fs::write(dead.join("h1.sock"), b"").unwrap();
+        std::fs::write(dead.join("h1.err"), b"").unwrap();
+        // A file we did not create (a dead pid collided with someone else's directory name).
+        std::fs::write(dead.join("important.txt"), b"keep me").unwrap();
+        reap_stale_masters(&base, &base.join("own"));
+        assert!(
+            dead.exists(),
+            "a directory with foreign content must survive"
+        );
+        assert!(!dead.join("h1.sock").exists(), "our own socket is cleaned");
+        assert!(
+            !dead.join("h1.err").exists(),
+            "our own error log is cleaned"
+        );
+        assert_eq!(
+            std::fs::read(dead.join("important.txt")).unwrap(),
+            b"keep me",
+            "the foreign file is left untouched"
+        );
         let _ = crate::test_support::remove_own(&base);
     }
 }

@@ -178,25 +178,18 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             {
                 let mut g = rt.teamwork_file().edit()?;
                 let pol = &mut g.dispatch.policy;
-                if let Some(mode) = p["mode"].as_str() {
-                    if !matches!(mode, "manual" | "pull" | "auto") {
+                // Every check that can fail runs BEFORE any field is written: a refused call must
+                // not leave a half-applied change — above all `mode = auto` — live in memory (which
+                // `auto_tick` would then act on) just because the edit was never committed.
+                let new_mode = match p["mode"].as_str() {
+                    Some(m) if !matches!(m, "manual" | "pull" | "auto") => {
                         return Err(err("invalid_params", "mode is manual|pull|auto"));
                     }
-                    if mode == "auto" && p["confirm"] != true {
-                        return Err(err(
-                            "confirm_required",
-                            "automatic dispatch starts agents unattended; repeat with confirm:true",
-                        ));
-                    }
-                    if mode == "auto" && pol.preset.is_none() && p["preset"].is_null() {
-                        return Err(err(
-                            "invalid_params",
-                            "auto mode needs an approved preset {kind, argv?}",
-                        ));
-                    }
-                    pol.mode = mode.into();
-                }
-                if !p["preset"].is_null() {
+                    other => other,
+                };
+                let new_preset: Option<Value> = if p["preset"].is_null() {
+                    None
+                } else {
                     let kind = p["preset"]["kind"].as_str().unwrap_or("");
                     if !crate::agent::valid_name(kind) {
                         return Err(err(
@@ -204,14 +197,30 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                             "preset.kind must be a short lowercase name",
                         ));
                     }
-                    pol.preset = Some(json!({"kind": kind, "argv": p["preset"]["argv"]}));
+                    Some(json!({"kind": kind, "argv": p["preset"]["argv"]}))
+                };
+                // The mode and preset this call would leave in effect.
+                let eff_mode = new_mode.unwrap_or(pol.mode.as_str());
+                let eff_preset = new_preset.as_ref().or(pol.preset.as_ref());
+                if new_mode == Some("auto") && p["confirm"] != true {
+                    return Err(err(
+                        "confirm_required",
+                        "automatic dispatch starts agents unattended; repeat with confirm:true",
+                    ));
+                }
+                if eff_mode == "auto" && eff_preset.is_none() {
+                    return Err(err(
+                        "invalid_params",
+                        "auto mode needs an approved preset {kind, argv?}",
+                    ));
                 }
                 // Unattended launches are bound to the exact preset confirmed here, by a caller
                 // who could start that agent themselves; any other preset needs confirming again.
-                if pol.mode == "auto"
-                    && let Some(preset) = pol.preset.clone()
+                let mut new_auto_approved: Option<String> = None;
+                if eff_mode == "auto"
+                    && let Some(preset) = eff_preset
                 {
-                    let d = crate::runtime::families::digest("agent.start", &preset);
+                    let d = crate::runtime::families::digest("agent.start", preset);
                     if pol.auto_approved.as_deref() != Some(&d) {
                         if p["confirm"] != true {
                             return Err(err(
@@ -225,8 +234,35 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                                 "approving automatic dispatch needs scope control",
                             ));
                         }
-                        pol.auto_approved = Some(d);
+                        new_auto_approved = Some(d);
                     }
+                }
+                let new_quiet = if let Some(q) = p["quiet_hours"].as_object() {
+                    let (a, b) = (
+                        q.get("start_hour").and_then(Value::as_u64),
+                        q.get("end_hour").and_then(Value::as_u64),
+                    );
+                    match (a, b) {
+                        (Some(a), Some(b)) if a < 24 && b < 24 => Some(Some((a, b))),
+                        _ => {
+                            return Err(err(
+                                "invalid_params",
+                                "quiet_hours: start_hour and end_hour in 0-23",
+                            ));
+                        }
+                    }
+                } else {
+                    None
+                };
+                // Everything validated: apply.
+                if let Some(mode) = new_mode {
+                    pol.mode = mode.into();
+                }
+                if let Some(preset) = new_preset {
+                    pol.preset = Some(preset);
+                }
+                if let Some(d) = new_auto_approved {
+                    pol.auto_approved = Some(d);
                 }
                 for (k, f) in [
                     ("max_total", &mut pol.max_total),
@@ -237,20 +273,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                         *f = n.clamp(1, 16);
                     }
                 }
-                if let Some(q) = p["quiet_hours"].as_object() {
-                    let (a, b) = (
-                        q.get("start_hour").and_then(Value::as_u64),
-                        q.get("end_hour").and_then(Value::as_u64),
-                    );
-                    pol.quiet = match (a, b) {
-                        (Some(a), Some(b)) if a < 24 && b < 24 => Some((a, b)),
-                        _ => {
-                            return Err(err(
-                                "invalid_params",
-                                "quiet_hours: start_hour and end_hour in 0-23",
-                            ));
-                        }
-                    };
+                if let Some(q) = new_quiet {
+                    pol.quiet = q;
                 }
                 if let Some(a) = p["ask_first"].as_array() {
                     pol.ask_first = a
@@ -502,43 +526,59 @@ fn tick(rt: &Arc<Runtime>, now: u64) -> Value {
             .take(24)
             .collect::<String>()
     );
-    let fail = |why: String| {
+    // `cleaned_up` reports the truth: an agent that could not be closed (a just-started one may
+    // already be blocked, which refuses a close without confirm) is a leak, not a clean failure.
+    let fail = |why: String, cleaned_up: bool| {
         {
             let mut g = rt.teamwork_file().d.locked();
             g.dispatch.policy.consecutive_failures += 1;
-            g.dispatch
-                .launched
-                .push(json!({"task": tid, "agent": null, "at_ms": now, "failed": why}));
+            g.dispatch.launched.push(
+                json!({"task": tid, "agent": null, "at_ms": now, "failed": why, "cleaned_up": cleaned_up}),
+            );
         }
         rt.teamwork_file().save();
-        json!({"launched": null, "failed": why, "cleaned_up": true})
+        json!({"launched": null, "failed": why, "cleaned_up": cleaned_up})
     };
     let mut start = json!({"name": name, "kind": preset["kind"]});
     if preset["argv"].is_array() {
         start["argv"] = preset["argv"].clone();
     }
     if let Err(e) = rt.call("agent.start", start) {
-        return fail(format!("start: {}", e.code));
+        // Nothing was created yet.
+        return fail(format!("start: {}", e.code), true);
     }
-    // From here a failure removes what was created: the claim and the agent.
+    // From here a failure removes what was created: the claim and the agent. The close carries
+    // confirm so a just-started agent that is already working or blocked is actually ended.
     if let Err(e) = rt.call(
         "task.claim",
         json!({"id": tid, "holder": name, "ttl_ms": 3_600_000}),
     ) {
-        let _ = rt.call("agent.close", json!({"agent": name}));
-        return fail(format!("claim: {}", e.code));
+        let closed = rt
+            .call("agent.close", json!({"agent": name, "confirm": true}))
+            .is_ok();
+        return fail(format!("claim: {}", e.code), closed);
     }
     if let Err(e) = rt.call("agent.prompt", json!({"agent": name, "text": task["prompt"].as_str().filter(|s| !s.is_empty()).unwrap_or(task["title"].as_str().unwrap_or("")), "force": false})) {
-        let _ = rt.call("task.release", json!({"id": tid, "holder": name}));
-        let _ = rt.call("agent.close", json!({"agent": name}));
-        return fail(format!("prompt: {}", e.code));
+        // cleaned_up is true only if BOTH the claim was released and the agent closed; a released
+        // claim with a stuck agent, or a closed agent with a leaked claim, is not a clean failure.
+        let released = rt
+            .call("task.release", json!({"id": tid, "holder": name}))
+            .is_ok();
+        let closed = rt
+            .call("agent.close", json!({"agent": name, "confirm": true}))
+            .is_ok();
+        return fail(format!("prompt: {}", e.code), released && closed);
     }
-    rt.teamwork_file()
-        .d
-        .locked()
-        .dispatch
-        .launched
-        .push(json!({"task": tid, "agent": name, "at_ms": now}));
+    {
+        let mut g = rt.teamwork_file().d.locked();
+        // A successful launch does NOT clear consecutive_failures: failures (launch or
+        // outcome-reported) persist until an approve-scoped dispatch.resume clears them (HNB-10).
+        // Clearing them here would also erase outcome-reported failures that a plain caller of
+        // dispatch.tick must not be able to clear.
+        g.dispatch
+            .launched
+            .push(json!({"task": tid, "agent": name, "at_ms": now}));
+    }
     rt.teamwork_file().save();
     rt.emit("dispatch.launched", json!({"task": tid, "agent": name}));
     json!({"launched": {"task": tid, "agent": name}})
@@ -653,7 +693,9 @@ fn publish_confirm(rt: &Arc<Runtime>, p: &Value) -> CallResult {
                     "protected or unusual branch names are refused",
                 ));
             }
-            let url = git(&dir, &["remote", "get-url", remote])
+            // The effective *push* destination (`pushurl`/`url.*.pushInsteadOf`), which is where
+            // publish.push actually sends; the fetch URL could differ and would mislead.
+            let url = git(&dir, &["remote", "get-url", "--push", remote])
                 .map_err(|_| err("not_found", format!("no remote {remote}")))?
                 .trim()
                 .to_string();
@@ -763,10 +805,10 @@ fn publish_push(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             "HEAD moved since it was confirmed; confirm again",
         ));
     }
-    if git(&c.dir, &["remote", "get-url", &remote])?.trim() != url {
+    if git(&c.dir, &["remote", "get-url", "--push", &remote])?.trim() != url {
         return Err(err(
             "stale",
-            "the remote's URL changed since it was confirmed",
+            "the remote's push URL changed since it was confirmed",
         ));
     }
     if let Some(g) = crate::agents::attrib::status(rt, &c.dir)?

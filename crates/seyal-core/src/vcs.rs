@@ -9,6 +9,10 @@ type R<T> = Result<T, String>;
 
 pub(crate) const MAX_DIFF: usize = 256 * 1024;
 
+/// Cap for the small `.git` pointer/`HEAD` files read directly: they are a line or two, and a
+/// repository a stranger controls must not be able to make this read hang or grow unbounded.
+const GIT_META_CAP: u64 = 4096;
+
 /// The repository a directory belongs to and its checked-out branch, read from `.git` directly:
 /// nothing the repository defines is run. A detached head shows its short commit.
 pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
@@ -20,7 +24,10 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         let git_dir = if meta.is_dir() {
             dot
         } else if meta.is_file() {
-            let text = std::fs::read_to_string(&dot).ok()?;
+            // A repository is a tree a stranger may control: a `.git` that is a symlink to
+            // `/dev/zero` or a FIFO must never be read through (it would hang or exhaust memory).
+            let text = crate::private::read_regular(&dot, GIT_META_CAP)
+                .and_then(|b| String::from_utf8(b).ok())?;
             let target = text.lines().next()?.strip_prefix("gitdir:")?.trim();
             let target = Path::new(target);
             if target.is_absolute() {
@@ -31,7 +38,8 @@ pub(crate) fn repo_of(dir: &Path) -> Option<(PathBuf, String)> {
         } else {
             continue;
         };
-        let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
+        let head = crate::private::read_regular(&git_dir.join("HEAD"), GIT_META_CAP)
+            .and_then(|b| String::from_utf8(b).ok())?;
         let head = head.trim();
         let branch = match head.strip_prefix("ref: ") {
             Some(r) => r.strip_prefix("refs/heads/").unwrap_or(r).to_string(),
@@ -170,13 +178,22 @@ pub(crate) fn baseline_of(path: &Path, baseline: Option<&str>) -> R<String> {
     match baseline {
         Some(b) => resolve(path, b),
         None => {
+            // Prefer the baseline recorded for this EXACT path (path-authoritative). The
+            // `refs/seyal/base/<name>` ref is keyed by the worktree's creation name, so two
+            // worktrees whose paths share a folder basename but were created with different
+            // names would resolve to the same ref and diff against the wrong commit. Fall back
+            // to the basename-derived ref (older worktrees with no recorded baseline), then HEAD.
             let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            git(
-                path,
-                &["rev-parse", &format!("refs/seyal/base/{name}")],
-                None,
-            )
-            .or_else(|_| git(path, &["rev-parse", "HEAD"], None))
+            crate::vcs::worktree::recorded_baseline(path)
+                .ok_or_else(|| "no recorded baseline".to_string())
+                .or_else(|_| {
+                    git(
+                        path,
+                        &["rev-parse", &format!("refs/seyal/base/{name}")],
+                        None,
+                    )
+                })
+                .or_else(|_| git(path, &["rev-parse", "HEAD"], None))
         }
     }
 }
@@ -251,6 +268,21 @@ impl Drop for TempIndex {
 pub(crate) fn snapshot_tree(path: &Path) -> R<String> {
     let root = root_of(path).map_err(|e| e.to_string())?;
     let idx = TempIndex::new("index").map_err(|e| e.to_string())?;
+    // Seed the private index from the user's real index before `git add -A`. An empty index would
+    // (1) apply ignore rules to tracked files, so a tracked file that also matches `.gitignore` is
+    // dropped from the snapshot — it then shows as deleted in a review and is never restored — and
+    // (2) carry no stat cache, so every file is re-hashed on every review, checkpoint and restore.
+    // The user's index is only read, never written; the copy goes into our own private index.
+    let real = git(&root, &["rev-parse", "--git-path", "index"], None)?;
+    let real = PathBuf::from(&real);
+    let real = if real.is_absolute() {
+        real
+    } else {
+        root.join(real)
+    };
+    if real.exists() {
+        std::fs::copy(&real, &idx.idx).map_err(|e| format!("seed index: {e}"))?;
+    }
     git(&root, &["add", "-A"], Some(&idx.idx))?;
     git(&root, &["write-tree"], Some(&idx.idx))
 }
@@ -502,6 +534,35 @@ mod tests {
         d
     }
 
+    /// SEC-021 residual: a repository a stranger controls must not make `repo_of` hang or grow
+    /// unbounded. A `.git/HEAD` that is a symlink to `/dev/zero`, or a FIFO, is refused (read
+    /// bounded, never followed into a device, never blocking on a pipe).
+    #[test]
+    fn repo_of_never_reads_a_volatile_head_through() {
+        let d = crate::test_support::root().join(format!("syvhead{}-{}", std::process::id(), {
+            static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        }));
+        let _ = crate::test_support::remove_own(&d);
+        let git = d.join(".git");
+        fs::create_dir_all(&git).unwrap();
+        // HEAD -> /dev/zero: following it would read without end; O_NOFOLLOW refuses the link.
+        std::os::unix::fs::symlink("/dev/zero", git.join("HEAD")).unwrap();
+        assert_eq!(repo_of(&d), None, "a /dev/zero HEAD link was read through");
+        // HEAD a FIFO: opening it blocks with no writer; O_NONBLOCK and the regular-file check
+        // refuse it. (Skipped where the platform cannot make a FIFO.)
+        fs::remove_file(git.join("HEAD")).unwrap();
+        let made = std::process::Command::new("mkfifo")
+            .arg(git.join("HEAD"))
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if made {
+            assert_eq!(repo_of(&d), None, "a FIFO HEAD was opened");
+        }
+        let _ = crate::test_support::remove_own(&d);
+    }
+
     #[test]
     fn worktree_changes_checkpoint_restore_and_safe_remove() {
         let r = repo();
@@ -613,6 +674,40 @@ mod tests {
             !r.join("secret.env").exists(),
             "the file the agent added at the root is removed"
         );
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn a_tracked_file_that_matches_gitignore_is_still_snapshotted() {
+        let r = repo();
+        // Track a file, then add an ignore rule that matches it: it stays tracked, so every
+        // snapshot must keep it (an empty private index would drop it as "ignored").
+        fs::write(r.join("build.log"), "one\n").unwrap();
+        git(&r, &["add", "build.log"], None).unwrap();
+        fs::write(r.join(".gitignore"), "*.log\n").unwrap();
+        commit_all(&r);
+        // A review against HEAD must not report it deleted, and the snapshot tree must contain it.
+        let c = changes(&r, Some("HEAD")).unwrap();
+        assert!(
+            !c.files
+                .iter()
+                .any(|(f, s)| f == "build.log" && s.starts_with('D')),
+            "tracked-but-ignored file wrongly shown deleted: {:?}",
+            c.files
+        );
+        let tree = snapshot_tree(&r).unwrap();
+        assert!(
+            git(&r, &["ls-tree", "-r", "--name-only", &tree], None)
+                .unwrap()
+                .lines()
+                .any(|l| l == "build.log"),
+            "snapshot tree is missing the tracked-but-ignored file"
+        );
+        // A checkpoint/restore round-trip keeps its content rather than treating it as deleted.
+        let cp = checkpoint_create(&r, "withlog").unwrap();
+        fs::write(r.join("build.log"), "two\n").unwrap();
+        checkpoint_restore(&r, &cp).unwrap();
+        assert_eq!(fs::read_to_string(r.join("build.log")).unwrap(), "one\n");
         let _ = crate::test_support::remove_own(r);
     }
 
@@ -771,6 +866,154 @@ mod tests {
         assert!(safety.starts_with("pre-restore"));
         assert_eq!(fs::read_to_string(r.join("a.txt")).unwrap(), "one\n");
         assert!(!r.join("z-agent.txt").exists());
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn restore_preview_flags_a_non_ascii_ignored_file_it_would_overwrite() {
+        let r = repo();
+        let name = "café.conf";
+        fs::write(r.join(name), "tracked\n").unwrap();
+        git(&r, &["add", name], None).unwrap();
+        commit_all(&r);
+        let cp = checkpoint_create(&r, "base").unwrap();
+        // Untrack and ignore it; the working copy now holds the user's own content.
+        git(&r, &["rm", "--cached", name], None).unwrap();
+        fs::write(r.join(".gitignore"), format!("{name}\n")).unwrap();
+        fs::write(r.join(name), "user edits\n").unwrap();
+        commit_all(&r);
+        let pv = worktree::restore_preview(&r, &cp).unwrap();
+        assert!(
+            pv.excluded_conflicts.iter().any(|f| f == name),
+            "a non-ASCII ignored file a restore would overwrite must be reported (got {:?}); without -z its quoted name never matches the file on disk",
+            pv.excluded_conflicts
+        );
+        let e = worktree::restore_checked(&r, &cp, &[]).unwrap_err();
+        assert!(e.starts_with("excluded_overwrite"), "{e}");
+        assert_eq!(fs::read_to_string(r.join(name)).unwrap(), "user edits\n");
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn restore_preview_flags_an_ignored_parent_file_a_write_would_replace() {
+        let r = repo();
+        fs::create_dir_all(r.join("d")).unwrap();
+        fs::write(r.join("d/x.txt"), "x\n").unwrap();
+        commit_all(&r);
+        let cp = checkpoint_create(&r, "base").unwrap();
+        // Replace the directory with an ignored file of the same name holding the user's data.
+        crate::test_support::remove_own(r.join("d")).unwrap();
+        fs::write(r.join("d"), "user file\n").unwrap();
+        fs::write(r.join(".gitignore"), "/d\n").unwrap();
+        commit_all(&r);
+        let pv = worktree::restore_preview(&r, &cp).unwrap();
+        assert!(
+            pv.excluded_conflicts.iter().any(|f| f == "d/x.txt"),
+            "a write whose parent is an ignored file that would be replaced must be flagged (got {:?})",
+            pv.excluded_conflicts
+        );
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn list_matches_provenance_by_path_not_basename() {
+        let r = repo();
+        let custom = r
+            .parent()
+            .unwrap()
+            .join(format!("wt-custom-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&custom);
+        let made = worktree::create(
+            &r,
+            &worktree::Create {
+                name: "feat",
+                base: None,
+                branch: None,
+                path: Some(custom.to_str().unwrap()),
+                group: None,
+                by: None,
+            },
+        )
+        .unwrap();
+        // The folder basename ("wt-custom-<pid>") differs from the worktree name ("feat").
+        let listing = worktree::list(&r, &[]).unwrap();
+        let entry = listing["worktrees"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| {
+                e["path"].as_str().and_then(|p| fs::canonicalize(p).ok())
+                    == fs::canonicalize(&made.path).ok()
+            })
+            .expect("the custom-path worktree is listed")
+            .clone();
+        assert_eq!(
+            entry["provenance"]["name"], "feat",
+            "provenance must be matched by path, not the folder basename: {entry}"
+        );
+        // The recorded baseline must also resolve by path, even after the branch advances past it.
+        fs::write(made.path.join("a.txt"), "two\n").unwrap();
+        git(&made.path, &["add", "."], None).unwrap();
+        git(
+            &made.path,
+            &[
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-qm",
+                "adv",
+            ],
+            None,
+        )
+        .unwrap();
+        let base = baseline_of(&made.path, None).unwrap();
+        assert_eq!(
+            base, made.baseline,
+            "baseline must come from the path-matched record, not the advanced HEAD"
+        );
+        assert_ne!(
+            base,
+            git(&made.path, &["rev-parse", "HEAD"], None).unwrap(),
+            "the branch advanced, so the baseline differs from HEAD"
+        );
+        worktree::remove(&r, "feat", true).unwrap();
+        let _ = crate::test_support::remove_own(&custom);
+        let _ = crate::test_support::remove_own(r);
+    }
+
+    #[test]
+    fn a_failed_create_cleans_up_and_leaves_no_half_record() {
+        let r = repo();
+        // A file sits where the new worktree's parent directory should be, so `worktree add`
+        // cannot create the checkout under it and create fails after writing its intent record.
+        let afile = r
+            .parent()
+            .unwrap()
+            .join(format!("afile-{}", std::process::id()));
+        let _ = crate::test_support::remove_own(&afile);
+        fs::write(&afile, "x").unwrap();
+        let bad = afile.join("wt");
+        let made = worktree::create(
+            &r,
+            &worktree::Create {
+                name: "halfmade",
+                base: None,
+                branch: None,
+                path: Some(bad.to_str().unwrap()),
+                group: None,
+                by: None,
+            },
+        );
+        assert!(made.is_err(), "create must fail for an unusable path");
+        let cr = fs::canonicalize(&r).unwrap();
+        assert!(
+            !cr.join(".git/seyal/worktrees/halfmade.json").exists(),
+            "a failed create must not leave its intent record behind"
+        );
+        assert!(!bad.exists(), "no checkout directory should remain");
+        let _ = fs::remove_file(&afile);
         let _ = crate::test_support::remove_own(r);
     }
 

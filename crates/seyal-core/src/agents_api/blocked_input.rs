@@ -32,6 +32,38 @@ impl Runtime {
         Ok(())
     }
 
+    /// Bulk session-input actions that inject or submit text and so would merge with, or send, a
+    /// person's unsent draft. `session.send_text`, `session.type_text` and `session.send_key` call
+    /// [`Runtime::guard_session_input`] in their own handlers; these five bypassed it —
+    /// `session.paste` because `scripting::intercept` short-circuits its core handler, the rest
+    /// because their handlers never called it — so an automated caller could write over a draft
+    /// through them (#374). Guarding them here, before dispatch, closes all five at once.
+    const DRAFT_GUARDED: &'static [&'static str] = &[
+        "session.paste",
+        "session.insert_path",
+        "session.paste_image",
+        "session.run",
+        "pane.broadcast_text",
+    ];
+
+    /// Applies the session-input draft guard to the bulk-input actions that did not already carry
+    /// it, using the same [`Runtime::guard_session_input`] the other input actions use (identical
+    /// caller skip, blocked-dialog exception and `person_draft` refusal). A person is never held.
+    pub(crate) fn refuse_person_draft(
+        &self,
+        _caller: &Caller,
+        method: &str,
+        p: &Value,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        if !Self::DRAFT_GUARDED.contains(&method) {
+            return Ok(());
+        }
+        for sid in self.raw_input_targets(method, p) {
+            self.guard_session_input(&sid)?;
+        }
+        Ok(())
+    }
+
     /// The sessions an action types into; empty for any other action.
     fn raw_input_targets(&self, method: &str, p: &Value) -> Vec<String> {
         match method {

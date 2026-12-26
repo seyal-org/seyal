@@ -134,10 +134,18 @@ impl ScreenFollower {
             .cache
             .retain(|(s, _)| sessions.contains(s));
         self.shared.changed.notify_all();
-        if !added.is_empty()
-            && let Ok(mut client) = (self.shared.connect)()
-        {
-            let _ = poll(&self.shared, &mut client, &added, 0);
+        // A new session is fetched at once so it need not wait for the poll already in flight, but
+        // on a thread of its own: connecting can block, and `follow` runs on the window thread,
+        // which must never stall on the network.
+        if !added.is_empty() {
+            let shared = Arc::clone(&self.shared);
+            let _ = std::thread::Builder::new()
+                .name("screen-prefetch".into())
+                .spawn(move || {
+                    if let Ok(mut client) = (shared.connect)() {
+                        let _ = poll(&shared, &mut client, &added, 0);
+                    }
+                });
         }
     }
 
@@ -345,6 +353,7 @@ fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64)
             .collect()
     };
     let epoch = *shared.epoch.locked();
+    let started = std::time::Instant::now();
     let answer = client.call_checked(
         "screen.sync",
         json!({"version": VERSION, "epoch": epoch, "sessions": held, "wait_ms": wait_ms}),
@@ -394,8 +403,14 @@ fn poll(shared: &Shared, client: &mut Client, sessions: &[String], wait_ms: u64)
     }
     if changed {
         (shared.wake)();
-    } else if answer["frames"].as_array().is_none_or(Vec::is_empty) {
-        // Only `gone` sessions came back: they answer at once, so do not spin on them.
+    } else if answer["frames"].as_array().is_none_or(Vec::is_empty)
+        && started.elapsed() < Duration::from_millis(wait_ms / 2 + 1)
+    {
+        // The service should hold an idle poll open for `wait_ms`. When it did, re-poll at once so
+        // no latency is added to the first output after idle (that path is `elapsed >= wait_ms/2`,
+        // not this branch). This branch is only the early-return case -- e.g. a `gone`-only result
+        // for a session the window still wants, which the service answers immediately and would
+        // otherwise spin on -- so damp it at ~10 polls/s; a gone session has no output to delay.
         std::thread::sleep(Duration::from_millis(100));
     }
     Ok(answer["pending"].as_bool().unwrap_or(false))

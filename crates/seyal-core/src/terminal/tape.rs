@@ -33,6 +33,11 @@ pub(crate) const MAX_VARS: usize = 64;
 pub(crate) const MAX_VALUE: usize = 4096;
 pub(crate) const MAX_INCLUDE_DEPTH: usize = 3;
 pub(crate) const MAX_INCLUDES: usize = 20;
+/// Hard cap on the total bytes argument substitution may produce across the whole tape.
+/// Variable references multiply: a 4 KB value repeated across the tape and its includes can
+/// blow past a gigabyte (a DoS reachable from the `read`-scoped `tape.parse`). Charging every
+/// produced byte against one shared budget refuses the tape before any large buffer is built.
+pub(crate) const MAX_EXPANDED: usize = 4 * 1024 * 1024;
 
 /// Caller-supplied inputs: variables (win over `set`) and named include texts.
 #[derive(Default)]
@@ -116,8 +121,30 @@ fn expand(b: &[char], i: &mut usize, vars: &BTreeMap<String, String>) -> Result<
         .ok_or_else(|| format!("undefined variable {name}"))
 }
 
-/// Splits `word args...`; quoted arguments decode escapes.
-fn args(rest: &str, vars: &BTreeMap<String, String>) -> Result<Vec<Vec<u8>>, String> {
+/// Splits `word args...`; quoted arguments decode escapes. Every byte produced is charged against
+/// `budget` (shared across the whole tape) so variable substitution cannot amplify a small tape
+/// into an unbounded allocation.
+fn args(
+    rest: &str,
+    vars: &BTreeMap<String, String>,
+    budget: &mut usize,
+) -> Result<Vec<Vec<u8>>, String> {
+    // Charges `n` produced bytes against the shared budget, refusing (and spending the rest, so
+    // the caller stops early) once more than `MAX_EXPANDED` bytes of output would be built.
+    let charge = |budget: &mut usize, n: usize| -> Result<(), String> {
+        match budget.checked_sub(n) {
+            Some(left) => {
+                *budget = left;
+                Ok(())
+            }
+            None => {
+                *budget = 0;
+                Err(format!(
+                    "tape argument expansion exceeds the {MAX_EXPANDED}-byte limit"
+                ))
+            }
+        }
+    };
     let mut out = vec![];
     let b: Vec<char> = rest.chars().collect();
     let mut i = 0;
@@ -136,11 +163,14 @@ fn args(rest: &str, vars: &BTreeMap<String, String>) -> Result<Vec<Vec<u8>>, Str
                     '"' => break,
                     '$' if b.get(i) == Some(&'{') => {
                         i -= 1;
-                        v.extend(expand(&b, &mut i, vars)?.into_bytes());
+                        let s = expand(&b, &mut i, vars)?;
+                        charge(budget, s.len())?;
+                        v.extend(s.into_bytes());
                     }
                     '\\' => {
                         let e = *b.get(i).ok_or("bad escape")?;
                         i += 1;
+                        charge(budget, 1)?;
                         match e {
                             'n' => v.push(b'\n'),
                             'r' => v.push(b'\r'),
@@ -158,7 +188,10 @@ fn args(rest: &str, vars: &BTreeMap<String, String>) -> Result<Vec<Vec<u8>>, Str
                             _ => return Err(format!("unknown escape \\{e}")),
                         }
                     }
-                    c => v.extend(c.to_string().as_bytes()),
+                    c => {
+                        charge(budget, c.len_utf8())?;
+                        v.extend(c.to_string().as_bytes());
+                    }
                 }
             }
             out.push(v);
@@ -166,8 +199,11 @@ fn args(rest: &str, vars: &BTreeMap<String, String>) -> Result<Vec<Vec<u8>>, Str
             let mut v = String::new();
             while i < b.len() && !b[i].is_whitespace() {
                 if b[i] == '$' && b.get(i + 1) == Some(&'{') {
-                    v.push_str(&expand(&b, &mut i, vars)?);
+                    let s = expand(&b, &mut i, vars)?;
+                    charge(budget, s.len())?;
+                    v.push_str(&s);
                 } else {
+                    charge(budget, b[i].len_utf8())?;
                     v.push(b[i]);
                     i += 1;
                 }
@@ -191,6 +227,8 @@ struct St<'a> {
     stack: Vec<String>,
     locked: HashSet<String>,
     full: bool,
+    /// Bytes of argument output still allowed across the whole tape (see `MAX_EXPANDED`).
+    expand_budget: usize,
 }
 
 pub(crate) fn parse_with(text: &str, opts: &Opts) -> Tape {
@@ -229,6 +267,7 @@ pub(crate) fn parse_with(text: &str, opts: &Opts) -> Tape {
         stack: vec![],
         locked: opts.vars.keys().cloned().collect(),
         full: false,
+        expand_budget: MAX_EXPANDED,
     };
     run_text(&mut t, &mut st, text, "", 0);
     if !st.header && !text.trim().is_empty() && t.errors.is_empty() {
@@ -251,10 +290,16 @@ fn run_text(t: &mut Tape, st: &mut St, text: &str, src: &str, depth: usize) {
             continue;
         }
         let (word, rest) = l.split_once(char::is_whitespace).unwrap_or((l, ""));
-        let a = match args(rest, &t.vars) {
+        let a = match args(rest, &t.vars, &mut st.expand_budget) {
             Ok(a) => a,
             Err(e) => {
                 t.errors.push((n, ctx(src, e)));
+                // The expansion budget is shared across the tape; once it is spent no further
+                // statement can produce output, so stop rather than re-reporting every line.
+                if st.expand_budget == 0 {
+                    st.full = true;
+                    return;
+                }
                 continue;
             }
         };
@@ -441,7 +486,11 @@ fn quote(b: &[u8]) -> String {
             0x1b => s.push_str("\\e"),
             b'\\' => s.push_str("\\\\"),
             b'"' => s.push_str("\\\""),
-            c if c < 0x20 || c == 0x7f => s.push_str(&format!("\\x{c:02x}")),
+            // `${` starts a variable reference on replay, so a literal `$` must be escaped.
+            b'$' => s.push_str("\\$"),
+            // Escape controls and every non-ASCII byte: `c as char` would map 0x80..=0xff to a
+            // Latin-1 code point and re-encode it as multi-byte UTF-8, corrupting the round trip.
+            c if !(0x20..0x7f).contains(&c) => s.push_str(&format!("\\x{c:02x}")),
             c => s.push(c as char),
         }
     }
@@ -514,6 +563,60 @@ mod tests {
                 .any(|e| e.1.contains("more than"))
         );
         assert!(parse("").errors.is_empty());
+    }
+
+    #[test]
+    fn expansion_is_bounded_and_refused_before_allocating() {
+        // A tiny tape whose argument would expand past the budget is refused, not allocated.
+        let value = "a".repeat(MAX_VALUE); // 4 KiB
+        let refs = MAX_EXPANDED / MAX_VALUE + 2; // enough `${A}` to cross the budget
+        let mut src = format!("tape 1\nset A \"{value}\"\ntype \"");
+        src.push_str(&"${A}".repeat(refs));
+        src.push_str("\"\n");
+        assert!(
+            src.len() < MAX_TEXT,
+            "crafted tape stays small: {}",
+            src.len()
+        );
+        let t = parse(&src);
+        assert!(
+            t.errors
+                .iter()
+                .any(|(_, m)| m.contains("expansion exceeds")),
+            "expected an expansion-limit error, got {:?}",
+            t.errors
+        );
+    }
+
+    #[test]
+    fn render_round_trips_non_ascii_and_dollar() {
+        // A recorded tape must reproduce non-ASCII bytes and literal `${` on replay (not corrupt
+        // them or trigger variable expansion).
+        let items = vec![
+            Recorded {
+                at_ms: 0,
+                bytes: "café ${HOME}".as_bytes().to_vec(),
+                typed: true,
+                secret: false,
+            },
+            Recorded {
+                at_ms: 10,
+                bytes: vec![0xe2, 0x9c, 0x93, b'\r'],
+                typed: false,
+                secret: false,
+            },
+        ];
+        let text = render(&items);
+        let t = parse(&text);
+        assert!(t.errors.is_empty(), "{:?} / {text}", t.errors);
+        match &t.steps[0].op {
+            Op::Type(s) => assert_eq!(s.as_bytes(), "café ${HOME}".as_bytes()),
+            other => panic!("expected type, got {other:?}"),
+        }
+        match &t.steps[1].op {
+            Op::Send(b) => assert_eq!(b, &vec![0xe2, 0x9c, 0x93, b'\r']),
+            other => panic!("expected send, got {other:?}"),
+        }
     }
 
     #[test]

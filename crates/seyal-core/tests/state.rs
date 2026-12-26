@@ -304,11 +304,15 @@ fn core_stop_flags_are_checked_in_process() {
     assert!(rt.restart_requested());
     let r = rt.call("core.stop", json!({"restore": false})).unwrap();
     assert_eq!(r["restore_next_start"], false);
+    // One-shot (STATE-010): the setting stays on and a marker suppresses only the next start.
+    let got = rt.call("settings.get", json!({"key": "core.restore"}));
+    assert_eq!(got.unwrap()["value"], "on");
+    assert!(dir.join("restore-skip").exists());
     assert_eq!(
-        rt.call("settings.get", json!({"key":"core.restore"}))
-            .unwrap()["value"],
-        "off"
+        rt.cold_restore()["skipped"],
+        "restore suppressed for this start (restore:false)"
     );
+    assert!(!dir.join("restore-skip").exists());
     assert!(state.exists());
     rt.call("core.stop", json!({"discard": true, "confirm": "discard"}))
         .unwrap();

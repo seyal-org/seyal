@@ -106,6 +106,8 @@ impl App {
             worktree_retry: None,
             #[cfg(test)]
             fail_running_read: false,
+            #[cfg(test)]
+            fail_reads: false,
             undo_toast: None,
             pending_undo: None,
             copy_sessions: Vec::new(),

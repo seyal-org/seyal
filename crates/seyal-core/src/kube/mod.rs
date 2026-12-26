@@ -599,7 +599,7 @@ impl Runtime {
             front::remove(&file);
             return Err(err("not_found", "the new pane ended before it started"));
         }
-        self.call("pane.focus", json!({"pane": pane}))?;
+        self.kube_focus(&pane)?;
         Ok(
             json!({"pane": pane, "session": session, "context": ctx.name,
             "namespace": a.namespace.or(ctx.namespace), "kubeconfig_front": file,
@@ -652,7 +652,13 @@ impl Runtime {
                 .and_then(|t| t.focus.clone());
             (ws.map(|w| w.id.clone()), focus)
         };
-        match (focus, tab) {
+        // The pane/tab/workspace creation is the kube action's own mechanism, not something the
+        // caller chose: the caller was already authorized for this kube action on its context at
+        // the gate. A context-limited grant or an approved call names no panes, so these
+        // pane-targeted nested calls would otherwise fail the target gate; run them as the runtime,
+        // exactly like pane.new and remote.open_session do for their spawn steps. The grant is kept
+        // attributed, so the session this opens is the grant's and ends when the grant is revoked.
+        crate::access::as_embedding_keeping_grant(|| match (focus, tab) {
             (Some(pane), false) => {
                 let mut a = json!({"pane": pane, "dir": dir, "env": env});
                 if let Some(argv) = argv {
@@ -674,7 +680,14 @@ impl Runtime {
                 }
                 self.call("tab.create", a)
             }
-        }
+        })
+    }
+
+    /// Focuses a pane as a step of a kube action already authorized on its context: the caller may
+    /// be limited to a context (and so unable to address a pane directly), so this runs as the
+    /// runtime, like the pane-creation steps of [`Runtime::kube_spawn`].
+    pub(crate) fn kube_focus(self: &Arc<Self>, pane: &str) -> CallResult {
+        crate::access::as_embedding(|| self.call("pane.focus", json!({"pane": pane})))
     }
 }
 
@@ -791,6 +804,48 @@ mod tests {
         assert_eq!(e.code, "busy", "{}", e.message);
         assert!(!d.join("state").join("kube").exists(), "nothing written");
         drop(held);
+        let _ = crate::test_support::remove_own(&d);
+    }
+
+    /// CONN-012: a caller limited to a kube context (a context-limited grant, or a person-approved
+    /// call, both of which name no panes) can open a pane on an allowed context — the pane spawn is
+    /// the action's own step and must not fail the pane-target gate. A context it lacks is refused.
+    #[test]
+    fn a_context_limited_caller_can_open_a_pane_on_its_allowed_context() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = crate::test_support::unique_dir("kube-ctxgrant");
+        std::fs::create_dir_all(d.join("state")).unwrap();
+        let kubectl = d.join("kubectl");
+        std::fs::write(
+            &kubectl,
+            "#!/bin/sh\necho '{\"contexts\":[{\"name\":\"dev\",\"context\":{}}],\"current-context\":\"dev\"}'\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&kubectl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rt = Runtime::with_state(Some(d.join("state").join("layout.json")));
+        rt.call(
+            "settings.set",
+            json!({"key": "kube.kubectl_path", "value": kubectl.to_str().unwrap()}),
+        )
+        .unwrap();
+        let mut caller = crate::access::Caller::full();
+        caller.scopes = vec!["control".into()];
+        caller.kube_contexts = Some(vec!["dev".into()]);
+        let r = crate::access::with_caller(Some(caller.clone()), || {
+            rt.call("kube.open_pane", json!({"context": "dev"}))
+        });
+        assert!(r.is_ok(), "context-limited open was refused: {:?}", r.err());
+        // A context the caller does not include is still refused at the gate.
+        let mut other = caller;
+        other.kube_contexts = Some(vec!["prod".into()]);
+        let e = crate::access::with_caller(Some(other), || {
+            rt.call("kube.open_pane", json!({"context": "dev"}))
+        })
+        .unwrap_err();
+        assert!(
+            matches!(e.code.as_str(), "missing_scope" | "denied"),
+            "{e:?}"
+        );
         let _ = crate::test_support::remove_own(&d);
     }
 

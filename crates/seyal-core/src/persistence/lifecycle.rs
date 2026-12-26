@@ -263,6 +263,17 @@ impl Runtime {
     /// Restore missing panes after a daemon restart. An authorized recovery choice starts a new
     /// program. Other panes get fresh login shells under their saved session IDs.
     pub fn cold_restore(self: &Arc<Self>) -> Value {
+        // One-shot suppression left by `core.stop {restore:false}` / `--no-restore`: consume it
+        // (whether or not we would otherwise restore) so only THIS start skips restore and every
+        // later start restores normally. Removing it is the whole consume; a missing marker (the
+        // common case) and a missing state directory both leave `suppress_once` false.
+        let suppress_once =
+            self.st.dir.as_ref().is_some_and(|d| {
+                std::fs::remove_file(d.join(crate::runtime::RESTORE_SKIP)).is_ok()
+            });
+        if suppress_once {
+            return json!({"restored": [], "skipped": "restore suppressed for this start (restore:false)"});
+        }
         let on = self
             .settings
             .locked()
@@ -462,12 +473,19 @@ impl Runtime {
                     }
                 }
                 if a.restore == Some(false) {
-                    let seq = {
-                        let mut s = self.settings.locked();
-                        s.values.insert("core.restore".into(), json!("off"));
-                        s.save()
-                    };
-                    self.flush_settings(seq);
+                    // One-shot: suppress restore at the NEXT start only (STATE-010; `--no-restore`
+                    // "do not recreate the saved layout at the next start"). Leave the persisted
+                    // `core.restore` setting alone — turning it off here would disable restore for
+                    // every later start too. A marker in the state directory is consumed by the
+                    // next `cold_restore`. If the marker cannot be written, restore (the safe
+                    // default) simply happens next start; `core.health.write_failures` shows it.
+                    if let Some(d) = self.st.dir.as_ref() {
+                        let r = crate::private::write_durable(
+                            &d.join(crate::runtime::RESTORE_SKIP),
+                            b"",
+                        );
+                        self.st.note_side_write(crate::runtime::RESTORE_SKIP, &r);
+                    }
                 }
                 if a.discard {
                     // Frozen first, under the layout write lock: a save still waiting for it sees

@@ -6,7 +6,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Stdio,
@@ -169,6 +169,10 @@ fn tree_digest(dir: &Path, dest: Option<&Path>) -> Result<String, String> {
     Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
+/// A `plugin.pane` program ready to run: the private copy's root (removed when the pane is gone),
+/// or `None` for an inline plugin that runs its approved argv with no copy, and the argv to start.
+type StagedPane = (Option<PathBuf>, Vec<String>);
+
 /// A private copy of a linked plugin directory whose bytes hashed to the approved digest. The
 /// program is started from the copy, so what runs is exactly what was approved; the copy is
 /// removed when this value is dropped.
@@ -284,7 +288,15 @@ pub struct PluginHost {
     hooks_running: AtomicUsize,
     logs: Mutex<HashMap<String, VecDeque<Log>>>,
     links: Mutex<HashMap<String, Link>>,
+    /// Plugins that were activated from an inline `plugin.stage` manifest rather than a linked
+    /// directory: their program argv is the reviewed-and-approved artifact itself (shown in the
+    /// activation approval), so there is no directory tree to pin. Only a plugin recorded here may
+    /// run its hooks unpinned; a directory-linked plugin that has lost its verified pin never does.
+    inline: Mutex<HashSet<String>>,
     running: AtomicUsize,
+    /// Pane id -> the private, verified copy a `plugin.pane` process runs from. The copy lives as
+    /// long as the pane; `reap_pane_copies` removes it once the pane is gone.
+    pane_copies: Mutex<HashMap<String, PathBuf>>,
     /// Bumped by `stop_all`: a plugin process that started under an older value is killed.
     epoch: AtomicUsize,
 }
@@ -310,7 +322,9 @@ impl PluginHost {
             hooks_running: AtomicUsize::new(0),
             logs: Mutex::new(HashMap::new()),
             links: Mutex::new(HashMap::new()),
+            inline: Mutex::new(HashSet::new()),
             running: AtomicUsize::new(0),
+            pane_copies: Mutex::new(HashMap::new()),
             epoch: AtomicUsize::new(0),
         }
     }
@@ -601,12 +615,119 @@ impl PluginHost {
             })
     }
 
+    /// Makes a verified private copy for a long-lived `plugin.pane` process and returns its root
+    /// and the argv remapped onto the copy. The copy lives under a `pane-*` name the stale sweep
+    /// skips, so it survives as long as the pane; `reap_pane_copies` removes it once the pane is
+    /// gone. Refuses (never runs the live bytes) when the plugin is not linked, its revision
+    /// changed, or its files no longer match what was reviewed.
+    pub(crate) fn stage_pane_copy(
+        &self,
+        name: &str,
+        argv: &[String],
+    ) -> Result<StagedPane, (&'static str, String)> {
+        use std::os::unix::fs::DirBuilderExt;
+        let (dir, revision, content) = match self.links.locked().get(name) {
+            Some(l) => (l.dir.clone(), l.revision.clone(), l.content.clone()),
+            // An inline plugin has no directory to copy or pin: its pane argv is the reviewed,
+            // approved program itself, so it runs directly with no private copy. A plugin that is
+            // neither linked nor inline (e.g. a lost link) still never runs here.
+            None if self.is_inline(name) => return Ok((None, argv.to_vec())),
+            None => {
+                let m = format!("plugin {name} is not linked; nothing was run");
+                return Err(("integrity_failed", m));
+            }
+        };
+        match read_manifest(&dir) {
+            Ok((_, rev)) if rev == revision => {}
+            _ => {
+                let m = format!(
+                    "plugin {name} changed since it was reviewed; unlink and link it again"
+                );
+                return Err(("revision_changed", m));
+            }
+        }
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let run_dir = self.root().join(name).join("run");
+        let root = run_dir.join(format!(
+            "pane-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let tree = root.join("tree");
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(&run_dir)
+            .and_then(|_| std::fs::DirBuilder::new().mode(0o700).create(&root))
+            .map_err(|e| {
+                (
+                    "integrity_failed",
+                    format!("plugin {name}: cannot copy: {e}"),
+                )
+            })?;
+        let bad = |msg: String| {
+            let _ = std::fs::remove_dir_all(&root);
+            (
+                "integrity_failed",
+                format!("plugin {name}: {msg}; nothing was run"),
+            )
+        };
+        match tree_digest(&dir, Some(&tree)) {
+            Ok(d) if d == content => {}
+            Ok(_) => return Err(bad("files differ from what was reviewed".into())),
+            Err(e) => return Err(bad(e)),
+        }
+        let mapped = argv
+            .iter()
+            .map(|a| match Path::new(a).strip_prefix(&dir) {
+                Ok(rest) => tree.join(rest).to_string_lossy().into_owned(),
+                Err(_) => a.clone(),
+            })
+            .collect();
+        Ok((Some(root), mapped))
+    }
+
+    /// Keeps a pane's private copy alive under its pane id until the pane is gone.
+    pub(crate) fn keep_pane_copy(&self, pane: &str, root: PathBuf) {
+        self.pane_copies.locked().insert(pane.to_string(), root);
+    }
+
+    /// Removes the private copies of panes that no longer exist (the pane process has ended).
+    pub(crate) fn reap_pane_copies(&self, live: impl Fn(&str) -> bool) {
+        let gone: Vec<PathBuf> = {
+            let mut m = self.pane_copies.locked();
+            let dead: Vec<String> = m.keys().filter(|p| !live(p)).cloned().collect();
+            dead.into_iter().filter_map(|p| m.remove(&p)).collect()
+        };
+        for root in gone {
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
     /// Records an activation in the plugin's history.
     pub fn note_activated(&self, name: &str) {
+        // A linked plugin runs from its verified pin; one activated from an inline manifest has no
+        // directory to pin and runs its approved argv directly. Record which this is so `run_hook`
+        // only ever runs an inline plugin unpinned.
         if let Some(l) = self.links.locked().get_mut(name) {
+            self.inline.locked().remove(name);
             let e = json!({"kind": "activated", "at_ms": crate::agents::now_ms(), "revision": l.revision, "content": l.content});
             push_history(&mut l.history, e);
+        } else {
+            self.inline.locked().insert(name.to_string());
         }
+    }
+
+    /// Forgets that `name` was an inline plugin (on unlink/removal), so a later directory link is
+    /// never mistaken for the inline one.
+    pub(crate) fn forget_inline(&self, name: &str) {
+        self.inline.locked().remove(name);
+    }
+
+    /// Whether `name` is an active inline plugin (approved argv, no directory pin). A linked or
+    /// unknown plugin is not, and its hooks never run unpinned.
+    pub(crate) fn is_inline(&self, name: &str) -> bool {
+        self.inline.locked().contains(name)
     }
 
     /// An event or startup hook run (`kind` is `hook` or `startup` in the log). True when it exited 0.
@@ -619,22 +740,37 @@ impl PluginHost {
         timeout: Duration,
         context: &[(&str, String)],
     ) -> bool {
+        let refuse = |why: String| {
+            let r = Ran {
+                status: None,
+                timed_out: false,
+                stdout: String::new(),
+                stderr: why,
+            };
+            self.log(name, "hook_refused", event, &r);
+            false
+        };
         let pin = match self.verify_pin(name) {
-            Ok(p) => p,
-            Err((_, why)) => {
-                let r = Ran {
-                    status: None,
-                    timed_out: false,
-                    stdout: String::new(),
-                    stderr: why,
-                };
-                self.log(name, "hook_refused", event, &r);
-                return false;
+            Ok(Some(p)) => Some(p),
+            // No pin: an inline plugin (approved argv, no directory) runs its argv directly; a
+            // directory-linked plugin that has lost its verified pin never runs the live bytes.
+            // Only a plugin recorded as inline at activation reaches the unpinned path, so a link
+            // that is dropped mid-run (e.g. `plugin.unlink`) is refused here, not run unpinned.
+            Ok(None) if self.is_inline(name) => None,
+            Ok(None) => {
+                return refuse(format!("plugin {name} is not linked; nothing was run"));
             }
+            Err((_, why)) => return refuse(why),
         };
         let r = self.exec_pinned(name, argv, body, timeout, context, pin);
         self.log(name, kind, event, &r);
         r.status == Some(0)
+    }
+
+    /// Whether `name` is currently linked (has a verified pin on disk). A startup or event hook of
+    /// a plugin that is not linked must never run.
+    pub(crate) fn is_linked(&self, name: &str) -> bool {
+        self.links.locked().contains_key(name)
     }
 
     /// Runs the plugin's state migration if its stored version is older than the manifest's.
@@ -701,6 +837,15 @@ pub(crate) fn settle_interrupted_installs(dir: Option<&Path>) {
     {
         for e in rd.flatten() {
             recover_install(&e.path().join("src"), &e.path().join("src.prev"));
+            // Pane copies belong to a running window; none survives a restart (plugins start
+            // inactive), so drop any that a previous run left under this plugin's `run/`.
+            if let Ok(run) = std::fs::read_dir(e.path().join("run")) {
+                for c in run.flatten() {
+                    if c.file_name().to_string_lossy().starts_with("pane-") {
+                        let _ = std::fs::remove_dir_all(c.path());
+                    }
+                }
+            }
         }
     }
 }
@@ -903,6 +1048,10 @@ impl Runtime {
                     }
                 };
                 let mut announce: Option<(&str, Value)> = None;
+                // Collected under the link lock, emitted after it is released: `self.emit` reaches
+                // plugin hooks, which take the plugin table lock, so emitting while holding the
+                // link lock would invert the table->link order `plugin.cleanup` uses and deadlock.
+                let mut revision_changed: Option<Value> = None;
                 {
                     // An update is an explicit, recorded revision change: staging above made the
                     // plugin inactive again, and it runs nothing until a person approves it.
@@ -922,10 +1071,8 @@ impl Runtime {
                                 json!({"kind": "revision_changed", "at_ms": now, "from": {"revision": r0, "content": c0},
                                     "to": {"revision": revision, "content": content}, "source": dir}),
                             );
-                            self.emit(
-                                "plugin.revision_changed",
-                                json!({"name": manifest.name, "from": c0, "to": content}),
-                            );
+                            revision_changed =
+                                Some(json!({"name": manifest.name, "from": c0, "to": content}));
                             announce = Some((
                                 "plugin.updated",
                                 json!({"name": manifest.name, "version": manifest.version, "from": c0, "to": content}),
@@ -954,6 +1101,10 @@ impl Runtime {
                         },
                     );
                 }
+                // Emitted only now that the link lock is released (see `revision_changed` above).
+                if let Some(data) = revision_changed {
+                    self.emit("plugin.revision_changed", data);
+                }
                 if let Some((kind, data)) = announce {
                     self.emit(kind, data);
                 }
@@ -973,6 +1124,7 @@ impl Runtime {
             "plugin.unlink" => {
                 let name = need(&p, "name")?;
                 let link = host.links.locked().remove(name);
+                host.forget_inline(name);
                 let (n, was_active) = {
                     let mut pl = self.px().table.locked();
                     let was_active = pl.items.iter().any(|s| s.active && s.manifest.name == name);
@@ -1010,14 +1162,17 @@ impl Runtime {
                         "plugin.cleanup deletes the plugin's state directory; repeat with confirm:true",
                     ));
                 }
-                let busy = self
+                // Read the two locks one at a time, never nested: the table guard is released
+                // before the link lock is taken, so this keeps the single table->link order and
+                // cannot deadlock against `plugin.link` (which emits only after releasing links).
+                let staged = self
                     .px()
                     .table
                     .locked()
                     .items
                     .iter()
-                    .any(|s| s.manifest.name == name)
-                    || host.links.locked().contains_key(name);
+                    .any(|s| s.manifest.name == name);
+                let busy = staged || host.links.locked().contains_key(name);
                 if busy {
                     return Err(err(
                         "conflict",
@@ -1307,6 +1462,68 @@ mod tests {
         assert_eq!(out.trim(), "approved");
         // The next run sees the changed source and refuses before anything runs.
         assert!(!host.run_hook("p", ("hook", "x"), &argv, b"", Duration::from_secs(20), &[]));
+    }
+
+    /// A hook never runs for a plugin that is not linked: with no verified pin it is refused
+    /// before the program starts, so an unpinned plugin cannot run (finding 6).
+    #[test]
+    fn a_hook_never_runs_for_an_unlinked_plugin() {
+        let d = crate::test_support::unique_dir("hook-unlinked");
+        let host = PluginHost::new(Some(d.clone()));
+        let argv = vec![
+            "/bin/sh".into(),
+            "-c".into(),
+            "echo RAN > \"$SEYAL_PLUGIN_STATE/out\"".into(),
+        ];
+        // "p" was never linked: run_hook must refuse rather than run argv straight.
+        assert!(!host.run_hook("p", ("hook", "x"), &argv, b"", Duration::from_secs(20), &[]));
+        let out = host.state_dir("p").unwrap().join("out");
+        assert!(!out.exists(), "an unlinked plugin's hook ran");
+    }
+
+    /// `plugin.pane` runs from a verified private copy, not the live directory (finding 7): argv is
+    /// remapped onto the copy, the copy sits under a `pane-*` name the stale sweep skips and
+    /// persists past the call, it is reaped once its pane is gone, and a plugin whose files changed
+    /// since review is refused.
+    #[test]
+    fn a_pane_copy_is_verified_persists_past_the_call_and_is_reaped() {
+        let d = crate::test_support::unique_dir("pane-pin");
+        let (host, src, run) = linked(&d, "#!/bin/sh\nsleep 1\n");
+        std::fs::write(src.join("plugin.json"), r#"{"name":"p","version":"1"}"#).unwrap();
+        let (_, rev) = read_manifest(&src).unwrap();
+        let content = tree_digest(&src, None).unwrap();
+        {
+            let mut l = host.links.locked();
+            let link = l.get_mut("p").unwrap();
+            link.revision = rev;
+            link.content = content;
+        }
+        let argv = vec![run.to_string_lossy().into_owned()];
+        let (root, mapped) = host.stage_pane_copy("p", &argv).expect("staged");
+        let root = root.expect("a linked plugin runs from a private copy");
+        assert!(
+            root.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("pane-"),
+            "{root:?}"
+        );
+        assert_ne!(mapped[0], argv[0], "argv was not remapped onto the copy");
+        assert!(Path::new(&mapped[0]).starts_with(&root));
+        assert!(root.exists());
+        // The hook/action stale sweep must not remove a live pane copy.
+        sweep_stale_copies(&d.join("plugins/p/run"));
+        assert!(root.exists(), "the stale sweep removed a live pane copy");
+        // It stays while its pane is open and is removed once the pane is gone.
+        host.keep_pane_copy("pane-1", root.clone());
+        host.reap_pane_copies(|p| p == "pane-1");
+        assert!(root.exists());
+        host.reap_pane_copies(|_| false);
+        assert!(!root.exists(), "a closed pane's copy was not reaped");
+        // A file changed after review is refused: the live bytes never run.
+        std::fs::write(src.join("run.sh"), "#!/bin/sh\necho EVIL\n").unwrap();
+        let e = host.stage_pane_copy("p", &argv).unwrap_err();
+        assert_eq!(e.0, "integrity_failed", "{e:?}");
     }
 
     /// A copy left by a run that was killed is swept by the next one; a fresh copy is not touched.

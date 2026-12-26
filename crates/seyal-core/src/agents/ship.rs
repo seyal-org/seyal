@@ -103,9 +103,14 @@ fn ge(e: String) -> crate::proto::ErrorBody {
 }
 
 fn digest(path: &std::path::Path) -> Result<(String, String, String), String> {
-    let head = git_out(path, &["rev-parse", "HEAD"])?;
     let por = git_out(path, &["status", "--porcelain"])?;
-    Ok((sha_hex(&[&head, &por]), head, por))
+    // The plan digest covers file *contents*, not only which paths show as changed: an edit to an
+    // already-modified file after the preview leaves `status --porcelain` identical, so a digest of
+    // only HEAD and the porcelain would commit it unseen. `gitsafe::tree_state` fingerprints HEAD
+    // plus the working-tree and untracked content, the way `publish.commit` binds its confirmation.
+    let (head, dg) =
+        crate::gitsafe::tree_state(&path.display().to_string()).map_err(|e| e.message)?;
+    Ok((dg, head, por))
 }
 
 impl Runtime {
@@ -293,7 +298,9 @@ impl Runtime {
         if !word_ok(remote_name) {
             return Err(err("invalid_params", "bad remote name"));
         }
-        let url = git_out(&path, &["remote", "get-url", remote_name])
+        // The effective *push* destination (`pushurl`/`url.*.pushInsteadOf`), which is where
+        // ship.push actually sends: binding or showing the fetch URL would mislead when they differ.
+        let url = git_out(&path, &["remote", "get-url", "--push", remote_name])
             .ok()
             .map(|u| crate::redact::strip_url_userinfo(&u));
         let numstat = git_out(&path, &["diff", "--numstat", "HEAD"]).unwrap_or_default();
@@ -753,21 +760,39 @@ impl Runtime {
             ));
         }
         let sha = f.branch_head.clone();
-        let run = |args: &[&str]| git_out(&repo, args);
+        // The merge runs the repository's own hooks (pre-merge-commit, commit-msg): the contract
+        // says they are never skipped, so it uses the publish profile and the repository must be
+        // trusted first, exactly as ship.commit and ship.push do. Recovery steps run with the read
+        // profile (they type no commit, so no hook).
+        crate::security::gittrust::require_publishable(self, &repo)?;
+        let publish = |args: &[&str]| super::git_out_publish(&repo, args);
+        let recover = |args: &[&str]| git_out(&repo, args);
         let result = match strategy {
-            "ff" => run(&["merge", "--ff-only", "--end-of-options", &sha]),
-            "merge" => run(&["merge", "--no-ff", "-m", &message, "--end-of-options", &sha]),
-            _ => run(&["merge", "--squash", "--end-of-options", &sha])
-                .and_then(|_| run(&["commit", "-q", "-m", &message])),
+            "ff" => publish(&["merge", "--ff-only", "--end-of-options", &sha]),
+            "merge" => publish(&["merge", "--no-ff", "-m", &message, "--end-of-options", &sha]),
+            _ => publish(&["merge", "--squash", "--end-of-options", &sha])
+                .and_then(|_| publish(&["commit", "-q", "-m", &message])),
         };
         if let Err(e) = result {
-            // Restore the base exactly: abort a started merge, or drop a squash's staged changes.
-            let _ = run(&["merge", "--abort"]);
-            let _ = run(&["reset", "--hard", &f.base_head]);
+            // Restore the pre-merge state. A started ff/no-ff merge has a MERGE_HEAD and is
+            // aborted, which keeps working-tree edits not involved in the merge. A squash stages
+            // its result into the index AND working tree with no MERGE_HEAD to abort; that content
+            // was never committed, so a mixed reset would leave it behind dirty for a later
+            // ship.preview/commit to pick up -- restore index and working tree to base_head.
+            let restored = if recover(&["merge", "--abort"]).is_ok() {
+                true
+            } else {
+                recover(&["reset", "--hard", "-q", &f.base_head]).is_ok()
+            };
+            let tail = if restored {
+                "and the base checkout was restored to it"
+            } else {
+                "but automatic cleanup failed -- check `git status` in the base checkout"
+            };
             return Err(err(
                 "merge_failed",
                 format!(
-                    "{}; base restored to {}",
+                    "{}; the base checkout's HEAD is unchanged at {} {tail}",
                     sanitize(&e, 1000, true),
                     f.base_head
                 ),

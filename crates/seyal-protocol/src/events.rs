@@ -250,6 +250,14 @@ impl Cursor {
             self.last = e.seq;
             out.fresh.push(e.clone());
         }
+        // A restricted consumer is shown only some events; the service still numbers the hidden
+        // ones and reports the true `last_seq`. Advance past them so the next poll resumes beyond
+        // the hidden window instead of asking for it again — which the service answers at once,
+        // leaving the consumer spinning. Only `filtered` streams skip events legitimately; an
+        // unfiltered hole stays a gap and is never skipped silently.
+        if poll.filtered && poll.last_seq > self.last {
+            self.last = poll.last_seq;
+        }
         Ok(out)
     }
 
@@ -381,6 +389,29 @@ mod tests {
         assert_eq!(c, Cursor::default(), "cursor untouched");
         assert!(c.apply_poll(&poll(&[2, 2], 2)).is_err());
         assert!(c.apply(&json!({"events": [{"seq": 2, "kind": "k"}, {"seq": 1, "kind": "k"}], "last_seq": 2})).error.is_some());
+    }
+
+    #[test]
+    fn a_filtered_consumer_advances_past_hidden_events_and_does_not_spin() {
+        // A restricted grant hides events; the cursor must still move to the service's last_seq so
+        // the next poll does not re-ask for the same hidden window (which answers at once).
+        let mut c = Cursor::default();
+        let mut visible = poll(&[2], 2);
+        visible.filtered = true;
+        c.apply_poll(&visible).unwrap();
+        assert_eq!(c.last, 2);
+        // A window where every event (3..=10) is hidden: no events, last_seq 10, filtered.
+        let hidden = EventPoll::events(vec![], 10, "b1", true);
+        let a = c.apply_poll(&hidden).unwrap();
+        assert!(a.fresh.is_empty() && !a.gap);
+        assert_eq!(c.last, 10, "cursor must pass the hidden events");
+        // An unfiltered empty result does NOT jump the cursor forward (that would be silent loss).
+        let mut u = Cursor {
+            last: 3,
+            boot: Some("b1".into()),
+        };
+        u.apply_poll(&poll(&[], 3)).unwrap();
+        assert_eq!(u.last, 3);
     }
 
     #[test]

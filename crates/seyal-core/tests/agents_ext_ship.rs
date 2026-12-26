@@ -364,6 +364,163 @@ fn shipping_is_three_confirmed_steps_bound_to_exact_revisions() {
 }
 
 #[test]
+fn ship_commit_refuses_a_stale_plan_when_an_already_modified_file_changes() {
+    let r = rt();
+    let d = repo("ship-content", &[("f.txt", "one\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join("f.txt"), "one\ntwo\n").unwrap();
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    let plan = p["plan"].as_str().unwrap().to_string();
+    let dg = p["steps"]["commit"]["confirm"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // Change the SAME already-modified file: `git status --porcelain` is unchanged (still ` M f.txt`),
+    // so a digest of only the porcelain would commit the new content unseen. The content digest
+    // catches it as a stale plan.
+    std::fs::write(d.join("f.txt"), "one\nTWO is different\n").unwrap();
+    assert_eq!(
+        code(
+            &r,
+            "ship.commit",
+            json!({"plan": plan, "confirm": dg, "message": "m"})
+        ),
+        "stale_plan"
+    );
+}
+
+#[test]
+fn ship_binds_the_push_destination_not_the_fetch_url() {
+    let r = rt();
+    let d = repo("pushurl", &[("f.txt", "1\n")]);
+    git(
+        &d,
+        &["remote", "add", "origin", "https://fetch.example/o/r.git"],
+    );
+    git(
+        &d,
+        &[
+            "remote",
+            "set-url",
+            "--push",
+            "origin",
+            "https://push.example/o/r.git",
+        ],
+    );
+    // ship.preview shows the effective push URL (where ship.push actually sends), not the fetch URL.
+    let p = ok(&r, "ship.preview", json!({"path": d}));
+    assert_eq!(p["remote"]["url"], "https://push.example/o/r.git", "{p}");
+    // publish.confirm binds the same push destination.
+    let head = git(&d, &["rev-parse", "HEAD"]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    let c = ok(
+        &r,
+        "publish.confirm",
+        json!({"dir": d, "step": "push", "revision": head, "remote": "origin", "branch": "feature"}),
+    );
+    assert_eq!(c["remote_url"], "https://push.example/o/r.git", "{c}");
+}
+
+#[test]
+fn ship_merge_runs_hooks_and_restores_the_base_on_a_hook_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let d = repo("merge-hooks", &[("f.txt", "base\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    std::fs::write(d.join("g.txt"), "g\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "feature"]);
+    git(&d, &["checkout", "-q", "main"]);
+    std::fs::write(d.join("h.txt"), "h\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "main-advances"]);
+    let base_head = git(&d, &["rev-parse", "HEAD"]);
+    // A commit-msg hook that always fails: a merge commit must run it (hooks are never skipped).
+    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+    let hook = d.join(".git/hooks/commit-msg");
+    std::fs::write(&hook, "#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let c = ok(
+        &r,
+        "ship.merge_check",
+        json!({"repo": d, "branch": "feature", "base": "main"}),
+    );
+    assert_eq!(c["clean"], true);
+    let confirm = c["confirm"].as_str().unwrap().to_string();
+    let merge = || {
+        r.call(
+            "ship.merge",
+            json!({"repo": d, "branch": "feature", "base": "main", "strategy": "merge", "message": "merge it", "confirm": confirm}),
+        )
+    };
+    // The merge runs the repository's hooks, so an untrusted repository is refused first.
+    assert_eq!(merge().unwrap_err().code, "untrusted_repository");
+    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+    // Now the commit-msg hook runs and rejects the merge; the base is left exactly as it was,
+    // without a `reset --hard` that would wipe unrelated working-tree edits.
+    let e = merge().unwrap_err();
+    assert_eq!(e.code, "merge_failed", "{}", e.message);
+    assert!(e.message.contains(&base_head), "{}", e.message);
+    assert_eq!(
+        git(&d, &["rev-parse", "HEAD"]),
+        base_head,
+        "base HEAD unchanged"
+    );
+    assert_eq!(
+        git(&d, &["status", "--porcelain"]),
+        "",
+        "no merge left in progress"
+    );
+}
+
+#[test]
+fn ship_squash_merge_leaves_no_dirty_tree_when_the_commit_hook_fails() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = rt();
+    let d = repo("squash-hooks", &[("f.txt", "base\n")]);
+    git(&d, &["checkout", "-q", "-b", "feature"]);
+    // The branch both modifies a tracked file and adds a new one, so a mixed reset would leave
+    // both staged/working (the bug); only a hard reset restores a clean tree.
+    std::fs::write(d.join("f.txt"), "base\nmore\n").unwrap();
+    std::fs::write(d.join("g.txt"), "g\n").unwrap();
+    git(&d, &["add", "."]);
+    git(&d, &["commit", "-qm", "feature"]);
+    git(&d, &["checkout", "-q", "main"]);
+    let base_head = git(&d, &["rev-parse", "HEAD"]);
+    // A commit-msg hook that always fails: the squash's `git commit` runs it and is rejected.
+    std::fs::create_dir_all(d.join(".git/hooks")).unwrap();
+    let hook = d.join(".git/hooks/commit-msg");
+    std::fs::write(&hook, "#!/bin/sh\necho rejected-by-hook >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let c = ok(
+        &r,
+        "ship.merge_check",
+        json!({"repo": d, "branch": "feature", "base": "main"}),
+    );
+    let confirm = c["confirm"].as_str().unwrap().to_string();
+    ok(&r, "git.trust", json!({"path": d, "confirm": "trust"}));
+    let e = r
+        .call(
+            "ship.merge",
+            json!({"repo": d, "branch": "feature", "base": "main", "strategy": "squash", "message": "squash it", "confirm": confirm}),
+        )
+        .unwrap_err();
+    assert_eq!(e.code, "merge_failed", "{}", e.message);
+    assert_eq!(
+        git(&d, &["rev-parse", "HEAD"]),
+        base_head,
+        "base HEAD unchanged"
+    );
+    // The squash staged content (modified f.txt + new g.txt) must be fully discarded, not left
+    // dirty in the index/working tree for a later ship.preview/commit to pick up.
+    assert_eq!(
+        git(&d, &["status", "--porcelain"]),
+        "",
+        "the failed squash left a dirty tree"
+    );
+}
+
+#[test]
 fn repo_hooks_are_listed_and_never_bypassed() {
     let r = rt();
     let d = repo("hook", &[("f.txt", "one\n")]);

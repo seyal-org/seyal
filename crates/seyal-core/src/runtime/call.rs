@@ -123,6 +123,9 @@ impl Runtime {
         if caller.trust != crate::access::Trust::Embedded || self.action_scope(method).is_some() {
             self.gate(&caller, method, &p)?;
             self.refuse_blocked_input(&caller, method, &p)?;
+            // A managed caller must not write over or submit a person's unsent draft through a
+            // bulk session-input action, as `agent.keys` is already refused (#374).
+            self.refuse_person_draft(&caller, method, &p)?;
         }
         // CONN-004: input to a protected pane, or a command on a protected host, needs a grant
         // that includes protected targets (people and approved calls are not grants).
@@ -287,13 +290,16 @@ impl Runtime {
             "session.send_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
-                self.get(&a.session)?.write_raw(a.text.into_bytes());
+                let s = self.get(&a.session)?;
+                guard_input_room(&s)?;
+                s.write_raw(a.text.into_bytes());
                 Ok(Value::Null)
             }
             "session.type_text" => {
                 let a: Text = params(p)?;
                 self.guard_session_input(&a.session)?;
                 let s = self.get(&a.session)?;
+                guard_input_room(&s)?;
                 // A token or grant is automation: its text is not a person typing.
                 if automated_caller() {
                     s.write_raw(a.text.into_bytes());
@@ -637,4 +643,18 @@ pub(crate) fn call_low(
 fn automated_caller() -> bool {
     let c = crate::access::current();
     c.is_grant() || c.restricted() || !c.has("approve")
+}
+
+/// Refuses typed input when the program's input buffer is full, so a caller learns its text was
+/// not delivered instead of the queue dropping it silently (the drop would otherwise only show up
+/// in a test-only counter). Mirrors the `busy` backpressure `try_submit` already surfaces.
+fn guard_input_room(s: &Arc<crate::session::Session>) -> Result<(), crate::proto::ErrorBody> {
+    if s.input_has_room() {
+        Ok(())
+    } else {
+        Err(err(
+            "busy",
+            "terminal input queue is full; the program is not reading its input",
+        ))
+    }
 }

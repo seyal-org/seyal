@@ -511,7 +511,9 @@ fn submodule_gitdir(sub_top: &Path) -> Option<PathBuf> {
     if m.is_dir() {
         return Some(dot);
     }
-    let t = std::fs::read_to_string(&dot).ok()?;
+    // A submodule's `.git` is a tree a stranger may control: read it bounded and never through a
+    // FIFO or device (a link to `/dev/zero` would otherwise hang or exhaust memory).
+    let t = crate::private::read_regular(&dot, 4096).and_then(|b| String::from_utf8(b).ok())?;
     let p = PathBuf::from(t.lines().next()?.strip_prefix("gitdir:")?.trim());
     Some(if p.is_absolute() { p } else { sub_top.join(p) })
 }
@@ -556,6 +558,40 @@ fn submodule_gitdirs(
         submodule_gitdirs(&sub_top, depth + 1, dirs, watch)?;
     }
     Some(())
+}
+
+/// Every config key in a `--list -z` listing must be valid UTF-8, or the read is refused.
+///
+/// A config section's subsection name can be any bytes (`[filter "\xff"]`). `--list` is decoded
+/// lossily elsewhere, so such a name becomes `filter.<U+FFFD>.clean`; the neutraliser would then
+/// set its override for that mangled key while the repository's real `clean`/`process` filter
+/// stays live and runs a program on a plain `status`/`diff`. A non-UTF-8 key also cannot be
+/// represented faithfully in a `GIT_CONFIG_KEY_n` override. We therefore fail closed on it rather
+/// than neutralise the wrong driver. Values (after the first `\n` of a record) may hold any bytes.
+fn config_keys_utf8(bytes: &[u8], with_scope: bool) -> bool {
+    let stride = if with_scope { 3 } else { 2 };
+    let fields: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
+    let mut i = 0;
+    while i + stride <= fields.len() {
+        // Only the attacker-controllable local/worktree scopes are neutralised by `parse_config`,
+        // so only those gate the refusal. A pathological non-UTF-8 key in the user's OWN
+        // global/system gitconfig must not fail-closed every repository they inspect.
+        let in_scope = if with_scope {
+            let scope = std::str::from_utf8(fields[i]).unwrap_or("");
+            scope == "local" || scope == "worktree"
+        } else {
+            true
+        };
+        if in_scope {
+            let rec = fields[i + stride - 1];
+            let key = rec.split(|&b| b == b'\n').next().unwrap_or(rec);
+            if std::str::from_utf8(key).is_err() {
+                return false;
+            }
+        }
+        i += stride;
+    }
+    true
 }
 
 fn parse_config(text: &str, with_scope: bool, dir: &Path, out: &mut LocalConfig) {
@@ -657,6 +693,11 @@ fn include_closure(dir: &Path, seeds: Vec<PathBuf>, out: &mut LocalConfig) -> Op
         ])
         .arg(&f);
         let bytes = run_config(c)?;
+        if !config_keys_utf8(&bytes, false) {
+            // A non-UTF-8 key in an included file: fail closed (see `config_keys_utf8`).
+            out.unresolvable = true;
+            return None;
+        }
         let mut part = LocalConfig {
             entries: vec![],
             files: vec![],
@@ -707,6 +748,11 @@ fn local_config(dir: &Path, layout: &Option<Layout>) -> Option<LocalConfig> {
         out.bases.push(top);
     }
     let bytes = run_config(c)?;
+    if !config_keys_utf8(&bytes, true) {
+        // A non-UTF-8 config key cannot be neutralised safely: refuse the read (see
+        // `config_keys_utf8`).
+        return None;
+    }
     parse_config(&String::from_utf8_lossy(&bytes), true, dir, &mut out);
     // Every include, followed here or not.
     include_closure(dir, out.include_targets.clone(), &mut out)?;
@@ -919,6 +965,41 @@ pub fn local_remote_runs_code(dir: &Path, remote: &str) -> Option<Vec<String>> {
     (!found.is_empty()).then_some(found)
 }
 
+/// Resolves a `core.hooksPath` to a directory the way git does for the common shapes: a leading
+/// `~/`, or a bare `~`, is the user's home; anything else is used as given, absolute or relative
+/// to the repository. `~user` is not expanded here (that needs a passwd lookup); git would expand
+/// it, so hooks under such a path are not covered by the fingerprint — a known residual gap.
+fn expand_hooks_path(p: &str, dir: &Path) -> PathBuf {
+    let home_rel = p.strip_prefix("~/").or_else(|| (p == "~").then_some(""));
+    if let Some(rest) = home_rel
+        && let Some(home) = std::env::var_os("HOME")
+    {
+        return PathBuf::from(home).join(rest);
+    }
+    let pb = PathBuf::from(p);
+    if pb.is_absolute() { pb } else { dir.join(pb) }
+}
+
+/// Reads a hook's bytes for the trust fingerprint. Unlike other repository-controlled reads this
+/// follows a symlink — git executes whatever the link points at — but only to a regular file,
+/// with the same size cap and non-blocking so a device or FIFO target cannot stall the scan.
+fn read_hook_bytes(path: &Path, cap: u64) -> Vec<u8> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(f) = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return Vec::new();
+    };
+    if !f.metadata().is_ok_and(|m| m.is_file()) {
+        return Vec::new();
+    }
+    let mut buf = Vec::new();
+    let _ = f.take(cap).read_to_end(&mut buf);
+    buf
+}
+
 /// Looks at a repository without running anything it defines.
 pub fn inspect(dir: &Path) -> Findings {
     let mut f = Findings::default();
@@ -949,8 +1030,7 @@ pub fn inspect(dir: &Path) -> Findings {
     // repository ends up using, editing a hook in either withdraws trust).
     let mut hook_dirs: Vec<PathBuf> = vec![];
     if let Some(p) = &hooks_path {
-        let p = PathBuf::from(p);
-        hook_dirs.push(if p.is_absolute() { p } else { dir.join(p) });
+        hook_dirs.push(expand_hooks_path(p, dir));
     }
     if let Some(l) = &layout {
         let d = l.common.join("hooks");
@@ -977,7 +1057,18 @@ pub fn inspect(dir: &Path) -> Findings {
                 continue;
             }
             h.update(format!("hook\0{name}\0"));
-            h.update(crate::private::read_regular(&e.path(), 8 << 20).unwrap_or_default());
+            // A hook may be a symlink (git follows it to run it). Bind the link target path into
+            // the hash so repointing the link withdraws trust, and read the resolved content
+            // (following the link) so editing the target file withdraws trust too. `read_regular`
+            // refuses to follow a link, which would otherwise hash an empty body for every
+            // symlinked hook and leave its edits invisible to the trust check.
+            if let Ok(target) = std::fs::read_link(e.path()) {
+                use std::os::unix::ffi::OsStrExt;
+                h.update(b"hooklink\0");
+                h.update(target.as_os_str().as_bytes());
+                h.update(b"\0");
+            }
+            h.update(read_hook_bytes(&e.path(), 8 << 20));
             if !f.hooks.contains(&name) {
                 f.hooks.push(name);
             }
@@ -1067,16 +1158,20 @@ fn content_stamp(p: &Path) -> [u8; 32] {
         // git's parsing is not repeated here: only the plainest content (one line without CR or
         // NUL, an optional final newline) is followed. Anything else, or a path that does not
         // resolve, is never cached: git is asked again on every read.
-        let named = match std::fs::read(p) {
-            Ok(b) => {
+        // Read the pointer bounded and never through a FIFO or device (a `commondir` that is a
+        // link to `/dev/zero`, or a FIFO, would otherwise hang or exhaust memory here). A genuinely
+        // absent file means "no pointer"; anything present but unreadable this way is treated as
+        // volatile (git is asked again) rather than cached.
+        let named = match crate::private::read_regular(p, 4096) {
+            Some(b) => {
                 let line = b.strip_suffix(b"\n").unwrap_or(&b);
                 if line.is_empty() || line.iter().any(|c| matches!(c, b'\r' | b'\n' | 0)) {
                     return volatile_stamp();
                 }
                 Some(admin.join(std::ffi::OsStr::from_bytes(line)))
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(_) => return volatile_stamp(),
+            None if p.symlink_metadata().is_err() => None,
+            None => return volatile_stamp(),
         };
         for q in [Some(admin.to_path_buf()), named] {
             match q.map(std::fs::canonicalize) {

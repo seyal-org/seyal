@@ -169,8 +169,22 @@ impl super::App {
     /// that is the first page alone.
     pub(super) fn refresh_pending(&mut self) {
         let dismissed = self.dismissed_approvals.clone();
-        let (items, total) =
-            read_pending(|o| self.call("request.list", pending_query(o)), &dismissed);
+        // A busy or failed read is not "the inbox is empty": emptying it on one would drop a
+        // pending approval from view while a slow action holds the connection (#420). Probe the
+        // first page with error awareness and keep the current inbox if it does not answer.
+        let Some(first) = self.read_ok("request.list", pending_query(0)) else {
+            return;
+        };
+        let (items, total) = read_pending(
+            |o| {
+                if o == 0 {
+                    first.clone()
+                } else {
+                    self.call("request.list", pending_query(o))
+                }
+            },
+            &dismissed,
+        );
         self.pending_total = total.max(items.len());
         self.pending_requests = items;
         self.pending_read_at = std::time::Instant::now();

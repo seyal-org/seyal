@@ -574,10 +574,13 @@ impl App {
             sheet.query = q.to_owned();
         }
         self.settings_sheet = Some(sheet);
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        // Keep the current list on a busy read rather than show an empty keybindings page (#420).
+        if let Some(bindings) = self
+            .read_ok("keys.list", json!({}))
+            .and_then(|v| v["bindings"].as_array().cloned())
+        {
+            self.key_bindings = bindings;
+        }
         self.settings_page_data();
         self.settings_homes_data(false);
         self.settings_theme_override();

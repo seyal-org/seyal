@@ -26,6 +26,106 @@ fn request(r: &Arc<Runtime>, id: &str) -> Value {
 }
 
 #[test]
+fn schedule_approve_after_a_restart_does_not_answer_a_reused_request_id() {
+    // Request ids are process-local and restart at r1; schedules persist with their stored
+    // request id. After a restart that id can name a different, unrelated pending request.
+    // schedule.approve must not blindly answer it.
+    let state = common::root().join("sched-restart.json");
+    let sid1 = {
+        let r1 = Runtime::with_state(Some(state.clone()));
+        let made = ok(
+            &r1,
+            "pane.new",
+            json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+        );
+        let s = ok(
+            &r1,
+            "schedule.add",
+            json!({"name": "first", "action": "session.close",
+                "params": {"session": made["session"]}, "every_ms": 60000}),
+        );
+        let sid = s["id"]
+            .as_str()
+            .or(s["schedule"].as_str())
+            .unwrap()
+            .to_string();
+        let listed = ok(&r1, "schedule.list", json!({}));
+        // The schedule stored a request id (r1 in this first process).
+        assert!(
+            listed[0]["request"].as_str().is_some(),
+            "schedule opened a request"
+        );
+        sid
+    }; // r1 dropped -> simulate a restart: the request store is gone, schedules persist.
+
+    let r2 = Runtime::with_state(Some(state.clone()));
+    // A fresh, unrelated schedule in the new process; its approval request takes the reused id.
+    let made2 = ok(
+        &r2,
+        "pane.new",
+        json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+    );
+    let s2 = ok(
+        &r2,
+        "schedule.add",
+        json!({"name": "second", "action": "session.close",
+            "params": {"session": made2["session"]}, "every_ms": 60000}),
+    );
+    let sid2 = s2["id"]
+        .as_str()
+        .or(s2["schedule"].as_str())
+        .unwrap()
+        .to_string();
+    let after_add = ok(&r2, "schedule.list", json!({}));
+    let req2 = after_add
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["schedule"] == sid2.as_str())
+        .and_then(|s| s["request"].as_str())
+        .expect("second schedule opened a request")
+        .to_string();
+    // The reused id collides with the first schedule's stale stored id (that is the bug scenario).
+    let req1 = after_add
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["schedule"] == sid1.as_str())
+        .and_then(|s| s["request"].as_str());
+    assert_eq!(
+        req1,
+        Some(req2.as_str()),
+        "the restart reused the request id"
+    );
+    let _ = &s2;
+
+    // Approve the FIRST (reloaded) schedule. Its stored request id collides with req2.
+    ok(&r2, "schedule.approve", json!({"id": sid1}));
+
+    // The unrelated second schedule must NOT have been approved, and its request stays pending.
+    let list = ok(&r2, "schedule.list", json!({}));
+    let s2row = list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["schedule"] == sid2.as_str())
+        .unwrap();
+    assert_ne!(
+        s2row["approved"], true,
+        "the unrelated schedule must not be approved: {s2row}"
+    );
+    let pending = ok(&r2, "request.list", json!({"status": "pending"}));
+    assert!(
+        pending
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|x| x["id"] == req2.as_str()),
+        "the unrelated request must still be pending, not answered by approving another schedule"
+    );
+}
+
+#[test]
 fn risk_is_core_computed_and_agent_text_cannot_lower_it() {
     let r = rt();
     let made = ok(

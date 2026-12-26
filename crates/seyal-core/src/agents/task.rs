@@ -733,9 +733,17 @@ impl Runtime {
         if status == "waiting" {
             let mut all_done = true;
             for dep in &ext.after {
-                match self.x_team(|i| i.tasks.get(dep).map(|t| t.status.clone())) {
-                    Some(s) if s == "done" => {}
-                    Some(s) if is_terminal(&s) => {
+                let dep_state = self.x_team(|i| {
+                    i.tasks
+                        .get(dep)
+                        .map(|t| (t.status.clone(), t.result.is_some()))
+                });
+                match dep_state {
+                    // Satisfied: `done`, a handover/delegation that reported (`result_ready`), or any
+                    // dep with a result. A delegation never reaches `done` (matching only it hung).
+                    Some((s, has_result)) if s == "done" || s == "result_ready" || has_result => {}
+                    // Ended without reporting: fail rather than wait forever on it.
+                    Some((s, _)) if is_terminal(&s) || s == "closed" || s == "parent_closed" => {
                         self.set_status(id, "dependency_failed", Some(&format!("{dep} ended {s}")));
                         return false;
                     }
@@ -953,11 +961,12 @@ impl Runtime {
             return json!({"passed": null, "ran": false,
                 "reason": "the child's working directory is not known, so nothing was checked"});
         };
+        // Content fingerprint (gitsafe::tree_state): a digest of only `status --porcelain` would
+        // miss an edit to an already-modified file and read as current after the checked code changed.
         let tree = |wt: &std::path::Path| {
-            super::git_out(wt, &["status", "--porcelain"])
+            crate::gitsafe::tree_state(&wt.display().to_string())
                 .ok()
-                .zip(super::git_out(wt, &["rev-parse", "HEAD"]).ok())
-                .map(|(s, h)| super::sha_hex(&[&h, &s]))
+                .map(|(_, fp)| fp)
         };
         let path = std::path::Path::new(dir);
         let before = tree(path);

@@ -190,6 +190,101 @@ fn closing_a_workspace_with_kept_closed_sessions_prunes_the_last_metadata_refere
 }
 
 #[test]
+fn an_engine_panic_does_not_auto_close_a_still_running_login_shell() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"mux.close_on_exit","value":"always"}),
+    )
+    .unwrap();
+    let created = rt.call("pane.new", json!({})).unwrap();
+    let session = created["session"].as_str().unwrap().to_string();
+    let pane = created["pane"].as_str().unwrap().to_string();
+    let s = rt.session(&session).expect("live session");
+    // Simulate an engine-thread panic (SYS-05): the session reads as exited with code 0, yet the
+    // child shell is still running.
+    s.inject_engine_fault("engine panicked in test");
+    assert!(s.has_exited());
+    assert_eq!(s.exit_info(), Some((0, None)), "clean-looking exit 0");
+    // The auto-close sweep (even in `always`) must leave the pane: closing it would kill the live
+    // shell and drop the fault record.
+    let snapshot: Vec<(String, std::sync::Arc<crate::session::Session>)> = rt
+        .sessions
+        .locked()
+        .iter()
+        .map(|(k, v)| (k.clone(), std::sync::Arc::clone(v)))
+        .collect();
+    rt.close_exited_panes(&snapshot, &mut std::collections::HashSet::new());
+    assert!(
+        rt.model.locked().panes.iter().any(|p| p.id == pane),
+        "the panicked shell's pane must stay open"
+    );
+    assert!(
+        rt.session(&session).is_some(),
+        "the session is kept so the fault stays recorded"
+    );
+    assert_eq!(
+        rt.session(&session).unwrap().engine_fault().as_deref(),
+        Some("engine panicked in test")
+    );
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn attaching_a_closed_pane_session_forgets_its_undo_entry() {
+    let rt = Runtime::new();
+    let a = rt
+        .call("pane.new", json!({"argv":["/bin/sh", "-c", "sleep 30"]}))
+        .unwrap();
+    let a_pane = a["pane"].as_str().unwrap().to_string();
+    let a_session = a["session"].as_str().unwrap().to_string();
+    // A second pane so closing the first leaves the tab non-empty (the session is then kept under
+    // an undo entry rather than ended).
+    let b = rt
+        .call("pane.split", json!({"pane": &a_pane, "dir":"right"}))
+        .unwrap();
+    let b_pane = b["pane"].as_str().unwrap().to_string();
+    rt.call("pane.close", json!({"pane": &a_pane, "confirm": true}))
+        .unwrap();
+    assert!(
+        rt.undo_closed
+            .locked()
+            .iter()
+            .any(|c| c.pane.session == a_session),
+        "pane.close keeps the session under an undo entry"
+    );
+    assert!(rt.session(&a_session).is_some());
+    // Bring the still-alive session back into a new pane.
+    rt.call(
+        "pane.attach",
+        json!({"session": &a_session, "pane": &b_pane, "dir":"down"}),
+    )
+    .unwrap();
+    // The undo entry must be gone, so its timer cannot reclaim the now-visible session.
+    assert!(
+        !rt.undo_closed
+            .locked()
+            .iter()
+            .any(|c| c.pane.session == a_session),
+        "attach must forget the undo entry for the re-attached session"
+    );
+    rt.expire_closed();
+    assert!(
+        rt.session(&a_session).is_some(),
+        "the re-attached session survives undo expiry"
+    );
+    assert!(
+        rt.model
+            .locked()
+            .panes
+            .iter()
+            .any(|p| p.session == a_session),
+        "its pane is still present"
+    );
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
 fn full_legacy_token_store_does_not_block_cold_restore_or_explicit_reissue() {
     let dir = crate::test_support::unique_dir("full-legacy-cold-restore");
     let rt = Runtime::with_state(Some(dir.join("layout.json")));
@@ -415,5 +510,40 @@ fn the_default_cursor_never_overrides_a_shape_the_program_chose_first() {
     assert_eq!(step("CHOSEN"), (json!("bar"), json!(true)));
     assert_eq!(step("RESET").0, json!("underline"));
     let _ = std::fs::remove_file(&answered);
+    let _ = rt.shutdown(Duration::from_secs(1));
+}
+
+#[test]
+fn send_text_surfaces_a_full_input_queue_instead_of_dropping_it() {
+    // SYS-02: when the program is not reading, typed input is refused with `busy` so the caller
+    // knows it was not delivered, rather than the queue dropping it and the action reporting ok.
+    let rt = Runtime::new();
+    let made = rt
+        .call(
+            "session.create",
+            json!({"argv": ["/bin/sh", "-c", "stty raw -echo; sleep 30"]}),
+        )
+        .unwrap();
+    let sid = made["session"].as_str().unwrap().to_string();
+    std::thread::sleep(Duration::from_millis(300));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let big = "x".repeat(8192);
+    let mut saw_busy = false;
+    while Instant::now() < deadline {
+        match rt.call("session.send_text", json!({"session": sid, "text": big})) {
+            Ok(_) => {}
+            Err(e) => {
+                assert_eq!(
+                    e.code, "busy",
+                    "unexpected error: {} / {}",
+                    e.code, e.message
+                );
+                saw_busy = true;
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(saw_busy, "send_text never surfaced the full input queue");
     let _ = rt.shutdown(Duration::from_secs(1));
 }

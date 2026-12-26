@@ -537,7 +537,7 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
         }
     };
     let result = if t.kind == "mcp" {
-        mcp_call(&t, p, &args)
+        mcp_call(&t, p, &args, &literals)
     } else {
         let argv = build_argv(&t, &args)?;
         run_cli(&t, &argv).map(|r| {
@@ -546,11 +546,15 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
                 .map(|x| x.map_err(|e| e.to_string()));
             json!({"exit": r.code, "ok": r.code == Some(0) && !r.timed_out, "timed_out": r.timed_out, "elapsed_ms": r.elapsed_ms,
                 "stdout": scrub(&r.stdout), "stderr": scrub(&r.stderr),
-                "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()),
-                "parse_error": parsed.and_then(|x| x.err()),
+                // `parsed` comes from the raw stdout, so scrub it the same way before returning it;
+                // otherwise a secret in the JSON body is handed back in the clear.
+                "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()).map(|v| crate::redact::scrub_value(v, &literals)),
+                "parse_error": parsed.and_then(|x| x.err()).map(|e| scrub(&e)),
                 "output_declared": t.output})
         })
     };
+    // Never let a secret reach a receipt note or the caller through an error message.
+    let result = result.map_err(|e| err(&e.code, scrub(&e.message)));
     match &result {
         Ok(v) if v["timed_out"] == true => done(
             "unknown",
@@ -563,6 +567,10 @@ fn call_tool(rt: &Arc<Runtime>, p: &Value) -> CallResult {
             v["exit"].as_i64().map(|x| x as i32),
             v["error"].as_str(),
         ),
+        // A write whose `tools/call` was sent but whose reply timed out or whose transport dropped
+        // may have taken effect: record it as an uncertain transport error, not a safe-to-retry
+        // failure (see `mcp_call`).
+        Err(e) if e.code == "effect_unknown" => done("transport_error", None, Some(&e.message)),
         Err(e) => done("failed", None, Some(&e.message)),
     }
     let mut v = result?;
@@ -741,7 +749,7 @@ fn check_schema(schema: &Value, args: &Value) -> Result<(), crate::proto::ErrorB
     Ok(())
 }
 
-fn mcp_call(t: &Tool, p: &Value, args: &Value) -> CallResult {
+fn mcp_call(t: &Tool, p: &Value, args: &Value, literals: &[String]) -> CallResult {
     let tool = str_arg(p, "tool")?;
     if !t.allow.iter().any(|a| a == tool) {
         return Err(err(
@@ -765,7 +773,25 @@ fn mcp_call(t: &Tool, p: &Value, args: &Value) -> CallResult {
         .map(|x| x["inputSchema"].clone())
         .ok_or_else(|| err("not_found", format!("the server does not offer {tool}")))?;
     check_schema(&schema, args)?;
-    let r = c.request("tools/call", json!({"name": tool, "arguments": args}))?;
+    // Everything above happens before the call is sent, so a timeout or dropped transport there is
+    // a plain failure. Once `tools/call` has gone out, a timeout or transport loss leaves the
+    // effect unknown (the server may have applied the write): tag it so the caller records an
+    // uncertain outcome rather than a safe-to-retry failure.
+    let r = c
+        .request("tools/call", json!({"name": tool, "arguments": args}))
+        .map_err(|e| {
+            if matches!(e.code.as_str(), "timeout" | "transport_error") {
+                err(
+                    "effect_unknown",
+                    format!(
+                        "tools/call {tool}: {} (the request was sent, so its effect is not known)",
+                        e.message
+                    ),
+                )
+            } else {
+                e
+            }
+        })?;
     let text: String = r["content"]
         .as_array()
         .into_iter()
@@ -774,13 +800,15 @@ fn mcp_call(t: &Tool, p: &Value, args: &Value) -> CallResult {
         .collect::<Vec<_>>()
         .join("\n");
     let is_error = r["isError"] == true;
+    // MCP output (success text or an error result) is untrusted and may echo a secret; scrub it
+    // and the parsed value with the same rules the CLI path uses.
     let parsed = (t.output == "json").then(|| serde_json::from_str::<Value>(text.trim()));
     Ok(
         json!({"ok": !is_error, "is_error": is_error, "timed_out": false, "elapsed_ms": started.elapsed().as_millis() as u64,
-        "stdout": clean_text(&text, OUT_CAP), "stderr": "",
+        "stdout": crate::redact::scrub(&clean_text(&text, OUT_CAP), literals), "stderr": "",
         "non_text_content": r["content"].as_array().into_iter().flatten().filter(|x| x["type"] != "text").count(),
-        "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()),
-        "parse_error": parsed.and_then(|x| x.err().map(|e| e.to_string())),
+        "parsed": parsed.as_ref().and_then(|x| x.as_ref().ok()).map(|v| crate::redact::scrub_value(v, literals)),
+        "parse_error": parsed.and_then(|x| x.err().map(|e| crate::redact::scrub(&e.to_string(), literals))),
         "protocol": init["protocolVersion"], "output_declared": t.output}),
     )
 }

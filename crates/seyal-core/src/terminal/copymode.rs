@@ -208,6 +208,20 @@ impl CopyMode {
         }
     }
 
+    /// Moves the selection anchor with the content when the viewport scrolls by `delta` rows
+    /// (positive = scrolled up toward history, so content shifts down). The cursor stays pinned to
+    /// its viewport row, but the anchor is fixed to a piece of text, so without this a scrolled
+    /// selection would copy the wrong lines. Clamped into the current `rows`.
+    pub(crate) fn shift_anchor(&mut self, delta: i64, rows: usize) {
+        if delta == 0 || rows == 0 {
+            return;
+        }
+        if let Some((r, c)) = self.anchor {
+            let nr = (r as i64 + delta).clamp(0, rows as i64 - 1) as usize;
+            self.anchor = Some((nr, c));
+        }
+    }
+
     pub(crate) fn swap_ends(&mut self) {
         if let Some(a) = self.anchor {
             self.anchor = Some((self.row, self.col));
@@ -360,6 +374,22 @@ mod tests {
             "past the top scrolls history"
         );
         assert!(m.motion(&gr, "sideways", 1).is_err());
+    }
+
+    #[test]
+    fn anchor_follows_content_when_the_view_scrolls() {
+        let mut m = CopyMode::new(0, 3);
+        m.anchor = Some((2, 1));
+        // Scroll up two rows: content shifts down, so the anchor row rises by two.
+        m.shift_anchor(2, 5);
+        assert_eq!(m.anchor, Some((4, 1)));
+        // A further scroll clamps the anchor into the viewport instead of running off the end.
+        m.shift_anchor(3, 5);
+        assert_eq!(m.anchor, Some((4, 1)));
+        // With no anchor there is nothing to move.
+        m.anchor = None;
+        m.shift_anchor(-1, 5);
+        assert_eq!(m.anchor, None);
     }
 
     #[test]

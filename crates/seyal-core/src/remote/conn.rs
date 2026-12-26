@@ -180,7 +180,10 @@ impl Runtime {
         // census: helper (its callers carry the action)
         let t = self.transport(p, to.as_secs())?;
         match t.run(cmd, input, to) {
-            Ok(o) if o.status == Some(255) => {
+            // ssh's own failure is exit 255 with nothing on stdout; a remote command that itself
+            // exits 255 prints its output and is passed through (like `settle_ssh`), so its output
+            // is not dropped and the host is not blocked as if ssh had failed.
+            Ok(o) if o.status == Some(255) && o.stdout.is_empty() => {
                 let f = ssh::classify(&o.stderr);
                 self.note_fail(&p.id, f, &o.stderr);
                 Err(fail_err(f, &o.stderr))
@@ -302,6 +305,45 @@ impl Runtime {
             Ok(())
         } else {
             Err((ssh::classify(&msg), msg.trim().to_string()))
+        }
+    }
+
+    /// Reconciles the forward listing with the managed connections behind it: a managed connection
+    /// can end on its own (an idle ControlPersist timeout, or a drop nobody has observed yet) and
+    /// take its forwards with it while our records still show them open. For each managed host that
+    /// has forwards and is marked up, this asks the local control master whether it is still there;
+    /// a gone master's forwards are dropped and the host is marked `connection_dropped`, so the
+    /// listing never shows forwards that no longer exist. `ssh -O check` talks to the local socket
+    /// only, so this runs nothing on the remote machine. `want` narrows it to one host.
+    pub(crate) fn reconcile_forwards(&self, want: Option<&str>) {
+        let Some(s) = self.rx_if_started() else {
+            return;
+        };
+        // Gather candidate host ids under the locks, then release them before any ssh check
+        // (`remote::run` requires no lock held).
+        let host_ids: Vec<String> = {
+            let f = s.fwd.locked();
+            let mut ids: Vec<String> = f
+                .items
+                .iter()
+                .filter(|x| want.is_none_or(|w| x.host_id == w))
+                .map(|x| x.host_id.clone())
+                .collect();
+            ids.sort();
+            ids.dedup();
+            ids
+        };
+        for id in host_ids {
+            let Ok(prof) = self.host(&id) else { continue };
+            if !prof.managed_control {
+                continue;
+            }
+            let up = matches!(self.rx().hosts.locked().conns.get(&id), Some(Conn::Up(_)));
+            if up && !self.master_alive(&prof) {
+                // The connection is gone; its forwards went with it (no remote cancel needed).
+                self.drop_forwards(&id, None);
+                self.note_fail(&id, Fail::Dropped, "the managed connection ended");
+            }
         }
     }
 

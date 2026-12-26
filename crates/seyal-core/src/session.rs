@@ -869,9 +869,27 @@ impl Session {
         self.shared.0.locked().fault.clone()
     }
 
+    /// Test only: simulate an engine-thread panic (SYS-05) without inducing a real one, exactly as
+    /// the engine loop's `catch_unwind` arm records it: a fault message, exited, eof, exit code 0.
+    #[cfg(test)]
+    pub(crate) fn inject_engine_fault(&self, message: &str) {
+        let mut s = self.shared.0.locked();
+        s.fault = Some(message.chars().take(256).collect());
+        s.eof = true;
+        s.exited = true;
+        s.exit.get_or_insert(0);
+    }
+
     /// Chunks of input the PTY queue refused because the program was not reading.
     pub fn input_dropped(&self) -> u64 {
         self.input_gauge.dropped()
+    }
+
+    /// Whether the PTY input queue can still accept a chunk. False means the program is not
+    /// reading and its input buffer is full, so the next write would be dropped; callers use this
+    /// to refuse input up front instead of losing it silently.
+    pub fn input_has_room(&self) -> bool {
+        self.input_gauge.has_room(1)
     }
 
     pub fn mouse(&self, event: MouseEvent) {
@@ -1186,12 +1204,14 @@ impl Session {
     /// threads are joined when the last reference is dropped.
     /// SIGHUP to the child without waiting for it (CNC-03); `terminate` follows for survivors.
     pub(crate) fn hangup(&self) {
-        if let Some(pid) = self
-            .child
-            .locked()
-            .process_id()
-            .and_then(|pid| i32::try_from(pid).ok())
-        {
+        // Check and signal under the one child mutex: a child already reaped must not be signalled,
+        // because its pid may have been recycled onto an unrelated process (as `terminate` and
+        // `prepare_rejected` already guard their own kills).
+        let mut child = self.child.locked();
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return;
+        }
+        if let Some(pid) = child.process_id().and_then(|pid| i32::try_from(pid).ok()) {
             let _ = crate::platform::sys::signal(pid, rustix::process::Signal::HUP);
         }
     }

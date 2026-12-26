@@ -202,9 +202,15 @@ impl Runtime {
         match m {
             "font.adjust" => {
                 let a: Zoom = params(p)?;
-                let current = self.call("settings.get", json!({"key": "term.font_size"}))?["value"]
-                    .as_i64()
-                    .unwrap_or(FONT_DEFAULT);
+                // Zoom from the size actually in use, which `font.resolve` reports: the explicit
+                // `term.font_size` setting, else the terminal config's `font-size`, else the
+                // default. Reading the setting alone ignored a config-set size, so a zoom in could
+                // shrink the text or jump it back to the default.
+                let current = self.call("font.resolve", json!({}))?["size"]
+                    .as_f64()
+                    .map(|n| n.round() as i64)
+                    .unwrap_or(FONT_DEFAULT)
+                    .clamp(FONT_MIN, FONT_MAX);
                 let size = zoomed_size(current, &a.step)?;
                 if size != current {
                     self.call(

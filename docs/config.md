@@ -5,7 +5,7 @@ New here? [Customize Seyal](https://seyal-org.github.io/seyal/configure/customiz
 
 **File**: `$SEYAL_CONFIG` (an absolute path), else `$XDG_CONFIG_HOME/seyal/config.toml`, else `~/.config/seyal/config.toml`
 (TOML, `version = 1`, at most 64 KiB). Every setting is one entry of
-`settings::DEFS` (`[term] font_size = 14`). See the defaults for [release 2026.12.16](https://github.com/seyal-org/seyal/blob/v2026.12.16/docs/config.example.toml)
+`settings::DEFS` (`[term] font_size = 14`). See the defaults for [release 2026.12.16](https://github.com/seyal-org/seyal/blob/795f3d59/docs/config.example.toml)
 or the [development branch](config.example.toml), whose example includes keys marked **Not in release 2026.12.16** below.
 `seyal-term --ctl config init` writes the example for your build without overwriting an existing file.
 A bad entry is reported with its line and omitted from the parsed values. Reload resets a previously applied ordinary

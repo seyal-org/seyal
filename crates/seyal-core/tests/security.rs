@@ -272,13 +272,19 @@ fn dispatch_auto_runs_only_the_preset_that_was_confirmed() {
         )
         .unwrap_err();
     assert_eq!(e.code, "confirm_required");
-    let t = rt.call("dispatch.tick", json!({})).unwrap();
-    assert!(
-        t["skipped"]
-            .as_str()
-            .is_some_and(|s| s.contains("not confirmed")),
-        "{t}"
+    // The refused swap left nothing half-applied: the policy still holds the preset that WAS
+    // confirmed (sleep 5), never the unconfirmed one — so unattended dispatch cannot act on a
+    // preset no operator confirmed.
+    let st = rt.call("dispatch.status", json!({})).unwrap();
+    assert_eq!(
+        st["policy"]["preset"]["argv"],
+        json!(["/bin/sh", "-c", "sleep 5"]),
+        "{st}"
     );
+    // With no eligible task the tick starts nothing; the unconfirmed `touch` preset never runs.
+    let t = rt.call("dispatch.tick", json!({})).unwrap();
+    assert!(t["launched"].is_null(), "{t}");
+    assert_eq!(t["skipped"], "no eligible task", "{t}");
 }
 
 // ---- 4. composed calls run with the caller's reach ----

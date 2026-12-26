@@ -27,6 +27,65 @@ pub(crate) fn holds_every_scope() -> bool {
     crate::access::acts_for_person(&crate::access::current())
 }
 
+/// A scoped grant must not reconfigure a host's identity or label through `host.edit` (CONN-004):
+/// changing the environment/label, or repointing host/user/port/proxy/agent-forwarding, would
+/// strip a protected label or aim the host at another machine and so escape the protected-target
+/// gate that otherwise refuses the grant. Only a person (or an admin-equivalent caller) may change
+/// these; a grant may still edit benign fields (tags, favorite, keepalive).
+fn reject_grant_host_reconfig(old: &Profile, new: &Profile) -> Result<(), crate::proto::ErrorBody> {
+    if crate::access::current().is_grant() {
+        // Compare the resulting profile field-by-field, not the raw params. A locked field sent
+        // as JSON null clears its value in `patch` (e.g. environment -> None strips a protected
+        // label; proxy_jump/user -> None repoints the connection), which a "key present and
+        // non-null" check would wave through. Only a field whose value actually changed is a
+        // reconfiguration; echoing a locked field back unchanged stays allowed.
+        let mut touched: Vec<&str> = Vec::new();
+        if new.host != old.host {
+            touched.push("host");
+        }
+        if new.user != old.user {
+            touched.push("user");
+        }
+        if new.port != old.port {
+            touched.push("port");
+        }
+        if new.ssh_alias != old.ssh_alias {
+            touched.push("ssh_alias");
+        }
+        if new.identity_file != old.identity_file {
+            touched.push("identity_file");
+        }
+        if new.proxy_jump != old.proxy_jump {
+            touched.push("proxy_jump");
+        }
+        if new.forward_agent != old.forward_agent {
+            touched.push("forward_agent");
+        }
+        if new.identities_only != old.identities_only {
+            touched.push("identities_only");
+        }
+        if new.environment != old.environment {
+            touched.push("environment");
+        }
+        if new.group != old.group {
+            touched.push("group");
+        }
+        if new.label != old.label {
+            touched.push("label");
+        }
+        if !touched.is_empty() {
+            return Err(err(
+                "denied",
+                format!(
+                    "a grant cannot change host connection or label fields ({}); a person must",
+                    touched.join(", ")
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
 impl Runtime {
     /// The host, token, port and copy actions; a remote action writes its one record of remote
     /// activity (`remote::audit`) when it finishes.
@@ -96,6 +155,7 @@ impl Runtime {
                 let old = self.host(need(&p, "host_id")?)?;
                 let mut new = old.clone();
                 profile::patch(&mut new, &p).map_err(|e| err("invalid_params", e))?;
+                reject_grant_host_reconfig(&old, &new)?;
                 {
                     let mut h = self.rx().edit_hosts()?;
                     if h.profiles
@@ -112,10 +172,15 @@ impl Runtime {
                     }
                     self.rx().save_hosts(&h);
                 }
+                // A changed connection identity must drop the old machine's ssh master, whose
+                // control socket is named by the host id: left in place, the repointed profile
+                // would reuse it and run on the PREVIOUS machine. This includes the `failed` state
+                // (e.g. after a drop), which can still have a lingering master; only `down` never
+                // has one.
                 let dropped = profile::connection_changed(&old, &new)
                     && matches!(
                         self.rx().hosts.locked().conns.get(&old.id),
-                        Some(Conn::Up(_))
+                        Some(Conn::Up(_) | Conn::Failed { .. })
                     );
                 if dropped {
                     self.disconnect(&old);
@@ -158,6 +223,13 @@ impl Runtime {
                     return Ok(v);
                 }
                 self.grant_kind_admit("host")?;
+                // A reconnect makes a fresh managed connection; any forward records from an earlier
+                // one are stale (their master is gone). Clear them so auto-start rules reopen
+                // instead of being skipped as if still open, and the listing shows no dead forwards
+                // (CONN-005). The old master is gone, so nothing is cancelled on the remote side.
+                if prof.managed_control {
+                    self.drop_forwards(&prof.id, None);
+                }
                 self.note_remote_activity("connection", m, &prof.id);
                 let r = if prof.managed_control {
                     let r = self.start_master(&prof, to);
@@ -251,6 +323,9 @@ impl Runtime {
             | "forward.rule_list" => self.forward_rules_call(m, p),
             "forward.socket" => self.forward_socket(&p),
             "forward.list" => {
+                // Drop records of forwards whose managed connection has since ended (an idle
+                // timeout or an unobserved drop), so the listing matches what is really open.
+                self.reconcile_forwards(p["host_id"].as_str());
                 let f = self.rx().fwd.locked();
                 let want = p["host_id"].as_str();
                 let mut out: Vec<Value> = f
@@ -467,6 +542,12 @@ impl Runtime {
                 r.map_err(|e| {
                     if e.starts_with("too_large:") {
                         return err("too_large", e.trim_start_matches("too_large: "));
+                    }
+                    // A failure the remote shell reported (a remote filesystem permission error, a
+                    // missing path) is never an ssh authentication failure, so it must not block
+                    // the whole host: surface it as a plain copy failure.
+                    if let Some(remote) = e.strip_prefix(ssh::REMOTE_FAIL) {
+                        return err("copy_failed", remote.to_string());
                     }
                     let f = ssh::classify(&e);
                     if matches!(f, Fail::Auth | Fail::HostKey) {

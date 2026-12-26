@@ -41,7 +41,7 @@ const fn spec(
 pub const SPECS: &[ActionSpec] = &[
     spec(
         "core.stop",
-        "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false turns restore-on-start off; restart:true starts it again",
+        "Stop the daemon. if_idle refuses while jobs run or screens change; discard deletes saved layout and needs confirm:\"discard\"; restore:false skips restore at the next start only (the saved layout and the core.restore setting are kept); restart:true starts it again",
         "approve",
         "{if_idle?, discard?, confirm?:'discard', restore?, restart?}",
     ),
@@ -471,6 +471,7 @@ const LAYOUT_MUTATIONS: &[&str] = &[
     "pane.terminate",
     "pane.reopen",
     "pane.detach",
+    "pane.attach",
     "pane.focus",
     "pane.zoom",
     "pane.cycle",

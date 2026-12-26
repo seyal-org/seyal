@@ -81,15 +81,27 @@ pub(crate) fn svg(s: &Screen) -> String {
             let mut e = x;
             let mut text = String::new();
             let mut skip = false;
+            // One past the last column that holds visible content. Trailing blank cells often
+            // share the run's style; stretching the trimmed text across them (textLength below)
+            // would smear the last glyphs over empty columns, so the width stops at `last`.
+            let mut last = x;
             while e < row.len() && key(&row[e]) == k {
                 let c = &row[e];
                 if std::mem::take(&mut skip) && c.text.is_empty() {
+                    // A wide glyph's trailing spacer belongs to the glyph just before it.
+                    if last == e {
+                        last = e + 1;
+                    }
                     e += 1;
                     continue;
                 }
                 skip = c.flags & WIDE != 0;
+                let visible = !c.text.trim().is_empty();
                 esc(&mut text, if c.text.is_empty() { " " } else { &c.text });
                 e += 1;
+                if visible {
+                    last = e;
+                }
             }
             if !text.trim().is_empty() {
                 let mut st = format!("fill=\"{}\"", hex(k.0));
@@ -113,7 +125,7 @@ pub(crate) fn svg(s: &Screen) -> String {
                     spans,
                     "<tspan x=\"{}\" {st} textLength=\"{}\" lengthAdjust=\"spacingAndGlyphs\">{}</tspan>",
                     x * cw,
-                    (e - x) * cw,
+                    (last - x) * cw,
                     text.trim_end()
                 );
             }
@@ -271,6 +283,28 @@ mod tests {
         let v = svg(&screen());
         assert!(v.starts_with("<svg ") && v.contains("&lt;") && !v.contains("<A"));
         assert!(v.contains("fill=\"#ff0000\"") && v.contains("fill=\"#00005a\""));
+    }
+
+    #[test]
+    fn svg_does_not_stretch_a_run_across_trailing_blanks() {
+        let fg = Rgb(10, 20, 30);
+        let bg = Rgb(0, 0, 0);
+        let mut row = vec![cell("H", fg, bg), cell("i", fg, bg)];
+        row.extend((0..4).map(|_| cell(" ", fg, bg)));
+        let s = Screen {
+            cols: 6,
+            foreground: fg,
+            background: bg,
+            rows: vec![row],
+            ..Default::default()
+        };
+        let v = svg(&s);
+        assert!(v.contains(">Hi</tspan>"), "{v}");
+        // Two visible cells at 8px each; the four trailing blanks must not widen the run.
+        assert!(
+            v.contains("textLength=\"16\"") && !v.contains("textLength=\"48\""),
+            "run should span only the visible text: {v}"
+        );
     }
 
     #[test]

@@ -298,6 +298,9 @@ pub fn write_with(
         "revision": revision, "model": model}),
     )
     .map_err(std::io::Error::other)?;
+    // Refuse a layout the loader could not read back (over MAX_STATE_BYTES): keep the previous,
+    // readable file rather than write one that loads empty and frozen at the next start.
+    crate::private::check_state_size(body.len())?;
     if let Ok(old) = crate::private::read_bounded(file, crate::private::MAX_STATE_BYTES)
         && old != body
         && serde_json::from_slice::<Value>(&old).is_ok()

@@ -527,6 +527,74 @@ fn a_handed_off_runtime_never_writes_over_its_successor() {
     assert_eq!(tasks_on_disk(&d), 2);
 }
 
+/// A live handoff must seal the stores written outside the settings/work/`more` machinery too:
+/// key bindings, privacy patterns and the usage ledger. The old daemon accepts changes in memory
+/// but writes none of the successor's files; a handoff that does not happen writes them again.
+#[test]
+fn a_handoff_also_seals_keys_privacy_and_usage() {
+    let d = dir("f19-w-handoff-seal");
+    let rt = Runtime::with_state(Some(d.join("layout.json")));
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+g z", "action": "pane.zoom"}),
+    )
+    .unwrap();
+    rt.call("privacy.config", json!({"redact": ["hunter2-token"]}))
+        .unwrap();
+    rt.call(
+        "usage.record",
+        json!({"agent": "zeta", "source_label": "reported", "run": "r1",
+            "model": "m1", "input_tokens": 100, "output_tokens": 50}),
+    )
+    .unwrap();
+    let keys_file = d.join("keybindings.json");
+    let privacy_file = d.join("privacy.json");
+    let usage_file = d.join("usage.json");
+    let read = |p: &std::path::Path| std::fs::read(p).unwrap();
+    let (k0, p0, u0) = (read(&keys_file), read(&privacy_file), read(&usage_file));
+
+    rt.release_state_lock();
+
+    // The changes are taken in memory but written nowhere: the successor owns the files now.
+    rt.call(
+        "keys.bind",
+        json!({"chord": "ctrl+g x", "action": "pane.zoom"}),
+    )
+    .unwrap();
+    assert_eq!(
+        rt.call("privacy.config", json!({"redact": ["other-secret"]}))
+            .unwrap_err()
+            .code,
+        "store_frozen"
+    );
+    rt.call(
+        "usage.record",
+        json!({"agent": "zeta", "source_label": "reported", "run": "r1",
+            "model": "m1", "input_tokens": 7, "output_tokens": 7}),
+    )
+    .unwrap();
+
+    assert_eq!(
+        read(&keys_file),
+        k0,
+        "key bindings written over the successor"
+    );
+    assert_eq!(
+        read(&privacy_file),
+        p0,
+        "privacy written over the successor"
+    );
+    assert_eq!(read(&usage_file), u0, "usage written over the successor");
+
+    // The handoff did not happen: the stores are ours again and write what memory holds.
+    rt.retake_state_lock();
+    assert_ne!(
+        read(&keys_file),
+        k0,
+        "the binding made while handed off must be written after retake"
+    );
+}
+
 /// gc dooms a blob, its record removal cannot be written, the same content is put again (the
 /// record is live, acknowledged), the disk heals: the live blob must survive the next write.
 #[test]

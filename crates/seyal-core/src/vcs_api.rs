@@ -58,6 +58,7 @@ fn ge(e: String) -> crate::proto::ErrorBody {
         Some(("not_a_repository", m)) => err("not_a_repository", m),
         Some(("excluded_overwrite", m)) => err("excluded_overwrite", m),
         Some(("not_made_by_seyal", m)) => err("not_made_by_seyal", m),
+        Some(("nested_worktree", m)) => err("nested_worktree", m),
         Some(("checkpoint_root_mismatch", m)) => err("checkpoint_root_mismatch", m),
         Some(("checkpoint_root_unproven", m)) => err("checkpoint_root_unproven", m),
         _ => err("git_failed", e),

@@ -269,6 +269,40 @@ fn only_an_approver_may_roll_back_what_a_kind_runs() {
 }
 
 #[test]
+fn a_token_cannot_downgrade_an_approval_rule_to_wait_input() {
+    use seyal_core::access::{Caller, with_caller};
+    let r = rt();
+    let mut tuner = Caller::full();
+    tuner.scopes.retain(|s| s != "approve");
+    let load = |m: Value| {
+        with_caller(Some(tuner.clone()), || {
+            r.call("agent.manifest_load", json!({"json": m.to_string()}))
+        })
+    };
+    let before = ok(&r, "agent.manifest", json!({}))["sha256"].clone();
+    // Redefine a built-in blocked approval rule, keeping everything that decides the answer
+    // (keys, screen match) but relabelling its wait from approval to `input`: that opens it to
+    // automatically typed answers, so it must need approve — a control token cannot apply it.
+    let downgrade = json!({"version": 1, "kinds": {"generic": {"rules": [
+        {"id": "yn-prompt", "state": "blocked", "contains": ["(y/n)"], "tail": 25,
+         "confidence": "high", "approve_keys": ["y", "Enter"], "deny_keys": ["n", "Enter"],
+         "wait": "input"}
+    ]}}});
+    assert_eq!(load(downgrade.clone()).unwrap_err().code, "denied");
+    assert_eq!(
+        ok(&r, "agent.manifest", json!({}))["sha256"],
+        before,
+        "nothing changed"
+    );
+    // An approver may apply it.
+    ok(
+        &r,
+        "agent.manifest_load",
+        json!({"json": downgrade.to_string()}),
+    );
+}
+
+#[test]
 fn preset_verification_never_runs_a_kind_added_without_approval() {
     use seyal_core::access::{Caller, with_caller};
     use std::os::unix::fs::PermissionsExt;

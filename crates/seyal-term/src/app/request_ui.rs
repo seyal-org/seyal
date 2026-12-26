@@ -289,6 +289,12 @@ impl App {
                 self.activate_card(Target::Option(self.selected), &request, &laid, repeat);
             }
             WinitKey::Named(NamedKey::Space) if matches!(card.kind, Kind::Pick) => {}
+            WinitKey::Named(NamedKey::Space) if typing && !leader => {
+                // winit delivers the space bar as NamedKey::Space, not Character(" "); without this
+                // a free-text answer drops every space ("fix the login test" -> "fixthelogintest").
+                self.attention_query.push(' ');
+                self.card_error = None;
+            }
             WinitKey::Named(NamedKey::Enter) => {
                 let target = if order.contains(&self.card_focus) {
                     self.card_focus

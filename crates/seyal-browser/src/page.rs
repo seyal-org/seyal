@@ -23,6 +23,12 @@ use crate::{
 };
 
 const CALL: Duration = Duration::from_secs(15);
+/// Longest `navigate`/`open` waits for the server to answer; the caller's timeout_ms is honored up
+/// to here, rather than being capped at the 15 s general call timeout (BRW).
+const NAV_MAX: Duration = Duration::from_secs(120);
+/// How long `info` (and so `browser.list`) waits on a page for its url and title before giving up,
+/// so one hung page holds a caller for seconds, not the full 15 s general call timeout (BRW).
+const INFO_CALL: Duration = Duration::from_secs(2);
 const PAGE_BINDING: &str = "__seyal";
 const PICK_BINDING: &str = "__seyalPick";
 const PICK_WORLD: &str = "seyal_pick";
@@ -150,7 +156,12 @@ impl Shared {
     fn on_event(&self, method: &str, session: Option<&str>, p: &Value) {
         let ours = session.is_some() && session == self.page_session.get().map(String::as_str);
         match method {
-            "Target.targetCrashed" => self.record("crashed", json!({"reason": "renderer crashed"})),
+            // Chromium reports a crashed renderer as `Inspector.targetCrashed` (the Inspector
+            // domain, enabled on the page session at attach), not `Target.targetCrashed` — the
+            // latter is not a CDP event, so listening for it never fired (BRW).
+            "Inspector.targetCrashed" => {
+                self.record("crashed", json!({"reason": "renderer crashed"}))
+            }
             "Target.detachedFromTarget"
                 if p["sessionId"].as_str() == self.page_session.get().map(String::as_str) =>
             {
@@ -357,6 +368,11 @@ fn proto(e: CdpError) -> (&'static str, String) {
     (e.code(), e.to_string())
 }
 
+/// How long to wait for the server during a navigation: the caller's request, bounded by NAV_MAX.
+fn nav_budget(timeout: Duration) -> Duration {
+    timeout.min(NAV_MAX)
+}
+
 impl Browser {
     pub fn owner(&self) -> Option<&str> {
         self.shared.owner.as_deref()
@@ -473,6 +489,8 @@ impl Browser {
             ("Runtime.enable", json!({})),
             ("Network.enable", json!({})),
             ("DOM.enable", json!({})),
+            // So `Inspector.targetCrashed` (a crashed renderer) actually reaches the handler.
+            ("Inspector.enable", json!({})),
             ("Runtime.addBinding", json!({"name": PAGE_BINDING})),
             (
                 "Runtime.addBinding",
@@ -494,9 +512,15 @@ impl Browser {
     }
 
     fn eval(&self, expr: &str) -> Result<Value, CdpError> {
-        let r = self.page(
+        self.eval_within(expr, CALL)
+    }
+
+    fn eval_within(&self, expr: &str, timeout: Duration) -> Result<Value, CdpError> {
+        let r = self.cdp.call(
+            Some(&self.session),
             "Runtime.evaluate",
             json!({"expression": expr, "returnByValue": true, "awaitPromise": true}),
+            timeout,
         )?;
         if let Some(d) = r.get("exceptionDetails") {
             let msg = d["exception"]["description"]
@@ -513,15 +537,20 @@ impl Browser {
     }
 
     pub fn info(&self) -> Value {
-        let (url, title) = self.location();
+        // A bounded wait: one hung page must not hold `browser.list` for the full call timeout.
+        let (url, title) = self.location_within(INFO_CALL);
         json!({"browser": self.id, "url": url, "title": title, "headed": self.headed,
             "sandbox": self.sandbox, "executable": self.exe, "owner_pane": self.owner(), "untrusted": true,
             "alive": self.alive(), "seq": self.shared.feed.seq()})
     }
 
     fn location(&self) -> (String, String) {
+        self.location_within(CALL)
+    }
+
+    fn location_within(&self, timeout: Duration) -> (String, String) {
         let v = self
-            .eval("[location.href, document.title]")
+            .eval_within("[location.href, document.title]", timeout)
             .unwrap_or(Value::Null);
         // Clipped: a `data:` URL can be megabytes, and every reply carries the location.
         (
@@ -590,13 +619,22 @@ impl Browser {
         self.check_scheme(url)?;
         let _busy = self.busy.locked();
         let (before, nav) = self.marks();
+        // Honor the caller's timeout (up to NAV_MAX) for the server to answer, not the 15 s
+        // general call timeout, which would otherwise cut a legitimate slow navigation short.
+        let budget = nav_budget(timeout);
         let r = self
-            .page("Page.navigate", json!({"url": url}))
+            .cdp
+            .call(
+                Some(&self.session),
+                "Page.navigate",
+                json!({"url": url}),
+                budget,
+            )
             .map_err(proto)?;
         if let Some(e) = r["errorText"].as_str().filter(|e| !e.is_empty()) {
             return Err(("navigation_failed", format!("{url}: {e}")));
         }
-        self.wait_ready(timeout).map_err(proto)?;
+        self.wait_ready(budget).map_err(proto)?;
         Ok(self.consequence(before, nav))
     }
 
@@ -882,7 +920,10 @@ impl Browser {
                 clip(d["text"].as_str().unwrap_or("picker failed")),
             ));
         }
-        let (items, _, _) = self.shared.feed.since(before, timeout, &["pick".into()]);
+        let (items, _, _) = self
+            .shared
+            .feed
+            .since(before, timeout, &["pick".into()], || self.alive());
         let Some(mut picked) = items.into_iter().next() else {
             let _ = self.page("Runtime.evaluate", json!({"expression": "window.__seyalPickCleanup && window.__seyalPickCleanup()", "contextId": ctx}));
             return Err((
@@ -913,7 +954,7 @@ impl Browser {
     }
 
     pub fn events(&self, after: u64, wait: Duration, kinds: &[String]) -> Value {
-        let (items, seq, missed) = self.shared.feed.since(after, wait, kinds);
+        let (items, seq, missed) = self.shared.feed.since(after, wait, kinds, || self.alive());
         json!({"events": items, "seq": seq, "missed": missed, "alive": self.alive()})
     }
 
@@ -1113,9 +1154,28 @@ mod tests {
             Some("s"),
             &json!({"response": {"status": 500, "url": "https://evil.example/x"}}),
         );
-        let (items, _, _) = shared.feed.since(0, Duration::ZERO, &[]);
+        let (items, _, _) = shared.feed.since(0, Duration::ZERO, &[], || true);
         assert_eq!(items.len(), 2);
         assert!(items.iter().all(|i| i["untrusted"] == true), "{items:?}");
+    }
+
+    #[test]
+    fn a_renderer_crash_is_recorded_from_the_event_chromium_sends() {
+        // BRW: Chromium emits `Inspector.targetCrashed`, not `Target.targetCrashed`.
+        let shared = Shared::new("b1", None, Arc::new(|_, _| {})).unwrap();
+        let _ = shared.page_session.set("s".into());
+        shared.on_event("Inspector.targetCrashed", Some("s"), &json!({}));
+        let (items, _, _) = shared
+            .feed
+            .since(0, Duration::ZERO, &["crashed".into()], || true);
+        assert_eq!(items.len(), 1, "a crash must be recorded");
+        assert_eq!(items[0]["reason"], "renderer crashed");
+        // The old (non-existent) event name records nothing.
+        shared.on_event("Target.targetCrashed", Some("s"), &json!({}));
+        let (again, _, _) = shared
+            .feed
+            .since(0, Duration::ZERO, &["crashed".into()], || true);
+        assert_eq!(again.len(), 1, "the wrong event name must not fire");
     }
 
     #[test]
@@ -1128,8 +1188,19 @@ mod tests {
             Some("s"),
             &json!({"name": PICK_BINDING, "payload": "\"plain\""}),
         );
-        let (items, _, _) = shared.feed.since(0, Duration::ZERO, &["pick".into()]);
+        let (items, _, _) = shared
+            .feed
+            .since(0, Duration::ZERO, &["pick".into()], || true);
         assert_eq!(items[0]["untrusted"], true);
+    }
+
+    #[test]
+    fn navigate_honors_a_timeout_above_the_general_call_timeout() {
+        // BRW finding 2: a caller asking for 30 s must not be cut to the 15 s general timeout,
+        // and a very large request is bounded to NAV_MAX.
+        assert_eq!(nav_budget(Duration::from_secs(30)), Duration::from_secs(30));
+        assert!(nav_budget(Duration::from_secs(30)) > CALL);
+        assert_eq!(nav_budget(Duration::from_secs(600)), NAV_MAX);
     }
 
     #[test]

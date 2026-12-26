@@ -1292,11 +1292,16 @@ impl App {
                 json!({"chord": b.chord, "context": b.context}),
             )
         });
-        self.key_bindings = self.call("keys.list", json!({}))["bindings"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        self.user_bindings = self.key_bindings.clone();
+        // A busy or failed re-read is not "no bindings": keep the current set rather than clear
+        // every custom shortcut while a slow action holds the connection (#420).
+        if let Some(bindings) = self
+            .read_ok("keys.list", json!({}))
+            .and_then(|v| v["bindings"].as_array().cloned())
+        {
+            self.key_bindings = bindings;
+            self.user_bindings = self.key_bindings.clone();
+            self.warm_param_cache();
+        }
         self.settings_page_data();
         if let Some(sheet) = self.settings_sheet.as_mut() {
             sheet.notice = Some(match result {

@@ -8,16 +8,34 @@ export function scramble(el: HTMLElement, text: string, ms = 320): () => void {
     el.textContent = text;
     return () => undefined;
   }
+  // The callers animate inside an aria-live region, so each intermediate frame would otherwise be
+  // announced as random gibberish. Hide the element from assistive technology while it scrambles and
+  // reveal it only once, with the settled text, so a screen reader hears one stable string, not noise.
+  const priorHidden = el.getAttribute('aria-hidden');
+  const reveal = () => {
+    if (priorHidden === null) el.removeAttribute('aria-hidden');
+    else el.setAttribute('aria-hidden', priorHidden);
+  };
+  el.setAttribute('aria-hidden', 'true');
   const t0 = performance.now();
   let raf = 0;
   const step = (now: number) => {
     const p = Math.min(1, (now - t0) / ms);
-    const settled = Math.floor(p * text.length);
-    let out = text.slice(0, settled);
-    for (let i = settled; i < text.length; i++) out += text[i] === ' ' ? ' ' : (POOL[Math.floor(Math.random() * POOL.length)] ?? '');
-    el.textContent = out;
-    if (p < 1) raf = requestAnimationFrame(step);
+    if (p < 1) {
+      const settled = Math.floor(p * text.length);
+      let out = text.slice(0, settled);
+      for (let i = settled; i < text.length; i++) out += text[i] === ' ' ? ' ' : (POOL[Math.floor(Math.random() * POOL.length)] ?? '');
+      el.textContent = out;
+      raf = requestAnimationFrame(step);
+    } else {
+      // Reveal before writing the final text so the live region announces the settled string once.
+      reveal();
+      el.textContent = text;
+    }
   };
   raf = requestAnimationFrame(step);
-  return () => cancelAnimationFrame(raf);
+  return () => {
+    cancelAnimationFrame(raf);
+    reveal();
+  };
 }

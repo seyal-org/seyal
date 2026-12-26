@@ -280,20 +280,21 @@ impl Runtime {
             .collect()
     }
 
-    /// The prompt as shown: redacted (patterns and configured secrets), bounded lines and their digest.
+    /// The prompt as shown (the clipped tail, redacted) and the digest that binds an answer. The
+    /// digest covers the *whole* prompt, not only the shown tail: untrusted terminal output must not
+    /// be able to change the prompt above the clipped region while keeping the digest — and so a
+    /// person's digest-bound answer, and the open request — in place. The display stays clipped.
     fn shown_prompt(&self, text: &str, rule: &ScreenRule) -> (Vec<String>, String) {
-        let shown = super::blocked_prompt(text, Some(&rule.id));
-        let lines: Vec<String> = shown["lines"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(Value::as_str)
-                    .map(|l| self.redact_text(l))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let digest = prompt_digest(rule, &lines);
-        (lines, digest)
+        const DIGEST_LINES: usize = 400;
+        let redact = |n: usize| -> Vec<String> {
+            super::prompt_lines(text, n)
+                .iter()
+                .map(|l| self.redact_text(l))
+                .collect()
+        };
+        let shown = redact(super::BLOCKED_PROMPT_LINES);
+        let digest = prompt_digest(rule, &redact(DIGEST_LINES));
+        (shown, digest)
     }
 
     fn route_one(
