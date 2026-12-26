@@ -282,6 +282,8 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 /// typed or added after `fixtures/packs-baseline.json` was recorded. The recorded text is never
 /// edited; a change that is not additive fails here.
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
+    // A host action needs a host to be available (#555).
+    ("actions.search", "task?}", "task?, host_id?}"),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (
         "core.restrict",

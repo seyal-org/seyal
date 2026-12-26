@@ -103,8 +103,12 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
         return;
     }
     load_hosts(app);
+    let mut found = current_hosts(app);
+    if !commands.is_empty() {
+        found.retain(|h| hosts::matches(h, &query).is_none_or(|rank| rank < hosts::SCATTERED));
+    }
     let data = Data {
-        hosts: current_hosts(app),
+        hosts: found,
         only: Some(Only::UnderOffer),
         ..Data::default()
     };
@@ -267,7 +271,7 @@ fn read_commands(app: &mut App, query: &str) {
             .data
             .hosts
             .iter()
-            .any(|h| hosts::matches(h, word).is_some())
+            .any(|h| hosts::matches(h, word).is_some_and(|rank| rank < hosts::INITIALS))
     {
         return;
     }
@@ -327,6 +331,9 @@ pub(super) fn text_changed(app: &mut App) {
     read_commands(app, &query);
     if app.scopes.pills.level() == Some(&Level::Hosts) || scopes::is_command_line(&query) {
         read_address(app);
+    }
+    if app.scopes.pills.level() == Some(&Level::Hosts) {
+        super::config_for_typing(app);
     }
 }
 

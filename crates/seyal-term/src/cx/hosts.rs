@@ -289,21 +289,23 @@ pub(in crate::app) fn ago(ms: u64, now: u64) -> String {
     }
 }
 
+/// Whether `word` is at the start of `field`, or of a word inside it.
+fn starts_word(field: &str, word: &str) -> bool {
+    field.match_indices(word).any(|(at, _)| {
+        !field[..at]
+            .chars()
+            .next_back()
+            .is_some_and(char::is_alphanumeric)
+    })
+}
+
 /// Whether every word of `query` is in one of `fields`: 0 when each starts one (or starts a word
 /// of one), else 1.
 pub(in crate::app) fn matches_fields(fields: &[&str], query: &str) -> Option<u8> {
     let fields: Vec<String> = fields.iter().map(|f| f.to_lowercase()).collect();
     let mut rank = 0;
     for word in palette::normalize(query.trim()).split_whitespace() {
-        // At the start of a field, or of a word inside one.
-        let starts = fields.iter().any(|f| {
-            f.match_indices(word).any(|(at, _)| {
-                !f[..at]
-                    .chars()
-                    .next_back()
-                    .is_some_and(char::is_alphanumeric)
-            })
-        });
+        let starts = fields.iter().any(|field| starts_word(field, word));
         if !starts {
             if !fields.iter().any(|f| f.contains(word)) {
                 return None;
@@ -314,16 +316,67 @@ pub(in crate::app) fn matches_fields(fields: &[&str], query: &str) -> Option<u8>
     Some(rank)
 }
 
-/// How well a host matches what was typed (lower is better): its name, address, group, tags and
-/// environment label count.
+/// From this rank of [`matches`] on, only letters of the name matched: its initials and the
+/// starts of its words, then its letters in order anywhere.
+pub(in crate::app) const INITIALS: u8 = 5;
+pub(in crate::app) const SCATTERED: u8 = 6;
+
+/// How well a host matches what was typed (lower is better): 0 the name starts with it, 1 a
+/// word is a whole group, tag or environment label, 2 it starts a word inside the name, 3 it
+/// starts one in the address, a group, a tag or the label, 4 it is inside one of these, then
+/// [`INITIALS`] and [`SCATTERED`]. Every word of the query must match somewhere; the rank is
+/// the worst word's.
 pub(in crate::app) fn matches(host: &Host, query: &str) -> Option<u8> {
-    let mut fields = vec![host.label.as_str(), host.address.as_str()];
-    fields.extend(host.group.as_deref());
-    fields.extend(host.tags.iter().map(String::as_str));
-    if let Some(env) = &host.env {
-        fields.extend([env.name.as_str(), env.display.as_str()]);
+    let query = palette::normalize(query.trim());
+    let name = host.label.to_lowercase();
+    if name.starts_with(&query) {
+        return Some(0);
     }
-    matches_fields(&fields, query)
+    let mut whole: Vec<String> = Vec::new();
+    whole.extend(host.group.as_deref().map(str::to_lowercase));
+    whole.extend(host.tags.iter().map(|tag| tag.to_lowercase()));
+    if let Some(env) = &host.env {
+        whole.extend([env.name.to_lowercase(), env.display.to_lowercase()]);
+    }
+    let mut others = whole.clone();
+    others.push(host.address.to_lowercase());
+    let mut rank = 0;
+    for word in query.split_whitespace() {
+        let tier = if name.starts_with(word) {
+            0
+        } else if whole.iter().any(|field| field == word) {
+            1
+        } else if starts_word(&name, word) {
+            2
+        } else if others.iter().any(|field| starts_word(field, word)) {
+            3
+        } else if name.contains(word) || others.iter().any(|field| field.contains(word)) {
+            4
+        } else {
+            match palette::text_rank(&name, word, word)? {
+                3 => INITIALS,
+                _ => SCATTERED,
+            }
+        };
+        rank = rank.max(tier);
+    }
+    Some(rank)
+}
+
+/// The hosts that match `query`, in the order given, each with its rank. Hosts that match only
+/// by letters of their name are left out as soon as any host matches better.
+pub(in crate::app) fn search<'a>(
+    hosts: impl IntoIterator<Item = &'a Host>,
+    query: &str,
+) -> Vec<(u8, &'a Host)> {
+    let mut found: Vec<(u8, &Host)> = hosts
+        .into_iter()
+        .filter_map(|host| Some((matches(host, query)?, host)))
+        .collect();
+    if found.iter().any(|(rank, _)| *rank < INITIALS) {
+        found.retain(|(rank, _)| *rank < INITIALS);
+    }
+    found
 }
 
 /// A host's row as a screen reader says it: name, group, environment, "protected", what it is
@@ -449,17 +502,39 @@ mod tests {
             "environment_label": {"name": "prod", "display": "live", "protected": true}}),
         );
         assert_eq!(host.address, "ops@10.0.4.21:2222");
-        for query in [
-            "orders", "db", "10.0.4", "ops@", "produc", "pay", "live", "prod", "db pay",
+        for (query, rank) in [
+            ("orders", 0),
+            ("live", 1),
+            ("prod", 1),
+            ("db", 2),
+            ("10.0.4", 3),
+            ("ops@", 3),
+            ("produc", 3),
+            ("pay", 3),
+            ("db pay", 3),
+            ("rder", 4),
+            ("osd", INITIALS),
+            ("oeb", SCATTERED),
         ] {
-            assert_eq!(matches(&host, query), Some(0), "{query}");
+            assert_eq!(matches(&host, query), Some(rank), "{query}");
         }
-        assert_eq!(
-            matches(&host, "rder"),
-            Some(1),
-            "a substring ranks after a prefix"
-        );
         assert_eq!(matches(&host, "orders lab"), None, "every word must match");
+    }
+
+    #[test]
+    fn letters_of_a_name_count_only_when_nothing_matches_better() {
+        let two = [
+            host(json!({"label": "gpu-box-19"})),
+            host(json!({"label": "gpu9"})),
+        ];
+        let names = |query: &str| -> Vec<String> {
+            search(&two, query)
+                .iter()
+                .map(|(_, h)| h.label.clone())
+                .collect()
+        };
+        assert_eq!(names("gpu9"), ["gpu9"]);
+        assert_eq!(names("gb1"), ["gpu-box-19"]);
     }
 
     #[test]

@@ -901,3 +901,18 @@ fn a_smaller_window_takes_the_room_from_the_sidebar_while_the_view_is_up() {
         assert!(!app.cx_keeps_size("p"));
     }
 }
+
+#[test]
+fn opening_the_view_checks_the_hosts_that_look_connected() {
+    let host = |id: &str, state: &str| json!({"host_id": id, "label": id, "host": format!("{id}.example"), "state": state});
+    let app = opened_with(stub_with(vec![
+        host("h1", "connected"),
+        host("h2", "disconnected"),
+    ]));
+    let asked: Vec<&Value> = launched(&app)
+        .iter()
+        .filter(|(name, _)| name == "host.status")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(asked, [&json!({"host_id": "h1"})]);
+}

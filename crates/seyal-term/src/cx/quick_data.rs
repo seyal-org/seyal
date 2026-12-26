@@ -35,6 +35,8 @@ pub(in crate::app) struct ConfigHost {
     pub alias: String,
     /// `user@host[:port]`, and the jump host it goes through.
     pub address: String,
+    /// No saved host stands for it.
+    pub new: bool,
 }
 
 /// An address or ssh line as `host.read_address` read it back.
@@ -172,7 +174,11 @@ pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
             if let Some(jump) = text(&e["proxy_jump"], 255).filter(|j| j != "none") {
                 address = format!("{address} \u{b7} through {jump}");
             }
-            Some(ConfigHost { alias, address })
+            Some(ConfigHost {
+                new: c["status"] == "new",
+                alias,
+                address,
+            })
         })
         .take(256)
         .collect()

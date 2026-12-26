@@ -57,6 +57,18 @@ pub(super) const A11Y_CHIP_MENU: u64 = A11Y_CX + 0x20_0000;
 #[allow(dead_code, reason = "the recovery cards number their nodes from here")]
 pub(super) const A11Y_RECOVERY: u64 = A11Y_CX + 0x30_0000;
 
+/// Core's check of a connection: a local `ssh -O check`, which opens none.
+pub(super) const STATUS: &str = "host.status";
+
+/// The hosts that look connected, to be checked again when their list opens.
+pub(super) fn connected(hosts: &[hosts::Host]) -> Vec<String> {
+    hosts
+        .iter()
+        .filter(|h| h.state == super::connections::Link::Connected)
+        .map(|h| h.id.clone())
+        .collect()
+}
+
 /// Longest text taken from a `connections.show` event or typed into a field.
 pub(super) const TEXT_MAX: usize = 256;
 

@@ -466,6 +466,9 @@ pub(super) fn opened(app: &mut App) {
     read_labels(app);
     read_setting(app);
     read_grants(app);
+    for id in super::connected(&app.cx.view.data.hosts) {
+        launch(app, super::STATUS, json!({"host_id": id}));
+    }
     app.cx.view.awaiting_contexts = true;
     launch(app, "kube.contexts", json!({}));
     app.cx.view.awaiting_keys = true;

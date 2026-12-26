@@ -3,7 +3,10 @@
 //! holds what it remembers, asks Core, and acts. Opening it, searching it and reading an address
 //! contact no machine: only an explicit press asks for a pane.
 
-use std::{collections::HashSet, time::SystemTime};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant, SystemTime},
+};
 
 use serde_json::{Value, json};
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
@@ -52,6 +55,8 @@ const WHEEL_LINE: f32 = 40.0;
 
 /// A dry run that only lists what the person's OpenSSH config holds.
 const IMPORT_DRY_RUN: &str = "host.import_ssh_config";
+/// How long a read of the config serves a search before typing reads it again.
+const CONFIG_FRESH: Duration = Duration::from_secs(300);
 
 #[derive(Default)]
 pub(in crate::app) struct State {
@@ -62,7 +67,11 @@ pub(in crate::app) struct State {
     /// `host.read_address` asks not yet answered; only the last answer is for what is typed.
     reads: usize,
     awaiting_contexts: bool,
-    awaiting_config: bool,
+    /// Dry runs of the config not yet answered, and when the last one was asked.
+    config_reads: usize,
+    config_at: Option<Instant>,
+    /// The card is being set up: what is in the field was not typed here.
+    opening: bool,
     /// The row the person chose; the first one when they have not.
     picked: Option<Target>,
     /// A row the pointer selected and left whose buttons still show (see `draw::expanded`).
@@ -157,7 +166,8 @@ fn read_typed(app: &mut App) {
 
 fn read_config(app: &mut App) {
     app.cx.quick.data.reading_config = true;
-    app.cx.quick.awaiting_config = true;
+    app.cx.quick.config_reads += 1;
+    app.cx.quick.config_at = Some(Instant::now());
     launch(app, IMPORT_DRY_RUN, json!({}));
 }
 
@@ -169,10 +179,16 @@ pub(super) fn opened(app: &mut App) {
         announced: before.announced,
         saving: before.saving,
         reads: before.reads,
+        config_reads: before.config_reads,
+        config_at: before.config_at,
+        opening: true,
         #[cfg(test)]
         stub: before.stub,
         ..State::default()
     };
+    app.cx.quick.data.config = before.data.config;
+    app.cx.quick.data.config_path = before.data.config_path;
+    app.cx.quick.data.reading_config = before.data.reading_config;
     app.scopes_reset();
     app.scopes.loaded = true;
     flow::words(app);
@@ -191,11 +207,22 @@ pub(super) fn opened(app: &mut App) {
     app.cx.quick.awaiting_contexts = true;
     launch(app, "kube.contexts", json!({}));
     if app.cx.quick.data.hosts.is_empty() {
+        // Nothing read earlier stands in while the file is read again.
+        app.cx.quick.data.config.clear();
         read_config(app);
     }
+    check_connected(app);
     flow::typed(app);
+    app.cx.quick.opening = false;
     if !app.scopes.pilled() && !app.cx.quick.field.is_empty() {
         read_address(app);
+    }
+}
+
+/// Hosts that look connected are checked again: Core asks only its local control connection.
+fn check_connected(app: &mut App) {
+    for id in super::connected(&app.cx.quick.data.hosts) {
+        launch(app, super::STATUS, json!({"host_id": id}));
     }
 }
 
@@ -225,19 +252,25 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             state.awaiting_contexts = false;
             state.data.kube = rows::recent_contexts(value);
         }
-        IMPORT_DRY_RUN if state.awaiting_config => {
-            state.awaiting_config = false;
-            state.data.reading_config = false;
-            state.data.config = rows::config_from(value);
-            let home = std::env::var("HOME").ok();
-            state.data.config_path = rows::home_as_tilde(
-                &panels::plain(value["path"].as_str().unwrap_or(""), 512),
-                home.as_deref(),
-            );
-            // No config file is not a failure: the card then says how to start.
-            if value.get("error").is_some() && value["error"]["code"] != "not_found" {
-                let message = value["error"]["message"].as_str().unwrap_or("");
-                state.error = Some(panels::plain(message, 200));
+        IMPORT_DRY_RUN if state.config_reads > 0 => {
+            state.config_reads -= 1;
+            if state.config_reads == 0 {
+                state.data.reading_config = false;
+                state.data.config = rows::config_from(value);
+                let home = std::env::var("HOME").ok();
+                state.data.config_path = rows::home_as_tilde(
+                    &panels::plain(value["path"].as_str().unwrap_or(""), 512),
+                    home.as_deref(),
+                );
+                // No config file is not a failure: the card then says how to start. A search
+                // among saved hosts says nothing either.
+                if value.get("error").is_some()
+                    && value["error"]["code"] != "not_found"
+                    && state.data.hosts.is_empty()
+                {
+                    let message = value["error"]["message"].as_str().unwrap_or("");
+                    state.error = Some(panels::plain(message, 200));
+                }
             }
         }
         _ => return false,
@@ -275,6 +308,22 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
 }
 
 // ---------------------------------------------------------------- the list
+
+/// Reads the config for a search among saved hosts, when the last read is old. Never on opening
+/// and not for each key; with no saved host it was read on opening.
+fn config_for_typing(app: &mut App) {
+    let state = &app.cx.quick;
+    if state.opening
+        || state.data.hosts.is_empty()
+        || flow::field(app).trim().is_empty()
+        || state
+            .config_at
+            .is_some_and(|at| at.elapsed() < CONFIG_FRESH)
+    {
+        return;
+    }
+    read_config(app);
+}
 
 /// The hosts as they are now: their panes, and a connect that is still running.
 fn current_hosts(app: &App) -> Vec<hosts::Host> {
@@ -389,6 +438,7 @@ fn changed(app: &mut App) {
         flow::text_changed(app);
     } else {
         read_address(app);
+        config_for_typing(app);
     }
 }
 

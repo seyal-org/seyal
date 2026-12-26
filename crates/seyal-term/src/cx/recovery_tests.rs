@@ -551,9 +551,15 @@ fn a_narrow_pane_gets_the_short_card() {
     assert_eq!(wide.buttons.len(), 3);
     assert_eq!(wide.card, [12.0, 488.0 - wide.card[3], 676.0, wide.card[3]]);
 
+    // A narrow pane keeps the sentence, whole, while the card takes at most half of it.
     let narrow = layout([0.0, 0.0, 340.0, 500.0], &words).expect("narrow");
-    assert!(narrow.text.is_empty());
+    let said: Vec<&str> = narrow.text.iter().map(|(_, line)| line.as_str()).collect();
+    assert_eq!(said.join(" "), words.text);
+    assert!(narrow.card[3] <= 250.0);
     assert_eq!(narrow.buttons.len(), 3);
+    let low = layout([0.0, 0.0, 340.0, 250.0], &words).expect("low");
+    assert!(low.text.is_empty());
+    assert_eq!(low.buttons.len(), 3);
 
     let tiny = layout([0.0, 0.0, 200.0, 500.0], &words).expect("tiny");
     assert!(tiny.text.is_empty());

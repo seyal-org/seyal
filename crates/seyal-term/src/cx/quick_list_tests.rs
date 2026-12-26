@@ -632,10 +632,7 @@ fn sixty_four() -> Value {
     json!(hosts)
 }
 
-/// CONN-003: two or three typed characters put the intended host first among 64. Two cases of
-/// the popover's ranking do not hold in Quick Connect's matching and are not listed: `frk` for
-/// edge-frankfurt (letters at the starts of words) and `sta` for staging-sandbox over a later
-/// word `stage`.
+/// CONN-003: two or three typed characters put the intended host first among 64.
 #[test]
 fn two_or_three_characters_put_the_intended_host_first_among_sixty_four() {
     let Value::Array(all) = sixty_four() else {
@@ -647,6 +644,10 @@ fn two_or_three_characters_put_the_intended_host_first_among_sixty_four() {
         ("bas", "bastion"),
         ("nas", "nas-home"),
         ("tok", "edge-tokyo"),
+        // Letters at the starts of words, in order.
+        ("frk", "edge-frankfurt"),
+        // A name that starts with it beats "stage" further in.
+        ("sta", "staging-sandbox"),
         ("erp", "legacy-erp"),
         ("kit", "pi-kitchen"),
         ("gra", "monitoring-grafana"),
@@ -667,4 +668,104 @@ fn two_or_three_characters_put_the_intended_host_first_among_sixty_four() {
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+fn config_reads(app: &App) -> usize {
+    launched(app)
+        .iter()
+        .filter(|(name, _)| name == IMPORT_DRY_RUN)
+        .count()
+}
+
+#[test]
+fn typing_finds_config_hosts_beside_saved_ones_and_reads_at_most_every_five_minutes() {
+    let mut app = opened_with(hosts(&[host("h1", "bastion", json!({"favorite": true}))]));
+    assert_eq!(config_reads(&app), 0, "not on opening");
+    type_in(&mut app, "b");
+    type_in(&mut app, "u");
+    assert_eq!(config_reads(&app), 1, "not for each key");
+    let mut reply = dry_run();
+    reply["candidates"]
+        .as_array_mut()
+        .expect("candidates")
+        .push(json!({"alias": "bulk", "status": "already_saved", "effective": {}}));
+    answer(&mut app, IMPORT_DRY_RUN, reply.clone());
+    // Only what no saved host stands for, under its caption.
+    assert_eq!(listed(&app), ["build-runner-1"]);
+    assert!(says(&app, "From your SSH config") && !says(&app, "Reading your SSH config\u{2026}"));
+    named(&mut app, NamedKey::Backspace);
+    assert_eq!(
+        listed(&app),
+        [
+            "# Favorites",
+            "bastion",
+            "bastion-eu",
+            "staging-web",
+            "build-runner-1"
+        ]
+    );
+    // With nothing typed, nothing changes.
+    named(&mut app, NamedKey::Backspace);
+    assert_eq!(listed(&app), ["# Favorites", "bastion"]);
+    // Opening again uses what was read.
+    app.cx_close();
+    show_quick(&mut app);
+    type_in(&mut app, "build");
+    assert_eq!(config_reads(&app), 1);
+    assert_eq!(listed(&app), ["build-runner-1"]);
+    let pane = app.focused.clone();
+    enter(&mut app, ModifiersState::empty());
+    let want = json!({"text": "build-runner-1", "pane": pane, "placement": "new_tab"});
+    assert_eq!(acts(&app), [("remote.open_typed".into(), want)]);
+    // An old read is made again, and its failure shows nothing.
+    show_quick(&mut app);
+    app.cx.quick.config_at = Instant::now().checked_sub(Duration::from_secs(301));
+    type_in(&mut app, "b");
+    assert_eq!(config_reads(&app), 2);
+    let failed = json!({"error": {"code": "unavailable", "message": "ssh did not run"}});
+    answer(&mut app, IMPORT_DRY_RUN, failed);
+    assert!(!says(&app, "ssh did not run") && !says(&app, "From your SSH config"));
+}
+
+#[test]
+fn an_ssh_pill_lists_config_hosts_too() {
+    let mut app = opened_with(ssh_pill(hosts(&[host("h1", "bastion", json!({}))])));
+    type_in(&mut app, "ssh ");
+    type_in(&mut app, "stag");
+    assert_eq!(config_reads(&app), 1);
+    answer(&mut app, IMPORT_DRY_RUN, dry_run());
+    assert!(listed(&app).contains(&"staging-web".to_owned()));
+    assert!(says(&app, "From your SSH config"));
+}
+
+#[test]
+fn opening_checks_the_hosts_that_look_connected() {
+    let app = opened_with(hosts(&[
+        host("h1", "up", json!({"state": "connected"})),
+        host("h2", "down", json!({})),
+    ]));
+    let asked: Vec<&Value> = launched(&app)
+        .iter()
+        .filter(|(name, _)| name == "host.status")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(asked, [&json!({"host_id": "h1"})]);
+    assert!(!sent(&app).iter().any(|(name, _)| name == "host.status"));
+}
+
+#[test]
+fn letters_of_a_name_do_not_hide_the_connect_row() {
+    let mut app = opened_with(ssh_pill(hosts(&[host("h1", "edge-frankfurt", json!({}))])));
+    type_in(&mut app, "ssh ");
+    type_in(&mut app, "frk");
+    answer(&mut app, "host.read_address", address("frk"));
+    let shown = listed(&app);
+    assert!(shown.contains(&"edge-frankfurt".to_owned()), "{shown:?}");
+    assert!(shown.iter().any(|row| row.contains("frk")), "{shown:?}");
+}
+
+/// Core names `ssh` as a word that becomes a pill.
+fn ssh_pill(stub: Stub) -> Stub {
+    let words = json!({"scopes": [{"id": "ssh", "words": ["ssh"]}]});
+    stub.with("palette.scopes", words)
 }

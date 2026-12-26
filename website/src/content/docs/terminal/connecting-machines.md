@@ -40,7 +40,7 @@ An `ssh` command you paste runs as written. An option in it, such as agent forwa
 
 With no saved hosts, Quick Connect lists the hosts of your SSH config at once, under **From your SSH config** with the file's path, each with its address and jump host. **Return** connects to one with `ssh <alias>`, in a new tab. It saves nothing. (**Not in release 2026.12.16**)
 
-**Save These Hosts…** saves them so you can add groups, labels and forwards. With no hosts and no config, the card offers **New Host…** and **Choose an SSH Config File…**. That is a file chooser on macOS. On Linux it opens the setting. Once you have saved hosts, the config is no longer listed here. Use **Save Hosts from SSH Config…** in the Connections view to add more. (**Not in release 2026.12.16**)
+**Save These Hosts…** saves them so you can add groups, labels and forwards. With no hosts and no config, the card offers **New Host…** and **Choose an SSH Config File…**. That is a file chooser on macOS. On Linux it opens the setting. Once you have saved hosts, the config's other hosts are not listed until you type. Typing in the card, or under the **SSH** pill, lists the matching ones that no saved host stands for, under **From your SSH config** after your saved matches. Seyal reads the config for this at most once in five minutes, and not when the card opens. Use **Save Hosts from SSH Config…** in the Connections view to add them. (**Not in release 2026.12.16**)
 
 Reading the config makes no SSH connection. It runs your own `ssh -G`, which also runs any `Match exec` line in the config, as every `ssh` run does. (**Not in release 2026.12.16**)
 
@@ -55,7 +55,7 @@ With nothing typed, Quick Connect lists these sections. (**Not in release 2026.1
 | **Favorites** | Hosts you marked, not already listed | **Not in release 2026.12.16** |
 | **Saved hosts** | Your saved hosts, only when none of the above has anything | **Not in release 2026.12.16** |
 
-Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must appear. (**Not in release 2026.12.16**)
+Typing searches names, addresses, groups, tags and environment labels, and lists matching saved hosts that are not in a section. Every word must match. A name that starts with what you typed ranks first. If nothing else matches, letters of a name in order also count, so `frk` finds `edge-frankfurt`. Opening Quick Connect or Connections also checks, on this computer only, that connections shown as up still are. (**Not in release 2026.12.16**)
 
 **Return** on a host that is already open goes to its pane. If it is not open, it opens a new tab. (**Not in release 2026.12.16**)
 

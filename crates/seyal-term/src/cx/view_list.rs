@@ -4,9 +4,7 @@
 use std::cmp::Reverse;
 use std::time::SystemTime;
 
-use super::super::hosts::{
-    self, Host, effect_words, matches, matches_fields, spoken, trouble_short,
-};
+use super::super::hosts::{self, Host, effect_words, matches_fields, spoken, trouble_short};
 use super::{App, Column, Frame, Hit, Page, Typed, UiRect, UiScene, Width, current_hosts};
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
@@ -42,7 +40,7 @@ pub(super) const CARD: [(&str, &str); 3] = [
     ),
     (
         "What it misses",
-        "ssh inside a script, sudo, tmux or another host. An ssh that fails within 30 seconds is skipped, so typos don\u{2019}t pile up.",
+        "ssh inside a script, sudo, a terminal multiplexer or another host. An ssh that ends within 30 seconds is skipped, so typos don\u{2019}t pile up.",
     ),
 ];
 
@@ -185,10 +183,9 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
     }
     let query = view.query.trim();
     let all = current_hosts(app);
-    let shown: Vec<Host> = all
-        .iter()
-        .filter(|h| on_page(&view.page, h) && matches(h, query).is_some())
-        .cloned()
+    let shown: Vec<Host> = hosts::search(all.iter().filter(|h| on_page(&view.page, h)), query)
+        .into_iter()
+        .map(|(_, h)| h.clone())
         .collect();
     let mut found = shown.len();
     let narrow = super::frame(app).mode == Width::Narrow;

@@ -2,7 +2,7 @@
 //! the card and in the palette alike, and the host list that goes under the offer of a pill.
 //! Pure, as `quick_rows.rs` is.
 
-use super::super::super::hosts::{Host, matches, matches_fields};
+use super::super::super::hosts::{self, Host, INITIALS, matches_fields};
 use super::{
     Data, FAVORITES, Item, OPEN_NOW, RECENT, RECENT_COUNT, Read, Row, SAVED_HOSTS, Target, Tile,
     address_rows, caption, host_row, typed_row,
@@ -67,20 +67,20 @@ pub(super) fn build(
         sections(data, &as_host, now, &mut out);
         if data.hosts.is_empty() {
             // Before anything is saved, the config's hosts are what there is.
-            let config: Vec<Row> = data
-                .config
-                .iter()
-                .map(|c| config_row(&c.alias, &c.address))
-                .collect();
+            let config = super::config_rows(data, "");
             caption(&mut out, super::FROM_CONFIG, config);
         }
         return out;
     }
-    let mut found: Vec<(u8, bool, &Host)> = data
-        .hosts
-        .iter()
-        .filter_map(|h| Some((matches(h, query)?, h.panes.is_empty(), h)))
+    let mut found: Vec<(u8, bool, &Host)> = hosts::search(&data.hosts, query)
+        .into_iter()
+        .map(|(rank, h)| (rank, h.panes.is_empty(), h))
         .collect();
+    // Only letters of names matched, and there are commands for the word: they are what it meant.
+    let by_letters = found.iter().all(|(rank, ..)| *rank >= INITIALS);
+    if by_letters && !data.commands.is_empty() {
+        found.clear();
+    }
     // The saved host a typed address names is listed even when its words do not match.
     if let Read::Is(address) = read
         && let Some(id) = &address.saved_host_id
@@ -100,21 +100,29 @@ pub(super) fn build(
             .map(|t| typed_row(t, now)),
     );
     if data.hosts.is_empty() {
-        rows.extend(
-            data.config
-                .iter()
-                .filter(|c| matches_fields(&[&c.alias, &c.address], query).is_some())
-                .map(|c| config_row(&c.alias, &c.address)),
-        );
+        rows.extend(super::config_rows(data, query));
     }
-    let none = rows.is_empty();
-    if !none {
+    // Beside saved hosts the config's others have their own caption.
+    let config = if data.hosts.is_empty() || !matches!(only, Only::Card | Only::Palette) {
+        Vec::new()
+    } else {
+        super::config_rows(data, query)
+    };
+    let none = rows.is_empty() && config.is_empty();
+    // Something matched better than by letters of a saved host's name.
+    let firm =
+        rows.len() > saved || !config.is_empty() || found.iter().any(|(rank, ..)| *rank < INITIALS);
+    if !rows.is_empty() {
         let title = match only {
             Only::Palette => of_total(saved, data.hosts.len()),
             Only::UnderOffer => "Hosts".to_owned(),
             Only::Card | Only::Forward => "SSH hosts".to_owned(),
         };
         caption(&mut out, title, rows);
+    }
+    if !config.is_empty() {
+        out.push(Item::ConfigCaption(data.config_path.clone()));
+        out.extend(config.into_iter().map(row));
     }
     if matches!(only, Only::UnderOffer | Only::Forward) {
         if none && only == Only::Forward {
@@ -154,7 +162,7 @@ pub(super) fn build(
             .any(|h| h.label.eq_ignore_ascii_case(query));
         if none {
             out.push(Item::Message("No saved host matches.".into()));
-        } else if only != Only::Card || known {
+        } else if firm && (only != Only::Card || known) {
             // The palette's list of matches is enough; an exact name is the row itself.
             return out;
         }
@@ -194,16 +202,6 @@ pub(super) fn build(
         out.push(Item::Message("No saved host matches.".into()));
     }
     out
-}
-
-fn config_row(alias: &str, address: &str) -> Row {
-    Row::new(
-        Target::Config(alias.to_owned()),
-        Tile::Host,
-        alias.to_owned(),
-        address.to_owned(),
-    )
-    .acting(super::CONNECT)
 }
 
 /// Open now, Recent, Favorites, then every other host by name.

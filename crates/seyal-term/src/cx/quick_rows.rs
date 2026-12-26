@@ -3,9 +3,7 @@
 
 use std::borrow::Cow;
 
-use super::super::hosts::{
-    self, Host, effect_words, matches, matches_fields, spoken, trouble_words,
-};
+use super::super::hosts::{self, Host, effect_words, matches_fields, spoken, trouble_words};
 use crate::app::connections::Link;
 use crate::app::environment_tag::EnvTag;
 
@@ -323,11 +321,7 @@ pub(in crate::app) fn build(
     }
     let query = query.trim();
     let searching = !query.is_empty();
-    let shown: Vec<(u8, &Host)> = data
-        .hosts
-        .iter()
-        .filter_map(|host| Some((matches(host, query)?, host)))
-        .collect();
+    let shown = hosts::search(&data.hosts, query);
     let mut listed: Vec<&str> = Vec::new();
     let mut out = Vec::new();
 
@@ -427,30 +421,16 @@ pub(in crate::app) fn build(
     }
 
     let first_run = data.hosts.is_empty();
+    // Beside saved hosts the config's others are found only by typing.
+    if searching && !first_run {
+        config_section(data, query, &mut out);
+    }
     if first_run {
         if data.reading_config {
             out.push(Item::Reading);
         }
-        let config: Vec<Item> = data
-            .config
-            .iter()
-            .filter(|c| matches_fields(&[&c.alias, &c.address], query).is_some())
-            .map(|c| {
-                let row = Row::new(
-                    Target::Config(c.alias.clone()),
-                    Tile::Host,
-                    c.alias.clone(),
-                    c.address.clone(),
-                );
-                Item::Row(Box::new(row.acting(CONNECT)))
-            })
-            .collect();
-        if !config.is_empty() {
-            out.push(Item::ConfigCaption(data.config_path.clone()));
-            out.extend(config);
-            if !searching {
-                out.push(Item::Note);
-            }
+        if config_section(data, query, &mut out) && !searching {
+            out.push(Item::Note);
         }
         if !searching && !out.is_empty() && !data.reading_config {
             let workspaces = match data.workspaces {
@@ -472,13 +452,47 @@ pub(in crate::app) fn build(
     out
 }
 
+/// The config entries that may be listed: every one while nothing is saved, then only those no
+/// saved host stands for.
+fn config_listed(data: &Data) -> impl Iterator<Item = &ConfigHost> {
+    data.config
+        .iter()
+        .filter(|c| c.new || data.hosts.is_empty())
+}
+
+fn config_rows(data: &Data, query: &str) -> Vec<Row> {
+    config_listed(data)
+        .filter(|c| matches_fields(&[&c.alias, &c.address], query).is_some())
+        .map(|c| {
+            let row = Row::new(
+                Target::Config(c.alias.clone()),
+                Tile::Host,
+                c.alias.clone(),
+                c.address.clone(),
+            );
+            row.acting(CONNECT)
+        })
+        .collect()
+}
+
+/// `From your SSH config`, when it has a match; true then.
+fn config_section(data: &Data, query: &str, out: &mut Vec<Item>) -> bool {
+    let rows = config_rows(data, query);
+    if rows.is_empty() {
+        return false;
+    }
+    out.push(Item::ConfigCaption(data.config_path.clone()));
+    out.extend(rows.into_iter().map(|row| Item::Row(Box::new(row))));
+    true
+}
+
 /// What the typed text itself offers: to connect to it, and to save it.
 fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
     let known = data
         .hosts
         .iter()
         .flat_map(|h| [h.label.as_str(), h.address.as_str()])
-        .chain(data.config.iter().map(|c| c.alias.as_str()))
+        .chain(config_listed(data).map(|c| c.alias.as_str()))
         .any(|name| name.eq_ignore_ascii_case(query));
     // Core reads a word and an option as ssh arguments without `ssh`. A line like that with
     // nothing that says "a machine" is more likely a shell command typed here by mistake, so

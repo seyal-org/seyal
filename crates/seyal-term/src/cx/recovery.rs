@@ -228,8 +228,9 @@ const TEXT_LINE: f32 = 17.0;
 const TEXT_SIZE: f32 = 12.0;
 const GAP: f32 = 8.0;
 const BUTTON: f32 = kit::BUTTON_HEIGHT;
-/// Narrower than this: title and buttons. Narrower than [`LINE_ONLY`]: one line.
-const NO_TEXT: f32 = 360.0;
+/// Narrower than this, the explanation shows only in a card that takes at most half the pane's
+/// height. Narrower than [`LINE_ONLY`]: one line.
+const NARROW: f32 = 360.0;
 const LINE_ONLY: f32 = 220.0;
 
 /// Where a card and its parts sit, in the same points as the pane's body.
@@ -293,13 +294,12 @@ pub(in crate::app) fn layout(body: UiRect, words: &Words) -> Option<Layout> {
     if bw < LINE_ONLY {
         return one_line(first);
     }
-    let column = if bw < NO_TEXT { 34.0 } else { COLUMN };
+    let column = if bw < NARROW { 34.0 } else { COLUMN };
     let inner = w - column - PAD;
-    let lines = if bw < NO_TEXT {
-        Vec::new()
-    } else {
-        kit::wrap_lines(&words.text, inner, TEXT_SIZE, 3)
-    };
+    let narrow = bw < NARROW;
+    // A narrow card wraps to more lines rather than cut the sentence short.
+    let most = if narrow { 8 } else { 3 };
+    let lines = kit::wrap_lines(&words.text, inner, TEXT_SIZE, most);
     // Buttons flow left to right and wrap.
     let mut flow: Vec<(Act, f32, f32, f32)> = Vec::new();
     let (mut left, mut row) = (0.0_f32, 0.0_f32);
@@ -323,8 +323,9 @@ pub(in crate::app) fn layout(body: UiRect, words: &Words) -> Option<Layout> {
             + buttons_h
             + PAD
     };
-    // A short pane loses the explanation first.
-    let lines = if height(lines.len()) > room {
+    // A short pane loses the explanation first, a narrow one sooner.
+    let fits = if narrow { bh * 0.5 } else { room };
+    let lines = if height(lines.len()) > fits {
         Vec::new()
     } else {
         lines

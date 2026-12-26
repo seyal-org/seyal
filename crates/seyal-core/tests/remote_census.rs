@@ -261,10 +261,16 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Core's rows of a host menu matched to their places; pressing one opens through cx/view.rs",
     ),
     (
+        "cx/mod.rs",
+        "host.status",
+        1,
+        "Quick Connect or the Connections view opened: local `ssh -O check` on hosts that look connected; no remote command and no new connection",
+    ),
+    (
         "cx/quick.rs",
         "host.import_ssh_config",
         1,
-        "Quick Connect or a scope pill opened with no saved host: a dry run that lists config aliases, local `ssh -G` only, no connection; nothing is saved",
+        "Quick Connect or a scope pill opened with no saved host, or typing in the card or under an SSH pill (at most once in five minutes): a dry run that lists config aliases, local `ssh -G` only, contacts no host; nothing is saved",
     ),
     (
         "cx/quick_act.rs",
