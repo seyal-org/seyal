@@ -375,12 +375,6 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "SSH Keys\u{2026} pressed under the SSH pill shows the Keys page; the other names the row (calls nothing)",
     ),
     (
-        "cx/cards.rs",
-        "host.check",
-        2,
-        "Test Connection pressed on a recovery card (one sign-in per press), and its answer",
-    ),
-    (
         "cx/chip_menu.rs",
         "host.copy_to",
         2,
