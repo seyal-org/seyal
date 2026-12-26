@@ -714,8 +714,7 @@ impl Runtime {
                     }
                 }
             };
-            let mut row =
-                json!({"pane": p.id, "session": p.session, "title": text, "source": source,
+            let mut row = json!({"pane": p.id, "session": p.session, "title": text, "source": source,
                 "icon": p.icon, "terminal_title": title, "cwd": (!cwd.is_empty()).then_some(&cwd),
                 "saved_host": p.saved_host});
             if panel && source == "template" && template.contains("{title}") {

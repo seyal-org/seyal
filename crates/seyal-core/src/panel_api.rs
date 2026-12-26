@@ -305,7 +305,9 @@ impl Runtime {
                 "project": project.as_ref().map(|p| p.display().to_string()),
                 "branch": repo.as_ref().map(|(_, b)| b), "focused": focus.as_deref() == Some(pane.as_str()),
                 "agent": agent});
-            if pane_agent.is_some() && let Some(title) = t["agent_title"].as_str() {
+            if pane_agent.is_some()
+                && let Some(title) = t["agent_title"].as_str()
+            {
                 row["agent_title"] = json!(title);
             }
             if let Some(host) = remote_host {
