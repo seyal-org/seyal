@@ -35,9 +35,10 @@ cp target/release/seyal-term "$app/Contents/MacOS/seyal-term"
 cp target/release/seyalctl "$app/Contents/MacOS/seyalctl"
 helper="$app/Contents/Helpers/SeyalService.app"
 mkdir -p "$helper/Contents/MacOS"
-cp target/release/seyal-term "$helper/Contents/MacOS/seyal-service"
-# Core also finds this CLI as a sibling when it runs inside the helper.
+cp target/release/seyal-term "$helper/Contents/MacOS/seyal-term-service"
+# Core finds both entry points next to the service. Register MCP against the outer executable.
 ln -s ../../../../MacOS/seyalctl "$helper/Contents/MacOS/seyalctl"
+ln -s ../../../../MacOS/seyal-term "$helper/Contents/MacOS/seyal-term"
 cat > "$helper/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -45,7 +46,7 @@ cat > "$helper/Contents/Info.plist" <<PLIST
 <dict>
     <key>CFBundleName</key><string>$name Service</string>
     <key>CFBundleIdentifier</key><string>$id.service</string>
-    <key>CFBundleExecutable</key><string>seyal-service</string>
+    <key>CFBundleExecutable</key><string>seyal-term-service</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$bundle_ver</string>
     <key>CFBundleVersion</key><string>$bundle_ver</string>

@@ -26,7 +26,7 @@ use seyal_protocol::ErrorBody;
 use super::{diagnostics, notify, windows};
 
 #[cfg(all(target_os = "macos", feature = "embedded"))]
-const BUNDLED_SERVICE: &str = "Helpers/SeyalService.app/Contents/MacOS/seyal-service";
+const BUNDLED_SERVICE: &str = "Helpers/SeyalService.app/Contents/MacOS/seyal-term-service";
 
 /// Launch Services must see different bundle identities for the window and service. Keep the
 /// executable unchanged for unbundled builds and when already running in the helper.
