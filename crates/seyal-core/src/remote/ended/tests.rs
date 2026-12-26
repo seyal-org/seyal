@@ -46,6 +46,13 @@ fn each_ssh_message_gets_its_reason() {
             Reason::Unknown,
         ),
         (
+            vec![
+                "Connection timed out during banner exchange",
+                "Connection to 10.0.4.9 port 22 timed out",
+            ],
+            Reason::NoAnswer,
+        ),
+        (
             vec!["ssh: connect to host db.example port 22: Connection refused"],
             Reason::Refused,
         ),

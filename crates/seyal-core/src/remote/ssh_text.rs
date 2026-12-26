@@ -683,7 +683,7 @@ mod tests {
             assert_eq!(refused(line), Refusal::MoreThanOne, "{line:?}");
         }
         assert!(read("ssh h 'a; b | $c'").remote_command);
-        for line in ["rm -rf /", "uptime now", "curl -v web"] {
+        for line in ["ls -la /srv", "uptime now", "curl -v web"] {
             assert!(
                 matches!(refused(line), Refusal::NotSsh | Refusal::Invalid),
                 "{line}"

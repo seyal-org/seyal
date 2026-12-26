@@ -88,6 +88,12 @@ fn reason(lines: &[&str]) -> Reason {
         {
             return Reason::NoAnswer;
         }
+        // The host took the connection and said nothing: no line starts with `ssh:` then.
+        if any(&["timed out during banner exchange"])
+            || l.starts_with("connection to ") && l.contains(" port ") && l.ends_with(" timed out")
+        {
+            return Reason::NoAnswer;
+        }
         if any(&[
             "client_loop:",
             "broken pipe",

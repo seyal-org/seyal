@@ -414,7 +414,7 @@ fn typing_into_an_ended_pane_with_a_card_reaches_no_session() {
         got = std::fs::read(&file).unwrap_or_default();
         std::thread::sleep(Duration::from_millis(10));
     }
-    let _ = std::fs::remove_dir_all(&dir);
+    let _ = crate::test_support::remove_own(&dir);
     assert_eq!(got, b"Z");
 }
 
