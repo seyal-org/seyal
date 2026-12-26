@@ -34,6 +34,7 @@ pub(super) struct ActivateTab {
 #[derive(Deserialize)]
 pub(super) struct RestorePane {
     pub(super) pane: String,
+    pub(super) expected_missing_session: Option<String>,
     #[serde(default)]
     pub(super) argv: Vec<String>,
     pub(super) cols: Option<u16>,

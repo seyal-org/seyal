@@ -14,6 +14,18 @@ pub(crate) fn run() {
     std::panic::set_hook(Box::new(|_| {
         eprintln!("panic: privacy configuration unavailable; payload and backtrace omitted");
     }));
+    let session = match take_session(&mut args) {
+        Ok(session) => session,
+        Err(message) => {
+            eprintln!("{message}");
+            std::process::exit(2);
+        }
+    };
+    #[cfg(all(target_os = "macos", feature = "embedded"))]
+    if let Err(error) = service::dispatch_bundle_role(&args) {
+        eprintln!("service failed: {error}");
+        std::process::exit(2);
+    }
     #[cfg(feature = "embedded")]
     diagnostics::record_panics(match args.first().map(String::as_str) {
         Some("--service" | "--adopt") => "service",
@@ -22,13 +34,6 @@ pub(crate) fn run() {
         Some("--snapshot" | "--bench") => "tool",
         _ => "window",
     });
-    let session = match take_session(&mut args) {
-        Ok(session) => session,
-        Err(message) => {
-            eprintln!("{message}");
-            std::process::exit(2);
-        }
-    };
     #[cfg(feature = "embedded")]
     if args.first().is_some_and(|arg| arg == "--service") {
         if let Err(error) = service::run(session) {

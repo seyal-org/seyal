@@ -4,6 +4,34 @@
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
 use std::path::PathBuf;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use std::time::Duration;
+use std::time::SystemTime;
+
+/// Wall-clock start of this boot, for distinguishing stale sockets left by an OS restart.
+#[cfg(target_os = "macos")]
+pub(crate) fn boot_time() -> Option<SystemTime> {
+    let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+    let mut bytes = [0; size_of::<libc::timeval>()];
+    if read_sysctl(&mut mib, &mut bytes)? != bytes.len() {
+        return None;
+    }
+    let start = offset_of!(libc::timeval, tv_sec);
+    let end = start + size_of::<libc::time_t>();
+    let secs = libc::time_t::from_ne_bytes(bytes[start..end].try_into().ok()?);
+    std::time::UNIX_EPOCH.checked_add(Duration::from_secs(secs.try_into().ok()?))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn boot_time() -> Option<SystemTime> {
+    let uptime = rustix::system::sysinfo().uptime.try_into().ok()?;
+    SystemTime::now().checked_sub(Duration::from_secs(uptime))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux")))]
+pub(crate) fn boot_time() -> Option<SystemTime> {
+    None
+}
 
 #[cfg(target_os = "macos")]
 fn process_info<const N: usize>(pid: u32, flavor: libc::c_int) -> Option<[u8; N]> {
@@ -176,26 +204,29 @@ fn environ_bytes(pid: u32) -> Option<Vec<u8>> {
         .and_then(|n| usize::try_from(n).ok())
         .filter(|n| (1..=MAX_ENVIRON_BYTES).contains(n))?;
     let mut buf = vec![0u8; argmax];
-    let mut size = buf.len();
     let mut mib = [libc::CTL_KERN, libc::KERN_PROCARGS2, pid];
-    // SAFETY: mib holds the three names passed; buf is writable for size bytes and lives through
-    // the call; no new value is set (null, 0). The kernel writes at most size bytes and stores
-    // the count written in size (a buffer too small is an error, not an overrun).
+    let size = read_sysctl(&mut mib, &mut buf)?;
+    buf.truncate(size);
+    Some(buf)
+}
+
+#[cfg(target_os = "macos")]
+fn read_sysctl(mib: &mut [libc::c_int], buf: &mut [u8]) -> Option<usize> {
+    let names = mib.len().try_into().ok()?;
+    let mut size = buf.len();
+    // SAFETY: mib and buf are valid for the lengths passed. The kernel writes at most size
+    // bytes into buf and stores the number written in size. No new value is set (null, 0).
     let rc = unsafe {
         libc::sysctl(
             mib.as_mut_ptr(),
-            3,
+            names,
             buf.as_mut_ptr().cast(),
             &mut size,
             std::ptr::null_mut(),
             0,
         )
     };
-    if rc != 0 {
-        return None;
-    }
-    buf.truncate(size.min(argmax));
-    Some(buf)
+    (rc == 0 && size <= buf.len()).then_some(size)
 }
 
 /// `KERN_PROCARGS2`: the argument count (a native `int`), the executable path, NUL padding, the

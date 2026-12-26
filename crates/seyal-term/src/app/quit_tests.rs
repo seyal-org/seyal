@@ -87,7 +87,7 @@ fn named(app: &mut App, key: NamedKey) {
 }
 
 #[test]
-fn only_idle_shells_close_the_window_quietly_and_quit_ends_without_asking() {
+fn closing_and_quitting_with_only_idle_shells_keep_them_running_quietly() {
     let (mut app, stops) = app_with(0, 2, None);
     app.request_quit(quit::Verb::Close);
     assert!(app.overlay != Overlay::Quit, "nothing would be lost");
@@ -97,7 +97,8 @@ fn only_idle_shells_close_the_window_quietly_and_quit_ends_without_asking() {
     let (mut app, stops) = app_with(0, 2, None);
     app.request_quit(quit::Verb::Quit);
     assert!(app.overlay != Overlay::Quit);
-    assert_eq!(stops.load(Ordering::SeqCst), 1, "quit ends idle shells");
+    assert!(app.close_window);
+    assert_eq!(stops.load(Ordering::SeqCst), 0, "quitting keeps the shells");
 }
 
 /// The real key path: Super+Q with no dialog open reaches the dialog (macOS), and a key whose
@@ -191,17 +192,12 @@ fn the_setting_decides_before_any_dialog() {
         json!({"items":[{"kind":"program","name":"x"}],"idle_shells":0,"pending_requests":0});
     let working = json!({"items":[{"kind":"agent","state":"working"}],"pending_requests":0});
     let none = json!({"items":[],"idle_shells":3,"pending_requests":0});
-    use quit::Verb::{Close, Quit};
-    assert_eq!(decide(Close, "ask", &busy), Decision::Ask);
-    assert_eq!(decide(Close, "ask", &none), Decision::Keep { notice: true });
-    assert_eq!(decide(Quit, "ask", &none), Decision::Stop);
+    assert_eq!(decide("ask", &busy), Decision::Ask);
+    assert_eq!(decide("ask", &none), Decision::Keep);
+    assert_eq!(decide("keep", &busy), Decision::Keep);
+    assert_eq!(decide("stop", &busy), Decision::Stop);
     assert_eq!(
-        decide(Quit, "keep", &busy),
-        Decision::Keep { notice: false }
-    );
-    assert_eq!(decide(Close, "stop", &busy), Decision::Stop);
-    assert_eq!(
-        decide(Close, "stop", &working),
+        decide("stop", &working),
         Decision::Ask,
         "stop still asks for a working agent"
     );
@@ -221,26 +217,6 @@ fn the_setting_decides_before_any_dialog() {
     app.request_quit(quit::Verb::Close);
     assert!(app.quit.is_none());
     assert_eq!(stops.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn the_background_notice_is_due_once_and_never_when_notifications_are_off() {
-    let dir = crate::test_support::unique_dir("quit-notice");
-    let (mut app, _) = app_with(0, 1, Some(dir.join("terminal-runtime.json")));
-    app.call(
-        "settings.set",
-        json!({"key":"notify.channel","value":"off"}),
-    );
-    assert!(
-        app.background_notice().is_none(),
-        "off: nothing shown, nothing claimed"
-    );
-    app.call(
-        "settings.set",
-        json!({"key":"notify.channel","value":"system"}),
-    );
-    assert_eq!(app.background_notice(), Some(quit_flow::NOTICE));
-    assert!(app.background_notice().is_none(), "never shown again");
 }
 
 #[test]
@@ -319,11 +295,10 @@ fn stop_everything_withdraws_a_waiting_agent_request() {
 
 #[test]
 fn stop_as_the_setting_still_asks_while_a_request_waits_or_an_agent_needs_you() {
-    use quit::Verb::Close;
     let blocked = json!({"items":[{"kind":"agent","state":"blocked"}],"pending_requests":0});
     let waiting = json!({"items":[{"kind":"program","name":"x"}],"pending_requests":1});
-    assert_eq!(decide(Close, "stop", &blocked), Decision::Ask);
-    assert_eq!(decide(Close, "stop", &waiting), Decision::Ask);
+    assert_eq!(decide("stop", &blocked), Decision::Ask);
+    assert_eq!(decide("stop", &waiting), Decision::Ask);
     // End to end with a real waiting request: the dialog opens and nothing is stopped.
     let (mut app, stops) = app_with(1, 0, None);
     app.call(
@@ -344,13 +319,12 @@ fn stop_as_the_setting_still_asks_while_a_request_waits_or_an_agent_needs_you() 
 
 #[test]
 fn decision_table_rows_for_done_failed_and_unknown_agents() {
-    use quit::Verb::Close;
     let agent =
         |state: &str| json!({"items":[{"kind":"agent","state":state}],"pending_requests":0});
-    assert_eq!(decide(Close, "stop", &agent("done")), Decision::Stop);
-    assert_eq!(decide(Close, "stop", &agent("failed")), Decision::Stop);
-    assert_eq!(decide(Close, "stop", &agent("unknown")), Decision::Ask);
-    assert_eq!(decide(Close, "ask", &agent("done")), Decision::Ask);
+    assert_eq!(decide("stop", &agent("done")), Decision::Stop);
+    assert_eq!(decide("stop", &agent("failed")), Decision::Stop);
+    assert_eq!(decide("stop", &agent("unknown")), Decision::Ask);
+    assert_eq!(decide("ask", &agent("done")), Decision::Ask);
 }
 
 #[test]
