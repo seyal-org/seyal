@@ -66,6 +66,8 @@ esac
 case " $* " in
   *uname*) [ -f "${0%/*}/sshcheck" ] && . "${0%/*}/sshcheck" ;;
 esac
+# An ssh a person typed has no -tt; a scene that opens one says what it does (cx/<name>.sshtyped).
+[ -f "${0%/*}/sshtyped" ] && . "${0%/*}/sshtyped"
 # A scene may say what its pane's ssh does (cx/<name>.sshrun, copied beside this stub).
 case " $* " in
   *" -tt "*) [ -f "${0%/*}/sshrun" ] && . "${0%/*}/sshrun" ;;
@@ -167,12 +169,15 @@ for name in $names; do
   # Each scene has a private state directory and stubs first on PATH.
   mkdir -p "$work/state-$name"
   # A scene's own OpenSSH config and remembered typed host, in the private HOME and state.
-  rm -f "$HOME/.ssh/config" "$work/sshrun" "$work/sshcheck"
+  rm -f "$HOME/.ssh/config" "$work/sshrun" "$work/sshcheck" "$work/sshtyped" "$work/once"
   if [ -f "docs/screens/connections/cx/$name.sshcheck" ]; then
     cp "docs/screens/connections/cx/$name.sshcheck" "$work/sshcheck"
   fi
   if [ -f "docs/screens/connections/cx/$name.sshrun" ]; then
     cp "docs/screens/connections/cx/$name.sshrun" "$work/sshrun"
+  fi
+  if [ -f "docs/screens/connections/cx/$name.sshtyped" ]; then
+    cp "docs/screens/connections/cx/$name.sshtyped" "$work/sshtyped"
   fi
   if [ -f "docs/screens/connections/cx/$name.ssh_config" ]; then
     cp "docs/screens/connections/cx/$name.ssh_config" "$HOME/.ssh/config"
