@@ -459,7 +459,10 @@ enum UserEvent {
     PanelState(Value),
     /// A folder's project marker was looked up off the UI thread (`None`: no marker).
     TileContext(String, Option<String>),
-    Health(Option<Value>),
+    Health {
+        data: Option<Value>,
+        interruption: bool,
+    },
     /// Desktop appearance from a probe that ran off the UI thread.
     OsAppearance(Option<bool>),
     /// `session.list`, read with the health poll, for the restored strips.
@@ -681,8 +684,8 @@ struct App {
     /// The programs offered for resuming and the card now shown; asked once per window.
     restore_offer: Option<(restore_offer::Offer, usize)>,
     restore_offered: bool,
-    /// The service epoch changed while this window was open (#147). Until a key or click.
-    service_restarted: bool,
+    /// An unexpected service restart, dismissible after its banner was drawn.
+    service_interruption: std::cell::Cell<restore_flow::InterruptionNotice>,
     /// The layout could not be read, or the service is slow to start: shown on the banner line until a read works.
     layout_notice: Option<String>,
     /// The start-up layout bootstrap running on a thread (service-backed windows), until

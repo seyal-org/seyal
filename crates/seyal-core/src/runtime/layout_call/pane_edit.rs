@@ -379,11 +379,13 @@ impl Runtime {
                 // A new shell where a program ended: say so, so a window can tell it from the
                 // original process (#147). Never claims the old program is running.
                 if let Some(m) = self.st.meta.locked().get_mut(&session) {
-                    m.origin = Some(if a.expected_missing_session.is_some() {
-                        "restored"
-                    } else {
-                        "restarted"
-                    });
+                    m.origin = Some(
+                        if a.expected_missing_session.is_some() && a.argv.is_empty() {
+                            "restored"
+                        } else {
+                            "restarted"
+                        },
+                    );
                 }
                 let replaced = {
                     let mut model = self.model.locked();

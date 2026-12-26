@@ -34,9 +34,8 @@ fn restored_window() -> (App, String) {
 fn an_ordinary_restored_pane_keeps_its_continuity_without_a_strip() {
     let (mut app, session) = restored_window();
     let sessions = app.call("session.list", json!({}));
-    assert!(app.restore_notices.update(&sessions));
+    assert!(!app.restore_notices.update(&sessions));
     assert_eq!(sessions[0]["continuity"], "restored_layout");
-    assert!(app.restore_notices.layout_restored());
     assert_eq!(app.restore_notices.kind(&session), None);
     assert_eq!(app.restart_banner(), None);
 }
@@ -207,16 +206,11 @@ fn the_card_can_be_turned_off_and_a_pane_already_typed_into_is_not_offered() {
 }
 
 #[test]
-fn a_service_restart_banner_requires_evidence_of_a_cold_restore() {
+fn an_interruption_notice_survives_input_until_drawn() {
     let (mut app, _session) = restored_window();
-    app.service_restarted = true;
-    assert_eq!(app.restart_banner(), None);
-    app.restore_notices.update(&json!([
-        {"session":"s1","origin":"handed_off","continuity":"live"}
-    ]));
-    assert_eq!(app.restart_banner(), None, "live handoff kept the shell");
-    let sessions = app.call("session.list", json!({}));
-    app.restore_notices.update(&sessions);
+    app.service_interruption
+        .set(restore_flow::InterruptionNotice::Pending);
+    app.dismiss_restart_banner();
     assert_eq!(
         app.restart_banner(),
         Some("Service restarted · shells ended · layout restored")
@@ -225,6 +219,8 @@ fn a_service_restart_banner_requires_evidence_of_a_cold_restore() {
     let health = json!({"status": "degraded", "restore_failed_panes": 1});
     app.health.update(Instant::now(), Some(&health));
     assert!(app.restart_banner().is_some());
+    app.service_interruption
+        .set(restore_flow::InterruptionNotice::Shown);
     app.dismiss_restart_banner();
     assert_eq!(app.restart_banner(), None);
     assert!(app.health.text().unwrap().starts_with("1 pane could not"));

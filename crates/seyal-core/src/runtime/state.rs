@@ -324,6 +324,8 @@ pub struct State {
     /// Small side files whose last write failed, by name (error kind only): see `core.health`.
     pub side_writes: Mutex<std::collections::BTreeMap<&'static str, String>>,
     pub restart: AtomicBool,
+    /// One notice for the current service run after replacing a crashed predecessor's socket.
+    pub service_interruption: AtomicBool,
     /// Running inside a short-lived process with no daemon (STATE-020).
     pub standalone: AtomicBool,
     pub keys: Mutex<keys::Registry>,
@@ -376,6 +378,7 @@ impl State {
             restore_failed: Mutex::new(Default::default()),
             side_writes: Mutex::new(Default::default()),
             restart: AtomicBool::new(false),
+            service_interruption: AtomicBool::new(false),
             standalone: AtomicBool::new(false),
             keys: Mutex::new(keys::Registry::load(dir.as_deref())),
             redact: Mutex::new(redact_loaded.clone().unwrap_or_default()),

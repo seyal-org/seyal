@@ -46,7 +46,7 @@ Seyal never runs a command again for you after a restart, and a restored pane is
 | Restart the Mac | End. | Restored when the service next starts. | As for a service restart. The service starts again when you next open Seyal, or from a login unit you installed yourself (`seyald --print-unit`). |
 | An SSH pane when the service restarts | The connection ends. | The pane returns with its last saved location shown. | The new shell is local. Connecting again starts a new session; it never continues the old one. |
 | An agent or other program that can be resumed | Ends. | Its pane returns with a new shell. | Resuming starts it again only when you choose it; see below. |
-| `core.restore` is `"off"` | End. | Not recreated by the service. | The window starts a fresh shell for each saved pane that has none. |
+| `core.restore` is `"off"` | End. | Not recreated by the service. | With a current development service, the window starts fresh shells in saved panes that have none. If the connected service cannot confirm a shell is missing, open a new pane or update the service. |
 
 ## After a restart
 
@@ -54,7 +54,7 @@ An ordinary layout restore opens fresh local shells quietly. Pane strips give sp
 
 A pane that was an SSH location says "the SSH connection ended · this is a local shell · connecting again starts a new session". A pane whose program can be resumed says "the agent is not running · resuming is your choice". (**Not in release 2026.12.16**)
 
-If the service restarted while the window was open and restored panes with fresh shells, a single banner summarizes the interruption until your next key or click. [Restore failures](#when-something-could-not-be-restored) have their own notice. Reopening onto a running service or handing over live shells does not show a restart banner. (**Not in release 2026.12.16**)
+When the service crashes and restores panes with fresh shells, Seyal shows one interruption banner in the open window or when you next reopen it. The banner clears after your next key or click. Choosing to stop the service restores the layout quietly on the next launch. [Restore failures](#when-something-could-not-be-restored) have their own notice. (**Not in release 2026.12.16**)
 
 When a program that ended can be resumed, each window asks once while it is open, on one card per program (typing in the pane ends the offer in every window): "Restored 4 tabs. 2 programs can be resumed." **Resume** starts exactly that program, in its folder, and replaces the shell now in that pane, so anything running there ends. **Cancel** starts nothing and ends the questions. A program can be resumed only if it reported how, through an allowlisted executable (`resume.allow`, `resume.report`) and the record has not expired. Turn the card off with `core.restore_card = false` in the config file. (**Not in release 2026.12.16**)
 

@@ -73,7 +73,6 @@ impl Kind {
 #[derive(Default)]
 pub(crate) struct Notices {
     by_session: HashMap<String, Kind>,
-    layout_restored: bool,
     /// Sessions whose strip was dismissed or whose first input arrived. Interior mutability so
     /// the input path, which only borrows the window, can clear it.
     dismissed: RefCell<HashSet<String>>,
@@ -82,14 +81,10 @@ pub(crate) struct Notices {
 impl Notices {
     /// Takes a `session.list` reply. True when what is shown may have changed.
     pub(crate) fn update(&mut self, sessions: &Value) -> bool {
-        let sessions = sessions.as_array().into_iter().flatten();
-        let layout_restored = sessions.clone().any(|s| {
-            matches!(
-                s["continuity"].as_str(),
-                Some("restored_layout" | "agent_unavailable")
-            )
-        });
         let next: HashMap<String, Kind> = sessions
+            .as_array()
+            .into_iter()
+            .flatten()
             .filter_map(|s| {
                 let kind = Kind::parse(
                     s["continuity"].as_str()?,
@@ -100,15 +95,9 @@ impl Notices {
             .collect();
         // A session that is gone, or no longer restored, is forgotten, so the set stays bounded.
         self.dismissed.borrow_mut().retain(|s| next.contains_key(s));
-        let changed = next != self.by_session || layout_restored != self.layout_restored;
-        self.layout_restored = layout_restored;
+        let changed = next != self.by_session;
         self.by_session = next;
         changed
-    }
-
-    /// Whether the service reports any cold-restored panes.
-    pub(crate) fn layout_restored(&self) -> bool {
-        self.layout_restored
     }
 
     /// The strip to show for `session`, if any.
@@ -233,7 +222,6 @@ mod tests {
         assert!(n.update(&list()));
         assert_eq!(n.kind("s1"), None);
         assert_eq!(n.kind("s2"), None);
-        assert!(n.layout_restored());
         assert_eq!(n.kind("s3"), Some(Kind::AgentUnavailable));
         assert_eq!(n.kind("s4"), Some(Kind::RestartedShell));
         assert_eq!(n.kind("s5"), None);
@@ -272,13 +260,10 @@ mod tests {
                 && t.contains("new session"),
             "{t}"
         );
-        assert!(n.layout_restored());
         n.clear("s1");
         n.clear("s2");
-        assert!(
-            n.layout_restored(),
-            "dismissing a strip does not change the restore"
-        );
+        assert_eq!(n.kind("s1"), None);
+        assert_eq!(n.kind("s2"), None);
     }
 
     #[test]
@@ -289,7 +274,6 @@ mod tests {
         n.update(&json!([{"session": "s1", "continuity": "live"}]));
         assert!(n.dismissed.borrow().is_empty());
         assert_eq!(n.kind("s3"), None);
-        assert!(!n.layout_restored());
     }
 
     #[test]

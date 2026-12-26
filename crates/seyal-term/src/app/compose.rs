@@ -346,7 +346,6 @@ impl App {
         if restarts != self.seen_restarts {
             // A different service run: its screen generations cannot be reused.
             self.seen_restarts = restarts;
-            self.service_restarted = true;
             self.restore_notices = restore_notice::Notices::default();
             self.themed_sessions.clear();
             self.pane_sizes.clear();
@@ -934,6 +933,10 @@ impl App {
         });
         if let Some(message) = banner {
             chrome::banner(&mut chrome, self.banner_area(&geometry), colors, message);
+            if Some(message) == self.restart_banner() {
+                self.service_interruption
+                    .set(restore_flow::InterruptionNotice::Shown);
+            }
         }
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         popover::draw_pane_close(self, &mut chrome, &geometry);

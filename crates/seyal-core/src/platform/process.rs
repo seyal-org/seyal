@@ -4,6 +4,41 @@
 #[cfg(target_os = "macos")]
 use std::mem::{offset_of, size_of};
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+/// Wall-clock start of this boot, for distinguishing stale sockets left by an OS restart.
+#[cfg(target_os = "macos")]
+pub(crate) fn boot_time() -> Option<SystemTime> {
+    let mut time = libc::timeval {
+        tv_sec: 0,
+        tv_usec: 0,
+    };
+    let mut len = size_of::<libc::timeval>();
+    let mut mib = [libc::CTL_KERN, libc::KERN_BOOTTIME];
+    // SAFETY: the MIB has two entries and the buffer holds one timeval. No new value is set.
+    let status = unsafe {
+        libc::sysctl(
+            mib.as_mut_ptr(),
+            2,
+            std::ptr::from_mut(&mut time).cast(),
+            &mut len,
+            std::ptr::null_mut(),
+            0,
+        )
+    };
+    if status != 0 || len != size_of::<libc::timeval>() {
+        return None;
+    }
+    let secs = Duration::from_secs(time.tv_sec.try_into().ok()?);
+    let micros = Duration::from_micros(time.tv_usec.try_into().ok()?);
+    std::time::UNIX_EPOCH.checked_add(secs + micros)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn boot_time() -> Option<SystemTime> {
+    let uptime = rustix::system::sysinfo().uptime.try_into().ok()?;
+    SystemTime::now().checked_sub(Duration::from_secs(uptime))
+}
 
 #[cfg(target_os = "macos")]
 fn process_info<const N: usize>(pid: u32, flavor: libc::c_int) -> Option<[u8; N]> {

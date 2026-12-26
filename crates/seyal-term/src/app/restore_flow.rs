@@ -3,6 +3,13 @@
 
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum InterruptionNotice {
+    Hidden,
+    Pending,
+    Shown,
+}
+
 impl App {
     /// A click on a restored pane's strip: Dismiss clears it, the rest of the strip is used up so
     /// the click does not reach the terminal beneath. True when the click was the strip's.
@@ -69,15 +76,15 @@ impl App {
         }
     }
 
-    /// The banner line after a cold restore under an open window. The new service's continuity
-    /// data confirms that fresh shells came back. A live handoff has no cold-restored panes.
+    /// Core reports an unexpected interruption after it has restored panes with fresh shells.
     pub(super) fn restart_banner(&self) -> Option<&'static str> {
-        (self.service_restarted && self.restore_notices.layout_restored())
+        (self.service_interruption.get() != InterruptionNotice::Hidden)
             .then_some("Service restarted · shells ended · layout restored")
     }
 
     pub(super) fn dismiss_restart_banner(&mut self) {
-        if std::mem::take(&mut self.service_restarted) {
+        if self.service_interruption.get() == InterruptionNotice::Shown {
+            self.service_interruption.set(InterruptionNotice::Hidden);
             self.force_dirty = true;
         }
     }

@@ -159,6 +159,7 @@ fn shells_outlive_clients_and_a_crashed_service_restores_the_layout() {
     );
 
     // The service dies without cleanup; the layout comes back with fresh shells.
+    drop(c);
     service.kill().unwrap();
     service.wait().unwrap();
     assert!(
@@ -177,6 +178,19 @@ fn shells_outlive_clients_and_a_crashed_service_restores_the_layout() {
     assert_eq!(layout["model"]["workspaces"][0]["tabs"][0]["name"], "Build");
     let restored = shell_pid(&mut c, panes[0]["session"].as_str().unwrap());
     assert_ne!(restored, pid, "a fresh shell, not the old one");
+    assert_eq!(
+        c.call("core.health", json!({})).unwrap()["service_interruption_pending"],
+        true
+    );
+    let notice = json!({"notice":"service-interruption"});
+    assert_eq!(
+        c.call("notice.claim", notice.clone()).unwrap()["first"],
+        true
+    );
+    assert_eq!(
+        c.call("notice.claim", notice.clone()).unwrap()["first"],
+        false
+    );
 
     // --stop-all ends it and removes its socket.
     let status = env.command(&["--stop-all"]).status().unwrap();
@@ -187,6 +201,22 @@ fn shells_outlive_clients_and_a_crashed_service_restores_the_layout() {
     }
     assert!(service.try_wait().unwrap().is_some(), "the service exited");
     assert!(!socket_exists(&env.socket));
+    let mut service = env.service();
+    let mut c = env.connect();
+    assert_eq!(
+        c.call("layout.get", json!({})).unwrap()["model"]["panes"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        c.call("core.health", json!({})).unwrap()["service_interruption_pending"],
+        false
+    );
+    assert_eq!(c.call("notice.claim", notice).unwrap()["first"], false);
+    assert!(env.command(&["--stop-all"]).status().unwrap().success());
+    assert!(service.wait().unwrap().success());
 }
 
 #[test]

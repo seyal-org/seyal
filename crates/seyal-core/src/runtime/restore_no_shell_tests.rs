@@ -42,14 +42,9 @@ fn simultaneous_guarded_restores_keep_the_first_shell() {
         .unwrap();
     assert_eq!(skip["skipped"], true);
     assert!(rt.session(current).is_some());
-    assert_eq!(
-        rt.call("session.list", json!({}))
-            .unwrap()
-            .as_array()
-            .unwrap()
-            .len(),
-        1
-    );
+    let sessions = rt.call("session.list", json!({})).unwrap();
+    assert_eq!(sessions.as_array().unwrap().len(), 1);
+    assert_eq!(sessions[0]["continuity"], "restarted_shell");
     let _ = rt.shutdown(Duration::from_secs(5));
 }
 

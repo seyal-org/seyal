@@ -1,7 +1,5 @@
 //! What a person would lose by quitting or closing everything: the programs and agents running
-//! across all panes, in one typed call, and the one-time notice marker the first background
-//! close shows. Read-only apart from the marker; a client builds its confirmation from this and
-//! nothing here is UI-only.
+//! across all panes, in one typed call, and claims for one-time notices.
 
 use std::sync::Arc;
 
@@ -21,7 +19,7 @@ pub(crate) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "notice.claim",
-        description: "Record that a one-time notice (letters, digits, - or _) is being shown: first is true for the first caller only, ever, and is kept in Seyal's state directory (not in config). Without a state directory first is always true",
+        description: "Record that a one-time notice (letters, digits, - or _) is being shown: first is true for the first caller only, kept in Seyal's state directory. Without a state directory first is always true. The service-interruption notice is pending only after a cold restore following a service crash and can be claimed once for that service run",
         scope: "control",
         params: "{notice}",
     },
@@ -69,6 +67,13 @@ impl Runtime {
                         "invalid_params",
                         "notice is 1 to 32 letters, digits, - or _",
                     ));
+                }
+                if a.notice == "service-interruption" {
+                    let first = self
+                        .st
+                        .service_interruption
+                        .swap(false, std::sync::atomic::Ordering::Relaxed);
+                    return Ok(json!({"first": first, "kept": false}));
                 }
                 let Some(dir) = self
                     .state_file
