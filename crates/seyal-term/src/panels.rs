@@ -43,7 +43,7 @@ pub(super) const SEPARATOR: &str = " \u{b7} ";
 #[path = "panels/bell.rs"]
 mod bell;
 pub(super) use agents::{
-    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, draw_agents, rail_more_tile,
+    AGENTS_DEFAULT, AgentsLayout, Item as AgentItem, VIEW_ACTIVITY, draw_agents, rail_more_tile,
 };
 #[cfg(test)]
 #[path = "panels/tests.rs"]
@@ -147,7 +147,7 @@ impl CardPad {
 
 /// The least room the terminal keeps, in points.
 pub(super) const MIN_TERMINAL: f32 = 320.0;
-/// The narrowest full sidebar (below it the sidebar is the rail): the "Agents & processes"
+/// The narrowest full sidebar (below it the sidebar is the rail): the "Agents"
 /// header with its count and chevron, a tab row with its chip, and the host footer fit in it.
 pub(super) const SIDEBAR_MIN_WIDTH: f32 = 210.0;
 
@@ -194,7 +194,7 @@ pub(super) fn plan(window_width: f32, ask: PanelAsk) -> PanelPlan {
             rail: false,
         };
     }
-    // The full sidebar steps down to the rail (agent and process tiles stay reachable) when the
+    // The full sidebar steps down to the rail (agent tiles stay reachable) when the
     // rail, the right panel at its minimum and the terminal all fit.
     if ask.sidebar
         && !ask.rail
@@ -941,7 +941,7 @@ pub(super) struct PanelsState {
     pub right_first: bool,
     /// `ui.tabs` is `titlebar`.
     pub tabs_titlebar: bool,
-    /// The agents and processes section is folded to its header.
+    /// The Agents section is folded to its header.
     pub agents_collapsed: bool,
     /// The open section's height; the person drags it with the divider.
     pub agents_height: f32,
@@ -1189,7 +1189,7 @@ impl PanelsState {
         matches!(self.navigator.get(index), Some(NavigatorRow::Workspace(_)))
     }
 
-    /// The sidebar's layout: the tab list on top and the agents and processes section pinned
+    /// The sidebar's layout: the tab list on top and the Agents section pinned
     /// under it. With the tabs in the title bar the section is the whole sidebar.
     pub(crate) fn sidebar_view(&self, rect: Rect) -> SidebarLayout {
         let metrics = SidebarMetrics {
@@ -1306,7 +1306,15 @@ pub(super) fn goto_actions(
     out
 }
 
-pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<AccessiblePanel> {
+pub(super) fn accessible_panels(
+    state: &PanelsState,
+    right: bool,
+    ids: &mut super::accessibility::AccessibilityIds,
+) -> Vec<AccessiblePanel> {
+    if right && state.mode == RightMode::Activity {
+        return vec![ids.activity_panel(state)];
+    }
+    ids.clear_activity();
     let mut out = Vec::new();
     if right {
         let (label, rows) = match state.mode {
@@ -1345,25 +1353,7 @@ pub(super) fn accessible_panels(state: &PanelsState, right: bool) -> Vec<Accessi
                 }));
                 ("Files", rows)
             }
-            RightMode::Activity => (
-                "Activity",
-                state
-                    .act_rows()
-                    .iter()
-                    .enumerate()
-                    .map(|(i, row)| {
-                        let status = row
-                            .chip
-                            .as_ref()
-                            .map_or(String::new(), |c| format!(", {}", c.0));
-                        (
-                            A11Y_RIGHT + 1 + i as u64,
-                            format!("{}{status}, {}", row.name, row.sub),
-                            i == state.act_sel,
-                        )
-                    })
-                    .collect(),
-            ),
+            RightMode::Activity => unreachable!("Activity has its own accessible panel"),
         };
         out.push(AccessiblePanel {
             id: A11Y_RIGHT,

@@ -192,6 +192,7 @@ pub(in crate::app) enum ChipTone {
 /// One Activity row: an agent or a background job.
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct ActRow {
+    pub key: Option<String>,
     pub name: String,
     /// The program the tile stands for.
     pub tile: Option<String>,
@@ -274,6 +275,7 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
                 _ => None,
             };
             rows.push(ActRow {
+                key: Some(format!("agent:{name}")),
                 tile: opt(&item["kind"], 48).or_else(|| Some(name.clone())),
                 chip,
                 // A row with a chip still shows how long the state has lasted in its subtitle.
@@ -290,36 +292,43 @@ pub(in crate::app) fn act_agents(agents: &Value) -> Vec<ActRow> {
     rows
 }
 
-/// The background jobs of the activity view as rows.
-pub(in crate::app) fn act_background(activity: &Activity) -> Vec<ActRow> {
-    activity
-        .background
+/// The processes and jobs in Activity, using the same agent names as the sidebar.
+fn act_background(state: &PanelsState) -> impl Iterator<Item = ActRow> + '_ {
+    let labels: std::collections::HashMap<_, _> = state
+        .activity
+        .agents
         .iter()
-        .take(MAX_ACT_ROWS)
-        .map(|job| {
-            let label = if job.label.trim().is_empty() {
-                "Background task".to_owned()
-            } else {
-                job.label.clone()
-            };
-            // A job that has just started has no age to show yet.
-            let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
-            ActRow {
-                tile: Some(job.program.clone())
-                    .filter(|p| !p.is_empty())
-                    .or_else(|| label.split_whitespace().next().map(str::to_owned)),
-                name: label,
-                chip: Some(("Running".into(), ChipTone::Run)),
-                age: None,
-                sub: [job.owner.clone(), age]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(" \u{b7} "),
-                place: job.place.clone(),
-            }
-        })
-        .collect()
+        .map(|agent| agent.name.as_str())
+        .zip(state.agent_labels())
+        .collect();
+    state.activity.background.iter().map(move |job| {
+        let owner = job
+            .owner
+            .as_ref()
+            .map(|name| labels.get(name.as_str()).unwrap_or(name).clone());
+        let label = if job.label.trim().is_empty() {
+            "Background task".to_owned()
+        } else {
+            job.label.clone()
+        };
+        // A job that has just started has no age to show yet.
+        let age = (job.secs >= 5).then(|| super::bell::age_text(job.secs));
+        ActRow {
+            key: job.id.as_ref().map(|id| format!("background:{id}")),
+            tile: Some(job.program.clone())
+                .filter(|p| !p.is_empty())
+                .or_else(|| label.split_whitespace().next().map(str::to_owned)),
+            name: label,
+            chip: Some(("Running".into(), ChipTone::Run)),
+            age: None,
+            sub: [owner, age]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" \u{b7} "),
+            place: job.place.clone(),
+        }
+    })
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -337,7 +346,7 @@ pub(in crate::app) fn act_items(agents: usize, background: usize) -> Vec<ActItem
         items.extend((0..agents).map(ActItem::Row));
     }
     if background > 0 {
-        items.push(ActItem::Caption("Background"));
+        items.push(ActItem::Caption("Processes & jobs"));
         items.extend((agents..agents + background).map(ActItem::Row));
     }
     items
@@ -423,7 +432,7 @@ impl PanelsState {
         let mut rows = self.act_agents.clone();
         // A background job says where it runs (workspace, tab and pane), then who started it and
         // for how long.
-        rows.extend(act_background(&self.activity).into_iter().map(|mut row| {
+        rows.extend(act_background(self).map(|mut row| {
             let trail = row
                 .place
                 .as_ref()
@@ -441,10 +450,7 @@ impl PanelsState {
     }
 
     pub(crate) fn act_items(&self) -> Vec<ActItem> {
-        act_items(
-            self.act_agents.len(),
-            self.activity.background.len().min(MAX_ACT_ROWS),
-        )
+        act_items(self.act_agents.len(), self.activity.background.len())
     }
 }
 
@@ -1174,16 +1180,15 @@ fn draw_activity(
                 let Some(row) = rows.get(*n) else { continue };
                 // No row is selected until the keyboard is used here (as in Files and Changes).
                 let selected = keyed && *n == state.act_sel;
-                // The row shows what its pane shows: that pane's tile and, for an agent,
-                // "name · workspace" (a background job's subtitle says where it runs).
+                // Agent rows use their pane tile. Process rows use their program tile.
                 let mut shown = row.clone();
-                if let Some(place) = &row.place {
+                if *n < state.act_agents.len()
+                    && let Some(place) = &row.place
+                {
                     if let Some(tile) = state.pane_tile(&place.pane) {
                         shown.tile = Some(tile.to_owned());
                     }
-                    if *n < state.act_agents.len()
-                        && let Some(workspace) = state.workspace_name(&place.workspace)
-                    {
+                    if let Some(workspace) = state.workspace_name(&place.workspace) {
                         shown.name = format!("{} \u{b7} {workspace}", row.name);
                     }
                 }

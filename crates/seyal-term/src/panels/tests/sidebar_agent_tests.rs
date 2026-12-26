@@ -1,4 +1,4 @@
-//! The agents section of the sidebar: agent rows, lineage, processes, icons and state words.
+//! The agents section of the sidebar: agent rows, lineage, icons and state words.
 use super::sidebar_tests::{drawn_sidebar, plain_tab, words_of};
 use super::*;
 use crate::app::panels::agents::chip_word;
@@ -65,13 +65,12 @@ fn every_agent_is_listed_whatever_its_parent_and_state() {
     let state = agents_across_tabs();
     let rect = [0.0, 0.0, 308.0, 700.0];
     let layout = state.sidebar_view(rect).agents;
-    let agents = layout
-        .rows
-        .iter()
-        .filter(|(_, item)| matches!(item, super::agents::Item::Agent(_)))
-        .count();
-    assert_eq!(agents, 4, "a started or child agent is still an agent row");
-    assert_eq!(state.agents_count(), 5, "four agents and one process");
+    assert_eq!(
+        layout.rows.len(),
+        4,
+        "a started or child agent is still an agent row"
+    );
+    assert_eq!(state.agents_count(), 4, "processes are not counted");
     // The rail and the keyboard list see the same agents.
     assert_eq!(
         state
@@ -122,7 +121,7 @@ fn agent_rows_keep_status_in_the_pill_and_preserve_manual_titles() {
         assert_eq!(state.agent_labels()[index], expected);
         assert!(
             state
-                .item_description(super::agents::Item::Agent(index))
+                .item_description(super::agents::Item(index))
                 .unwrap()
                 .starts_with(&format!("Agent {expected}, Working"))
         );
@@ -130,21 +129,12 @@ fn agent_rows_keep_status_in_the_pill_and_preserve_manual_titles() {
 }
 
 #[test]
-fn a_process_of_an_agent_names_the_agent_as_its_row_does() {
+fn a_process_in_activity_uses_the_same_agent_name_as_the_sidebar() {
     let state = agents_across_tabs();
-    let detail = state.process_detail(&state.activity.background[0]);
-    assert!(
-        detail.starts_with("orch-374"),
-        "owner shown by pane title, not the generated name: {detail}"
-    );
-    // The pane that hosts an agent is never also a process row here.
-    assert!(
-        state
-            .activity
-            .background
-            .iter()
-            .all(|bg| !bg.foreground || bg.owner.is_none())
-    );
+    let rows = state.act_rows();
+    assert_eq!(rows[0].name, "rust-analyzer");
+    assert!(rows[0].sub.contains("orch-374"), "{}", rows[0].sub);
+    assert_eq!(rows[0].place.as_ref().unwrap().pane, "p1");
 }
 
 #[test]
@@ -163,10 +153,10 @@ fn sixty_agents_and_sixty_processes_stay_bounded_and_reachable_in_every_tab_plac
             rect
         };
         let layout = state.sidebar_view(rect).agents;
-        assert_eq!(state.agents_count(), 120, "{placement}: nothing is dropped");
+        assert_eq!(state.agents_count(), 60, "{placement}: nothing is dropped");
         assert!(!layout.rows.is_empty(), "{placement}");
         assert!(
-            layout.rows.len() < 120 && layout.more.is_some(),
+            layout.rows.len() < 60 && layout.more.is_some(),
             "{placement}: rows are bounded to the room and the rest is counted"
         );
         let [_, top, _, height] = layout.section;
@@ -177,13 +167,13 @@ fn sixty_agents_and_sixty_processes_stay_bounded_and_reachable_in_every_tab_plac
                 .all(|(row, _)| row[1] >= top && row[1] + row[3] <= top + height + 0.01),
             "{placement}: every row sits inside the section"
         );
-        // Scrolled to the end, the last process is reachable.
+        // Scrolled to the end, the last agent is reachable.
         state.agents_first = usize::MAX;
         let end = state.sidebar_view(rect).agents;
         assert!(
             end.rows
                 .iter()
-                .any(|(_, item)| *item == super::agents::Item::Process(59)),
+                .any(|(_, item)| *item == super::agents::Item(*state.activity.tree.last().unwrap())),
             "{placement}: the last row can be scrolled to"
         );
     }
@@ -235,56 +225,6 @@ fn a_child_agent_sits_under_its_parent_by_real_lineage_and_stays_a_row() {
     let deep = parse_activity(&json!({"activity":{"agents": chain}}));
     assert_eq!(deep.agents.len(), 8);
     assert_eq!(deep.agents.iter().map(|a| a.depth).max(), Some(MAX_DEPTH));
-}
-
-#[test]
-fn processes_are_only_what_agents_started_grouped_by_agent_with_shells_folded() {
-    let sh = |agent: &str, label: &str, program: &str, secs: u64| {
-        json!({"kind":"process","label":label,"program":program,"foreground":false,
-            "agent":agent,"secs":secs,"pane":"p1","tab":"t1","workspace":"w1"})
-    };
-    let state = {
-        let mut state = agents_across_tabs();
-        state.activity = parse_activity(&json!({"activity":{
-            "agents":[
-                {"agent":"claude-1111","kind":"claude","state":"working","pane":"p1","tab":"t1","workspace":"w1"},
-                {"agent":"codex-3333","kind":"codex","state":"idle","pane":"p3","tab":"t2","workspace":"w1"}],
-            "background":[
-                sh("codex-3333", "zsh", "zsh", 5),
-                sh("claude-1111", "zsh", "zsh", 30),
-                sh("claude-1111", "rust-analyzer", "rust-analyzer", 600),
-                sh("claude-1111", "zsh", "zsh", 12),
-                sh("claude-1111", "zsh", "zsh", 7),
-                // The person's own shell: no agent owns it, so it is not listed.
-                {"kind":"process","label":"zsh","program":"zsh","foreground":true,"secs":9,
-                    "pane":"p9","tab":"t9","workspace":"w1"},
-                {"kind":"job","label":"cargo build","secs":3,"agent":"codex-3333","started_by":{"client":"c4"}},
-                {"kind":"job","label":"make","secs":4,"started_by":{"client":"c5"}}]}}));
-        state
-    };
-    assert_eq!(
-        state.activity.background.len(),
-        8,
-        "Core's list stays complete"
-    );
-    let rows: Vec<(String, usize, Option<&str>)> = state
-        .activity
-        .owned
-        .iter()
-        .map(|b| (b.label.clone(), b.count, b.owner.as_deref()))
-        .collect();
-    assert_eq!(
-        rows,
-        [
-            ("rust-analyzer".to_owned(), 1, Some("claude-1111")),
-            ("3 shells".to_owned(), 3, Some("claude-1111")),
-            ("zsh".to_owned(), 1, Some("codex-3333")),
-            ("cargo build".to_owned(), 1, Some("codex-3333")),
-        ],
-        "grouped by agent in agent order; three shells are one counted row"
-    );
-    assert_eq!(state.activity.owned[1].secs, 30, "the oldest's age");
-    assert!(!state.activity.owned.iter().any(|b| b.foreground));
 }
 
 #[test]
@@ -370,23 +310,48 @@ fn a_family_is_placed_by_its_most_urgent_member_and_siblings_keep_a_stable_order
 }
 
 #[test]
-fn the_sidebar_leaves_core_s_process_list_whole_for_the_activity_view_and_inbox() {
-    let activity = parse_activity(&json!({"activity":{"agents":[
-        {"agent":"a","state":"idle","pane":"p1"}],
-        "background":[
-            {"kind":"process","label":"npm","program":"npm","secs":9},
-            {"kind":"process","label":"node","program":"node","agent":"a","secs":9},
-            {"kind":"job","label":"x","secs":1,"started_by":{"client":"human"}}]}}));
-    assert_eq!(
-        activity.background.len(),
-        3,
-        "nothing is removed from Core's list"
+fn one_codex_agent_and_eight_processes_use_one_sidebar_row() {
+    let processes: Vec<Value> = [
+        "codex",
+        "codex",
+        "seyal-term",
+        "python",
+        "node_repl",
+        "node_repl",
+        "rust-analyzer",
+        "codex-code-host",
+    ]
+    .into_iter()
+    .map(|program| {
+        json!({"kind":"process", "label":program,
+            "program":program, "agent":"codex-1234", "pane":"p1"})
+    })
+    .collect();
+    let mut state = PanelsState::new();
+    state.tabs_titlebar = true;
+    state.activity = parse_activity(&json!({"activity":{
+        "agents":[{"agent":"codex-1234", "kind":"codex", "state":"working", "pane":"p1",
+            "subagents":[{"kind":"reviewer"}]}],
+        "background": processes
+    }}));
+    assert_eq!(state.agents_count(), 1);
+    let rect = [0.0, 0.0, 260.0, 700.0];
+    assert_eq!(state.sidebar_view(rect).agents.rows.len(), 1);
+    let words = words_of(&drawn_sidebar(&state, rect, [-1.0, -1.0]));
+    for word in ["Agents", "1", "Codex", "Working", "View activity"] {
+        assert!(words.iter().any(|text| text == word), "{word}: {words:?}");
+    }
+    assert!(words.iter().any(|text| text.contains("1 subagent")));
+    assert!(
+        words
+            .iter()
+            .all(|text| text != "rust-analyzer" && text != "seyal-term")
     );
-    assert_eq!(
-        activity.owned.len(),
-        1,
-        "the sidebar lists what an agent started"
-    );
+    assert_eq!(state.act_rows().len(), 8);
+    state.rail = true;
+    let rail = state.sidebar_view([0.0, 0.0, RAIL_WIDTH, 700.0]).agents;
+    assert_eq!(rail.rows.len(), 1);
+    assert!(rail.more.is_none());
 }
 
 #[test]
@@ -421,7 +386,7 @@ fn an_untitled_pane_names_nothing_and_equal_titles_are_told_apart_by_tab_then_fo
 }
 
 #[test]
-fn the_drawn_process_rows_are_the_folded_ones_in_every_placement() {
+fn the_sidebar_stays_agent_only_in_both_tab_placements() {
     let mut state = agents_across_tabs();
     state.activity = parse_activity(&json!({"activity":{
         "agents":[{"agent":"a","kind":"claude","state":"working","pane":"p1","tab":"t1","workspace":"w1"}],
@@ -438,20 +403,16 @@ fn the_drawn_process_rows_are_the_folded_ones_in_every_placement() {
             [0.0, 0.0, 308.0, 700.0],
             [-1.0, -1.0],
         ));
+        assert!(words.iter().any(|w| w == "Working"));
         assert!(
-            words.iter().any(|w| w == "3 shells"),
+            words
+                .iter()
+                .all(|w| !matches!(w.as_str(), "3 shells" | "zsh" | "rust-analyzer" | "npm")),
             "{titlebar}: {words:?}"
         );
-        assert!(
-            words.iter().any(|w| w == "rust-analyzer"),
-            "{titlebar}: {words:?}"
-        );
-        assert!(
-            !words.iter().any(|w| w == "npm"),
-            "a person's own program is not listed"
-        );
-        assert_eq!(words.iter().filter(|w| *w == "zsh").count(), 0, "{words:?}");
     }
+    let names: Vec<_> = state.act_rows().into_iter().map(|row| row.name).collect();
+    assert_eq!(names, ["zsh", "zsh", "zsh", "rust-analyzer", "npm"]);
 }
 
 #[test]
@@ -523,7 +484,7 @@ fn every_agent_state_word_is_drawn_whole_at_the_minimum_width_nested_and_hovered
             .agents
             .rows
             .iter()
-            .find(|(_, item)| *item == super::agents::Item::Agent(state.activity.tree[3]))
+            .find(|(_, item)| *item == super::agents::Item(state.activity.tree[3]))
             .expect("the deepest agent is listed")
             .0;
         for pointer in [[-1.0, -1.0], [deepest[0] + 60.0, deepest[1] + 10.0]] {
@@ -656,7 +617,7 @@ fn a_thousand_agents_with_one_title_are_told_apart_in_one_pass() {
     let unique: std::collections::HashSet<_> = labels.iter().collect();
     assert_eq!(unique.len(), 1000, "equal titles are still told apart");
     // The one set of labels serves every row description.
-    let item = crate::app::panels::agents::Item::Agent(7);
+    let item = crate::app::panels::agents::Item(7);
     assert_eq!(
         state.item_description_with(item, &labels),
         state.item_description(item)
