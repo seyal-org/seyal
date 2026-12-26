@@ -72,6 +72,35 @@ fn font_zoom_changes_and_persists_the_font_size_within_bounds() {
 }
 
 #[test]
+fn font_zoom_starts_from_the_size_in_use_not_the_bare_setting() {
+    let rt = Runtime::new();
+    let resolved = |r: &std::sync::Arc<Runtime>| {
+        r.call("font.resolve", json!({})).unwrap()["size"]
+            .as_f64()
+            .unwrap()
+            .round() as i64
+    };
+    // Whatever size is actually in use (here the explicit setting), a zoom step moves one point
+    // from THAT size — never jumping to the bare default. This is the regression: `font.adjust`
+    // reads `font.resolve`, which follows term.font_size, else the terminal config, else 14.
+    rt.call("settings.set", json!({"key":"term.font_size","value":20}))
+        .unwrap();
+    assert_eq!(resolved(&rt), 20);
+    assert_eq!(
+        rt.call("font.adjust", json!({"step":"in"})).unwrap()["size"],
+        21
+    );
+    assert_eq!(resolved(&rt), 21);
+    // Clearing the explicit setting falls back through resolve to the default, never a panic.
+    rt.call("settings.reset", json!({"key":"term.font_size"}))
+        .unwrap();
+    assert_eq!(
+        rt.call("font.adjust", json!({"step":"in"})).unwrap()["size"],
+        resolved(&rt)
+    );
+}
+
+#[test]
 fn tab_broadcast_selects_every_pane_and_toggles_back() {
     let rt = Runtime::new();
     let (tab, a, b) = two_panes(&rt);

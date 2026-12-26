@@ -260,7 +260,10 @@ impl State {
             // Durable (synced before the rename), like the other stores. The version marker goes
             // first: a build that cannot read it still finds `hosts.json` as it always was.
             self.write_meta(d, h.next);
-            let r = crate::private::write_durable(&d.join("hosts.json"), &b);
+            // Refuse a file the loader could not read back (over MAX_STATE_BYTES): keep the
+            // previous, readable hosts.json rather than one that loads empty at the next start.
+            let r = crate::private::check_state_size(b.len())
+                .and_then(|()| crate::private::write_durable(&d.join("hosts.json"), &b));
             *crate::sync::LockExt::locked(&self.hosts_write_error) =
                 r.err().map(|e| format!("{:?}", e.kind()));
         }

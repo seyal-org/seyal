@@ -356,6 +356,16 @@ impl Registry {
         }
     }
 
+    /// After a live handoff that did not happen, lifts a freeze this exact `reason` set and writes
+    /// the bindings memory holds: a change made while handed off was kept in memory and dropped
+    /// from disk, so it must be written now.
+    pub(crate) fn thaw(&mut self, reason: &str) {
+        if self.frozen.as_deref() == Some(reason) {
+            self.frozen = None;
+            self.save();
+        }
+    }
+
     pub(super) fn save(&mut self) {
         let Some(f) = &self.file else { return };
         if self.frozen.is_some() {

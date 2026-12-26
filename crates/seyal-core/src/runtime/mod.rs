@@ -85,6 +85,12 @@ pub(crate) struct SessionIds {
 /// It survives a lost or damaged layout file, so such ids are not issued twice either.
 const LAYOUT_ID_MARK: &str = "layout-id-hwm";
 
+/// File (in the state directory) that suppresses layout restore at the NEXT start only
+/// (`core.stop {restore:false}` / `seyald --no-restore`, STATE-010). The next `cold_restore`
+/// consumes (removes) it and restores normally on every start after that. It is a one-shot and
+/// never changes the persisted `core.restore` setting.
+pub(crate) const RESTORE_SKIP: &str = "restore-skip";
+
 /// The reason recorded when a poisoned lock freezes a store (see `repair_poisoned_locks`).
 pub(crate) const POISONED: &str =
     "poisoned lock: a failed operation may have half-changed this store";
@@ -837,14 +843,30 @@ impl Runtime {
         self.tokens().retry_save();
         self.more.retry_saves();
         self.packs.retry_saves(self);
+        self.st.keys.locked().retry_save();
         self.retry_save_there();
         // From here the successor owns the files: a change this runtime still accepts is kept in
         // memory (and shown as dropped), never written over the successor's. `retake_state_lock`
         // lifts it if the handoff does not happen.
         // Each pack's stores freeze themselves (a store not opened yet is frozen when it opens).
+        // The pack freeze also seals the usage ledger (`teamwork`).
         self.packs.freeze(self, HANDED_OFF);
         self.more.freeze(HANDED_OFF);
         self.tokens().freeze(HANDED_OFF);
+        // The key-binding and privacy stores are written outside the pack/`more` machinery, so
+        // seal them here too: after the handoff the old daemon must write none of the successor's
+        // files. A `keys.bind` or `privacy.config` is then kept in memory and refused/dropped, like
+        // a settings change, until `retake_state_lock` lifts it.
+        self.st
+            .keys
+            .locked()
+            .frozen
+            .get_or_insert_with(|| HANDED_OFF.into());
+        self.st
+            .redact_store
+            .locked()
+            .frozen
+            .get_or_insert_with(|| HANDED_OFF.into());
         {
             let s = self.settings_w.hold();
             self.settings
@@ -925,6 +947,17 @@ impl Runtime {
                         self.settings_w.mark();
                     }
                     drop((st, s));
+                }
+                {
+                    // Key bindings are ours again: lift the handoff freeze and write what memory
+                    // holds (a binding made while handed off was kept in memory, dropped from disk).
+                    self.st.keys.locked().thaw(HANDED_OFF);
+                    // Privacy patterns: a `privacy.config` while handed off was refused before it
+                    // touched memory, so memory still matches the file; just lift the freeze.
+                    let mut privacy = self.st.redact_store.locked();
+                    if privacy.frozen.as_deref() == Some(HANDED_OFF) {
+                        privacy.frozen = None;
+                    }
                 }
                 {
                     let _writes = self.save_written.locked();

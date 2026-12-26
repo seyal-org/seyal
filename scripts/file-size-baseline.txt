@@ -59,7 +59,7 @@ crates/seyal-core/tests/script_ext.rs 863
 crates/seyal-core/tests/sec_core.rs 1344
 crates/seyal-core/tests/security.rs 615
 crates/seyal-core/tests/shell_integration.rs 811
-crates/seyal-core/tests/state.rs 1722
+crates/seyal-core/tests/state.rs 1732
 crates/seyal-core/tests/terminal_fixtures.rs 1195
 crates/seyal-core/tests/work_more.rs 1292
 crates/seyal-core/tests/work.rs 587
