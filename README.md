@@ -4,9 +4,11 @@
 
 Seyal is an open-source terminal for everyday command-line work. Organize shells in tabs and panes, keep sessions running independently of the window, and use a programmable headless runtime when your workflow calls for automation. AI-agent integrations are optional capabilities—not a requirement to use the terminal.
 
-Built in Rust, Seyal combines a native GPU-rendered interface with a separate service that owns execution. It is being prepared for an initial macOS Apple Silicon release; consult [platform status](docs/platforms.md) and [release information](docs/homebrew.md) for verified availability and installation instructions.
+Built in Rust, Seyal combines a native GPU-rendered interface with a separate service that owns execution. An early Apple Silicon macOS beta is available; a stable release is still being prepared. Consult [platform status](docs/platforms.md) and [release information](docs/homebrew.md) for verified availability and installation instructions.
 
 **Get started:** [Installation and releases](docs/homebrew.md) · [Terminal usage](docs/term-product-README.md) · [Keyboard shortcuts](docs/term-keys.md) · [Configuration](docs/config.md) · [Current status](docs/status.md)
+
+**Try the Apple Silicon beta:** [Download beta.2](https://github.com/seyal-org/seyal/releases/tag/v0.0.1-beta.2). It is not notarized, so macOS may block its first launch. Read the [installation and verification notes](website/src/content/docs/start/install.md) first. If you trust the download and accept the risk, try opening Seyal once, then use **System Settings > Privacy & Security > Open Anyway** for Seyal ([Apple's guidance](https://support.apple.com/en-us/102445)).
 
 **Explore:** [Architecture](docs/architecture.md) · [Performance evidence](docs/performance.md) · [Security and limitations](docs/security.md) · [Contributing](CONTRIBUTING.md)
 
