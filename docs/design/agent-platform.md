@@ -1,5 +1,8 @@
 # Agent platform architecture (AGT-052..079; ADR-0005..0008)
 
+## Current placement clarification (2026-12-26)
+The [ADR-0005 amendment](../adr/0005-agents-crate.md) and [source-pinned dependency audit](agent-orchestration-completion.md#11-dependency-audit-and-core-independence) supersede the earlier unconditional module/crate allocation below. Teamwork is the existing coordination pack; Core owns basic individual-agent control and authorized execution, not a mandatory task scheduler. Agent-domain pure logic and Teamwork state remain in their existing modules for the current completion queue; #86 evaluates physical extraction separately after Foundation. No new pack, daemon, mandatory crate or per-pack Cargo feature.
+
 > **Delivery reconciliation (2026-12-26):** [Local orchestration implementation handoff](agent-orchestration-completion.md#10-implementation-handoff--small-pr-contracts) governs the proposed incremental delivery sequence under existing gates. The A1–A6 sequence below describes complete platform requirements, not a reason to delay finite PTY correctness until ACP. A partial PTY checkpoint after Foundation acceptance is not closure of A3/A4/A5 or the original AGT dependencies. Module names below were proposed; use actual Core ownership, no new crate without separate review.
 
 Seyal's product claim: run many agents of any kind, see exactly what each is doing, let any of them
