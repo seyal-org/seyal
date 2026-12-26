@@ -64,6 +64,9 @@ impl App {
     }
 
     fn search_page(&mut self, offset: usize) {
+        if self.scopes_search() {
+            return;
+        }
         self.palette_seq += 1;
         let seq = self.palette_seq;
         self.palette_latest.store(seq, Ordering::Release);
@@ -194,7 +197,7 @@ impl App {
 
     fn apply_palette_reply(&mut self, offset: usize, reply: &Value) {
         // A search still in flight when a pick opened must not replace the choices.
-        if self.pick.is_some() {
+        if self.pick.is_some() || self.scopes.pilled() {
             return;
         }
         let query = self.query.trim().to_owned();
@@ -304,6 +307,7 @@ impl App {
         if left > 0 && !empty_state {
             rows.push(palette_rows::more_row(left));
         }
+        self.scopes_decorate(&mut rows);
         // A later page keeps the selection where the person was; so does a favorite toggle.
         let keep = offset > 0 && self.selected < rows.len();
         let reselect = self
@@ -371,6 +375,7 @@ impl App {
         self.probing = false;
         self.pending_action = None;
         self.param_fields.clear();
+        self.scopes.pills.0.clear();
         // Whatever a search still in flight finds is no longer wanted.
         self.palette_latest.store(u64::MAX, Ordering::Release);
         self.palette_pending = false;
@@ -453,6 +458,9 @@ impl App {
     pub(super) fn run_palette_entry(&mut self, index: usize) {
         if self.pick.is_some() {
             return self.pick_choose(index);
+        }
+        if self.scopes_run_row(index) {
+            return;
         }
         let Some(row) = self.filtered.get(index).cloned() else {
             return;
@@ -953,12 +961,16 @@ impl App {
     pub(super) fn push_palette_query(&mut self, text: &str) {
         let room = MAX_QUERY_CHARS.saturating_sub(self.query.chars().count());
         self.query.push_str(&form::clean_line(text, room));
+        self.scopes_palette_typed();
     }
 
     /// Keys while the palette list is showing. Returns after handling.
     pub(super) fn palette_list_key(&mut self, key: &WinitKey, leader: bool) {
         if self.pick.is_some() {
             return self.pick_key(key, leader);
+        }
+        if self.scopes_palette_key(key, leader) {
+            return;
         }
         // While a chosen command's form loads there is no list: only Esc does anything.
         if self.form_prep.is_some() {

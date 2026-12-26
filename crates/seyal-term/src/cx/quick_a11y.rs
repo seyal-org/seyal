@@ -19,7 +19,9 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     let chosen = selected(app, &list).map(|(line, _)| line);
     let focus = app.cx.quick.focus;
     let typed = &app.cx.quick.field;
-    let field = if typed.is_empty() {
+    let field = if let Some(words) = super::flow::spoken(app) {
+        format!("{words} {typed}").trim_end().to_owned()
+    } else if typed.is_empty() {
         format!("{TITLE}, search field")
     } else {
         format!("{TITLE}, search field: {typed}")
@@ -67,8 +69,11 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
         }
     }
     // The empty card's one `New Host…` is its button.
-    out.push((NEW_ID, NEW_HOST.into(), false));
-    if !list.contains(&Item::Empty) {
+    // A pill's level has no links under it.
+    if !app.scopes.pilled() {
+        out.push((NEW_ID, NEW_HOST.into(), false));
+    }
+    if !list.contains(&Item::Empty) && !app.scopes.pilled() {
         out.push((MANAGE_ID, MANAGE.into(), false));
     }
     panels::AccessiblePanel {

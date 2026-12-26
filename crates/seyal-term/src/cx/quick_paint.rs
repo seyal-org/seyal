@@ -1,14 +1,15 @@
 //! How Quick Connect is drawn, from the [`Layout`](super::draw::Layout) a press is read by.
 
-use super::super::{UiRect, UiScene};
+use super::super::{UiRect, UiScene, scopes};
 use super::draw::*;
-use super::rows::{self, Button, Dot, Tile};
+use super::rows::{self, Button, Dot, Mark, Tile};
 use super::{App, Item, PLACEHOLDER, Row, Target, contains, items, selected};
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
 use crate::app::environment_tag::{self, EnvTag};
 use crate::app::gpu::{UiColor, UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState, CapSurface, Weight};
+use crate::app::menu_glyphs::{self, Glyph};
 use crate::app::process_tile::TileKind;
 use crate::app::tokens;
 
@@ -48,6 +49,20 @@ fn line(scene: &mut UiScene, x: f32, y: f32, w: f32, colors: ChromeColors) {
     fill(scene, [x, y, w, 1.0], 0.0, tokens::line(colors.dark));
 }
 
+/// The pills left of the text, each `Title ›` as the palette draws a command being chosen.
+/// Returns the width they take.
+pub(in crate::app) fn draw_pills(
+    scene: &mut UiScene,
+    x: f32,
+    mid: f32,
+    pills: &[String],
+    colors: ChromeColors,
+) -> f32 {
+    pills.iter().fold(0.0, |width, pill| {
+        width + kit::keycap(scene, x + width, mid, pill, CapSurface::Plain, colors) + 8.0
+    })
+}
+
 fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors) {
     let [x, y, w, h] = rect;
     fill(scene, rect, 12.0, tokens::field(colors.dark));
@@ -64,10 +79,22 @@ fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors
         Icon::Search,
         tokens::text_secondary(colors.dark),
     );
+    let pills = app.scopes.pills.tokens();
+    let taken = draw_pills(scene, x + 36.0, y + h * 0.5, &pills, colors);
+    let hint = app
+        .scopes
+        .pills
+        .level()
+        .map_or(PLACEHOLDER, scopes::placeholder);
     let typed = &app.cx.quick.field;
     let empty = typed.is_empty() && app.preedit.is_empty();
     let field = UiText {
-        rect: [x + 36.0, y + (h - 20.0) * 0.5, (w - 49.0).max(0.0), 20.0],
+        rect: [
+            x + 36.0 + taken,
+            y + (h - 20.0) * 0.5,
+            (w - 49.0 - taken).max(0.0),
+            20.0,
+        ],
         text: format!("{typed}{}", app.preedit),
         color: colors.text,
         size: 14.0,
@@ -77,7 +104,7 @@ fn draw_field(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors
         ..UiText::default()
     };
     if empty {
-        scene.caret_and_hint(field, PLACEHOLDER, tokens::text_secondary(colors.dark));
+        scene.caret_and_hint(field, hint, tokens::text_secondary(colors.dark));
     } else {
         scene.text(field);
     }
@@ -121,8 +148,96 @@ fn draw_tile(scene: &mut UiScene, row: &Row, at: [f32; 2], surface: UiColor, col
             chrome::icon(scene, centre, Icon::Add, tokens::ON_LENS);
             return;
         }
+        Tile::Search => {
+            plain_tile(scene, at, [0x5d, 0x62, 0x6d, 255], [0x44, 0x48, 0x52, 255]);
+            chrome::icon(scene, centre, Icon::Search, tokens::ON_LENS);
+            return;
+        }
+        Tile::Forward => {
+            plain_tile(scene, at, [0x5d, 0x62, 0x6d, 255], [0x44, 0x48, 0x52, 255]);
+            line_icon(scene, centre, Mark::Arrows, tokens::ON_LENS);
+            return;
+        }
+        Tile::Keys => {
+            plain_tile(scene, at, [0xa8, 0x8f, 0x4a, 255], [0x7d, 0x68, 0x2e, 255]);
+            line_icon(scene, centre, Mark::Key, tokens::ON_LENS);
+            return;
+        }
+        Tile::Line(mark) => {
+            line_icon(scene, centre, mark, colors.text);
+            return;
+        }
     };
     kit::glyph_tile(scene, at, TILE, kind, status, surface, colors);
+}
+
+/// The line icons of an action list and of the forward and key tiles.
+fn line_icon(scene: &mut UiScene, [x, y]: [f32; 2], mark: Mark, color: UiColor) {
+    let line = |scene: &mut UiScene, a: [f32; 2], b: [f32; 2]| {
+        scene.shape(UiShape::stroke(
+            [x + a[0], y + a[1]],
+            [x + b[0], y + b[1]],
+            1.4,
+            color,
+        ));
+    };
+    let ring = |scene: &mut UiScene, rect: [f32; 4], radius: f32| {
+        scene.shape(UiShape {
+            rect: [x + rect[0], y + rect[1], rect[2], rect[3]],
+            border: color,
+            border_width: Some(1.4),
+            radii: [radius; 4],
+            ..UiShape::default()
+        });
+    };
+    match mark {
+        Mark::Plus => chrome::icon(scene, [x, y], Icon::Add, color),
+        Mark::Split => chrome::icon(scene, [x, y], Icon::SplitRight, color),
+        Mark::More => chrome::icon(scene, [x, y], Icon::Overflow, color),
+        Mark::Pen => menu_glyphs::draw(scene, [x, y], Glyph::Pen, color),
+        Mark::Trash => menu_glyphs::draw(scene, [x, y], Glyph::Trash, color),
+        Mark::Prompt => {
+            line(scene, [-5.0, -4.0], [-1.0, 0.0]);
+            line(scene, [-1.0, 0.0], [-5.0, 4.0]);
+            line(scene, [1.0, 4.0], [5.0, 4.0]);
+        }
+        Mark::Arrows => {
+            line(scene, [-5.0, -3.0], [5.0, -3.0]);
+            line(scene, [5.0, -3.0], [2.0, -6.0]);
+            line(scene, [5.0, 3.0], [-5.0, 3.0]);
+            line(scene, [-5.0, 3.0], [-2.0, 6.0]);
+        }
+        Mark::Upload | Mark::Download => {
+            let tip = if mark == Mark::Upload { -5.0 } else { 3.0 };
+            let wing = if mark == Mark::Upload { -2.0 } else { 0.0 };
+            line(scene, [0.0, -5.0], [0.0, 3.0]);
+            line(scene, [0.0, tip], [-3.0, wing]);
+            line(scene, [0.0, tip], [3.0, wing]);
+            line(scene, [-5.0, 6.0], [5.0, 6.0]);
+        }
+        Mark::Key => {
+            ring(scene, [-6.0, -3.0, 6.0, 6.0], 3.0);
+            line(scene, [0.0, 0.0], [6.0, 0.0]);
+            line(scene, [5.0, 0.0], [5.0, 3.0]);
+        }
+        Mark::Activity => {
+            line(scene, [-6.0, 1.0], [-3.0, 1.0]);
+            line(scene, [-3.0, 1.0], [-1.0, -5.0]);
+            line(scene, [-1.0, -5.0], [2.0, 5.0]);
+            line(scene, [2.0, 5.0], [3.0, 1.0]);
+            line(scene, [3.0, 1.0], [6.0, 1.0]);
+        }
+        Mark::Star => {
+            let at = |k: u8| {
+                let angle = f32::from(k) * std::f32::consts::TAU / 5.0;
+                [6.0 * angle.sin(), -6.0 * angle.cos()]
+            };
+            for k in 0..5 {
+                line(scene, at(k), at((k + 2) % 5));
+            }
+        }
+        Mark::Dot => ring(scene, [-3.0, -3.0, 6.0, 6.0], 3.0),
+    }
 }
 
 /// An open ring, still: nothing asks for frames to turn it.
@@ -184,7 +299,49 @@ fn draw_env(
     width
 }
 
-fn draw_row(
+/// One action of a host: a line icon, its words and what is beside them.
+fn draw_action(
+    scene: &mut UiScene,
+    row: &Row,
+    [x, y, w, h]: UiRect,
+    lit: bool,
+    colors: ChromeColors,
+) {
+    let (ink, second) = if lit {
+        (tokens::ON_LENS, tokens::ON_LENS_MUTED)
+    } else {
+        (colors.text, tokens::text_secondary(colors.dark))
+    };
+    let mid = y + h * 0.5;
+    if let Tile::Line(mark) = row.tile {
+        line_icon(scene, [x + 20.0, mid], mark, ink);
+    }
+    let mut right = x + w - 10.0;
+    if let Some(cap) = &row.cap {
+        let width = kit::text_width(cap, 12.0) + 6.0;
+        right -= width;
+        words(
+            scene,
+            [right, mid - 9.0, width, 18.0],
+            cap.clone(),
+            12.0,
+            second,
+            Weight::Regular,
+        );
+        right -= 10.0;
+    }
+    let room = (right - x - 40.0).max(0.0);
+    words(
+        scene,
+        [x + 40.0, mid - 10.0, room, 20.0],
+        kit::fit_end(&row.title, 13.0, Weight::Medium, room),
+        13.0,
+        ink,
+        Weight::Medium,
+    );
+}
+
+pub(in crate::app) fn draw_row(
     app: &App,
     scene: &mut UiScene,
     row: &Row,
@@ -197,11 +354,15 @@ fn draw_row(
     let focus = app.cx.quick.focus.filter(|_| chosen);
     // With the keyboard on a button the row is marked, not lit.
     let lit = chosen && focus.is_none();
-    let row_rect = [x, y, w, ROW];
+    let line = matches!(row.tile, Tile::Line(_));
+    let row_rect = [x, y, w, if line { rect[3] } else { ROW }];
     if lit {
         scene.shape(tokens::menu_lens_shape(row_rect, 10.0, colors.accent));
     } else if chosen {
         fill(scene, row_rect, 10.0, tokens::hover(colors.dark));
+    }
+    if line {
+        return draw_action(scene, row, row_rect, lit, colors);
     }
     let surface = if lit {
         colors.accent
@@ -240,6 +401,19 @@ fn draw_row(
             right -= 10.0;
         }
     }
+    if let Some(cap) = &row.cap {
+        let width = kit::text_width(cap, 12.0) + 6.0;
+        right -= width;
+        words(
+            scene,
+            [right, mid - 9.0, width, 18.0],
+            cap.clone(),
+            12.0,
+            if lit { title } else { subtitle },
+            Weight::Medium,
+        );
+        right -= 10.0;
+    }
     if let Some(env) = &row.env {
         right -= draw_env(scene, right, mid, env, lit, colors) + 10.0;
     }
@@ -273,6 +447,10 @@ fn draw_row(
         title,
         Weight::Medium,
     );
+    // A row with nothing to say under it has its title in the middle.
+    if row.subtitle.is_empty() {
+        return;
+    }
     let second = row
         .selected_subtitle
         .as_ref()
@@ -357,7 +535,13 @@ fn draw_link(
     }
 }
 
-fn draw_line(app: &App, scene: &mut UiScene, item: &Item, rect: UiRect, colors: ChromeColors) {
+pub(in crate::app) fn draw_line(
+    app: &App,
+    scene: &mut UiScene,
+    item: &Item,
+    rect: UiRect,
+    colors: ChromeColors,
+) {
     let [x, y, w, _] = rect;
     let second = tokens::text_secondary(colors.dark);
     let caption = |scene: &mut UiScene, text: &str| {

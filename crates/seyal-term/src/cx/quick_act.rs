@@ -6,7 +6,7 @@ use super::draw::Hit;
 #[cfg(all(target_os = "macos", not(test)))]
 use super::read_config;
 use super::rows::{Button, Target};
-use super::{App, Overlay, call, current_hosts, focus_pane, read_hosts, read_typed, refused, show};
+use super::{App, call, current_hosts, flow, focus_pane, read_hosts, read_typed, refused, show};
 
 /// Which pane a connect asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +58,7 @@ fn open_typed(app: &mut App, params: Value, how: How) {
 
 /// The pane of `panes` most likely used last: the focused one, else the one a tab of the shown
 /// workspace remembers, else one any tab remembers, else the first.
-fn recent_pane(app: &App, panes: &[String]) -> Option<String> {
+pub(super) fn recent_pane(app: &App, panes: &[String]) -> Option<String> {
     let has = |id: &str| panes.iter().any(|p| p == id);
     if has(&app.focused) {
         return Some(app.focused.clone());
@@ -81,6 +81,9 @@ fn recent_pane(app: &App, panes: &[String]) -> Option<String> {
 
 pub(super) fn connect(app: &mut App, target: &Target, how: How) {
     app.cx.quick.error = None;
+    if flow::activate(app, target) {
+        return;
+    }
     match target {
         Target::Host(id) => {
             let panes: Vec<String> = current_hosts(app)
@@ -124,6 +127,17 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
             app,
             json!({"view": "manage", "new_host": true, "text": text}),
         ),
+        // Run by `flow::activate` above.
+        Target::Offer
+        | Target::GoPane
+        | Target::Action(_)
+        | Target::More
+        | Target::Context(_)
+        | Target::Pods(_)
+        | Target::NewForward(_)
+        | Target::Forward(_)
+        | Target::Command(_)
+        | Target::SearchAll => {}
     }
 }
 
@@ -223,32 +237,7 @@ pub(super) fn hit(app: &mut App, hit: Hit) {
     }
 }
 
-/// The actions of a saved host, in the palette's list until this card has a level of its own.
+/// The actions of a saved host, one level in.
 pub(super) fn open_actions(app: &mut App, id: &str, label: &str) {
-    let asked = json!({"row": "host", "context": app.palette_scope(), "limit": 20});
-    let Ok(reply) = call(app, "actions.search", asked) else {
-        return;
-    };
-    let subject = crate::app::row_actions::Subject {
-        kind: "host".into(),
-        id: id.to_owned(),
-        label: label.to_owned(),
-    };
-    let menu = crate::app::row_actions::Menu::from_reply(subject, &reply);
-    if menu.items.is_empty() {
-        return;
-    }
-    app.cx_close();
-    app.query.clear();
-    app.reset_palette_items();
-    app.settle_palette();
-    app.set_overlay(Overlay::Palette);
-    let saved = crate::app::pick::Saved {
-        query: String::new(),
-        rows: app.filtered.clone(),
-        selected: 0,
-    };
-    if let Some(chosen) = crate::app::pick::Pick::for_menu(menu, saved, None) {
-        app.enter_pick(chosen);
-    }
+    flow::open_host_actions(app, id, label);
 }

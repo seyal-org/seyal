@@ -10,7 +10,7 @@ use super::palette_rows;
 
 /// The most characters of a row's name in the menu's token: a long name never pushes the filter
 /// out of the field.
-const MAX_LABEL: usize = 24;
+pub(super) const MAX_LABEL: usize = 24;
 
 /// The kinds of row Core has a menu for (its `row` catalogue entries); a pick list of any other
 /// kind (a folder, a session) shows no menu hint. A test asks Core for each.

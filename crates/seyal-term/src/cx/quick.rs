@@ -25,15 +25,22 @@ mod draw;
 mod paint;
 #[path = "quick_rows.rs"]
 mod rows;
+pub(in crate::app) use rows::{Command, Item, Mark, Row, Target, Tile};
+#[path = "scopes_flow.rs"]
+mod flow;
 #[cfg(test)]
 #[path = "quick_tests.rs"]
 mod tests;
 
 pub(super) use a11y::{accessible, accessible_click};
-use act::{How, connect, hit, open_actions, press_button};
+use act::{How, connect, hit, open_actions, press_button, recent_pane};
 use draw::Hit;
 pub(super) use paint::draw;
-use rows::{Data, Item, Read, Row, Target};
+pub(in crate::app) use paint::{draw_line, draw_pills, draw_row};
+pub(in crate::app) fn row_height(item: &Item) -> f32 {
+    flow::height(item)
+}
+use rows::{Data, Read};
 
 pub(super) const TITLE: &str = "Quick Connect";
 pub(super) const PLACEHOLDER: &str = "Type an address, or find a host\u{2026}";
@@ -166,6 +173,9 @@ pub(super) fn opened(app: &mut App) {
         stub: before.stub,
         ..State::default()
     };
+    app.scopes_reset();
+    app.scopes.loaded = true;
+    flow::words(app);
     // The favorite chord is the palette's; read the live setting.
     if let Ok(reply) = call(app, "settings.get", json!({"key": "palette.favorite_key"}))
         && let Some(chord) = reply["value"].as_str().filter(|chord| !chord.is_empty())
@@ -185,13 +195,14 @@ pub(super) fn opened(app: &mut App) {
     if app.cx.quick.data.hosts.is_empty() {
         read_config(app);
     }
-    if !app.cx.quick.field.is_empty() {
+    flow::typed(app);
+    if !app.scopes.pilled() && !app.cx.quick.field.is_empty() {
         read_address(app);
     }
 }
 
 fn read_address(app: &mut App) {
-    let text = app.cx.quick.field.trim().to_owned();
+    let text = flow::field(app).trim().to_owned();
     app.cx.quick.read = Read::Nothing;
     if text.is_empty() {
         return;
@@ -211,8 +222,9 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     match name {
         "host.read_address" if state.reads > 0 => {
             state.reads -= 1;
-            if state.reads == 0 && !state.field.trim().is_empty() {
-                state.read = rows::address_from(value);
+            let last = state.reads == 0;
+            if last && !flow::field(app).trim().is_empty() {
+                app.cx.quick.read = rows::address_from(value);
             }
         }
         "kube.contexts" if state.awaiting_contexts => {
@@ -262,6 +274,9 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
         read_hosts(app);
         read_typed(app);
         app.force_dirty = true;
+    } else if app.scopes.pilled() {
+        app.scopes.loaded = false;
+        flow::refresh(app);
     }
 }
 
@@ -281,12 +296,29 @@ fn current_hosts(app: &App) -> Vec<hosts::Host> {
 
 fn items(app: &App) -> Vec<Item> {
     let state = &app.cx.quick;
+    if let Some(level) = app.scopes.pills.level()
+        && let Some(list) = flow::level_items(app, level)
+    {
+        return list;
+    }
+    let offered = flow::offered(app);
     let data = Data {
         hosts: current_hosts(app),
+        only: flow::only(app).or(offered
+            .filter(|_| app.overlay == Overlay::QuickConnect)
+            .map(|_| rows::Only::UnderOffer)),
+        commands: app.scopes.commands.clone(),
         ..state.data.clone()
     };
     let panes: Vec<String> = app.panels.rows.iter().map(|r| r.pane.clone()).collect();
-    rows::build(&data, &state.field, &state.read, &panes, now())
+    let list = rows::build(&data, flow::field(app), &state.read, &panes, now());
+    match offered {
+        Some(kind) if app.overlay == Overlay::QuickConnect => {
+            let offer = Item::Row(Box::new(flow::offer_row(app, kind)));
+            std::iter::once(offer).chain(list).collect()
+        }
+        _ => list,
+    }
 }
 
 /// The selected row and its line: the one chosen, else the saved host the typed address names,
@@ -342,7 +374,12 @@ fn changed(app: &mut App) {
     state.focus = None;
     state.first = 0;
     state.error = None;
-    read_address(app);
+    flow::words(app);
+    if app.scopes.pilled() {
+        flow::text_changed(app);
+    } else {
+        read_address(app);
+    }
 }
 
 fn tab_key(app: &mut App, back: bool) {
@@ -438,6 +475,10 @@ fn chord_on_host(app: &mut App, key: &WinitKey) -> bool {
 
 /// A key. False leaves it to the shared keys (Esc closes).
 pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
+    let row = selected(app, &items(app)).map(|(_, row)| row.clone());
+    if flow::card_key(app, key, row) {
+        return true;
+    }
     if chord_on_host(app, key) {
         return true;
     }
@@ -468,6 +509,7 @@ pub(super) fn text(app: &mut App, line: &str) {
     if room > 0 && !line.is_empty() {
         field.extend(line.chars().take(room));
         changed(app);
+        flow::typed(app);
     }
 }
 

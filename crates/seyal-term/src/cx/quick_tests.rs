@@ -519,3 +519,6 @@ fn retry_and_show_output_on_an_ended_host() {
 
 #[path = "quick_list_tests.rs"]
 mod list;
+
+#[path = "scopes_tests.rs"]
+mod scopes;

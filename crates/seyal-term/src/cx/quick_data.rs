@@ -9,7 +9,7 @@ use crate::app::environment_tag::EnvTag;
 
 /// A host remembered from an ssh line typed in a pane or an address opened here.
 #[derive(Clone, Debug, PartialEq)]
-pub(in super::super) struct Typed {
+pub(in crate::app) struct Typed {
     pub id: String,
     pub display: String,
     pub host: String,
@@ -23,7 +23,7 @@ pub(in super::super) struct Typed {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(in super::super) struct KubeRecent {
+pub(in crate::app) struct KubeRecent {
     pub context: String,
     pub namespace: Option<String>,
     pub last_ms: u64,
@@ -31,7 +31,7 @@ pub(in super::super) struct KubeRecent {
 
 /// A concrete alias of the person's OpenSSH config that no saved host stands for.
 #[derive(Clone, Debug, PartialEq)]
-pub(in super::super) struct ConfigHost {
+pub(in crate::app) struct ConfigHost {
     pub alias: String,
     /// `user@host[:port]`, and the jump host it goes through.
     pub address: String,
@@ -39,7 +39,7 @@ pub(in super::super) struct ConfigHost {
 
 /// An address or ssh line as `host.read_address` read it back.
 #[derive(Clone, Debug, PartialEq)]
-pub(in super::super) struct Address {
+pub(in crate::app) struct Address {
     /// A pasted ssh command line rather than an address.
     pub command: bool,
     pub display: String,
@@ -55,7 +55,7 @@ pub(in super::super) struct Address {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub(in super::super) enum Read {
+pub(in crate::app) enum Read {
     /// Nothing typed, or the answer is still to come.
     #[default]
     Nothing,
@@ -65,7 +65,7 @@ pub(in super::super) enum Read {
 }
 
 #[derive(Clone, Default)]
-pub(in super::super) struct Data {
+pub(in crate::app) struct Data {
     pub hosts: Vec<Host>,
     pub typed: Vec<Typed>,
     pub kube: Vec<KubeRecent>,
@@ -76,6 +76,10 @@ pub(in super::super) struct Data {
     pub config_path: String,
     pub reading_config: bool,
     pub workspaces: usize,
+    /// A scope pill (or the offer of one) narrows the list to saved hosts.
+    pub only: Option<super::Only>,
+    /// Core's commands about hosts that match the typed word.
+    pub commands: Vec<super::Command>,
 }
 
 fn text(value: &Value, max: usize) -> Option<String> {
@@ -93,7 +97,7 @@ fn file_name(path: &str) -> String {
     path.rsplit('/').next().unwrap_or(path).to_owned()
 }
 
-pub(in super::super) fn typed_from(reply: &Value) -> Vec<Typed> {
+pub(in crate::app) fn typed_from(reply: &Value) -> Vec<Typed> {
     reply["hosts"]
         .as_array()
         .into_iter()
@@ -115,7 +119,7 @@ pub(in super::super) fn typed_from(reply: &Value) -> Vec<Typed> {
 }
 
 /// `kube.contexts`' `recent`.
-pub(in super::super) fn recent_contexts(reply: &Value) -> Vec<KubeRecent> {
+pub(in crate::app) fn recent_contexts(reply: &Value) -> Vec<KubeRecent> {
     reply["recent"]
         .as_array()
         .into_iter()
@@ -132,7 +136,7 @@ pub(in super::super) fn recent_contexts(reply: &Value) -> Vec<KubeRecent> {
 }
 
 /// The labels `connections.environments` assigns to Kubernetes contexts.
-pub(in super::super) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
+pub(in crate::app) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
     reply["labels"]
         .as_array()
         .into_iter()
@@ -149,7 +153,7 @@ pub(in super::super) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
 }
 
 /// The hosts a dry run of `host.import_ssh_config` lists; entries ssh could not read are not.
-pub(in super::super) fn config_from(reply: &Value) -> Vec<ConfigHost> {
+pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
     reply["candidates"]
         .as_array()
         .into_iter()
@@ -175,7 +179,7 @@ pub(in super::super) fn config_from(reply: &Value) -> Vec<ConfigHost> {
 }
 
 /// `path` with the person's home shown as `~`.
-pub(in super::super) fn home_as_tilde(path: &str, home: Option<&str>) -> String {
+pub(in crate::app) fn home_as_tilde(path: &str, home: Option<&str>) -> String {
     match home
         .filter(|h| !h.is_empty() && *h != "/")
         .and_then(|h| path.strip_prefix(h))
@@ -186,7 +190,7 @@ pub(in super::super) fn home_as_tilde(path: &str, home: Option<&str>) -> String 
 }
 
 /// A `host.read_address` reply.
-pub(in super::super) fn address_from(reply: &Value) -> Read {
+pub(in crate::app) fn address_from(reply: &Value) -> Read {
     if let Some(error) = reply.get("error") {
         return Read::Refused(plain(error["message"].as_str().unwrap_or(""), 200));
     }

@@ -12,6 +12,9 @@ use serde_json::Value;
 use super::{UiRect, UiScene, UiText};
 use crate::app::App;
 use crate::app::appearance::ChromeColors;
+use crate::app::cx::quick::{
+    Item, draw_line as scope_line, draw_pills, draw_row as scope_row, row_height,
+};
 use crate::app::kit::{self, Leading, RowSpec, RowState};
 use crate::app::process_tile::TileKind;
 use crate::app::tokens;
@@ -41,6 +44,13 @@ const CAPTION: &str = "Every action is a typed Core action";
 pub(super) enum Line {
     Section(String),
     Row(usize),
+    /// A row of a scope pill, or of its offer, with its own height.
+    Scope(usize, f32),
+}
+
+/// The item a scope row stands for.
+fn scope_item<'a>(app: &'a App, row: &Value) -> Option<&'a Item> {
+    app.scopes.items.get(row["pill_row"].as_u64()? as usize)
 }
 
 impl Line {
@@ -48,6 +58,14 @@ impl Line {
         match self {
             Line::Section(_) => SECTION,
             Line::Row(_) => ROW,
+            Line::Scope(_, height) => *height,
+        }
+    }
+
+    fn row(&self) -> Option<usize> {
+        match self {
+            Line::Section(_) => None,
+            Line::Row(i) | Line::Scope(i, _) => Some(*i),
         }
     }
 }
@@ -93,7 +111,10 @@ fn lines(app: &App) -> Vec<Line> {
                 out.push(Line::Section(own.to_owned()));
             }
         }
-        out.push(Line::Row(i));
+        out.push(match scope_item(app, row) {
+            Some(item) => Line::Scope(i, row_height(item)),
+            None => Line::Row(i),
+        });
     }
     out
 }
@@ -101,7 +122,7 @@ fn lines(app: &App) -> Vec<Line> {
 /// The first line to draw so that line `selected` is visible in `room`: from the top while it
 /// fits, otherwise the window ends at the selected row.
 fn first_line(lines: &[Line], selected: usize, room: f32) -> usize {
-    let Some(at) = lines.iter().position(|l| *l == Line::Row(selected)) else {
+    let Some(at) = lines.iter().position(|l| l.row() == Some(selected)) else {
         return 0;
     };
     let mut first = at;
@@ -149,6 +170,19 @@ fn note(app: &App) -> Note {
     }
 }
 
+/// The footer of the offer of a pill, or of a pill's level, when one of them is up.
+fn footer_keys(app: &App) -> Option<Vec<(String, &'static str)>> {
+    let target = app
+        .filtered
+        .get(app.selected)
+        .and_then(|row| scope_item(app, row))
+        .and_then(|item| match item {
+            Item::Row(row) => Some(&row.target),
+            _ => None,
+        });
+    app.scopes_hints(target)
+}
+
 pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let x = (width - w) * 0.5;
@@ -159,8 +193,14 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         Note::Nothing => NOTICE,
         Note::Empty => EMPTY,
     };
-    let room_total = (height - top - MARGIN).max(HEAD + FOOT);
-    let room = (room_total - HEAD - FOOT - 2.0 * LIST_PAD - note_h).clamp(ROW, LIST_MAX);
+    // A pill's level with no key to tell has no footer.
+    let foot = if footer_keys(app).is_some_and(|keys| keys.is_empty()) {
+        0.0
+    } else {
+        FOOT
+    };
+    let room_total = (height - top - MARGIN).max(HEAD + foot);
+    let room = (room_total - HEAD - foot - 2.0 * LIST_PAD - note_h).clamp(ROW, LIST_MAX);
     let all = lines(app);
     let first = first_line(&all, app.selected, room);
     // A list that scrolls gives its thumb a lane: the rows end short of it, so the selected row
@@ -189,7 +229,7 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
         let rect = [x + LIST_PAD, y, w - 2.0 * LIST_PAD - lane, line.height()];
         match line {
             Line::Section(name) => sections.push((name.clone(), rect)),
-            Line::Row(i) => rows.push((*i, rect)),
+            Line::Row(i) | Line::Scope(i, _) => rows.push((*i, rect)),
         }
         y += line.height();
         used += line.height();
@@ -199,8 +239,8 @@ pub(super) fn layout(app: &App, width: f32, height: f32) -> Layout {
     } else {
         y + LIST_PAD
     };
-    let footer = [x, body_end, w, FOOT];
-    let panel = [x, top, w, footer[1] + FOOT - top];
+    let footer = [x, body_end, w, foot];
+    let panel = [x, top, w, footer[1] + foot - top];
     Layout {
         panel,
         head: [x, top, w, HEAD],
@@ -344,7 +384,10 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     );
     // While choosing, Esc goes back, not away: the footer says so, and the header's close cap
     // would say the opposite.
-    let esc_w = if app.pick.is_some() {
+    // A scope pill, or the offer of one, has its own footer and no close cap.
+    let header = app.scopes_header();
+    let scoped = header.is_some() || app.filtered.iter().any(|r| r["pill_row"].is_u64());
+    let esc_w = if app.pick.is_some() || scoped {
         0.0
     } else {
         kit::keycap_width("esc")
@@ -360,6 +403,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
             kit::CapSurface::Plain,
             chrome,
         ) + 8.0
+    });
+    let token_w = header.as_ref().map_or(token_w, |(pills, _)| {
+        draw_pills(scene, hx + 44.0, hy + hh * 0.5, pills, chrome)
     });
     let field = [
         hx + 44.0 + token_w,
@@ -378,14 +424,19 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     };
     if value.is_empty() {
         let placeholder = app.pick.as_ref().map_or_else(
-            || "Jump to a tab, pane or action\u{2026}".to_owned(),
+            || {
+                header.as_ref().map_or_else(
+                    || "Jump to a tab, pane or action\u{2026}".to_owned(),
+                    |(_, words)| (*words).to_owned(),
+                )
+            },
             |chosen| chosen.placeholder(),
         );
         scene.caret_and_hint(input, &placeholder, tokens::text_tertiary(chrome.dark));
     } else {
         scene.text(input);
     }
-    if app.pick.is_none() {
+    if app.pick.is_none() && !scoped {
         kit::keycap(
             scene,
             hx + hw - 18.0 - esc_w,
@@ -465,14 +516,14 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         );
     }
     for (i, rect) in &l.rows {
-        draw_row(
-            scene,
-            *rect,
-            &app.filtered[*i],
-            *i == app.selected,
-            app,
-            chrome,
-        );
+        let (row, chosen) = (&app.filtered[*i], *i == app.selected);
+        match scope_item(app, row) {
+            Some(Item::Row(item)) => {
+                scope_row(app, scene, item, *rect, chosen, &[], chrome);
+            }
+            Some(item) => scope_line(app, scene, item, *rect, chrome),
+            None => draw_row(scene, *rect, row, chosen, app, chrome),
+        }
     }
     // The thumb rides in the margin right of the rows, against the panel's edge, so it clears the
     // selected row and its glow (the kit draws it 3 pt in from the rect's right edge).
@@ -486,6 +537,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         kit::surface_fill(chrome),
         chrome,
     );
+    if l.footer[3] <= 0.0 {
+        return;
+    }
     // Footer: a hairline, the keys that do something now, then the caption.
     scene.shape(crate::app::gpu::UiShape {
         rect: [l.footer[0], l.footer[1], l.footer[2], 1.0],
@@ -497,6 +551,12 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
     // header's cap. Nothing to select or run, no hint.
     let mid = l.footer[1] + FOOT * 0.5;
     let mut x = l.footer[0] + 16.0;
+    if let Some(keys) = footer_keys(app) {
+        for (cap, label) in keys {
+            x += hint(scene, x, mid, &cap, label, chrome);
+        }
+        return;
+    }
     if !app.filtered.is_empty() {
         let go = if app.pick.is_some() { "choose" } else { "open" };
         for (cap, label) in [("\u{2191}\u{2193}", "move"), ("\u{21b5}", go)] {

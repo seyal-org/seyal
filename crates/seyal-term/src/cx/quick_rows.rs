@@ -1,6 +1,8 @@
 //! What Quick Connect lists: its sections, rows and lines, built from what Core said. Pure:
 //! nothing here asks Core or draws.
 
+use std::borrow::Cow;
+
 use super::super::hosts::{
     self, Host, effect_words, matches, matches_fields, spoken, trouble_words,
 };
@@ -10,26 +12,31 @@ use crate::app::environment_tag::EnvTag;
 /// The most rows under `Recent`.
 const RECENT_COUNT: usize = 5;
 
-pub(super) const CANCEL: &str = "Cancel";
-pub(super) const RETRY: &str = "Retry";
-pub(super) const SHOW_OUTPUT: &str = "Show Output";
-pub(super) const SAVE_AS: &str = "Save as Host\u{2026}";
-pub(super) const REMOVE: &str = "Remove";
-pub(super) const GO: &str = "Go to Pane";
-pub(super) const CONNECT: &str = "Connect";
-pub(super) const NOTE: &str = "These work now. Save them to add groups, labels and forwards.";
-pub(super) const SAVE_THESE: &str = "Save These Hosts\u{2026}";
-pub(super) const READING: &str = "Reading your SSH config\u{2026}";
+pub(in crate::app) const CANCEL: &str = "Cancel";
+pub(in crate::app) const RETRY: &str = "Retry";
+pub(in crate::app) const SHOW_OUTPUT: &str = "Show Output";
+pub(in crate::app) const SAVE_AS: &str = "Save as Host\u{2026}";
+pub(in crate::app) const REMOVE: &str = "Remove";
+pub(in crate::app) const GO: &str = "Go to Pane";
+pub(in crate::app) const CONNECT: &str = "Connect";
+pub(in crate::app) const NOTE: &str =
+    "These work now. Save them to add groups, labels and forwards.";
+pub(in crate::app) const SAVE_THESE: &str = "Save These Hosts\u{2026}";
+pub(in crate::app) const READING: &str = "Reading your SSH config\u{2026}";
 
 #[path = "quick_data.rs"]
 mod data;
-pub(super) use data::*;
+pub(in crate::app) use data::*;
+
+#[path = "quick_scoped.rs"]
+mod scoped;
+pub(in crate::app) use scoped::{Command, Only};
 
 // ---------------------------------------------------------------- rows
 
 /// What a row stands for; also its identity while the list changes under it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Target {
+pub(in crate::app) enum Target {
     Host(String),
     Typed(String),
     Kube {
@@ -42,25 +49,70 @@ pub(super) enum Target {
     Connect(String),
     /// Save what is typed as a host.
     SaveAs(String),
+    /// The first row of a lone scope word: make it a pill.
+    Offer,
+    /// Go to the pane of the host whose actions are listed.
+    GoPane,
+    /// Item of the host's action menu, by its position there.
+    Action(usize),
+    /// Show the rest of the actions.
+    More,
+    /// A Kubernetes context: one level in, to its namespaces.
+    Context(String),
+    /// The pods of a context, which asks the cluster.
+    Pods(String),
+    /// A new forward to this port on the host.
+    NewForward(u16),
+    /// A saved forward rule, by id.
+    Forward(String),
+    /// A command about hosts or keys, by action name.
+    Command(String),
+    /// Leave the pill and search everything.
+    SearchAll,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Tile {
+pub(in crate::app) enum Tile {
     Host,
     Kube,
     Local,
     Connect,
     Add,
+    /// The offer to search one kind of thing.
+    Search,
+    Forward,
+    /// A command about hosts or keys.
+    Keys,
+    /// One line of an action list, led by a line icon.
+    Line(Mark),
+}
+
+/// The line icon of an action row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(in crate::app) enum Mark {
+    Prompt,
+    Plus,
+    Split,
+    Arrows,
+    Upload,
+    Download,
+    Star,
+    Pen,
+    Key,
+    Activity,
+    Trash,
+    More,
+    Dot,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Dot {
+pub(in crate::app) enum Dot {
     Open,
     Ended,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Button {
+pub(in crate::app) enum Button {
     Cancel,
     Retry,
     ShowOutput,
@@ -69,7 +121,7 @@ pub(super) enum Button {
 }
 
 impl Button {
-    pub(super) fn label(self) -> &'static str {
+    pub(in crate::app) fn label(self) -> &'static str {
         match self {
             Button::Cancel => CANCEL,
             Button::Retry => RETRY,
@@ -81,7 +133,7 @@ impl Button {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Row {
+pub(in crate::app) struct Row {
     pub target: Target,
     pub tile: Tile,
     pub dot: Option<Dot>,
@@ -96,6 +148,8 @@ pub(super) struct Row {
     pub action: Option<&'static str>,
     /// Enter's mark alone, on the selected row.
     pub return_mark: bool,
+    /// Words at the right that always show: a chord, a count, or why it cannot run.
+    pub cap: Option<String>,
     pub buttons: Vec<Button>,
     /// The buttons sit on a line under the row, while it is selected.
     pub buttons_below: bool,
@@ -104,9 +158,14 @@ pub(super) struct Row {
 }
 
 impl Row {
-    fn new(target: Target, tile: Tile, title: String, subtitle: String) -> Self {
+    pub(in crate::app) fn new(target: Target, tile: Tile, title: String, subtitle: String) -> Self {
         Row {
-            spoken: format!("{title}, {subtitle}"),
+            spoken: if subtitle.is_empty() {
+                title.clone()
+            } else {
+                format!("{title}, {subtitle}")
+            },
+            cap: None,
             target,
             tile,
             dot: None,
@@ -123,7 +182,7 @@ impl Row {
         }
     }
 
-    fn acting(mut self, word: &'static str) -> Self {
+    pub(in crate::app) fn acting(mut self, word: &'static str) -> Self {
         self.action = Some(word);
         self.spoken = format!("{}, {word}", self.spoken);
         self
@@ -131,8 +190,8 @@ impl Row {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Item {
-    Caption(&'static str),
+pub(in crate::app) enum Item {
+    Caption(Cow<'static, str>),
     /// `From your SSH config`, with the file's path.
     ConfigCaption(String),
     /// A line between sections that have no caption.
@@ -148,16 +207,16 @@ pub(super) enum Item {
     Empty,
 }
 
-pub(super) const OPEN_NOW: &str = "Open now";
-pub(super) const RECENT: &str = "Recent";
-pub(super) const FAVORITES: &str = "Favorites";
-pub(super) const SAVED_HOSTS: &str = "Saved hosts";
+pub(in crate::app) const OPEN_NOW: &str = "Open now";
+pub(in crate::app) const RECENT: &str = "Recent";
+pub(in crate::app) const FAVORITES: &str = "Favorites";
+pub(in crate::app) const SAVED_HOSTS: &str = "Saved hosts";
 
 /// What this machine is called in the list.
-pub(super) fn local_name(mac: bool) -> &'static str {
+pub(in crate::app) fn local_name(mac: bool) -> &'static str {
     if mac { "This Mac" } else { "This computer" }
 }
-pub(super) const FROM_CONFIG: &str = "From your SSH config";
+pub(in crate::app) const FROM_CONFIG: &str = "From your SSH config";
 
 fn host_row(host: &Host, panes: &[String], now: u64) -> Row {
     let open = !host.panes.is_empty();
@@ -242,23 +301,26 @@ fn kube_row(data: &Data, recent: &KubeRecent) -> Row {
     row.acting(CONNECT)
 }
 
-fn caption(out: &mut Vec<Item>, title: &'static str, rows: Vec<Row>) {
+fn caption(out: &mut Vec<Item>, title: impl Into<Cow<'static, str>>, rows: Vec<Row>) {
     if rows.is_empty() {
         return;
     }
-    out.push(Item::Caption(title));
+    out.push(Item::Caption(title.into()));
     out.extend(rows.into_iter().map(|row| Item::Row(Box::new(row))));
 }
 
 /// Everything the list holds for `query`. `data.hosts` carry their panes and state; `panes` are
 /// the panes that exist.
-pub(super) fn build(
+pub(in crate::app) fn build(
     data: &Data,
     query: &str,
     read: &Read,
     panes: &[String],
     now: u64,
 ) -> Vec<Item> {
+    if let Some(only) = data.only {
+        return scoped::build(data, only, query.trim(), read, panes, now);
+    }
     let query = query.trim();
     let searching = !query.is_empty();
     let shown: Vec<(u8, &Host)> = data
@@ -405,65 +467,70 @@ pub(super) fn build(
     }
 
     if searching && saved.is_none() {
-        let known = data
-            .hosts
-            .iter()
-            .flat_map(|h| [h.label.as_str(), h.address.as_str()])
-            .chain(data.config.iter().map(|c| c.alias.as_str()))
-            .any(|name| name.eq_ignore_ascii_case(query));
-        // Core reads a word and an option as ssh arguments without `ssh`. A line like that with
-        // nothing that says "a machine" is more likely a shell command typed here by mistake, so
-        // no row runs it.
-        let stray = |a: &Address| {
-            a.command
-                && !a.dotted
-                && !query.contains('@')
-                && query.split_whitespace().next() != Some("ssh")
-        };
-        let listed_already = |a: &Address| !a.command && names_a_listed_host(data, &out, a);
-        match read {
-            Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
-                if a.command {
-                    out.push(Item::ReadAs(a.chips.clone()));
-                }
-                let (title, under, save_under) = if a.command {
-                    (
-                        CONNECT.to_owned(),
-                        "Runs what you pasted, in a new tab",
-                        "With the port and key filled in",
-                    )
-                } else {
-                    (
-                        format!("Connect to {}", a.display),
-                        "Opens in a new tab",
-                        "Name it now, connect any time",
-                    )
-                };
-                let mut connect = Row::new(
-                    Target::Connect(query.to_owned()),
-                    Tile::Connect,
-                    title,
-                    under.to_owned(),
-                );
-                connect.return_mark = true;
-                // A command is saved from the whole line, so that its port and key come along.
-                let save = if a.command { query } else { &a.display };
-                let save = Row::new(
-                    Target::SaveAs(save.to_owned()),
-                    Tile::Add,
-                    SAVE_AS.to_owned(),
-                    save_under.to_owned(),
-                );
-                out.push(Item::Row(Box::new(connect)));
-                out.push(Item::Row(Box::new(save)));
-            }
-            Read::Refused(why) if !out.iter().any(|i| matches!(i, Item::Row(_))) => {
-                out.push(Item::Message(why.clone()));
-            }
-            _ => {}
-        }
+        address_rows(data, query, read, &mut out);
     }
     out
+}
+
+/// What the typed text itself offers: to connect to it, and to save it.
+fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
+    let known = data
+        .hosts
+        .iter()
+        .flat_map(|h| [h.label.as_str(), h.address.as_str()])
+        .chain(data.config.iter().map(|c| c.alias.as_str()))
+        .any(|name| name.eq_ignore_ascii_case(query));
+    // Core reads a word and an option as ssh arguments without `ssh`. A line like that with
+    // nothing that says "a machine" is more likely a shell command typed here by mistake, so
+    // no row runs it.
+    let stray = |a: &Address| {
+        a.command
+            && !a.dotted
+            && !query.contains('@')
+            && query.split_whitespace().next() != Some("ssh")
+    };
+    let listed_already = |a: &Address| !a.command && names_a_listed_host(data, out, a);
+    match read {
+        Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
+            if a.command {
+                out.push(Item::ReadAs(a.chips.clone()));
+            }
+            let (title, under, save_under) = if a.command {
+                (
+                    CONNECT.to_owned(),
+                    "Runs what you pasted, in a new tab",
+                    "With the port and key filled in",
+                )
+            } else {
+                (
+                    format!("Connect to {}", a.display),
+                    "Opens in a new tab",
+                    "Name it now, connect any time",
+                )
+            };
+            let mut connect = Row::new(
+                Target::Connect(query.to_owned()),
+                Tile::Connect,
+                title,
+                under.to_owned(),
+            );
+            connect.return_mark = true;
+            // A command is saved from the whole line, so that its port and key come along.
+            let save = if a.command { query } else { &a.display };
+            let save = Row::new(
+                Target::SaveAs(save.to_owned()),
+                Tile::Add,
+                SAVE_AS.to_owned(),
+                save_under.to_owned(),
+            );
+            out.push(Item::Row(Box::new(connect)));
+            out.push(Item::Row(Box::new(save)));
+        }
+        Read::Refused(why) if !out.iter().any(|i| matches!(i, Item::Row(_))) => {
+            out.push(Item::Message(why.clone()));
+        }
+        _ => {}
+    }
 }
 
 /// Whether a listed saved or typed host is what the address names: the same host, and the same
@@ -489,7 +556,7 @@ fn names_a_listed_host(data: &Data, out: &[Item], address: &Address) -> bool {
 }
 
 /// The rows of `items`, in order, each with its place in the list.
-pub(super) fn rows(items: &[Item]) -> impl Iterator<Item = (usize, &Row)> {
+pub(in crate::app) fn rows(items: &[Item]) -> impl Iterator<Item = (usize, &Row)> {
     items
         .iter()
         .enumerate()

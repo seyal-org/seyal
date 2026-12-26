@@ -2,7 +2,8 @@
 //! read the same [`Layout`].
 
 use super::super::UiRect;
-use super::rows::{self, Button};
+use super::flow;
+use super::rows::{self, Button, Tile};
 use super::{App, Item, Row, Target, card, contains, selected};
 use crate::app::{keys, kit};
 
@@ -98,6 +99,7 @@ fn height_of(item: &Item, line: usize, chosen: Option<usize>, held: Option<&Targ
         Item::Caption(_) | Item::ConfigCaption(_) => CAPTION,
         Item::Rule => RULE,
         Item::ReadAs(_) | Item::Message(_) => LINE,
+        Item::Row(row) if matches!(row.tile, Tile::Line(_)) => flow::height(item),
         Item::Row(row) if expanded(row, chosen == Some(line), held) => ROW + BELOW,
         Item::Row(_) | Item::Reading => ROW,
         Item::Note => NOTE,
@@ -135,6 +137,8 @@ fn hint_words(mac: bool, selected: Option<&Target>) -> Vec<(String, &'static str
             ("\u{21e5}".to_owned(), "what it can do"),
             (chord(&[command, "I"]), "details"),
         ],
+        // A pill's rows have the footer `flow::hints` gives, or none.
+        Some(_) => Vec::new(),
     }
 }
 
@@ -147,10 +151,10 @@ pub(super) fn manage_chord() -> String {
 }
 
 /// Places the footer's hints, wrapping them to the card; returns them and the number of lines.
-fn place_hints(x: f32, width: f32, selected: Option<&Target>) -> (Vec<Hint>, usize) {
+fn place_hints(x: f32, width: f32, keys: Vec<(String, &'static str)>) -> (Vec<Hint>, usize) {
     let mut out: Vec<Hint> = Vec::new();
     let (mut at, mut line) = (x + 14.0, 0);
-    for (cap, word) in hint_words(kit::MAC, selected) {
+    for (cap, word) in keys {
         let w = kit::keycap_width(&cap) + 5.0 + kit::text_width(word, 12.0);
         if at + w > x + width - 12.0 && at > x + 14.0 {
             at = x + 14.0;
@@ -182,13 +186,14 @@ fn frame(app: &App, list: &[Item]) -> Frame {
     let [_, _, width, height] = app.geometry().viewport;
     let card = card(width, height);
     let chosen = selected(app, list).map(|(_, row)| &row.target);
-    let (hints, lines) = place_hints(card[0], card[2], chosen);
+    let keys = flow::hints(app, chosen).unwrap_or_else(|| hint_words(kit::MAC, chosen));
+    let (hints, lines) = place_hints(card[0], card[2], keys);
     let foot = if lines == 0 {
         0.0
     } else {
         1.0 + 2.0 * FOOT_PAD + lines as f32 * HINT_LINE
     };
-    let links = if list.contains(&Item::Empty) {
+    let links = if list.contains(&Item::Empty) || app.scopes.pilled() {
         0.0
     } else {
         LINKS

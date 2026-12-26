@@ -23,6 +23,8 @@ pub(super) mod hosts;
 pub(super) mod quick;
 #[path = "recovery.rs"]
 pub(super) mod recovery;
+#[path = "scopes.rs"]
+pub(super) mod scopes;
 #[path = "script.rs"]
 mod script;
 #[path = "view.rs"]
@@ -288,6 +290,9 @@ impl App {
     pub(super) fn cx_event(&mut self, event: &Value) {
         if event["replayed"] == true {
             return;
+        }
+        if event["kind"] == "config.reloaded" {
+            self.scopes_config_reloaded();
         }
         if event["kind"]
             .as_str()
@@ -585,9 +590,9 @@ impl App {
 
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
-        quick::answered(self, name, value)
-            || view::answered(self, name, value)
-            || self.recovery_answered(name, value)
+        let listed = quick::answered(self, name, value);
+        self.scopes_answered(name, value);
+        listed || view::answered(self, name, value) || self.recovery_answered(name, value)
     }
 
     pub(super) fn cx_draw(&self, scene: &mut UiScene, width: f32, height: f32) {

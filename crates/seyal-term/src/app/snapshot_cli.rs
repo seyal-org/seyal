@@ -450,7 +450,8 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 } else if app.pick.is_some() {
                     app.pick_text(typed);
                 } else {
-                    app.query.push_str(typed);
+                    // As typing does, so that a scope word makes its pill.
+                    app.push_palette_query(typed);
                     app.refilter_now();
                 }
                 app.force_dirty = true;
@@ -493,6 +494,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
                 "Enter" => Some(NamedKey::Enter),
                 "Tab" => Some(NamedKey::Tab),
                 "Backspace" => Some(NamedKey::Backspace),
+                "Space" => Some(NamedKey::Space),
                 "Escape" => Some(NamedKey::Escape),
                 "PageDown" => Some(NamedKey::PageDown),
                 _ => None,

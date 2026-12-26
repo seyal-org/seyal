@@ -1206,8 +1206,8 @@ visibility = "automation"
 keywords = ["audit", "export", "ssh", "remote"]
 # ---- SSH keys (CONN-010): the Keys section of the Connections popover drives these.
 ["sshkey.list"]
-title = "List SSH Keys"
-description = "See your SSH keys, which agent holds them and which saved hosts use them."
+title = "SSH Keys\u2026"
+description = "Your keys, and who uses them"
 group = "Connections"
 visibility = "automation"
 keywords = ["ssh", "key", "agent", "fingerprint"]
@@ -1220,11 +1220,11 @@ visibility = "automation"
 keywords = ["ssh", "key", "public key", "copy"]
 
 ["sshkey.generate"]
-title = "Create SSH Key"
-description = "Open a pane running ssh-keygen to create a new key; you type its passphrase there."
+title = "Create SSH Key\u2026"
+description = "Opens ssh-keygen in a pane"
 group = "Connections"
 visibility = "automation"
-keywords = ["ssh", "key", "ssh-keygen", "new key"]
+keywords = ["ssh", "key", "keys", "ssh-keygen", "new key"]
 
 ["sshkey.add_to_agent"]
 title = "Add SSH Key to Agent"

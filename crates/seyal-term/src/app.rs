@@ -643,6 +643,8 @@ struct App {
     conn: connections::State,
     /// Quick Connect, the Connections view and the pane hooks.
     cx: cx::State,
+    /// The scope pills of the palette and Quick Connect.
+    scopes: cx::scopes::Active,
     /// Wheel travel over the overflow list not yet worth a whole row.
     overflow_wheel: f32,
     /// When the last tab switch started its rise-into-place (see `pane_transform`).

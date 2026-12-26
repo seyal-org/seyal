@@ -261,7 +261,9 @@ pub(super) fn accessibility_tree(
             let input_id = NodeId::from(2u64);
             let list_id = NodeId::from(3u64);
             let mut input = Node::new(Role::TextInput);
-            input.set_label(match &choosing {
+            // A scope pill names the field through its first row.
+            let pill = actions.first().and_then(|a| a["field_label"].as_str());
+            input.set_label(match choosing.as_deref().or(pill) {
                 Some(words) => safe_text(words, 200),
                 None => "Action search".to_owned(),
             });
@@ -299,7 +301,9 @@ pub(super) fn accessibility_tree(
                     200,
                 ));
                 let available = action["available"] != false;
-                let detail = if available {
+                let detail = if action["note"] == true {
+                    String::new()
+                } else if available {
                     action["description"].as_str().unwrap_or("").to_owned()
                 } else {
                     format!(
