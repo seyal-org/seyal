@@ -844,6 +844,18 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("events/script.rs", &["script.invoke", "script.exec"]),
     ("work/tools.rs", &["tool.call"]),
     ("pool.rs", &[]),
+    // The one runner of a bounded ssh, scp or git: it kills one that outlives its time limit.
+    (
+        "remote.rs",
+        &[
+            "host.exec",
+            "remote.exec",
+            "remote.read_file",
+            "remote.write_file",
+        ],
+    ),
+    // A directory plugin's own program: it is killed at its time limit, at a cancel or a reload.
+    ("plugins/directory.rs", &[]),
     (
         "remote/conn.rs",
         &[
@@ -929,6 +941,8 @@ fn every_source_file_that_blocks_on_a_wait_is_reviewed_and_its_actions_are_waiti
         "recv_timeout",
         "wait_timeout",
         ".wait()",
+        // It kills a child's group and waits for the child.
+        "childenv::kill_group(",
     ];
     let mut found: Vec<String> = files
         .iter()

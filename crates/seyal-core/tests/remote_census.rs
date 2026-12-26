@@ -333,6 +333,18 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "Quick Connect or the Connections view opened: local `ssh -O check` on hosts that look connected; no remote command and no new connection",
     ),
     (
+        "cx/queued.rs",
+        "host.connect",
+        2,
+        "runs a queued connect the person asked for, unless Cancel was pressed first",
+    ),
+    (
+        "cx/queued.rs",
+        "host.disconnect",
+        2,
+        "Cancel pressed on a connect, queued or just up",
+    ),
+    (
         "cx/quick.rs",
         "host.import_ssh_config",
         1,
