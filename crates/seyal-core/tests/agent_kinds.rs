@@ -8,7 +8,9 @@ use std::path::Path;
 
 use serde_json::json;
 use seyal_core::agents::manifest::{Manifest, Store};
-use seyal_core::integrations::{Outcome, ensure_registered_in, register_in, registrable};
+use seyal_core::integrations::{
+    Outcome, ensure_registered_from_projection, ensure_registered_in, register_in, registrable,
+};
 
 /// Lines naming a built-in kind as a string literal.
 fn kind_lines(text: &str) -> usize {
@@ -202,6 +204,99 @@ fn a_fictional_kind_registers_its_mcp_server_from_its_manifest_entry() {
         register_in(&m, "gemini", true, None).0,
         Outcome::Failed(_)
     ));
+}
+
+#[test]
+fn desktop_registration_projection_uses_custom_kinds_and_rejects_missing_data() {
+    use seyal_core::runtime::Runtime;
+
+    let dir = common::root().join("projection-bin");
+    std::fs::create_dir_all(&dir).unwrap();
+    let state = dir.join("registered");
+    let prog = dir.join("profile-agent");
+    std::fs::write(
+        &prog,
+        format!(
+            "#!/bin/sh\ncase \"$1\" in\n  servers) cat '{s}' 2>/dev/null; exit 0;;\n  attach) shift; echo \"$*\" >> '{s}'; exit 0;;\nesac\nexit 2\n",
+            s = state.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let rt = Runtime::new();
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {
+            "zeta": {
+                "command": [prog.to_string_lossy()],
+                "mcp_list": ["servers"],
+                "mcp_add": ["attach", "{name}", "--"],
+            },
+            "codex": {
+                "command": [prog.to_string_lossy()],
+                "mcp_list": ["servers"],
+                "mcp_add": ["attach", "{name}", "--"],
+            },
+        }}).to_string()}),
+    )
+    .unwrap();
+    let active = rt
+        .call("agent.manifest", json!({"registration": true}))
+        .unwrap()["registration"]
+        .clone();
+    let projection = json!({
+        "version": active["version"],
+        "kinds": {
+            "zeta": active["kinds"]["zeta"],
+            "codex": active["kinds"]["codex"],
+        }
+    });
+    assert_eq!(
+        projection["kinds"]["zeta"]["command"][0],
+        prog.to_string_lossy().as_ref()
+    );
+    assert_eq!(
+        projection["kinds"]["codex"]["command"][0],
+        prog.to_string_lossy().as_ref()
+    );
+    let outcomes = ensure_registered_from_projection(
+        &projection,
+        vec!["/bin/sh".into()],
+        "/seyal-test-no-agent-commands",
+    )
+    .unwrap();
+    assert!(
+        outcomes.iter().any(|(kind, outcome)| {
+            kind == "zeta" && matches!(outcome, Outcome::Registered | Outcome::AlreadyRegistered)
+        }),
+        "{outcomes:?}"
+    );
+    assert!(
+        outcomes.iter().any(|(kind, outcome)| {
+            kind == "codex" && matches!(outcome, Outcome::Registered | Outcome::AlreadyRegistered)
+        }),
+        "{outcomes:?}"
+    );
+    let registered = std::fs::read_to_string(&state).unwrap();
+    assert!(registered.contains(&format!("{} -- /bin/sh", seyal_client::channel::DIR)));
+
+    let unavailable =
+        ensure_registered_from_projection(&json!({"kinds": {}}), vec![], "").unwrap_err();
+    assert!(unavailable.contains("unavailable or invalid"));
+    let missing_kinds =
+        ensure_registered_from_projection(&json!({"version": 1}), vec![], "").unwrap_err();
+    assert!(missing_kinds.contains("unavailable or invalid"));
+    let before = registered.lines().count();
+    let mut unsupported = projection.clone();
+    unsupported["version"] = json!(99);
+    let invalid =
+        ensure_registered_from_projection(&unsupported, vec!["/bin/sh".into()], "").unwrap_err();
+    assert!(invalid.contains("invalid"));
+    assert_eq!(
+        std::fs::read_to_string(&state).unwrap().lines().count(),
+        before
+    );
 }
 
 #[test]

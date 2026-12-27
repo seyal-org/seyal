@@ -124,24 +124,44 @@ impl ApplicationHandler<UserEvent> for App {
             && auto_register_allowed(|key| self.rt.call("settings.get", json!({ "key": key })).ok())
         {
             let proxy = proxy.clone();
-            match std::env::current_exe().and_then(|exe| seyal_core::integrations::app_launch(&exe))
-            {
-                Ok(launch) => {
-                    let command_path = self
-                        .rt
-                        .call("settings.get", json!({"key": "agents.command_path"}))
-                        .ok()
-                        .and_then(|reply| reply["value"].as_str().map(str::to_owned))
-                        .unwrap_or_default();
-                    std::thread::spawn(move || {
-                        let outcomes = seyal_core::integrations::ensure_registered_on_path(
-                            launch,
-                            &command_path,
-                        );
-                        let newly_registered = outcomes.iter().any(|(_, outcome)| {
-                            *outcome == seyal_core::integrations::Outcome::Registered
-                        });
-                        let failures = outcomes
+            let registration = self
+                .rt
+                .call("agent.manifest", json!({"registration": true}))
+                .ok()
+                .and_then(|info| info.get("registration").cloned());
+            match registration {
+                Some(registration) => match std::env::current_exe()
+                    .and_then(|exe| seyal_core::integrations::app_launch(&exe))
+                {
+                    Ok(launch) => {
+                        let command_path = self
+                            .rt
+                            .call("settings.get", json!({"key": "agents.command_path"}))
+                            .ok()
+                            .and_then(|reply| reply["value"].as_str().map(str::to_owned))
+                            .unwrap_or_default();
+                        std::thread::spawn(move || {
+                            let outcomes =
+                                seyal_core::integrations::ensure_registered_from_projection(
+                                    &registration,
+                                    launch,
+                                    &command_path,
+                                );
+                            let outcomes = match outcomes {
+                                Ok(outcomes) => outcomes,
+                                Err(error) => {
+                                    eprintln!("Seyal integration registration skipped: {error}");
+                                    let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                                        newly_registered: false,
+                                        status: format!("Registration unavailable: {error}"),
+                                    });
+                                    return;
+                                }
+                            };
+                            let newly_registered = outcomes.iter().any(|(_, outcome)| {
+                                *outcome == seyal_core::integrations::Outcome::Registered
+                            });
+                            let failures = outcomes
                             .iter()
                             .filter_map(|(agent, outcome)| match outcome {
                                 seyal_core::integrations::Outcome::Failed(error) => {
@@ -153,28 +173,37 @@ impl ApplicationHandler<UserEvent> for App {
                                 _ => None,
                             })
                             .collect::<Vec<_>>();
-                        let registered = outcomes
-                            .iter()
-                            .filter(|(_, outcome)| {
-                                *outcome == seyal_core::integrations::Outcome::Registered
-                            })
-                            .map(|(agent, _)| agent.as_str())
-                            .collect::<Vec<_>>()
-                            .join(", ");
-                        let status = if !failures.is_empty() {
-                            failures.join("; ").chars().take(1000).collect()
-                        } else if newly_registered {
-                            format!("Connected {registered} to Seyal")
-                        } else {
-                            "No installed agent needed connecting".to_owned()
-                        };
-                        let _ = proxy.send_event(UserEvent::IntegrationFinished {
-                            newly_registered,
-                            status,
+                            let registered = outcomes
+                                .iter()
+                                .filter(|(_, outcome)| {
+                                    *outcome == seyal_core::integrations::Outcome::Registered
+                                })
+                                .map(|(agent, _)| agent.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            let status = if !failures.is_empty() {
+                                failures.join("; ").chars().take(1000).collect()
+                            } else if newly_registered {
+                                format!("Connected {registered} to Seyal")
+                            } else {
+                                "No installed agent needed connecting".to_owned()
+                            };
+                            let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                                newly_registered,
+                                status,
+                            });
                         });
-                    });
-                }
-                Err(error) => {
+                    }
+                    Err(error) => {
+                        eprintln!("Seyal integration registration skipped: {error}");
+                        let _ = proxy.send_event(UserEvent::IntegrationFinished {
+                            newly_registered: false,
+                            status: format!("Registration unavailable: {error}"),
+                        });
+                    }
+                },
+                None => {
+                    let error = "active agent registration manifest is unavailable";
                     eprintln!("Seyal integration registration skipped: {error}");
                     let _ = proxy.send_event(UserEvent::IntegrationFinished {
                         newly_registered: false,
