@@ -928,6 +928,11 @@ mod tests {
                 Some("prod"),
                 "{name}"
             );
+            let d = typed_line(&format!("ssh {name}"));
+            assert!(
+                rt.typed_destination(&d)["saved_label"].is_string(),
+                "{name}"
+            );
         }
     }
 

@@ -332,6 +332,9 @@ pub(crate) fn fold(text: &str) -> String {
     for c in text.chars() {
         if folds_to_ascii(c) {
             out.push(c);
+        } else if c == 'ς' {
+            // The small sigma at the end of a word is the letter it is anywhere else.
+            out.push('σ');
         } else {
             out.extend(c.to_lowercase());
         }
@@ -985,6 +988,23 @@ fn step_number(field: &mut Field, delta: f64) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lower-cased name finds its capitals in any script, a look-alike never its plain letter.
+    #[test]
+    fn folding_keeps_letters_apart_and_cases_together() {
+        for (typed, name) in [
+            ("ärger", "Ärger"),
+            ("москва", "Москва"),
+            ("σοφος", "ΣΟΦΟΣ"),
+            ("σοφοσ", "Σοφος"),
+            ("İstanbul", "İSTANBUL"),
+        ] {
+            assert_eq!(super::fold(typed), super::fold(name), "{typed}");
+        }
+        for (typed, name) in [("\u{212a}iosk", "kiosk"), ("istanbul", "İstanbul")] {
+            assert_ne!(super::fold(typed), super::fold(name), "{typed}");
+        }
+    }
 
     #[test]
     fn a_long_command_can_be_reviewed_and_edited_at_either_end() {

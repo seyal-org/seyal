@@ -70,14 +70,14 @@ fn host_name(value: &str, host: &str) -> Option<String> {
     Some(out)
 }
 
-/// Whether `p` answers to `host` when a saved host is picked: in any letter case, the typed
-/// name with or without its root dot. Another way of writing an address picks nothing; it is
+/// Whether `p` answers to `host` when a saved host is picked: in any letter case, either name
+/// with or without its root dot. Another way of writing an address picks nothing; it is
 /// only protected ([`names`]).
 fn answers_to(p: &Profile, host: &str) -> bool {
     let host = host.trim_end_matches('.');
     p.ssh_alias
         .as_deref()
-        .is_some_and(|alias| alias.eq_ignore_ascii_case(host))
+        .is_some_and(|alias| alias.trim_end_matches('.').eq_ignore_ascii_case(host))
         || p.host.trim_end_matches('.').eq_ignore_ascii_case(host)
 }
 
