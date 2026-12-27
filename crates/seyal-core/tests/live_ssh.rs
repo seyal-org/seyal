@@ -701,12 +701,10 @@ fn live_remote_files_and_urls_open_only_on_explicit_requests() {
     );
     // URLs: a remote web server on the remote's loopback becomes reachable locally.
     let web = d.join("web.sh");
-    std::fs::write(
+    crate::common::write_program(
         &web,
         "#!/bin/sh\nprintf 'HTTP/1.0 200 OK\\r\\n\\r\\nweb-ok'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&web, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     sh(
         "docker",
         &[

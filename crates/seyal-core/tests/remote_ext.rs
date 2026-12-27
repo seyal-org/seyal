@@ -31,8 +31,7 @@ fn fake_dir() -> &'static Path {
         std::fs::create_dir_all(&d).unwrap();
         for (n, body) in [("ssh", FAKE_SSH), ("seyalctl", FAKE_SEYALCTL)] {
             let p = d.join(n);
-            std::fs::write(&p, body).unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            crate::common::write_program(&p, body);
         }
         // SAFETY: set once, before any test thread reads it (all tests call fake_dir first).
         unsafe {
@@ -73,7 +72,7 @@ fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
         .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
 }
 fn code(r: &Arc<Runtime>, m: &str, p: Value) -> String {
-    r.call(m, p).expect_err(m).code
+    common::code(r.call(m, p).expect_err(m))
 }
 fn add(r: &Arc<Runtime>, label: &str, host: &str, extra: Value) -> String {
     let mut p = json!({"label": label, "host": host, "user": "me"});

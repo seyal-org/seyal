@@ -5,7 +5,6 @@
 mod common;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::Arc,
     thread,
@@ -56,8 +55,7 @@ struct Env {
 }
 
 fn write_exec(path: &Path, body: &str) {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_program(path, body);
 }
 
 fn env(name: &str) -> Env {

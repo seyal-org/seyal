@@ -52,8 +52,7 @@ fn stub_dir() -> &'static Path {
         let d = common::root().join("ended-ssh");
         std::fs::create_dir_all(&d).unwrap();
         let ssh = d.join("ssh");
-        std::fs::write(&ssh, STUB).unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::common::write_program(&ssh, STUB);
         common::use_ssh(&ssh);
         d
     })
@@ -690,12 +689,10 @@ fn key_folder(r: &Arc<Runtime>, d: &Path) -> PathBuf {
     let keys = d.join("keys");
     std::fs::create_dir_all(&keys).unwrap();
     let keygen = d.join("keygen");
-    std::fs::write(
+    crate::common::write_program(
         &keygen,
         "#!/bin/sh\necho '256 SHA256:abcdef me@laptop (ED25519)'\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&keygen, std::fs::Permissions::from_mode(0o755)).unwrap();
+    );
     for (key, value) in [
         ("remote.ssh_key_dir", keys.to_str().unwrap()),
         ("remote.ssh_keygen_path", keygen.to_str().unwrap()),
@@ -960,8 +957,7 @@ fn the_time_on_a_card_is_the_persons_zone_without_running_a_program() {
         let bin = common::root().join("zone-bin");
         std::fs::create_dir_all(&bin).unwrap();
         let date = bin.join("date");
-        std::fs::write(&date, "#!/bin/sh\necho 99:99\n").unwrap();
-        std::fs::set_permissions(&date, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::common::write_program(&date, "#!/bin/sh\necho 99:99\n");
         let path = std::env::var("PATH").unwrap_or_default();
         let out = std::process::Command::new(std::env::current_exe().unwrap())
             .args([NAME, "--exact", "--nocapture"])

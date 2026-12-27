@@ -37,8 +37,7 @@ fn stub_dir() -> &'static Path {
         let d = common::root().join("typed-hosts-ssh");
         std::fs::create_dir_all(&d).unwrap();
         let ssh = d.join("ssh");
-        std::fs::write(&ssh, STUB).unwrap();
-        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::common::write_program(&ssh, STUB);
         common::use_ssh(&ssh);
         d
     })

@@ -178,9 +178,7 @@ fn the_answer_for_every_grant_a_runtime_holds_is_quick_and_fits() {
 const REFUSED: [&str; 4] = ["denied", "missing_scope", "protected_target", "unsupported"];
 
 fn write_exec(path: &std::path::Path, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::write(path, script).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_program(path, script);
 }
 
 /// A daemon with stand-ins for ssh and kubectl: saved hosts `h1`, `h2` and the protected `h3`,

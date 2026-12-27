@@ -334,6 +334,7 @@ fn connections_show_refuses_anything_that_could_carry_a_secret() {
         let e = r
             .call("connections.show", json!({"view": "quick", "text": line}))
             .unwrap_err();
+        crate::common::not_locked(&format!("{}: {}", e.code, e.message));
         assert_eq!(e.code, "invalid_params", "{line:?}");
         assert!(!e.message.contains("hunter2"), "{line:?}: {}", e.message);
     }
