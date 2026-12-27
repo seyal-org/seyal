@@ -828,6 +828,12 @@ fn changed(app: &mut App) {
     app.cx.view.cursor = list::default_cursor(app);
 }
 
+/// Another config file is named: the search's reads start again, so that a held Return ends.
+pub(super) fn seek_again(app: &mut App) {
+    list::seek(app);
+    exact_read(app);
+}
+
 /// A read a near name waited for answered: a Return pressed meanwhile, on the same text, acts.
 pub(super) fn exact_read(app: &mut App) {
     if app.overlay != Overlay::ConnectionsView || list::waits(app) {

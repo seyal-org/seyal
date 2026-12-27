@@ -669,6 +669,10 @@ fn toggle_forward(app: &mut App, rule_id: &str) {
     let Some(rule) = app.scopes.rules.iter().find(|r| r.id == rule_id).cloned() else {
         return;
     };
+    // What was typed for the host is saved before anything connects to it.
+    if !rule.open && !crate::app::cx::panel::settle(app, &host_id) {
+        return;
+    }
     match (rule.open, rule.forward_id) {
         (true, Some(id)) => launch(app, "forward.close", json!({"forward_id": id})),
         (true, None) => {}

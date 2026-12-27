@@ -684,3 +684,28 @@ mod bound;
 /// A service older than this window.
 #[path = "older_tests.rs"]
 mod older;
+
+/// An edit the service was too busy for is not refused: the next Connect sends it again.
+#[test]
+fn a_busy_edit_is_sent_again_by_the_next_connect() {
+    let mut stub = stub();
+    stub.replies.insert(
+        "host.edit".to_owned(),
+        Err(seyal_protocol::ErrorBody::new(
+            "busy",
+            "the service is busy",
+        )),
+    );
+    let mut app = on(stub, "h1");
+    retype(&mut app, Field::User, "deploy");
+    named(&mut app, NamedKey::Enter);
+    let sent = edits(&app).len();
+    assert_eq!(sent, 1);
+    assert!(!spoken_rows(&app).iter().any(|r| r.contains("invalid")));
+    assert!(!super::settle(&mut app, "h1"), "still not saved");
+    assert_eq!(edits(&app).len(), sent + 1);
+    let view = app.cx.view.stub.as_mut().expect("stub");
+    view.replies.remove("host.edit");
+    assert!(super::settle(&mut app, "h1"));
+    assert_eq!(edits(&app).len(), sent + 2);
+}

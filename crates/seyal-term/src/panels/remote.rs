@@ -18,6 +18,9 @@ pub(crate) struct TypedSsh {
     pub typed_id: Option<String>,
     /// False when the command said something a replay would drop.
     pub replay: bool,
+    /// The row says `replay` itself. A service from before it sends too little of the route
+    /// (no user, port, jump or key) for a saved host to be matched by it.
+    pub routed: bool,
     /// The command said nothing but user, host and port.
     pub plain: bool,
     /// The rest of the route, for saving it.
@@ -80,6 +83,7 @@ impl TypedSsh {
         Some(Self {
             typed_id,
             replay: typed["replay"] != false,
+            routed: typed["replay"].is_boolean(),
             plain: typed["plain"] == true,
             destination: shown(&typed["destination"])?,
             altered,

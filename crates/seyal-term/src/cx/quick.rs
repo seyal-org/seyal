@@ -385,6 +385,11 @@ pub(super) fn config_moved(app: &mut App) {
     state.data.barred_config.clear();
     state.data.config_cut = false;
     state.data.config_path = Default::default();
+    if app.overlay == Overlay::ConnectionsView || app.cx_is_under() {
+        super::view::seek_again(app);
+        app.force_dirty = true;
+        return;
+    }
     let card = app.cx_open() && app.overlay == Overlay::QuickConnect;
     if !card && app.overlay != Overlay::Palette {
         return;

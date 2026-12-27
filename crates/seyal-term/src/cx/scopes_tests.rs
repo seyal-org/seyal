@@ -957,3 +957,28 @@ fn an_edit_takes_back_a_return_that_waited_for_the_config() {
     key(&mut app, NamedKey::Backspace);
     assert!(app.scopes.waiting.is_none());
 }
+
+/// A forward turned on from the pill saves what was typed for the host first, or does not run.
+#[test]
+fn a_forward_is_not_turned_on_over_an_unsaved_field() {
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": 8080,
+        "target_host": "10.0.4.50", "target_port": 80, "label": "Admin page", "state": "closed"}]);
+    let mut app = palette_with(hosts(&saved()).with("forward.rule_list", rules));
+    typing(&mut app, "forward ");
+    select(&mut app, "orders-db");
+    key(&mut app, NamedKey::Enter);
+    app.cx.panel.drafts.set(
+        "h1",
+        crate::app::cx::panel::fields::Field::Port,
+        "70000".into(),
+    );
+    select(&mut app, "Admin page");
+    key(&mut app, NamedKey::Enter);
+    assert!(
+        !launched(&app)
+            .iter()
+            .any(|(name, _)| name == "forward.open"),
+        "{:?}",
+        launched(&app)
+    );
+}

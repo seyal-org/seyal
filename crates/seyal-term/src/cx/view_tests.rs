@@ -1273,3 +1273,39 @@ fn the_search_never_opens_another_case_and_never_leaves_return_dead() {
     app.cx_tick(std::time::Instant::now() + std::time::Duration::from_secs(5));
     assert_eq!(sent_named(&app, "remote.open_session").len(), 1);
 }
+
+/// The file is named again while Return is held: its read starts again, so the Return ends.
+#[test]
+fn a_held_return_survives_the_config_being_named_again() {
+    let saved = json!({"host_id": "h1", "label": "Web", "host": "a.example", "user": "deploy"});
+    let read = json!({"kind": "address", "display": "web", "user": null, "host": "web",
+        "saved_host_id": "h1", "saved_exact": false});
+    let stub = stub_with(vec![saved]).with("host.read_address", read);
+    let mut app = opened_with(stub);
+    crate::app::cx::quick::stub_reads(&mut app);
+    app.cx_text("web");
+    let reads = |app: &App| {
+        crate::app::cx::quick::reads_asked(app)
+            .iter()
+            .filter(|name| *name == "host.import_ssh_config")
+            .count()
+    };
+    assert_eq!(reads(&app), 1);
+    press_key(
+        &mut app,
+        ModifiersState::empty(),
+        WinitKey::Named(NamedKey::Enter),
+        None,
+    );
+    for (event, asked) in [("config.reloaded", 2), ("events.gap", 3)] {
+        app.cx_event(&json!({"kind": event, "data": {}}));
+        assert_eq!(reads(&app), asked, "{event}");
+        assert!(
+            sent_named(&app, "remote.open_session").is_empty(),
+            "{event}"
+        );
+    }
+    // The new file names nothing like it, so the saved host is the one.
+    app.cx_answered("host.import_ssh_config", &json!({"candidates": []}));
+    assert_eq!(sent_named(&app, "remote.open_session").len(), 1);
+}

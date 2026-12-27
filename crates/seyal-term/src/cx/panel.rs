@@ -293,6 +293,8 @@ fn commit(app: &mut App, host: &str, field: Field) {
                     app.cx.panel.drafts.drop(host, field);
                     changed(app, host, field);
                 }
+                // Nothing refused it: it stays typed, and the next save sends it.
+                Err(e) if e.code == "busy" => app.force_dirty = true,
                 Err(e) => refuse(app, host, field, fields::refusal(&e.message)),
             }
         }
