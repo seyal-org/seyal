@@ -56,6 +56,13 @@ impl Typed {
         self.port.unwrap_or(22)
     }
 
+    /// Whether the saved host of a `host.list` row keeps all of the entry: it goes the same way,
+    /// the command said nothing else and can be run again as it was. Only then is the entry
+    /// done with.
+    pub(in crate::app) fn all_kept_by(&self, row: &Value) -> bool {
+        !self.other_options && self.replay && self.route().is_saved_as(row)
+    }
+
     pub(in crate::app) fn route(&self) -> Route<'_> {
         Route {
             user: self.user.as_deref(),
@@ -218,6 +225,8 @@ pub(in crate::app) struct Data {
     pub barred_config: Vec<String>,
     pub barred_typed: Vec<String>,
     pub barred_contexts: Vec<String>,
+    /// The last config read was too large to be sent: what the file holds is not known.
+    pub config_cut: bool,
     /// Why the saved hosts could not be read: nothing is said to be missing then.
     pub unread: Option<String>,
     pub workspaces: usize,
@@ -327,6 +336,9 @@ pub(in crate::app) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
         .collect()
 }
 
+/// The most config hosts listed.
+pub(in crate::app) const CONFIG_MOST: usize = 256;
+
 /// The hosts a dry run of `host.import_ssh_config` lists; entries ssh could not read are not.
 pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
     // As Core does for a saved host: the default file needs no `-F`, which would also skip the
@@ -366,7 +378,7 @@ pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
                 address,
             })
         })
-        .take(256)
+        .take(CONFIG_MOST)
         .collect()
 }
 

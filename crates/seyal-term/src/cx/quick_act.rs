@@ -3,8 +3,6 @@
 use serde_json::{Value, json};
 
 use super::draw::Hit;
-#[cfg(all(target_os = "macos", not(test)))]
-use super::read_config;
 use super::rows::{Button, Target};
 use super::{
     App, Overlay, call, current_hosts, flow, focus_pane, read_hosts, read_typed, refused, show,
@@ -69,6 +67,9 @@ pub(super) fn opened_kube(app: &mut App, name: &str, value: &Value) {
 }
 
 pub(super) fn open_host(app: &mut App, id: &str, how: How) {
+    if !super::super::panel::settle(app, id) {
+        return;
+    }
     let params = placed(app, json!({"host_id": id}), how);
     open(app, "remote.open_session", params);
 }
@@ -118,6 +119,9 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
     }
     match target {
         Target::Host(id) => {
+            if !super::super::panel::settle(app, id) {
+                return;
+            }
             let panes: Vec<String> = current_hosts(app)
                 .into_iter()
                 .find(|h| h.id == *id)
@@ -185,23 +189,21 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
     }
 }
 
-/// `Save as Host…` of `text`: New Host with it, except for an alias of a config file that is
-/// not the default one. The alias alone would mean the default file's afterwards, so the page
-/// that reads that same file opens with it ticked.
+/// `Save as Host…` of `text`: New Host with it, except for the alias of a row read from a config
+/// file that is not the default one. The alias alone would mean the default file's afterwards, so
+/// the page that reads that same file opens with it ticked. An ssh command without `-F` uses the
+/// default file, whatever another file calls the word.
 fn save_host(app: &mut App, text: &str) {
     let word = text.trim();
-    let word = word.strip_prefix("ssh ").unwrap_or(word).trim();
-    let custom = app
-        .cx
-        .quick
-        .data
-        .config
+    let config = &app.cx.quick.data.config;
+    let from = config
         .iter()
-        .any(|c| c.file.is_some() && c.alias == word);
-    if custom {
+        .find(|c| c.alias == word)
+        .and_then(|c| c.file.clone());
+    if let Some(file) = from {
         let alias = word.to_owned();
         show(app, json!({"view": "manage"}));
-        super::super::view::import_alias(app, &alias);
+        super::super::view::import_alias(app, &alias, &file);
     } else {
         show(
             app,
@@ -282,8 +284,8 @@ fn choose_config(app: &mut App) {
         match call(app, "settings.set", set) {
             Ok(_) => {
                 // Another file: the last answer says nothing about it.
-                app.cx.quick.data.config_read = false;
-                read_config(app);
+                super::config_moved(app);
+                super::seek_for_field(app);
             }
             Err(e) => refused(app, &e),
         }

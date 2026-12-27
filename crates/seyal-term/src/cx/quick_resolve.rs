@@ -29,6 +29,8 @@ pub(in crate::app) struct Unread {
     pub typed: bool,
     pub hosts: bool,
     pub contexts: bool,
+    /// The config's answer was too large to be sent.
+    pub cut: bool,
 }
 
 pub(in crate::app) struct Held<'a> {
@@ -71,6 +73,7 @@ impl<'a> Held<'a> {
                 typed: !forward && data.typed_unread,
                 hosts: data.hosts_unread,
                 contexts: data.names_contexts() && !data.contexts_read,
+                cut: data.config_cut,
             },
         }
     }
@@ -253,6 +256,25 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
         || best.rank > Rank::Name && query == want.host && stood_for(false) && !exact
     {
         return otherwise();
+    }
+    // An alias of the very text may be among what was not listed: nothing weaker than a name as
+    // written is taken for it. What is typed runs, and ssh reads the file itself.
+    let may_be_alias = held.unread.cut && held.picks_config && !query.contains(['@', ':']);
+    if may_be_alias && best.rank > Rank::Name && !exact {
+        return Decision::AsTyped(None);
+    }
+    // Saved hosts the text matches equally but which go different ways: the person says which.
+    // Only hosts that go exactly the same way are told apart by when they were used.
+    let way = |t: &Target| match t {
+        Target::Host(id) => held.hosts.iter().find(|h| h.id == *id).map(Host::way),
+        _ => None,
+    };
+    let forked = way(&best.target).is_some_and(|mine| {
+        kept.iter()
+            .any(|c| c.rank == best.rank && way(&c.target).is_some_and(|other| other != mine))
+    });
+    if forked {
+        return Decision::Nothing;
     }
     // Core singles out a saved host only when no other has the word in any case.
     let singled = matches!((&best.target, core), (Target::Host(id), Some((c, _))) if id == c);

@@ -271,6 +271,14 @@ pub(super) struct Form {
 /// The most a paste adds to one field.
 const MAX_PASTE: usize = 1024;
 pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
+/// Why a line that would be run or saved is not taken: cleaning it would change it.
+pub(crate) const UNSHOWN_TEXT: &str = "It holds characters that cannot be shown";
+/// Whether the form of `action` fills in where to connect or what to save about it.
+fn connects(action: &str) -> bool {
+    ["host.", "remote.", "forward.", "key.", "token.", "kube."]
+        .iter()
+        .any(|family| action.starts_with(family))
+}
 pub(crate) const TOO_LONG_PASTE: &str =
     "Too long for this field (1024 characters). Nothing was added.";
 
@@ -463,6 +471,7 @@ impl Form {
         let key = match key {
             FormKey::Paste(text) => {
                 let replacing = self.selected;
+                let exact = connects(&self.action);
                 match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
                     Some(field) => {
                         let held = if replacing {
@@ -472,6 +481,9 @@ impl Form {
                         };
                         let why = match one_line(&text) {
                             None => PASTE_ONE,
+                            Some(line) if exact && crate::app::text_safe::needs_clean(&line) => {
+                                UNSHOWN_TEXT
+                            }
                             Some(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
                             Some(line) => {
                                 return self.put(at, FormKey::Paste(line));
@@ -481,6 +493,17 @@ impl Form {
                         return Outcome::Changed;
                     }
                     None => FormKey::Paste(text),
+                }
+            }
+            FormKey::Text(text)
+                if connects(&self.action) && crate::app::text_safe::needs_clean(&text) =>
+            {
+                match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
+                    Some(field) => {
+                        field.error = Some(UNSHOWN_TEXT.to_owned());
+                        return Outcome::Changed;
+                    }
+                    None => FormKey::Text(text),
                 }
             }
             key => key,

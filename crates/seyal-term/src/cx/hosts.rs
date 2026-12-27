@@ -5,6 +5,7 @@
 use serde_json::Value;
 
 use super::panels::PaneRow;
+use super::quick::Route;
 use crate::app::connections::Link;
 use crate::app::environment_tag::{self, EnvTag};
 use crate::app::palette;
@@ -27,6 +28,26 @@ pub(in crate::app) struct HostEntry {
     /// Forwards open on the host now, and its saved forward rules (CONN-005).
     pub forwards_open: usize,
     pub forward_rules: usize,
+    /// The route as the `host.list` row saved it, field by field.
+    pub saved: Value,
+}
+
+/// The fields of a `host.list` row that say which way it goes, as written.
+fn saved_route(row: &Value) -> Value {
+    let keys = [
+        "host",
+        "user",
+        "port",
+        "identity_file",
+        "proxy_jump",
+        "ssh_alias",
+        "source",
+    ];
+    Value::Object(
+        keys.iter()
+            .map(|key| ((*key).to_owned(), row[*key].clone()))
+            .collect(),
+    )
 }
 
 fn parse_entry(host: &Value) -> Option<HostEntry> {
@@ -73,6 +94,7 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
         last_opened: host["last_opened_ms"].as_u64(),
         forwards_open: host["forwards_open"].as_u64().unwrap_or(0).min(999) as usize,
         forward_rules: host["forward_rules"].as_u64().unwrap_or(0).min(999) as usize,
+        saved: saved_route(host),
     })
 }
 
@@ -86,19 +108,39 @@ pub(in crate::app) fn parse_hosts(list: &Value) -> Vec<HostEntry> {
 
 // ---------------------------------------------------------------- panes on a host
 
-/// Whether the pane of `row` runs on the saved host `id`: opened from it, or (only when one host
-/// alone has that destination) a pane on the destination that no profile opened.
-pub(in crate::app) fn runs_on(
+/// The one saved route, of `saved` (id and route), that the `ssh` typed in the pane of `row`
+/// goes. `None` for a pane a profile opened, a command that said more than a saved host keeps,
+/// and two hosts that go the same way. What a pane is called never counts.
+pub(in crate::app) fn typed_host<'a>(
     row: &PaneRow,
-    id: &str,
-    destination: &str,
-    unambiguous: bool,
-) -> bool {
-    row.host.is_some()
-        && (row.saved_host.as_ref().is_some_and(|saved| saved.id == id)
-            || (unambiguous
-                && row.saved_host.is_none()
-                && row.host.as_deref() == Some(destination)))
+    saved: impl Iterator<Item = (&'a str, &'a Value)>,
+) -> Option<&'a str> {
+    let typed = row
+        .typed_ssh
+        .as_ref()
+        .filter(|_| row.saved_host.is_none())?;
+    if typed.altered || typed.other_options || !typed.replay {
+        return None;
+    }
+    let route = Route {
+        user: typed.user.as_deref(),
+        host: &typed.destination,
+        port: typed.port,
+        jump: typed.jump.as_deref(),
+        identity_file: typed.identity_file.as_deref(),
+        config_file: typed.config_file.as_deref(),
+        hostname: typed.hostname.as_deref(),
+    };
+    let mut same = saved.filter(|(_, saved)| route.is_saved_as(saved));
+    let one = same.next()?;
+    same.next().is_none().then_some(one.0)
+}
+
+/// Whether the pane of `row` runs on the saved host `id`: opened from it, or its own typed
+/// route is the one `by_route` found ([`typed_host`]).
+pub(in crate::app) fn runs_on(row: &PaneRow, id: &str, by_route: Option<&str>) -> bool {
+    let opened = row.saved_host.as_ref().is_some_and(|saved| saved.id == id);
+    (opened && row.host.is_some()) || by_route == Some(id)
 }
 
 // ---------------------------------------------------------------- the shared model
@@ -147,8 +189,8 @@ pub(in crate::app) struct Host {
     pub user: Option<String>,
     /// The port saved; none saved is not the same as 22.
     pub port: Option<u16>,
-    /// `user@host` without the port, what a pane row names.
-    destination: String,
+    /// The route as saved, for [`typed_host`].
+    saved: Value,
 }
 
 fn parse_one(row: &Value) -> Option<Host> {
@@ -178,7 +220,7 @@ fn parse_one(row: &Value) -> Option<Host> {
         follows_config: row["ssh_alias"].is_string(),
         renamed: !crate::app::panels::intact(row, &["label"]),
         readdressed: !crate::app::panels::intact(row, &["host", "user"]),
-        destination: entry.destination,
+        saved: entry.saved,
         id: entry.id,
         label: entry.label,
         group: entry.group,
@@ -189,6 +231,14 @@ fn parse_one(row: &Value) -> Option<Host> {
         state: entry.link,
         panes: Vec::new(),
     })
+}
+
+impl Host {
+    /// Everything that says which way this host goes and what protects it, but not its name.
+    pub(in crate::app) fn way(&self) -> impl PartialEq + '_ {
+        let protection = self.env.as_ref();
+        (&self.host, &self.user, self.port, &self.saved, protection)
+    }
 }
 
 /// A `host.list` reply, without panes.
@@ -203,21 +253,22 @@ pub(in crate::app) fn hosts_from(list: &Value) -> Vec<Host> {
 /// Fills each host's panes from `panel.state`'s rows. A pane whose ssh has ended is not one that
 /// runs there.
 pub(in crate::app) fn attach_panes(hosts: &mut [Host], rows: &[PaneRow]) {
-    let shared: Vec<bool> = hosts
+    let by_route: Vec<Option<String>> = rows
         .iter()
-        .map(|host| {
-            hosts
-                .iter()
-                .filter(|other| other.destination == host.destination)
-                .count()
-                > 1
+        .map(|row| {
+            let saved = hosts.iter().map(|h| (h.id.as_str(), &h.saved));
+            typed_host(row, saved).map(str::to_owned)
         })
         .collect();
-    for (host, shared) in hosts.iter_mut().zip(shared) {
+    for host in hosts.iter_mut() {
         host.panes = rows
             .iter()
-            .filter(|row| row.ended.is_none() && runs_on(row, &host.id, &host.destination, !shared))
-            .map(|row| PaneRef {
+            .zip(&by_route)
+            // A pane whose ssh has exited, with any status, is not open.
+            .filter(|(row, by)| {
+                !row.exited && row.ended.is_none() && runs_on(row, &host.id, by.as_deref())
+            })
+            .map(|(row, _)| PaneRef {
                 pane: row.pane.clone(),
                 tab: row.tab.clone(),
                 workspace: row.workspace.clone(),

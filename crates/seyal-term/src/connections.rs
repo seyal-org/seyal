@@ -436,16 +436,8 @@ impl App {
         let id = row.and_then(|row| match &row.saved_host {
             Some(saved) => Some(saved.id.clone()),
             None => {
-                let destination = row.host.as_deref()?;
-                let mut on = self
-                    .conn
-                    .hosts
-                    .iter()
-                    .filter(|h| h.destination == destination);
-                // Two profiles on one destination: neither is the pane's.
-                on.next()
-                    .filter(|_| on.next().is_none())
-                    .map(|h| h.id.clone())
+                let saved = self.conn.hosts.iter().map(|h| (h.id.as_str(), &h.saved));
+                crate::app::cx::hosts::typed_host(row, saved).map(str::to_owned)
             }
         });
         if let Some(id) = id {

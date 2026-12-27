@@ -668,3 +668,19 @@ fn what_scrolls_never_shows_under_the_footer_or_over_the_tabs() {
         }
     }
 }
+
+/// Saved before it is used.
+#[path = "panel_settle_tests.rs"]
+mod settle;
+
+/// Taken exactly or not at all.
+#[path = "exact_text_tests.rs"]
+mod exact;
+
+/// Pressed by a screen reader.
+#[path = "a11y_bound_tests.rs"]
+mod bound;
+
+/// A service older than this window.
+#[path = "older_tests.rs"]
+mod older;

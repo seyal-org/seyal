@@ -112,6 +112,27 @@ pub(in crate::app) fn accessible(app: &App, _page: Page) -> Vec<(u64, String, bo
         .collect()
 }
 
+/// What each node of [`accessible`] acts on: the context, or the pod by its name.
+pub(in crate::app) fn keys(app: &App) -> Vec<Option<String>> {
+    let nodes = nodes(app);
+    let here = selected(app);
+    let context = here.as_ref().map_or("", |c| c.name.as_str());
+    let pods = here.as_ref().and_then(|c| pods_of(app, c));
+    let keys = nodes.into_iter().map(|(node, ..)| {
+        let what = match node {
+            Node::None => return None,
+            Node::Context(name) => format!("context {name}"),
+            Node::Pod(i, act) => {
+                let pod = pods.as_ref()?.rows.get(i)?;
+                format!("{context} pod {} {act:?}", pod.name)
+            }
+            node => format!("{context} {node:?}"),
+        };
+        Some(format!("kube {what}"))
+    });
+    keys.collect()
+}
+
 /// A screen reader's press on the `at`th node of [`accessible`].
 pub(in crate::app) fn accessible_click(app: &mut App, at: usize) -> bool {
     let Some((node, ..)) = nodes(app).into_iter().nth(at) else {

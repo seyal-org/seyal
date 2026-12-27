@@ -172,6 +172,7 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
                 .map(|(i, text, on)| (SHEET_ID + i, text, on)),
         );
     }
+    app.cx.ids.bind(&mut out, keys(app));
     panels::AccessiblePanel {
         id: A11Y_VIEW,
         label: super::TITLE.into(),
@@ -179,8 +180,57 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     }
 }
 
+/// Every node of the view that stands for a target, by its place now.
+pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
+    let view = &app.cx.view;
+    let mut out = Vec::new();
+    if let Some(menu) = view.menu.as_ref() {
+        for (i, item) in menus::items(app, &menu.kind).into_iter().enumerate() {
+            let key = format!("view menu {:?} {}", menu.kind, item.title);
+            out.push((MENU_ID + 1 + i as u64, key));
+        }
+    }
+    for (i, entry) in rail::entries(app).into_iter().enumerate() {
+        if let Entry::Section { page, .. } = entry {
+            out.push((RAIL_ID + i as u64, format!("rail {page:?}")));
+        }
+    }
+    if view.page.lists_hosts() {
+        for (i, line) in list::lines(app).iter().enumerate() {
+            let id = LINES_ID + i as u64 * STRIDE;
+            match line {
+                list::Line::Header { key, .. } => out.push((id, format!("group {key}"))),
+                list::Line::Host(host) => out.push((id, format!("host {}", host.id))),
+                list::Line::Typed(t) => {
+                    out.push((id, format!("typed {}", t.id)));
+                    out.push((id + 1, format!("typed {} save", t.id)));
+                    out.push((id + 2, format!("typed {} remove", t.id)));
+                }
+                _ => {}
+            }
+        }
+        for (offset, key) in panel::a11y_keys(app) {
+            out.push((PANEL_ID + offset, key));
+        }
+    } else {
+        let lines = pages::a11y_keys(app, view.page.clone());
+        for (i, key) in lines.into_iter().enumerate() {
+            if let Some(key) = key {
+                out.push((PAGE_ID + i as u64, key));
+            }
+        }
+    }
+    for (offset, key) in cards::keys(app) {
+        out.push((SHEET_ID + offset, key));
+    }
+    out
+}
+
 pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId) {
-    press_node(app, node.0);
+    // Its target where it is now, else nothing.
+    if let Some(at) = app.cx.ids.place(node.0, keys(app)) {
+        press_node(app, at);
+    }
     panel::sync(app);
 }
 

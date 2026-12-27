@@ -286,9 +286,27 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "cx/panel.rs",
-        "host.copy_to",
+        "host.check",
         1,
-        "Upload pressed on a host with an open pane: its form opens, nothing is copied until it is submitted",
+        "the list of row actions that run on a host, which save its edits first (no call)",
+    ),
+    (
+        "cx/panel.rs",
+        "host.copy_from",
+        1,
+        "the list of row actions that run on a host, which save its edits first (no call)",
+    ),
+    (
+        "cx/panel.rs",
+        "host.copy_to",
+        2,
+        "Upload pressed on a host with an open pane (its form opens, nothing is copied until submitted); and the list of row actions that save edits first (no call)",
+    ),
+    (
+        "cx/panel.rs",
+        "remote.open_session",
+        1,
+        "the list of row actions that run on a host, which save its edits first (no call)",
     ),
     (
         "cx/panel.rs",
@@ -337,6 +355,24 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "host.connect",
         1,
         "handling the `cancelled` answer of a connect the person stopped (calls nothing)",
+    ),
+    (
+        "cx/mod.rs",
+        "host.known_hosts_path",
+        1,
+        "the names a service older than the window may lack, to word its refusal (no call)",
+    ),
+    (
+        "cx/mod.rs",
+        "remote.open_typed",
+        1,
+        "the names a service older than the window may lack, to word its refusal (no call)",
+    ),
+    (
+        "cx/mod.rs",
+        "remote.reopen_session",
+        1,
+        "the names a service older than the window may lack, to word its refusal (no call)",
     ),
     (
         "cx/mod.rs",

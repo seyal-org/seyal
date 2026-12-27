@@ -301,3 +301,34 @@ fn the_forward_pill_knows_the_aliases_and_lists_what_it_picks() {
     answer_all(&mut app, json!({"candidates": []}));
     assert_eq!(default_of(&app), Some(Target::Host("h1".into())));
 }
+
+/// The held Return acts on the list as it is once the answer is in, not the one it was pressed on.
+#[test]
+fn a_held_return_runs_on_the_rebuilt_list() {
+    let mut app = opened_with(ssh_pill(hosts(&web())));
+    app.cx
+        .quick
+        .stub
+        .as_mut()
+        .expect("stub")
+        .replies
+        .insert("host.read_address".into(), Ok(read_of("web")));
+    palette_on(&mut app, "ssh ");
+    for c in "web".chars() {
+        app.push_palette_query(&c.to_string());
+        app.refilter();
+        app.settle_palette();
+    }
+    enter_palette(&mut app);
+    assert!(acts(&app).is_empty(), "{}", ran(&app));
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": []}),
+    );
+    answer(&mut app, IMPORT_DRY_RUN, config("web"));
+    app.settle_palette();
+    let opened = format!("{:?}", acts(&app));
+    assert_eq!(acts(&app).len(), 1, "{opened}");
+    assert!(opened.contains("/srv/team/config"), "{opened}");
+}

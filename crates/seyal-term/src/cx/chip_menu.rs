@@ -578,6 +578,8 @@ impl App {
                     self.copy_hint(&typed.address());
                 }
             }
+            Does::NewPane | Does::Upload | Does::Download
+                if !super::panel::settle(self, &host_id) => {}
             Does::NewPane => self.hook_action(
                 "remote.open_session",
                 json!({"host_id": host_id, "pane": pane, "placement": "split", "dir": "right"}),
@@ -794,6 +796,7 @@ impl App {
         if let Some(footer) = menu.footer {
             rows.push((A11Y_CHIP_MENU + 0x800, footer.to_owned(), false));
         }
+        self.cx.ids.bind(&mut rows, self.chip_menu_keys());
         Some(panels::AccessiblePanel {
             id: A11Y_CHIP_MENU,
             label: menu.caption.clone(),
@@ -801,8 +804,24 @@ impl App {
         })
     }
 
+    /// The open menu's items by the pane, the host and what each does.
+    pub(in crate::app) fn chip_menu_keys(&self) -> Vec<(u64, String)> {
+        let Some(menu) = self.cx.chip.open.as_ref() else {
+            return Vec::new();
+        };
+        let items = menu.items.iter().enumerate();
+        items
+            .map(|(i, item)| {
+                let at = A11Y_CHIP_MENU + 1 + i as u64;
+                let host = menu.host_id.as_deref().unwrap_or("");
+                (at, format!("chip {} {host} {:?}", menu.pane, item.does))
+            })
+            .collect()
+    }
+
     pub(in crate::app) fn chip_menu_accessible_click(&mut self, node: accesskit::NodeId) {
-        if let Some(at) = node.0.checked_sub(A11Y_CHIP_MENU + 1) {
+        let at = self.cx.ids.place(node.0, self.chip_menu_keys());
+        if let Some(at) = at.and_then(|at| at.checked_sub(A11Y_CHIP_MENU + 1)) {
             self.chip_menu_run(at as usize);
         }
     }

@@ -197,7 +197,7 @@ impl App {
         if let Some(reply) = self.stubbed(name, &params) {
             return Ok(reply);
         }
-        self.rt.call(name, params)
+        super::from_service(name, self.rt.call(name, params))
     }
 
     /// An action that changes the window, with the usual notice when it fails.

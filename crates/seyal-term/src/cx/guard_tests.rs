@@ -125,6 +125,7 @@ fn show(app: &mut App, view: View) {
         tab: None,
         group: None,
         new_host: false,
+        refused: None,
         text: None,
     });
     assert!(app.cx_open() && app.overlay == view.overlay());
@@ -646,7 +647,9 @@ fn the_event_opens_the_view_at_a_host_and_tab() {
             tab: Some("forwards".into()),
             group: Some("Lab".into()),
             new_host: true,
-            text: Some("ops@10.0.4.21".into()),
+            // Two lines are no address: nothing is filled in, and the window says why.
+            refused: Some(crate::app::form::PASTE_ONE),
+            text: None,
         })
     );
     app.apply_events(json!([{"seq": 9_001, "kind": "connections.show",

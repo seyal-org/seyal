@@ -29,6 +29,7 @@ fn form(stub: Stub, text: Option<&str>) -> App {
     let show = Show {
         new_host: true,
         text: text.map(str::to_owned),
+        refused: None,
         ..manage()
     };
     app_at(1488, stub, show)
@@ -174,6 +175,7 @@ fn an_invalid_port_is_never_saved_even_after_esc() {
     assert_eq!(app.overlay, Overlay::ConnectionsView);
     app.cx_show(Show {
         new_host: true,
+        refused: None,
         ..manage()
     });
     assert!(says(&app, "70000"), "the typing stays");
@@ -235,12 +237,14 @@ fn a_new_host_draft_survives_closing_the_view() {
     assert_eq!(app.overlay, Overlay::None);
     app.cx_show(Show {
         new_host: true,
+        refused: None,
         ..manage()
     });
     assert!(says(&app, "web.example.com"));
     press(&mut app, Ctl::Cancel);
     app.cx_show(Show {
         new_host: true,
+        refused: None,
         ..manage()
     });
     assert!(!says(&app, "web.example.com"), "Cancel discards it");
@@ -667,6 +671,7 @@ fn new_host_over_a_page_takes_what_is_typed() {
         let mut app = app_at(1488, stub, show);
         app.cx_show(Show {
             new_host: true,
+            refused: None,
             ..manage()
         });
         app.cx_text("ops@10.0.4.9");

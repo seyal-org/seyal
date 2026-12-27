@@ -47,6 +47,11 @@ pub(in crate::app) enum Page {
 
 /// The import page, with the dry run that lists what the config holds.
 pub(in super::super) fn open_import(app: &mut App) {
+    open_import_of(app, None);
+}
+
+/// The same for the file `path`; without one, the file Settings names.
+pub(in super::super) fn open_import_of(app: &mut App, path: Option<&str>) {
     close(app);
     super::new_host::hide(app);
     let n = super::super::requests::next();
@@ -59,7 +64,8 @@ pub(in super::super) fn open_import(app: &mut App) {
     app.cx.sheets.focus = Some(Ctl::SaveHosts);
     app.ssh_import_page_begin();
     let asked = super::super::requests::tag("import", n);
-    view::panel_launch_asked(app, IMPORT, json!({}), asked);
+    let params = path.map_or_else(|| json!({}), |path| json!({"path": path}));
+    view::panel_launch_asked(app, IMPORT, params, asked);
     app.force_dirty = true;
 }
 

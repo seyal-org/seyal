@@ -629,6 +629,22 @@ pub(super) fn accessible(app: &App) -> Vec<(u64, String, bool)> {
         .collect()
 }
 
+/// The controls of the card, page or form that is up, by the one it is and what each does.
+pub(super) fn keys(app: &App) -> Vec<(u64, String)> {
+    let card = &app.cx.card;
+    let lines = lines(app).into_iter().enumerate();
+    lines
+        .filter_map(|(at, (ctl, words))| {
+            // A numbered control is what it says, not its number.
+            let what = match ctl? {
+                Ctl::KeyRow(_) | Ctl::Row(_) | Ctl::Choice(_) => words,
+                ctl => format!("{ctl:?}"),
+            };
+            Some((at as u64, format!("sheet {card:?} {what}")))
+        })
+        .collect()
+}
+
 pub(super) fn accessible_click(app: &mut App, offset: u64) {
     if let Some((Some(ctl), _)) = lines(app).into_iter().nth(offset as usize) {
         if !matches!(ctl, Ctl::Choice(_)) {

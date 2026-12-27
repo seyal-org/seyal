@@ -97,6 +97,8 @@ pub(super) enum Line {
     },
     Host(Box<Host>),
     Typed(Typed),
+    /// The running service is older than this window.
+    Older,
     /// Why the last thing asked did not happen.
     Error(String),
     NoMatch(String),
@@ -179,6 +181,7 @@ pub(super) fn count(app: &App, page: &Page, hosts: &[Host]) -> usize {
 pub(super) fn lines(app: &App) -> Vec<Line> {
     let view = &app.cx.view;
     let mut out = Vec::new();
+    out.extend(app.cx.older.then_some(Line::Older));
     out.extend(view.error.clone().map(Line::Error));
     out.extend(view.data.unread.clone().map(Line::Error));
     if super::super::over(&view.query) {
@@ -296,7 +299,7 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
 /// contexts are not listed here, so a text that names one picks nothing.
 fn decision(app: &App) -> Decision {
     let view = &app.cx.view;
-    let (config, kube, mut barred, config_unread) = held_elsewhere(app);
+    let (config, kube, mut barred, [config_unread, cut]) = held_elsewhere(app);
     barred.extend(view.data.barred.iter().map(String::as_str));
     let held = Held {
         hosts: &view.data.hosts,
@@ -310,6 +313,7 @@ fn decision(app: &App) -> Decision {
             typed: view.data.typed_failures == 1,
             hosts: view.data.hosts_failures == 1,
             contexts: false,
+            cut,
         },
     };
     let query = view.query.trim();
@@ -419,6 +423,7 @@ fn card_height(width: f32) -> f32 {
 fn height_of(line: &Line, width: f32, row: f32) -> f32 {
     match line {
         Line::Header { .. } => HEADER,
+        Line::Older => MESSAGE + 18.0,
         Line::Host(_) | Line::Typed(_) => row,
         Line::Error(_) | Line::NoMatch(_) => {
             if matches!(line, Line::NoMatch(_)) {
@@ -639,7 +644,7 @@ pub(super) fn hits(app: &App, frame: &Frame) -> Vec<(UiRect, Hit)> {
                     out.push((switch_rect(rect), Hit::Switch));
                 }
             }
-            Line::Error(_) => {}
+            Line::Older | Line::Error(_) => {}
         }
     }
     out
@@ -1151,6 +1156,19 @@ fn draw_line(
         }
         Line::Host(host) => draw_host(app, scene, host, rect, (narrow, here), colors),
         Line::Typed(typed) => draw_typed(app, scene, typed, rect, here, colors),
+        Line::Older => {
+            for (i, words) in super::super::OLDER_LINES.iter().enumerate() {
+                let top = y + 9.0 + 16.0 * i as f32;
+                cut(
+                    scene,
+                    [x + 10.0, top, w - 20.0, 16.0],
+                    words,
+                    12.0,
+                    colors.muted,
+                    Weight::Regular,
+                );
+            }
+        }
         Line::Error(why) => cut(
             scene,
             [x + 10.0, y + 11.0, w - 20.0, 18.0],
@@ -1271,6 +1289,7 @@ pub(super) fn line_spoken(app: &App, line: &Line) -> String {
             typed.shown(),
             typed_under(typed, false)
         ),
+        Line::Older => super::super::OLDER_SERVICE.to_owned(),
         Line::Error(why) => why.clone(),
         Line::NoMatch(query) => no_match(query),
         Line::Empty => format!("{EMPTY_TITLE}. {}", empty_words()),

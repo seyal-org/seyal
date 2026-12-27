@@ -871,6 +871,7 @@ fn busy(agents: usize, bg: usize) -> PanelsState {
             identity: Default::default(),
             attention: Default::default(),
             typed_ssh: None,
+            exited: false,
             ended: None,
         })
         .collect();

@@ -206,6 +206,12 @@ impl Drafts {
         }
     }
 
+    /// The fields of `host` with something unsaved, in the order they were typed.
+    pub(in crate::app) fn fields_of(&self, host: &str) -> Vec<Field> {
+        let of = self.list.iter().filter(|d| d.host == host);
+        of.map(|d| d.field).collect()
+    }
+
     pub(in crate::app) fn drop(&mut self, host: &str, field: Field) -> bool {
         let before = self.list.len();
         self.list.retain(|d| d.host != host || d.field != field);

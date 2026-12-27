@@ -14,7 +14,7 @@ pub(super) fn forget_typed(app: &mut App, added: &str) {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|row| row["host_id"] == added && entry.route().is_saved_as(row))
+            .any(|row| row["host_id"] == added && entry.all_kept_by(row))
     {
         app.cx.view.saving = None;
         // A failure leaves the entry listed, where it can be removed by hand.
@@ -97,5 +97,8 @@ pub(in super::super) fn page_accessible_click(app: &mut App, node: accesskit::No
         return false;
     }
     let page = app.cx.view.page.clone();
-    app.cx.view.menu.is_none() && !page.lists_hosts() && pages::accessible_click(app, page, node.0)
+    let Some(at) = app.cx.ids.place(node.0, super::a11y_keys(app)) else {
+        return true;
+    };
+    app.cx.view.menu.is_none() && !page.lists_hosts() && pages::accessible_click(app, page, at)
 }

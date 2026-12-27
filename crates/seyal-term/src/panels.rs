@@ -334,6 +334,8 @@ pub(super) struct PaneRow {
     /// Where a typed `ssh` in this pane was told to go, in parts (`identity.typed`).
     #[allow(dead_code, reason = "the host chip's menu reads it")]
     pub typed_ssh: Option<TypedSsh>,
+    /// The ssh of a saved-host pane has exited, with any status (`exited`).
+    pub exited: bool,
     /// Why the saved host's ssh in this pane likely ended (`ended`).
     pub ended: Option<Ended>,
 }
@@ -581,6 +583,7 @@ pub(super) fn pane_rows(state: &Value) -> Vec<PaneRow> {
                 }),
                 kube: super::connections_kube::row_place(&row["kube"]),
                 typed_ssh: TypedSsh::parse(&row["identity"]["typed"]),
+                exited: row["exited"] == true,
                 ended: Ended::parse(&row["ended"]),
                 kube_tool: row["kube_tool"] == true,
             })

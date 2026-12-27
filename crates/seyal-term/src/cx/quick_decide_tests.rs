@@ -22,6 +22,9 @@ const TEXTS: [&str; 7] = [
 enum Thing {
     Label(&'static str),
     Host(&'static str),
+    /// The same label or host as another, gone by a jump host or with a key file.
+    Through(&'static str),
+    Keyed(&'static str),
     /// A saved host under another label, with this ssh alias.
     Alias(&'static str),
     Typed {
@@ -41,6 +44,7 @@ fn things(names: &[&'static str]) -> Vec<Thing> {
     let mut out = Vec::new();
     for &name in names {
         out.extend([Thing::Label(name), Thing::Host(name), Thing::Alias(name)]);
+        out.extend([Thing::Through(name), Thing::Keyed(name)]);
         for replay in [true, false] {
             for port in [None, Some(22)] {
                 for user in [None, Some("deploy")] {
@@ -86,6 +90,14 @@ fn data(world: &[Thing], answered: Answered, only: Option<Only>) -> Data {
             }
             Thing::Host(name) => {
                 hosts.push(json!({"host_id": id, "label": format!("lab{at}"), "host": name}));
+            }
+            Thing::Through(name) => {
+                hosts.push(json!({"host_id": id, "label": format!("lab{at}"),
+                    "host": name, "proxy_jump": "bastion"}));
+            }
+            Thing::Keyed(name) => {
+                hosts.push(json!({"host_id": id, "label": format!("lab{at}"),
+                    "host": name, "identity_file": "/keys/other"}));
             }
             Thing::Alias(name) => {
                 hosts.push(json!({"host_id": id, "label": format!("lab{at}"),
@@ -157,13 +169,15 @@ fn core_reads(world: &[Thing], text: &str) -> Read {
             let (name, label) = match *thing {
                 Thing::Label(name) => (name, true),
                 Thing::Host(name) | Thing::Alias(name) => (name, false),
+                Thing::Through(name) | Thing::Keyed(name) => (name, false),
                 _ => return None,
             };
             if port.is_some_and(|p| p != 22) || label && command {
                 return None;
             }
             // Picked as DNS would, exact only as written.
-            let dns = matches!(thing, Thing::Host(_)) && name.contains('.');
+            let host_name = matches!(thing, Thing::Host(_) | Thing::Through(_) | Thing::Keyed(_));
+            let dns = host_name && name.contains('.');
             let exact = name == host || dns && name.eq_ignore_ascii_case(host);
             Some((at, exact, name.eq_ignore_ascii_case(host), name == host))
         })
@@ -202,7 +216,9 @@ fn exact(thing: Thing, text: &str, contexts: bool) -> Option<Exact> {
         Thing::Label(name) | Thing::Alias(name) => (name == text).then_some(Exact::Name),
         Thing::Config { name, usable } => (usable && name == text).then_some(Exact::Name),
         Thing::Context(name) => (contexts && name == text).then_some(Exact::Name),
-        Thing::Host(name) => (name == text).then_some(Exact::Address),
+        Thing::Host(name) | Thing::Through(name) | Thing::Keyed(name) => {
+            (name == text).then_some(Exact::Address)
+        }
         Thing::Typed { name, user, .. } => {
             (typed_display(name, user) == text).then_some(Exact::Address)
         }
@@ -231,6 +247,7 @@ fn places(world: &[Thing], target: &Target) -> Vec<usize> {
 fn name_of(thing: Thing) -> &'static str {
     match thing {
         Thing::Label(n) | Thing::Host(n) | Thing::Alias(n) | Thing::Context(n) => n,
+        Thing::Through(n) | Thing::Keyed(n) => n,
         Thing::Typed { name, .. } | Thing::Config { name, .. } => name,
     }
 }
@@ -298,7 +315,26 @@ fn check(
         let aliased = world
             .iter()
             .any(|t| matches!(t, Thing::Alias(n) if *n == text));
-        if everything && picked.is_empty() && !((only_lines || aliased) && a.as_typed) {
+        // 7: saved hosts equally exact that go different ways: neither is picked.
+        let ways: Vec<Thing> = exact_things
+            .iter()
+            .map(|t| **t)
+            .filter(|t| {
+                matches!(
+                    t,
+                    Thing::Label(_) | Thing::Host(_) | Thing::Through(_) | Thing::Keyed(_)
+                )
+            })
+            .collect();
+        // Two labels of one name are two hosts with addresses of their own.
+        let forked = ways.len() > 1
+            && ways
+                .iter()
+                .any(|t| *t != ways[0] || matches!(t, Thing::Label(_)));
+        if forked && picked_things.iter().any(|t| ways.contains(t)) {
+            return Some("7: saved hosts that go different ways, and one is picked");
+        }
+        if everything && picked.is_empty() && !((only_lines || aliased) && a.as_typed) && !forked {
             return Some("1: an exact thing is held, all is read, and nothing is picked");
         }
     }
@@ -360,9 +396,10 @@ fn check(
 /// Core found the picked saved host by the host part as written.
 fn core_exact(world: &[Thing], text: &str, picked: &[usize]) -> bool {
     let (_, host, _) = split(text);
-    picked
-        .iter()
-        .any(|at| matches!(world[*at], Thing::Alias(n) | Thing::Host(n) if n == host))
+    picked.iter().any(|at| {
+        matches!(world[*at], Thing::Alias(n) | Thing::Host(n) | Thing::Through(n)
+                | Thing::Keyed(n) if n == host)
+    })
 }
 
 fn run(
@@ -688,6 +725,7 @@ mod ext {
                 && !command
                 && (user.is_some() || port.is_some() || host.contains(['.', ':']))
                 && !twins(world, &host, text.ends_with('.'))
+                && !forked(world, &host)
             {
                 return Some("R2 dead Return on a full address");
             }
@@ -781,6 +819,36 @@ mod ext {
         let cased: Vec<&str> = names.filter(|n| n.eq_ignore_ascii_case(bare)).collect();
         // With its root dot the text is no name byte for byte.
         cased.len() > 1 && (rooted || !cased.contains(&host))
+    }
+    /// Two saved hosts named or addressed `host` that go different ways: the person says which.
+    fn forked(world: &[T2], host: &str) -> bool {
+        let named = world.iter().filter(|t| {
+            matches!(t, Saved { label, host: at, .. }
+                if *label == Some(host) || *at == Some(host))
+        });
+        let ways: Vec<String> = named
+            .map(|t| match t {
+                // A label alone has an address of its own.
+                Saved {
+                    label,
+                    host: None,
+                    alias: None,
+                    user,
+                    port,
+                } => {
+                    format!("{label:?}{user:?}{port:?}")
+                }
+                Saved {
+                    host,
+                    alias,
+                    user,
+                    port,
+                    ..
+                } => format!("{host:?}{alias:?}{user:?}{port:?}"),
+                _ => String::new(),
+            })
+            .collect();
+        ways.iter().any(|w| *w != ways[0])
     }
     fn things2() -> Vec<T2> {
         let mut v = vec![];

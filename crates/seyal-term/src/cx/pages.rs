@@ -518,6 +518,9 @@ fn connected(app: &mut App, value: &Value) {
 /// person asking again, so a host whose sign-in failed is tried again (`force`; it trusts
 /// nothing).
 pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
+    if !super::panel::settle(app, host) {
+        return;
+    }
     if data(app).hosts.iter().any(|h| h.id == host && h.connected) {
         launch(
             app,
@@ -795,6 +798,38 @@ pub(super) fn accessible(app: &App, page: Page) -> Vec<(u64, String, bool)> {
     show(app, &scope);
     rows.extend(spoken(app, &scope).into_iter().map(|(t, _, on)| (0, t, on)));
     rows
+}
+
+/// What each line of [`accessible`] acts on; `None` for one that does nothing.
+pub(super) fn a11y_keys(app: &App, page: Page) -> Vec<Option<String>> {
+    if page == Page::Kubernetes {
+        return kube_page::a11y_keys(app);
+    }
+    let scope = Scope::Page(page);
+    let mut keys = vec![None];
+    keys.extend(scope_keys(app, &scope));
+    keys
+}
+
+fn scope_keys(app: &App, scope: &Scope) -> Vec<Option<String>> {
+    let keys = spoken(app, scope).into_iter().map(|(_, cmd, _)| {
+        let what = match cmd? {
+            Cmd::ForwardMenu { host, row } => {
+                format!("menu {host} {:?} {:?}", row.rule_id, row.forward_id)
+            }
+            Cmd::Edit { host, row, port } => {
+                format!("edit {host} {:?} {:?} {port}", row.rule_id, row.forward_id)
+            }
+            cmd => format!("{cmd:?}"),
+        };
+        Some(format!("{scope:?} {what}"))
+    });
+    keys.collect()
+}
+
+/// The same, for [`host_tab_accessible`].
+pub(super) fn host_tab_keys(app: &App, host_id: &str, tab: &str) -> Vec<Option<String>> {
+    entered_tab(app, host_id, tab).map_or_else(Vec::new, |scope| scope_keys(app, &scope))
 }
 
 /// A screen reader's press on a node of a page. False when it is not one.

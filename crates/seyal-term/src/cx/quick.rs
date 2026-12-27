@@ -48,9 +48,9 @@ pub(super) fn save_remembered(app: &mut App, entry: &Typed) {
         && [route.jump, route.identity_file, route.hostname]
             .iter()
             .all(Option::is_none);
-    if alias {
+    if let Some(file) = route.config_file.filter(|_| alias) {
         show(app, json!({"view": "manage"}));
-        super::view::import_alias(app, route.host);
+        super::view::import_alias(app, route.host, file);
     } else {
         save_route(app, &route, entry.other_options || !entry.replay);
     }
@@ -83,14 +83,20 @@ pub(super) fn reads_asked(app: &App) -> Vec<String> {
 /// to answer: a list that shows none of them still must not pick another machine than one.
 pub(super) fn held_elsewhere(
     app: &App,
-) -> (&[rows::ConfigHost], &[rows::KubeRecent], Vec<&str>, bool) {
+) -> (
+    &[rows::ConfigHost],
+    &[rows::KubeRecent],
+    Vec<&str>,
+    [bool; 2],
+) {
     let data = &app.cx.quick.data;
     let barred = data.barred_config.iter().chain(&data.barred_contexts);
     (
         &data.config,
         &data.kube,
         barred.map(String::as_str).collect(),
-        !data.config_read,
+        // Unread, and read but not whole.
+        [!data.config_read, data.config_cut],
     )
 }
 #[path = "scopes_flow.rs"]
@@ -102,6 +108,11 @@ mod tests;
 pub(super) use a11y::{accessible, accessible_click};
 #[cfg(test)]
 pub(super) use act::cancel_connect;
+/// What Retry on a host's row asks, for a test of another surface.
+#[cfg(test)]
+pub(super) fn open_host_in_tab(app: &mut App, id: &str) {
+    act::open_host(app, id, How::NewTab);
+}
 use act::{How, connect, hit, open_actions, press_button, recent_pane};
 use draw::Hit;
 pub(super) use paint::draw;
@@ -196,9 +207,10 @@ fn now() -> u64 {
 fn call(app: &mut App, name: &str, params: Value) -> CallResult {
     #[cfg(test)]
     if let Some(stub) = app.cx.quick.stub.as_mut() {
-        return stub.call(name, params);
+        let reply = stub.call(name, params);
+        return super::from_service(name, reply);
     }
-    app.rt.call(name, params)
+    super::from_service(name, app.rt.call(name, params))
 }
 
 /// Keeps Core's words for why something did not happen, to show under the field.
@@ -351,6 +363,32 @@ pub(super) fn seek_for_field(app: &mut App) {
     );
 }
 
+/// The alias rows belong to the config file they were read from. Another file is named now (or
+/// may be): the rows, the names that cannot be used and any reply still out are dropped.
+pub(super) fn config_moved(app: &mut App) {
+    let state = &mut app.cx.quick;
+    state.config_asked = None;
+    state.config_at = None;
+    state.data.reading_config = false;
+    state.data.config_read = false;
+    state.data.config.clear();
+    state.data.barred_config.clear();
+    state.data.config_cut = false;
+    state.data.config_path = Default::default();
+    let card = app.cx_open() && app.overlay == Overlay::QuickConnect;
+    if !card && app.overlay != Overlay::Palette {
+        return;
+    }
+    // A list of config hosts alone is read at once; else when the text needs it.
+    if card && app.cx.quick.data.hosts.is_empty() && app.cx.quick.data.unread.is_none() {
+        read_config(app);
+    }
+    flow::refresh(app);
+    if card || app.scopes.loaded {
+        seek_for_field(app);
+    }
+}
+
 fn read_config(app: &mut App) {
     app.cx.quick.data.reading_config = true;
     let n = super::requests::next();
@@ -387,6 +425,7 @@ pub(super) fn opened(app: &mut App) {
     app.cx.quick.data.barred_config = before.data.barred_config;
     app.cx.quick.data.barred_typed = before.data.barred_typed;
     app.cx.quick.data.barred_contexts = before.data.barred_contexts;
+    app.cx.quick.data.config_cut = before.data.config_cut;
     app.scopes_reset();
     app.scopes.loaded = true;
     flow::words(app);
@@ -569,6 +608,8 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 // Config rows are extras under what was typed, so a failed read lists none and
                 // claims nothing; it is not remembered as read, and is made again shortly.
                 state.data.config = rows::config_from(value);
+                // A reply too large to send lists nothing of a file that has aliases.
+                state.data.config_cut = value["error"]["code"] == "too_large";
                 let kept: Vec<&str> = state.data.config.iter().map(|c| c.alias.as_str()).collect();
                 state.data.barred_config = rows::left_out(value, "candidates", "alias", &kept);
                 let home = std::env::var("HOME").ok();
@@ -587,7 +628,6 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                     state.config_at = Instant::now().checked_sub(CONFIG_FRESH - super::READ_RETRY);
                 }
             }
-            press_held_return(app);
         }
         _ => return false,
     }
@@ -615,7 +655,7 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|row| row["host_id"] == id && entry.route().is_saved_as(row))
+            .any(|row| row["host_id"] == id && entry.all_kept_by(row))
     {
         app.cx.quick.saving = None;
         // A failure leaves the entry listed, where it can be removed by hand.
@@ -687,6 +727,10 @@ fn items(app: &App) -> Vec<Item> {
     };
     let panes: Vec<String> = app.panels.rows.iter().map(|r| r.pane.clone()).collect();
     let mut list = rows::build(&data, flow::field(app), &state.read, &panes, now());
+    if app.cx.older && app.overlay == Overlay::QuickConnect {
+        let lines = super::OLDER_LINES.map(|line| Item::Message(line.to_owned()));
+        list.splice(0..0, lines);
+    }
     // In a narrow card a row's buttons would cut what it says, so they go on a line under it.
     let [_, _, width, height] = app.geometry().viewport;
     if quick_rect(width, height)[2] < NARROW_CARD {
@@ -744,16 +788,24 @@ fn default_line(app: &App, items: &[Item]) -> Option<usize> {
 }
 
 fn announce_troubles(app: &mut App) {
+    // All that is new in one message: each announcement replaces the one before it.
+    let mut new = Vec::new();
     for host in current_hosts(app) {
         let key = match &host.last_end {
             _ if host.state == Link::Connecting => format!("{}/connecting", host.id),
             Some(end) if host.panes.is_empty() => format!("{}/{}", host.id, end.at_ms),
             _ => continue,
         };
-        if app.cx.quick.announced.insert(key) {
-            app.announce(hosts::spoken(&host));
+        if !app.cx.quick.announced.contains(&key) {
+            new.push((key, hosts::spoken(&host)));
         }
     }
+    if new.is_empty() {
+        return;
+    }
+    let (keys, said): (Vec<_>, Vec<_>) = new.into_iter().unzip();
+    app.announce(said.join(". "));
+    app.cx.quick.announced.extend(keys);
 }
 
 fn select_step(app: &mut App, down: bool) {

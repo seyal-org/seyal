@@ -83,6 +83,7 @@ fn show_quick(app: &mut App) {
         group: None,
         new_host: false,
         text: None,
+        refused: None,
     });
 }
 

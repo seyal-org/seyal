@@ -91,6 +91,7 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     for row in &mut out {
         row.2 |= Some(row.0) == control;
     }
+    app.cx.ids.bind(&mut out, keys(app));
     panels::AccessiblePanel {
         id: A11Y_QUICK,
         label: TITLE.into(),
@@ -98,7 +99,28 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
     }
 }
 
+/// The rows of the list and their buttons, by what they open.
+fn keys(app: &App) -> Vec<(u64, String)> {
+    let mut out = Vec::new();
+    for (i, item) in items(app).iter().enumerate() {
+        let id = LINES_ID + i as u64 * STRIDE;
+        if let Item::Row(row) = item {
+            out.push((id, format!("quick {:?}", row.target)));
+            for (k, button) in row.buttons.iter().enumerate() {
+                let key = format!("quick {:?} {button:?}", row.target);
+                out.push((id + 1 + k as u64, key));
+            }
+        }
+    }
+    out
+}
+
 pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId) {
+    // Its target where it is now, else nothing.
+    let Some(at) = app.cx.ids.place(node.0, keys(app)) else {
+        return;
+    };
+    let node = accesskit::NodeId(at);
     let fixed = match node.0 {
         NEW_ID => Some(Hit::NewHost),
         MANAGE_ID => Some(Hit::Manage),

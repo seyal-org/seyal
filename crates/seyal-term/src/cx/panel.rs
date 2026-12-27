@@ -12,7 +12,7 @@ use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedK
 use super::cards::Card;
 use super::hosts::Host;
 use super::view::{self, Column, How};
-use super::{App, Overlay, UiRect, UiScene, contains, pages};
+use super::{App, Overlay, Show, UiRect, UiScene, contains, pages};
 use crate::app::confirm::{Confirm, Rich};
 
 #[path = "panel_draw.rs"]
@@ -25,6 +25,7 @@ mod menu;
 #[path = "panel_tests.rs"]
 mod tests;
 
+pub(super) use draw::keys as a11y_keys;
 pub(super) use draw::{accessible, accessible_click};
 use fields::{Check, Drafts, Effective, Field, KeyRow, Record};
 pub(super) use menu::{hop_of, open_host_menu};
@@ -298,6 +299,47 @@ fn commit(app: &mut App, host: &str, field: Field) {
     }
 }
 
+/// Before anything connects to a host, tests it or goes to it: saves all that is typed for it.
+/// False when something is not saved; nothing is then started, and that field has the keyboard.
+pub(in crate::app) fn settle(app: &mut App, host: &str) -> bool {
+    let typed = app.cx.panel.drafts.fields_of(host);
+    if typed.is_empty() {
+        return true;
+    }
+    if view::record(app, host).is_none() {
+        view::reload(app);
+    }
+    for field in typed {
+        commit(app, host, field);
+    }
+    let Some(field) = app.cx.panel.drafts.fields_of(host).first().copied() else {
+        return true;
+    };
+    if app.overlay != Overlay::ConnectionsView || app.cx_selected_host().as_deref() != Some(host) {
+        // This window only goes to its own field: Core is not asked to show anything.
+        if let Some(show) = Show::parse(&json!({"view": "manage", "host_id": host})) {
+            app.cx_show(show);
+        }
+    }
+    switch_tab(app, 0);
+    view::set_focus(app, Column::Panel);
+    go(app, Stop::Field(field));
+    let why = app.cx.panel.drafts.get(host, field);
+    let why = why.and_then(|draft| draft.error.clone());
+    let why = why.unwrap_or_else(|| "It is not saved.".to_owned());
+    app.announce(format!("{}, invalid. {why}", field.label()));
+    app.force_dirty = true;
+    false
+}
+
+/// What of a host's row actions runs something on it or goes to it.
+pub(in crate::app) fn runs_on_host(action: &str) -> bool {
+    matches!(
+        action,
+        "remote.open_session" | "host.check" | "host.copy_to" | "host.copy_from"
+    )
+}
+
 fn refuse(app: &mut App, host: &str, field: Field, why: String) {
     app.announce(format!("{}, invalid. {why}", field.label()));
     app.cx.panel.drafts.refuse(host, field, why);
@@ -350,6 +392,9 @@ fn switch_tab(app: &mut App, tab: usize) {
 
 /// The Upload flow of the host's row menu: its form, over the view.
 fn upload(app: &mut App, host: &Host) {
+    if !settle(app, &host.id) {
+        return;
+    }
     if host.panes.is_empty() {
         app.announce(NEED_PANE.to_owned());
         return;
@@ -367,6 +412,9 @@ fn upload(app: &mut App, host: &Host) {
 }
 
 fn download(app: &mut App, host: &Host) {
+    if !settle(app, &host.id) {
+        return;
+    }
     let Some(pane) = open_pane(host).map(str::to_owned) else {
         app.announce(NEED_PANE.to_owned());
         return;
@@ -489,6 +537,9 @@ fn open_file(app: &mut App, path: &str) {
 }
 
 fn test(app: &mut App, host: &str) {
+    if !settle(app, host) {
+        return;
+    }
     app.cx_card(Card::Test {
         host_id: host.to_owned(),
     });

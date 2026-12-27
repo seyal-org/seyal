@@ -64,6 +64,12 @@ impl App {
         let Some(item) = menu.item(option) else {
             return;
         };
+        if menu.subject.kind == "host"
+            && crate::app::cx::panel::runs_on_host(&item.action)
+            && !crate::app::cx::panel::settle(self, &menu.subject.id)
+        {
+            return;
+        }
         self.pick = None;
         self.row_item_words = Some((item.action.clone(), item.title.clone()));
         let row = item.form_row();

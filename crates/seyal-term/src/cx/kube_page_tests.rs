@@ -435,6 +435,7 @@ fn contexts_that_differ_only_in_case_are_each_selectable() {
             tab: None,
             group: None,
             new_host: false,
+            refused: None,
             text: Some(asked.to_owned()),
         });
         let want = if asked == "PROD" { "Other" } else { want };

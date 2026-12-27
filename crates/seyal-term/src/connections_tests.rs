@@ -53,9 +53,23 @@ fn saved_pane_matching_uses_profile_identity_and_ad_hoc_matching_is_unambiguous(
         {"pane":"saved-two","title":"t","host":"me@alpha.example",
          "saved_host":{"id":"h6","label":"alpha alias","endpoint":"me@alpha.example"}},
         {"pane":"ad-hoc","title":"t","host":"me@alpha.example"},
+        // Its ssh has exited, with any status: it is not open (no failure card says so).
+        {"pane":"gone","title":"t","host":"me@alpha.example","exited":true,
+         "saved_host":{"id":"h1","label":"alpha","endpoint":"me@alpha.example"}},
         {"pane":"cold-history","title":"t",
          "saved_host":{"id":"h1","label":"old alpha","endpoint":"me@alpha.example"}},
-        {"pane":"only-one","title":"t","host":"solo.example"},
+        // Its own typed route is the saved one.
+        {"pane":"only-one","title":"t",
+         "identity":{"typed":{"destination":"solo.example"}}},
+        // The same words shown, but no typed route: not a match.
+        {"pane":"by-words","title":"t","host":"solo.example"},
+        // 22 typed where no port is saved, another user, a jump, an option no host keeps.
+        {"pane":"port","title":"t","identity":{"typed":{"destination":"solo.example","port":22}}},
+        {"pane":"user","title":"t","identity":{"typed":{"destination":"solo.example","user":"me"}}},
+        {"pane":"jump","title":"t",
+         "identity":{"typed":{"destination":"solo.example","jump":"b.example"}}},
+        {"pane":"more","title":"t",
+         "identity":{"typed":{"destination":"solo.example","other_options":true}}},
         {"pane":"unknown","title":"t","endpoint":"unknown"}
     ]}));
     let mut hosts = hosts_from(&list);

@@ -13,6 +13,8 @@ use super::{App, Overlay, keyboard::KeyInput, keys, panels};
 use crate::app::gpu::{UiRect, UiScene};
 use crate::app::scene::{Geometry, TITLE_HEIGHT, contains};
 
+#[path = "a11y_ids.rs"]
+mod a11y_ids;
 #[path = "cards.rs"]
 pub(super) mod cards;
 #[path = "chip_menu.rs"]
@@ -124,6 +126,8 @@ pub(super) struct State {
     /// The cards, the New Host form and the SSH config pages.
     pub sheets: cards::State,
     pub panel: panel::State,
+    /// What each node of these surfaces stands for.
+    pub ids: a11y_ids::Book,
     /// When the overlay now up was asked for.
     #[allow(dead_code, reason = "read by the parts that animate or time out")]
     pub opened_at: Option<Instant>,
@@ -134,6 +138,49 @@ pub(super) struct State {
     /// A dialog the Connections view opened is up: the view stays under it and takes its place
     /// when the dialog closes.
     under: bool,
+    /// The running service did not know `connections.show`.
+    pub older: bool,
+}
+
+/// Said where the running service does not know something this window asks.
+pub(in crate::app) const OLDER_SERVICE: &str = "The running Seyal service is older than this \
+    window. Saved hosts work. Quit Seyal and its service to update it; that ends its shells.";
+/// [`OLDER_SERVICE`] as it is drawn.
+pub(super) const OLDER_LINES: [&str; 2] = [
+    "The running Seyal service is older than this window. Saved hosts work.",
+    "Quit Seyal and its service to update it; that ends its shells.",
+];
+
+/// What the window asks that a service older than it does not know.
+const NEWER: [&str; 8] = [
+    "connections.show",
+    "host.known_hosts_path",
+    "host.read_address",
+    "host.rename_group",
+    "host.typed_list",
+    "host.typed_remove",
+    "remote.open_typed",
+    "remote.reopen_session",
+];
+
+/// The words for `code` from a service that lacks `action`.
+pub(in crate::app) fn older_words(action: &str, code: &str) -> Option<&'static str> {
+    (code == "unknown_method" && NEWER.contains(&action)).then_some(OLDER_SERVICE)
+}
+
+/// A reply as this window takes it: what an older service lacks is answered at once. It
+/// remembers no typed hosts; anything else it cannot do says why.
+pub(super) fn from_service(
+    action: &str,
+    reply: crate::app::backend::CallResult,
+) -> crate::app::backend::CallResult {
+    match reply {
+        Err(e) if older_words(action, &e.code).is_some() => match action {
+            "host.typed_list" => Ok(serde_json::json!({"hosts": []})),
+            _ => Err(seyal_protocol::ErrorBody::new(&e.code, OLDER_SERVICE)),
+        },
+        reply => reply,
+    }
 }
 
 /// How long an event may trail the reply it belongs to.
@@ -156,6 +203,20 @@ pub(super) struct Show {
     pub group: Option<String>,
     pub new_host: bool,
     pub text: Option<String>,
+    /// Why the text for a field was not taken.
+    pub refused: Option<&'static str>,
+}
+
+/// `text` as the one line a field takes, else why it is not taken.
+fn exact_line(text: &str) -> Result<String, &'static str> {
+    let line = super::form::one_line(text).ok_or(super::form::PASTE_ONE)?;
+    if super::text_safe::needs_clean(&line) {
+        return Err(super::form::UNSHOWN_TEXT);
+    }
+    if line.len() > HOLD_MAX {
+        return Err(NOT_ADDED);
+    }
+    Ok(line)
 }
 
 impl Show {
@@ -171,17 +232,29 @@ impl Show {
                 .map(|value| panels::plain(value, TEXT_MAX))
                 .filter(|value| !value.is_empty())
         };
+        // Text that goes into a field which connects or saves is taken as it is or not at all.
+        // A search is cleaned.
+        let new_host = data["new_host"] == true;
+        let given = data["text"].as_str().filter(|value| !value.is_empty());
+        let (words, refused) = match given {
+            None => (None, None),
+            Some(value) if view == View::Manage && !new_host => {
+                (Some(super::form::clean_line(value, HOLD_MAX)), None)
+            }
+            Some(value) => match exact_line(value) {
+                Ok(line) => (Some(line), None),
+                Err(why) => (None, Some(why)),
+            },
+        };
         Some(Show {
+            refused,
             view,
             host_id: text("host_id"),
             page: text("page"),
             tab: text("tab"),
             group: text("group"),
-            new_host: data["new_host"] == true,
-            text: data["text"]
-                .as_str()
-                .map(|value| super::form::clean_line(value, HOLD_MAX))
-                .filter(|value| !value.is_empty()),
+            new_host,
+            text: words.filter(|value| !value.is_empty()),
         })
     }
 }
@@ -192,6 +265,7 @@ impl Show {
     fn same(&self, other: &Show) -> bool {
         let blind = |s: &Show| Show {
             text: None,
+            refused: None,
             ..s.clone()
         };
         blind(self) == blind(other)
@@ -302,8 +376,20 @@ impl App {
         if let Some(sent) = sent.as_object_mut() {
             sent.remove("text");
         }
-        match self.rt.call("connections.show", sent) {
-            Ok(_) => {
+        let reply = self.rt.call("connections.show", sent);
+        self.cx_asked(params, reply);
+    }
+
+    /// Core's reply to `connections.show`. A service older than this window does not know it:
+    /// the view then opens all the same, for what that service can do.
+    pub(super) fn cx_asked(&mut self, params: Value, reply: crate::app::backend::CallResult) {
+        let older = matches!(&reply, Err(e) if e.code == "unknown_method");
+        match reply
+            .map(drop)
+            .or_else(|e| if older { Ok(()) } else { Err(e) })
+        {
+            Ok(()) => {
+                self.cx.older = older;
                 self.result = None;
                 if let Some(show) = Show::parse(&params) {
                     self.cx.applied.retain(|(_, at)| at.elapsed() < EVENT_LAG);
@@ -399,6 +485,17 @@ impl App {
         if event["kind"] == "config.reloaded" {
             self.scopes_config_reloaded();
         }
+        // The config file the alias rows come from: set here, elsewhere, or possibly missed.
+        let data = &event["data"];
+        let named = |key: &Value| key == "remote.ssh_config_path";
+        if event["kind"] == crate::app::backend::GAP_KIND
+            || event["kind"] == "config.reloaded"
+            || event["kind"] == "settings.changed"
+                && (named(&data["key"])
+                    || data["keys"].as_array().is_some_and(|k| k.iter().any(named)))
+        {
+            quick::config_moved(self);
+        }
         if event["kind"]
             .as_str()
             .is_some_and(|k| k.starts_with("host."))
@@ -441,6 +538,7 @@ impl App {
             self.popover_transition = None;
         }
         let view = show.view;
+        let refused = show.refused;
         // Leaving the other overlay forgets its request, so the new one is stored after.
         self.set_overlay(target);
         self.cx.request = Some(show);
@@ -448,6 +546,13 @@ impl App {
         match view {
             View::Quick => quick::opened(self),
             View::Manage => view::opened(self),
+        }
+        if let Some(why) = refused {
+            match view {
+                View::Quick => quick::refuse(self, why),
+                View::Manage => cards::refuse(self, why),
+            }
+            self.announce(why.to_owned());
         }
         self.force_dirty = true;
     }
@@ -604,8 +709,20 @@ impl App {
             self.force_dirty = true;
             return self.sync();
         }
+        let whole = one.as_deref().unwrap_or(text);
+        if !searches && super::text_safe::needs_clean(whole) {
+            let why = super::form::UNSHOWN_TEXT;
+            match self.overlay {
+                Overlay::QuickConnect => quick::refuse(self, why),
+                Overlay::ConnectionsView => cards::refuse(self, why),
+                _ => {}
+            }
+            self.announce(why.to_owned());
+            self.force_dirty = true;
+            return self.sync();
+        }
         // One past what a field takes, so that a field can tell and refuse it whole.
-        let line = super::form::clean_line(one.as_deref().unwrap_or(text), HOLD_MAX + 1);
+        let line = super::form::clean_line(whole, HOLD_MAX + 1);
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
             Overlay::ConnectionsView => view::typed(self, &line),
@@ -797,7 +914,7 @@ impl App {
         }
         if self.chip_menu_open() {
             self.chip_menu_accessible_click(node);
-        } else if owns(node.0) {
+        } else if owns(node.0) || node.0 >= a11y_ids::BOUND {
             match self.overlay {
                 Overlay::QuickConnect => quick::accessible_click(self, node),
                 _ => {

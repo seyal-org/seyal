@@ -277,11 +277,14 @@ fn saving_an_alias_of_another_config_file_opens_the_import_page_for_it() {
         let only = app.conn.import.as_ref().and_then(|v| v.only.clone());
         (asked, only)
     };
-    for text in ["bastion-eu", "ssh bastion-eu"] {
-        let (asked, only) = save(Some("/srv/team/config"), text);
-        assert_eq!(asked, json!({"view": "manage"}), "{text}");
-        assert_eq!(only.as_deref(), Some("bastion-eu"));
-    }
+    let text = "bastion-eu";
+    let (asked, only) = save(Some("/srv/team/config"), text);
+    assert_eq!(asked, json!({"view": "manage"}), "{text}");
+    assert_eq!(only.as_deref(), Some("bastion-eu"));
+    // A command without `-F` uses the default file: its word is not the other file's alias.
+    let (asked, only) = save(Some("/srv/team/config"), "ssh bastion-eu");
+    assert_eq!(asked["new_host"], json!(true), "{asked}");
+    assert_eq!(only, None);
     // The default file, another word, or the alias in another case: New Host, as before.
     for (path, text) in [
         (None, "bastion-eu"),
@@ -503,4 +506,155 @@ fn a_value_that_cannot_be_shown_as_written_is_not_used_cleaned() {
         {"alias": "d", "effective": {}}]}));
     let aliases: Vec<&str> = config.iter().map(|c| c.alias.as_str()).collect();
     assert_eq!(aliases, ["d"]);
+}
+
+#[test]
+fn a_row_read_for_one_host_is_not_pressed_as_the_one_now_in_its_place() {
+    let list = [
+        host("h1", "orders-db", json!({})),
+        host("h2", "orders-api", json!({})),
+    ];
+    let mut app = opened_with(hosts(&list));
+    app.cx_text("orders");
+    let rows = accessible(&app).rows;
+    let first = rows.iter().find(|r| r.1.starts_with("orders-db"));
+    let first = accesskit::NodeId(first.expect("its row").0);
+    app.cx_text("-api");
+    accessible_click(&mut app, first);
+    assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+    let rows = accessible(&app).rows;
+    let own = rows.iter().find(|r| r.1.starts_with("orders-api"));
+    accessible_click(&mut app, accesskit::NodeId(own.expect("its row").0));
+    assert_eq!(acts(&app)[0].0, "remote.open_session");
+}
+
+#[test]
+fn every_trouble_found_at_once_is_announced() {
+    let end = |at: u64| json!({"reason": "no_answer", "at_ms": at, "pane": "gone"});
+    let list = [
+        host("h1", "alpha", json!({"last_end": end(1)})),
+        host("h2", "beta", json!({"last_end": end(2)})),
+    ];
+    let app = opened_with(hosts(&list));
+    let said = app.announcement_now();
+    assert!(said.contains("alpha") && said.contains("beta"), "{said}");
+}
+
+#[test]
+fn alias_rows_go_when_another_config_file_is_named() {
+    let reply = |path: &str| {
+        let mut reply = dry_run();
+        reply["path"] = json!(path);
+        reply
+    };
+    let elsewhere = [
+        json!({"kind": "settings.changed", "data": {"key": "remote.ssh_config_path"}}),
+        json!({"kind": "events.gap"}),
+    ];
+    for event in elsewhere {
+        let mut app = opened_with(Stub::default());
+        answer(&mut app, IMPORT_DRY_RUN, reply("/srv/old/config"));
+        app.cx_event(&event);
+        // No row is left that would open with the old file.
+        named(&mut app, NamedKey::ArrowDown);
+        enter(&mut app, ModifiersState::empty());
+        assert!(
+            !format!("{:?}", acts(&app)).contains("/srv/old/config"),
+            "{event}: {:?}",
+            acts(&app)
+        );
+        answer(&mut app, IMPORT_DRY_RUN, reply("/srv/new/config"));
+        named(&mut app, NamedKey::ArrowDown);
+        enter(&mut app, ModifiersState::empty());
+        let ran = format!("{:?}", acts(&app));
+        assert!(ran.contains("/srv/new/config"), "{event}: {ran}");
+        assert!(!ran.contains("/srv/old/config"), "{event}: {ran}");
+    }
+}
+
+#[test]
+fn two_hosts_that_go_different_ways_are_not_chosen_between() {
+    for (key, value) in [
+        ("proxy_jump", json!("bastion")),
+        ("identity_file", json!("/keys/other")),
+        ("port", json!(2222)),
+    ] {
+        let mut other = json!({"host": "db.example", "last_opened_ms": 9});
+        other[key] = value;
+        let list = [
+            host(
+                "h1",
+                "first",
+                json!({"host": "db.example", "last_opened_ms": 1}),
+            ),
+            host("h2", "second", other),
+        ];
+        let mut app = opened_with(hosts(&list));
+        app.cx_text("db.example");
+        answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+        answer(
+            &mut app,
+            "kube.contexts",
+            json!({"contexts": [], "recent": []}),
+        );
+        enter(&mut app, ModifiersState::empty());
+        assert!(acts(&app).is_empty(), "{key}: {:?}", acts(&app));
+    }
+    // The same way twice: the one used last.
+    let same = |at: u64| json!({"host": "db.example", "last_opened_ms": at});
+    let list = [host("h1", "first", same(1)), host("h2", "second", same(9))];
+    let mut app = opened_with(hosts(&list));
+    app.cx_text("db.example");
+    answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": []}),
+    );
+    enter(&mut app, ModifiersState::empty());
+    assert!(
+        format!("{:?}", acts(&app)).contains("h2"),
+        "{:?}",
+        acts(&app)
+    );
+}
+
+/// A reply too large to be sent may have left out an alias of the very text: a weaker match is
+/// not taken for it, and Return still does something.
+#[test]
+fn a_config_read_that_was_cut_lets_nothing_weaker_pass_for_an_alias() {
+    let list = [host("h1", "one", json!({"host": "web"}))];
+    let stub = hosts(&list).with("host.read_address", read_of("web"));
+    let mut app = opened_with(stub);
+    app.cx_text("web");
+    answer(
+        &mut app,
+        IMPORT_DRY_RUN,
+        json!({"error": {"code": "too_large", "message": "frame too large"}}),
+    );
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": []}),
+    );
+    enter(&mut app, ModifiersState::empty());
+    let ran = acts(&app);
+    assert_eq!(ran.len(), 1, "{ran:?}");
+    assert_eq!(ran[0].1["text"], json!("web"), "{ran:?}");
+}
+
+#[test]
+fn an_entry_stays_remembered_when_saving_lost_something_of_it() {
+    let entry = |extra: Value| {
+        let mut entry = json!({"id": "t1", "display": "deploy@old.example", "user": "deploy",
+            "host": "old.example", "replay": true, "last_ms": 5});
+        for (key, value) in extra.as_object().into_iter().flatten() {
+            entry[key] = value.clone();
+        }
+        typed_from(&json!({"hosts": [entry]})).remove(0)
+    };
+    let row = json!({"host": "old.example", "user": "deploy"});
+    assert!(entry(json!({})).all_kept_by(&row));
+    assert!(!entry(json!({"other_options": true})).all_kept_by(&row));
+    assert!(!entry(json!({"replay": false})).all_kept_by(&row));
 }

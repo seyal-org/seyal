@@ -984,6 +984,16 @@ impl App {
         let one = form::one_line(text);
         let line = form::clean_line(one.as_deref().unwrap_or(text), most);
         let runs = |line: &str| self.scopes_runs(&format!("{}{line}", self.query));
+        // A line that runs is taken as it is or not at all; only a search is cleaned.
+        let whole = one.as_deref().unwrap_or(text);
+        let unfit = crate::app::text_safe::needs_clean(whole);
+        if unfit
+            && runs(&crate::app::text_safe::clean(
+                whole.lines().next().unwrap_or(""),
+            ))
+        {
+            return self.failed("Not pasted", form::UNSHOWN_TEXT);
+        }
         // A plain search may keep the first line of several; a line that runs may not.
         if one.is_none() && text.lines().any(|l| runs(l.trim_start())) {
             return self.failed("Not pasted", form::PASTE_ONE);

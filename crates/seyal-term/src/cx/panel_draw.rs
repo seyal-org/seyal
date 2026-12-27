@@ -1381,6 +1381,38 @@ pub(in super::super) fn accessible(app: &App) -> Vec<(u64, String, bool)> {
         .collect()
 }
 
+/// The panel's controls by the host they act on.
+pub(in super::super) fn keys(app: &App) -> Vec<(u64, String)> {
+    let Some((host, _)) = shown(app) else {
+        return Vec::new();
+    };
+    let menu = if app.cx.panel.menu.is_some() {
+        menu::rows(app)
+    } else {
+        Vec::new()
+    };
+    let content = if app.cx.panel.tab == 0 {
+        Vec::new()
+    } else {
+        super::pages::host_tab_keys(app, &host.id, TABS[app.cx.panel.tab])
+    };
+    let lines = lines(app).into_iter().enumerate();
+    lines
+        .filter_map(|(at, (press, words, _))| {
+            let what = match press {
+                Press::Nothing => return None,
+                Press::Row(row) => format!("menu {}", menu.get(row)?.title),
+                Press::Tab(tab) => format!("tab {tab}"),
+                Press::Content(line) => content.get(line)?.clone()?,
+                // The same button says Connect or Go to Pane: two different things.
+                Press::Stop(Stop::Primary) => words,
+                Press::Stop(stop) => format!("{stop:?}"),
+            };
+            Some((at as u64, format!("panel {} {what}", host.id)))
+        })
+        .collect()
+}
+
 pub(in super::super) fn accessible_click(app: &mut App, offset: u64) {
     let press = lines(app).into_iter().nth(offset as usize).map(|l| l.0);
     match press {

@@ -111,6 +111,7 @@ pub(in crate::app::cx) fn manage() -> Show {
         tab: None,
         group: None,
         new_host: false,
+        refused: None,
         text: None,
     }
 }

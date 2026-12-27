@@ -165,6 +165,8 @@ impl App {
     /// A failed call: the catalogue title of the action, Core's message as the headline, the
     /// code behind a disclosure.
     pub(super) fn fail(&mut self, action: &str, code: &str, message: &str) {
+        // A service older than this window says so in words a person can act on.
+        let message = super::cx::older_words(action, code).unwrap_or(message);
         let (text, detail) = super::notices::failure(action, code, message);
         let title = self.failure_title(action);
         self.notify_error(&title, &text, detail);

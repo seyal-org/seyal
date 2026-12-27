@@ -25,6 +25,7 @@ use crate::app::tokens;
 
 #[path = "kube_a11y.rs"]
 mod a11y;
+pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]

@@ -41,6 +41,7 @@ use data::{read_grants, read_hosts, read_labels, read_setting, read_typed};
 #[path = "view_tests.rs"]
 pub(super) mod tests;
 
+pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
 use list::Cursor;
 pub(super) use list::raised;
@@ -285,9 +286,10 @@ impl App {
 fn call(app: &mut App, name: &str, params: Value) -> CallResult {
     #[cfg(test)]
     if let Some(stub) = app.cx.view.stub.as_mut() {
-        return stub.call(name, params);
+        let reply = stub.call(name, params);
+        return super::from_service(name, reply);
     }
-    app.rt.call(name, params)
+    super::from_service(name, app.rt.call(name, params))
 }
 
 /// A read that may be slow: it runs on the window's worker and answers to [`answered`].
@@ -729,6 +731,9 @@ fn connect(app: &mut App, target: &Cursor, how: How) {
     app.cx.view.error = None;
     match target {
         Cursor::Host(id) => {
+            if !panel::settle(app, id) {
+                return;
+            }
             let panes: Vec<String> = current_hosts(app)
                 .into_iter()
                 .find(|h| h.id == *id)
@@ -1121,8 +1126,8 @@ pub(super) fn raised_row(rect: UiRect, radius: f32, dark: bool) -> crate::app::g
 }
 
 /// The import page of the SSH config, opened to save `alias` alone.
-pub(super) fn import_alias(app: &mut App, alias: &str) {
-    cards::import::open_import(app);
+pub(super) fn import_alias(app: &mut App, alias: &str, file: &str) {
+    cards::import::open_import_of(app, Some(file));
     app.ssh_import_only(alias);
 }
 
