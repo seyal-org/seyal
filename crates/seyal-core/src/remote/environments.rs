@@ -883,4 +883,131 @@ mod tests {
             assert_eq!(meta.environment.as_deref(), Some("prod"));
         }
     }
+
+    fn typed_line(line: &str) -> crate::remote::ssh_text::Destination {
+        let argv: Vec<String> = line.split(' ').map(str::to_owned).collect();
+        crate::panel_api::typed_ssh::parse(&argv).unwrap_or_else(|| panic!("{line}"))
+    }
+
+    /// A root dot in the saved name, from a real import, does not matter either.
+    #[test]
+    fn a_dotted_saved_name_is_the_same_machine() {
+        let rt = crate::runtime::Runtime::new();
+        let d = crate::test_support::unique_dir("dotted-import");
+        std::fs::create_dir_all(&d).unwrap();
+        let config = d.join("config");
+        std::fs::write(&config, "Host Dotted.Alias.\n  HostName dotted.example.\n").unwrap();
+        let p = json!({"path": config, "confirm": true, "select": ["Dotted.Alias."]});
+        let got = rt.call("host.import_ssh_config", p).unwrap();
+        let id = got["imported"][0]["host_id"].as_str().unwrap().to_owned();
+        rt.call("host.edit", json!({"host_id": id, "environment": "prod"}))
+            .unwrap();
+        for name in [
+            "Dotted.Alias.",
+            "Dotted.Alias",
+            "dotted.alias",
+            "DOTTED.ALIAS.",
+            "dotted.example",
+            "dotted.example.",
+            "DOTTED.Example",
+        ] {
+            for line in [
+                format!("ssh {name}"),
+                format!("ssh other@{name}"),
+                format!("ssh -o HostName={name} jump"),
+            ] {
+                let d = typed_line(&line);
+                assert_eq!(
+                    rt.protected_destination(&d).as_deref(),
+                    Some("prod"),
+                    "{line}"
+                );
+            }
+            assert_eq!(
+                rt.destination_environment(name).as_deref(),
+                Some("prod"),
+                "{name}"
+            );
+        }
+    }
+
+    /// One address written several ways is one machine.
+    #[test]
+    fn a_protected_address_stays_protected_in_every_form() {
+        let rt = crate::runtime::Runtime::new();
+        for (label, host) in [
+            ("v4", "10.0.0.1"),
+            ("v6", "2001:db8::1"),
+            ("zoned", "fe80::1%en0"),
+            ("name", "db.example"),
+        ] {
+            let p = json!({"label": label, "host": host, "environment": "prod"});
+            rt.call("host.add", p).unwrap();
+        }
+        for name in [
+            "10.0.0.1",
+            "10.1",
+            "10.0.1",
+            "167772161",
+            "0x0a000001",
+            "012.0.0.1",
+            "0xa.0.0.01",
+            "::ffff:10.0.0.1",
+            "[::ffff:a00:1]",
+            "2001:db8::1",
+            "[2001:db8::1]",
+            "2001:DB8:0:0:0:0:0:1",
+            "2001:0db8::0001",
+            "fe80:0::1%en0",
+        ] {
+            let d = crate::remote::ssh_text::Destination {
+                host: name.to_owned(),
+                user: None,
+                port: None,
+                hostname: None,
+            };
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{name}"
+            );
+        }
+        for name in [
+            "10.0.0.2",
+            "10.0.0.1.example",
+            "2001:db8::2",
+            "fe80::1%en1",
+            "09.0.0.1",
+        ] {
+            let d = crate::remote::ssh_text::Destination {
+                host: name.to_owned(),
+                user: None,
+                port: None,
+                hostname: None,
+            };
+            assert_eq!(rt.protected_destination(&d), None, "{name}");
+        }
+        // HostName as ssh reads it: quoted, or with the typed name put in for `%h`.
+        for line in [
+            "ssh -o HostName=\"db.example\" jump",
+            "ssh -o HostName=%h.example db",
+            "ssh -o HostName=\"%h\" DB.example.",
+            "ssh -oHostName=10.1 jump",
+        ] {
+            let d = typed_line(line);
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{line}"
+            );
+            let read =
+                crate::remote::ssh_text::parse(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            let opened = crate::remote::open_typed::destination(&read);
+            assert_eq!(
+                rt.protected_destination(&opened).as_deref(),
+                Some("prod"),
+                "open: {line}"
+            );
+        }
+    }
 }
