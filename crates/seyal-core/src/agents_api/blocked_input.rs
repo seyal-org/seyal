@@ -51,7 +51,7 @@ impl Runtime {
                 .map(str::to_string)
                 .into_iter()
                 .collect(),
-            "agent.keys" => p["agent"]
+            "agent.keys" | "agent.interrupt" | "agent.cancel" => p["agent"]
                 .as_str()
                 .and_then(|name| self.x_session(name).ok())
                 .into_iter()
@@ -78,16 +78,18 @@ impl Runtime {
         };
         match self.agent_state(&name, Some(sid)) {
             Ok(view) => {
-                view.lifecycle.0 == State::Blocked
-                    && view
-                        .wait
-                        .as_ref()
-                        .and_then(|w| w["kind"].as_str())
-                        .is_none_or(|k| k != "input")
+                view.approval_guarded
+                    || (view.lifecycle.0 == State::Blocked
+                        && view
+                            .wait
+                            .as_ref()
+                            .and_then(|w| w["kind"].as_str())
+                            .is_none_or(|k| k != "input"))
             }
             // Any sample that cannot be taken is treated as blocked: input must not slip past a
             // dialog because the state check failed.
             Err(_) => true,
         }
     }
+
 }

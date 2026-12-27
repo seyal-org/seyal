@@ -2,38 +2,13 @@
 //! an agent caller may type into a waiting pane only when that pane's own hook reported a plain
 //! question; everything else goes to a person; protection ends on evidence, not time.
 //!
-//! These tests PIN the faults, they do not fix them. A confirmed fault runs its desired-behaviour
-//! assertion inside [`known_fault`]: while the fault exists the assertion fails and the test
-//! passes (printing `SEYAL-KNOWN-FAULT <id>`); once a fix lands the wrapper panics so it is
-//! removed together with its entry in the architecture doc. Setup and preconditions (the agent
-//! really awaits approval, the caller really is an agent-scope caller, the dialog is really on
-//! screen) are plain asserts outside the wrapper. Every outcome is checked against the pane: a
-//! marker typed through a route either shows on the stand-in's screen or it does not, so an
-//! accepted call is shown to have reached the pane and a refusal to have kept it out.
+//! Every outcome is checked against the pane: a marker typed through a route either shows on the
+//! stand-in's screen or it does not, so an accepted call is shown to have reached the pane and a
+//! refusal to have kept it out.
 
 use super::*;
 use crate::access::{Caller, with_caller};
 use crate::runtime::screen_text;
-use std::panic::{AssertUnwindSafe, catch_unwind};
-
-/// Strict expected-failure for a confirmed fault (see the module docs).
-fn known_fault(id: &str, reason: &str, desired: impl FnOnce()) {
-    match catch_unwind(AssertUnwindSafe(desired)) {
-        Err(payload) => {
-            let observed = payload
-                .downcast_ref::<String>()
-                .cloned()
-                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                .unwrap_or_default();
-            let observed = observed.lines().next().unwrap_or_default();
-            eprintln!("SEYAL-KNOWN-FAULT {id}: {reason} | observed: {observed}");
-        }
-        Ok(()) => panic!(
-            "known fault {id} now passes: remove the known_fault wrapper and its entry in docs/design/agent-architecture.md"
-        ),
-    }
-}
-
 /// Gives every probe its own marker and sentinel, so a later probe never matches the screen text
 /// an earlier one left behind.
 static PROBES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -232,6 +207,12 @@ fn backdate(rt: &Arc<Runtime>, by_secs: u64) {
     };
     a.report.iter_mut().for_each(back);
     a.submission_report.iter_mut().for_each(back);
+    if let Some(guard) = a.approval_guard.as_mut() {
+        guard.at = guard
+            .at
+            .checked_sub(std::time::Duration::from_secs(by_secs))
+            .expect("monotonic clock older than the backdating");
+    }
 }
 
 // ---- Baseline: what works today -----------------------------------------------------------
@@ -382,9 +363,7 @@ fn f_d3_an_old_approval_with_the_dialog_still_up_stays_protected() {
     assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
 }
 
-/// F-D3b: the same expiry when the screen no longer matches a rule: nothing is pending at all.
-/// The stand-in draws no recognisable dialog (the screen shows only the prompt echo).
-/// VERDICT: see the report.
+/// F-D3b: expiry and a later unrelated report cannot clear pending approval safety.
 #[test]
 fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
     let rt = Runtime::new();
@@ -408,31 +387,96 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
         "F-D3b after expiry: state {} wait {}",
         a["state"], a["wait"]
     );
+    assert_eq!(a["state"], "unknown", "the stand-in has no approval UI");
+    rt.call("agent.report", json!({"agent":"gate","state":"idle","seq":2}))
+        .unwrap();
+    let after_unrelated = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
+    assert_eq!(
+        after_unrelated["submission_settled"], false,
+        "an unrelated idle report cannot settle work behind the approval guard: {after_unrelated}"
+    );
+    let prompt = with_caller(Some(mcp()), || {
+        rt.call("agent.prompt", json!({"agent":"gate","text":"F_D3B_PROMPT"}))
+    });
+    assert_eq!(prompt.unwrap_err().code, "blocked");
+    let interrupt = with_caller(Some(mcp()), || {
+        rt.call("agent.interrupt", json!({"agent":"gate"}))
+    });
+    assert_eq!(interrupt.unwrap_err().code, "blocked");
+    let cancel = with_caller(Some(mcp()), || {
+        rt.call("agent.cancel", json!({"agent":"gate","wait_ms":0}))
+    });
+    assert_eq!(cancel.unwrap_err().code, "blocked");
     let p = probe(&rt, &sid, &mcp());
     eprintln!(
         "F-D3b routes: {:?}, marker reached: {}",
         p.routes, p.reached
     );
-    known_fault(
-        "F-D3b",
-        "after 15 minutes an unrecognised dialog is no longer pending and typing is allowed",
-        || {
-            assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
-        },
-    );
+    assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
+    let text = screen(&rt, &sid);
+    assert!(!text.contains("F_D3B_PROMPT"), "prompt reached pane: {text}");
+    assert!(!text.contains("^["), "interrupt reached pane: {text}");
+
+    // Qualified same-occupant work after the grace clears the sticky fact. The person stands in
+    // for the approval effect and the live screen provides the existing positive evidence.
+    with_caller(Some(Caller::embedded()), || {
+        rt.call(
+            "session.send_text",
+            json!({"session":sid,"text":"Working (esc to interrupt)\n"}),
+        )
+    })
+    .unwrap();
+    let session = rt.get(&sid).unwrap();
+    let clear_deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let working = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
+        if rt
+            .agents
+            .locked()
+            .get("gate")
+            .is_some_and(|agent| agent.approval_guard.is_none())
+        {
+            assert_eq!(working["lifecycle_state"], "working", "{working}");
+            assert_eq!(working["lifecycle_source"], "observed", "{working}");
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < clear_deadline,
+            "same-occupant work did not clear the approval safety fact: {working}"
+        );
+        let generation = session.generation();
+        session.wait_change(generation, std::time::Duration::from_millis(100));
+    }
+    let prompt_caller = Caller {
+        scopes: ["read", "input", "task", "control"]
+            .map(String::from)
+            .to_vec(),
+        ..Caller::full()
+    };
+    let prompted = with_caller(Some(prompt_caller.clone()), || {
+        rt.call(
+            "agent.prompt",
+            json!({"agent":"gate","text":"F_D3B_AFTER_CLEAR_PROMPT"}),
+        )
+    })
+    .unwrap();
+    assert_eq!(prompted["sent"], true, "{prompted}");
+    assert!(screen_until(&rt, &sid, |t| t.contains("F_D3B_AFTER_CLEAR_PROMPT"))
+        .contains("F_D3B_AFTER_CLEAR_PROMPT"));
+    let marker = "F_D3B_AFTER_ANSWER";
+    with_caller(Some(prompt_caller), || {
+        rt.call("session.send_text", json!({"session":sid,"text":marker}))
+    })
+    .unwrap();
+    assert!(screen_until(&rt, &sid, |t| t.contains(marker)).contains(marker));
 }
 
-// ---- Observation: agent.interrupt / agent.cancel -----------------------------------------
+// ---- Interrupt and cancellation -----------------------------------------------------------
 
-/// OBSERVATION (not one of the three faults): `agent.interrupt` sends Escape (`hard`: Ctrl-C)
-/// into the pane through `interrupt_session` and goes through neither `refuse_blocked_input` nor
-/// `agent.prompt`'s refusal, so a managed caller can interrupt an agent waiting on approval.
-/// This pins the CURRENT behaviour with a plain passing test. The architecture leaves open
-/// whether a lead may cancel a child waiting for approval; whether Escape declines an approval
-/// is unverified, so this test makes no claim about the effect on the agent, only that the key
-/// reaches the pane (the terminal echoes it as `^[`).
+/// Managed interruption is held while an approval safety fact is pending; this does not treat
+/// Escape as a denial or answer. A person at the window remains able to control the pane.
 #[test]
-fn pins_current_behaviour_interrupt_reaches_a_pane_awaiting_approval() {
+fn a_managed_interrupt_does_not_send_escape_into_a_pending_approval() {
     let rt = Runtime::new();
     let (sid, _) = hooked(&rt, "approval");
     let a = agent_until(&rt, |a| a["state"] == "blocked");
@@ -441,7 +485,6 @@ fn pins_current_behaviour_interrupt_reaches_a_pane_awaiting_approval() {
     let r = with_caller(Some(mcp()), || {
         rt.call("agent.interrupt", json!({"agent":"gate"}))
     });
-    eprintln!("interrupt as mcp caller: {r:?}");
-    r.expect("agent.interrupt is not held to the approval check today");
-    screen_until(&rt, &sid, |t| t.contains("^["));
+    assert_eq!(r.unwrap_err().code, "blocked");
+    assert!(!screen(&rt, &sid).contains("^["));
 }

@@ -934,6 +934,7 @@ mod occupant_tests {
             role: None,
             lifetime: Default::default(),
             report: None,
+            approval_guard: None,
             submission_generation: 0,
             report_generation: 0,
             submission_report: None,

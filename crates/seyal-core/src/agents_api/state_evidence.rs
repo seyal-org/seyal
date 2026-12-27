@@ -75,6 +75,11 @@ impl Runtime {
         session: &crate::session::Session,
         snap: &crate::session::Snapshot,
     ) -> Option<Value> {
+        // An approval safety fact remains active even when a later or expired completion report
+        // would otherwise make this submission look settled.
+        if agent.approval_guard.is_some() {
+            return None;
+        }
         let report = agent.submission_report.as_ref()?;
         if agent.completion_emitted
             || !matches!(report.state, State::Idle | State::Done | State::Failed)

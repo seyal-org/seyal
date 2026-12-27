@@ -58,6 +58,12 @@ impl Runtime {
             enqueue_deadline,
             wait_for_sample,
         )?;
+        if sample.approval_guarded {
+            return Err(err(
+                "blocked",
+                "agent cannot receive a prompt while an approval remains unresolved",
+            ));
+        }
         let AgentStateView {
             exited,
             lifecycle: (state, _),
