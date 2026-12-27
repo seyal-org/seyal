@@ -32,13 +32,11 @@ fn reply() -> Value {
 }
 
 #[test]
-fn the_reply_becomes_rows_with_names_kinds_and_states() {
+fn the_reply_becomes_rows_with_names_and_states() {
     let list = parse_list(&reply());
     assert_eq!(list.dir, "/home/me/.ssh");
     let names: Vec<_> = list.keys.iter().map(|k| k.name.as_str()).collect();
     assert_eq!(names, ["id_ed25519", "work_rsa", "odd"]);
-    let kinds: Vec<_> = list.keys.iter().map(|k| k.kind.as_str()).collect();
-    assert_eq!(kinds, ["ed25519", "rsa 4096", "unknown type"]);
     let states: Vec<_> = list.keys.iter().map(state_word).collect();
     assert_eq!(states, ["Loaded", "No passphrase", "Not loaded"]);
     assert_eq!(

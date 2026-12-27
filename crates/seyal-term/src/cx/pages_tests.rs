@@ -1393,3 +1393,33 @@ fn return_stays_with_the_focused_rule() {
 /// Who can reach hosts and Kubernetes contexts.
 #[path = "pages_agents_tests.rs"]
 mod agents;
+
+/// What the question says is what stopping does, and the result names the panes left.
+#[test]
+fn stop_access_says_what_stays_and_what_the_setting_closes() {
+    for (close, panes) in [(false, "stay open"), (true, "close too")] {
+        let mut app = app();
+        {
+            let mut state = app.cx.pages.0.borrow_mut();
+            let stub = state.stub.as_mut().unwrap();
+            stub.replies
+                .insert("settings.get".to_owned(), Ok(json!({"value": close})));
+        }
+        let lines = page(&mut app, Page::Agents);
+        press(&mut app, &lines, "Stop Access: deploy-bot");
+        let card = app.confirm.as_ref().expect("a question first");
+        let said = &card.detail;
+        assert!(said.contains("forwards close"), "{said}");
+        assert!(said.contains(panes), "{said}");
+        assert!(
+            said.contains("already running on a host is not stopped"),
+            "{said}"
+        );
+        answered(
+            &mut app,
+            "token.revoke",
+            &json!({"panes_kept": ["p1", "p2"]}),
+        );
+        assert!(app.announcement_now().contains("2 panes"));
+    }
+}

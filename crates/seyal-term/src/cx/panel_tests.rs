@@ -495,7 +495,8 @@ fn a_host_from_the_ssh_config_shows_the_follow_card_and_edit_here_reveals_fields
     let asked = crate::app::cx::view::tests::launched(&app);
     assert!(asked.contains(&(
         "host.import_ssh_config".to_owned(),
-        json!({"path": "/etc/demo/config"})
+        json!({"compact": true, "limit": 256, "path": "/etc/demo/config",
+            "select": ["orders-db"]})
     )));
     app.cx_answered(
         "host.import_ssh_config",
@@ -709,3 +710,7 @@ fn a_busy_edit_is_sent_again_by_the_next_connect() {
     assert!(super::settle(&mut app, "h1"));
     assert_eq!(edits(&app).len(), sent + 2);
 }
+
+/// Pages of the SSH config, key states and the shared tag rule.
+#[path = "r17_tests.rs"]
+mod r17;

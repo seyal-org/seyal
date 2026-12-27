@@ -86,6 +86,8 @@ pub(super) enum Choice {
     None,
     Value(String),
     New,
+    /// A line that says something about the list; choosing it chooses nothing.
+    Note,
 }
 
 /// Everything these surfaces remember (`App::cx.sheets`).

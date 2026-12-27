@@ -125,7 +125,7 @@ On the development branch, panes and hosts with a protected environment label (o
 
 ## Agent access to hosts and contexts
 
-On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. The Connections popover lists the agents that reach each host, with a Revoke button. (**Not in release 2026.12.16**)
+On the development branch, a grant can name the saved hosts and Kubernetes contexts an agent may reach, and the kinds of action it may run there: `exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec` and `protected`. A grant with no list allows every kind, as grants did before. Anything else is refused with `missing_scope`, naming what the grant lacks, and you can approve that one call when the agent asks. Revoking a grant closes the port forwards it opened at once; panes it opened on a host or context stay open unless you turn on `connections.revoke_close_panes`. A command it is already running on a host with `host.exec` or `remote.exec` is not stopped. The Connections view lists the agents that reach each host, on its **Agent Access** page and in a host's **Agents** tab, with a **Stop Access** button. (**Not in release 2026.12.16**)
 
 ## Where these checks apply
 

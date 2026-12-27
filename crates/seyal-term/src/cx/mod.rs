@@ -21,6 +21,8 @@ pub(super) mod cards;
 pub(super) mod chip_menu;
 #[path = "chip_rect.rs"]
 mod chip_rect;
+#[path = "config_pages.rs"]
+mod config_pages;
 #[path = "forward_form.rs"]
 pub(super) mod forward_form;
 #[path = "hosts.rs"]
@@ -126,6 +128,8 @@ pub(super) struct State {
     /// The cards, the New Host form and the SSH config pages.
     pub sheets: cards::State,
     pub panel: panel::State,
+    /// The dry runs of the SSH config still being read.
+    config_reads: config_pages::Reads,
     /// What each node of these surfaces stands for.
     pub ids: a11y_ids::Book,
     /// When the overlay now up was asked for.

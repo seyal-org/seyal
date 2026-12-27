@@ -194,11 +194,6 @@ for name in $names; do
       "$HOME/.ssh/deploy_ed25519" "$at" "$at" > "$work/state-$name/ext/typed-hosts.json"
     chmod 600 "$work/state-$name/ext/typed-hosts.json"
   fi
-  # A scene that names a file in the private HOME writes `@HOME@` for it.
-  if grep -q '@HOME@' "$script"; then
-    sed "s|@HOME@|$HOME|g" "$script" > "$work/$name.home.json"
-    script="$work/$name.home.json"
-  fi
   scene_size="$size"
   scene_scale=3
   case "$name" in
