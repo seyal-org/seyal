@@ -19,7 +19,8 @@ fn saved_hosts_that_differ_only_in_case_are_never_picked_for_each_other() {
             }
         }
     }
-    let app = typed_into(hosts(&fleet[..1]), false, "wEb");
+    let mut app = typed_into(hosts(&fleet[..1]), false, "wEb");
+    config_read(&mut app);
     assert_eq!(
         default_of(&app),
         Some(Target::Host("h1".into())),
@@ -53,7 +54,8 @@ fn saved_hosts_whose_bare_addresses_differ_only_in_case_are_told_apart() {
         }
     }
     let dns = [saved("h1", "one", "Db.example")];
-    let app = typed_into(hosts(&dns), false, "deploy@dB.example");
+    let mut app = typed_into(hosts(&dns), false, "deploy@dB.example");
+    config_read(&mut app);
     assert_eq!(default_of(&app), Some(Target::Host("h1".into())));
 }
 
@@ -298,20 +300,31 @@ fn a_word_core_cannot_tell_two_saved_hosts_by_selects_nothing() {
         saved("h1", "Db", "a.example"),
         saved("h2", "db", "b.example"),
     ];
+    // Under the pill the word is a name, and two labels differ from it only in case.
     for pill in [false, true] {
         let text = if pill { "DB" } else { "ssh DB" };
-        let mut app = opened_with(hosts(&fleet));
+        let stub = hosts(&fleet);
+        let mut app = opened_with(if pill { ssh_pill(stub) } else { stub });
         if pill {
             type_in(&mut app, "ssh ");
+            assert!(app.scopes.pilled());
         }
         let mut read = read_of("DB");
         read["saved_host_id"] = Value::Null;
+        if !pill {
+            read["kind"] = json!("command");
+        }
         let stub = app.cx.quick.stub.as_mut().expect("stub");
         stub.replies.insert("host.read_address".into(), Ok(read));
         type_in(&mut app, text);
-        assert_eq!(default_of(&app), None, "{pill}");
-        enter(&mut app, ModifiersState::empty());
-        assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+        config_read(&mut app);
+        // A command runs as written, never as one of the two.
+        let want = (!pill).then(|| Target::Connect(text.into()));
+        assert_eq!(default_of(&app), want, "{pill}");
+        if pill {
+            enter(&mut app, ModifiersState::empty());
+            assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+        }
     }
 }
 
@@ -334,4 +347,150 @@ fn a_recent_context_that_cannot_be_used_is_not_offered() {
         .map(|c| c.context.as_str())
         .collect();
     assert_eq!(names, ["fine"]);
+}
+
+fn remembered(id: &str, display: &str, last_ms: u64) -> Value {
+    let (user, host) = match display.split_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, display),
+    };
+    json!({"id": id, "display": display, "user": user, "host": host, "replay": true,
+        "last_ms": last_ms})
+}
+
+fn with_typed(stub: Stub, entries: &[Value]) -> Stub {
+    stub.with(
+        "host.typed_list",
+        json!({"enabled": true, "hosts": entries}),
+    )
+}
+
+/// The named row is listed and picked whatever its section's cap and the other case say.
+#[test]
+fn an_exact_name_beyond_the_recent_rows_is_listed_and_picked() {
+    let mut entries = vec![remembered("t_up", "Web", 90)];
+    entries.extend((1..=5).map(|n| remembered(&format!("t{n}"), &format!("web-{n}"), 80 - n)));
+    entries.push(remembered("t_web", "web", 1));
+    for pill in [false, true] {
+        let app = typed_into(with_typed(Stub::default(), &entries), pill, "web");
+        assert_eq!(
+            default_of(&app),
+            Some(Target::Typed("t_web".into())),
+            "{pill}"
+        );
+    }
+}
+
+#[test]
+fn saved_and_remembered_dns_names_are_told_apart_over_everything_held() {
+    let fleet = [saved("h1", "one", "Db.corp")];
+    let entries = [remembered("t1", "db.corp", 5)];
+    let saved_one = Some(Target::Host("h1".into()));
+    let typed_one = Some(Target::Typed("t1".into()));
+    for pill in [false, true] {
+        for (text, want) in [
+            ("Db.corp", &saved_one),
+            ("db.corp", &typed_one),
+            ("DB.corp", &None),
+        ] {
+            let mut app = typed_into(with_typed(hosts(&fleet), &entries), pill, text);
+            assert_eq!(default_of(&app), *want, "{text} {pill}");
+            if want.is_none() {
+                enter(&mut app, ModifiersState::empty());
+                assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+            }
+        }
+    }
+}
+
+fn web_config() -> Value {
+    json!({"path": "/srv/team/config", "candidates": [
+        {"alias": "web", "status": "new", "effective": {"hostname": "a.example"}}]})
+}
+
+/// A case-only name is not taken while the config, which may hold the very name, is being read.
+#[test]
+fn a_return_waits_for_the_config_before_taking_another_case() {
+    let fleet = [saved("h1", "Web", "b.example")];
+    let unread = || {
+        let mut app = typed_into(hosts(&fleet), false, "web");
+        assert_eq!(default_of(&app), None);
+        enter(&mut app, ModifiersState::empty());
+        assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+        app
+    };
+    let ran = |app: &App| format!("{:?}", acts(app));
+    let mut app = unread();
+    answer(&mut app, IMPORT_DRY_RUN, web_config());
+    assert!(ran(&app).contains("/srv/team/config"), "{}", ran(&app));
+    let mut app = unread();
+    answer(
+        &mut app,
+        IMPORT_DRY_RUN,
+        json!({"error": {"code": "internal", "message": "no"}}),
+    );
+    assert!(ran(&app).contains("\"h1\""), "{}", ran(&app));
+    // More typing drops the Return, even when the text ends as it was.
+    let mut app = unread();
+    type_in(&mut app, "x");
+    named(&mut app, NamedKey::Backspace);
+    answer(&mut app, IMPORT_DRY_RUN, web_config());
+    assert!(acts(&app).is_empty(), "{:?}", acts(&app));
+}
+
+#[test]
+fn a_pasted_command_runs_as_written_whatever_a_host_is_called() {
+    let fleet = [saved("h1", "web", "10.0.0.2")];
+    for line in ["ssh -l deploy web", "ssh -p 22 web"] {
+        let mut app = opened_with(hosts(&fleet));
+        let read = json!({"kind": "command", "display": "web", "host": "web",
+            "saved_host_id": "h1"});
+        let stub = app.cx.quick.stub.as_mut().expect("stub");
+        stub.replies.insert("host.read_address".into(), Ok(read));
+        type_in(&mut app, line);
+        assert_eq!(
+            default_of(&app),
+            Some(Target::Connect(line.into())),
+            "{line}"
+        );
+        enter(&mut app, ModifiersState::empty());
+        assert_eq!(acts(&app)[0].1["text"], line);
+    }
+}
+
+/// A value that cleaning would change is never used under its cleaned spelling.
+#[test]
+fn a_value_that_cannot_be_shown_as_written_is_not_used_cleaned() {
+    let odd = "a\u{202e}b";
+    let entry = remembered("t1", "web", 5);
+    let mut bad_key = entry.clone();
+    bad_key["id"] = json!("t2");
+    bad_key["display"] = json!("db");
+    bad_key["host"] = json!("db");
+    bad_key["identity_file"] = json!(format!("/k/{odd}"));
+    let mut renamed = saved("h2", "we\u{200b}b", "b.example");
+    renamed["favorite"] = json!(false);
+    let fleet = [saved("h1", "one", &format!("{odd}.example")), renamed];
+    let app = typed_into(with_typed(hosts(&fleet), &[entry, bad_key]), false, "web");
+    let data = &app.cx.quick.data;
+    let flags: Vec<(bool, bool)> = data
+        .hosts
+        .iter()
+        .map(|h| (h.renamed, h.readdressed))
+        .collect();
+    assert_eq!(
+        flags,
+        [(false, true), (true, false)],
+        "listed, not matched by it"
+    );
+    let typed: Vec<&str> = data.typed.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(typed, ["t1"]);
+    // The label that only looks like `web` is not the name typed: the remembered `web` is.
+    assert_eq!(default_of(&app), Some(Target::Typed("t1".into())));
+    let config = rows::config_from(&json!({"candidates": [
+        {"alias": odd, "effective": {}},
+        {"alias": "c", "effective": {"proxy_jump": odd}},
+        {"alias": "d", "effective": {}}]}));
+    let aliases: Vec<&str> = config.iter().map(|c| c.alias.as_str()).collect();
+    assert_eq!(aliases, ["d"]);
 }

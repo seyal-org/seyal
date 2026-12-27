@@ -105,7 +105,7 @@ pub(in crate::app) fn record(row: &Value) -> Option<Record> {
     };
     Some(Record {
         id: crate::app::panels::name(row["host_id"].as_str()?),
-        host: crate::app::panels::name(row["host"].as_str().unwrap_or("")),
+        host: crate::app::panels::plain(row["host"].as_str().unwrap_or(""), 255),
         user: text("user"),
         port: row["port"].as_u64().and_then(|p| u16::try_from(p).ok()),
         proxy_jump: text("proxy_jump"),

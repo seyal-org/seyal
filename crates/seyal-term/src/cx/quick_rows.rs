@@ -27,6 +27,10 @@ pub(in crate::app) const READING: &str = "Reading your SSH config\u{2026}";
 mod data;
 pub(in crate::app) use data::*;
 
+#[path = "quick_resolve.rs"]
+mod resolver;
+pub(in crate::app) use resolver::{Held, Named, resolve};
+
 #[path = "quick_scoped.rs"]
 mod scoped;
 pub(in crate::app) use scoped::{Command, Only};
@@ -384,6 +388,17 @@ pub(in crate::app) fn build(
             .map(|k| (k.last_ms, None, kube_row(data, k))),
     );
     recent.sort_by_key(|(when, ..)| std::cmp::Reverse(*when));
+    // The row the text names is listed whatever the cap says.
+    let address = match read {
+        Read::Is(address) => Some(address),
+        _ => None,
+    };
+    if let Named::One { target, .. } = resolve(&Held::of(data), query, address)
+        && let Some(at) = recent.iter().position(|(_, _, row)| row.target == target)
+        && at >= RECENT_COUNT
+    {
+        recent.swap(RECENT_COUNT - 1, at);
+    }
     recent.truncate(RECENT_COUNT);
     listed.extend(recent.iter().filter_map(|(_, id, _)| *id));
     caption(
@@ -485,18 +500,20 @@ fn config_listed(data: &Data) -> impl Iterator<Item = &ConfigHost> {
         .filter(|c| c.new || data.hosts.is_empty())
 }
 
+fn config_row(c: &ConfigHost) -> Row {
+    Row::new(
+        Target::Config(c.alias.clone(), c.file.clone()),
+        Tile::Host,
+        c.alias.clone(),
+        c.address.clone(),
+    )
+    .acting(CONNECT)
+}
+
 fn config_rows(data: &Data, query: &str) -> Vec<Row> {
     config_listed(data)
         .filter(|c| matches_fields(&[&c.alias, &c.address], query).is_some())
-        .map(|c| {
-            let row = Row::new(
-                Target::Config(c.alias.clone(), c.file.clone()),
-                Tile::Host,
-                c.alias.clone(),
-                c.address.clone(),
-            );
-            row.acting(CONNECT)
-        })
+        .map(config_row)
         .collect()
 }
 
@@ -528,8 +545,12 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
             && !query.contains('@')
             && query.split_whitespace().next() != Some("ssh")
     };
-    let listed_already =
-        |a: &Address| matches!(named_line(out, data, query, Some(a)), Named::Exact(_));
+    let listed_already = |a: &Address| {
+        matches!(
+            resolve(&Held::of(data), query, Some(a)),
+            Named::One { target, near: false } if line_of(out, &target).is_some()
+        )
+    };
     match read {
         Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
             if a.command {
@@ -573,83 +594,6 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
     }
 }
 
-/// Whether `target` is exactly what was typed, and how: [`BY_NAME`] when its own name is the
-/// text, [`BY_ADDRESS`] when its alias or address is, or, once the text has been read, the same
-/// host with the same user and port where the text gives them; [`AS_CORE_READS`] when Core says
-/// the text is that saved host (it also knows its ssh alias and configured host name).
-fn names_exactly(
-    data: &Data,
-    target: &Target,
-    query: &str,
-    address: Option<&Address>,
-) -> Option<u8> {
-    let address = address.filter(|a| a.plain);
-    let signs_in = |user: Option<&String>| {
-        address.is_none_or(|a| a.user.as_ref().is_none_or(|u| user == Some(u)))
-    };
-    // How the text gives `shown`, or the same host, user and port once it has been read.
-    let addressed = |shown: &str, host: &str, user: Option<&String>, port: u16| {
-        let read = address.filter(|a| a.port.is_none_or(|p| port == p) && signs_in(user));
-        if hosts::same_address(query, shown)
-            || read.is_some_and(|a| hosts::same_host(&a.host, host))
-        {
-            return Some(BY_ADDRESS);
-        }
-        let near = |a: &Address| a.host.to_lowercase() == host.to_lowercase();
-        (hosts::near_address(query, shown) || read.is_some_and(near)).then_some(OTHER_CASE)
-    };
-    // A name is the text itself; one that differs only in case is told apart ([`named_line`]).
-    let lower = query.to_lowercase();
-    let named = |name: &str, user: Option<&str>| {
-        let how = if name == query {
-            BY_NAME
-        } else if name.to_lowercase() == lower {
-            OTHER_CASE
-        } else {
-            return None;
-        };
-        (!hosts::another_user(query, user)).then_some(how)
-    };
-    match target {
-        Target::Host(id) => data.hosts.iter().find(|h| h.id == *id).and_then(|h| {
-            let name = named(&h.label, h.user.as_deref());
-            if name == Some(BY_NAME) {
-                return name;
-            }
-            let by_address = addressed(&h.address, &h.host, h.user.as_ref(), h.port);
-            if by_address == Some(BY_ADDRESS) {
-                return by_address;
-            }
-            // Never one that would sign in as another user than the one typed.
-            let saved = address.and_then(|a| a.saved_host_id.as_ref());
-            if saved == Some(id) && signs_in(h.user.as_ref()) {
-                return Some(AS_CORE_READS);
-            }
-            name.or(by_address)
-        }),
-        Target::Typed(id) => data
-            .typed
-            .iter()
-            .find(|t| t.id == *id)
-            .and_then(|t| addressed(&t.display, &t.host, t.user.as_ref(), t.port)),
-        Target::Config(alias, _) => data
-            .config
-            .iter()
-            .find(|c| c.alias == *alias)
-            .and_then(|c| {
-                let shown = config_address(c);
-                if hosts::same_address(query, shown) {
-                    return Some(BY_ADDRESS);
-                }
-                named(alias, user_in(shown)).map(|how| how.max(BY_ADDRESS))
-            }),
-        Target::Kube { context, .. } => {
-            named(context, None).or_else(|| (context.to_lowercase() == lower).then_some(OTHER_CASE))
-        }
-        _ => None,
-    }
-}
-
 /// A config host's `user@host[:port]`, without the jump host shown after it.
 fn config_address(host: &ConfigHost) -> &str {
     host.address.split(" \u{b7} ").next().unwrap_or_default()
@@ -657,69 +601,6 @@ fn config_address(host: &ConfigHost) -> &str {
 
 fn user_in(address: &str) -> Option<&str> {
     address.rsplit_once('@').map(|(user, _)| user)
-}
-
-const BY_NAME: u8 = 0;
-const BY_ADDRESS: u8 = 1;
-const AS_CORE_READS: u8 = 2;
-const OTHER_CASE: u8 = 3;
-
-/// What the text names among the rows listed.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(in crate::app) enum Named {
-    /// Exactly, the closest way first.
-    Exact(usize),
-    /// Only one, and only but for upper and lower case.
-    OtherCase(usize),
-    /// Several names differ from it only in case: nothing is picked for the person.
-    Several,
-    No,
-}
-
-fn named_line(list: &[Item], data: &Data, query: &str, address: Option<&Address>) -> Named {
-    let found: Vec<(u8, usize, &Target)> = rows(list)
-        .filter_map(|(line, r)| {
-            let how = names_exactly(data, &r.target, query, address)?;
-            Some((how, line, &r.target))
-        })
-        .collect();
-    if let Some((_, line, _)) = found
-        .iter()
-        .filter(|(how, ..)| *how != OTHER_CASE)
-        .min_by_key(|(how, ..)| *how)
-    {
-        return Named::Exact(*line);
-    }
-    // One context listed with two namespaces is still one name.
-    let same = |a: &Target, b: &Target| match (a, b) {
-        (Target::Kube { context: a, .. }, Target::Kube { context: b, .. }) => a == b,
-        _ => a == b,
-    };
-    match found.as_slice() {
-        [] if two_labels(data, address) => Named::Several,
-        [] => Named::No,
-        [(_, line, first), rest @ ..] if rest.iter().all(|(.., t)| same(first, t)) => {
-            Named::OtherCase(*line)
-        }
-        _ => Named::Several,
-    }
-}
-
-/// A bare word Core named no saved host for, since two labels equal it but for upper and lower
-/// case (`ssh DB` with `Db` and `db`).
-fn two_labels(data: &Data, address: Option<&Address>) -> bool {
-    let Some(a) = address
-        .filter(|a| a.plain && a.saved_host_id.is_none() && a.user.is_none() && a.port.is_none())
-    else {
-        return false;
-    };
-    let lower = a.host.to_lowercase();
-    let close = || {
-        data.hosts
-            .iter()
-            .filter(|h| h.label.to_lowercase() == lower)
-    };
-    close().all(|h| h.label != a.host) && close().count() > 1
 }
 
 /// Whether the text names one machine in full, rather than being some letters of a name.
@@ -735,14 +616,61 @@ pub(in crate::app) fn is_full(query: &str) -> bool {
     full_address(query.trim(), None)
 }
 
-/// Moves the row Return should act on to the first row's place: the one the text names, else
-/// the best-ranked saved host. Returns what the text names; with [`Named::Several`] no row may
-/// be picked for the person.
-pub(in crate::app) fn named_first(list: &mut [Item], data: &Data, query: &str) -> Named {
+/// The line of `target` in the list.
+fn line_of(list: &[Item], target: &Target) -> Option<usize> {
+    rows(list)
+        .find(|(_, r)| match (&r.target, target) {
+            (Target::Kube { context: a, .. }, Target::Kube { context: b, .. }) => a == b,
+            (a, b) => a == b,
+        })
+        .map(|(line, _)| line)
+}
+
+/// The row of `target`, for a list that would not otherwise show it.
+fn row_for(data: &Data, target: &Target, panes: &[String], now: u64) -> Option<Row> {
+    match target {
+        Target::Host(id) => data
+            .hosts
+            .iter()
+            .find(|h| h.id == *id)
+            .map(|h| host_row(h, panes, now)),
+        Target::Typed(id) | Target::Fill { id, .. } => data
+            .typed
+            .iter()
+            .find(|t| t.id == *id)
+            .map(|t| typed_row(t, now)),
+        Target::Kube { context, .. } => data
+            .kube
+            .iter()
+            .find(|k| k.context == *context)
+            .map(|k| kube_row(data, k)),
+        Target::Config(alias, _) => data
+            .config
+            .iter()
+            .find(|c| c.alias == *alias)
+            .map(config_row),
+        _ => None,
+    }
+}
+
+/// Moves the row Return should act on to the first row's place: the one the text names, adding
+/// it when `list` does not hold it, else the best-ranked saved host. With [`Named::Several`] no
+/// row may be picked for the person.
+pub(in crate::app) fn named_first(
+    list: &mut Vec<Item>,
+    data: &Data,
+    held: &Held,
+    all: &Data,
+    query: &str,
+) -> Named {
     let query = query.trim();
-    let named = named_line(list, data, query, None);
-    let best = match named {
-        Named::Exact(line) | Named::OtherCase(line) => Some(line),
+    let named = resolve(held, query, None);
+    let best = match &named {
+        Named::One { target, .. } => line_of(list, target).or_else(|| {
+            let row = row_for(all, target, &[], 0)?;
+            list.push(Item::Row(Box::new(row)));
+            Some(list.len() - 1)
+        }),
         Named::Several => None,
         Named::No => rows(list)
             .filter_map(|(line, r)| {
@@ -763,15 +691,17 @@ pub(in crate::app) fn named_first(list: &mut [Item], data: &Data, query: &str) -
 }
 
 /// The line Return acts on while the person has not chosen a row. Return must never open
-/// another machine than one typed in full: (1) the listed host the text names exactly; (2) for
-/// a full address, the row that connects to what was typed, and nothing while the text is not
-/// read (`current` is false) or does not read; (3) else the first row.
+/// another machine than one typed in full: (1) what the text names ([`resolve`]); (2) for a
+/// full address or a command, the row that connects to what was typed, and nothing while the
+/// text is not read (`current` is false) or does not read; (3) else the first row. `waits`: a
+/// source that may hold a better match than one differing in case is still being read.
 pub(in crate::app) fn default_row(
     list: &[Item],
     data: &Data,
     query: &str,
     read: &Read,
     current: bool,
+    waits: bool,
 ) -> Option<usize> {
     let query = query.trim();
     let address = match read {
@@ -779,8 +709,9 @@ pub(in crate::app) fn default_row(
         _ => None,
     };
     if !query.is_empty() {
-        match named_line(list, data, query, address) {
-            Named::Exact(line) | Named::OtherCase(line) => return Some(line),
+        match resolve(&Held::of(data), query, address) {
+            Named::One { near: true, .. } if waits => return None,
+            Named::One { target, .. } => return line_of(list, &target),
             Named::Several => return None,
             Named::No => {}
         }

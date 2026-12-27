@@ -128,13 +128,19 @@ fn load_hosts(app: &mut App) {
 /// host's name, else they follow the commands.
 fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     app.scopes.items.clear();
+    app.scopes.untold = None;
     // As typed: a user is matched exactly.
     let query = app.query.trim().to_owned();
     if query.is_empty() || scopes::is_command_line(&app.query) {
         return;
     }
     load_hosts(app);
+    super::read_typed(app);
     let mut found = current_hosts(app);
+    let all = Data {
+        hosts: found.clone(),
+        ..app.cx.quick.data.clone()
+    };
     if !commands.is_empty() {
         found.retain(|h| hosts::matches(h, &query).is_none_or(|rank| rank < hosts::SCATTERED));
     }
@@ -145,15 +151,27 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     };
     let mut list = rows::build(&data, &query, &rows::Read::Nothing, &[], now());
     // These rows can be the default, so Return must not open another machine than one typed in
-    // full: the host named exactly leads, and a full address that names none lists no host
+    // full: what the text names leads, and a full address that names none lists no host
     // where nothing else would be ahead of it.
-    let named = rows::named_first(&mut list, &data, &query);
+    let held = rows::Held::of(&all);
+    // Only a case-twin asks for the config, which may hold the very name.
+    if matches!(
+        rows::resolve(&held, &query, None),
+        rows::Named::One { near: true, .. }
+    ) && !data.hosts.is_empty()
+    {
+        super::config_for_typing(app);
+    }
+    let named = rows::named_first(&mut list, &data, &held, &all, &query);
+    let waits =
+        matches!(named, rows::Named::One { near: true, .. }) && app.cx.quick.data.reading_config;
     if named == rows::Named::No && rows::is_full(&query) && commands.is_empty() {
         return;
     }
-    // Two names that differ from the text only in case: both are listed first, neither picked.
-    if named == rows::Named::Several {
-        app.scopes.unselected = Some(app.query.clone());
+    // Several targets differ from the text only in case, or the config may still name it:
+    // the hosts are listed first and none is picked.
+    if named == rows::Named::Several || waits {
+        app.scopes.untold = Some(app.query.clone());
     }
     let leads = named != rows::Named::No
         || !rows::is_full(&query)
@@ -236,7 +254,7 @@ pub(super) fn level_items(app: &App, level: &Level) -> Option<Vec<Item>> {
                 .contexts
                 .iter()
                 .flatten()
-                .find(|c| c.name == *context)
+                .find(|c| c.name == *context && c.unusable.is_none())
                 .map_or("default", |c| c.namespace.as_str());
             let at = now();
             let recent: Vec<(String, String)> = app
@@ -881,7 +899,20 @@ pub(super) fn refresh(app: &mut App) {
     }
     if app.scopes.pilled() {
         rebuild(app, true);
-    } else if offered(app).is_some() || scopes::is_command_line(&app.query) {
+    } else if offered(app).is_some()
+        || scopes::is_command_line(&app.query)
+        || app.scopes.untold.as_deref() == Some(app.query.as_str())
+    {
+        // A Return that waited for the SSH config is this search's now.
+        if !app.cx.quick.data.reading_config
+            && app
+                .scopes
+                .waiting
+                .as_ref()
+                .is_some_and(|(q, _)| *q == app.query)
+        {
+            app.scopes.held = app.scopes.waiting.take();
+        }
         app.refilter();
     }
     redraw(app);
@@ -993,6 +1024,7 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
         WinitKey::Named(NamedKey::ArrowDown | NamedKey::ArrowUp | NamedKey::Escape)
     ) {
         app.scopes.held = None;
+        app.scopes.waiting = None;
     }
     // The rows shown answer another query than the one typed: Return waits for its own.
     // (A pasted command line's rows are read at once, so they are never another query's.)
@@ -1020,6 +1052,15 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
     if enter && let Some(row) = &row {
         let how = how(app);
         run_in_palette(app, &row.target.clone(), how);
+        return true;
+    }
+    // Nothing is picked until the SSH config is read: the Return waits for it.
+    if enter
+        && !app.scopes.pilled()
+        && app.cx.quick.data.reading_config
+        && app.scopes.untold.as_deref() == Some(app.query.as_str())
+    {
+        app.scopes.waiting = Some((app.query.clone(), app.modifiers));
         return true;
     }
     // The text is still to be read by the busy service: the Return waits for it.

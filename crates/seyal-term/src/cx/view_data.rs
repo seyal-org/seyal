@@ -65,32 +65,10 @@ pub(super) fn read_typed(app: &mut App) {
     match call(app, "host.typed_list", json!({})) {
         Ok(reply) => {
             app.cx.view.data.typed_known = true;
-            app.cx.view.data.typed = typed_from(&reply);
+            app.cx.view.data.typed = super::super::quick::typed_from(&reply);
         }
         Err(e) => could_not_read(app, "the typed hosts", &e),
     }
-}
-
-fn typed_from(reply: &Value) -> Vec<Typed> {
-    let text = |v: &Value| v.as_str().map(panels::path).filter(|s| !s.is_empty());
-    reply["hosts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|h| {
-            Some(Typed {
-                id: text(&h["id"])?,
-                display: text(&h["display"])?,
-                key_name: text(&h["key_name"]),
-                config_file: text(&h["config_file"])
-                    .map(|p| p.rsplit('/').next().unwrap_or(&p).to_owned()),
-                other_options: h["other_options"] == true,
-                replay: hosts::replayable(h),
-                last_ms: h["last_ms"].as_u64().unwrap_or(0),
-            })
-        })
-        .take(256)
-        .collect()
 }
 
 pub(super) fn read_labels(app: &mut App) {

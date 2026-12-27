@@ -14,14 +14,112 @@ pub(in crate::app) struct Typed {
     pub display: String,
     pub host: String,
     pub user: Option<String>,
-    pub port: u16,
+    /// The port typed; none typed is not the same as 22 typed.
+    pub port: Option<u16>,
     pub key_name: Option<String>,
     /// The file name of a recorded config file.
     pub config_file: Option<String>,
+    /// The recorded config file whole, and the rest of the route: what saving it carries.
+    pub config_path: Option<String>,
+    pub identity_file: Option<String>,
+    pub jump: Option<String>,
+    pub hostname: Option<String>,
     pub other_options: bool,
     /// Its line can be run again as it was.
     pub replay: bool,
     pub last_ms: u64,
+}
+
+impl Typed {
+    pub(in crate::app) fn port_or_default(&self) -> u16 {
+        self.port.unwrap_or(22)
+    }
+
+    pub(in crate::app) fn route(&self) -> Route<'_> {
+        Route {
+            user: self.user.as_deref(),
+            host: &self.host,
+            port: self.port,
+            jump: self.jump.as_deref(),
+            identity_file: self.identity_file.as_deref(),
+            config_file: self.config_path.as_deref(),
+            hostname: self.hostname.as_deref(),
+        }
+    }
+}
+
+/// Where a remembered or running ssh goes, field by field.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::app) struct Route<'a> {
+    pub user: Option<&'a str>,
+    pub host: &'a str,
+    pub port: Option<u16>,
+    pub jump: Option<&'a str>,
+    pub identity_file: Option<&'a str>,
+    pub config_file: Option<&'a str>,
+    pub hostname: Option<&'a str>,
+}
+
+impl Route<'_> {
+    /// Whether a user, a host and a port say all of it.
+    fn address_only(&self) -> bool {
+        [
+            self.jump,
+            self.identity_file,
+            self.config_file,
+            self.hostname,
+        ]
+        .iter()
+        .all(Option::is_none)
+    }
+
+    /// The route as New Host reads it: an address, else the ssh line that says every field.
+    /// A port that was typed stays, 22 too.
+    pub(in crate::app) fn line(&self) -> String {
+        if self.address_only() {
+            let user = self.user.map(|u| format!("{u}@")).unwrap_or_default();
+            return match self.port {
+                Some(port) if self.host.contains(':') => format!("{user}[{}]:{port}", self.host),
+                Some(port) => format!("{user}{}:{port}", self.host),
+                None => format!("{user}{}", self.host),
+            };
+        }
+        let quoted = |word: &str| {
+            let plain = |c: char| c.is_alphanumeric() || "/._-~@%+=:,".contains(c);
+            if !word.is_empty() && word.chars().all(plain) {
+                word.to_owned()
+            } else {
+                format!("'{}'", word.replace('\'', "'\\''"))
+            }
+        };
+        let port = self.port.map(|p| p.to_string());
+        let hostname = self.hostname.map(|h| format!("HostName={h}"));
+        let mut line = "ssh".to_owned();
+        for (flag, value) in [
+            ("-p", port.as_deref()),
+            ("-l", self.user),
+            ("-i", self.identity_file),
+            ("-J", self.jump),
+            ("-F", self.config_file),
+            ("-o", hostname.as_deref()),
+        ] {
+            if let Some(value) = value {
+                line.push_str(&format!(" {flag} {}", quoted(value)));
+            }
+        }
+        format!("{line} {}", quoted(self.host))
+    }
+
+    /// Whether the saved host of a `host.list` row goes exactly this way.
+    pub(in crate::app) fn is_saved_as(&self, row: &Value) -> bool {
+        self.config_file.is_none()
+            && self.hostname.is_none()
+            && row["host"].as_str() == Some(self.host)
+            && row["user"].as_str() == self.user
+            && row["port"].as_u64() == self.port.map(u64::from)
+            && row["identity_file"].as_str() == self.identity_file
+            && row["proxy_jump"].as_str() == self.jump
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -113,20 +211,40 @@ pub(in crate::app) fn typed_from(reply: &Value) -> Vec<Typed> {
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|h| {
+            crate::app::panels::intact(
+                h,
+                &[
+                    "id",
+                    "display",
+                    "host",
+                    "user",
+                    "jump",
+                    "identity_file",
+                    "config_file",
+                    "hostname",
+                ],
+            )
+        })
         .filter_map(|h| {
             Some(Typed {
                 id: text(&h["id"])?,
                 display: text(&h["display"])?,
                 host: text(&h["host"]).unwrap_or_default(),
                 user: text(&h["user"]),
-                port: port_of(&h["port"]).unwrap_or(22),
+                port: port_of(&h["port"]),
                 key_name: text(&h["key_name"]),
                 config_file: text(&h["config_file"]).map(|p| file_name(&p)),
+                config_path: text(&h["config_file"]),
+                identity_file: text(&h["identity_file"]),
+                jump: text(&h["jump"]),
+                hostname: text(&h["hostname"]),
                 other_options: h["other_options"] == true,
                 replay: super::super::hosts::replayable(h),
                 last_ms: h["last_ms"].as_u64().unwrap_or(0),
             })
         })
+        .take(256)
         .collect()
 }
 
@@ -144,6 +262,7 @@ pub(in crate::app) fn recent_contexts(reply: &Value) -> Vec<KubeRecent> {
         .into_iter()
         .flatten()
         .take(32)
+        .filter(|c| crate::app::panels::intact(c, &["context", "namespace"]))
         .filter(|c| !listed(&c["context"], false) || listed(&c["context"], true))
         .filter_map(|c| {
             Some(KubeRecent {
@@ -187,6 +306,10 @@ pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {
         .into_iter()
         .flatten()
         .filter(|c| c["status"] != "skipped")
+        .filter(|c| {
+            crate::app::panels::intact(c, &["alias"])
+                && crate::app::panels::intact(&c["effective"], &["hostname", "user", "proxy_jump"])
+        })
         .filter_map(|c| {
             let alias = text(&c["alias"])?;
             let e = &c["effective"];
@@ -226,6 +349,9 @@ pub(in crate::app) fn home_as_tilde(path: &str, home: Option<&str>) -> String {
 pub(in crate::app) fn address_from(reply: &Value) -> Read {
     if let Some(error) = reply.get("error") {
         return Read::Refused(plain(error["message"].as_str().unwrap_or(""), 200));
+    }
+    if !crate::app::panels::intact(reply, &["display", "host", "user", "jump"]) {
+        return Read::Refused("It holds characters that cannot be shown.".to_owned());
     }
     let Some(display) = text(&reply["display"]) else {
         return Read::Nothing;

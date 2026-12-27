@@ -481,6 +481,7 @@ impl Runtime {
                     }
                     to["replay"] = json!(replay);
                     to["plain"] = json!(plain);
+                    self.typed_route_kept(&argv, &mut to);
                     row["identity"]["typed"] = to;
                 }
             }

@@ -50,6 +50,17 @@ pub(super) struct Read {
 impl Read {
     fn from(reply: &Value) -> Option<Read> {
         // Saved as they are read: nothing is cut to fit.
+        let used = [
+            "user",
+            "host",
+            "jump",
+            "identity_file",
+            "identity_path",
+            "config_file",
+        ];
+        if !crate::app::panels::intact(reply, &used) {
+            return None;
+        }
         let text = |key: &str| reply[key].as_str().map(crate::app::panels::path);
         Some(Read {
             user: text("user"),
@@ -97,9 +108,25 @@ impl Read {
         out
     }
 
-    fn drops_something(&self) -> bool {
-        self.other_count > 0 || self.config_file.is_some() || self.remote_command
+    /// What saving leaves behind, in words.
+    fn not_saved(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Some(file) = &self.config_file {
+            let leaf = fields::leaf(file);
+            out.push(format!(
+                "The config file {leaf} is not saved with the host."
+            ));
+        }
+        if self.other_count > 0 || self.config_file.is_some() || self.remote_command {
+            out.push(NOT_SAVED_OPTIONS.to_owned());
+        }
+        out
     }
+}
+
+/// Says in the form what saving it will leave behind.
+pub(in crate::app::cx) fn note(app: &mut App, why: &'static str) {
+    app.cx.sheets.add.note = Some(why);
 }
 
 /// What is typed and chosen. `None`: as the address says.
@@ -127,6 +154,8 @@ pub(in crate::app) struct State {
     read: Option<Result<Read, String>>,
     /// Why Core did not save it.
     refusal: Option<String>,
+    /// What saving will leave behind that the address does not say.
+    note: Option<&'static str>,
     caret: usize,
     scroll: f32,
 }
@@ -419,6 +448,7 @@ fn open_list(app: &mut App, ctl: Ctl) {
         }
         Ctl::ThroughPick => view::hosts(app)
             .iter()
+            .filter(|h| !h.readdressed)
             .map(|h| {
                 let hop = view::hop_of(app, h);
                 (h.label.clone(), Choice::Value(hop))
@@ -847,10 +877,13 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3]) -> f32 {
     at += pen.para([x, at, w], ADDRESS_HELP, 12.0, second) + GAP;
     if let Some(read) = found(add) {
         at += read_back(pen, [x, at, w], read) + 6.0;
-        if read.drops_something() {
-            at += pen.para([x, at, w], NOT_SAVED_OPTIONS, 12.0, second);
+        for line in read.not_saved() {
+            at += pen.para([x, at, w], &line, 12.0, second);
         }
         at += GAP - 6.0;
+    }
+    if let Some(why) = add.note {
+        at += pen.para([x, at, w], why, 12.0, second) + GAP;
     }
     caption(pen, [x, at, w], "Name");
     at += CAP;
@@ -1106,10 +1139,9 @@ pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
     out.push((None, ADDRESS_HELP.to_owned()));
     if let Some(read) = found(add) {
         out.push((None, read.sentence().into_iter().map(|(s, _)| s).collect()));
-        if read.drops_something() {
-            out.push((None, NOT_SAVED_OPTIONS.to_owned()));
-        }
+        out.extend(read.not_saved().into_iter().map(|line| (None, line)));
     }
+    out.extend(add.note.map(|why| (None, why.to_owned())));
     out.push(field(Ctl::Name, "Name"));
     let state = if add.draft.more {
         "expanded"

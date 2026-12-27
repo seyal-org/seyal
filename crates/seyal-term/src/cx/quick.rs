@@ -29,6 +29,48 @@ mod paint;
 #[path = "quick_rows.rs"]
 mod rows;
 pub(in crate::app) use rows::{Command, Item, Mark, Row, Target, Tile};
+pub(super) use rows::{Held, Named, Route, Typed, resolve, typed_from};
+
+pub(super) const OTHER_OPTIONS_LOST: &str =
+    "The command used other ssh options. They are not saved with the host.";
+
+/// `Save as Host\u{2026}` of a remembered entry: New Host with every field it holds, never
+/// its display text or its alias alone. An entry that names an alias of the very config file
+/// that was read, and nothing more, goes to that file's import page with the alias ticked.
+pub(super) fn save_remembered(app: &mut App, entry: &Typed) {
+    let route = entry.route();
+    let alias = app.cx.quick.data.config.iter().any(|c| {
+        c.alias == route.host && c.file.is_some() && c.file.as_deref() == route.config_file
+    }) && route.user.is_none()
+        && route.port.is_none()
+        && [route.jump, route.identity_file, route.hostname]
+            .iter()
+            .all(Option::is_none);
+    if alias {
+        show(app, json!({"view": "manage"}));
+        super::view::import_alias(app, route.host);
+    } else {
+        save_route(app, &route, !entry.replay);
+    }
+}
+
+/// New Host with `route`; `lost` says so when the command held more than a route does.
+pub(super) fn save_route(app: &mut App, route: &Route, lost: bool) {
+    show(
+        app,
+        json!({"view": "manage", "new_host": true, "text": route.line()}),
+    );
+    if lost {
+        super::cards::new_host::note(app, OTHER_OPTIONS_LOST);
+    }
+}
+
+/// The config hosts and recent contexts held, and whether the config is still being read: a
+/// list that shows neither still must not pick another case of a name they hold.
+pub(super) fn held_elsewhere(app: &App) -> (&[rows::ConfigHost], &[rows::KubeRecent], bool) {
+    let data = &app.cx.quick.data;
+    (&data.config, &data.kube, data.reading_config)
+}
 #[path = "scopes_flow.rs"]
 mod flow;
 #[cfg(test)]
@@ -102,7 +144,7 @@ pub(in crate::app) struct State {
     announced: HashSet<String>,
     /// A typed host on its way to being saved: its id and what it showed. Once a host with that
     /// address is added, the typed entry is forgotten.
-    saving: Option<(String, String)>,
+    saving: Option<Typed>,
     #[cfg(test)]
     stub: Option<tests::Stub>,
 }
@@ -298,15 +340,30 @@ fn read_address(app: &mut App) {
 
 /// Remembers a Return that found nothing to act on because the text is still to be read.
 fn hold_return(app: &mut App, how: How) {
-    if app.cx.quick.read_due.is_some() {
+    if app.cx.quick.read_due.is_some() || waits_for_config(app) {
         let text = flow::field(app).trim().to_owned();
         app.cx.quick.return_for = Some((text, how));
     }
 }
 
+/// The text names something only but for its case, and the config still being read may name it
+/// exactly.
+pub(super) fn waits_for_config(app: &App) -> bool {
+    let data = &app.cx.quick.data;
+    data.reading_config && {
+        let data = Data {
+            hosts: current_hosts(app),
+            only: flow::only(app),
+            ..data.clone()
+        };
+        let named = rows::resolve(&rows::Held::of(&data), flow::field(app), None);
+        matches!(named, rows::Named::One { near: true, .. })
+    }
+}
+
 fn press_held_return(app: &mut App) {
     let text = flow::field(app).trim().to_owned();
-    if app.cx.quick.read_for.as_ref() != Some(&text) {
+    if app.cx.quick.read_due.is_some() || waits_for_config(app) {
         return;
     }
     let Some((asked, how)) = app.cx.quick.return_for.take() else {
@@ -414,6 +471,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                     state.config_at = Instant::now().checked_sub(CONFIG_FRESH - super::READ_RETRY);
                 }
             }
+            press_held_return(app);
         }
         _ => return false,
     }
@@ -429,15 +487,17 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
     let added = event["data"]["host_id"]
         .as_str()
         .filter(|_| event["kind"] == "host.added");
-    if let (Some(id), Some((typed, address))) = (added, app.cx.quick.saving.clone())
+    if let (Some(id), Some(entry)) = (added, app.cx.quick.saving.clone())
         && let Ok(list) = call(app, "host.list", json!({}))
-        && hosts::hosts_from(&list)
-            .iter()
-            .any(|h| h.id == id && hosts::same_address(&address, &h.address))
+        && list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["host_id"] == id && entry.route().is_saved_as(row))
     {
         app.cx.quick.saving = None;
         // A failure leaves the entry listed, where it can be removed by hand.
-        let _ = call(app, "host.typed_remove", json!({"id": typed}));
+        let _ = call(app, "host.typed_remove", json!({"id": entry.id}));
     }
     if app.overlay == Overlay::QuickConnect {
         read_hosts(app);
@@ -548,7 +608,23 @@ fn default_line(app: &App, items: &[Item]) -> Option<usize> {
         hosts: current_hosts(app),
         ..state.data.clone()
     };
-    rows::default_row(items, &data, query, &state.read, current)
+    // A level inside a host or the contexts lists other things than hosts.
+    let level = app.scopes.pills.level();
+    let data = if level.is_some_and(|l| {
+        !matches!(
+            l,
+            super::scopes::Level::Hosts | super::scopes::Level::ForwardHosts
+        )
+    }) {
+        Data::default()
+    } else {
+        Data {
+            only: flow::only(app),
+            ..data
+        }
+    };
+    let waits = state.read_due.is_some() || state.data.reading_config;
+    rows::default_row(items, &data, query, &state.read, current, waits)
 }
 
 fn announce_troubles(app: &mut App) {
@@ -594,6 +670,7 @@ fn changed(app: &mut App) {
     app.cx.quick.link = None;
     let state = &mut app.cx.quick;
     state.picked = None;
+    state.return_for = None;
     state.held = None;
     state.focus = None;
     state.first = 0;

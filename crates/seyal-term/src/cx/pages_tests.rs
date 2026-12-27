@@ -1059,7 +1059,7 @@ fn keys_left_out_for_their_path_are_said_to_be_missing() {
 
 fn status_reply(app: &App, state: &str) -> Value {
     let waits = app.cx.pages.0.borrow();
-    let n = waits.waiting["h2"].asked.expect("asked");
+    let (n, _) = waits.waiting["h2"].asked.expect("asked");
     let mut asked = crate::app::cx::requests::tag("forward-wait", n);
     asked["host"] = json!("h2");
     json!({"host_id": "h2", "state": state, "cx_asked": asked})
@@ -1123,5 +1123,67 @@ fn a_rule_whose_host_shows_up_on_a_later_read_is_opened() {
             "forward.open".to_owned(),
             json!({"host_id": "h2", "rule_id": "r2"})
         )
+    );
+}
+
+#[test]
+fn a_key_whose_path_cannot_be_shown_is_left_out_and_said() {
+    let mut app = app();
+    let mut reply = key_list();
+    reply["keys"][0]["file"] = json!("/nowhere/.ssh/id\u{200b}x");
+    answered(&mut app, "sshkey.list", &reply);
+    let shown = page(&app, Page::Keys);
+    assert!(says(
+        &shown,
+        "1 key is not listed: a path holds characters that cannot be shown"
+    ));
+    assert!(!words(&shown).iter().any(|w| w.starts_with("idx")));
+}
+
+fn status_reads(app: &App) -> usize {
+    launched(app)
+        .iter()
+        .filter(|(n, _)| n == "host.status")
+        .count()
+}
+
+/// One read is out at a time; one that never answers ends the wait after ten seconds.
+#[test]
+fn a_read_that_is_out_is_not_asked_again_and_one_that_never_answers_ends() {
+    let mut app = two_down();
+    turn_on(&mut app, "h2", "r2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    let start = Instant::now();
+    for after in [700, 1400, 2100, 2800, 9000] {
+        app.cx_tick(start + Duration::from_millis(after));
+    }
+    assert_eq!(status_reads(&app), 1);
+    assert!(!app.cx.pages.0.borrow().waiting.is_empty());
+    app.cx_tick(start + Duration::from_secs(12));
+    assert!(app.cx.pages.0.borrow().waiting.is_empty());
+    assert_eq!(
+        app.notices.latest().expect("said").title.as_deref(),
+        Some("The forward was not turned on")
+    );
+}
+
+#[test]
+fn turning_on_a_second_rule_keeps_the_one_already_waiting() {
+    let mut app = two_down();
+    turn_on(&mut app, "h2", "r2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    turn_on(&mut app, "h2", "r1");
+    app.cx_tick(Instant::now() + Duration::from_millis(700));
+    now_up(&app, "h2");
+    let reply = status_reply(&app, "connected");
+    app.cx_answered("host.status", &reply);
+    assert!(
+        launched(&app)
+            .iter()
+            .any(|(n, p)| n == "forward.open" && p["rule_id"] == "r2"),
+        "{:?}",
+        launched(&app)
     );
 }

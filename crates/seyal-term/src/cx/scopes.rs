@@ -353,8 +353,9 @@ pub(in crate::app) fn contexts_from(reply: &Value) -> Vec<Context> {
         .flatten()
         .take(256)
         .filter_map(|c| {
-            let name = crate::app::panels::name(c["name"].as_str()?);
-            let namespace = crate::app::panels::name(c["namespace"].as_str().unwrap_or(""));
+            let changed = !crate::app::panels::intact(c, &["name", "namespace"]);
+            let name = plain(c["name"].as_str()?, 255);
+            let namespace = plain(c["namespace"].as_str().unwrap_or(""), 255);
             (!name.is_empty()).then(|| Context {
                 name,
                 namespace: if namespace.is_empty() {
@@ -363,7 +364,10 @@ pub(in crate::app) fn contexts_from(reply: &Value) -> Vec<Context> {
                     namespace
                 },
                 current: c["current"] == true,
-                unusable: c["unusable"].as_str().map(|why| plain(why, 200)),
+                unusable: c["unusable"]
+                    .as_str()
+                    .map(|why| plain(why, 200))
+                    .or_else(|| changed.then(|| crate::app::panels::UNSHOWN.to_owned())),
             })
         })
         .collect()
@@ -492,6 +496,7 @@ pub(in crate::app) fn rules_from(reply: &Value) -> Vec<Rule> {
         .into_iter()
         .flatten()
         .take(64)
+        .filter(|r| crate::app::panels::intact(r, &["rule_id", "target_host", "label"]))
         .filter_map(|r| {
             let id = crate::app::panels::name(r["rule_id"].as_str()?);
             let listen = r["listen_port"].as_u64().unwrap_or(0);
@@ -595,6 +600,10 @@ pub(in crate::app) struct Active {
     pub defaulted: Option<usize>,
     /// A query under which the palette selects no row by itself: Return must not pick one.
     pub unselected: Option<String>,
+    /// The same, for a search whose hosts cannot be told apart yet or at all.
+    pub untold: Option<String>,
+    /// A Return the hosts of this search wait on the SSH config for, with the keys held.
+    pub waiting: Option<(String, winit::keyboard::ModifiersState)>,
     /// The query the palette's listed rows answer.
     pub listed: String,
     /// A Return pressed while the search for this query was still out, with the keys held.

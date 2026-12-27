@@ -245,7 +245,7 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/pages.rs",
         "forward.open",
-        3,
+        2,
         "a forward's switch pressed, or Save and Turn On: the open, and the open after that sign-in",
     ),
     (
@@ -257,8 +257,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/pages.rs",
         "host.status",
-        2,
-        "after a person's sign-in that does not show as up yet: at most three checks of the local control socket, and the answer's handling",
+        1,
+        "handling the answer to the checks of pages_wait.rs (calls nothing)",
     ),
     (
         "cx/pages.rs",
@@ -271,6 +271,18 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "token.revoke",
         2,
         "Stop Access pressed, then the card's own button; and the answer's handling",
+    ),
+    (
+        "cx/pages_wait.rs",
+        "forward.open",
+        1,
+        "the open a person's press asked for, once the host they signed in to shows as up",
+    ),
+    (
+        "cx/pages_wait.rs",
+        "host.status",
+        1,
+        "after a person's sign-in that does not show as up yet: at most three checks of the local control socket",
     ),
     (
         "cx/panel.rs",

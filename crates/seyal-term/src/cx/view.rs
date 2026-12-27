@@ -146,18 +146,7 @@ pub(super) enum Hit {
     Switch,
 }
 
-/// A host remembered from an ssh line typed in a pane.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Typed {
-    pub id: String,
-    pub display: String,
-    pub key_name: Option<String>,
-    pub config_file: Option<String>,
-    pub other_options: bool,
-    /// Its line can be run again as it was.
-    pub replay: bool,
-    pub last_ms: u64,
-}
+pub(super) use super::quick::Typed;
 
 /// An environment label as `connections.environments` reports it.
 #[derive(Clone, Debug, PartialEq)]
@@ -224,7 +213,7 @@ pub(in crate::app) struct State {
     /// When a failed read is tried again.
     retry: Option<Instant>,
     /// A typed host on its way to being saved: its id and address.
-    saving: Option<(String, String)>,
+    saving: Option<Typed>,
     #[cfg(test)]
     pub(in crate::app::cx) stub: Option<tests::Stub>,
 }
@@ -1178,12 +1167,9 @@ fn press(app: &mut App, hit: Hit) {
         }
         Hit::Save(id) => {
             let typed = app.cx.view.data.typed.iter().find(|t| t.id == id);
-            if let Some(display) = typed.map(|t| t.display.clone()) {
-                app.cx.view.saving = Some((id, display.clone()));
-                show(
-                    app,
-                    json!({"view": "manage", "new_host": true, "text": display}),
-                );
+            if let Some(entry) = typed.cloned() {
+                app.cx.view.saving = Some(entry.clone());
+                super::quick::save_remembered(app, &entry);
             }
         }
         Hit::Remove(id) => match call(app, "host.typed_remove", json!({"id": id})) {

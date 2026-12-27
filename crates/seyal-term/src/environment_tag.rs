@@ -30,13 +30,14 @@ pub(super) struct EnvTag {
 
 /// A `panel.state` row's `environment`, bounded like the rest of the row.
 pub(super) fn parse(v: &Value) -> Option<EnvTag> {
-    let name = crate::app::panels::name(v["name"].as_str()?);
+    // Cleaned, not refused: a label that protects must not vanish for how it is spelled.
+    let name = crate::app::panels::plain(v["name"].as_str()?, 64);
     if name.is_empty() {
         return None;
     }
     let display = v["display"]
         .as_str()
-        .map(crate::app::panels::name)
+        .map(|d| crate::app::panels::plain(d, 64))
         .filter(|d| !d.is_empty())
         .unwrap_or_else(|| name.clone());
     Some(EnvTag {

@@ -243,6 +243,25 @@ impl crate::runtime::Runtime {
             _ => (None, false, false),
         }
     }
+
+    /// Writes onto `identity.typed` the rest of the route the reader keeps, so that a client
+    /// can save this very route: the jump host, key file, config file and host name.
+    pub(super) fn typed_route_kept(&self, argv: &[String], to: &mut serde_json::Value) {
+        let Some(found) = fields(argv, None) else {
+            return;
+        };
+        let r = found.route;
+        for (key, value) in [
+            ("jump", r.jump),
+            ("identity_file", r.identity_file),
+            ("config_file", r.config_file),
+            ("hostname", r.hostname),
+        ] {
+            if let Some(value) = value {
+                to[key] = serde_json::json!(value);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

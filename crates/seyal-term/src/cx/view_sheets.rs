@@ -8,18 +8,17 @@ use serde_json::json;
 
 /// A typed host that was saved is no longer remembered as typed.
 pub(super) fn forget_typed(app: &mut App, added: &str) {
-    if let Some((typed, address)) = app.cx.view.saving.clone()
-        && app
-            .cx
-            .view
-            .data
-            .hosts
-            .iter()
-            .any(|h| h.id == added && crate::app::cx::hosts::same_address(&address, &h.address))
+    if let Some(entry) = app.cx.view.saving.clone()
+        && let Ok(list) = call(app, "host.list", json!({}))
+        && list
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["host_id"] == added && entry.route().is_saved_as(row))
     {
         app.cx.view.saving = None;
         // A failure leaves the entry listed, where it can be removed by hand.
-        let _ = call(app, "host.typed_remove", json!({"id": typed}));
+        let _ = call(app, "host.typed_remove", json!({"id": entry.id}));
         read_typed(app);
     }
 }

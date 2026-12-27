@@ -289,9 +289,12 @@ fn a_missing_kubectl_says_so() {
 
 #[test]
 fn hostile_pod_and_context_names_are_cleaned() {
+    // The hostile one is listed, cleaned, and unusable; the pods are read for the other.
     let mut app = app_with(json!({"contexts": [
-        {"name": "ev\u{202e}il\u{7}", "cluster": "c\nx", "namespace": "ok", "current": true}]}));
-    let name = selected(&app).unwrap().name;
+        {"name": "ev\u{202e}il\u{7}", "cluster": "c\nx", "namespace": "ok", "current": true},
+        {"name": "fine", "cluster": "c"}]}));
+    assert_eq!(selected(&app).unwrap().name, "fine");
+    let name = shown(&app)[0].name.clone();
     assert!(
         !name.chars().any(|c| c.is_control() || c == '\u{202e}'),
         "{name:?}"
@@ -461,4 +464,33 @@ fn an_unusable_context_is_listed_with_its_reason_and_never_used() {
     let only = app_with(json!({"contexts": [
         {"name": "broken", "current": true, "unusable": why}], "unusable": 1}));
     assert!(selected(&only).is_none());
+}
+
+#[test]
+fn a_context_whose_name_cannot_be_shown_is_listed_as_unusable() {
+    let app = app_with(json!({"contexts": [
+        {"name": "pr\u{200b}od", "cluster": "c", "current": true},
+        {"name": "fine", "cluster": "c"}]}));
+    assert_eq!(selected(&app).expect("selected").name, "fine");
+    let words = said(&app);
+    assert!(
+        words
+            .iter()
+            .any(|w| w.contains("characters that cannot be shown")),
+        "{words:?}"
+    );
+}
+
+/// An unusable context whose cleaned name reads like the selected one is not drawn as it.
+#[test]
+fn only_the_usable_row_of_a_name_is_marked_selected() {
+    let app = app_with(json!({"contexts": [
+        {"name": "prod", "cluster": "real"},
+        {"name": "pr\u{200b}od", "cluster": "other"}]}));
+    let here = selected(&app).map(|c| c.name);
+    let marked: Vec<bool> = shown(&app)
+        .iter()
+        .map(|c| is_here(c, here.as_deref()))
+        .collect();
+    assert_eq!(marked, [true, false]);
 }

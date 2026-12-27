@@ -1087,6 +1087,20 @@ fn a_search_between_bare_addresses_that_differ_only_in_case_follows_the_exact_on
     }
 }
 
+/// A name the text is beats an address the text is.
+#[test]
+fn a_search_that_is_one_hosts_name_and_anothers_address_follows_the_name() {
+    let host =
+        |id: &str, label: &str, name: &str| json!({"host_id": id, "label": label, "host": name});
+    let mut app = opened_with(stub_with(vec![
+        host("h1", "alpha", "web"),
+        host("h2", "web", "10.0.0.2"),
+    ]));
+    app.cx.view.query = "web".into();
+    changed(&mut app);
+    assert_eq!(list::cursor(&app), Some(Cursor::Host("h2".into())));
+}
+
 /// Core reads a group whole and without regard to case, beyond ASCII too: so does the question
 /// before a change takes a protection away.
 #[test]

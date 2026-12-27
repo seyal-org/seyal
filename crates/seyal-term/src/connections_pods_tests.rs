@@ -217,3 +217,11 @@ fn the_forward_form_takes_ports_and_opens_the_forward_through_core() {
     );
     let _ = crate::test_support::remove_own(&dir);
 }
+
+#[test]
+fn a_pod_name_that_was_cleaned_is_marked_unusable() {
+    let answer = json!({"pods": [{"name": "web-0"}, {"name": "we\u{200b}b"}]});
+    let (rows, _) = page_rows(&answer, 0);
+    let usable: Vec<bool> = rows.iter().map(|r| r.usable).collect();
+    assert_eq!(usable, [true, false]);
+}

@@ -609,3 +609,31 @@ fn long_names_are_kept_whole() {
     let e = remembered("long", &["ssh", &long]);
     assert_eq!(e["host"], long.as_str());
 }
+
+/// A port typed as 22 is kept and replayed as typed, and the rest of a route is what a client
+/// saves it from.
+#[test]
+fn a_typed_port_of_22_and_the_kept_route_stay_as_typed() {
+    let (r, _) = runtime("kept");
+    let argv = words(&["ssh", "-p", "22", "web"]);
+    let route = fields(&argv, None).expect("a route").route;
+    assert_eq!(
+        (route.port, route.words()),
+        (Some(22), words(&["-p", "22", "--", "web"]))
+    );
+    assert_eq!(
+        fields(&words(&["ssh", "web"]), None).unwrap().route.port,
+        None
+    );
+    let mut to = serde_json::json!({});
+    r.typed_route_kept(
+        &words(&[
+            "ssh", "-J", "bastion", "-i", "/k/id", "-F", "/c/conf", "web",
+        ]),
+        &mut to,
+    );
+    assert_eq!(
+        to,
+        serde_json::json!({"jump": "bastion", "identity_file": "/k/id", "config_file": "/c/conf"})
+    );
+}

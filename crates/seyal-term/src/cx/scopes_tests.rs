@@ -931,3 +931,20 @@ fn an_unusable_context_is_a_reason_in_the_pill_not_a_row() {
     assert!(titles(&app).contains(&said), "{:?}", titles(&app));
     assert_eq!(app.filtered[app.selected]["title"], "fine");
 }
+
+#[test]
+fn a_context_whose_name_cannot_be_shown_is_no_row_of_the_pill() {
+    let contexts = json!({"contexts": [
+        {"name": "pr\u{200b}od", "current": true}, {"name": "fine"}]});
+    let mut app = palette();
+    typing(&mut app, "k8s ");
+    app.cx_answered("kube.contexts", &contexts);
+    assert_eq!(titles(&app)[0], "fine", "{:?}", titles(&app));
+    assert!(
+        titles(&app)
+            .iter()
+            .any(|t| t.contains("characters that cannot be shown")),
+        "{:?}",
+        titles(&app)
+    );
+}

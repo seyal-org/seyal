@@ -269,6 +269,7 @@ fn hop_rows(app: &App, host: &Host) -> Vec<Row> {
     view::hosts(app)
         .into_iter()
         .filter(|h| h.id != host.id && h.label.to_lowercase().starts_with(&typed))
+        .filter(|h| !h.readdressed)
         .filter_map(|h| {
             let hop = hop_of(app, &h);
             (!hops.contains(&hop.as_str())).then(|| {

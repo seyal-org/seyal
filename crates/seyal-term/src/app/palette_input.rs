@@ -320,7 +320,10 @@ impl App {
         } else if !keep {
             self.selected = palette_rows::first_selectable(&rows);
         }
-        if self.scopes.unselected.as_deref() == Some(self.query.as_str()) {
+        if [&self.scopes.unselected, &self.scopes.untold]
+            .iter()
+            .any(|query| query.as_deref() == Some(self.query.as_str()))
+        {
             self.selected = rows.len();
         }
         self.filtered = rows;

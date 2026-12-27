@@ -34,7 +34,9 @@ impl Runtime {
             let hosts = self.rx().hosts.locked();
             ssh_text::suggested_name(&read.host, |n| hosts.profiles.iter().any(|x| x.label == n))
         };
-        let saved_host_id = match self.saved_matches(&destination(&read), true).as_slice() {
+        // A label names a host where a name is typed, never inside a command ssh reads itself.
+        let by_label = !read.command;
+        let saved_host_id = match self.saved_matches(&destination(&read), by_label).as_slice() {
             [(id, ..)] => Some(id.clone()),
             _ => None,
         };

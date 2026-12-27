@@ -456,7 +456,9 @@ fn a_typed_host_shows_not_saved_and_can_be_removed() {
 
 #[test]
 fn saving_a_typed_host_forgets_it_once_the_host_is_added() {
-    let mut app = opened_with(Stub::default().with("host.typed_list", typed()));
+    let entry = json!({"enabled": true, "hosts": [{"id": "t1", "display": "deploy@10.0.4.40",
+        "user": "deploy", "host": "10.0.4.40", "replay": true, "last_ms": 5}]});
+    let mut app = opened_with(Stub::default().with("host.typed_list", entry));
     named(&mut app, NamedKey::Tab);
     enter(&mut app, ModifiersState::empty());
     let want = json!({"view": "manage", "new_host": true, "text": "deploy@10.0.4.40"});
@@ -469,6 +471,68 @@ fn saving_a_typed_host_forgets_it_once_the_host_is_added() {
         acts(&app).last(),
         Some(&("host.typed_remove".into(), json!({"id": "t1"})))
     );
+}
+
+/// New Host gets every field of the remembered route, and the entry stays unless the saved host
+/// goes exactly that way.
+#[test]
+fn save_as_host_carries_the_remembered_route_field_by_field() {
+    let entry = |config: Value| {
+        json!({"enabled": true, "hosts": [{"id": "t1", "display": "db", "host": "db",
+            "user": "deploy", "port": 22, "jump": "bastion", "identity_file": "/k y/id",
+            "config_file": config, "replay": true, "last_ms": 5}]})
+    };
+    let saved = |port: Value| {
+        json!([{"host_id": "h9", "label": "db", "host": "db", "user": "deploy", "port": port,
+            "identity_file": "/k y/id", "proxy_jump": "bastion"}])
+    };
+    for (config, port, removed, text) in [
+        (
+            json!("/c/work.conf"),
+            json!(22),
+            false,
+            "ssh -p 22 -l deploy -i '/k y/id' -J bastion -F /c/work.conf db",
+        ),
+        (
+            Value::Null,
+            Value::Null,
+            false,
+            "ssh -p 22 -l deploy -i '/k y/id' -J bastion db",
+        ),
+        (
+            Value::Null,
+            json!(22),
+            true,
+            "ssh -p 22 -l deploy -i '/k y/id' -J bastion db",
+        ),
+    ] {
+        let mut app = opened_with(Stub::default().with("host.typed_list", entry(config)));
+        named(&mut app, NamedKey::Tab);
+        enter(&mut app, ModifiersState::empty());
+        assert_eq!(acts(&app)[0].1["text"], text);
+        let stub = app.cx.quick.stub.as_mut().expect("stub");
+        stub.replies.insert("host.list".into(), Ok(saved(port)));
+        app.apply_events(json!([{"seq": 9_000, "kind": "host.added", "data": {"host_id": "h9"}}]));
+        let gone = acts(&app).iter().any(|(n, _)| n == "host.typed_remove");
+        assert_eq!(gone, removed, "{text}");
+        // Core reads the line back as these very fields.
+        let read = app.call("host.read_address", json!({"text": text}));
+        assert_eq!(
+            (
+                &read["port"],
+                &read["user"],
+                &read["jump"],
+                &read["identity_file"]
+            ),
+            (
+                &json!(22),
+                &json!("deploy"),
+                &json!("bastion"),
+                &json!("/k y/id")
+            ),
+            "{read}"
+        );
+    }
 }
 
 #[test]

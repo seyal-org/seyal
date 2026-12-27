@@ -445,3 +445,41 @@ fn a_typed_chip_says_why_it_is_only_likely_under_the_pointer() {
         Some("10.0.4.40, likely: read from the command, not confirmed")
     );
 }
+
+#[test]
+fn save_as_host_from_the_chip_carries_the_route_and_a_port_of_22() {
+    let (mut app, _) = window();
+    set_row(
+        &mut app,
+        json!({"identity": {"typed": {"destination": "web", "port": 22, "replay": true,
+            "plain": false, "jump": "bastion", "config_file": "/c/work.conf"}}}),
+    );
+    assert!(press_chip(&mut app));
+    pick(&mut app, "Save as Host\u{2026}");
+    let shown = app.cx.request.clone().expect("request");
+    assert_eq!(
+        shown.text.as_deref(),
+        Some("ssh -p 22 -J bastion -F /c/work.conf web")
+    );
+    // A typed 22 opens again as typed.
+    let (mut app, _) = window();
+    set_row(
+        &mut app,
+        json!({"identity": {"typed": {"destination": "web", "port": 22, "replay": true,
+            "plain": true}}}),
+    );
+    assert!(press_chip(&mut app));
+    pick(&mut app, "New Pane Here");
+    assert_eq!(
+        asked(&app).last().expect("asked").1["text"],
+        "ssh -p 22 web"
+    );
+}
+
+#[test]
+fn a_cleaned_destination_is_copied_but_never_saved_or_opened() {
+    let (mut app, _) = window();
+    typed(&mut app, "we\u{200b}b", None, None);
+    assert!(press_chip(&mut app));
+    assert_eq!(labels(&app), ["Copy Address"]);
+}

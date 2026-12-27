@@ -844,7 +844,8 @@ fn return_never_opens_another_machine_than_one_typed_in_full() {
             ("deploy@10.0.4.41", "h41"),
             ("10.0.4.41", "h41"),
         ] {
-            let app = open(text, true);
+            let mut app = open(text, true);
+            config_read(&mut app);
             assert_eq!(chosen(&app), Target::Host(host.into()), "{text} {pill}");
         }
         // Some letters of names still take the first match.
@@ -1093,7 +1094,8 @@ fn a_typed_user_that_differs_in_any_way_never_selects_the_host() {
         let app = open(&fleet, text);
         assert_eq!(chosen(&app), Target::Connect(text.into()), "{text}");
     }
-    let app = open(&fleet, "root@H.Example");
+    let mut app = open(&fleet, "root@H.Example");
+    config_read(&mut app);
     assert_eq!(chosen(&app), Target::Host("h1".into()));
     // A config host.
     let mut app = opened_with(Stub::default());
@@ -1396,6 +1398,11 @@ fn tab_reaches_every_control_of_a_card_with_no_row() {
 // ---------------------------------------------------------------- names and lengths
 
 /// The card, or the `SSH` pill, with `text` typed and read.
+/// The config read a search starts answers: a name in another case is taken only then.
+fn config_read(app: &mut App) {
+    answer(app, IMPORT_DRY_RUN, json!({"candidates": []}));
+}
+
 fn typed_into(stub: Stub, pill: bool, text: &str) -> App {
     let mut app = opened_with(ssh_pill(stub));
     if pill {

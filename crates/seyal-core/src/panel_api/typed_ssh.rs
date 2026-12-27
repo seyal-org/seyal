@@ -369,6 +369,28 @@ mod tests {
     }
 
     #[test]
+    fn a_typed_port_of_22_stays_apart_from_none() {
+        let port = |line: &str| to(line).map(|d| d.2);
+        assert_eq!(port("ssh -p 22 web"), Some(Some(22)));
+        assert_eq!(port("ssh web"), Some(None));
+    }
+
+    /// A pasted command runs as written, so a saved host's label says nothing about it.
+    #[test]
+    fn a_command_is_never_read_as_the_host_labelled_by_its_destination() {
+        let rt = crate::runtime::Runtime::new();
+        let web = saved(&rt, "web", "10.0.0.2", None);
+        let picked = |text: &str| {
+            rt.call("host.read_address", json!({"text": text})).unwrap()["saved_host_id"].clone()
+        };
+        assert_eq!(picked("web"), web);
+        for line in ["ssh -l deploy web", "ssh -p 22 web", "ssh web"] {
+            assert_eq!(picked(line), Value::Null, "{line}");
+        }
+        assert_eq!(picked("ssh -l deploy 10.0.0.2"), web);
+    }
+
+    #[test]
     fn a_saved_host_is_picked_exactly_else_only_when_one_differs_in_case() {
         let rt = crate::runtime::Runtime::new();
         let upper = saved(&rt, "Db", "10.0.0.1", None);

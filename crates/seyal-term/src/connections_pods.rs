@@ -130,6 +130,8 @@ pub(super) fn status_of(word: &str) -> Status {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct PageRow {
     pub name: String,
+    /// The name shown is the pod's own; a cleaned one is never put in a command.
+    pub usable: bool,
     pub status: String,
     pub rest: String,
 }
@@ -154,8 +156,8 @@ pub(super) fn page_rows(value: &Value, now: i64) -> (Vec<PageRow>, u64) {
         .flatten()
         .take(MAX_ROWS)
         .filter_map(|pod| {
-            let name = crate::app::panels::name(pod["name"].as_str()?);
-            if name.is_empty() {
+            let name = plain(pod["name"].as_str()?, 255);
+            if name.is_empty() || name.chars().count() > 253 {
                 return None;
             }
             let status = plain(pod["status"].as_str().unwrap_or("Unknown"), 48);
@@ -179,6 +181,7 @@ pub(super) fn page_rows(value: &Value, now: i64) -> (Vec<PageRow>, u64) {
                 parts.push(age_words(&age));
             }
             Some(PageRow {
+                usable: crate::app::panels::intact(pod, &["name"]),
                 name,
                 status,
                 rest: parts.join(" \u{b7} "),

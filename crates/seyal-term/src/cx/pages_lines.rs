@@ -149,6 +149,15 @@ fn key_lines(app: &App) -> Vec<Line> {
             list.omitted
         ))));
     }
+    if list.unshown > 0 {
+        lines.push(Line::new(Body::Quiet(format!(
+            "{} not listed: a path holds characters that cannot be shown",
+            match list.unshown {
+                1 => "1 key is".to_owned(),
+                n => format!("{n} keys are"),
+            }
+        ))));
+    }
     if list.path_omitted {
         lines.push(Line::new(Body::Quiet(PATH_OMITTED.to_owned())));
     }

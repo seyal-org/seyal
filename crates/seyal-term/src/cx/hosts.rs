@@ -30,13 +30,15 @@ pub(in crate::app) struct HostEntry {
 }
 
 fn parse_entry(host: &Value) -> Option<HostEntry> {
+    // Opened by its id, which must be as written; the rest is shown cleaned, and a name or
+    // address cleaning changed is never matched or copied into another host (`Host::renamed`).
     let id = crate::app::panels::name(host["host_id"].as_str()?);
-    let name = crate::app::panels::name(host["host"].as_str()?);
+    let name = crate::app::panels::plain(host["host"].as_str()?, 255);
     let destination = match host["user"].as_str().filter(|u| !u.is_empty()) {
-        Some(user) => format!("{}@{name}", crate::app::panels::name(user)),
+        Some(user) => format!("{}@{name}", crate::app::panels::plain(user, 255)),
         None => name.clone(),
     };
-    let label = crate::app::panels::name(host["label"].as_str().unwrap_or(""));
+    let label = crate::app::panels::plain(host["label"].as_str().unwrap_or(""), 255);
     let link = match host["state"].as_str() {
         Some("connected") => Link::Connected,
         Some("failed" | "auth_failed") => match host["error"]["code"].as_str() {
@@ -49,7 +51,7 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
     let text = |key: &str| {
         host[key]
             .as_str()
-            .map(crate::app::panels::name)
+            .map(|s| crate::app::panels::plain(s, 255))
             .filter(|s| !s.is_empty())
     };
     Some(HostEntry {
@@ -63,7 +65,7 @@ fn parse_entry(host: &Value) -> Option<HostEntry> {
             .into_iter()
             .flatten()
             .filter_map(Value::as_str)
-            .map(crate::app::panels::name)
+            .map(|s| crate::app::panels::plain(s, 255))
             .filter(|t| !t.is_empty())
             .take(8)
             .collect(),
@@ -136,6 +138,10 @@ pub(in crate::app) struct Host {
     pub last_end: Option<Ended>,
     /// Imported from an OpenSSH config, which keeps applying.
     pub follows_config: bool,
+    /// The label shown is not the label saved: no typed text is this host's name.
+    pub renamed: bool,
+    /// The same for its host or user: no typed text is its address, and it is no jump choice.
+    pub readdressed: bool,
     /// The parts of the address.
     pub host: String,
     pub user: Option<String>,
@@ -153,21 +159,23 @@ fn parse_one(row: &Value) -> Option<Host> {
     };
     let end = &row["last_end"];
     let last_end = end["reason"].as_str().map(|reason| Ended {
-        reason: crate::app::panels::name(reason),
+        reason: crate::app::panels::plain(reason, 64),
         at_ms: end["at_ms"].as_u64().unwrap_or(0),
         pane: crate::app::panels::name(end["pane"].as_str().unwrap_or("")),
     });
     Some(Host {
         address,
-        host: crate::app::panels::name(row["host"].as_str().unwrap_or("")),
+        host: crate::app::panels::plain(row["host"].as_str().unwrap_or(""), 255),
         user: row["user"]
             .as_str()
-            .map(crate::app::panels::name)
+            .map(|user| crate::app::panels::plain(user, 255))
             .filter(|user| !user.is_empty()),
         port: port.and_then(|p| u16::try_from(p).ok()).unwrap_or(22),
         env: environment_tag::parse(&row["environment_label"]),
         last_end,
         follows_config: row["ssh_alias"].is_string(),
+        renamed: !crate::app::panels::intact(row, &["label"]),
+        readdressed: !crate::app::panels::intact(row, &["host", "user"]),
         destination: entry.destination,
         id: entry.id,
         label: entry.label,
@@ -329,11 +337,6 @@ pub(in crate::app) fn same_host(a: &str, b: &str) -> bool {
 /// [`same_host`].
 pub(in crate::app) fn same_address(typed: &str, address: &str) -> bool {
     compare(typed, address, same_host)
-}
-
-/// The same address but for the case of its host.
-pub(in crate::app) fn near_address(typed: &str, address: &str) -> bool {
-    compare(typed, address, |a, b| a.to_lowercase() == b.to_lowercase())
 }
 
 fn compare(a: &str, b: &str, host: fn(&str, &str) -> bool) -> bool {

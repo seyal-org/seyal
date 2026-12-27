@@ -366,6 +366,11 @@ fn selected(app: &App) -> Option<Context> {
         .cloned()
 }
 
+/// Whether `context` is the selected one: never an unusable row that only reads like it.
+fn is_here(context: &Context, here: Option<&str>) -> bool {
+    context.unusable.is_none() && here == Some(context.name.as_str())
+}
+
 fn namespace(app: &App, context: &Context) -> String {
     app.cx
         .kube
@@ -681,7 +686,7 @@ fn draw_list(
     for (i, rect) in &at.rows {
         let context = &contexts[*i];
         let [rx, ry, rw, rh] = *rect;
-        let on = here.as_deref() == Some(context.name.as_str());
+        let on = is_here(context, here.as_deref());
         if on {
             scene.shape(super::view::raised_row(*rect, 10.0, colors.dark));
             if ring && focus == Focus::List {
@@ -1164,6 +1169,10 @@ fn run(app: &mut App, act: Act, split: bool) {
     let Some(row) = read.rows.get(pod) else {
         return;
     };
+    if !row.usable {
+        app.failed("Couldn\u{2019}t use that pod", crate::app::panels::UNSHOWN);
+        return;
+    }
     let shown = pods::View {
         context: read.context.clone(),
         namespace: read.namespace.clone(),

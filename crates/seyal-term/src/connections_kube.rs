@@ -114,12 +114,16 @@ impl State {
             .into_iter()
             .flatten()
             .filter_map(|c| {
+                let changed = !super::panels::intact(c, &["name", "cluster", "namespace"]);
                 Some(Context {
                     name: text(&c["name"])?,
                     cluster: text(&c["cluster"]),
                     namespace: text(&c["namespace"]),
                     current: c["current"] == true,
-                    unusable: c["unusable"].as_str().map(|why| plain(why, 200)),
+                    unusable: c["unusable"]
+                        .as_str()
+                        .map(|why| plain(why, 200))
+                        .or_else(|| changed.then(|| super::panels::UNSHOWN.to_owned())),
                 })
             })
             .collect();

@@ -90,7 +90,15 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             .find(|f| id.is_some() && f["forward_id"].as_str() == id)
             .and_then(|f| port_of(f["listen"].as_str()?))
     };
-    for r in rules.as_array().into_iter().flatten().take(64) {
+    // A rule that cannot be saved again as written is not offered.
+    let usable = |r: &&Value| super::panels::intact(r, &["rule_id", "target_host", "label"]);
+    for r in rules
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(usable)
+        .take(64)
+    {
         let kind = text(r, "kind", 16);
         let listen = text(r, "listen", 64);
         let target = match (r["target_host"].as_str(), r["target_port"].as_u64()) {

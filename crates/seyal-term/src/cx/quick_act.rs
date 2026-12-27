@@ -260,15 +260,11 @@ pub(super) fn press_button(app: &mut App, target: &Target, button: Button) {
         }
         (Target::Typed(id) | Target::Fill { id, .. }, Button::Save) => {
             let typed = &app.cx.quick.data.typed;
-            let Some(display) = typed
-                .iter()
-                .find(|t| t.id == *id)
-                .map(|t| t.display.clone())
-            else {
+            let Some(entry) = typed.iter().find(|t| t.id == *id).cloned() else {
                 return;
             };
-            app.cx.quick.saving = Some((id.clone(), display.clone()));
-            save_host(app, &display);
+            app.cx.quick.saving = Some(entry.clone());
+            super::save_remembered(app, &entry);
         }
         _ => {}
     }

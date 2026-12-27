@@ -20,6 +20,22 @@ pub(crate) struct TypedSsh {
     pub replay: bool,
     /// The command said nothing but user, host and port.
     pub plain: bool,
+    /// The rest of the route, for saving it.
+    pub jump: Option<String>,
+    pub identity_file: Option<String>,
+    pub config_file: Option<String>,
+    pub hostname: Option<String>,
+    /// A value is shown cleaned: nothing may be opened or saved from these.
+    pub altered: bool,
+}
+
+/// Shown, and written again only when [`TypedSsh::altered`] is false: never cut.
+fn shown(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|s| s.chars().count() <= 255)
+        .map(|s| super::plain(s, 255))
+        .filter(|s| !s.is_empty())
 }
 
 /// A value that is run again: never cut.
@@ -29,26 +45,42 @@ fn whole(value: &Value) -> Option<String> {
 
 impl TypedSsh {
     pub(super) fn parse(typed: &Value) -> Option<Self> {
+        let altered = !super::intact(
+            typed,
+            &[
+                "destination",
+                "user",
+                "jump",
+                "identity_file",
+                "config_file",
+                "hostname",
+            ],
+        );
         let typed_id = typed["typed_id"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 64)
             .map(str::to_owned);
         let user = match typed["user"].as_str().filter(|user| !user.is_empty()) {
             // Without the user it would be another sign-in, so the whole address goes.
-            Some(_) => Some(whole(&typed["user"])?),
+            Some(_) => Some(shown(&typed["user"])?),
             None => None,
         };
         Some(Self {
             typed_id,
             replay: typed["replay"] != false,
             plain: typed["plain"] == true,
-            destination: whole(&typed["destination"])?,
+            destination: shown(&typed["destination"])?,
+            altered,
             user,
             port: typed["port"]
                 .as_u64()
                 .and_then(|port| u16::try_from(port).ok())
                 .filter(|port| *port > 0),
             saved_label: opt(&typed["saved_label"], 64),
+            jump: whole(&typed["jump"]),
+            identity_file: whole(&typed["identity_file"]),
+            config_file: whole(&typed["config_file"]),
+            hostname: whole(&typed["hostname"]),
         })
     }
 }

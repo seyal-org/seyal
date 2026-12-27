@@ -5,6 +5,7 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use super::super::hosts::{self, Host, effect_words, matches_fields, spoken, trouble_short};
+use super::super::quick::{Held, Named, Target, held_elsewhere, resolve};
 use super::{App, Column, Frame, Hit, Page, Typed, UiRect, UiScene, Width, current_hosts};
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
@@ -274,44 +275,54 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
     preferred(app, &lines(app))
 }
 
-/// Among `lines` as drawn: under a search, the host the text names exactly, else the best
+/// Among `lines` as drawn: under a search, what the text names ([`resolve`]), else the best
 /// match wherever its group sits (the first drawn among equals), since Return connects to it.
 /// Else the first host or typed host, else the first header.
 fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
     let query = app.cx.view.query.trim();
-    let lower = query.to_lowercase();
-    // A name or an address that differs from the text only in case. Asked only when nothing is
-    // the text itself.
-    let other_case = |line: &Line| match line {
-        Line::Host(h) => {
-            h.label.to_lowercase() == lower && !hosts::another_user(query, h.user.as_deref())
-                || h.host.to_lowercase() == lower
-                || hosts::near_address(query, &h.address)
-        }
-        Line::Typed(t) => hosts::near_address(query, &t.display),
-        _ => false,
-    };
-    let rank = |line: &Line| -> Option<u8> {
-        match line {
-            Line::Host(h) => {
-                if h.label == query && !hosts::another_user(query, h.user.as_deref())
-                    || hosts::same_address(query, &h.address)
-                    || hosts::same_host(query, &h.host)
-                {
-                    return Some(0);
-                }
-                hosts::matches(h, query).map(|rank| rank + 1)
-            }
-            Line::Typed(t) if hosts::same_address(query, &t.display) => Some(0),
-            // A typed host has no name: it ranks as a saved one matched by its address.
-            Line::Typed(t) => matches_fields(&[&t.display], query).map(|rank| rank + 4),
-            _ => None,
-        }
-    };
     let rows = || {
         lines
             .iter()
             .filter(|l| !matches!(cursor_of(l), None | Some(Cursor::Header(_))))
+    };
+    if !query.is_empty() {
+        // Over everything held, not the lines a page draws: config hosts and contexts are
+        // not listed here, so a text that names one picks nothing.
+        let (config, kube, reading) = held_elsewhere(app);
+        let held = Held {
+            hosts: &app.cx.view.data.hosts,
+            typed: &app.cx.view.data.typed,
+            config,
+            kube,
+        };
+        let line_of = |target: &Target| {
+            rows()
+                .find(|line| match (line, target) {
+                    (Line::Host(h), Target::Host(id)) => h.id == *id,
+                    (Line::Typed(t), Target::Typed(id) | Target::Fill { id, .. }) => t.id == *id,
+                    _ => false,
+                })
+                .and_then(cursor_of)
+        };
+        match resolve(&held, query, None) {
+            Named::One { near: true, .. } if reading => return None,
+            Named::One { target, .. } => return line_of(&target),
+            Named::Several => return None,
+            Named::No => {}
+        }
+        // An address typed in full that no host equals selects nothing: Return connects to the
+        // selected row, and must not reach another machine.
+        if query.contains(['@', '.', ':']) || query.starts_with('[') {
+            return None;
+        }
+    }
+    let rank = |line: &Line| -> Option<u8> {
+        match line {
+            Line::Host(h) => hosts::matches(h, query),
+            // A typed host has no name: it ranks as a saved one matched by its address.
+            Line::Typed(t) => matches_fields(&[&t.display], query).map(|rank| rank + 3),
+            _ => None,
+        }
     };
     let best = if query.is_empty() {
         None
@@ -320,20 +331,6 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
             .filter_map(|line| Some((rank(line)?, line)))
             .min_by_key(|(rank, _)| *rank)
     };
-    // An address typed in full that no host equals selects nothing: Return connects to the
-    // selected row, and must not reach another machine.
-    let full = query.contains(['@', '.', ':']) || query.starts_with('[');
-    if best.is_none_or(|(rank, _)| rank != 0) && !query.is_empty() {
-        // Without the text itself, one name that differs only in case counts; two or more
-        // select nothing.
-        let mut close = rows().filter(|line| other_case(line));
-        if let Some(one) = close.next() {
-            return close.next().is_none().then(|| cursor_of(one)).flatten();
-        }
-        if full {
-            return None;
-        }
-    }
     best.and_then(|(_, line)| cursor_of(line))
         .or_else(|| rows().find_map(cursor_of))
         .or_else(|| lines.iter().find_map(cursor_of))

@@ -45,6 +45,8 @@ pub(super) struct KeyList {
     pub dir: String,
     pub keys: Vec<KeyRow>,
     pub omitted: usize,
+    /// Keys whose path cannot be used as written.
+    pub unshown: usize,
     /// Keys a saved host's SSH config names with a path too long to list.
     pub path_omitted: bool,
     pub agents: Vec<AgentLine>,
@@ -110,10 +112,16 @@ fn agent_line(agent: &Value) -> AgentLine {
 }
 
 pub(super) fn parse_list(reply: &Value) -> KeyList {
+    let mut unshown = 0;
     let keys = reply["keys"]
         .as_array()
         .into_iter()
         .flatten()
+        .filter(|key| {
+            let usable = crate::app::panels::intact(key, &["file"]);
+            unshown += usize::from(!usable);
+            usable
+        })
         .filter_map(|key| {
             let file = crate::app::panels::path(key["file"].as_str()?);
             let kind = key["type"].as_str().map(|k| panels::plain(k, 24));
@@ -143,6 +151,7 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
     KeyList {
         dir: home_relative(&panels::plain(reply["dir"].as_str().unwrap_or(""), 200)),
         keys,
+        unshown,
         omitted: reply["omitted"].as_u64().unwrap_or(0) as usize,
         path_omitted: reply["hosts"].as_array().into_iter().flatten().any(|host| {
             host["identity_files_omitted"].as_u64().unwrap_or(0) > 0

@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use super::hosts::hosts_from;
+use super::quick::Route;
 use super::{A11Y_CHIP_MENU, App, Overlay, UiRect, UiScene, contains, panels};
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::{chrome, kit, menu_glyphs, tokens};
@@ -82,9 +83,16 @@ fn item(label: &str, does: Does, mark: Mark) -> Item {
 struct Typed {
     user: Option<String>,
     host: String,
-    port: u16,
+    /// The port typed; none typed is not the same as 22 typed.
+    port: Option<u16>,
     /// The pane's own remembered route, when it can be run again as it was.
     route: Option<String>,
+    jump: Option<String>,
+    identity_file: Option<String>,
+    config_file: Option<String>,
+    hostname: Option<String>,
+    /// The line held more than a saved host can.
+    lost: bool,
     /// The line was nothing but user, host and port.
     plain: bool,
 }
@@ -98,18 +106,31 @@ impl Typed {
         }
     }
 
-    /// `[user@]host[:port]`, the port only when it is not 22.
-    fn with_port(&self) -> String {
-        if self.port == 22 {
-            return self.address();
+    /// Every field of where it goes; the port as typed.
+    fn fields(&self) -> Route<'_> {
+        Route {
+            user: self.user.as_deref(),
+            host: &self.host,
+            port: self.port,
+            jump: self.jump.as_deref(),
+            identity_file: self.identity_file.as_deref(),
+            config_file: self.config_file.as_deref(),
+            hostname: self.hostname.as_deref(),
         }
+    }
+
+    /// `[user@]host[:port]`, the port only when one was typed.
+    fn with_port(&self) -> String {
+        let Some(port) = self.port else {
+            return self.address();
+        };
         let user = self.user.as_ref().map(|u| format!("{u}@"));
         let host = if self.host.contains(':') {
             format!("[{}]", self.host)
         } else {
             self.host.clone()
         };
-        format!("{}{host}:{}", user.unwrap_or_default(), self.port)
+        format!("{}{host}:{port}", user.unwrap_or_default())
     }
 }
 
@@ -285,26 +306,36 @@ impl App {
         let row = self.panels.pane_metadata(pane)?;
         let typed = row.typed_ssh.as_ref()?;
         let name = panels::plain(row.identity.typed.as_deref()?, 64);
+        let mut items = vec![
+            item("Save as Host\u{2026}", Does::SaveAsHost, Mark::Plus),
+            item("New Pane Here", Does::NewPaneTyped, Mark::Prompt),
+            item("Copy Address", Does::CopyAddress, Mark::Copy),
+        ];
+        // A cleaned value is shown and copied as text, never opened or saved.
+        let own_route = typed.typed_id.is_some() && typed.replay;
+        if typed.altered {
+            items.retain(|i| match i.does {
+                Does::SaveAsHost => false,
+                Does::NewPaneTyped => own_route,
+                _ => true,
+            });
+        }
         Some(Menu {
             pane: pane.to_owned(),
             anchor,
             caption: format!("{name} (likely)"),
-            items: vec![
-                item("Save as Host\u{2026}", Does::SaveAsHost, Mark::Plus),
-                item("New Pane Here", Does::NewPaneTyped, Mark::Prompt),
-                item("Copy Address", Does::CopyAddress, Mark::Copy),
-            ],
+            items,
             footer: Some(TYPED_NOTE),
             selected: 0,
             typed: Some(Typed {
-                user: typed
-                    .user
-                    .as_deref()
-                    .map(|u| crate::app::panels::name(u).trim().to_owned()),
-                host: crate::app::panels::name(&typed.destination)
-                    .trim()
-                    .to_owned(),
-                port: typed.port.unwrap_or(22),
+                user: typed.user.as_deref().map(|u| u.trim().to_owned()),
+                host: typed.destination.trim().to_owned(),
+                port: typed.port,
+                jump: typed.jump.clone(),
+                identity_file: typed.identity_file.clone(),
+                config_file: typed.config_file.clone(),
+                hostname: typed.hostname.clone(),
+                lost: !typed.replay,
                 route: typed.typed_id.clone().filter(|_| typed.replay),
                 plain: typed.plain && typed.typed_id.is_none(),
             }),
@@ -534,8 +565,7 @@ impl App {
         match does {
             Does::SaveAsHost => {
                 if let Some(typed) = &menu.typed {
-                    self.cx_ask(json!({"view": "manage", "new_host": true,
-                        "text": typed.with_port()}));
+                    super::quick::save_route(self, &typed.fields(), typed.lost);
                 }
             }
             Does::NewPaneTyped => {
@@ -570,10 +600,12 @@ impl App {
         match &typed.route {
             Some(id) => params["typed_id"] = json!(id),
             // `host:port` is not something ssh reads: the port goes as its option.
-            None if typed.plain && typed.port != 22 => {
-                params["text"] = json!(format!("ssh -p {} {}", typed.port, typed.address()));
+            None if typed.plain => {
+                params["text"] = json!(match typed.port {
+                    Some(port) => format!("ssh -p {port} {}", typed.address()),
+                    None => typed.address(),
+                });
             }
-            None if typed.plain => params["text"] = json!(typed.address()),
             None => return self.cx_ask(json!({"view": "quick", "text": typed.with_port()})),
         }
         self.hook_action("remote.open_typed", params);
