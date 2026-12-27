@@ -1459,6 +1459,20 @@ mod exact;
 /// Names told apart, lengths and pastes.
 #[path = "quick_list_names_tests.rs"]
 mod names;
+/// The remembered entry goes after saving only when the host keeps its route: an imported host
+/// keeps its alias, not the address the alias resolves to.
+#[test]
+fn an_imported_host_keeps_a_remembered_alias_and_not_its_address() {
+    let row = json!({"host_id": "w", "label": "web", "host": "10.0.0.9", "ssh_alias": "web"});
+    let entry = |host: &str| {
+        let list = json!({"enabled": true, "hosts": [
+            {"id": "t1", "display": host, "host": host, "replay": true, "last_ms": 5}]});
+        rows::typed_from(&list).remove(0)
+    };
+    assert!(entry("web").all_kept_by(&row));
+    assert!(!entry("10.0.0.9").all_kept_by(&row));
+}
+
 /// The config read in pages.
 #[path = "quick_list_pages_tests.rs"]
 mod pages;

@@ -138,11 +138,24 @@ impl Route<'_> {
         format!("{line} {}", quoted(self.host))
     }
 
-    /// Whether the saved host of a `host.list` row goes exactly this way.
+    /// Whether the saved host of a `host.list` row goes exactly this way. One imported from a
+    /// config goes through its alias: that alias as written, never the address it resolves to,
+    /// and only from the file ssh reads by itself.
     pub(in crate::app) fn is_saved_as(&self, row: &Value) -> bool {
+        let by_itself = || {
+            let home = std::env::var("HOME").ok();
+            let default = home.map(|h| format!("{}/.ssh/config", h.trim_end_matches('/')));
+            row["source"]
+                .as_str()
+                .is_none_or(|file| Some(file) == default.as_deref())
+        };
+        let target = match row["ssh_alias"].as_str() {
+            Some(alias) => by_itself().then_some(alias),
+            None => row["host"].as_str(),
+        };
         self.config_file.is_none()
             && self.hostname.is_none()
-            && row["host"].as_str() == Some(self.host)
+            && target == Some(self.host)
             && row["user"].as_str() == self.user
             && row["port"].as_u64() == self.port.map(u64::from)
             && row["identity_file"].as_str() == self.identity_file

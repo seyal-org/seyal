@@ -119,7 +119,7 @@ pub(in crate::app) fn typed_host<'a>(
         .typed_ssh
         .as_ref()
         .filter(|_| row.saved_host.is_none())?;
-    if typed.altered || typed.other_options || !typed.replay {
+    if !typed.routed || typed.altered || typed.other_options || !typed.replay {
         return None;
     }
     let route = Route {

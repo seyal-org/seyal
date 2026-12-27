@@ -60,7 +60,7 @@ fn saved_pane_matching_uses_profile_identity_and_ad_hoc_matching_is_unambiguous(
          "saved_host":{"id":"h1","label":"old alpha","endpoint":"me@alpha.example"}},
         // Its own typed route is the saved one.
         {"pane":"only-one","title":"t",
-         "identity":{"typed":{"destination":"solo.example"}}},
+         "identity":{"typed":{"destination":"solo.example","replay":true}}},
         // The same words shown, but no typed route: not a match.
         {"pane":"by-words","title":"t","host":"solo.example"},
         // 22 typed where no port is saved, another user, a jump, an option no host keeps.
@@ -274,4 +274,50 @@ fn turning_broadcast_on_over_a_protected_pane_asks_with_the_pane_named() {
     );
     let plain = json!({"broadcast": true, "tab": "t1"});
     assert!(!app.ask_protected_broadcast("tab.broadcast", &plain));
+}
+
+/// A host imported from the config goes through its alias: the alias as written is that host,
+/// the address it resolves to is another way there.
+#[test]
+fn a_typed_ssh_is_on_an_imported_host_only_by_its_alias() {
+    let list = json!([
+        {"host_id":"w","label":"web","host":"10.0.0.9","ssh_alias":"web"},
+        {"host_id":"f","label":"far","host":"10.0.0.8","ssh_alias":"far","source":"/srv/team/config"}
+    ]);
+    let typed = |pane: &str, typed: serde_json::Value| {
+        let mut typed = typed;
+        typed["replay"] = json!(true);
+        json!({"pane": pane, "title": "t", "identity": {"typed": typed}})
+    };
+    let rows = crate::app::panels::pane_rows(&json!({"rows": [
+        typed("address", json!({"destination":"10.0.0.9"})),
+        typed("alias", json!({"destination":"web"})),
+        typed("case", json!({"destination":"Web"})),
+        typed("user", json!({"destination":"web","user":"me"})),
+        typed("key", json!({"destination":"web","identity_file":"/k"})),
+        // Plain `ssh far` reads the default file, not the one `far` came from.
+        typed("far", json!({"destination":"far"})),
+    ]}));
+    let mut hosts = hosts_from(&list);
+    attach_panes(&mut hosts, &rows);
+    let on = |at: usize| -> Vec<&str> { hosts[at].panes.iter().map(|p| p.pane.as_str()).collect() };
+    assert_eq!(on(0), ["alias"]);
+    assert!(on(1).is_empty(), "{:?}", on(1));
+}
+
+/// A service from before `replay` says too little of the route for any saved host to claim it.
+#[test]
+fn a_row_that_does_not_say_replay_is_no_hosts_pane() {
+    let list = json!([{"host_id":"h7","label":"solo","host":"solo.example"}]);
+    for replay in [serde_json::Value::Null, json!("true")] {
+        let mut typed = json!({"destination":"solo.example","saved_label":"solo"});
+        if !replay.is_null() {
+            typed["replay"] = replay.clone();
+        }
+        let rows = crate::app::panels::pane_rows(&json!({"rows": [
+            {"pane":"old","title":"t","identity":{"typed": typed}}]}));
+        let mut hosts = hosts_from(&list);
+        attach_panes(&mut hosts, &rows);
+        assert!(hosts[0].panes.is_empty(), "{replay}");
+    }
 }
