@@ -6,7 +6,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap},
     io::{Read, Seek, SeekFrom},
     sync::Arc,
     time::{Duration, Instant},
@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::{Meta, manifest::redact, req_str, sanitize};
 use crate::{
-    agent::{Report, ReportDetails, State, valid_name},
+    agent::{Agent, Report, ReportDetails, State, valid_name},
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, screen_text},
 };
@@ -134,36 +134,51 @@ impl Runtime {
         }
         {
             let mut a = self.agents.locked();
-            if a.contains_key(to) {
-                return Err(err("conflict", format!("agent {to} already exists")));
-            }
-            let mut ag = a
-                .remove(from)
-                .ok_or_else(|| err("not_found", format!("no agent {from}")))?;
-            ag.name = to.to_string();
-            a.insert(to.to_string(), ag);
-            for c in a.values_mut().filter(|c| c.parent.as_deref() == Some(from)) {
-                c.parent = Some(to.to_string());
-            }
-            // A grant's agent keeps belonging to the grant under its new name (F09): renaming
-            // is not a way out of revocation. (Lock order: agents, then tokens; nothing takes
-            // them the other way round.)
-            for list in self.st.tokens.locked().owned.values_mut() {
-                for e in list.iter_mut().filter(|e| e.0 == "agent" && e.1 == from) {
-                    e.1 = to.to_string();
-                }
-            }
-            // The record and what packs keep under the name move before anyone can look the agent
-            // up again: mail delivered to the new name is never lost under the old one's.
-            self.x_inner(|i| {
-                if let Some(v) = i.per.remove(from) {
-                    i.per.insert(to.to_string(), v);
-                }
-            });
-            self.packs.on_agent_renamed(self, from, to);
+            self.rename_agent_locked(&mut a, from, to)?;
         }
         self.emit("agent.renamed", json!({"from": from, "to": to}));
         Ok(json!({"agent": to, "was": from}))
+    }
+
+    /// Moves an agent's full identity while its registry lock is held. The caller owns the
+    /// agents lock so no report can see the new name before its per-agent state and pack data.
+    pub(crate) fn rename_agent_locked(
+        &self,
+        agents: &mut HashMap<String, Agent>,
+        from: &str,
+        to: &str,
+    ) -> Result<(), ErrorBody> {
+        if agents.contains_key(to) {
+            return Err(err("conflict", format!("agent {to} already exists")));
+        }
+        let mut agent = agents
+            .remove(from)
+            .ok_or_else(|| err("not_found", format!("no agent {from}")))?;
+        agent.name = to.to_string();
+        agents.insert(to.to_string(), agent);
+        for child in agents
+            .values_mut()
+            .filter(|child| child.parent.as_deref() == Some(from))
+        {
+            child.parent = Some(to.to_string());
+        }
+        self.x_inner(|inner| {
+            if let Some(per) = inner.per.remove(from) {
+                inner.per.insert(to.to_string(), per);
+            }
+        });
+        // A grant's agent keeps belonging to the grant under its new name (F09): renaming is not
+        // a way out of revocation. Agents -> ext.inner -> tokens is the documented lock order.
+        for list in self.st.tokens.locked().owned.values_mut() {
+            for entry in list
+                .iter_mut()
+                .filter(|entry| entry.0 == "agent" && entry.1 == from)
+            {
+                entry.1 = to.to_string();
+            }
+        }
+        self.packs.on_agent_renamed(self, from, to);
+        Ok(())
     }
 
     fn x_meta(self: &Arc<Self>, p: &Value) -> CallResult {

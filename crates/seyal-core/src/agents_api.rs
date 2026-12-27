@@ -1051,18 +1051,20 @@ impl Runtime {
                     .launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?
                     .argv;
                 let placed = self.place_agent(&a.name, &argv, &a.place)?;
+                #[cfg(test)]
+                self.checkpoint_agent_start_after_place(&placed.session);
                 let (sid, pane) = (placed.session, placed.pane);
+                let _starting = self.reserve_agent_start(&sid);
                 let now = Instant::now();
-                // Detection may have recorded this program between its start and here. The one
-                // that was started on purpose is the record; the guess goes. Read before the
-                // agents lock is taken: detection takes these two locks in the other order.
-                let detected = self.observed_agents.locked().get(&sid).cloned();
-                // The guess ends like any other agent, before the new record shares its session.
-                let replaced = detected.filter(|n| self.finish_agent(n, &sid, "replaced").is_ok());
-                // Re-check the name where we insert; a concurrent start loses and cleans up.
+                // Decide occupancy through publication, following the shared lock order.
+                let mut observed = self.observed_agents.locked();
                 let mut agents = self.agents.locked();
-                if agents.contains_key(&a.name) {
+                if agents
+                    .get(&a.name)
+                    .is_some_and(|existing| existing.session != sid)
+                {
                     drop(agents);
+                    drop(observed);
                     match &pane {
                         Some(p) => {
                             let _ = self.call_implied(
@@ -1074,51 +1076,76 @@ impl Runtime {
                     }
                     return Err(err("conflict", format!("agent {} already exists", a.name)));
                 }
-                let parent = match &own {
-                    Some(c) => Some(crate::pane_env::add_pane_agent(
-                        &mut agents,
-                        &c.pane,
-                        &c.session,
-                    )),
-                    None => a.parent,
-                };
-                agents.insert(
-                    a.name.clone(),
-                    Agent {
-                        name: a.name.clone(),
-                        kind: a.kind,
-                        pane,
-                        session: sid.clone(),
-                        parent,
-                        role: a.role,
-                        lifetime: a.lifetime,
-                        report: None,
-                        submission_generation: 0,
-                        report_generation: 0,
-                        submission_report: None,
-                        submission_seq: 0,
-                        awaiting_reported_idle: false,
-                        reported_work: None,
-                        completion_emitted: false,
-                        provider_session: None,
-                        transcript: None,
-                        created: now,
-                        state_since: now,
-                        observed_work_ended: None,
-                        last_state: State::Unknown,
-                        last_display_state: State::Unknown,
-                        last_wait: None,
-                        wait_since: now,
-                        turn_record: Default::default(),
-                        conversation: Default::default(),
-                    },
-                );
-                drop(agents); // agent_json takes the same lock
-                if let Some(n) = replaced {
-                    self.observed_agents.locked().remove(&sid);
+                // Pane reports can create an unindexed record. Promote any provisional record
+                // for this exact session in place so reports and approval facts stay on the same
+                // occupant. The session reservation prevents a discovery insert racing this.
+                let occupant = agents
+                    .values()
+                    .find(|agent| agent.session == sid)
+                    .map(|agent| agent.name.clone());
+                if let Some(old_name) = &occupant {
+                    if old_name != &a.name {
+                        self.rename_agent_locked(&mut agents, old_name, &a.name)?;
+                    }
+                    let agent = agents
+                        .get_mut(&a.name)
+                        .ok_or_else(|| err("conflict", "the pane occupant changed"))?;
+                    agent.kind = a.kind.clone();
+                    agent.pane = pane.clone();
+                    agent.parent = own
+                        .as_ref()
+                        .map(|caller| caller.name.clone())
+                        .or_else(|| a.parent.clone());
+                    agent.role = a.role.clone();
+                    agent.lifetime = a.lifetime;
+                } else {
+                    let parent = match &own {
+                        Some(c) => Some(crate::pane_env::add_pane_agent(
+                            &mut agents,
+                            &c.pane,
+                            &c.session,
+                        )),
+                        None => a.parent.clone(),
+                    };
+                    agents.insert(
+                        a.name.clone(),
+                        Agent {
+                            name: a.name.clone(),
+                            kind: a.kind,
+                            pane,
+                            session: sid.clone(),
+                            parent,
+                            role: a.role,
+                            lifetime: a.lifetime,
+                            report: None,
+                            submission_generation: 0,
+                            report_generation: 0,
+                            submission_report: None,
+                            submission_seq: 0,
+                            awaiting_reported_idle: false,
+                            reported_work: None,
+                            completion_emitted: false,
+                            provider_session: None,
+                            transcript: None,
+                            created: now,
+                            state_since: now,
+                            observed_work_ended: None,
+                            last_state: State::Unknown,
+                            last_display_state: State::Unknown,
+                            last_wait: None,
+                            wait_since: now,
+                            turn_record: Default::default(),
+                            conversation: Default::default(),
+                        },
+                    );
+                }
+                observed.remove(&sid);
+                drop(agents); // the new name and its Core / pack state become visible together.
+                drop(observed);
+                if let Some(old_name) = occupant.filter(|old| old != &a.name) {
                     self.emit(
                         "agent.removed",
-                        json!({"agent": n, "source": "observed", "replaced_by": a.name}),
+                        json!({"agent": old_name, "replaced_by": a.name}),
                     );
                 }
                 self.emit("agent.started", json!({"agent": a.name}));

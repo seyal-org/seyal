@@ -54,12 +54,20 @@ fn link_target() -> (std::path::PathBuf, Vec<&'static str>) {
 
 /// A launcher link the shipped manifest knows by name, the way installers lay out their launchers.
 fn known_program_link(dir: &std::path::Path) -> std::path::PathBuf {
-    let link = dir.join("claude");
+    named_program_link(dir, "claude")
+}
+
+fn named_program_link(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let link = dir.join(name);
     std::os::unix::fs::symlink(link_target().0, &link).unwrap();
     link
 }
 
 fn known_program_argv(link: &std::path::Path) -> serde_json::Value {
+    program_argv(link)
+}
+
+fn program_argv(link: &std::path::Path) -> serde_json::Value {
     let mut argv = vec![link.to_str().unwrap()];
     argv.extend(link_target().1);
     json!(argv)
@@ -69,14 +77,22 @@ fn known_program_argv(link: &std::path::Path) -> serde_json::Value {
 fn an_agent_started_through_a_link_is_detected_by_its_link_name_and_dropped_with_its_session() {
     let rt = Runtime::new();
     // The agent is started through a link, the way installers lay out their launchers: the real
-    // file has another name, the name it is run under is `claude`.
+    // file has another name, the name it is run under is `zeta`.
     let dir = crate::test_support::unique_dir("autodetect-link");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = known_program_link(&dir);
+    let link = named_program_link(&dir, "zeta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {
+            "command": [link.to_string_lossy()],
+            "process_names": ["zeta"],
+        }}}).to_string()}),
+    )
+    .expect("load the synthetic detection kind");
     let sid = rt
         .call(
             "session.create",
-            json!({"argv": known_program_argv(&link), "cols": 80, "rows": 24}),
+            json!({"argv": program_argv(&link), "cols": 80, "rows": 24}),
         )
         .expect("session")["session"]
         .as_str()
@@ -127,7 +143,15 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
     let rt = Runtime::new();
     let dir = crate::test_support::unique_dir("autodetect-mail");
     std::fs::create_dir_all(&dir).unwrap();
-    let link = known_program_link(&dir);
+    let link = named_program_link(&dir, "zeta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {
+            "command": [link.to_string_lossy()],
+            "process_names": ["zeta"],
+        }}}).to_string()}),
+    )
+    .expect("load the synthetic detection kind");
     // macOS sh needs interactive job control to take the terminal back from a stopped job.
     // A second foreground job keeps the shell alive and lets it reap the first job when killed.
     let mut argv = vec![
@@ -290,6 +314,235 @@ fn an_agent_started_on_a_known_program_is_not_detected_a_second_time() {
     );
     let names: Vec<String> = rt.agents.locked().keys().cloned().collect();
     assert_eq!(names, ["helper"]);
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn a_forced_start_and_discovery_publication_race_shares_one_session() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        thread,
+    };
+
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "agents.detect_interval_ms", "value": 60_000}),
+    )
+    .expect("slow background detection for a manually gated sweep");
+    let dir = crate::test_support::unique_dir("autodetect-start-race");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = named_program_link(&dir, "zeta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {
+            "command": [link.to_string_lossy()],
+            "process_names": ["zeta"],
+        }}}).to_string()}),
+    )
+    .expect("load the synthetic detection kind");
+    let anchor = rt
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .expect("create a real anchor pane")["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (start_entered_tx, start_entered_rx) = mpsc::channel();
+    let (start_release_tx, start_release_rx) = mpsc::channel();
+    let start_release_rx = Arc::new(Mutex::new(start_release_rx));
+    *rt.agent_start_after_place.lock().unwrap() = Some(Arc::new({
+        let start_release_rx = start_release_rx.clone();
+        move |session| {
+            start_entered_tx.send(session.to_owned()).unwrap();
+            start_release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .expect("release explicit start after discovery inserts its record");
+        }
+    }));
+    let start_rt = rt.clone();
+    let start = thread::spawn(move || {
+        start_rt.call(
+            "agent.start",
+            json!({
+                "name": "purposeful",
+                "kind": "zeta",
+                "argv": program_argv(&link),
+                "placement": "split",
+                "anchor": anchor,
+            }),
+        )
+    });
+    let session = start_entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("explicit start reached the post-placement checkpoint");
+
+    let (detect_entered_tx, detect_entered_rx) = mpsc::channel();
+    let (detect_release_tx, detect_release_rx) = mpsc::channel();
+    let detect_release_rx = Arc::new(Mutex::new(detect_release_rx));
+    *rt.agent_detect_after_insert.lock().unwrap() = Some(Arc::new({
+        let detect_release_rx = detect_release_rx.clone();
+        move |detected_session, name| {
+            detect_entered_tx
+                .send((detected_session.to_owned(), name.to_owned()))
+                .unwrap();
+            detect_release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .expect("release sweep after explicit start inspects the pending mapping");
+        }
+    }));
+    let detect_rt = rt.clone();
+    let detect = thread::spawn(move || sweep(&detect_rt));
+    let (detected_session, detected_name) = detect_entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("discovery inserted an observed record for the explicit session");
+    assert_eq!(detected_session, session);
+    assert!(detected_name.starts_with("zeta-"), "{detected_name}");
+    let pane = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|pane| pane.session == session)
+        .map(|pane| pane.id.clone())
+        .expect("the explicit session has a pane");
+    rt.call(
+        "pane.report",
+        json!({"pane": pane, "state": "blocked", "message": "wait for review"}),
+    )
+    .expect("a pane report attaches to the same provisional occupant");
+    start_release_tx.send(()).unwrap();
+    let started = start
+        .join()
+        .expect("agent.start thread did not panic")
+        .expect("explicit start completes while discovery publication is gated");
+    assert_eq!(started["session"], session);
+
+    detect_release_tx.send(()).unwrap();
+    detect.join().expect("discovery sweep did not panic");
+    let records = rt
+        .agents
+        .locked()
+        .values()
+        .filter(|agent| agent.session == session)
+        .map(|agent| agent.name.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        records,
+        ["purposeful"],
+        "explicit identity wins: {records:?}"
+    );
+    assert!(!rt.observed_agents.locked().contains_key(&session));
+    assert_eq!(rt.agent_of_session(&session).as_deref(), Some("purposeful"));
+    assert_eq!(
+        rt.call("agent.get", json!({"agent": "purposeful"}))
+            .expect("explicit agent remains addressable")["report"]["state"],
+        "blocked",
+        "the report on the provisional same-session record survives promotion"
+    );
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
+fn a_pane_report_record_is_promoted_without_losing_its_report() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        thread,
+    };
+
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "agents.detect_interval_ms", "value": 60_000}),
+    )
+    .expect("slow background detection while the explicit start is gated");
+    let dir = crate::test_support::unique_dir("pane-report-start-race");
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = named_program_link(&dir, "zeta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {"zeta": {
+            "command": [link.to_string_lossy()],
+            "process_names": ["zeta"],
+        }}}).to_string()}),
+    )
+    .expect("load the synthetic agent kind");
+    let anchor = rt
+        .call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+        .expect("create a real anchor pane")["pane"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    *rt.agent_start_after_place.lock().unwrap() = Some(Arc::new({
+        let release_rx = release_rx.clone();
+        move |session| {
+            entered_tx.send(session.to_owned()).unwrap();
+            release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .expect("release explicit start after the pane reports");
+        }
+    }));
+    let start_rt = rt.clone();
+    let start = thread::spawn(move || {
+        start_rt.call(
+            "agent.start",
+            json!({
+                "name": "purposeful",
+                "kind": "zeta",
+                "argv": program_argv(&link),
+                "placement": "split",
+                "anchor": anchor,
+            }),
+        )
+    });
+    let session = entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("explicit start reached the post-placement checkpoint");
+    let pane = rt
+        .model
+        .locked()
+        .panes
+        .iter()
+        .find(|pane| pane.session == session)
+        .map(|pane| pane.id.clone())
+        .expect("the explicit session has a pane");
+    rt.call(
+        "pane.report",
+        json!({"pane": pane, "state": "blocked", "message": "wait for review"}),
+    )
+    .expect("the pane creates an unindexed provisional report record");
+    release_tx.send(()).unwrap();
+    let started = start
+        .join()
+        .expect("agent.start thread did not panic")
+        .expect("explicit start promotes the pane record");
+    assert_eq!(started["session"], session);
+    let records = rt
+        .agents
+        .locked()
+        .values()
+        .filter(|agent| agent.session == session)
+        .map(|agent| agent.name.clone())
+        .collect::<Vec<_>>();
+    assert_eq!(records, ["purposeful"]);
+    assert_eq!(rt.agent_of_session(&session).as_deref(), Some("purposeful"));
+    assert_eq!(
+        rt.call("agent.get", json!({"agent": "purposeful"}))
+            .expect("the promoted explicit record retains the report")["report"]["state"],
+        "blocked"
+    );
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);
 }

@@ -3,7 +3,7 @@
 
 use crate::sync::LockExt;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, atomic::Ordering},
     time::{Duration, Instant},
@@ -188,6 +188,10 @@ pub struct Runtime {
     save_hold: std::sync::atomic::AtomicBool,
     #[cfg(test)]
     save_entered: std::sync::atomic::AtomicBool,
+    #[cfg(test)]
+    pub(crate) agent_start_after_place: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    #[cfg(test)]
+    pub(crate) agent_detect_after_insert: Mutex<Option<Arc<dyn Fn(&str, &str) + Send + Sync>>>,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
     /// Packs moved onto hooks (`packs::hooks`).
@@ -195,6 +199,8 @@ pub struct Runtime {
     /// The administrator device policy, read once at construction (`device_policy`).
     pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
     last_auto_detect: Mutex<Instant>,
+    /// Sessions an explicit agent start has placed but not yet published as an agent.
+    agent_starting_sessions: Mutex<HashSet<String>>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
@@ -601,11 +607,16 @@ impl Runtime {
             save_hold: std::sync::atomic::AtomicBool::new(false),
             #[cfg(test)]
             save_entered: std::sync::atomic::AtomicBool::new(false),
+            #[cfg(test)]
+            agent_start_after_place: Mutex::new(None),
+            #[cfg(test)]
+            agent_detect_after_insert: Mutex::new(None),
             session_wake: Mutex::new(None),
             screens: Default::default(),
             packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone(), pack_files),
             device_policy,
             last_auto_detect: Mutex::new(Instant::now()),
+            agent_starting_sessions: Mutex::new(HashSet::new()),
             detect_names: Mutex::new(HashMap::new()),
             observed_agents: Mutex::new(HashMap::new()),
             timeline: Mutex::default(),
@@ -802,6 +813,40 @@ impl Runtime {
             .clone();
         if let Some(hook) = hook {
             hook(self, point, pid);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn checkpoint_agent_start_after_place(&self, session: &str) {
+        let hook = self
+            .agent_start_after_place
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(session);
+        }
+    }
+
+    pub(crate) fn reserve_agent_start(&self, session: &str) -> AgentStartReservation<'_> {
+        self.agent_starting_sessions
+            .locked()
+            .insert(session.to_owned());
+        AgentStartReservation {
+            sessions: &self.agent_starting_sessions,
+            session: session.to_owned(),
+        }
+    }
+
+    #[cfg(test)]
+    fn checkpoint_agent_detect_after_insert(&self, session: &str, name: &str) {
+        let hook = self
+            .agent_detect_after_insert
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(session, name);
         }
     }
 
@@ -1294,7 +1339,7 @@ impl Runtime {
                 .collect()
         };
 
-        for sid in sessions {
+        'session_sweep: for sid in sessions {
             if registered.contains(&sid) {
                 continue;
             }
@@ -1319,6 +1364,14 @@ impl Runtime {
                     for kind in manifest.manifest.kinds.keys() {
                         if found.as_deref() == Some(kind.as_str()) {
                             let agent_name = format!("{}-{:x}", kind, fg as u32);
+                            // An explicit start reserves this session from its placement return
+                            // through publication. Hold the reservation set while publishing the
+                            // observed map and record so a start cannot see one without the other.
+                            let starting = self.agent_starting_sessions.locked();
+                            if starting.contains(&sid) {
+                                continue 'session_sweep;
+                            }
+                            let mut observed = self.observed_agents.locked();
                             let mut agents = self.agents.locked();
                             // One record per occupant: a session that already holds an agent (a
                             // manual start, a hook's registration) is that agent. A second record
@@ -1331,6 +1384,7 @@ impl Runtime {
                                 break;
                             }
                             detected.insert(sid.clone(), agent_name.clone());
+                            let inserted = !agents.contains_key(&agent_name);
                             if !agents.contains_key(&agent_name) {
                                 let now = Instant::now();
                                 let pane = self
@@ -1371,7 +1425,12 @@ impl Runtime {
                                         conversation: Default::default(),
                                     },
                                 );
-                                drop(agents);
+                            }
+                            observed.insert(sid.clone(), agent_name.clone());
+                            drop(agents);
+                            drop(observed);
+                            drop(starting);
+                            if inserted {
                                 self.emit(
                                     "agent.detected",
                                     json!({
@@ -1384,6 +1443,8 @@ impl Runtime {
                                         "evidence": "process_name",
                                     }),
                                 );
+                                #[cfg(test)]
+                                self.checkpoint_agent_detect_after_insert(&sid, &agent_name);
                             }
                             break;
                         }
@@ -1417,6 +1478,9 @@ impl Runtime {
         }
         let gone: Vec<(String, String)> = {
             let mut observed = self.observed_agents.locked();
+            let agents = self.agents.locked();
+            detected
+                .retain(|sid, name| agents.get(name).is_some_and(|agent| agent.session == *sid));
             let gone = observed
                 .iter()
                 .filter(|(_, name)| !detected.values().any(|n| n == *name))
@@ -1438,6 +1502,17 @@ impl Runtime {
                 }),
             );
         }
+    }
+}
+
+pub(crate) struct AgentStartReservation<'a> {
+    sessions: &'a Mutex<HashSet<String>>,
+    session: String,
+}
+
+impl Drop for AgentStartReservation<'_> {
+    fn drop(&mut self) {
+        self.sessions.locked().remove(&self.session);
     }
 }
 
