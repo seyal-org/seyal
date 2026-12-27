@@ -51,6 +51,7 @@ fn the_frame_asks_the_worker_and_draws_loading_then_old_until_answered() {
         names(&first),
         [
             "token.list",
+            "connections.environments",
             "host.list",
             "forward.rule_list",
             "forward.list"
@@ -75,7 +76,7 @@ fn the_frame_asks_the_worker_and_draws_loading_then_old_until_answered() {
     let mut again = out(&app);
     assert_eq!(
         names(&again),
-        ["token.list", "host.list"],
+        ["token.list", "connections.environments", "host.list"],
         "bulk not tried again"
     );
     let shown = now(&app);
@@ -84,7 +85,7 @@ fn the_frame_asks_the_worker_and_draws_loading_then_old_until_answered() {
         "{shown:?}"
     );
     assert_eq!(shown.last().unwrap(), UPDATING);
-    again[1].1 = json!({"error": {"code": "busy", "message": "the service is busy"}});
+    again[2].1 = json!({"error": {"code": "busy", "message": "the service is busy"}});
     answer(&mut app, again);
     let shown = now(&app);
     assert!(
@@ -111,7 +112,7 @@ fn a_service_that_lists_every_host_is_asked_twice_not_twice_per_host() {
     };
     let mut all = rows(rules_one(), "h1");
     all.extend(rows(rules_two(), "h2"));
-    reads[2].1 = Value::Array(all);
+    reads[3].1 = Value::Array(all);
     answer(&mut app, reads);
     assert!(out(&app).is_empty(), "nothing asked per host");
     let shown = now(&app);

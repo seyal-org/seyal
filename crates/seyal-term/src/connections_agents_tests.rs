@@ -29,7 +29,7 @@ fn rows_are_the_live_grants_reaching_the_host_with_what_they_may_do_and_for_how_
     assert_eq!(count_for(&list(), "h1"), 3);
     assert_eq!(count_for(&list(), "h2"), 3);
     assert_eq!(count_for(&list(), "h9"), 1);
-    let rows = host_rows(&list(), "h1", "me", NOW);
+    let rows = host_rows(&list(), "h1", "me", false, NOW);
     assert_eq!(rows.len(), 3, "{rows:?}");
     assert_eq!(rows[0].label, "deploy bot");
     assert_eq!(
@@ -54,7 +54,7 @@ fn grant_text_is_cleaned_for_drawing_and_stopped_by_its_exact_id() {
     let list = json!([{"token_id":"T1 ","label":"bad\u{1b}[31m\nname",
         "hosts":["h\u{1b}9"], "kube_contexts":[long], "expires":NOW+60,
         "revoked":false, "active":true}]);
-    let groups = page_groups(&list, &[], false, NOW);
+    let groups = page_groups(&list, &[], None, false, NOW);
     assert_eq!(groups.len(), 2);
     for group in &groups {
         for row in &group.rows {
@@ -72,7 +72,7 @@ fn names_that_differ_only_in_case_are_different_hosts_and_contexts() {
         "active":true,"remote":{"hosts":"listed","kube_contexts":"listed",
         "host_families":["exec"],"kube_families":["kube.read"],"host_connects":true}}]);
     assert_eq!(count_for(&list, "h1"), 0);
-    let groups = page_groups(&list, &[("h1", "web", "")], false, NOW);
+    let groups = page_groups(&list, &[("h1", "web", "", false)], None, false, NOW);
     let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
     assert_eq!(
         titles,
@@ -86,7 +86,7 @@ fn names_that_differ_only_in_case_are_different_hosts_and_contexts() {
 
 #[test]
 fn hosts_that_could_not_be_read_are_not_called_gone() {
-    let groups = page_groups(&list(), &[], true, NOW);
+    let groups = page_groups(&list(), &[], None, true, NOW);
     assert!(
         groups
             .iter()

@@ -89,6 +89,12 @@ fn assemble(
         Ok(grants) => (data.grants, data.grants_known) = (grants, true),
         Err(e) => data.grants_problem = Some(super::super::unread("what agents can reach", &e)),
     }
+    // What is read stands until it is read again; with no answer nothing is known.
+    if let Ok(reply) = call("connections.environments", json!({}))
+        && let Some(protection) = agents::Protection::parse(&reply)
+    {
+        data.protection = Some(protection);
+    }
     let list = match call("host.list", json!({})) {
         Ok(list) => list,
         Err(e) => {
@@ -109,6 +115,9 @@ fn assemble(
             address: more.map(|h| h.host.clone()).unwrap_or_default(),
             connected: entry.link == Link::Connected,
             failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
+            protected: more
+                .and_then(|h| h.env.as_ref())
+                .is_some_and(|env| env.protected),
         });
         if !listed.contains(&entry.id) {
             continue;
@@ -186,7 +195,7 @@ fn read_records(app: &mut App) {
         let per_host = state.per_host;
         state.round = Some(Round {
             n,
-            out: if per_host { 2 } else { 4 },
+            out: if per_host { 3 } else { 5 },
             parts: Vec::new(),
             per_host: false,
             todo: Vec::new(),
@@ -194,6 +203,7 @@ fn read_records(app: &mut App) {
         per_host
     };
     ask(app, "token.list", json!({}), n);
+    ask(app, "connections.environments", json!({}), n);
     ask(app, "host.list", json!({}), n);
     if !per_host {
         ask(app, "forward.rule_list", json!({}), n);

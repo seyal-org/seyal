@@ -43,6 +43,8 @@ struct Grant {
     /// It may check, connect or disconnect a host.
     connects: bool,
     protected: bool,
+    /// The service says it may not reach protected targets.
+    unprotected: bool,
     expires: Option<u64>,
     /// The service said what it reaches; else the words are what may be.
     sure: bool,
@@ -145,6 +147,7 @@ fn parse(grant: &Value) -> Option<Grant> {
         kube_families,
         connects,
         protected: grant["protected"] == true,
+        unprotected: grant["protected"] == false,
         expires: grant["expires"].as_u64(),
         sure,
     })
@@ -170,6 +173,40 @@ pub(super) fn count_reaching(list: &Value) -> usize {
         .iter()
         .filter(|g| reaches(&g.hosts) || reaches(&g.contexts))
         .count()
+}
+
+// ---------------------------------------------------------------- protected targets
+
+/// What is known of the protected targets, as the labels apply now (the switch included).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Protection {
+    /// Protection is on.
+    on: bool,
+    /// The contexts whose label is protected.
+    contexts: Vec<String>,
+}
+
+impl Protection {
+    /// From a `connections.environments` answer; `None` when it says nothing, so that nothing
+    /// is guessed.
+    pub(super) fn parse(reply: &Value) -> Option<Self> {
+        let on = reply["protection"].as_bool()?;
+        let mut seen: Vec<&str> = Vec::new();
+        let mut contexts = Vec::new();
+        // The first label that lists a context is its label, as Core takes it.
+        for label in reply["labels"].as_array()? {
+            let named = label["contexts"].as_array().into_iter().flatten();
+            for context in named.filter_map(Value::as_str) {
+                if !seen.contains(&context) {
+                    seen.push(context);
+                    if label["protected"] == true {
+                        contexts.push(context.to_owned());
+                    }
+                }
+            }
+        }
+        Some(Self { on, contexts })
+    }
 }
 
 // ---------------------------------------------------------------- the page's words
@@ -242,8 +279,34 @@ impl Grant {
         listed(&picked, "look at its connection only")
     }
 
-    /// `Can …`, or `May …`, then what else is true of the grant.
-    fn row(&self, words: &str, also: Option<&str>, now: u64) -> Row {
+    /// What Core refuses this grant on protected targets, of what its row names: commands and
+    /// uploads on a protected host, everything on the pods of a protected context. Opening
+    /// panes, forwards and downloads are not refused.
+    fn refused(&self, on_hosts: bool, on_contexts: bool) -> Option<String> {
+        if !self.unprotected {
+            return None;
+        }
+        let host = |family: &str| on_hosts && self.host_families.iter().any(|f| f == family);
+        let pods = self.kube_families.iter().any(|f| f.starts_with("kube."));
+        let refused: Vec<&str> = [
+            ("commands", host("exec")),
+            ("uploads", host("copy")),
+            ("pods", on_contexts && pods),
+        ]
+        .into_iter()
+        .filter_map(|(what, held)| held.then_some(what))
+        .collect();
+        let what = match refused.as_slice() {
+            [] => return None,
+            [one] => (*one).to_owned(),
+            [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        };
+        Some(format!("{what} not on Protected"))
+    }
+
+    /// `Can …`, or `May …`, then what else is true of the grant. `guarded` says whether the
+    /// row stands for protected hosts, and protected contexts.
+    fn row(&self, words: &str, also: Option<&str>, guarded: (bool, bool), now: u64) -> Row {
         let mut letters = words.chars();
         let first = letters.next().map(|c| c.to_ascii_uppercase());
         let mut detail: String = first.into_iter().chain(letters).collect();
@@ -251,6 +314,7 @@ impl Grant {
             .into_iter()
             .map(str::to_owned)
             .chain(self.protected.then(|| "allowed on Protected".to_owned()))
+            .chain(self.refused(guarded.0, guarded.1))
             .chain(self.expires.map(|expires| left_words(expires, now)))
         {
             detail.push_str(&format!(" \u{b7} {more}"));
@@ -262,35 +326,45 @@ impl Grant {
         }
     }
 
-    fn host_row(&self, user: &str, also: Option<&str>, now: u64) -> Row {
+    fn host_row(&self, user: &str, also: Option<&str>, guarded: bool, now: u64) -> Row {
         let words = format!("{} {}", self.can(), self.on_hosts(user));
-        self.row(&words, also, now)
+        self.row(&words, also, (guarded, false), now)
     }
 
-    fn context_row(&self, now: u64) -> Row {
+    fn context_row(&self, guarded: bool, now: u64) -> Row {
         let words = format!("{} {}", self.can(), self.on_contexts());
-        self.row(&words, None, now)
+        self.row(&words, None, (false, guarded), now)
     }
 }
 
 /// The rows of one host's tab: the grants that reach it, those that reach every host saying so.
-pub(super) fn host_rows(list: &Value, host_id: &str, user: &str, now: u64) -> Vec<Row> {
+pub(super) fn host_rows(
+    list: &Value,
+    host_id: &str,
+    user: &str,
+    guarded: bool,
+    now: u64,
+) -> Vec<Row> {
     grants(list)
         .iter()
         .filter(|g| g.hosts.has(host_id))
         .map(|g| {
             let every = (g.hosts == Reach::All).then_some("every host");
-            g.host_row(user, every, now)
+            g.host_row(user, every, guarded, now)
         })
         .collect()
 }
 
-/// The page: the grants that reach everything, then each saved host (`(id, label, user)`), each
+/// A saved host as the page needs it: id, label, user, and whether its label is protected.
+pub(super) type Saved<'a> = (&'a str, &'a str, &'a str, bool);
+
+/// The page: the grants that reach everything, then each saved host, each
 /// context a grant names, and the hosts it names that are not listed. Every live grant that
 /// reaches a host or a context has at least one row.
 pub(super) fn page_groups(
     list: &Value,
-    hosts: &[(&str, &str, &str)],
+    hosts: &[Saved<'_>],
+    protection: Option<&Protection>,
     hosts_unread: bool,
     now: u64,
 ) -> Vec<Group> {
@@ -306,6 +380,8 @@ pub(super) fn page_groups(
             (g.hosts == Reach::All) == on_hosts && (g.contexts == Reach::All) == on_contexts
         })
     };
+    // Whether the groups of everything hold protected targets, when that is known.
+    let on = protection.is_some_and(|p| p.on);
     let both = everywhere(true, true).map(|g| {
         let words = format!(
             "{} {} \u{b7} Kubernetes: {} {}",
@@ -314,26 +390,26 @@ pub(super) fn page_groups(
             g.can(),
             g.on_contexts()
         );
-        g.row(&words, None, now)
+        g.row(&words, None, (on, on), now)
     });
     group(
         "every".into(),
         "Every host and context".into(),
         both.collect(),
     );
-    let rows = everywhere(true, false).map(|g| g.host_row("", None, now));
+    let rows = everywhere(true, false).map(|g| g.host_row("", None, on, now));
     group("every-host".into(), "Every host".into(), rows.collect());
-    let rows = everywhere(false, true).map(|g| g.context_row(now));
+    let rows = everywhere(false, true).map(|g| g.context_row(on, now));
     group(
         "every-context".into(),
         "Every Kubernetes context".into(),
         rows.collect(),
     );
-    for (id, label, user) in hosts {
+    for (id, label, user, guarded) in hosts {
         let rows = all
             .iter()
             .filter(|g| g.hosts.named().iter().any(|n| n == id))
-            .map(|g| g.host_row(user, None, now));
+            .map(|g| g.host_row(user, None, *guarded, now));
         group(format!("host {id}"), (*label).to_owned(), rows.collect());
     }
     let mut contexts: Vec<&String> = all.iter().flat_map(|g| g.contexts.named()).collect();
@@ -343,7 +419,10 @@ pub(super) fn page_groups(
         let rows = all
             .iter()
             .filter(|g| g.contexts.named().contains(context))
-            .map(|g| g.context_row(now));
+            .map(|g| {
+                let guarded = protection.is_some_and(|p| p.contexts.contains(context));
+                g.context_row(guarded, now)
+            });
         let title = format!("Kubernetes: {}", super::panels::plain(context, 253));
         group(format!("context {context}"), title, rows.collect());
     }
@@ -356,7 +435,8 @@ pub(super) fn page_groups(
             .map(|n| super::panels::plain(n, 64))
             .collect();
         (!named.is_empty()).then(|| {
-            let mut row = g.host_row("", None, now);
+            // Nothing is known of the label of a host that is not listed.
+            let mut row = g.host_row("", None, false, now);
             row.detail = format!("{} \u{b7} {}", named.join(", "), row.detail);
             row
         })

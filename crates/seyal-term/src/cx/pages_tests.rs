@@ -214,7 +214,7 @@ fn a_page_lists_every_host_and_a_tab_only_its_own() {
     assert!(none[0].starts_with(NO_FORWARDS), "{none:?}");
     assert_eq!(
         words(&tab(&mut app, "h2", Tab::Agents)),
-        [NO_AGENT.to_owned()]
+        [NO_AGENT.to_owned(), PANES_TOO.to_owned()]
     );
 }
 
@@ -764,6 +764,7 @@ fn nothing_is_contacted_by_opening_a_page() {
         "forward.rule_list",
         "forward.list",
         "token.list",
+        "connections.environments",
         "activity.remote_list",
     ];
     for (name, _) in sent(&app) {

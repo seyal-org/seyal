@@ -60,6 +60,8 @@ pub(in crate::app) const NOTHING_RAN: &str = "Nothing has run on your hosts yet.
 pub(in crate::app) const NO_AGENT: &str = "No agent can reach this host.";
 pub(in crate::app) const NO_AGENT_ANYWHERE: &str =
     "No agent can reach your hosts or Kubernetes contexts.";
+pub(in crate::app) const PANES_TOO: &str =
+    "An agent that can type in a pane can also type in an ssh open there.";
 pub(in crate::app) const STOP: &str = "Stop Access";
 pub(in crate::app) const CALLERS: [&str; 3] = ["Everyone", "Me", "Agents"];
 
@@ -302,6 +304,8 @@ pub(super) struct Host {
     pub connected: bool,
     /// The last connect failed.
     pub failed: bool,
+    /// Its environment label is protected.
+    pub protected: bool,
 }
 
 /// What the records say about hosts, forwards and grants.
@@ -310,6 +314,8 @@ pub(super) struct Data {
     pub hosts: Vec<Host>,
     pub forwards: Vec<(String, Vec<Forward>)>,
     pub grants: Value,
+    /// The protected targets, once the labels were read.
+    pub protection: Option<agents::Protection>,
     /// `token.list` answered at least once; until then nothing is said about who has access.
     pub grants_known: bool,
     /// Why the hosts or forwards, and the grants, shown are not what Core holds now.
@@ -425,9 +431,19 @@ pub(super) fn closed(app: &mut App) {
 pub(super) fn core_event(app: &mut App, event: &Value) {
     wait::connection_ended(app, event);
     let kind = event["kind"].as_str().unwrap_or("");
-    if ["host.", "forward.", "token."]
-        .iter()
-        .any(|prefix| kind.starts_with(prefix))
+    // What is protected may have changed with the settings.
+    let data = &event["data"];
+    let switched = |key: &Value| key == "connections.protection";
+    let labels = kind == "config.reloaded"
+        || kind == "settings.changed"
+            && (switched(&data["key"])
+                || data["keys"]
+                    .as_array()
+                    .is_some_and(|k| k.iter().any(switched)));
+    if labels
+        || ["host.", "forward.", "token."]
+            .iter()
+            .any(|prefix| kind.starts_with(prefix))
     {
         changed(app);
     }

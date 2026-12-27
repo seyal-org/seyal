@@ -73,6 +73,7 @@ fn every_grant_with_remote_reach_has_a_row_in_its_group() {
         format!("bot-ctx, {ON_PODS}"),
         "Hosts no longer saved, heading".to_owned(),
         format!("bot-listed, h9 \u{b7} {RUN}"),
+        PANES.to_owned(),
     ];
     assert_eq!(all, want);
 }
@@ -87,6 +88,7 @@ fn a_hosts_tab_includes_the_grants_that_reach_every_host() {
         [
             format!("bot-both, {ops} \u{b7} every host"),
             format!("bot-hosts, {ops} \u{b7} every host"),
+            PANES.to_owned(),
         ]
     );
 }
@@ -190,6 +192,7 @@ fn an_older_service_is_read_carefully_and_no_grant_is_left_out() {
             "bot-h, May run any command as ops".to_owned(),
             "Kubernetes: dev, heading".to_owned(),
             "bot-k, May look at pods and logs".to_owned(),
+            PANES.to_owned(),
         ]
     );
 }
@@ -228,4 +231,142 @@ fn stopping_a_grant_removes_every_row_it_has() {
     let after = page(&mut app, Page::Agents);
     assert_eq!(after.iter().flat_map(|l| &l.controls).count(), 0);
     assert!(says(&after, NONE));
+}
+
+const PANES: &str = "An agent that can type in a pane can also type in an ssh open there.";
+
+/// One protected and one plain host, and the labels as read.
+fn guarded(tokens: Value, protection: bool) -> App {
+    let mut prod = host("h1", "orders-db", "connected", 0);
+    prod["environment_label"] = json!({"name": "prod", "display": "prod",
+        "protected": protection});
+    let labels = json!({"protection": protection, "labels": [
+        {"name": "prod", "display": "prod", "protected": protection, "contexts": ["prod-eu"]},
+        {"name": "dev", "display": "dev", "protected": false, "contexts": ["dev"]}]});
+    app_with(
+        stub()
+            .with(
+                "host.list",
+                json!([prod, host("h2", "web", "connected", 0)]),
+            )
+            .with("connections.environments", labels)
+            .with("token.list", tokens),
+    )
+}
+
+/// A grant without protected targets says what Core refuses it there, and no more.
+#[test]
+fn a_grant_without_protected_says_what_is_not_allowed_there() {
+    let plain = |id: &str, hosts: &str, contexts: &str, named: Value| {
+        let mut grant = grant(id, hosts, contexts, named);
+        grant["protected"] = json!(false);
+        grant
+    };
+    let mut copies = plain("copy", "listed", "none", json!({"hosts": ["h1"]}));
+    copies["remote"]["host_families"] = json!(["copy"]);
+    let mut forwards = plain("fwd", "listed", "none", json!({"hosts": ["h1"]}));
+    forwards["remote"]["host_families"] = json!(["open_pane", "forward"]);
+    let tokens = json!([
+        plain("all", "all", "all", json!({})),
+        plain("hosts", "all", "none", json!({})),
+        plain(
+            "named",
+            "listed",
+            "listed",
+            json!({"hosts": ["h1", "h2"], "kube_contexts": ["prod-eu", "dev"]})
+        ),
+        copies,
+        forwards,
+    ]);
+    let mut app = guarded(tokens.clone(), true);
+    let all = shown(&page(&mut app, Page::Agents));
+    let line = |start: &str| {
+        all.iter()
+            .filter(|w| w.starts_with(start))
+            .collect::<Vec<_>>()
+    };
+    let ends = |found: &[&String], want: &[&str]| {
+        assert_eq!(found.len(), want.len(), "{found:?}");
+        for (line, want) in found.iter().zip(want) {
+            match *want {
+                "" => assert!(!line.contains("Protected"), "{line}"),
+                want => assert!(line.ends_with(&format!(" \u{b7} {want}")), "{line}"),
+            }
+        }
+    };
+    // Every host and context; h1 (protected), h2; dev, prod-eu (protected).
+    ends(
+        &line("bot-all,"),
+        &["commands, uploads and pods not on Protected"],
+    );
+    ends(
+        &line("bot-hosts,"),
+        &["commands and uploads not on Protected"],
+    );
+    ends(
+        &line("bot-named,"),
+        &[
+            "commands and uploads not on Protected",
+            "",
+            "",
+            "pods not on Protected",
+        ],
+    );
+    ends(&line("bot-copy,"), &["uploads not on Protected"]);
+    // Opening panes and using forwards are not refused there.
+    ends(&line("bot-fwd,"), &[""]);
+    let tab = shown(&tab(&mut app, "h1", Tab::Agents));
+    assert!(
+        tab.iter()
+            .any(|w| w.starts_with("bot-hosts,") && w.ends_with("uploads not on Protected")),
+        "{tab:?}"
+    );
+    // The switch off: nothing is refused, so nothing is said.
+    let mut app = guarded(tokens.clone(), false);
+    let all = words(&page(&mut app, Page::Agents));
+    assert!(!all.iter().any(|w| w.contains("Protected")), "{all:?}");
+    // Labels not read: nothing is guessed for contexts or for the groups of everything.
+    let mut app = guarded(tokens, true);
+    app.cx
+        .pages
+        .0
+        .borrow_mut()
+        .stub
+        .as_mut()
+        .unwrap()
+        .replies
+        .remove("connections.environments");
+    let all = shown(&page(&mut app, Page::Agents));
+    let said = all.iter().filter(|w| w.contains("Protected")).count();
+    assert_eq!(said, 2, "h1's own rows only, as host.list says: {all:?}");
+    // The switch changed elsewhere: it is read again.
+    app.cx.pages.0.borrow_mut().stale = false;
+    super::super::core_event(
+        &mut app,
+        &json!({"kind": "settings.changed", "data": {"key": "connections.protection"}}),
+    );
+    assert!(app.cx.pages.0.borrow().stale);
+}
+
+/// Typing in a pane reaches an ssh open there, whatever the grant's hosts: said on the page and
+/// the tab, also when no grant is listed, and only once the grants are read.
+#[test]
+fn the_page_says_that_typing_in_a_pane_reaches_an_ssh_there() {
+    for tokens in [json!([]), every_kind()] {
+        let mut app = with(tokens);
+        for lines in [
+            page(&mut app, Page::Agents),
+            tab(&mut app, "h2", Tab::Agents),
+        ] {
+            let last = lines.last().expect("a line");
+            assert_eq!(last.words(), PANES);
+            assert!(last.controls.is_empty());
+        }
+        let spoken = accessible(&app, Page::Agents);
+        assert_eq!(spoken.last().expect("spoken").1, PANES);
+    }
+    let mut app = with(json!([]));
+    failing(&app, "token.list");
+    let unread = words(&page(&mut app, Page::Agents));
+    assert!(!unread.contains(&PANES.to_owned()), "{unread:?}");
 }

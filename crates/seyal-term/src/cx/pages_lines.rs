@@ -272,19 +272,24 @@ fn agent_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     let mut lines = Vec::new();
     match only {
         Some(id) => {
-            let user = data.hosts.iter().find(|h| h.id == id);
-            let user = user.map_or("", |h| h.user.as_str());
-            let rows = agents::host_rows(&data.grants, id, user, now);
+            let host = data.hosts.iter().find(|h| h.id == id);
+            let user = host.map_or("", |h| h.user.as_str());
+            let guarded = host.is_some_and(|h| h.protected);
+            let rows = agents::host_rows(&data.grants, id, user, guarded, now);
             lines.extend(rows.into_iter().map(|row| agent_line(id, row)));
         }
         None => {
-            let hosts: Vec<(&str, &str, &str)> = data
+            let hosts: Vec<agents::Saved<'_>> = data
                 .hosts
                 .iter()
-                .map(|h| (h.id.as_str(), h.label.as_str(), h.user.as_str()))
+                .map(|h| {
+                    let (id, label) = (h.id.as_str(), h.label.as_str());
+                    (id, label, h.user.as_str(), h.protected)
+                })
                 .collect();
             let unread = data.hosts_problem.is_some();
-            for group in agents::page_groups(&data.grants, &hosts, unread, now) {
+            let protection = data.protection.as_ref();
+            for group in agents::page_groups(&data.grants, &hosts, protection, unread, now) {
                 lines.push(Line::new(Body::Group(group.title)));
                 let key = group.key;
                 lines.extend(group.rows.into_iter().map(|row| agent_line(&key, row)));
@@ -303,6 +308,10 @@ fn agent_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
             NO_AGENT_ANYWHERE
         };
         lines.push(Line::new(Body::Quiet(words.to_owned())));
+    }
+    // A pane is not a host of a grant: said beside what the grants reach, once they are read.
+    if data.grants_known {
+        lines.push(Line::new(Body::Quiet(PANES_TOO.to_owned())));
     }
     lines
 }
