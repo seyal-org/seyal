@@ -59,6 +59,7 @@ pub(super) fn read_hosts(app: &mut App) {
     {
         app.cx.view.page = Page::All;
     }
+    trim_marks(app);
 }
 
 /// Whether there are hosts to judge by.

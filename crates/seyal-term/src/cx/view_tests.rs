@@ -427,6 +427,8 @@ fn tab_cycles_rail_list_panel() {
             Column::Header(0),
             Column::Header(1),
             Column::Header(2),
+            // The rail's `+` has a stop of its own.
+            Column::Add,
             Column::Rail,
             Column::List
         ]

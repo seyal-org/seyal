@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use winit::event::MouseScrollDelta;
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::*;
@@ -1393,3 +1394,67 @@ fn return_stays_with_the_focused_rule() {
 /// Who can reach hosts and Kubernetes contexts.
 #[path = "pages_agents_tests.rs"]
 mod agents;
+
+#[test]
+fn the_wheel_reaches_the_last_host_of_a_long_list() {
+    let hosts: Vec<Value> = (0..14)
+        .map(|i| host(&format!("h{i}"), &format!("box-{i:02}"), "disconnected", 0))
+        .collect();
+    let mut app = app_with(stub().with("host.list", json!(hosts)));
+    app.overlay = crate::app::Overlay::ConnectionsView;
+    app.cx.view.page = Page::Forwards;
+    let lines = page(&mut app, Page::Forwards);
+    press(&mut app, &lines, NEW_FORWARD);
+    crate::app::cx::view::wheel(&mut app, MouseScrollDelta::LineDelta(0.0, -30.0));
+    assert_eq!(app.cx.pages.0.borrow().scroll, 0.0, "the page stays");
+    let popup = app.cx.pages.0.borrow().popup.clone().expect("hosts");
+    let mut scene = crate::app::gpu::UiScene::default();
+    paint::draw(&app, &mut scene, &lines, AREA, true);
+    assert!(
+        scene.texts().iter().any(|t| t.text == "box-13"),
+        "{popup:?}"
+    );
+}
+
+#[test]
+fn activity_says_when_older_records_are_not_shown() {
+    let mut reply = records();
+    reply["total"] = json!(250);
+    let mut app = app_with(stub().with("activity.remote_list", reply));
+    let shown = words(&page(&mut app, Page::Activity)).join("\n");
+    assert!(shown.contains("Showing the newest 8 of 250"), "{shown}");
+    assert!(text(&mut app, Page::Activity, "nothing-like-this"));
+    let shown = words(&page(&mut app, Page::Activity)).join("\n");
+    assert!(
+        shown.contains("Nothing matches in the newest 8 of 250."),
+        "{shown}"
+    );
+}
+
+#[test]
+fn an_exposed_rule_and_a_far_target_are_said() {
+    let rule = json!([
+        {"rule_id": "r1", "kind": "local", "listen_port": 8080, "target_host": "127.0.0.1",
+         "target_port": 80, "expose": true, "state": "closed"},
+        {"rule_id": "r2", "kind": "reverse", "listen_port": 9000, "target_host": "db.internal",
+         "target_port": 5432, "expose": true, "state": "closed"}
+    ]);
+    let rows = crate::app::connections_forwards::parse_rows(&rule, &json!([]));
+    let words = crate::app::connections_forwards::route_words(&rows[0], "orders-db", "");
+    assert!(words.contains("all interfaces"), "{words}");
+    let drawn = |row| {
+        let mut app = app();
+        app.form = forward_form::edit("h1", "orders-db", row);
+        let mut scene = crate::app::gpu::UiScene::default();
+        forward_form::draw(&app, &mut scene, app.form.as_ref().unwrap(), 1200.0, 800.0);
+        let all: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
+        all.join(" ")
+    };
+    let local = drawn(&rows[0]);
+    assert!(local.contains("all interfaces"), "{local}");
+    assert!(!local.contains("Only this"), "{local}");
+    let reverse = drawn(&rows[1]);
+    assert!(reverse.contains("on db.internal"), "{reverse}");
+    assert!(reverse.contains("all interfaces"), "{reverse}");
+    assert!(!reverse.contains("Only orders-db"), "{reverse}");
+}

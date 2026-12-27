@@ -12,7 +12,7 @@ use std::{
 
 use serde_json::{Value, json};
 use seyal_protocol::ErrorBody;
-use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
+use winit::event::MouseScrollDelta;
 
 use super::quick::Read;
 use super::{
@@ -27,6 +27,8 @@ use crate::app::keyboard;
 mod a11y;
 #[path = "view_data.rs"]
 mod data;
+#[path = "view_input.rs"]
+mod input;
 #[path = "view_list.rs"]
 mod list;
 #[path = "view_menus.rs"]
@@ -37,6 +39,11 @@ mod rail;
 mod sheets;
 pub(super) use data::{need_keys, tick};
 use data::{read_grants, read_hosts, read_labels, read_setting, read_typed};
+pub(super) use input::key;
+use input::primary;
+#[cfg(test)]
+#[path = "reach_tests.rs"]
+mod reach_tests;
 #[cfg(test)]
 #[path = "view_tests.rs"]
 pub(super) mod tests;
@@ -122,6 +129,12 @@ pub(super) enum Column {
     #[default]
     List,
     Panel,
+    /// The rail's `+`.
+    Add,
+    /// A button of the selection bar: `Group…`, then `Label…`.
+    Bar(u8),
+    /// The Recent page's switch.
+    Switch,
     /// A header control: see [`rail::header_stops`].
     Header(u8),
 }
@@ -204,6 +217,8 @@ pub(in crate::app) struct State {
     ring: bool,
     collapsed: BTreeSet<String>,
     first: usize,
+    /// Where the wheel left the rail; `None`: the current section is kept in sight.
+    rail_first: Option<usize>,
     wheel: f32,
     menu: Option<Menu>,
     /// The panel is over the list (narrow windows).
@@ -798,12 +813,33 @@ fn toggle(app: &mut App, key: &str, open: Option<bool>) {
     app.cx.view.marked.retain(|id| !gone.contains(id));
 }
 
+/// Keeps of the hosts selected together those still there and shown.
+fn trim_marks(app: &mut App) {
+    if app.cx.view.marked.is_empty() {
+        return;
+    }
+    let shown = list::hosts_shown(app);
+    app.cx.view.marked.retain(|id| shown.contains(id));
+    if app.cx.view.marked.is_empty() {
+        app.cx.view.anchor = None;
+        leave_bar(app);
+    }
+}
+
+/// The bar is gone with its selection, and so is its place for the keyboard.
+fn leave_bar(app: &mut App) {
+    if matches!(app.cx.view.focus, Column::Bar(_)) && app.cx.view.marked.is_empty() {
+        app.cx.view.focus = Column::List;
+    }
+}
+
 fn set_page(app: &mut App, page: Page) {
     let view = &mut app.cx.view;
     view.page = page;
     view.marked.clear();
     view.anchor = None;
     view.first = 0;
+    view.rail_first = None;
     view.panel_up = false;
     view.error = None;
     view.cursor = None;
@@ -933,205 +969,6 @@ fn step(app: &mut App, down: bool) {
     list::reveal(app);
 }
 
-/// The columns Tab goes round, in order.
-fn columns(app: &App) -> Vec<Column> {
-    let mode = frame(app).mode;
-    let mut out = Vec::new();
-    if mode == Width::Full {
-        out.push(Column::Rail);
-    }
-    out.push(Column::List);
-    if panel_shown(app) && (mode != Width::Narrow || app.cx.view.panel_up) {
-        out.push(Column::Panel);
-    }
-    out.extend((0..rail::stops(app, mode).len()).map(|i| Column::Header(i as u8)));
-    out
-}
-
-fn tab(app: &mut App, back: bool) {
-    let all = columns(app);
-    let at = all
-        .iter()
-        .position(|c| *c == app.cx.view.focus)
-        .unwrap_or(0);
-    let step = if back { all.len() - 1 } else { 1 };
-    app.cx.view.focus = all[(at + step) % all.len()];
-    if app.cx.view.focus == Column::Panel {
-        panel::entered(app, back);
-    }
-}
-
-// ---------------------------------------------------------------- input
-
-/// The platform's command key is held.
-fn primary(app: &App) -> bool {
-    if cfg!(target_os = "macos") {
-        app.modifiers.super_key()
-    } else {
-        app.modifiers.control_key()
-    }
-}
-
-/// A key. False leaves it to the shared keys (Esc closes).
-pub(super) fn key(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
-    let sheet = app
-        .cx
-        .view
-        .menu
-        .is_none()
-        .then(|| cards::key(app, key, text))
-        .flatten();
-    let taken = sheet.unwrap_or_else(|| keyed(app, key, text));
-    panel::sync(app);
-    taken
-}
-
-fn keyed(app: &mut App, key: &WinitKey, text: Option<&str>) -> bool {
-    if app.cx.view.menu.is_some() {
-        menus::key(app, key);
-        return true;
-    }
-    if panel::menu_open(app) {
-        let chorded = app.modifiers.control_key() || app.modifiers.super_key();
-        if !panel::key(app, key)
-            && !chorded
-            && let Some(text) = text
-        {
-            app.cx_text(text);
-        }
-        return true;
-    }
-    let page = app.cx.view.page.clone();
-    if !page.lists_hosts() && app.cx.view.focus == Column::List && pages::key(app, page, key) {
-        return true;
-    }
-    if app.cx.view.focus == Column::Panel && panel::key(app, key) {
-        return true;
-    }
-    let favorite_chord = keyboard::key_chord(key, app.modifiers).as_deref()
-        == Some(app.palette_favorite_key.as_str());
-    if favorite_chord {
-        if let Some(Cursor::Host(id)) = list::cursor(app) {
-            favorite(app, &id);
-        }
-        return true;
-    }
-    let letter = |l: &str| matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case(l));
-    if primary(app) && letter("k") {
-        menus::open_for_cursor(app);
-        return true;
-    }
-    if primary(app) && letter("i") {
-        if matches!(list::cursor(app), Some(Cursor::Host(_))) && panel_shown(app) {
-            app.cx.view.focus = Column::Panel;
-            app.cx.view.ring = true;
-            slide_up(app);
-            panel::focus_address(app);
-        }
-        return true;
-    }
-    let chorded = app.modifiers.control_key() || app.modifiers.super_key();
-    match key {
-        WinitKey::Named(NamedKey::Tab) => {
-            app.cx.view.ring = true;
-            tab(app, app.modifiers.shift_key());
-        }
-        WinitKey::Named(NamedKey::ArrowDown) => arrow(app, true),
-        WinitKey::Named(NamedKey::ArrowUp) => arrow(app, false),
-        WinitKey::Named(side @ (NamedKey::ArrowLeft | NamedKey::ArrowRight)) => {
-            sideways(app, *side == NamedKey::ArrowRight);
-        }
-        WinitKey::Named(NamedKey::Enter) => enter(app),
-        WinitKey::Named(NamedKey::Space) if matches!(app.cx.view.focus, Column::Header(_)) => {
-            enter(app);
-        }
-        WinitKey::Named(NamedKey::Backspace) => {
-            if app.cx.view.query.pop().is_some() {
-                changed(app);
-            }
-        }
-        WinitKey::Named(NamedKey::Escape) => return escape(app),
-        WinitKey::Character(_) | WinitKey::Named(NamedKey::Space) if !chorded => {
-            if let Some(text) = text {
-                app.cx_text(text);
-            }
-        }
-        _ => return false,
-    }
-    true
-}
-
-/// Left and Right: a group header collapses or expands; in the header they move along it.
-fn sideways(app: &mut App, right: bool) {
-    match (app.cx.view.focus, list::cursor(app)) {
-        (Column::List, Some(Cursor::Header(key))) => toggle(app, &key, Some(right)),
-        (Column::Header(at), _) => {
-            let n = rail::stops(app, frame(app).mode).len() as u8;
-            app.cx.view.focus = Column::Header((at + if right { 1 } else { n - 1 }) % n);
-        }
-        _ => {}
-    }
-}
-
-/// Esc goes one step back: the panel, the search, the selection, then (false) the view.
-fn escape(app: &mut App) -> bool {
-    let narrow = frame(app).mode == Width::Narrow;
-    let view = &mut app.cx.view;
-    if narrow && view.panel_up {
-        view.panel_up = false;
-        view.focus = Column::List;
-    } else if !view.query.is_empty() {
-        view.query.clear();
-        view.searching = false;
-        changed(app);
-    } else if view.searching {
-        view.searching = false;
-    } else if !view.marked.is_empty() {
-        view.marked.clear();
-        view.anchor = None;
-    } else {
-        return false;
-    }
-    true
-}
-
-fn arrow(app: &mut App, down: bool) {
-    app.cx.view.ring = true;
-    app.cx.view.held = None;
-    match app.cx.view.focus {
-        Column::Rail => rail::step(app, down),
-        Column::List if app.modifiers.shift_key() => extend(app, down),
-        Column::List => step(app, down),
-        _ => {}
-    }
-}
-
-fn enter(app: &mut App) {
-    match app.cx.view.focus {
-        Column::Header(at) => {
-            let stops = rail::stops(app, frame(app).mode);
-            if let Some(hit) = stops.get(usize::from(at)).cloned() {
-                press(app, hit);
-            }
-        }
-        Column::Rail => app.cx.view.focus = Column::List,
-        _ => {
-            let how = if app.modifiers.alt_key() {
-                How::SplitRight
-            } else if primary(app) {
-                How::NewTab
-            } else {
-                How::Return
-            };
-            if let Some(cursor) = list::cursor(app) {
-                connect(app, &cursor, how);
-            } else if list::waits(app) {
-                app.cx.view.held = Some((app.cx.view.query.clone(), how));
-            }
-        }
-    }
-}
-
 /// The raised surface of a selected row, as the list draws it.
 pub(super) fn raised_row(rect: UiRect, radius: f32, dark: bool) -> crate::app::gpu::UiShape {
     list::raised(rect, radius, dark)
@@ -1180,7 +1017,10 @@ fn press(app: &mut App, hit: Hit) {
         Hit::Search => app.cx.view.focus = Column::List,
         Hit::SearchIcon => app.cx.view.searching = !app.cx.view.searching,
         Hit::Rail(page) => {
+            // A press leaves the rail where it is.
+            let kept = frame(app).rail.map(|r| rail::first(app, r));
             set_page(app, page);
+            app.cx.view.rail_first = kept;
             app.cx.view.focus = Column::List;
         }
         Hit::NewGroup => menus::ask_group(app),
@@ -1321,12 +1161,27 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     let travel = app.cx.view.wheel + lines;
     let whole = travel.trunc();
     app.cx.view.wheel = travel - whole;
-    if app.cx.view.menu.is_some() || cards::wheel(app, delta) || panel::wheel(app, delta) {
+    let whole = whole as isize;
+    // An open menu or list takes the wheel: nothing moves behind it.
+    if app.cx.view.menu.is_some() {
+        menus::scroll(app, whole);
+        return;
+    }
+    if pages::popup_wheel(app, whole) || cards::picker_wheel(app, whole) {
+        return;
+    }
+    let free = !cards::modal(app) && !cards::page_up(app) && !panel::menu_open(app);
+    let pointer = app.logical_pointer();
+    if free && frame(app).rail.is_some_and(|r| contains(r, pointer)) {
+        rail::scroll(app, whole);
+        return;
+    }
+    if cards::wheel(app, delta) || panel::wheel(app, delta) {
         return;
     }
     let page = app.cx.view.page.clone();
     if page.lists_hosts() {
-        list::scroll(app, whole as isize);
+        list::scroll(app, whole);
     } else {
         pages::wheel(app, page, delta);
     }

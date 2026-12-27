@@ -43,6 +43,10 @@ pub(super) enum MenuKind {
     /// The rail, where there is no room for it.
     Pages,
     Group(String),
+    /// Several hosts selected together.
+    Selection(Vec<String>),
+    /// A typed host that is remembered.
+    Typed(String),
 }
 
 /// The open menu.
@@ -53,6 +57,8 @@ pub(super) struct Menu {
     pub at: Option<usize>,
     /// Where the pointer asked for it.
     point: Option<[f32; 2]>,
+    /// The first row that shows, where they do not all fit.
+    first: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -65,6 +71,10 @@ pub(super) enum Act {
     /// `Protected by the … label`, with its link to Settings.
     Protected,
     Page(Page),
+    Group,
+    Label,
+    Save(String),
+    Remove(String),
 }
 
 pub(super) struct Item {
@@ -126,6 +136,15 @@ pub(super) fn items(app: &App, kind: &MenuKind) -> Vec<Item> {
                 _ => None,
             })
             .collect(),
+        MenuKind::Selection(ids) if *ids == app.cx.view.marked => vec![
+            item(list::GROUP_BUTTON, None, Glyph::Folder, Act::Group),
+            item(list::LABEL_BUTTON, None, Glyph::Lock, Act::Label),
+        ],
+        MenuKind::Typed(id) if app.cx.view.data.typed.iter().any(|t| t.id == *id) => vec![
+            item(list::SAVE_AS, None, Glyph::Servers, Act::Save(id.clone())),
+            item(list::REMOVE, None, Glyph::Trash, Act::Remove(id.clone())),
+        ],
+        MenuKind::Selection(_) | MenuKind::Typed(_) => Vec::new(),
         MenuKind::Group(key) => {
             if key.is_empty() {
                 return Vec::new();
@@ -182,12 +201,49 @@ pub(super) fn open(app: &mut App, kind: MenuKind, point: Option<[f32; 2]>) {
         kind,
         at: Some(at),
         point,
+        first: 0,
     });
+    reveal(app);
+}
+
+/// Scrolls as little as needed for the lit row to show.
+fn reveal(app: &mut App) {
+    let Some((_, rows)) = placed(app, &super::frame(app)) else {
+        return;
+    };
+    let Some(kind) = app.cx.view.menu.as_ref().map(|m| m.kind.clone()) else {
+        return;
+    };
+    let count = items(app, &kind).len();
+    if let Some(menu) = app.cx.view.menu.as_mut()
+        && let Some(at) = menu.at
+    {
+        menu.first = kit::keep_in_view(menu.first, at, count, rows.len());
+    }
+}
+
+/// The wheel over an open menu: whole rows.
+pub(super) fn scroll(app: &mut App, by: isize) {
+    let Some((_, rows)) = placed(app, &super::frame(app)) else {
+        return;
+    };
+    let Some(kind) = app.cx.view.menu.as_ref().map(|m| m.kind.clone()) else {
+        return;
+    };
+    let count = items(app, &kind).len();
+    if let Some(menu) = app.cx.view.menu.as_mut() {
+        menu.first = kit::wheel_window(menu.first, count, rows.len(), by);
+    }
 }
 
 /// ⌘K: the menu of what the cursor is on.
 pub(super) fn open_for_cursor(app: &mut App) {
+    if !app.cx.view.marked.is_empty() {
+        let ids = app.cx.view.marked.clone();
+        return open(app, MenuKind::Selection(ids), None);
+    }
     match list::cursor(app) {
+        Some(list::Cursor::Typed(id)) => open(app, MenuKind::Typed(id), None),
         Some(list::Cursor::Header(key)) => open(app, MenuKind::Group(key), None),
         Some(list::Cursor::Host(id)) => panel::open_host_menu(app, &id, None),
         _ => {}
@@ -196,7 +252,7 @@ pub(super) fn open_for_cursor(app: &mut App) {
 
 // ---------------------------------------------------------------- drawing and input of a menu
 
-/// The menu's surface and the rows' rectangles.
+/// The menu's surface and the rectangles of the rows that show.
 fn placed(app: &App, frame: &Frame) -> Option<(UiRect, Vec<UiRect>)> {
     let menu = app.cx.view.menu.as_ref()?;
     let count = items(app, &menu.kind).len();
@@ -226,13 +282,14 @@ fn placed(app: &App, frame: &Frame) -> Option<(UiRect, Vec<UiRect>)> {
             MenuKind::Pages => head
                 .page_menu
                 .map_or([x + PAD, y + 44.0], |r| [r[0], r[1] + r[3] + 4.0]),
-            MenuKind::Group(_) => [frame.list[0] + 24.0, frame.list[1] + 24.0],
+            _ => [frame.list[0] + 24.0, frame.list[1] + 24.0],
         }
     });
     let left = ax.clamp(x + PAD, (x + w - width - PAD).max(x + PAD));
     let top = ay.clamp(y + PAD, (y + h - tall - PAD).max(y + PAD));
     let surface = [left, top, width, tall.min(h - 2.0 * PAD)];
-    let rows = (0..count)
+    let fit = ((surface[3] - head - 2.0 * PAD) / ITEM).floor().max(1.0) as usize;
+    let rows = (0..count.min(fit))
         .map(|i| {
             [
                 left + PAD,
@@ -269,7 +326,9 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, frame: &Frame, colors: Chrome
         );
     }
     let start = scene.len();
-    for (i, (item, rect)) in items(app, &menu.kind).iter().zip(rows).enumerate() {
+    let all = items(app, &menu.kind);
+    let (first, shown) = (first_row(menu, all.len(), rows.len()), rows.len());
+    for ((i, item), rect) in all.iter().enumerate().skip(first).zip(rows.clone()) {
         let mut spec = RowSpec::new(&item.title);
         spec.hint = item.hint.as_deref();
         spec.leading = Leading::Glyph(item.glyph);
@@ -281,6 +340,15 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, frame: &Frame, colors: Chrome
         kit::menu_row(scene, rect, &spec, state, colors);
     }
     scene.clip_from(start, surface);
+    if let (Some(top), Some(end)) = (rows.first(), rows.last()) {
+        let area = [top[0], top[1], top[2], end[1] + end[3] - top[1]];
+        kit::scroll_affordance(scene, area, first, shown, all.len(), colors.surface, colors);
+    }
+}
+
+/// The first row that shows of `count`, where `fit` do.
+fn first_row(menu: &Menu, count: usize, fit: usize) -> usize {
+    menu.first.min(count.saturating_sub(fit))
 }
 
 fn close(app: &mut App) {
@@ -305,6 +373,10 @@ fn choose(app: &mut App, act: Act) {
             app.open_settings(Some("Connections"));
         }
         Act::Rename(key) => ask_rename(app, &key),
+        Act::Group => super::press(app, super::Hit::BarGroup),
+        Act::Label => super::press(app, super::Hit::BarLabel),
+        Act::Save(id) => super::press(app, super::Hit::Save(id)),
+        Act::Remove(id) => super::press(app, super::Hit::Remove(id)),
     }
 }
 
@@ -344,11 +416,13 @@ pub(super) fn key(app: &mut App, key: &WinitKey) {
             if let Some(open) = app.cx.view.menu.as_mut() {
                 open.at = Some(moved(true));
             }
+            reveal(app);
         }
         WinitKey::Named(NamedKey::ArrowUp) => {
             if let Some(open) = app.cx.view.menu.as_mut() {
                 open.at = Some(moved(false));
             }
+            reveal(app);
         }
         WinitKey::Named(NamedKey::Enter) => {
             if let Some(item) = menu.at.and_then(|at| all.get(at)) {
@@ -362,7 +436,10 @@ pub(super) fn key(app: &mut App, key: &WinitKey) {
 
 fn row_at(app: &App, point: [f32; 2]) -> Option<usize> {
     let (_, rows) = placed(app, &super::frame(app))?;
-    rows.iter().position(|r| contains(*r, point))
+    let menu = app.cx.view.menu.as_ref()?;
+    let first = first_row(menu, items(app, &menu.kind).len(), rows.len());
+    let at = rows.iter().position(|r| contains(*r, point))?;
+    Some(first + at)
 }
 
 pub(super) fn click(app: &mut App, point: [f32; 2]) {

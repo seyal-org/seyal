@@ -394,6 +394,18 @@ fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
     at + 32.0 + 13.0 - y
 }
 
+/// Brings the row of a key that has the keyboard into sight.
+pub(super) fn reveal(app: &mut App, ctl: Ctl) {
+    let Ctl::KeyRow(at) = ctl else {
+        return;
+    };
+    let count = keys(app).len();
+    if let Some(install) = app.cx.sheets.install.as_mut() {
+        let first = (install.scroll / 40.0) as usize;
+        install.scroll = kit::keep_in_view(first, at, count, KEYS_SHOWN) as f32 * 40.0;
+    }
+}
+
 pub(super) fn scroll(app: &mut App, by: f32) {
     let keys = keys(app).len().saturating_sub(KEYS_SHOWN) as f32 * 40.0;
     if let Some(install) = app.cx.sheets.install.as_mut() {

@@ -1081,6 +1081,9 @@ fn draw_card(app: &App, scene: &mut UiScene, rect: UiRect, colors: ChromeColors)
         colors.text,
         Weight::Regular,
     );
+    if app.cx.view.ring && app.cx.view.focus == Column::Switch {
+        kit::row_focus_ring(scene, row, colors);
+    }
     let at = if app.cx.view.data.remember { 1.0 } else { 0.0 };
     let knob = [row[0] + row[2] - 34.0, row[1] + 6.0, 34.0, 20.0];
     for shape in kit::switch_shapes(knob, at, colors) {
@@ -1227,6 +1230,11 @@ fn draw_bar(app: &App, scene: &mut UiScene, bar: UiRect, colors: ChromeColors) {
     let [group, label] = bar_buttons(bar);
     button(app, scene, group, GROUP_BUTTON, colors);
     button(app, scene, label, LABEL_BUTTON, colors);
+    if let Column::Bar(at) = app.cx.view.focus
+        && app.cx.view.ring
+    {
+        kit::focus_ring(scene, if at == 0 { group } else { label }, colors);
+    }
 }
 
 pub(super) fn draw(app: &App, scene: &mut UiScene, frame: &Frame, colors: ChromeColors) {

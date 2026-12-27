@@ -68,7 +68,7 @@ pub(super) fn take_labels(app: &mut App, reply: &Value) -> bool {
     state.labels_out = None;
     if let Some(error) = reply.get("error") {
         let message = panels::plain(error["message"].as_str().unwrap_or(""), 200);
-        state.problem = Some(format!("Could not read the environment labels: {message}"));
+        state.labels_problem = Some(format!("Could not read the environment labels: {message}"));
         state.labels_retry = Some(Instant::now() + super::super::READ_RETRY);
     } else {
         let labels = reply["labels"]
@@ -85,6 +85,7 @@ pub(super) fn take_labels(app: &mut App, reply: &Value) -> bool {
             })
             .collect();
         state.labels = Some(labels);
+        state.labels_problem = None;
     }
     drop(state);
     app.force_dirty = true;

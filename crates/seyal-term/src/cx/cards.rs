@@ -79,6 +79,8 @@ pub(super) struct Picker {
     pub at: Ctl,
     pub rows: Vec<(String, Choice)>,
     pub sel: usize,
+    /// The first row that shows, where they do not all fit.
+    pub first: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -219,6 +221,7 @@ pub(super) fn focused(app: &App) -> Option<Ctl> {
 pub(super) fn focus(app: &mut App, ctl: Ctl) {
     app.cx.sheets.focus = Some(ctl);
     new_host::reveal(app);
+    install_key::reveal(app, ctl);
     app.force_dirty = true;
 }
 
@@ -239,9 +242,38 @@ fn activate(app: &mut App, ctl: Ctl) {
 
 pub(super) fn open_picker(app: &mut App, at: Ctl, rows: Vec<(String, Choice)>, sel: usize) {
     if !rows.is_empty() {
-        app.cx.sheets.picker = Some(Picker { at, rows, sel });
+        app.cx.sheets.picker = Some(Picker {
+            at,
+            rows,
+            sel,
+            first: 0,
+        });
+        reveal_choice(app);
     }
     app.force_dirty = true;
+}
+
+/// Scrolls the open list as little as needed for the lit row to show.
+fn reveal_choice(app: &mut App) {
+    let Some((_, rows)) = picker_rects(app) else {
+        return;
+    };
+    if let Some(picker) = app.cx.sheets.picker.as_mut() {
+        picker.first = kit::keep_in_view(picker.first, picker.sel, picker.rows.len(), rows.len());
+    }
+}
+
+/// The wheel over an open list: whole rows. False when none is open.
+pub(super) fn picker_wheel(app: &mut App, by: isize) -> bool {
+    if app.cx.sheets.picker.is_none() {
+        return false;
+    }
+    let shown = picker_rects(app).map_or(0, |(_, rows)| rows.len());
+    if let Some(picker) = app.cx.sheets.picker.as_mut() {
+        picker.first = kit::wheel_window(picker.first, picker.rows.len(), shown, by);
+    }
+    app.force_dirty = true;
+    true
 }
 
 fn choose(app: &mut App, at: usize) {
@@ -267,8 +299,12 @@ fn picker_key(app: &mut App, key: &WinitKey) {
     match key {
         WinitKey::Named(NamedKey::ArrowDown | NamedKey::Tab) => {
             picker.sel = (picker.sel + 1) % count;
+            reveal_choice(app);
         }
-        WinitKey::Named(NamedKey::ArrowUp) => picker.sel = (picker.sel + count - 1) % count,
+        WinitKey::Named(NamedKey::ArrowUp) => {
+            picker.sel = (picker.sel + count - 1) % count;
+            reveal_choice(app);
+        }
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
             let at = picker.sel;
             choose(app, at);
@@ -531,7 +567,7 @@ fn picker_rects(app: &App) -> Option<(UiRect, Vec<UiRect>)> {
     };
     let left = x.min(view[0] + view[2] - width - 8.0);
     let shown = ((tall - 12.0) / CHOICE).floor() as usize;
-    let first = picker.sel.saturating_sub(shown.saturating_sub(1));
+    let first = picker.first.min(picker.rows.len().saturating_sub(shown));
     let rows = (first..picker.rows.len().min(first + shown))
         .map(|i| {
             [
@@ -550,7 +586,7 @@ fn picker_first(app: &App, shown: usize) -> usize {
         .sheets
         .picker
         .as_ref()
-        .map_or(0, |p| p.sel.saturating_sub(shown.saturating_sub(1)))
+        .map_or(0, |p| p.first.min(p.rows.len().saturating_sub(shown)))
 }
 
 fn picker_hit(app: &App, point: [f32; 2]) -> Option<usize> {
@@ -571,6 +607,7 @@ fn draw_picker(app: &App, scene: &mut UiScene) {
     let colors = app.chrome_colors();
     kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
     let first = picker_first(app, rows.len());
+    let (shown, ends) = (rows.len(), rows.first().copied().zip(rows.last().copied()));
     for (i, rect) in rows.into_iter().enumerate() {
         let state = if picker.sel == first + i {
             kit::RowState::Selected
@@ -584,6 +621,11 @@ fn draw_picker(app: &App, scene: &mut UiScene) {
             state,
             colors,
         );
+    }
+    if let Some((top, end)) = ends {
+        let area = [top[0], top[1], top[2], end[1] + end[3] - top[1]];
+        let all = picker.rows.len();
+        kit::scroll_affordance(scene, area, first, shown, all, colors.surface, colors);
     }
 }
 

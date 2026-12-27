@@ -1,7 +1,7 @@
 //! The New Forward form (and Edit) as a sentence: which way the port goes, then the ports and the
 //! machine in words. It is an ordinary [`Form`] (same keys, Tab order, Return and Esc, the same
 //! accessibility nodes); only the fields it has and how they are laid out are its own. `expose`
-//! is never offered: a port is open to the machine that listens and nobody else.
+//! is never offered; a rule saved with it elsewhere keeps it, and its edit says so.
 
 use serde_json::{Map, Value, json};
 
@@ -26,6 +26,10 @@ pub(in crate::app) struct Sheet {
     pub host: String,
     /// The rule's kind when an existing rule is edited: a different kind is a new rule.
     pub editing: Option<String>,
+    /// The edited rule listens on all interfaces; Save keeps that.
+    exposed: bool,
+    /// The other machine a reverse rule reaches; Save keeps it.
+    beyond: Option<String>,
     /// Save was pressed, not Save and Turn On.
     pub plain: bool,
     /// Fields the chosen kind does not show, kept so that going back to it finds them.
@@ -150,6 +154,7 @@ fn arrange(form: &mut Form) {
         return;
     };
     let host = sheet.host.clone();
+    let beyond = sheet.beyond.clone();
     let mut pool: Vec<Field> = std::mem::take(&mut sheet.stash);
     let mut chosen = None;
     for field in form.fields.drain(..) {
@@ -183,7 +188,7 @@ fn arrange(form: &mut Form) {
             }
             "target_port" => {
                 field.label = if kind == "reverse" {
-                    format!("Port on {inside}")
+                    format!("Port on {}", beyond.as_deref().unwrap_or(inside))
                 } else {
                     "Port to reach".to_owned()
                 };
@@ -212,6 +217,8 @@ fn sheet(host: &str, editing: Option<String>) -> Box<Sheet> {
     Box::new(Sheet {
         host: host.to_owned(),
         editing,
+        exposed: false,
+        beyond: None,
         plain: false,
         stash: Vec::new(),
         was: None,
@@ -270,6 +277,14 @@ pub(in crate::app) fn edit(host_id: &str, host: &str, row: &Row) -> Option<Form>
     form.kind = Kind::Forward(sheet(host, row.rule["kind"].as_str().map(str::to_owned)));
     form.preset.insert("host_id".to_owned(), json!(host_id));
     form.preset.insert("rule_id".to_owned(), json!(rule_id));
+    if let Kind::Forward(sheet) = &mut form.kind {
+        sheet.exposed = rule["expose"] == true;
+        let target = rule["target_host"].as_str().unwrap_or("");
+        let here = matches!(target, "" | "127.0.0.1" | "localhost" | "::1");
+        if rule["kind"] == "reverse" && !here {
+            sheet.beyond = Some(crate::app::panels::name(target));
+        }
+    }
     arrange(&mut form);
     let was = values_of(&form);
     if let Kind::Forward(sheet) = &mut form.kind {
@@ -402,7 +417,7 @@ const FOOT: f32 = 58.0;
 type Parts = Vec<(String, Option<&'static str>)>;
 
 /// The fixed words around the inline fields, with where each goes, in `width`.
-fn sentence(kind: &str, host: &str, width: f32) -> Vec<Parts> {
+fn sentence(kind: &str, host: &str, beyond: Option<&str>, width: f32) -> Vec<Parts> {
     let inside = this_machine_inside();
     let word = |w: &str| (w.to_owned(), None);
     let field = |key: &'static str| (String::new(), Some(key));
@@ -416,7 +431,16 @@ fn sentence(kind: &str, host: &str, width: f32) -> Vec<Parts> {
             vec![
                 word("port"),
                 field("target_port"),
-                (format!("on {inside}"), None),
+                (
+                    beyond.map_or_else(
+                        || format!("on {inside}"),
+                        |to| {
+                            let to = kit::fit_end(to, 13.0, kit::Weight::Regular, 260.0);
+                            format!("on {to}")
+                        },
+                    ),
+                    None,
+                ),
             ],
         ],
         "dynamic" => {
@@ -461,6 +485,22 @@ pub(in crate::app) fn help(kind: &str, host: &str) -> String {
     }
 }
 
+/// The line under the sentence of a rule that is saved for all interfaces.
+fn exposed_help(kind: &str, host: &str) -> String {
+    match kind {
+        "reverse" => {
+            format!("Saved for all interfaces: other machines that reach {host} may use the port.")
+        }
+        "dynamic" => "Saved for all interfaces: other machines that reach this one can use the \
+                      port."
+            .to_owned(),
+        _ => format!(
+            "Leave the machine empty for {host} itself. Saved for all interfaces: other \
+             machines that reach this one can use the port."
+        ),
+    }
+}
+
 /// The notes under the help: a refused port, else the low-port note.
 fn notes(form: &Form) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
@@ -496,7 +536,11 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let x = (width - w) * 0.5 + PAD;
     let inner = w - 2.0 * PAD;
-    let help_text = help(&kind, &sheet.host);
+    let help_text = if sheet.exposed {
+        exposed_help(&kind, &sheet.host)
+    } else {
+        help(&kind, &sheet.host)
+    };
     let mut help_lines: Vec<(String, bool)> = kit::wrap_lines(&help_text, inner, 12.0, 3)
         .into_iter()
         .map(|line| (line, false))
@@ -507,7 +551,7 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
     } else {
         0.0
     };
-    let lines = sentence(&kind, &sheet.host, inner);
+    let lines = sentence(&kind, &sheet.host, sheet.beyond.as_deref(), inner);
     let tall = HEAD
         + radios
         + lines.len() as f32 * LINE

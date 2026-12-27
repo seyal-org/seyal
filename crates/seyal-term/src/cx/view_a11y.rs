@@ -108,7 +108,8 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
                 Entry::Groups { add } => {
                     say(id, format!("{}, heading", rail::GROUPS), false);
                     if add {
-                        say(ADD_GROUP_ID, "New group".into(), false);
+                        let here = view.focus == Column::Add && idle;
+                        say(ADD_GROUP_ID, "New group".into(), here);
                     }
                 }
                 Entry::More => say(id, format!("{}, heading", rail::MORE), false),
@@ -137,15 +138,17 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
                 }
                 list::Line::Card => {
                     let on = if view.data.remember { "on" } else { "off" };
-                    say(SWITCH_ID, format!("{}, switch, {on}", list::SWITCH), false);
+                    let here = view.focus == Column::Switch && idle;
+                    say(SWITCH_ID, format!("{}, switch, {on}", list::SWITCH), here);
                 }
                 _ => {}
             }
         }
         if !view.marked.is_empty() {
             say(BAR_ID, format!("{} selected", view.marked.len()), false);
-            say(GROUP_ID, list::GROUP_BUTTON.into(), false);
-            say(LABEL_ID, list::LABEL_BUTTON.into(), false);
+            let here = |at| view.focus == Column::Bar(at) && idle;
+            say(GROUP_ID, list::GROUP_BUTTON.into(), here(0));
+            say(LABEL_ID, list::LABEL_BUTTON.into(), here(1));
         }
     } else {
         for (i, (_, text, on)) in pages::accessible(app, view.page.clone())
@@ -237,6 +240,10 @@ pub(in super::super) fn accessible_click(app: &mut App, node: accesskit::NodeId)
 fn press_node(app: &mut App, id: u64) {
     if id >= SHEET_ID {
         cards::accessible_click(app, id - SHEET_ID);
+        return;
+    }
+    // Nothing under a card or a page of its own is pressed.
+    if cards::modal(app) || cards::page_up(app) {
         return;
     }
     if (PANEL_ID..LINES_ID).contains(&id) {

@@ -1229,6 +1229,20 @@ fn popup_key(app: &mut App, key: &WinitKey) {
     redraw(app);
 }
 
+/// The wheel over an open popup: whole rows. False when none is open.
+pub(super) fn popup_wheel(app: &mut App, by: isize) -> bool {
+    {
+        let mut state = app.cx.pages.0.borrow_mut();
+        let Some(popup) = state.popup.as_mut() else {
+            return false;
+        };
+        let count = popup.items.len();
+        popup.first = crate::app::kit::wheel_window(popup.first, count, paint::POPUP_ROWS, by);
+    }
+    redraw(app);
+    true
+}
+
 fn open_popup(app: &mut App, title: &str, items: Vec<(String, Cmd)>, from: UiRect) {
     if !items.is_empty() {
         app.cx.pages.0.borrow_mut().popup = Some(Popup {

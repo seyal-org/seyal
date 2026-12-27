@@ -277,7 +277,11 @@ pub(super) fn draw_chip_badge(
 pub(super) fn route_words(row: &Row, host: &str, address: &str) -> String {
     let mut words = sentence(row, host, address);
     // A forward no rule opened that reads as its detail has said so already.
-    if row.live.as_ref().is_some_and(|l| l.exposed) && !words.contains("all interfaces") {
+    let exposed = row
+        .live
+        .as_ref()
+        .map_or_else(|| row.rule["expose"] == true, |l| l.exposed);
+    if exposed && !words.contains("all interfaces") {
         words.push_str(" \u{b7} all interfaces");
     }
     words
