@@ -273,12 +273,6 @@ const MAX_PASTE: usize = 1024;
 pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
 /// Why a line that would be run or saved is not taken: cleaning it would change it.
 pub(crate) const UNSHOWN_TEXT: &str = "It holds characters that cannot be shown";
-/// Whether the form of `action` fills in where to connect or what to save about it.
-fn connects(action: &str) -> bool {
-    ["host.", "remote.", "forward.", "key.", "token.", "kube."]
-        .iter()
-        .any(|family| action.starts_with(family))
-}
 pub(crate) const TOO_LONG_PASTE: &str =
     "Too long for this field (1024 characters). Nothing was added.";
 
@@ -295,6 +289,17 @@ pub(super) fn one_line(text: &str) -> Option<String> {
         .filter(|line| !line.trim().is_empty());
     let first = lines.next().unwrap_or("");
     lines.next().is_none().then(|| first.to_owned())
+}
+
+/// `text` as the one line a field whose Return can open or run something takes, else why it is
+/// not taken. Nothing in it is changed or left out: several lines, and a line that cleaning
+/// would change, are refused whole. Newlines go and joined lines join as in [`one_line`].
+pub(crate) fn field_line(text: &str) -> Result<String, &'static str> {
+    let line = one_line(text).ok_or(PASTE_ONE)?;
+    if crate::app::text_safe::needs_clean(&line) {
+        return Err(UNSHOWN_TEXT);
+    }
+    Ok(line)
 }
 
 /// The first line of `text`, at most `max` characters (never cut inside a character), with
@@ -471,7 +476,6 @@ impl Form {
         let key = match key {
             FormKey::Paste(text) => {
                 let replacing = self.selected;
-                let exact = connects(&self.action);
                 match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
                     Some(field) => {
                         let held = if replacing {
@@ -479,15 +483,10 @@ impl Form {
                         } else {
                             field.text.chars().count()
                         };
-                        let why = match one_line(&text) {
-                            None => PASTE_ONE,
-                            Some(line) if exact && crate::app::text_safe::needs_clean(&line) => {
-                                UNSHOWN_TEXT
-                            }
-                            Some(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
-                            Some(line) => {
-                                return self.put(at, FormKey::Paste(line));
-                            }
+                        let why = match field_line(&text) {
+                            Err(why) => why,
+                            Ok(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
+                            Ok(line) => return self.put(at, FormKey::Paste(line)),
                         };
                         field.error = Some(why.to_owned());
                         return Outcome::Changed;
@@ -495,9 +494,7 @@ impl Form {
                     None => FormKey::Paste(text),
                 }
             }
-            FormKey::Text(text)
-                if connects(&self.action) && crate::app::text_safe::needs_clean(&text) =>
-            {
+            FormKey::Text(text) if crate::app::text_safe::needs_clean(&text) => {
                 match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
                     Some(field) => {
                         field.error = Some(UNSHOWN_TEXT.to_owned());

@@ -26,7 +26,7 @@ mod identity;
 mod process;
 pub(crate) mod project;
 mod typed_record;
-mod typed_ssh;
+pub(crate) mod typed_ssh;
 
 pub(crate) const SPECS: &[ActionSpec] = &[
     ActionSpec {

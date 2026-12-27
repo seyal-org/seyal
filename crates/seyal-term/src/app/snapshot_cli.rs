@@ -340,7 +340,7 @@ pub(super) fn run_snapshot_cli(args: &[String]) -> Result<(), String> {
             app.open_confirm(action, params);
         } else if let Some(text) = step["confirm_type"].as_str() {
             if let Some(card) = app.confirm.as_mut() {
-                card.type_text(text);
+                let _ = card.type_text(text);
                 app.force_dirty = true;
             }
         } else if let Some(refusal) = step["worktree_refused"].as_object() {

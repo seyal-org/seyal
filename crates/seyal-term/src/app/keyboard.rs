@@ -747,9 +747,11 @@ impl App {
                     }
                 }
                 WinitKey::Character(ref text) if !leader => {
-                    self.query.push_str(text);
-                    self.selected = 0;
-                    self.refresh_search_results();
+                    if let Some(line) = self.field_text(text) {
+                        self.query.push_str(&line);
+                        self.selected = 0;
+                        self.refresh_search_results();
+                    }
                 }
                 _ => {}
             }
@@ -830,8 +832,10 @@ impl App {
                         && !self.modifiers.super_key()
                         && !self.modifiers.alt_key() =>
                 {
-                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty()) {
-                        self.query.push_str(text);
+                    if let Some(text) = input.text.as_deref().filter(|t| !t.is_empty())
+                        && let Some(line) = self.field_text(text)
+                    {
+                        self.query.push_str(&line);
                         self.selected = 0;
                     }
                 }
@@ -880,9 +884,11 @@ impl App {
                     }
                 }
                 WinitKey::Character(ref text) if !self.modifiers.control_key() => {
-                    self.query.push_str(text);
-                    self.selected = 0;
-                    self.overflow_first = 0;
+                    if let Some(line) = self.field_text(text) {
+                        self.query.push_str(&line);
+                        self.selected = 0;
+                        self.overflow_first = 0;
+                    }
                 }
                 _ => {}
             }
@@ -1252,9 +1258,11 @@ impl App {
         } else if self.settings_open() {
             self.settings_text(&t);
         } else if self.overlay == Overlay::Confirm {
-            // Committed composed text goes into the typed word, cleaned and bounded.
-            if let Some(card) = self.confirm.as_mut() {
-                card.type_text(&t);
+            // Committed composed text goes into the typed word, as it is or not at all.
+            if let Some(card) = self.confirm.as_mut()
+                && let Err(why) = card.type_text(&t)
+            {
+                self.failed("Not added", why);
             }
             self.force_dirty = true;
             self.sync();
@@ -1268,9 +1276,11 @@ impl App {
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Search {
-            self.query.push_str(&t);
-            self.selected = 0;
-            self.refresh_search_results();
+            if let Some(line) = self.field_text(&t) {
+                self.query.push_str(&line);
+                self.selected = 0;
+                self.refresh_search_results();
+            }
             self.force_dirty = true;
             self.sync();
         } else if self.overlay == Overlay::Attention
@@ -1279,7 +1289,7 @@ impl App {
                 .eligible_request()
                 .is_some_and(|r| r["kind"] == "prompt")
         {
-            self.attention_query.push_str(&t);
+            self.answer_text(&t);
             self.force_dirty = true;
             self.sync();
         } else if self.renaming_sidebar_item() {
@@ -1302,9 +1312,11 @@ impl App {
             self.force_dirty = true;
             self.sync();
         } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
-            self.query.push_str(&t);
-            self.selected = 0;
-            self.overflow_first = 0;
+            if let Some(line) = self.field_text(&t) {
+                self.query.push_str(&line);
+                self.selected = 0;
+                self.overflow_first = 0;
+            }
             self.force_dirty = true;
             self.sync();
         } else if !self.copy_mode

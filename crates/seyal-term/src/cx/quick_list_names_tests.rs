@@ -247,13 +247,15 @@ fn a_paste_of_several_lines_into_a_line_that_runs_is_refused_whole() {
         paste("ssh -p 2222 \\\nops@h.example\n").cx.quick.field,
         "ssh -p 2222 ops@h.example"
     );
-    // The palette: a command is refused, a plain search keeps its first line.
+    // The palette: several lines are refused, of a command and of a search alike.
     let mut app = opened_with(Stub::default());
     app.cx_close();
     app.set_overlay(Overlay::Palette);
     app.push_palette_query("ssh ops@h.example\nrm -rf /tmp/x");
     assert_eq!(app.query, "");
     app.push_palette_query("new tab\nsecond");
+    assert_eq!(app.query, "");
+    app.push_palette_query("new tab\n");
     assert_eq!(app.query, "new tab");
 }
 

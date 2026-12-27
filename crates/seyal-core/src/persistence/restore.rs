@@ -229,6 +229,13 @@ pub(crate) struct History {
 struct HistoryWrites {
     handed_off: bool,
     epoch: u64,
+    /// Sessions whose saved history was cleared, and all up to this number: their lines are not
+    /// carried into another session. In memory: a pane that can be reconnected never outlives
+    /// this process.
+    cleared: std::collections::HashSet<String>,
+    cleared_through: u64,
+    /// The sessions whose lines a reconnected session shows above its own.
+    carries: std::collections::HashMap<String, Vec<String>>,
 }
 
 impl History {
@@ -259,6 +266,7 @@ impl Runtime {
             .map_err(|e| std::io::Error::other(e.message))?;
         let max_assigned = self.last_assigned_session_id();
         history.epoch = history.epoch.wrapping_add(1);
+        history.cleared_through = history.cleared_through.max(max_assigned);
         let Some(marker) = history_deleted_through(self) else {
             return Ok(());
         };
@@ -293,9 +301,56 @@ fn sanitize(line: &str) -> String {
     )
 }
 
-/// The newest screen rows of `session` as plain text for showing again in the same pane, within
-/// the bounds of saved history (`history.policy` `max_lines`, `MAX_LINE`). Kept nowhere.
-pub(crate) fn replay_lines(rt: &Runtime, session: &crate::session::Session) -> Vec<String> {
+/// The one masking of a line that is kept or shown again: the built-in secret shapes and the
+/// person's patterns, then no control characters and a bounded length.
+fn masked(line: &str, literals: &[String]) -> String {
+    sanitize(&scrub(line.trim_end(), literals))
+}
+
+/// The newest `max` lines of the scrollback and screen text of `session`, oldest first, each
+/// masked whole (a line wrapped over several rows is read as one). `None` when the terminal does
+/// not answer.
+fn masked_lines(
+    session: &crate::session::Session,
+    literals: &[String],
+    max: usize,
+) -> Result<Option<Vec<String>>, crate::session::EngineTimeout> {
+    let Some((text, _)) = session.history_text(0, usize::MAX, false, true)? else {
+        return Ok(None);
+    };
+    let mut lines: Vec<String> = text.lines().map(|l| masked(l, literals)).collect();
+    while lines.last().is_some_and(|l| l.is_empty()) {
+        lines.pop();
+    }
+    let skip = lines.len().saturating_sub(max);
+    Ok(Some(lines.into_iter().skip(skip).collect()))
+}
+
+/// Whether the lines of `session`, or those it carries from an earlier one, were deleted: by
+/// `history.clear` or `privacy.delete`. What cannot be established counts as deleted.
+fn lines_deleted(rt: &Runtime, history: &HistoryWrites, session: &str) -> bool {
+    let Ok(through) = deleted_through(rt) else {
+        return true;
+    };
+    let through = through.max(history.cleared_through);
+    let earlier = history.carries.get(session).into_iter().flatten();
+    std::iter::once(session)
+        .chain(earlier.map(String::as_str))
+        .any(|id| history.cleared.contains(id) || session_number(id).is_none_or(|n| n <= through))
+}
+
+/// The lines of an ended session that a reconnect may show again, as they were read, with what
+/// they were read under.
+pub(crate) struct OldLines {
+    from: String,
+    epoch: u64,
+    literals: Vec<String>,
+    lines: Vec<String>,
+}
+
+/// Reads them, under the same rules as saved history (`history.policy` `max_lines`, masking,
+/// deletions). Kept nowhere. That saved history is off deletes nothing.
+pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Session) -> OldLines {
     let max = rt
         .more
         .core
@@ -305,17 +360,57 @@ pub(crate) fn replay_lines(rt: &Runtime, session: &crate::session::Session) -> V
         .policy
         .max_lines
         .clamp(1, 20_000);
-    let text = session
-        .history_text(0, max, false, false)
-        .ok()
-        .flatten()
-        .map(|(text, _)| text)
-        .unwrap_or_default();
-    let mut lines: Vec<String> = text.lines().map(|l| sanitize(l.trim_end())).collect();
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
+    let (epoch, deleted) = {
+        let history = rt.history.gate.locked();
+        (history.epoch, lines_deleted(rt, &history, id))
+    };
+    let literals = rt.redactions();
+    let lines = if deleted {
+        Vec::new()
+    } else {
+        masked_lines(session, &literals, max)
+            .ok()
+            .flatten()
+            .unwrap_or_default()
+    };
+    OldLines {
+        from: id.to_owned(),
+        epoch,
+        literals,
+        lines,
     }
-    lines
+}
+
+/// Puts `old` above everything the new session `id`, held at its start, will print, then
+/// `line`, and lets it go. The lines are left out if history or a pattern changed since they
+/// were read. Returns how many are shown.
+pub(crate) fn show_old_lines(
+    rt: &Runtime,
+    id: &str,
+    session: &crate::session::Session,
+    old: OldLines,
+    line: &str,
+) -> usize {
+    // Under the gate: no deletion comes between the look and the lines entering the terminal.
+    let mut history = rt.history.gate.locked();
+    let unchanged = history.epoch == old.epoch
+        && rt.redactions() == old.literals
+        && !lines_deleted(rt, &history, &old.from);
+    let lines = if unchanged { old.lines } else { Vec::new() };
+    if !lines.is_empty() {
+        let mut from = history.carries.get(&old.from).cloned().unwrap_or_default();
+        from.push(old.from);
+        history.carries.insert(id.to_owned(), from);
+    }
+    let mut out = String::new();
+    for l in &lines {
+        out.push_str("\x1b[2m");
+        out.push_str(l);
+        out.push_str("\x1b[0m\r\n");
+    }
+    out.push_str(&format!("\x1b[7m{line}\x1b[0m\r\n"));
+    session.release(out.into_bytes());
+    lines.len()
 }
 
 fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
@@ -342,21 +437,9 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     }
     let file = hist_file(rt, session)?;
     // Scrollback and screen, oldest first; the newest `max` lines are kept.
-    let text = rt
-        .get(session)?
-        .history_text(0, usize::MAX, false, true)?
-        .map(|t| t.0)
+    let session_now = rt.get(session)?;
+    let lines = masked_lines(&session_now, &rt.redactions(), max)?
         .ok_or_else(|| err("unavailable", "terminal engine is not running"))?;
-    let literals = rt.redactions();
-    let mut lines: Vec<String> = text
-        .lines()
-        .map(|l| sanitize(&scrub(l.trim_end(), &literals)))
-        .collect();
-    while lines.last().is_some_and(|l| l.is_empty()) {
-        lines.pop();
-    }
-    let skip = lines.len().saturating_sub(max);
-    let lines: Vec<String> = lines.into_iter().skip(skip).collect();
     let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
     commit_history(
         rt,
@@ -404,11 +487,13 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
     let file = hist_file(rt, from)?;
     let v =
         load(&file).ok_or_else(|| err("not_found", format!("no saved history for {session}")))?;
+    // Masked again: a pattern added since they were saved applies to them too.
+    let literals = rt.redactions();
     let lines: Vec<String> = v["lines"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|l| l.as_str().map(sanitize))
+        .filter_map(|l| l.as_str().map(|l| masked(l, &literals)))
         .collect();
     let mut out = format!(
         "\r\n\x1b[7m── restored history: {} lines saved at {} ms (read-only; nothing here is run) ──\x1b[0m\r\n",
@@ -619,6 +704,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             let all = v["lines"].as_array().cloned().unwrap_or_default();
             let offset = (p["offset"].as_u64().unwrap_or(0) as usize).min(all.len());
             let limit = (p["limit"].as_u64().unwrap_or(2000) as usize).clamp(1, 5000);
+            let literals = rt.redactions();
             let mut lines = vec![];
             let mut bytes = 0usize;
             for l in all.iter().skip(offset).take(limit) {
@@ -626,7 +712,10 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 if bytes > 2 * 1024 * 1024 && !lines.is_empty() {
                     break;
                 }
-                lines.push(l.clone());
+                let l = l
+                    .as_str()
+                    .map_or_else(|| l.clone(), |l| json!(masked(l, &literals)));
+                lines.push(l);
             }
             let more = offset + lines.len() < all.len();
             Ok(
@@ -664,6 +753,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             history.epoch = history.epoch.wrapping_add(1);
             let mut n = 0;
             if p["all"].as_bool() == Some(true) {
+                history.cleared_through =
+                    history.cleared_through.max(rt.last_assigned_session_id());
                 if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))
                     && let Ok(rd) = std::fs::read_dir(d)
                 {
@@ -672,7 +763,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                 }
             } else {
-                n = std::fs::remove_file(hist_file(rt, str_arg(&p, "session")?)?).is_ok() as u32;
+                let session = str_arg(&p, "session")?;
+                history.cleared.insert(session.to_owned());
+                n = std::fs::remove_file(hist_file(rt, session)?).is_ok() as u32;
             }
             Ok(json!({"deleted": n}))
         }

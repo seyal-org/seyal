@@ -494,6 +494,9 @@ impl App {
         if self.selected != 0 {
             return;
         }
+        let Some(text) = self.field_text(text) else {
+            return;
+        };
         if std::mem::take(&mut self.workspace_name_selected) {
             self.query.clear();
             self.workspace_name_caret = 0;
@@ -507,7 +510,6 @@ impl App {
         let mut remaining = limit.saturating_sub(self.query.len());
         let insertion: String = text
             .chars()
-            .filter(|c| !c.is_control())
             .take_while(|c| {
                 if let Some(next) = remaining.checked_sub(c.len_utf8()) {
                     remaining = next;
