@@ -123,6 +123,21 @@ fn report_in_force(
     }
 }
 
+fn approval_answered_on_screen(
+    guard: ApprovalGuard,
+    shell_back: bool,
+    live_observed: State,
+    screen_generation: u64,
+    output_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    shell_back
+        || (live_observed == State::Working
+            && screen_generation > guard.screen_gen
+            && output_at.is_some_and(|at| at > guard.at)
+            && now.saturating_duration_since(guard.at) >= WAIT_GRACE)
+}
+
 pub(crate) struct AgentStateView {
     state: State,
     source: Source,
@@ -346,6 +361,12 @@ impl Runtime {
         evidence
             .check_agent(agent)
             .map_err(|e| err("not_ready", e.message))?;
+        if agent.approval_guard.is_some() {
+            return Err(err(
+                "blocked",
+                "agent cannot receive input while an approval remains unresolved",
+            ));
+        }
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
         let screen = self.get(session)?.snapshot().screen;
@@ -599,10 +620,14 @@ impl Runtime {
         // occupant's live screen gives the existing post-grace working evidence, or the agent
         // process has returned to its shell. Check the screen once more before storing the clear.
         let approval_answered = approval_guard.is_some_and(|guard| {
-            shell_back
-                || (live_observed == State::Working
-                    && snap.generation > guard.screen_gen
-                    && now.saturating_duration_since(guard.at) >= WAIT_GRACE)
+            approval_answered_on_screen(
+                guard,
+                shell_back,
+                live_observed,
+                snap.generation,
+                snap.output_at,
+                now,
+            )
         });
         if approval_answered
             && session.matches_screen(snap.generation, snap.exited)
