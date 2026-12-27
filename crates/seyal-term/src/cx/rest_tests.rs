@@ -107,7 +107,7 @@ fn many_groups() -> Vec<Value> {
 #[test]
 fn a_short_window_shows_every_row_of_a_panel_menu() {
     for height in [480, 560] {
-        let actions = seyal_core::runtime::Runtime::new()
+        let actions = Runtime::new()
             .call("actions.search", json!({"row": "host", "limit": 20}))
             .expect("Core's host rows");
         let stub = stub_with(many_groups()).with("actions.search", actions);
