@@ -229,13 +229,126 @@ pub(crate) struct History {
 struct HistoryWrites {
     handed_off: bool,
     epoch: u64,
-    /// Sessions whose saved history was cleared, and all up to this number: their lines are not
-    /// carried into another session. In memory: a pane that can be reconnected never outlives
-    /// this process.
-    cleared: std::collections::HashSet<String>,
+    /// Everything up to this session number was deleted by `privacy.delete` (also kept on disk
+    /// where there is a state directory).
+    deleted_through: u64,
+    /// Sessions whose history was cleared, and all up to this number. They are not saved on
+    /// their own again, and their lines go nowhere else. In memory: a pane that can be
+    /// reconnected never outlives this process.
+    cleared: std::collections::BTreeSet<u64>,
     cleared_through: u64,
-    /// The sessions whose lines a reconnected session shows above its own.
-    carries: std::collections::HashMap<String, Vec<String>>,
+    /// For a session on the screen: what of it may not be saved, or shown again elsewhere.
+    taken: std::collections::HashMap<String, Taken>,
+}
+
+/// The most cleared sessions remembered one by one; past it, all up to the oldest count as
+/// cleared.
+const MAX_CLEARED: usize = 4096;
+
+#[derive(Default)]
+struct Taken {
+    /// Lines of other sessions put on this one's screen.
+    others: Vec<Other>,
+    /// Its lines that were on the screen when its history was cleared or deleted.
+    gone: std::collections::HashSet<String>,
+    /// Those lines could not be read: nothing of it is saved or shown again.
+    closed: bool,
+}
+
+struct Other {
+    from: Vec<String>,
+    lines: std::collections::HashSet<String>,
+    /// For the lines above a reconnect: the line under them, and how often it is among them.
+    above: Option<(String, usize)>,
+}
+
+impl HistoryWrites {
+    /// Whether the history of `session` was cleared or deleted.
+    fn is_gone(&self, session: &str, deleted_through: u64) -> bool {
+        session_number(session).is_none_or(|n| {
+            n <= deleted_through
+                .max(self.deleted_through)
+                .max(self.cleared_through)
+                || self.cleared.contains(&n)
+        })
+    }
+
+    /// The lines of `session`'s screen text that are its own to keep. For a save every line of
+    /// another session is left out; for a reconnect only those whose history is gone.
+    fn keep(
+        &self,
+        session: &str,
+        mut lines: Vec<String>,
+        literals: &[String],
+        deleted_through: u64,
+        saving: bool,
+    ) -> Vec<String> {
+        let Some(taken) = self.taken.get(session) else {
+            return lines;
+        };
+        if taken.closed {
+            return Vec::new();
+        }
+        let drop_listed = |lines: &mut Vec<String>, listed: &std::collections::HashSet<String>| {
+            let listed: std::collections::HashSet<String> =
+                listed.iter().map(|l| masked(l, literals)).collect();
+            lines.retain(|l| l.is_empty() || !listed.contains(l));
+        };
+        for other in &taken.others {
+            let gone = || {
+                other
+                    .from
+                    .iter()
+                    .any(|from| self.is_gone(from, deleted_through))
+            };
+            if !saving && !gone() {
+                continue;
+            }
+            match &other.above {
+                // Below the last such line is this session's own. A screen that lost that line
+                // is gone through line by line.
+                Some((separator, among))
+                    if lines.iter().filter(|l| *l == separator).count() > *among =>
+                {
+                    let last = lines.iter().rposition(|l| l == separator);
+                    lines.drain(..=last.unwrap_or_default());
+                }
+                _ => drop_listed(&mut lines, &other.lines),
+            }
+        }
+        drop_listed(&mut lines, &taken.gone);
+        while lines.last().is_some_and(|l| l.is_empty()) {
+            lines.pop();
+        }
+        lines
+    }
+
+    fn remember_cleared(&mut self, session: u64) {
+        self.cleared.insert(session);
+        while self.cleared.len() > MAX_CLEARED {
+            if let Some(oldest) = self.cleared.pop_first() {
+                self.cleared_through = self.cleared_through.max(oldest);
+            }
+        }
+    }
+
+    /// Notes what was on the screens named, at a clear or a deletion.
+    fn take(&mut self, screens: Vec<(String, Option<Vec<String>>)>) {
+        for (session, lines) in screens {
+            let taken = self.taken.entry(session).or_default();
+            match lines {
+                Some(lines) => taken
+                    .gone
+                    .extend(lines.into_iter().filter(|l| !l.is_empty())),
+                None => taken.closed = true,
+            }
+        }
+    }
+
+    /// Drops what was noted for sessions no longer there.
+    fn prune(&mut self, live: &[String]) {
+        self.taken.retain(|id, _| live.contains(id));
+    }
 }
 
 impl History {
@@ -260,13 +373,16 @@ impl Runtime {
     /// Deletes saved text and durably suppresses automatic saves for every session ID issued so far.
     /// IDs are monotonic and never reused, including after restart (session-hwm).
     pub(crate) fn delete_saved_history(&self) -> std::io::Result<()> {
+        // Read before the gate is taken: it waits on each terminal.
+        let screens = on_screen(self, None);
         let mut history = self
             .history
             .write()
             .map_err(|e| std::io::Error::other(e.message))?;
         let max_assigned = self.last_assigned_session_id();
         history.epoch = history.epoch.wrapping_add(1);
-        history.cleared_through = history.cleared_through.max(max_assigned);
+        history.deleted_through = history.deleted_through.max(max_assigned);
+        history.take(screens);
         let Some(marker) = history_deleted_through(self) else {
             return Ok(());
         };
@@ -295,16 +411,137 @@ impl Runtime {
 
 /// Control characters (including ESC) never reach the emulator from stored text.
 fn sanitize(line: &str) -> String {
-    clip(
-        &line.chars().filter(|c| !c.is_control()).collect::<String>(),
-        MAX_LINE,
-    )
+    line.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// A line as saved history keeps it: at most `MAX_LINE` characters.
+fn bounded(line: &str) -> String {
+    clip(line, MAX_LINE)
+}
+
+/// A line as a reconnect shows it: all of it, over as many lines of `MAX_LINE` as it takes.
+fn folded(line: String) -> Vec<String> {
+    if line.chars().count() <= MAX_LINE {
+        return vec![line];
+    }
+    let chars: Vec<char> = line.chars().collect();
+    chars.chunks(MAX_LINE).map(|c| c.iter().collect()).collect()
 }
 
 /// The one masking of a line that is kept or shown again: the built-in secret shapes and the
-/// person's patterns, then no control characters and a bounded length.
+/// person's patterns over the whole line, then no control characters.
 fn masked(line: &str, literals: &[String]) -> String {
     sanitize(&scrub(line.trim_end(), literals))
+}
+
+/// What a successor process needs to hold the same lines back: what was cleared, and of each
+/// screen handed over the rows that are not to be saved or carried.
+pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
+    let sessions: Vec<(String, Arc<crate::session::Session>)> = rt
+        .sessions
+        .locked()
+        .iter()
+        .map(|(id, s)| (id.clone(), s.clone()))
+        .collect();
+    let literals = rt.redactions();
+    let through = deleted_through(rt).unwrap_or(u64::MAX);
+    let screens: Vec<_> = sessions
+        .iter()
+        .map(|(id, s)| {
+            let all = masked_lines(s, &literals, usize::MAX).ok().flatten();
+            let rows: Vec<String> = crate::runtime::screen_text(&s.snapshot().screen)
+                .lines()
+                .map(|row| masked(row, &literals))
+                .filter(|row| !row.is_empty())
+                .collect();
+            (id, all, rows)
+        })
+        .collect();
+    let history = rt.history.gate.locked();
+    let mut held = serde_json::Map::new();
+    for (id, all, rows) in screens {
+        if !history.taken.contains_key(id) {
+            continue;
+        }
+        let Some(all) = all else {
+            held.insert(id.clone(), json!({"closed": true}));
+            continue;
+        };
+        let mut kept = std::collections::HashMap::<String, usize>::new();
+        for line in history.keep(id, all.clone(), &literals, through, true) {
+            *kept.entry(line).or_default() += 1;
+        }
+        // Newest first: what `keep` leaves of equal lines is the newest of them.
+        let dropped: Vec<String> = all
+            .into_iter()
+            .rev()
+            .filter(|line| match kept.get_mut(line) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    false
+                }
+                _ => !line.is_empty(),
+            })
+            .collect();
+        // A line wrapped over several rows may arrive as that many lines.
+        let mut gone: Vec<&String> = rows
+            .iter()
+            .filter(|row| dropped.iter().any(|line| line.contains(row.as_str())))
+            .collect();
+        gone.extend(dropped.iter().filter(|line| line.len() <= MAX_LINE));
+        held.insert(id.clone(), json!({"gone": gone}));
+    }
+    json!({"cleared": history.cleared, "cleared_through": history.cleared_through, "held": held})
+}
+
+/// The successor's side of [`history_to_wire`].
+pub(crate) fn history_from_wire(rt: &Runtime, wire: &Value) {
+    let mut history = rt.history.gate.locked();
+    for id in wire["cleared"].as_array().into_iter().flatten() {
+        if let Some(id) = id.as_u64() {
+            history.remember_cleared(id);
+        }
+    }
+    let through = wire["cleared_through"].as_u64().unwrap_or(0);
+    history.cleared_through = history.cleared_through.max(through);
+    let screens = wire["held"].as_object().into_iter().flatten();
+    let screens = screens
+        .map(|(id, held)| {
+            let lines = held["gone"].as_array().map(|gone| {
+                gone.iter()
+                    .filter_map(|l| l.as_str().map(str::to_owned))
+                    .collect()
+            });
+            (id.clone(), lines)
+        })
+        .collect();
+    history.take(screens);
+}
+
+/// What is on the screen of the session named, or of every session: what a clear or a deletion
+/// takes. `None` for one whose terminal does not answer.
+fn on_screen(rt: &Runtime, only: Option<&str>) -> Vec<(String, Option<Vec<String>>)> {
+    let sessions: Vec<(String, Arc<crate::session::Session>)> = rt
+        .sessions
+        .locked()
+        .iter()
+        .filter(|(id, _)| only.is_none_or(|only| only == id.as_str()))
+        .map(|(id, s)| (id.clone(), s.clone()))
+        .collect();
+    let literals = rt.redactions();
+    sessions
+        .into_iter()
+        .map(|(id, s)| {
+            let lines = masked_lines(&s, &literals, usize::MAX).ok().flatten();
+            (id, lines)
+        })
+        .collect()
+}
+
+/// The newest `max` of `lines`.
+fn newest(mut lines: Vec<String>, max: usize) -> Vec<String> {
+    lines.drain(..lines.len().saturating_sub(max));
+    lines
 }
 
 /// The newest `max` lines of the scrollback and screen text of `session`, oldest first, each
@@ -322,27 +559,14 @@ fn masked_lines(
     while lines.last().is_some_and(|l| l.is_empty()) {
         lines.pop();
     }
-    let skip = lines.len().saturating_sub(max);
-    Ok(Some(lines.into_iter().skip(skip).collect()))
-}
-
-/// Whether the lines of `session`, or those it carries from an earlier one, were deleted: by
-/// `history.clear` or `privacy.delete`. What cannot be established counts as deleted.
-fn lines_deleted(rt: &Runtime, history: &HistoryWrites, session: &str) -> bool {
-    let Ok(through) = deleted_through(rt) else {
-        return true;
-    };
-    let through = through.max(history.cleared_through);
-    let earlier = history.carries.get(session).into_iter().flatten();
-    std::iter::once(session)
-        .chain(earlier.map(String::as_str))
-        .any(|id| history.cleared.contains(id) || session_number(id).is_none_or(|n| n <= through))
+    Ok(Some(newest(lines, max)))
 }
 
 /// The lines of an ended session that a reconnect may show again, as they were read, with what
 /// they were read under.
 pub(crate) struct OldLines {
-    from: String,
+    /// The session they were read from, after those it carried lines of.
+    from: Vec<String>,
     epoch: u64,
     literals: Vec<String>,
     lines: Vec<String>,
@@ -360,21 +584,34 @@ pub(crate) fn old_lines(rt: &Runtime, id: &str, session: &crate::session::Sessio
         .policy
         .max_lines
         .clamp(1, 20_000);
-    let (epoch, deleted) = {
-        let history = rt.history.gate.locked();
-        (history.epoch, lines_deleted(rt, &history, id))
-    };
     let literals = rt.redactions();
-    let lines = if deleted {
-        Vec::new()
-    } else {
-        masked_lines(session, &literals, max)
-            .ok()
-            .flatten()
-            .unwrap_or_default()
+    let all = masked_lines(session, &literals, usize::MAX)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    let (epoch, from, lines) = {
+        let history = rt.history.gate.locked();
+        let mut from: Vec<String> = history
+            .taken
+            .get(id)
+            .into_iter()
+            .flat_map(|t| t.others.iter().flat_map(|o| o.from.clone()))
+            .collect();
+        from.push(id.to_owned());
+        // A deletion by `privacy.delete` covers the whole session.
+        let lines = match deleted_through(rt) {
+            Ok(through)
+                if session_number(id).is_some_and(|n| n > through.max(history.deleted_through)) =>
+            {
+                let own = history.keep(id, all, &literals, through, false);
+                newest(own.into_iter().flat_map(folded).collect(), max)
+            }
+            _ => Vec::new(),
+        };
+        (history.epoch, from, lines)
     };
     OldLines {
-        from: id.to_owned(),
+        from,
         epoch,
         literals,
         lines,
@@ -391,16 +628,24 @@ pub(crate) fn show_old_lines(
     old: OldLines,
     line: &str,
 ) -> usize {
+    let live: Vec<String> = rt.sessions.locked().keys().cloned().collect();
     // Under the gate: no deletion comes between the look and the lines entering the terminal.
     let mut history = rt.history.gate.locked();
-    let unchanged = history.epoch == old.epoch
-        && rt.redactions() == old.literals
-        && !lines_deleted(rt, &history, &old.from);
+    let unchanged = history.epoch == old.epoch && rt.redactions() == old.literals;
     let lines = if unchanged { old.lines } else { Vec::new() };
     if !lines.is_empty() {
-        let mut from = history.carries.get(&old.from).cloned().unwrap_or_default();
-        from.push(old.from);
-        history.carries.insert(id.to_owned(), from);
+        let among = lines.iter().filter(|l| *l == line).count();
+        history.prune(&live);
+        history
+            .taken
+            .entry(id.to_owned())
+            .or_default()
+            .others
+            .push(Other {
+                from: old.from,
+                lines: lines.iter().cloned().collect(),
+                above: Some((line.to_owned(), among)),
+            });
     }
     let mut out = String::new();
     for l in &lines {
@@ -412,6 +657,9 @@ pub(crate) fn show_old_lines(
     session.release(out.into_bytes());
     lines.len()
 }
+
+const SUPPRESSED: &str =
+    "automatic history saving is suppressed after history of this session was cleared or deleted";
 
 fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
     let (enabled, max) = {
@@ -427,19 +675,27 @@ fn save_one(rt: &Arc<Runtime>, session: &str, explicit: bool) -> CallResult {
             "history is off; enable with history.policy {enabled:true}",
         ));
     }
-    let epoch = rt.history.write()?.epoch;
     let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
-    if !explicit && session_number(session).is_some_and(|n| n <= through) {
-        return Err(err(
-            "disabled",
-            "automatic history saving is suppressed after privacy deletion",
-        ));
-    }
+    let epoch = {
+        let history = rt.history.write()?;
+        if !explicit && history.is_gone(session, through) {
+            return Err(err("disabled", SUPPRESSED));
+        }
+        history.epoch
+    };
     let file = hist_file(rt, session)?;
     // Scrollback and screen, oldest first; the newest `max` lines are kept.
     let session_now = rt.get(session)?;
-    let lines = masked_lines(&session_now, &rt.redactions(), max)?
+    let literals = rt.redactions();
+    let lines = masked_lines(&session_now, &literals, usize::MAX)?
         .ok_or_else(|| err("unavailable", "terminal engine is not running"))?;
+    // Read under the gate after the screen: what was put on it is noted before it shows.
+    let lines = rt
+        .history
+        .gate
+        .locked()
+        .keep(session, lines, &literals, through, true);
+    let lines: Vec<String> = newest(lines, max).iter().map(|l| bounded(l)).collect();
     let doc = json!({"schema": 1, "session": session, "saved_at_ms": now_ms(), "lines": lines, "visible_screen_only": false, "scrollback": true});
     commit_history(
         rt,
@@ -468,11 +724,8 @@ fn commit_history(
         return Err(err("conflict", "history changed during save"));
     }
     let through = deleted_through(rt).map_err(|e| err("io", e.to_string()))?;
-    if !explicit && session_number(session).is_some_and(|n| n <= through) {
-        return Err(err(
-            "disabled",
-            "automatic history saving is suppressed after privacy deletion",
-        ));
+    if !explicit && history.is_gone(session, through) {
+        return Err(err("disabled", SUPPRESSED));
     }
     write_durable(file, bytes).map_err(|e| err("io", e.to_string()))
 }
@@ -493,7 +746,7 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|l| l.as_str().map(|l| masked(l, &literals)))
+        .filter_map(|l| l.as_str().map(|l| bounded(&masked(l, &literals))))
         .collect();
     let mut out = format!(
         "\r\n\x1b[7m── restored history: {} lines saved at {} ms (read-only; nothing here is run) ──\x1b[0m\r\n",
@@ -506,7 +759,23 @@ pub fn show(rt: &Arc<Runtime>, session: &str, from: &str) -> CallResult {
         out.push_str("\x1b[0m\r\n");
     }
     out.push_str("\x1b[7m── end of restored history; new shell output below ──\x1b[0m\r\n");
-    rt.get(session)?.inject_output(out.into_bytes());
+    let target = rt.get(session)?;
+    if from != session {
+        let live: Vec<String> = rt.sessions.locked().keys().cloned().collect();
+        let mut history = rt.history.write()?;
+        history.prune(&live);
+        history
+            .taken
+            .entry(session.to_owned())
+            .or_default()
+            .others
+            .push(Other {
+                from: vec![from.to_owned()],
+                lines: lines.iter().filter(|l| !l.is_empty()).cloned().collect(),
+                above: None,
+            });
+    }
+    target.inject_output(out.into_bytes());
     rt.emit(
         "history.restored",
         json!({"session": session, "lines": lines.len()}),
@@ -714,7 +983,7 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 }
                 let l = l
                     .as_str()
-                    .map_or_else(|| l.clone(), |l| json!(masked(l, &literals)));
+                    .map_or_else(|| l.clone(), |l| json!(bounded(&masked(l, &literals))));
                 lines.push(l);
             }
             let more = offset + lines.len() < all.len();
@@ -749,12 +1018,21 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             if p["confirm"] != "clear" {
                 return Err(err("confirm_required", "repeat with confirm:\"clear\""));
             }
+            let all = p["all"].as_bool() == Some(true);
+            let named = if all {
+                None
+            } else {
+                Some(str_arg(&p, "session")?.to_owned())
+            };
+            // Read before the gate is taken: it waits on each terminal.
+            let screens = on_screen(rt, named.as_deref());
+            let last = rt.last_assigned_session_id();
             let mut history = rt.history.write()?;
             history.epoch = history.epoch.wrapping_add(1);
+            history.take(screens);
             let mut n = 0;
-            if p["all"].as_bool() == Some(true) {
-                history.cleared_through =
-                    history.cleared_through.max(rt.last_assigned_session_id());
+            if all {
+                history.cleared_through = history.cleared_through.max(last);
                 if let Some(d) = rt.st.dir.as_ref().map(|d| d.join("more").join("history"))
                     && let Ok(rd) = std::fs::read_dir(d)
                 {
@@ -763,9 +1041,13 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     }
                 }
             } else {
-                let session = str_arg(&p, "session")?;
-                history.cleared.insert(session.to_owned());
-                n = std::fs::remove_file(hist_file(rt, session)?).is_ok() as u32;
+                let session = named.unwrap_or_default();
+                let file = hist_file(rt, &session)?;
+                // Only an id that was given out is remembered.
+                if let Some(id) = session_number(&session).filter(|&id| id >= 1 && id <= last) {
+                    history.remember_cleared(id);
+                }
+                n = std::fs::remove_file(file).is_ok() as u32;
             }
             Ok(json!({"deleted": n}))
         }
@@ -1068,3 +1350,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+impl History {
+    pub(crate) fn cleared_len(&self) -> usize {
+        self.gate.locked().cleared.len()
+    }
+
+    /// As a successor process starts: nothing remembered.
+    pub(crate) fn forget(&self) {
+        *self.gate.locked() = Default::default();
+    }
+}
