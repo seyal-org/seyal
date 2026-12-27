@@ -213,6 +213,32 @@ pub fn ensure_registered_on_path(
     ensure_registered_with(&Manifest::builtin(), false, Some(launch), command_path)
 }
 
+/// Registers the kinds from the `agent.manifest {registration:true}` projection returned by the
+/// active runtime. Desktop clients use this instead of consulting their bundled manifest, so a
+/// custom kind or approved override follows the same registry as `seyalctl setup`.
+pub fn ensure_registered_from_projection(
+    projection: &serde_json::Value,
+    launch: Vec<String>,
+    command_path: &str,
+) -> Result<Vec<(String, Outcome)>, String> {
+    if !projection.get("version").is_some_and(serde_json::Value::is_number)
+        || !projection.get("kinds").is_some_and(serde_json::Value::is_object)
+    {
+        return Err("active agent registration manifest is unavailable or invalid".into());
+    }
+    let manifest: Manifest = serde_json::from_value(projection.clone())
+        .map_err(|error| format!("active agent registration manifest is unavailable or invalid: {error}"))?;
+    manifest
+        .validate()
+        .map_err(|error| format!("active agent registration manifest is invalid: {error}"))?;
+    Ok(ensure_registered_with(
+        &manifest,
+        false,
+        Some(launch),
+        command_path,
+    ))
+}
+
 /// [`ensure_registered`] against a given manifest. Silent about a registration that names
 /// another existing program (see [`register_in`]).
 pub fn ensure_registered_in(
