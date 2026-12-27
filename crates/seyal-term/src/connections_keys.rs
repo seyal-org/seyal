@@ -24,8 +24,6 @@ pub(super) struct KeyRow {
     /// The private key's path, as Add to Agent takes it.
     pub file: String,
     pub name: String,
-    pub kind: String,
-    pub fingerprint: Option<String>,
     pub in_agent: bool,
     pub passphrase: Passphrase,
     /// Saved hosts that use the key.
@@ -58,19 +56,6 @@ pub(super) struct KeyList {
 
 fn base_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_owned()
-}
-
-/// The hash without its `SHA256:` label, cut to eight characters: enough to tell keys apart in
-/// a row that must also fit four other facts.
-fn short_fingerprint(fingerprint: &str) -> String {
-    let text = panels::plain(fingerprint, 80);
-    let hash = text.split_once(':').map_or(text.as_str(), |(_, hash)| hash);
-    if hash.chars().count() > 8 {
-        let head: String = hash.chars().take(8).collect();
-        format!("{head}\u{2026}")
-    } else {
-        hash.to_owned()
-    }
 }
 
 /// The folder with the home directory written as `~`, as the person knows it.
@@ -137,20 +122,9 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
         })
         .filter_map(|key| {
             let file = crate::app::panels::path(key["file"].as_str()?);
-            let kind = key["type"].as_str().map(|k| panels::plain(k, 24));
-            let bits = key["bits"].as_u64();
-            let kind = match (kind, bits) {
-                (Some(kind), Some(bits)) if !kind.to_ascii_lowercase().starts_with("ed25519") => {
-                    format!("{kind} {bits}")
-                }
-                (Some(kind), _) => kind,
-                (None, _) => "unknown type".to_owned(),
-            };
             Some(KeyRow {
                 name: panels::plain(&base_name(&file), 80),
                 file,
-                kind,
-                fingerprint: key["fingerprint"].as_str().map(short_fingerprint),
                 in_agent: key["in_agent"].as_bool().unwrap_or(false),
                 passphrase: match key["passphrase"].as_str() {
                     Some("set") => Passphrase::Set,

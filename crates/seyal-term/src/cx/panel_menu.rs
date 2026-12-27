@@ -296,11 +296,16 @@ fn pick_rows(app: &App, host: &Host, field: Field) -> Vec<Row> {
                 .map(|key| {
                     row(
                         fields::leaf(&key.path),
-                        Some(if key.loaded { "Loaded" } else { "Not loaded" }.to_owned()),
+                        Some(key.state.to_owned()),
                         Act::Key(Some(key.path.clone())),
                     )
                 })
                 .collect();
+            if let Some(words) = fields::left_out_words(app.cx.panel.keys_left) {
+                let mut note = row(&words, None, Act::Key(None));
+                note.enabled = false;
+                out.push(note);
+            }
             out.push(row("Default (ssh decides)", None, Act::Key(None)));
             out
         }

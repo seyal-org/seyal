@@ -56,6 +56,6 @@ fn an_import_of_one_files_alias_reads_that_file() {
         .rfind(|(name, _)| name == "host.import_ssh_config");
     assert_eq!(
         read.map(|r| &r.1),
-        Some(&json!({"path": "/srv/team/config"}))
+        Some(&json!({"compact": true, "limit": 256, "path": "/srv/team/config"}))
     );
 }

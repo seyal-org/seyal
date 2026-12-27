@@ -1,0 +1,136 @@
+//! A large SSH config is read in pages wherever it is read; the panel says when it could not
+//! read; key pickers say what was not checked; the pickers and cards say what they leave out.
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::app::cx::view::tests::launched;
+
+const ACTION: &str = "host.import_ssh_config";
+
+fn imported_host() -> Vec<Value> {
+    let mut hosts = fleet();
+    hosts[0]["ssh_alias"] = json!("orders-db");
+    hosts[0]["source"] = json!("/etc/demo/config");
+    hosts[0]["user"] = Value::Null;
+    hosts
+}
+
+fn row(alias: &str) -> Value {
+    json!({"alias": alias, "status": "new",
+        "effective": {"hostname": "10.1.1.1", "user": "from-config", "port": 2200,
+            "proxy_jump": null}})
+}
+
+fn page(rows: Vec<Value>, next: Option<u64>) -> Value {
+    json!({"path": "/etc/demo/config", "dry_run": true, "candidates": rows, "next": next,
+        "skipped_patterns": 1})
+}
+
+fn asked(app: &App) -> Vec<Value> {
+    let all = launched(app).iter().filter(|(name, _)| name == ACTION);
+    all.map(|(_, params)| params.clone()).collect()
+}
+
+/// The alias is on the second page: the panel asks on, and shows what it says.
+#[test]
+fn the_panel_reads_on_until_its_alias_is_found() {
+    let mut app = on(stub_with(imported_host()), "h1");
+    app.cx_answered(ACTION, &page(vec![row("other")], Some(256)));
+    assert_eq!(asked(&app).last().unwrap()["after"], json!(256));
+    app.cx_answered(ACTION, &page(vec![row("orders-db")], None));
+    let text = drawn(&app).join(" ");
+    assert!(
+        text.contains("from-config") && text.contains("2200"),
+        "{text}"
+    );
+    assert!(!text.contains("Default (ssh decides)"), "{text}");
+}
+
+#[test]
+fn a_panel_that_could_not_read_the_settings_says_so() {
+    let mut app = on(stub_with(imported_host()), "h1");
+    app.cx_answered(
+        ACTION,
+        &json!({"error": {"code": "too_large", "message": "x"}}),
+    );
+    let text = drawn(&app).join(" ");
+    assert!(text.contains("could not be read"), "{text}");
+    assert!(text.contains("Not read"), "{text}");
+}
+
+/// The import page lists a file that only pages carry, and saves from it.
+#[test]
+fn the_import_page_reads_every_page_and_saves() {
+    let mut app = opened_with(stub());
+    crate::app::cx::view::import_alias(&mut app, "a300", "/etc/demo/config");
+    let rows = |from: u64, to: u64| (from..to).map(|i| row(&format!("a{i}"))).collect();
+    app.cx_answered(ACTION, &page(rows(0, 256), Some(256)));
+    app.cx_answered(ACTION, &page(rows(256, 301), None));
+    let listed = app.ssh_import_page_rows();
+    assert_eq!(listed.len(), 301);
+    assert_eq!(app.ssh_import_page_picked(), 1);
+    let params = app.ssh_import_page_request("").expect("a save");
+    assert_eq!(params["select"], json!(["a300"]));
+    // A refused save is titled as one, and nothing is left to cancel.
+    app.ssh_import_answered(&json!({"error": {"code": "limit", "message": "too many"}}));
+    let said: Vec<String> = app
+        .ssh_import_page_lines()
+        .into_iter()
+        .map(|l| l.1)
+        .collect();
+    assert!(said.iter().any(|line| line == "too many"), "{said:?}");
+    assert_eq!(app.ssh_import_close_label(), "Close");
+}
+
+#[test]
+fn a_key_that_was_not_checked_is_not_called_unloaded_and_left_out_keys_are_counted() {
+    let mut app = on(stub(), "h1");
+    app.cx_answered(
+        "sshkey.list",
+        &json!({"incomplete": true, "omitted": 3,
+            "agents": [{"state": "not_checked"}],
+            "keys": [{"file": "/home/x/.ssh/id_ed25519", "in_agent": false,
+                "fingerprint": "SHA256:x", "passphrase": "set"}]}),
+    );
+    let text = drawn(&app).join(" ");
+    assert!(text.contains("Not checked"), "{text}");
+    assert!(!text.contains("Not loaded"), "{text}");
+    let (keys, left) = crate::app::cx::panel::fields::keys(&json!({"omitted": 3, "keys": []}));
+    assert!(keys.is_empty());
+    let words = crate::app::cx::panel::fields::left_out_words(left);
+    assert_eq!(words.as_deref(), Some("3 more keys are not listed."));
+}
+
+#[test]
+fn a_tag_follows_cores_rule() {
+    use crate::app::cx::panel::fields::{Check, Record, TAG_RULE, check};
+    let record = Record::default();
+    for tag in ["eu.west", "a:b", "team/db", &"a".repeat(24)] {
+        assert!(
+            matches!(check(&record, Field::Tags, tag), Check::Send(_)),
+            "{tag}"
+        );
+    }
+    for tag in ["eu west", &"a".repeat(25)] {
+        assert_eq!(
+            check(&record, Field::Tags, tag),
+            Check::Invalid(TAG_RULE),
+            "{tag}"
+        );
+    }
+}
+
+#[test]
+fn an_export_counts_the_refusals_it_does_not_show() {
+    let mut app = opened_with(stub());
+    crate::app::cx::cards::import::open_export(&mut app, Vec::new());
+    let refused: Vec<Value> = (0..6)
+        .map(|i| json!({"host_id": format!("x{i}"), "reason": "no"}))
+        .collect();
+    app.cx_answered(
+        "host.export_ssh_config",
+        &json!({"text": "Host a\n", "refused": refused}),
+    );
+    assert!(says(&app, "and 2 more were left out"), "{:?}", drawn(&app));
+}

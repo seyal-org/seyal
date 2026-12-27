@@ -603,7 +603,10 @@ fn import_lists_new_saved_skipped_and_counts_wildcards() {
     }
     assert_eq!(
         launched(&app).last().unwrap(),
-        &("host.import_ssh_config".to_owned(), json!({}))
+        &(
+            "host.import_ssh_config".to_owned(),
+            json!({"compact": true, "limit": 256})
+        )
     );
 }
 
@@ -831,7 +834,7 @@ fn long_paths_are_saved_whole_and_longer_than_any_path_is_refused() {
     );
     assert_eq!(sent_named(&app, "host.add")[0]["identity_file"], long);
     // What `sshkey.list` and the config's dry run name is used as it is.
-    let keys = crate::app::cx::panel::fields::keys(&json!({"keys": [{"file": long}]}));
+    let (keys, _) = crate::app::cx::panel::fields::keys(&json!({"keys": [{"file": long}]}));
     assert_eq!(keys[0].path, long);
     let effective = crate::app::cx::panel::fields::effective(
         &json!({"candidates": [{"alias": "a", "effective": {"identity_files": [long]}}]}),
@@ -840,7 +843,7 @@ fn long_paths_are_saved_whole_and_longer_than_any_path_is_refused() {
     .expect("effective");
     assert_eq!(effective.key.as_deref(), Some(long.as_str()));
     let huge = "p".repeat(1025);
-    let keys = crate::app::cx::panel::fields::keys(&json!({"keys": [{"file": huge}]}));
+    let (keys, _) = crate::app::cx::panel::fields::keys(&json!({"keys": [{"file": huge}]}));
     assert!(keys.is_empty(), "refused whole, never cut");
 }
 
@@ -934,4 +937,44 @@ fn a_test_says_only_what_ssh_verified() {
         assert!(only_ok.contains("Signed in as ops"), "{only_ok}");
         assert!(!only_ok.contains("known_hosts"), "{only_ok}");
     }
+}
+
+/// A second opening reads again even while the first one's reply is still on the way.
+#[test]
+fn the_import_page_opened_again_asks_again() {
+    let mut app = opened_with(stub());
+    super::import::open_import(&mut app);
+    super::import::open_import(&mut app);
+    assert_eq!(
+        launched(&app)
+            .iter()
+            .filter(|(n, _)| n == "host.import_ssh_config")
+            .count(),
+        2
+    );
+}
+
+/// The new group's name field is read out, and a name that is too long is refused in sight.
+#[test]
+fn the_import_page_speaks_the_new_group_field() {
+    let mut app = opened_with(stub());
+    super::import::open_import(&mut app);
+    app.cx_answered(
+        "host.import_ssh_config",
+        &json!({"path": "/etc/demo/config", "dry_run": true, "next": null,
+            "candidates": [{"alias": "a1", "status": "new", "effective":
+                {"hostname": "10.1.1.1", "user": "me", "port": 22, "proxy_jump": null}}]}),
+    );
+    // "New group" sits after the fleet's groups in the list.
+    let found = (0..8).any(|down| {
+        press(&mut app, Ctl::Group);
+        for _ in 0..down {
+            named(&mut app, NamedKey::ArrowDown);
+        }
+        named(&mut app, NamedKey::Enter);
+        spoken_rows(&app)
+            .iter()
+            .any(|line| line.starts_with("New group name, text field, "))
+    });
+    assert!(found, "{:?}", spoken_rows(&app));
 }

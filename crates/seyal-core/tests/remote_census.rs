@@ -225,6 +225,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
         "New Pane Here pressed in a typed host's chip menu",
     ),
     (
+        "cx/config_pages.rs",
+        "host.import_ssh_config",
+        1,
+        "reads the SSH config in pages, a dry run only, when the import page or an imported host's panel is opened by a press, or for the view's unsaved count: local `ssh -G`, no connection",
+    ),
+    (
         "cx/import.rs",
         "host.export_ssh_config",
         1,
@@ -275,8 +281,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/pages.rs",
         "token.revoke",
-        2,
-        "Stop Access pressed, then the card's own button; and the answer's handling",
+        3,
+        "Stop Access pressed, then the card's own button; and the answer's handling; a third names its reply to say which panes were kept (calls nothing)",
     ),
     (
         "cx/pages_wait.rs",

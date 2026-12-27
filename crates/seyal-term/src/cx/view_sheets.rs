@@ -59,11 +59,6 @@ pub(in super::super) fn keys_known(app: &App) -> bool {
     app.cx.view.data.keys.is_some()
 }
 
-/// Whether a dry run of the config that the view or the panel asked is still out.
-pub(in super::super) fn dry_run_pending(app: &App) -> bool {
-    app.cx.view.awaiting_config.is_some() || panel::awaiting(app)
-}
-
 /// `Save to a File…` of the export page: the path is asked over the view.
 pub(in super::super) fn ask_export_path(app: &mut App, ids: &[String]) {
     menus::ask_export(app, ids);

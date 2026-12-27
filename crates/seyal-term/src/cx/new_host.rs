@@ -28,7 +28,8 @@ const DEFAULT_KEY: &str = "Default (ssh decides)";
 const FROM_GROUP: &str = "From group";
 const NEW_GROUP: &str = "New group\u{2026}";
 
-/// Core's own limit of a typed line, so a paste is never cut into another command.
+/// Most characters of a field other than the address. An insert that does not fit is refused
+/// whole, so a cut value is never saved.
 const FIELD_MAX: usize = fields::FIELD_MAX;
 
 /// What Core read in the address.
@@ -444,13 +445,16 @@ fn open_list(app: &mut App, ctl: Ctl) {
             let mut rows: Vec<_> = super::super::panel::keys(app)
                 .iter()
                 .map(|k| {
-                    let loaded = if k.loaded { "Loaded" } else { "Not loaded" };
                     (
-                        format!("{}, {loaded}", fields::leaf(&k.path)),
+                        format!("{}, {}", fields::leaf(&k.path), k.state),
                         Choice::Value(k.path.clone()),
                     )
                 })
                 .collect();
+            let left = super::super::panel::keys_left(app);
+            if let Some(words) = fields::left_out_words(left) {
+                rows.push((words, Choice::Note));
+            }
             rows.push((DEFAULT_KEY.to_owned(), Choice::None));
             rows
         }
@@ -478,6 +482,9 @@ fn open_list(app: &mut App, ctl: Ctl) {
 }
 
 pub(super) fn chosen(app: &mut App, at: Ctl, choice: Choice) {
+    if choice == Choice::Note {
+        return;
+    }
     let add = &mut app.cx.sheets.add;
     add.refusal = None;
     let picked = match &choice {

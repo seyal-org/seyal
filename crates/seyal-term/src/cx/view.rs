@@ -57,8 +57,8 @@ use menus::{Menu, MenuKind};
 pub(super) use rail::done_rect;
 use sheets::forget_typed;
 pub(super) use sheets::{
-    ask_export_path, body_area, dry_run_pending, hop_of, host_saved, keys_known,
-    page_accessible_click, select_host, typed,
+    ask_export_path, body_area, hop_of, host_saved, keys_known, page_accessible_click, select_host,
+    typed,
 };
 
 pub(super) const TITLE: &str = "Connections";
@@ -417,7 +417,6 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         return false;
     }
     let state = &mut app.cx.view;
-    let failed = value.get("error").is_some();
     match name {
         "kube.contexts" if state.awaiting_contexts => {
             state.awaiting_contexts = false;
@@ -441,10 +440,15 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 .awaiting_config
                 .is_some_and(|n| super::requests::answers(value, "view", n)) =>
         {
+            let n = state.awaiting_config.unwrap_or_default();
+            // While there is more to read this answer is the menu's all the same.
+            let Some(value) = super::config_pages::whole(app, "view", n, value) else {
+                return true;
+            };
+            let state = &mut app.cx.view;
             state.awaiting_config = None;
             state.data.unsaved = value["candidates"]
                 .as_array()
-                .filter(|_| !failed)
                 .map(|all| all.iter().filter(|c| c["status"] == "new").count());
         }
         // Forgetting typed hosts is Core's own action: a failure is shown as any other is.

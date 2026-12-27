@@ -9,7 +9,7 @@ use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::super::Show;
 use super::super::panels;
-use super::rows::{Item, Target};
+use super::rows::{Item, Read, Target, address_from};
 use super::*;
 use crate::app::backend::CallResult;
 use crate::app::cx::View;
@@ -662,5 +662,23 @@ fn no_part_of_a_long_reading_is_left_out_on_a_narrow_card() {
         spoken
             .iter()
             .any(|r| r.1.contains("through ops@bastion.internal.example"))
+    );
+}
+
+#[test]
+fn a_config_file_and_a_trailing_command_are_among_the_chips() {
+    let reply = json!({"kind": "command", "display": "ops@h.example", "user": "ops",
+        "host": "h.example", "config_file": "/srv/team/ssh_config", "remote_command": true});
+    let Read::Is(address) = address_from(&reply) else {
+        panic!("read");
+    };
+    assert_eq!(
+        address.chips,
+        [
+            "user ops",
+            "host h.example",
+            "config ssh_config",
+            "runs a command"
+        ]
     );
 }
