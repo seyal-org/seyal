@@ -664,7 +664,7 @@ pub(super) fn action(app: &mut App, name: &str, params: &Value) -> bool {
         }
         RENAME_GROUP => {
             let from = params["from"].as_str().unwrap_or("");
-            let to = params["to"].as_str().unwrap_or("").trim();
+            let to = crate::app::form::trim_spaces(params["to"].as_str().unwrap_or(""));
             let asked = json!({"from": from, "to": to});
             app.cx.view.error = None;
             match call(app, "host.rename_group", asked) {

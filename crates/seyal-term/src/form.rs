@@ -188,7 +188,7 @@ pub(super) enum Outcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum FormKey {
     Text(String),
-    /// Clipboard text for the focused field (first line, cleaned).
+    /// Clipboard or composed text for the focused field, taken whole or not at all.
     Paste(String),
     /// Select everything in the focused field.
     SelectAll,
@@ -270,7 +270,10 @@ pub(super) struct Form {
 
 /// The most a paste adds to one field.
 const MAX_PASTE: usize = 1024;
+/// Several lines in a field that connects.
 pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
+/// Several lines in any other field.
+pub(crate) const PASTE_LINE: &str = "Paste one line at a time";
 /// Why a line that would be run or saved is not taken: cleaning it would change it.
 pub(crate) const UNSHOWN_TEXT: &str = "It holds characters that cannot be shown";
 pub(crate) const TOO_LONG_PASTE: &str =
@@ -295,11 +298,64 @@ pub(super) fn one_line(text: &str) -> Option<String> {
 /// not taken. Nothing in it is changed or left out: several lines, and a line that cleaning
 /// would change, are refused whole. Newlines go and joined lines join as in [`one_line`].
 pub(crate) fn field_line(text: &str) -> Result<String, &'static str> {
-    let line = one_line(text).ok_or(PASTE_ONE)?;
+    let line = one_line(text).ok_or(PASTE_LINE)?;
     if crate::app::text_safe::needs_clean(&line) {
         return Err(UNSHOWN_TEXT);
     }
     Ok(line)
+}
+
+/// [`field_line`] for a field that connects, which speaks of commands.
+pub(crate) fn connection_line(text: &str) -> Result<String, &'static str> {
+    field_line(text).map_err(|why| if why == PASTE_LINE { PASTE_ONE } else { why })
+}
+
+/// Whether the form of `action` says where to connect or what to save about it.
+fn connects(action: &str) -> bool {
+    ["host.", "remote.", "forward.", "key.", "token.", "kube."]
+        .iter()
+        .any(|family| action.starts_with(family))
+}
+
+/// `text` without the plain spaces at its ends. Any other space character is part of what was
+/// typed.
+pub(crate) fn trim_spaces(text: &str) -> &str {
+    text.trim_matches(' ')
+}
+
+/// `text` as a typed query and a row are compared: lower case in any script, except that a
+/// letter beyond ASCII whose lower case is or holds an ASCII one (the Kelvin sign, a dotted
+/// capital I) stays itself, so it is only ever equal to itself. Words are then parted by plain
+/// spaces only, and any other space is a character like any other.
+pub(crate) fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if folds_to_ascii(c) {
+            out.push(c);
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
+}
+
+fn folds_to_ascii(c: char) -> bool {
+    !c.is_ascii() && c.to_lowercase().any(|l| l.is_ascii())
+}
+
+/// Whether a row ranked by Core's own search stays listed for `query`. Core folds and parts
+/// words its own way: where that could differ, this window's comparison has to find it too.
+pub(crate) fn also_found(row: &serde_json::Value, query: &str) -> bool {
+    let differs = |c: char| !c.is_ascii() && (c.is_whitespace() || folds_to_ascii(c));
+    if !query.chars().any(differs) {
+        return true;
+    }
+    let fields = row.as_object().into_iter().flatten();
+    let words: Vec<&str> = fields.filter_map(|(_, value)| value.as_str()).collect();
+    let words = fold(&words.join(" "));
+    fold(trim_spaces(query))
+        .split(' ')
+        .all(|word| words.contains(word))
 }
 
 /// The first line of `text`, at most `max` characters (never cut inside a character), with
@@ -476,6 +532,11 @@ impl Form {
         let key = match key {
             FormKey::Paste(text) => {
                 let replacing = self.selected;
+                let line = if connects(&self.action) {
+                    connection_line
+                } else {
+                    field_line
+                };
                 match self.fields.get_mut(at).filter(|f| f.accepts_text()) {
                     Some(field) => {
                         let held = if replacing {
@@ -483,7 +544,7 @@ impl Form {
                         } else {
                             field.text.chars().count()
                         };
-                        let why = match field_line(&text) {
+                        let why = match line(&text) {
                             Err(why) => why,
                             Ok(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
                             Ok(line) => return self.put(at, FormKey::Paste(line)),
@@ -1159,7 +1220,7 @@ mod tests {
         let mut form = Form::new("x.y", "T", "Run", vec![text_field("a", true)]);
         form.key(FormKey::Paste("path/to\nsecond".into()));
         assert_eq!(form.fields[0].text, "", "never the first line alone");
-        assert_eq!(form.fields[0].error.as_deref(), Some(PASTE_ONE));
+        assert_eq!(form.fields[0].error.as_deref(), Some(PASTE_LINE));
         form.key(FormKey::Paste("path/\\\nto\n".into()));
         assert_eq!(form.fields[0].text, "path/to");
     }

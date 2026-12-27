@@ -267,7 +267,7 @@ fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTa
 
 /// The contexts the search leaves, in kubeconfig order.
 fn shown(app: &App) -> Vec<Context> {
-    let query = app.cx_view_query().to_lowercase();
+    let query = crate::app::form::fold(app.cx_view_query());
     let state = app.cx.kube.0.borrow();
     state
         .contexts
@@ -277,7 +277,7 @@ fn shown(app: &App) -> Vec<Context> {
             [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()]
                 .into_iter()
                 .flatten()
-                .any(|word| word.to_lowercase().contains(&query))
+                .any(|word| crate::app::form::fold(word).contains(&query))
         })
         .cloned()
         .collect()
@@ -318,8 +318,10 @@ fn selected(app: &App) -> Option<Context> {
         .find_map(|name| shown.iter().find(|c| c.name == *name))
         .or_else(|| {
             asked.iter().find_map(|name| {
-                let lower = name.to_lowercase();
-                let mut close = shown.iter().filter(|c| c.name.to_lowercase() == lower);
+                let lower = name.to_ascii_lowercase();
+                let mut close = shown
+                    .iter()
+                    .filter(|c| c.name.to_ascii_lowercase() == lower);
                 close.next().filter(|_| close.next().is_none())
             })
         });

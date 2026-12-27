@@ -237,7 +237,9 @@ fn pasted_text_is_taken_as_it_is_or_not_at_all_and_bounded() {
     // Nothing that would have to be changed is taken at all.
     let _ = card.type_text("de\u{202e}le\u{200b}te\u{7}");
     let _ = card.type_text("delete\nmore");
-    let _ = card.type_text(&format!("delete{}", "x".repeat(200)));
+    let _ = card.type_text("delete");
+    // What does not fit is not cut to fit.
+    let _ = card.type_text(&"x".repeat(200));
     let typed = card
         .rich
         .as_ref()
@@ -245,9 +247,7 @@ fn pasted_text_is_taken_as_it_is_or_not_at_all_and_bounded() {
         .typed
         .as_ref()
         .expect("typed");
-    assert!(typed.input.starts_with("delete"));
-    assert_eq!(typed.input.chars().count(), 64, "bounded");
-    assert!(!typed.input.contains(['\u{202e}', '\u{200b}', '\u{7}']));
+    assert_eq!(typed.input, "delete");
 }
 
 #[test]
@@ -669,7 +669,8 @@ fn committed_composed_text_goes_into_the_word_field_as_it_is_and_bounded() {
     let mut app = app();
     app.open_confirm("privacy.delete", json!({"what":["history"]}));
     app.ime_commit("del\u{202e}ete".into());
-    app.ime_commit(format!("delete{}", "x".repeat(100)));
+    app.ime_commit("delete".into());
+    app.ime_commit("x".repeat(100));
     let typed = app
         .confirm
         .as_ref()
@@ -680,8 +681,7 @@ fn committed_composed_text_goes_into_the_word_field_as_it_is_and_bounded() {
         .typed
         .clone()
         .expect("typed");
-    assert!(typed.input.starts_with("delete"));
-    assert_eq!(typed.input.chars().count(), 64);
+    assert_eq!(typed.input, "delete");
 }
 
 #[test]

@@ -129,7 +129,7 @@ fn address_rank(want: &Parts, host: &str, user: Option<&str>, port: u16) -> Opti
         let whole = want.user == user && want.port.unwrap_or(22) == port;
         return Some(if whole { Rank::Address } else { Rank::Parts });
     }
-    let bare = |h: &str| h.trim_end_matches('.').to_lowercase();
+    let bare = |h: &str| h.trim_end_matches('.').to_ascii_lowercase();
     (bare(want.host) == bare(host)).then(|| {
         if host.contains(['.', ':']) {
             Rank::Dns
@@ -164,12 +164,11 @@ struct Candidate<'a> {
 
 /// What Return does with `query`. `read` is what Core made of it, `None` while it has not.
 pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> Decision {
-    // A line that cleaning would change is taken by no field; were one here all the same, it
-    // picks nothing.
+    // Hidden characters, which no field takes, pick nothing.
     if crate::app::text_safe::needs_clean(query) {
         return Decision::Nothing;
     }
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     if query.is_empty() {
         return Decision::Search;
     }
@@ -325,11 +324,11 @@ fn candidates<'a>(
     want: &Parts,
     core: Option<(&str, bool)>,
 ) -> Vec<Candidate<'a>> {
-    let lower = query.to_lowercase();
+    let lower = query.to_ascii_lowercase();
     let named = |name: &str, user: Option<&str>| {
         let rank = if name == query {
             Rank::Name
-        } else if name.to_lowercase() == lower {
+        } else if name.to_ascii_lowercase() == lower {
             Rank::Case
         } else {
             return None;

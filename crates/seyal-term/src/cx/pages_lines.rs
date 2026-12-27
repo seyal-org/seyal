@@ -191,8 +191,8 @@ fn key_line(key: &KeyRow) -> Line {
 /// Every word of what a record shows that the search field looks in.
 fn found(record: &Record, query: &str) -> bool {
     query.is_empty()
-        || record.host.to_lowercase().contains(query)
-        || record.what.to_lowercase().contains(query)
+        || crate::app::form::fold(&record.host).contains(query)
+        || crate::app::form::fold(&record.what).contains(query)
 }
 
 fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
@@ -226,7 +226,7 @@ fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
         lines.push(Line::new(Body::Problem(why.clone())));
     }
     let now = now_ms();
-    let query = typed.to_lowercase();
+    let query = crate::app::form::fold(&typed);
     let grants = reads::kept(app).map(|data| data.grants.clone());
     let records = activity::page_lines(&read.reply, &labels(&grants.unwrap_or_default()));
     let damaged = read.reply["damaged"].as_u64().unwrap_or(0);

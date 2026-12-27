@@ -92,9 +92,9 @@ impl Scopes {
     /// `<word> <rest>` entered in one go: the pill and what stays in the field. A rest with
     /// options or several words is a command line, which is read as one and makes no pill.
     pub(in crate::app) fn split(&self, field: &str) -> Option<(Kind, String)> {
-        let (word, rest) = field.split_once(char::is_whitespace)?;
+        let (word, rest) = field.split_once(' ')?;
         let kind = self.lone(word)?;
-        let mut words = rest.split_whitespace();
+        let mut words = rest.split(' ').filter(|w| !w.is_empty());
         let first = words.next().unwrap_or("");
         if words.next().is_some() || first.starts_with('-') {
             return None;
@@ -232,10 +232,10 @@ fn item(row: Row) -> Item {
 
 /// Every word of `query` is somewhere in `text`.
 fn has_words(text: &str, query: &str) -> bool {
-    let text = text.to_lowercase();
+    let text = crate::app::form::fold(text);
     query
-        .split_whitespace()
-        .all(|w| text.contains(&w.to_lowercase()))
+        .split(' ')
+        .all(|w| text.contains(&crate::app::form::fold(w)))
 }
 
 // ---------------------------------------------------------------- one level in: a host
@@ -312,7 +312,7 @@ pub(in crate::app) fn action_items(
         let row = line(Target::Action(i), mark, &entry.title, cap);
         all.push((i < FIRST_ITEMS || details, row));
     }
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let mut out: Vec<Item> = Vec::new();
     if query.is_empty() && !expanded {
         let hidden = all.iter().filter(|(shown, _)| !shown).count();
@@ -457,7 +457,7 @@ pub(in crate::app) fn namespace_items(
             known.push((namespace, format!("Used {when}")));
         }
     }
-    let typed = query.trim();
+    let typed = crate::app::form::trim_spaces(query);
     let mut out: Vec<Item> = known
         .iter()
         .filter(|(name, _)| has_words(name, typed))
@@ -532,7 +532,7 @@ pub(in crate::app) fn rules_from(reply: &Value) -> Vec<Rule> {
 
 /// The port typed, when the field is a port and nothing else.
 fn typed_port(query: &str) -> Option<u16> {
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     query
         .bytes()
         .all(|b| b.is_ascii_digit())
@@ -563,7 +563,11 @@ pub(in crate::app) fn forward_items(rules: &[Rule], query: &str) -> Vec<Item> {
         out.push(item(row));
     }
     // A port finds every rule too: the saved ones stay under the new one.
-    let filter = if port.is_some() { "" } else { query.trim() };
+    let filter = if port.is_some() {
+        ""
+    } else {
+        crate::app::form::trim_spaces(query)
+    };
     out.extend(
         rules
             .iter()

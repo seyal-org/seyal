@@ -497,30 +497,27 @@ impl App {
         let Some(text) = self.field_text(text) else {
             return;
         };
-        if std::mem::take(&mut self.workspace_name_selected) {
-            self.query.clear();
-            self.workspace_name_caret = 0;
-        }
         // These byte bounds mirror Core's workspace name and pane title limits.
         let limit: usize = if self.pending_action.as_deref() == Some("pane.title") {
             256
         } else {
             128
         };
-        let mut remaining = limit.saturating_sub(self.query.len());
-        let insertion: String = text
-            .chars()
-            .take_while(|c| {
-                if let Some(next) = remaining.checked_sub(c.len_utf8()) {
-                    remaining = next;
-                    true
-                } else {
-                    false
-                }
-            })
-            .collect();
-        self.query.insert_str(self.workspace_name_caret, &insertion);
-        self.workspace_name_caret += insertion.len();
+        // A selected name is replaced. Return saves it: the whole text goes in, or none.
+        let held = if self.workspace_name_selected {
+            0
+        } else {
+            self.query.len()
+        };
+        if held + text.len() > limit {
+            return self.failed("Not added", crate::app::cx::NOT_ADDED);
+        }
+        if std::mem::take(&mut self.workspace_name_selected) {
+            self.query.clear();
+            self.workspace_name_caret = 0;
+        }
+        self.query.insert_str(self.workspace_name_caret, &text);
+        self.workspace_name_caret += text.len();
     }
 
     pub(super) fn confirm_action(&mut self, name: &str, target_key: &str, target: &str) {
@@ -766,7 +763,7 @@ impl App {
     }
     pub(super) fn refresh_search_results(&mut self) {
         // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
-        if self.query.trim().is_empty() {
+        if super::form::trim_spaces(&self.query).is_empty() {
             self.search_results = super::overlay_rows::all_pane_results(&self.last_layout);
             self.selected = self
                 .selected
@@ -775,6 +772,9 @@ impl App {
         }
         let response = self.call("session.search", json!({"query":self.query,"limit":100}));
         self.search_results = pane_search_results(response);
+        let query = self.query.clone();
+        self.search_results
+            .retain(|row| super::form::also_found(row, &query));
         self.selected = self
             .selected
             .min(self.search_results.len().saturating_sub(1));
@@ -898,7 +898,7 @@ pub(super) fn split_param_fields(body: &str) -> Vec<&str> {
     fields
 }
 pub(super) fn parse_param_value(input: &str, hint: Option<&str>) -> Value {
-    let text = input.trim();
+    let text = super::form::trim_spaces(input);
     if let Some(hint) = hint {
         let hint = hint.trim();
         if hint == "string" {

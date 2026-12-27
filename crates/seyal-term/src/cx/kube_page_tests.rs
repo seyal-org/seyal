@@ -607,3 +607,23 @@ fn drawing_the_page_asks_the_service_nothing() {
     let sent = &state.stub.as_ref().unwrap().sent;
     assert!(sent.is_empty(), "{sent:?}");
 }
+
+#[test]
+fn a_context_is_listed_whatever_the_case_and_a_look_alike_is_not_chosen_for_it() {
+    let mut app = app_with(json!({"contexts": [
+        {"name": "Other", "cluster": "o", "current": true},
+        {"name": "\u{41c}\u{43e}\u{441}\u{43a}\u{432}\u{430}", "cluster": "a"},
+        {"name": "\u{212a}iosk", "cluster": "b"}]}));
+    app.cx.view.query = "\u{43c}\u{43e}\u{441}\u{43a}\u{432}\u{430}".into();
+    assert_eq!(
+        selected(&app).expect("selected").cluster.as_deref(),
+        Some("a")
+    );
+    app.cx.view.query = "kiosk".into();
+    assert!(!said(&app).iter().any(|r| r.starts_with("\u{212a}iosk")));
+    assert!(selected(&app).is_none());
+    // And a Kelvin sign typed is not the `k` of a name.
+    let mut app = app_with(json!({"contexts": [{"name": "kiosk", "cluster": "a"}]}));
+    app.cx.view.query = "\u{212a}iosk".into();
+    assert!(selected(&app).is_none());
+}

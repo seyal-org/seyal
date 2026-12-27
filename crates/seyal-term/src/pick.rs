@@ -201,7 +201,7 @@ fn matches(choice: &Choice, query: &str) -> bool {
         choice.value,
         choice.detail.as_deref().unwrap_or("")
     ));
-    query.split_whitespace().all(|word| text.contains(word))
+    query.split(' ').all(|word| text.contains(word))
 }
 
 #[cfg(test)]

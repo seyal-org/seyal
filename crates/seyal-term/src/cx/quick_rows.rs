@@ -337,7 +337,14 @@ pub(in crate::app) fn build(
     now: u64,
 ) -> Vec<Item> {
     if let Some(only) = data.only {
-        let mut out = scoped::build(data, only, query.trim(), read, panes, now);
+        let mut out = scoped::build(
+            data,
+            only,
+            crate::app::form::trim_spaces(query),
+            read,
+            panes,
+            now,
+        );
         // Hosts that could not be read are not hosts that do not exist.
         if let Some(why) = &data.unread {
             out.retain(|item| !matches!(item, Item::Message(_)));
@@ -345,7 +352,7 @@ pub(in crate::app) fn build(
         }
         return out;
     }
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let searching = !query.is_empty();
     let shown = hosts::search(&data.hosts, query);
     let mut listed: Vec<&str> = Vec::new();
@@ -665,7 +672,7 @@ pub(in crate::app) fn lead_with(
     decision: &Decision,
     query: &str,
 ) {
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let best = match decision {
         Decision::Pick { target, .. }
         | Decision::AsTyped(Some(target))
@@ -700,7 +707,7 @@ pub(in crate::app) fn default_row(
     query: &str,
     read: Option<&Read>,
 ) -> Option<usize> {
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let as_typed = || {
         rows(list)
             .find(|(_, r)| matches!(r.target, Target::Connect(_)))

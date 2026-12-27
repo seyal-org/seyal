@@ -132,3 +132,45 @@ fn a_connection_form_takes_nothing_it_would_have_to_change() {
         assert_eq!(form.fields[0].error.as_deref(), Some(WHY), "{text:?}");
     }
 }
+
+#[test]
+fn the_connections_search_opens_nothing_for_a_name_with_another_space() {
+    for text in ["orders-db\u{3000}", "\u{a0}orders-db"] {
+        let mut app = opened_with(stub());
+        app.cx_text(text);
+        press_key(
+            &mut app,
+            ModifiersState::empty(),
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+            None,
+        );
+        assert!(
+            sent_named(&app, "remote.open_session").is_empty(),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn the_connections_search_lists_every_case_and_opens_no_look_alike() {
+    let mut all = fleet_hosts();
+    all[0]["label"] = json!("\u{c4}rger");
+    all[1]["label"] = json!("\u{212a}iosk");
+    for (typed, listed, opens) in [
+        ("\u{e4}rger", "\u{c4}rger", true),
+        ("kiosk", "\u{212a}iosk", false),
+    ] {
+        let mut app = opened_with(stub_with(all.clone()));
+        app.cx_text(typed);
+        let shown = spoken_rows(&app).iter().any(|r| r.starts_with(listed));
+        assert_eq!(shown, opens, "{typed}");
+        press_key(
+            &mut app,
+            ModifiersState::empty(),
+            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Enter),
+            None,
+        );
+        let ran = !sent_named(&app, "remote.open_session").is_empty();
+        assert_eq!(ran, opens, "{typed}");
+    }
+}

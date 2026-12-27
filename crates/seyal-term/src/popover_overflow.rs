@@ -33,7 +33,7 @@ pub(in crate::app) struct SessionHit {
 
 /// The tabs the list shows: the active workspace's, narrowed by the filter (name, path, program).
 pub(in crate::app) fn filtered_tabs(app: &App) -> Vec<TabEntry> {
-    let query = app.query.trim().to_lowercase();
+    let query = crate::app::form::fold(crate::app::form::trim_spaces(&app.query));
     tab_jump::tabs(app, false)
         .into_iter()
         .filter(|tab| tab.matches(&query))

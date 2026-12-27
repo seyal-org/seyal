@@ -996,7 +996,7 @@ fn a_reset_notice_says_what_the_setting_is_now_and_never_points_at_a_missing_swi
 }
 
 #[test]
-fn a_pasted_line_is_cut_to_the_room_of_a_search_and_refused_with_hidden_characters() {
+fn a_pasted_line_is_refused_when_it_does_not_fit_or_holds_hidden_characters() {
     let mut app = open();
     let long = "a".repeat(500);
     let mut clip = crate::clipboard::FakeClipboard {
@@ -1004,15 +1004,13 @@ fn a_pasted_line_is_cut_to_the_room_of_a_search_and_refused_with_hidden_characte
         image: None,
     };
     app.settings_chord("v", &mut clip);
-    assert_eq!(sheet(&app).query.len(), 120);
-    // Multi-byte text is cut on a character boundary.
-    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
+    assert_eq!(sheet(&app).query, "", "not cut to fit");
+    // Multi-byte text is counted in bytes, and refused whole too.
     app.settings_text(&"é".repeat(70));
     assert!(
         sheet(&app).query.len() <= 120
             && sheet(&app).query.is_char_boundary(sheet(&app).query.len())
     );
-    app.settings_key(&WinitKey::Named(NamedKey::Escape), None, false);
     // A line with bidirectional or zero-width characters is refused whole.
     app.settings_text("a\u{202E}b\u{200B}c\u{2066}d\u{FEFF}");
     assert_eq!(sheet(&app).query, "");

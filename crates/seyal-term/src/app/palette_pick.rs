@@ -62,7 +62,10 @@ impl App {
             return;
         };
         self.filtered = chosen.rows(&self.query);
-        self.selected = if self.query.trim().is_empty() {
+        self.selected = if self.scopes.unselected.as_deref() == Some(self.query.as_str()) {
+            // Cut to fit: the person picks.
+            self.filtered.len()
+        } else if form::trim_spaces(&self.query).is_empty() {
             chosen.start_at(&self.filtered)
         } else {
             palette_rows::first_selectable(&self.filtered)
@@ -133,7 +136,7 @@ impl App {
             return;
         }
         if self.chord_held() {
-            // A shortcut is never text; V pastes the first line into the filter.
+            // A shortcut is never text; V pastes one line into the filter.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
                 && let Some(text) = self.clipboard_text()
             {

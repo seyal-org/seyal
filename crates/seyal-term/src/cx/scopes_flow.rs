@@ -137,7 +137,7 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     app.scopes.items.clear();
     app.scopes.untold = None;
     // As typed: a user is matched exactly.
-    let query = app.query.trim().to_owned();
+    let query = crate::app::form::trim_spaces(&app.query).to_owned();
     if query.is_empty() || scopes::is_command_line(&app.query) {
         return;
     }
@@ -177,7 +177,7 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
         rows::Decision::Search => data
             .hosts
             .iter()
-            .any(|h| h.label.to_lowercase().starts_with(&query.to_lowercase())),
+            .any(|h| crate::app::form::fold(&h.label).starts_with(&crate::app::form::fold(&query))),
         _ => !as_typed,
     };
     let at = if leads {
@@ -341,7 +341,7 @@ pub(super) fn spoken(app: &App) -> Option<String> {
 fn read_commands(app: &mut App, query: &str) {
     app.scopes.commands.clear();
     app.scopes.command_rows.clear();
-    let word = query.trim();
+    let word = crate::app::form::trim_spaces(query);
     if app.scopes.pills.level() != Some(&Level::Hosts)
         || word.is_empty()
         || word.len() > COMMAND_QUERY_MAX
@@ -361,7 +361,7 @@ fn read_commands(app: &mut App, query: &str) {
     let Ok(reply) = call(app, "actions.search", asked) else {
         return;
     };
-    let lowered = word.to_lowercase();
+    let lowered = crate::app::form::fold(word);
     let mut found = Vec::new();
     for result in reply["results"].as_array().into_iter().flatten() {
         let name = result["name"].as_str().unwrap_or("");
@@ -374,7 +374,7 @@ fn read_commands(app: &mut App, query: &str) {
             continue;
         };
         // Core's search is loose; a row here names the word or has it as a keyword.
-        let named = title.to_lowercase().contains(&lowered)
+        let named = crate::app::form::fold(title).contains(&lowered)
             || shown["keywords"]
                 .as_array()
                 .into_iter()

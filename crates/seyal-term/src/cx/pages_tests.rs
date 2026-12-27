@@ -702,6 +702,9 @@ fn the_activity_search_narrows_loaded_rows_and_calls_nothing() {
     assert!(key(&mut app, Page::Activity, NamedKey::Backspace));
     assert!(key(&mut app, Page::Activity, NamedKey::Escape));
     assert_eq!(words(&page(&mut app, Page::Activity)).len(), 10);
+    // More than the field holds is not cut to fit.
+    assert!(text(&mut app, Page::Activity, &"x".repeat(5000)));
+    assert_eq!(words(&page(&mut app, Page::Activity)).len(), 10);
     assert!(text(&mut app, Page::Activity, "nothing-like-this"));
     let shown = words(&page(&mut app, Page::Activity));
     assert_eq!(shown[1], "Nothing matches.");

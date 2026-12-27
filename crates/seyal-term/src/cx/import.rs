@@ -369,7 +369,7 @@ pub(super) fn activate(app: &mut App, ctl: Ctl) {
             let Some(Page::Import { group, asked, .. }) = &app.cx.sheets.page else {
                 return;
             };
-            let (group, n) = (group.trim().to_owned(), *asked);
+            let (group, n) = (crate::app::form::trim_spaces(group).to_owned(), *asked);
             if let Some(params) = app.ssh_import_page_request(&group) {
                 let asked = super::super::requests::tag("import", n);
                 view::panel_launch_asked(app, IMPORT, params, asked);

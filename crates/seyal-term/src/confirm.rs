@@ -223,14 +223,15 @@ impl Confirm {
             .is_none_or(Typed::matches)
     }
 
-    /// Adds text to the typed word (typing or paste): one line, no control characters.
-    /// The word is taken as it is or not at all, since a match runs the action; the error says
+    /// Adds text to the typed word (typing, composing or paste). The word is taken as it is or not at all, since a match runs the action; the error says
     /// why nothing was added.
     pub(crate) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
         let line = super::form::field_line(text)?;
         if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
-            let room = 64usize.saturating_sub(t.input.chars().count());
-            t.input.extend(line.chars().take(room));
+            if t.input.chars().count() + line.chars().count() > 64 {
+                return Err(crate::app::cx::NOT_ADDED);
+            }
+            t.input.push_str(&line);
         }
         self.follow_typed();
         Ok(())

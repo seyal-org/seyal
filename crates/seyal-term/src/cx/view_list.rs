@@ -192,7 +192,7 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
         out.push(Line::Empty);
         return out;
     }
-    let query = view.query.trim();
+    let query = crate::app::form::trim_spaces(&view.query);
     let all = current_hosts(app);
     let mut shown: Vec<Host> = hosts::search(all.iter().filter(|h| on_page(&view.page, h)), query)
         .into_iter()
@@ -316,7 +316,7 @@ fn decision(app: &App) -> Decision {
             cut,
         },
     };
-    let query = view.query.trim();
+    let query = crate::app::form::trim_spaces(&view.query);
     let read = view.reading.as_ref().filter(|(text, _)| text == query);
     decide(&held, query, read.map(|(_, read)| read))
 }
@@ -328,7 +328,7 @@ pub(super) fn waits(app: &App) -> bool {
 
 /// Has Core read the search, and starts the reads a held decision waits for.
 pub(super) fn seek(app: &mut App) {
-    let query = app.cx.view.query.trim().to_owned();
+    let query = crate::app::form::trim_spaces(&app.cx.view.query).to_owned();
     if query.is_empty() || super::super::over(&query) {
         return;
     }
@@ -349,7 +349,7 @@ pub(super) fn seek(app: &mut App) {
 /// match wherever its group sits (the first drawn among equals), since Return connects to it.
 /// Else the first host or typed host, else the first header.
 fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
-    let query = app.cx.view.query.trim();
+    let query = crate::app::form::trim_spaces(&app.cx.view.query);
     let rows = || {
         lines
             .iter()

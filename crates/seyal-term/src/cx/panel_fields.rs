@@ -240,7 +240,7 @@ pub(in crate::app) enum Check {
 }
 
 pub(in crate::app) fn check(record: &Record, field: Field, text: &str) -> Check {
-    let value = text.trim();
+    let value = crate::app::form::trim_spaces(text);
     if !field.adds() && value == record.saved(field) {
         return Check::Unchanged;
     }
