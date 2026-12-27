@@ -1,5 +1,5 @@
 use std::ffi::OsStr;
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 use super::*;
 
@@ -101,7 +101,6 @@ const YEARS: &[i64] = &[1_767_225_600, 1_798_761_600, 2_208_988_800];
 
 /// What the system's `date` says the offset is at each instant: `[+-]hhmm` as seconds.
 fn date_says(tz: &str, at: &[i64]) -> Vec<i64> {
-    use std::io::Write;
     let seconds = |s: &str| {
         let n: i64 = s
             .trim()
@@ -110,18 +109,17 @@ fn date_says(tz: &str, at: &[i64]) -> Vec<i64> {
         n / 100 * 3600 + n % 100 * 60
     };
     if cfg!(target_os = "linux") {
-        let mut child = Command::new("date")
-            .args(["-f", "-", "+%z"])
-            .env("TZ", tz)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()
-            .unwrap();
         let asked: String = at.iter().map(|t| format!("@{t}\n")).collect();
-        let mut stdin = child.stdin.take().unwrap();
-        let writer = std::thread::spawn(move || stdin.write_all(asked.as_bytes()));
-        let out = child.wait_with_output().unwrap();
-        writer.join().unwrap().unwrap();
+        let list = crate::test_support::unique_dir("zone-date").join("asked");
+        std::fs::create_dir_all(list.parent().unwrap()).unwrap();
+        std::fs::write(&list, asked).unwrap();
+        let out = Command::new("date")
+            .arg("-f")
+            .arg(&list)
+            .arg("+%z")
+            .env("TZ", tz)
+            .output()
+            .unwrap();
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .map(seconds)
