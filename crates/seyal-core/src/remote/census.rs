@@ -251,7 +251,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "remote.open_typed",
         Session,
         "ssh <your words>",
-        "the ssh command line the person typed or pasted, run in a pane; nothing is added. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] [-o HostName=<name>] -- <host>`, from the fields kept of a remembered typed host",
+        "the ssh command line the person typed or pasted, run in a pane; nothing is added, and only a leading `~/` of a `-F` or `-E` file is written out in full. With typed_id: `ssh [-p <port>] [-l <user>] [-i <identity>] [-F <file>] [-J <jump>] [-o HostName=<name>] -- <host>`, from the fields kept of a remembered typed host",
     ),
     row(
         "remote.reopen_session",
@@ -339,7 +339,7 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
     ("<alias>", "a `Host` name from your ssh config"),
     (
         "<your words>",
-        "the words you typed or pasted after `ssh`, unchanged and in order",
+        "the words you typed or pasted after `ssh`, in order, with a leading `~/` of a `-F` or `-E` file written out in full",
     ),
     (
         "<file>",

@@ -17,6 +17,10 @@ impl Runtime {
             to: String,
         }
         let a: Rename = crate::runtime::params(p)?;
+        // Refused as given, as `host.edit` does.
+        if super::ssh_text::holds_hidden(&a.to, true) {
+            return Err(err("invalid_params", super::ssh_text::HIDDEN));
+        }
         let (from, to) = (a.from.trim(), a.to.trim());
         if !profile::valid_group(to) {
             return Err(err("invalid_params", profile::group_rule()));

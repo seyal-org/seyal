@@ -1298,8 +1298,12 @@ impl Session {
     /// Stops the engine thread without blocking. The flag is what cannot be lost: while a program
     /// floods output the queue is full and a `Stop` message does not fit, but then the engine is
     /// busy draining and sees the flag; with room in the queue the message wakes an idle engine.
+    ///
+    /// It also lets go of a held start: every end of a session (rejected, terminated, dropped)
+    /// passes here, so a reader never waits for a `release` that cannot come.
     fn stop_engine(&self) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        drop(self.held.locked().take());
         let _ = self.tx.try_send(Msg::Stop);
     }
 
