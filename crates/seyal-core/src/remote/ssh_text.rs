@@ -229,6 +229,25 @@ pub(crate) fn is_hidden(c: char) -> bool {
     c.is_control() || crate::redact::is_invisible(c)
 }
 
+/// Whether `text` holds a hidden character. With `joiners`, the zero width joiner and
+/// non-joiner are allowed between two characters that can be seen.
+pub(crate) fn holds_hidden(text: &str, joiners: bool) -> bool {
+    let seen = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && !is_hidden(c));
+    let mut before = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let joins = joiners
+            && matches!(c, '\u{200c}' | '\u{200d}')
+            && seen(before)
+            && seen(chars.peek().copied());
+        if is_hidden(c) && !joins {
+            return true;
+        }
+        before = Some(c);
+    }
+    false
+}
+
 /// What the person reads when a saved field holds such a character; it repeats nothing.
 pub(crate) const HIDDEN: &str = "That text holds characters that cannot be seen. Type it again.";
 

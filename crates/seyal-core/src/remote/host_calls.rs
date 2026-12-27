@@ -385,7 +385,7 @@ impl Runtime {
         } else {
             super::conn::users_master_alive(&prof, &|| false)
         };
-        let policy = self.host_key_policy(&prof);
+        let (policy, jumps) = self.host_key_policy(&prof);
         // A changed or unknown key is refused under these; under the others it may not be.
         let strict = matches!(policy.as_deref(), Some("true" | "yes" | "ask"));
         let mut checks = vec![];
@@ -420,7 +420,8 @@ impl Runtime {
                 push("platform", false, json!("not reached"));
                 failed_steps(&mut checks, &e.code);
                 // Sign-in comes after the host key: a sign-in failure means the key was passed.
-                let trusted = !reused && strict && e.code == "auth_failed";
+                // Behind a jump host it may be the jump's sign-in, before this host was met.
+                let trusted = !reused && strict && !jumps && e.code == "auth_failed";
                 let mut out = reply(&prof, false, checks);
                 verified(&mut out, reused, trusted, false, policy);
                 return Ok(out);
@@ -494,17 +495,22 @@ impl Runtime {
         Ok(out)
     }
 
-    /// `StrictHostKeyChecking` as `ssh -G` resolves it for the host; contacts nothing.
-    fn host_key_policy(&self, prof: &Profile) -> Option<String> {
+    /// `StrictHostKeyChecking` as `ssh -G` resolves it for the host, and whether another
+    /// machine or program stands between; contacts nothing.
+    fn host_key_policy(&self, prof: &Profile) -> (Option<String>, bool) {
         let argv = super::ssh::config_argv(prof);
         // census: host.check
         let program = super::ssh::program();
         let args: Vec<&str> = argv.iter().map(String::as_str).collect();
-        let printed = super::sshkeys::run(&program, &args, &[]).filter(|o| o.status == Some(0))?;
-        String::from_utf8_lossy(&printed.stdout)
-            .lines()
+        let printed = super::sshkeys::run(&program, &args, &[]).filter(|o| o.status == Some(0));
+        let printed = printed.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let lines = || printed.iter().flat_map(|t| t.lines());
+        let policy = lines()
             .find_map(|l| l.strip_prefix("stricthostkeychecking "))
-            .map(|v| v.trim().to_owned())
+            .map(|v| v.trim().to_owned());
+        let jumps = prof.proxy_jump.is_some()
+            || lines().any(|l| l.starts_with("proxyjump ") || l.starts_with("proxycommand "));
+        (policy, jumps)
     }
 
     pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {

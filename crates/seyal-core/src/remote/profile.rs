@@ -259,10 +259,12 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
     for (k, v) in obj {
         // Refused as given, before anything is trimmed or cut; the message repeats nothing.
         let texts = v.as_array().map_or(std::slice::from_ref(v), Vec::as_slice);
+        // In a name a person reads, the two joiners are part of words and emoji.
+        let name = matches!(k.as_str(), "label" | "group" | "tags");
         if texts
             .iter()
             .filter_map(Value::as_str)
-            .any(|t| t.chars().any(super::ssh_text::is_hidden))
+            .any(|t| super::ssh_text::holds_hidden(t, name))
         {
             return Err(super::ssh_text::HIDDEN.into());
         }

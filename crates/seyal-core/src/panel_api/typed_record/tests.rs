@@ -785,3 +785,24 @@ fn a_saved_host_hides_only_a_command_that_goes_the_very_same_way() {
         assert_eq!(hosts(&r).len(), n + 1, "{argv:?}: {:?}", hosts(&r).len());
     }
 }
+
+#[test]
+fn a_plain_alias_is_hidden_only_by_an_imported_host_that_adds_nothing_of_its_own() {
+    for (n, field) in ["user", "port", "proxy_jump", "identity_file"]
+        .iter()
+        .enumerate()
+    {
+        let (r, _) = runtime(&format!("alias-own{n}"));
+        let value = match *field {
+            "port" => json!(2200),
+            "identity_file" => json!("/k/id"),
+            _ => json!("j.example"),
+        };
+        let mut p = json!({"label": "w", "host": "10.0.0.1"});
+        p[*field] = value;
+        r.call("host.add", p).unwrap();
+        r.rx().hosts.locked().profiles[0].ssh_alias = Some("web".into());
+        r.remember_typed(&front("s1", 31, &["ssh", "web"]));
+        assert_eq!(hosts(&r).len(), 1, "{field}");
+    }
+}

@@ -58,19 +58,11 @@ fn shown_again(lines: &[String], line: &str) -> Vec<u8> {
     out.into_bytes()
 }
 
-/// This machine's clock as `HH:MM`, asked of `date` (which follows the person's time zone); UTC
-/// if it cannot be asked.
+/// This machine's clock as `HH:MM` in the person's time zone, read in this process
+/// (`platform::zone`); UTC if the zone cannot be read.
 pub(crate) fn local_time() -> String {
-    let mut date = crate::childenv::command("date");
-    date.arg("+%H:%M");
-    crate::remote::run(date, None, std::time::Duration::from_secs(2))
-        .ok()
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|t| t.len() == 5 && t.chars().all(|c| c.is_ascii_digit() || c == ':'))
-        .unwrap_or_else(|| {
-            let minutes = crate::platform::now_ms() / 60_000;
-            format!("{:02}:{:02}", minutes / 60 % 24, minutes % 60)
-        })
+    let now = crate::platform::now_ms() / 1000;
+    crate::platform::zone::local_hhmm(i64::try_from(now).unwrap_or(0))
 }
 
 #[cfg(test)]

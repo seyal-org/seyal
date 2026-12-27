@@ -260,19 +260,6 @@ turn_off = "None; it is part of showing what runs in a pane"
 pack = "core"
 
 [[entry]]
-id = "reconnect time"
-kind = "program"
-where = ["crates/seyal-core/src/runtime/reopen_pane.rs"]
-finds = ["spawn:\"date\""]
-purpose = "Your system `date`, for the local time shown in the line under a reconnected pane's old output, on the card of a saved host whose ssh failed, and as the time of a pod list"
-trigger = "automatic"
-default = "on"
-data_sent = "Nothing leaves the machine"
-data_kept = "Nothing"
-turn_off = "None; it only tells the time of something you already opened"
-pack = "remote"
-
-[[entry]]
 id = "shared process runner"
 kind = "program"
 where = ["crates/seyal-core/src/childenv.rs"]
