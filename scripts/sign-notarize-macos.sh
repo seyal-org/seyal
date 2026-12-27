@@ -20,7 +20,7 @@ keychain_step() {
   local label=$1
   shift
   echo "Keychain step: $label"
-  if ! "$@"; then
+  if ! "$@" >/dev/null; then
     echo "::error::Keychain step failed: $label"
     exit 1
   fi
@@ -31,17 +31,17 @@ keychain_step "set keychain timeout" security set-keychain-settings -lut 21600 "
 keychain_step "unlock temporary keychain" security unlock-keychain -p "$keychain_password" "$keychain"
 python3 -I -c 'import base64,os,sys; sys.stdout.buffer.write(base64.b64decode(os.environ["APPLE_CERTIFICATE_P12_BASE64"], validate=True))' > "$work/identity.p12"
 chmod 600 "$work/identity.p12"
-keychain_step "import PKCS12 identity" security import "$work/identity.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+keychain_step "import PKCS12 identity" security import "$work/identity.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
 rm "$work/identity.p12"
 # Fresh runners may lack the Developer ID G2 intermediate.
 curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$work/developer-id-g2.cer"
-keychain_step "import Developer ID intermediate" security import "$work/developer-id-g2.cer" -k "$keychain" >/dev/null
+keychain_step "import Developer ID intermediate" security import "$work/developer-id-g2.cer" -k "$keychain"
 identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application:/ && index($0, team) {print $2}')
 if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
   echo "::error::Expected exactly one valid Developer ID Application identity for the configured team."
   exit 1
 fi
-keychain_step "configure signing key permissions" security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+keychain_step "configure signing key permissions" security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain"
 archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
 ditto -x -k "dist/$archive" "$work"
 app="$work/Seyal.app"
