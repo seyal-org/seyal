@@ -12,6 +12,8 @@
   {"key": "Left"},
   {"key": "Right"},
   {"key": "Tab"},
+  {"key": "Tab"},
+  {"key": "Tab"},
   {"key": "Space"},
   {"key": "Backspace"},
   {"type": "text", "text": "LEAK2"},
