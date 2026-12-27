@@ -19,9 +19,14 @@ pub(in crate::app::cx) fn need_keys(app: &mut App) {
 pub(super) fn read_hosts(app: &mut App) {
     let reply = match call(app, "host.list", json!({})) {
         Ok(reply) => reply,
-        Err(e) => return could_not_read(app, "your saved hosts", &e),
+        Err(e) => {
+            let failures = &mut app.cx.view.data.hosts_failures;
+            *failures = failures.saturating_add(1);
+            return could_not_read(app, "your saved hosts", &e);
+        }
     };
     let data = &mut app.cx.view.data;
+    data.hosts_failures = 0;
     data.hosts = hosts::hosts_from(&reply);
     data.records = reply
         .as_array()
@@ -65,13 +70,18 @@ pub(super) fn read_typed(app: &mut App) {
     match call(app, "host.typed_list", json!({})) {
         Ok(reply) => {
             app.cx.view.data.typed_known = true;
+            app.cx.view.data.typed_failures = 0;
             let list = super::super::quick::typed_from(&reply);
             let kept: Vec<&str> = list.iter().map(|t| t.display.as_str()).collect();
             app.cx.view.data.barred =
                 super::super::quick::left_out(&reply, "hosts", "display", &kept);
             app.cx.view.data.typed = list;
         }
-        Err(e) => could_not_read(app, "the typed hosts", &e),
+        Err(e) => {
+            let failures = &mut app.cx.view.data.typed_failures;
+            *failures = failures.saturating_add(1);
+            could_not_read(app, "the typed hosts", &e);
+        }
     }
 }
 
@@ -139,6 +149,9 @@ pub(in crate::app::cx) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
         app.cx.view.retry = None;
         if app.overlay == Overlay::ConnectionsView || app.cx_is_under() {
             read_records(app);
+            // A Return that waited for one of these reads acts on the search as it is now.
+            super::list::seek(app);
+            super::exact_read(app);
             panel::sync(app);
             app.force_dirty = true;
         }

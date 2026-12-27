@@ -29,7 +29,9 @@ mod paint;
 #[path = "quick_rows.rs"]
 mod rows;
 pub(in crate::app) use rows::{Command, Item, Mark, Row, Target, Tile};
-pub(super) use rows::{Held, Named, Route, Typed, left_out, resolve, typed_from};
+pub(super) use rows::{
+    Decision, Held, Route, Typed, Unread, address_from, decide, left_out, typed_from,
+};
 
 pub(super) const OTHER_OPTIONS_LOST: &str =
     "The command had other options or a remote command. They are not saved with the host.";
@@ -77,20 +79,19 @@ pub(super) fn reads_asked(app: &App) -> Vec<String> {
     stub.launched.iter().map(|(name, _)| name.clone()).collect()
 }
 
-/// The config hosts and recent contexts held: a list that shows neither still must not pick
-/// another case of a name they hold.
-pub(super) fn held_elsewhere(app: &App) -> (&[rows::ConfigHost], &[rows::KubeRecent], Vec<&str>) {
+/// The config hosts, recent contexts and unusable names held, and whether the config has yet
+/// to answer: a list that shows none of them still must not pick another machine than one.
+pub(super) fn held_elsewhere(
+    app: &App,
+) -> (&[rows::ConfigHost], &[rows::KubeRecent], Vec<&str>, bool) {
     let data = &app.cx.quick.data;
     let barred = data.barred_config.iter().chain(&data.barred_contexts);
     (
         &data.config,
         &data.kube,
         barred.map(String::as_str).collect(),
+        !data.config_read,
     )
-}
-
-pub(super) fn config_unread(app: &App) -> bool {
-    app.cx.quick.data.config_unread()
 }
 #[path = "scopes_flow.rs"]
 mod flow;
@@ -108,7 +109,8 @@ pub(in crate::app) use paint::{draw_line, draw_pills, draw_row};
 pub(in crate::app) fn row_height(item: &Item) -> f32 {
     flow::height(item)
 }
-use rows::{Data, Read};
+use rows::Data;
+pub(super) use rows::Read;
 
 pub(super) const TITLE: &str = "Quick Connect";
 pub(super) const PLACEHOLDER: &str = "Type an address, or find a host\u{2026}";
@@ -138,8 +140,11 @@ pub(in crate::app) struct State {
     /// A Return pressed while the busy service had not read this text yet: it is acted on once
     /// that very text is read, and forgotten at any edit, Esc or move of the selection.
     return_for: Option<(String, How)>,
-    /// When hosts that could not be read are read again.
+    /// When hosts or remembered entries that could not be read are read again.
     retry: Option<Instant>,
+    /// How often each of those reads failed since it last answered.
+    host_failures: u8,
+    typed_failures: u8,
     /// The service was busy when the address was to be read: it is asked again then.
     read_due: Option<Instant>,
     awaiting_contexts: bool,
@@ -240,15 +245,31 @@ fn read_hosts(app: &mut App) {
         Ok(list) => {
             app.cx.quick.data.hosts = hosts::hosts_from(&list);
             app.cx.quick.data.unread = None;
+            app.cx.quick.data.hosts_unread = false;
             app.cx.quick.retry = None;
         }
         // The hosts read before stay, and the card says why it could not read them again.
         Err(e) => {
             app.cx.quick.data.unread = Some(super::unread("your saved hosts", &e));
-            app.cx.quick.retry = Some(Instant::now() + super::READ_RETRY);
+            app.cx.quick.data.hosts_unread = again(app, |state| &mut state.host_failures);
         }
     }
     announce_troubles(app);
+}
+
+/// Counts a read that failed and asks for one more: true while that one is still to come. A
+/// read that failed twice has answered, so that nothing is held for good.
+fn again(app: &mut App, failures: fn(&mut State) -> &mut u8) -> bool {
+    let state = &mut app.cx.quick;
+    // A read asked for between is not another try.
+    if state.retry.is_none() {
+        *failures(state) += 1;
+    }
+    let pending = *failures(state) < 2;
+    if pending && state.retry.is_none() {
+        state.retry = Some(Instant::now() + super::READ_RETRY);
+    }
+    pending
 }
 
 fn read_typed(app: &mut App) {
@@ -260,21 +281,18 @@ fn read_typed(app: &mut App) {
             app.cx.quick.data.typed = list;
             app.cx.quick.data.typed_unread = false;
         }
-        Err(_) => app.cx.quick.data.typed_unread = true,
+        Err(_) => app.cx.quick.data.typed_unread = again(app, |state| &mut state.typed_failures),
     }
 }
 
-/// Starts the reads that could name `query` exactly, when what it names now is weaker than
-/// that. Only for a text a person typed, or one the card or view was opened with.
-pub(super) fn seek_exact(app: &mut App, query: &str, named: &rows::Named, contexts: bool) {
-    if !matches!(
-        named,
-        rows::Named::One { beatable: true, .. } | rows::Named::Several
-    ) {
+/// Starts the reads a held decision waits for. Only for a text a person typed, or one the card
+/// or view was opened with.
+pub(super) fn seek(app: &mut App, decision: &Decision, contexts: bool) {
+    if !matches!(decision, Decision::Wait(_)) {
         return;
     }
     let data = &app.cx.quick.data;
-    if !data.config_read && !data.reading_config && !query.contains('@') {
+    if !data.config_read && !data.reading_config {
         read_config(app);
     }
     if contexts && !app.cx.quick.data.contexts_read && !app.cx.quick.awaiting_contexts {
@@ -283,31 +301,48 @@ pub(super) fn seek_exact(app: &mut App, query: &str, named: &rows::Named, contex
     }
 }
 
-/// What the field names, over everything held for the list that shows.
-fn named_now(app: &App) -> (rows::Named, Data) {
+/// Core's reading of the field, once it has read this text.
+fn reading(app: &App) -> Option<&Read> {
+    let text = flow::field(app).trim();
+    (app.cx.quick.read_for.as_deref() == Some(text)).then_some(&app.cx.quick.read)
+}
+
+/// Whether the list shows hosts: a level inside one, or inside the contexts, does not.
+fn lists_hosts(app: &App) -> bool {
+    app.scopes.pills.level().is_none_or(|level| {
+        matches!(
+            level,
+            super::scopes::Level::Hosts | super::scopes::Level::ForwardHosts
+        )
+    })
+}
+
+/// What Return does with the field of the card or of a list of hosts in the palette.
+pub(super) fn decision(app: &App) -> Decision {
+    if !lists_hosts(app) {
+        return Decision::Search;
+    }
     let data = Data {
         hosts: current_hosts(app),
         only: flow::only(app),
         ..app.cx.quick.data.clone()
     };
-    let named = rows::resolve(&rows::Held::of(&data), flow::field(app), None);
-    (named, data)
+    rows::decide(&rows::Held::of(&data), flow::field(app), reading(app))
 }
 
-/// [`seek_exact`] for the field of the card or of a list of hosts in the palette.
+/// Whether Return on the field is held for a source still unread.
+pub(super) fn waiting(app: &App) -> bool {
+    matches!(decision(app), Decision::Wait(_))
+}
+
+/// [`seek`] for the field of the card or of a list of hosts in the palette.
 pub(super) fn seek_for_field(app: &mut App) {
-    let level = app.scopes.pills.level();
-    if level.is_some_and(|l| {
-        !matches!(
-            l,
-            super::scopes::Level::Hosts | super::scopes::Level::ForwardHosts
-        )
-    }) {
-        return;
-    }
-    let (named, data) = named_now(app);
-    let query = flow::field(app).to_owned();
-    seek_exact(app, &query, &named, data.names_contexts());
+    let decision = decision(app);
+    seek(
+        app,
+        &decision,
+        flow::only(app).is_none_or(|only| only == rows::Only::UnderOffer),
+    );
 }
 
 fn read_config(app: &mut App) {
@@ -366,6 +401,7 @@ pub(super) fn opened(app: &mut App) {
     if app.cx.quick.data.hosts.is_empty() && app.cx.quick.data.unread.is_none() {
         // Nothing read earlier stands in while the file is read again.
         app.cx.quick.data.config.clear();
+        app.cx.quick.data.config_read = false;
         read_config(app);
     }
     check_connected(app);
@@ -418,25 +454,17 @@ fn read_address(app: &mut App) {
     app.cx.quick.read_for = Some(text);
 }
 
-/// Remembers a Return that found nothing to act on because the text is still to be read.
+/// Remembers a Return that found nothing to act on because something is still to be read.
 fn hold_return(app: &mut App, how: How) {
-    if app.cx.quick.read_due.is_some() || waits_for_exact(app) {
+    if app.cx.quick.read_due.is_some() || waiting(app) {
         let text = flow::field(app).trim().to_owned();
         app.cx.quick.return_for = Some((text, how));
     }
 }
 
-/// The text names something less than exactly, and a source that has not answered may name it
-/// exactly.
-pub(super) fn waits_for_exact(app: &App) -> bool {
-    let (named, data) = named_now(app);
-    data.may_still_name(flow::field(app))
-        && matches!(named, rows::Named::One { beatable: true, .. })
-}
-
 fn press_held_return(app: &mut App) {
     let text = flow::field(app).trim().to_owned();
-    if app.cx.quick.read_due.is_some() || waits_for_exact(app) {
+    if app.cx.quick.read_due.is_some() || waiting(app) {
         return;
     }
     let Some((asked, how)) = app.cx.quick.return_for.take() else {
@@ -469,9 +497,10 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
             read_hosts(app);
             read_typed(app);
             app.force_dirty = true;
-        } else if app.overlay == Overlay::Palette && app.cx.quick.data.unread.is_some() {
+        } else if app.overlay == Overlay::Palette {
             flow::reload_hosts(app);
         }
+        press_held_return(app);
     }
     [app.cx.quick.read_due, app.cx.quick.retry]
         .into_iter()
@@ -686,30 +715,22 @@ fn selected<'a>(app: &App, items: &'a [Item]) -> Option<(usize, &'a Row)> {
 }
 
 fn default_line(app: &App, items: &[Item]) -> Option<usize> {
-    let state = &app.cx.quick;
-    let query = flow::field(app);
-    let current = state.read_for.as_deref() == Some(query.trim());
-    let data = Data {
-        hosts: current_hosts(app),
-        ..state.data.clone()
-    };
     // A level inside a host or the contexts lists other things than hosts.
-    let level = app.scopes.pills.level();
-    let data = if level.is_some_and(|l| {
-        !matches!(
-            l,
-            super::scopes::Level::Hosts | super::scopes::Level::ForwardHosts
-        )
-    }) {
-        Data::default()
-    } else {
+    let data = if lists_hosts(app) {
         Data {
+            hosts: current_hosts(app),
             only: flow::only(app),
-            ..data
+            ..app.cx.quick.data.clone()
         }
+    } else {
+        Data::default()
     };
-    let waits = state.read_due.is_some() || data.may_still_name(query);
-    rows::default_row(items, &data, query, &state.read, current, waits)
+    let read = if lists_hosts(app) {
+        reading(app)
+    } else {
+        Some(&Read::Nothing)
+    };
+    rows::default_row(items, &data, flow::field(app), read)
 }
 
 fn announce_troubles(app: &mut App) {

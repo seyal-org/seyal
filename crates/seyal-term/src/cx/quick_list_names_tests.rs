@@ -373,7 +373,8 @@ fn an_exact_name_beyond_the_recent_rows_is_listed_and_picked() {
     entries.extend((1..=5).map(|n| remembered(&format!("t{n}"), &format!("web-{n}"), 80 - n)));
     entries.push(remembered("t_web", "web", 1));
     for pill in [false, true] {
-        let app = typed_into(with_typed(Stub::default(), &entries), pill, "web");
+        let mut app = typed_into(with_typed(Stub::default(), &entries), pill, "web");
+        config_read(&mut app);
         assert_eq!(
             default_of(&app),
             Some(Target::Typed("t_web".into())),
@@ -479,7 +480,8 @@ fn a_value_that_cannot_be_shown_as_written_is_not_used_cleaned() {
     let mut renamed = saved("h2", "we\u{200b}b", "b.example");
     renamed["favorite"] = json!(false);
     let fleet = [saved("h1", "one", &format!("{odd}.example")), renamed];
-    let app = typed_into(with_typed(hosts(&fleet), &[entry, bad_key]), false, "web");
+    let mut app = typed_into(with_typed(hosts(&fleet), &[entry, bad_key]), false, "web");
+    config_read(&mut app);
     let data = &app.cx.quick.data;
     let flags: Vec<(bool, bool)> = data
         .hosts

@@ -115,6 +115,16 @@ impl crate::runtime::Runtime {
             .collect()
     }
 
+    /// Whether the saved host `id` is what `d` means by a name, address or alias as written,
+    /// rather than by case alone.
+    pub(crate) fn matched_as_written(&self, id: &str, d: &Destination, by_label: bool) -> bool {
+        let hosts = self.rx().hosts.locked();
+        hosts
+            .profiles
+            .iter()
+            .any(|p| p.id == id && (by_label && p.label == d.host || names_exactly(p, &d.host)))
+    }
+
     /// Whether a saved host is this destination as written.
     pub(super) fn saved_exactly(&self, d: &Destination) -> bool {
         let hosts = self.rx().hosts.locked();
@@ -388,6 +398,28 @@ mod tests {
             assert_eq!(picked(line), Value::Null, "{line}");
         }
         assert_eq!(picked("ssh -l deploy 10.0.0.2"), web);
+    }
+
+    /// A host found by case alone is said to be a guess.
+    #[test]
+    fn read_address_says_whether_the_host_was_found_as_written() {
+        let rt = crate::runtime::Runtime::new();
+        saved(&rt, "Solo", "10.0.0.4", Some("Edge"));
+        saved(&rt, "n", "Box.example", None);
+        let said = |text: &str| {
+            let reply = rt.call("host.read_address", json!({"text": text})).unwrap();
+            (
+                reply["saved_host_id"].is_string(),
+                reply["saved_exact"].clone(),
+            )
+        };
+        for text in ["Solo", "Edge", "10.0.0.4", "box.example"] {
+            assert_eq!(said(text), (true, json!(true)), "{text}");
+        }
+        for text in ["solo", "edge"] {
+            assert_eq!(said(text), (true, json!(false)), "{text}");
+        }
+        assert_eq!(said("other"), (false, Value::Null));
     }
 
     #[test]

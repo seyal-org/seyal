@@ -38,6 +38,7 @@ fn palette_on(app: &mut App, text: &str) {
 fn a_lossy_remembered_name_that_is_the_text_is_never_passed_over() {
     for pill in [false, true] {
         let mut app = typed_into(remembering(json!([lossy("web", Value::Null)])), pill, "web");
+        config_read(&mut app);
         let got = default_of(&app);
         assert!(
             matches!(got, Some(Target::Connect(ref t)) if t == "web")
@@ -75,6 +76,12 @@ fn every_surface_waits_for_a_config_that_was_never_read() {
     enter(&mut app, ModifiersState::empty());
     assert!(acts(&app).is_empty(), "{:?}", acts(&app));
     answer(&mut app, IMPORT_DRY_RUN, config("web"));
+    // A context called `web` would still come before the alias.
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": []}),
+    );
     assert!(
         format!("{:?}", acts(&app)).contains("/srv/team/config"),
         "{:?}",
@@ -119,7 +126,8 @@ fn a_text_without_a_port_prefers_the_entry_typed_without_one() {
         json!({"enabled": true,
             "hosts": [entry("t22", json!(22), 9), entry("t0", Value::Null, 1)]}),
     );
-    let app = typed_into(stub, false, "web");
+    let mut app = typed_into(stub, false, "web");
+    config_read(&mut app);
     assert_eq!(default_of(&app), Some(Target::Typed("t0".into())));
     let titles = listed(&app);
     assert!(titles.iter().any(|t| t == "web:22"), "{titles:?}");
@@ -305,3 +313,7 @@ fn a_config_longer_than_the_list_still_names_its_hosts_and_holds_nothing() {
         assert_eq!(default_of(&app), want, "{host}");
     }
 }
+
+/// The reviewer's five, on each surface.
+#[path = "quick_surface_tests.rs"]
+mod surfaces;

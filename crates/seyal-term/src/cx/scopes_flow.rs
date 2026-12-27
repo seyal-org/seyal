@@ -98,6 +98,7 @@ fn too_long(app: &mut App) {
 /// The hosts the palette could not read, read again.
 pub(super) fn reload_hosts(app: &mut App) {
     load_hosts(app);
+    super::read_typed(app);
     refresh(app);
 }
 
@@ -108,6 +109,7 @@ fn load_hosts(app: &mut App) {
     }
     match call(app, "host.list", json!({})) {
         Ok(list) => {
+            app.cx.quick.data.hosts_unread = false;
             app.scopes.hosts_read = true;
             app.cx.quick.data.hosts = hosts::hosts_from(&list);
             app.cx.quick.data.unread = None;
@@ -115,7 +117,7 @@ fn load_hosts(app: &mut App) {
         // Read again shortly (`quick::tick`).
         Err(e) => {
             app.cx.quick.data.unread = Some(super::super::unread("your saved hosts", &e));
-            app.cx.quick.retry = Some(std::time::Instant::now() + super::super::READ_RETRY);
+            app.cx.quick.data.hosts_unread = super::again(app, |state| &mut state.host_failures);
         }
     }
     if let Ok(reply) = call(app, "connections.environments", json!({})) {
@@ -136,14 +138,15 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     }
     load_hosts(app);
     super::read_typed(app);
-    let everything = |app: &App| Data {
+    super::read_address(app);
+    // Before the rows: an answer that comes at once is in them.
+    let first = super::decision(app);
+    super::seek(app, &first, true);
+    let decision = super::decision(app);
+    let all = Data {
         hosts: current_hosts(app),
         ..app.cx.quick.data.clone()
     };
-    // Before the rows: an answer that comes at once is in them.
-    let first = rows::resolve(&rows::Held::of(&everything(app)), &query, None);
-    super::seek_exact(app, &query, &first, true);
-    let all = everything(app);
     let mut found = all.hosts.clone();
     if !commands.is_empty() {
         found.retain(|h| hosts::matches(h, &query).is_none_or(|rank| rank < hosts::SCATTERED));
@@ -155,26 +158,24 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     };
     let mut list = rows::build(&data, &query, &rows::Read::Nothing, &[], now());
     // These rows can be the default, so Return must not open another machine than one typed in
-    // full: what the text names leads, and a full address that names none lists no host
-    // where nothing else would be ahead of it.
-    let held = rows::Held::of(&all);
-    let named = rows::named_first(&mut list, &data, &held, &all, &query);
-    let waits =
-        matches!(named, rows::Named::One { beatable: true, .. }) && all.may_still_name(&query);
-    if named == rows::Named::No && rows::is_full(&query) && commands.is_empty() {
+    // full: the decided one leads, and a full address that names none lists no host where
+    // nothing else would be ahead of it.
+    rows::lead_with(&mut list, &data, &all, &decision, &query);
+    let as_typed = decision == rows::Decision::AsTyped(None);
+    if as_typed && commands.is_empty() {
         return;
     }
-    // Several targets differ from the text only in case, or the config may still name it:
-    // the hosts are listed first and none is picked.
-    if named == rows::Named::Several || waits {
+    // The hosts are listed first and none is picked.
+    if matches!(decision, rows::Decision::Wait(_) | rows::Decision::Nothing) {
         app.scopes.untold = Some(app.query.clone());
     }
-    let leads = named != rows::Named::No
-        || !rows::is_full(&query)
-            && data
-                .hosts
-                .iter()
-                .any(|h| h.label.to_lowercase().starts_with(&query.to_lowercase()));
+    let leads = match &decision {
+        rows::Decision::Search => data
+            .hosts
+            .iter()
+            .any(|h| h.label.to_lowercase().starts_with(&query.to_lowercase())),
+        _ => !as_typed,
+    };
     let at = if leads {
         0
     } else {
@@ -405,7 +406,11 @@ pub(super) fn text_changed(app: &mut App) {
     // Set first: without an event loop the answer comes back inside the ask.
     app.scopes.asked = Some(query.clone());
     read_commands(app, &query);
-    if app.scopes.pills.level() == Some(&Level::Hosts) || scopes::is_command_line(&query) {
+    if matches!(
+        app.scopes.pills.level(),
+        Some(Level::Hosts | Level::ForwardHosts)
+    ) || scopes::is_command_line(&query)
+    {
         read_address(app);
     }
     if app.scopes.pills.level() == Some(&Level::Hosts) {
@@ -775,6 +780,15 @@ pub(super) fn activate(app: &mut App, target: &Target) -> bool {
 /// A press on a row in the palette: what Quick Connect does with it, and the palette closes when
 /// that did something.
 fn run_in_palette(app: &mut App, target: &Target, how: How) {
+    // A remembered line that only fills the field, already in it: the card has the row that
+    // connects what is typed.
+    if let Target::Fill { text, .. } = target
+        && *text == app.query
+        && !app.scopes.pilled()
+    {
+        app.cx_ask(json!({"view": "quick", "text": text}));
+        return;
+    }
     if activate(app, target) {
         return;
     }
@@ -901,7 +915,7 @@ pub(super) fn refresh(app: &mut App) {
         || app.scopes.untold.as_deref() == Some(app.query.as_str())
     {
         // A Return that waited for the SSH config is this search's now.
-        if !super::waits_for_exact(app)
+        if !super::waiting(app)
             && app
                 .scopes
                 .waiting
@@ -959,7 +973,7 @@ fn space(key: &WinitKey) -> bool {
 
 /// Holds a Return until the text is read; false when it is not waiting for that.
 fn held(app: &mut App) -> bool {
-    if app.cx.quick.read_due.is_none() {
+    if app.cx.quick.read_due.is_none() && !super::waiting(app) {
         return false;
     }
     let how = how(app);
@@ -1052,11 +1066,7 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
         return true;
     }
     // Nothing is picked until the sources are read: the Return waits for them.
-    if enter
-        && !app.scopes.pilled()
-        && super::waits_for_exact(app)
-        && app.scopes.untold.as_deref() == Some(app.query.as_str())
-    {
+    if enter && !app.scopes.pilled() && super::waiting(app) {
         app.scopes.waiting = Some((app.query.clone(), app.modifiers));
         return true;
     }

@@ -40,6 +40,9 @@ impl Runtime {
             [(id, ..)] => Some(id.clone()),
             _ => None,
         };
+        let saved_exact = saved_host_id
+            .as_deref()
+            .map(|id| self.matched_as_written(id, &destination(&read), by_label));
         Ok(json!({
             "kind": if read.command { "command" } else { "address" },
             "display": read.display(),
@@ -56,6 +59,7 @@ impl Runtime {
             "remote_command": read.remote_command,
             "suggested_name": suggested_name,
             "saved_host_id": saved_host_id,
+            "saved_exact": saved_exact,
         }))
     }
 

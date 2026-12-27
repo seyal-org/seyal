@@ -1203,6 +1203,7 @@ fn a_filled_address_connects_as_typed() {
     );
     let mut app = opened_with(stub);
     enter(&mut app, ModifiersState::empty());
+    config_read(&mut app);
     assert_eq!(chosen(&app), Target::Connect("deploy@old.example".into()));
     enter(&mut app, ModifiersState::empty());
     let ran = acts(&app);

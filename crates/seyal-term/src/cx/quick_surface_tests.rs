@@ -1,0 +1,181 @@
+//! Five wrong or dead Returns, on every surface, with the replies Core really gives.
+
+use super::*;
+
+/// `host.read_address` of `text`, naming the saved host `id`: found as written, or by case.
+fn core(text: &str, id: Option<(&str, bool)>) -> Value {
+    let mut reply = read_of(text);
+    let (host, port) = match reply["host"].as_str().and_then(|h| h.split_once(':')) {
+        Some((host, port)) => (host.to_owned(), port.parse::<u16>().ok()),
+        None => (reply["host"].as_str().unwrap_or("").to_owned(), None),
+    };
+    reply["host"] = json!(host);
+    reply["port"] = json!(port);
+    reply["saved_host_id"] = json!(id.map(|i| i.0));
+    reply["saved_exact"] = json!(id.map(|i| i.1));
+    reply
+}
+
+/// Types `text` on `surface` with Core's `reply` to it.
+fn on(surface: &str, stub: Stub, text: &str, reply: Value) -> App {
+    let mut stub = stub;
+    stub.replies.insert("host.read_address".into(), Ok(reply));
+    match surface {
+        "card" => {
+            let mut app = opened_with(ssh_pill(stub));
+            type_in(&mut app, text);
+            app
+        }
+        "pill" => {
+            let mut app = opened_with(ssh_pill(stub));
+            type_in(&mut app, "ssh ");
+            type_in(&mut app, text);
+            app
+        }
+        "opened" => {
+            let mut app = opened_with(stub);
+            app.cx_close();
+            app.cx_ask(json!({"view": "quick", "text": text}));
+            app
+        }
+        _ => {
+            let mut app = opened_with(stub);
+            palette_on(&mut app, text);
+            app
+        }
+    }
+}
+
+/// Every source that is still out answers.
+fn answer_all(app: &mut App, config: Value) {
+    if app.cx.quick.data.reading_config {
+        answer(app, IMPORT_DRY_RUN, config);
+    }
+    if app.cx.quick.awaiting_contexts {
+        answer(app, "kube.contexts", json!({"contexts": [], "recent": []}));
+    }
+    app.settle_palette();
+}
+
+fn press_return(app: &mut App) {
+    if app.overlay == Overlay::Palette {
+        enter_palette(app);
+    } else {
+        enter(app, ModifiersState::empty());
+    }
+}
+
+/// Everything that was run.
+fn ran(app: &App) -> String {
+    format!("{:?} {:?}", acts(app), launched(app))
+}
+
+fn opened_h1(app: &App) -> bool {
+    format!("{:?}", acts(app)).contains("String(\"h1\")")
+}
+
+const SURFACES: [&str; 4] = ["card", "pill", "opened", "palette"];
+
+/// G1: `deploy@web` with a saved `deploy@Web` and a config alias `web`.
+#[test]
+fn an_alias_that_is_the_host_part_keeps_another_case_from_opening() {
+    for surface in SURFACES {
+        let fleet = hosts(&[saved("h1", "one", "Web")]);
+        let reply = core("deploy@web", Some(("h1", false)));
+        let mut app = on(surface, fleet, "deploy@web", reply);
+        answer_all(&mut app, config("web"));
+        press_return(&mut app);
+        assert!(!opened_h1(&app), "{surface}: {}", ran(&app));
+    }
+}
+
+/// G2: Core's own guess by case, and a config alias of the very text that cannot be used.
+#[test]
+fn a_guess_by_case_does_not_pass_a_name_that_cannot_be_used() {
+    let skipped = json!({"candidates": [{"alias": "web", "status": "skipped"}]});
+    for surface in SURFACES {
+        let fleet = hosts(&[saved("h1", "Web", "a.example")]);
+        let mut app = on(surface, fleet, "web", core("web", Some(("h1", false))));
+        answer_all(&mut app, skipped.clone());
+        press_return(&mut app);
+        assert!(!opened_h1(&app), "{surface}: {}", ran(&app));
+    }
+}
+
+/// G3: a host only Core can match (by its ssh alias): Return is held, then runs.
+#[test]
+fn a_host_only_core_matches_is_opened_once_everything_has_answered() {
+    for surface in SURFACES {
+        let fleet = hosts(&[saved("h1", "one", "a.example")]);
+        let mut app = on(surface, fleet, "edge", core("edge", Some(("h1", true))));
+        press_return(&mut app);
+        assert!(acts(&app).is_empty(), "{surface}: {}", ran(&app));
+        answer_all(&mut app, json!({"candidates": []}));
+        assert!(opened_h1(&app), "{surface}: {}", ran(&app));
+    }
+}
+
+/// G4: `web:22` names the entry typed with `-p 22`, whose row does not read so.
+#[test]
+fn a_named_entry_always_has_a_row() {
+    let entry = json!({"enabled": true, "hosts": [{"id": "t1", "display": "web", "host": "web",
+        "port": 22, "replay": true, "last_ms": 5}]});
+    for surface in SURFACES {
+        let stub = Stub::default().with("host.typed_list", entry.clone());
+        let mut app = on(surface, stub, "web:22", core("web:22", None));
+        answer_all(&mut app, json!({"candidates": []}));
+        press_return(&mut app);
+        assert!(ran(&app).contains("t1"), "{surface}: {}", ran(&app));
+    }
+}
+
+/// G5: one failed read of the remembered entries is read again, and two end the wait.
+#[test]
+fn a_failed_read_of_the_remembered_entries_holds_nothing_for_good() {
+    let busy = || Err(ErrorBody::new("busy", "busy"));
+    let later = || Instant::now() + Duration::from_secs(5);
+    for fails_again in [false, true] {
+        let mut stub = hosts(&web());
+        stub.replies.insert("host.typed_list".into(), busy());
+        let mut app = on("card", stub, "web", core("web", Some(("h1", false))));
+        answer_all(&mut app, json!({"candidates": []}));
+        press_return(&mut app);
+        assert!(acts(&app).is_empty(), "{}", ran(&app));
+        if !fails_again {
+            let stub = app.cx.quick.stub.as_mut().expect("stub");
+            stub.replies
+                .insert("host.typed_list".into(), Ok(json!({"hosts": []})));
+        }
+        app.cx_tick(later());
+        assert!(opened_h1(&app), "{fails_again}: {}", ran(&app));
+    }
+}
+
+/// Return on a remembered line that cannot be replayed, the query already being it, does
+/// something: the card opens with the text, where a row connects it.
+#[test]
+fn the_palettes_return_on_a_lossy_line_already_typed_opens_the_card() {
+    let entry = json!({"enabled": true, "hosts": [{"id": "t1", "display": "web", "host": "web",
+        "replay": false, "other_options": true, "last_ms": 5}]});
+    let stub = Stub::default().with("host.typed_list", entry);
+    let mut app = on("palette", stub, "web", core("web", None));
+    answer_all(&mut app, json!({"candidates": []}));
+    press_return(&mut app);
+    assert_eq!(app.overlay, Overlay::QuickConnect, "{}", ran(&app));
+}
+
+/// A port in the text is never dropped for a remembered line typed without one.
+#[test]
+fn a_port_in_the_text_is_not_lost_to_an_entry_typed_without_one() {
+    let entry = json!({"enabled": true, "hosts": [{"id": "t1", "display": "web", "host": "web",
+        "replay": true, "last_ms": 5}]});
+    for text in ["web:22", "web:2222"] {
+        let stub = Stub::default().with("host.typed_list", entry.clone());
+        let mut app = on("card", stub, text, core(text, None));
+        answer_all(&mut app, json!({"candidates": []}));
+        press_return(&mut app);
+        let ran = ran(&app);
+        assert!(!ran.contains("t1"), "{ran}");
+        assert!(ran.contains(&format!("String(\"{text}\")")), "{ran}");
+    }
+}

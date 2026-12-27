@@ -280,7 +280,11 @@ fn choose_config(app: &mut App) {
         };
         let set = json!({"key": "remote.ssh_config_path", "value": path});
         match call(app, "settings.set", set) {
-            Ok(_) => read_config(app),
+            Ok(_) => {
+                // Another file: the last answer says nothing about it.
+                app.cx.quick.data.config_read = false;
+                read_config(app);
+            }
             Err(e) => refused(app, &e),
         }
     }

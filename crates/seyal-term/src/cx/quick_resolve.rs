@@ -1,24 +1,34 @@
-//! What a typed text names. Quick Connect, the pills, the palette's host rows and the
-//! Connections search all ask here, over everything held rather than over the rows listed, so
-//! that a row cut by a section's cap or a list that shows one kind cannot hand Return to
-//! another machine.
+//! What Return does with a typed text. Quick Connect, the pills, the palette's host rows and
+//! the Connections search all ask [`decide`] and nothing else, over everything held rather than
+//! over the rows listed, so that no surface can hand Return to another machine.
 
 use super::super::super::hosts::{self, Host};
-use super::{Address, ConfigHost, Data, KubeRecent, Only, Target, Typed, config_address};
+use super::{Address, ConfigHost, Data, KubeRecent, Only, Read, Target, Typed, config_address};
 
-/// What the text names.
+/// What Return does.
 #[derive(Clone, Debug, PartialEq)]
-pub(in crate::app) enum Named {
-    No,
-    One {
-        target: Target,
-        /// The text gives it only but for upper and lower case.
-        cased: bool,
-        /// Weaker than an exact name or address: a source still unread may hold one.
-        beatable: bool,
-    },
-    /// Different targets differ from the text only in case: nothing is picked for the person.
-    Several,
+pub(in crate::app) enum Decision {
+    /// The row of this target. `cased`: the text gives it only but for upper and lower case.
+    Pick { target: Target, cased: bool },
+    /// What is typed connects as typed, where a row offers that; else the remembered line that
+    /// is this very text, when there is one, is put in the field.
+    AsTyped(Option<Target>),
+    /// A source not read yet could name something else: nothing, and Return is held. The
+    /// target is what would be picked now, so that its row is listed.
+    Wait(Option<Target>),
+    /// Several things, or a name that cannot be used: nothing is picked for the person.
+    Nothing,
+    /// The text names nothing: the list ranks it by its letters.
+    Search,
+}
+
+/// The sources that have not answered. A read that failed for good has.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(in crate::app) struct Unread {
+    pub config: bool,
+    pub typed: bool,
+    pub hosts: bool,
+    pub contexts: bool,
 }
 
 pub(in crate::app) struct Held<'a> {
@@ -28,6 +38,7 @@ pub(in crate::app) struct Held<'a> {
     pub kube: &'a [KubeRecent],
     /// Names that exist and cannot be used.
     pub barred: Vec<&'a str>,
+    pub unread: Unread,
 }
 
 impl<'a> Held<'a> {
@@ -52,6 +63,13 @@ impl<'a> Held<'a> {
                 &[]
             },
             barred,
+            unread: Unread {
+                // A config being read again stands as last answered.
+                config: !forward && !data.config_read,
+                typed: !forward && data.typed_unread,
+                hosts: data.hosts_unread,
+                contexts: data.names_contexts() && !data.contexts_read,
+            },
         }
     }
 }
@@ -63,11 +81,12 @@ enum Rank {
     Name,
     /// An address exactly as written; a bare remembered word is one.
     Address,
-    /// The same, typed with `-p 22` where the text gives no port.
+    /// The same, but one of the two says `-p 22` and the other says no port.
     Ported,
     /// The same, the text leaving out the user or the port.
     Parts,
-    /// The saved host Core reads the address as.
+    /// The saved host Core reads the address as, by a name, address or alias as written. One
+    /// it only guesses by case ranks as [`Rank::Case`].
     Core,
     /// The same DNS name in another case.
     Dns,
@@ -115,24 +134,158 @@ fn address_rank(want: &Parts, host: &str, user: Option<&str>, port: u16) -> Opti
     })
 }
 
-/// The one thing `query` names. `address` is what Core read in it, when it has. A pasted command
-/// names nothing: it runs as written.
-pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address>) -> Named {
+/// Whether the text names one machine in full, rather than being some letters of a name.
+pub(in crate::app) fn full_address(query: &str, address: Option<&Address>) -> bool {
+    address.is_some_and(|a| a.command)
+        || query.contains(['@', '.', ':'])
+        || query.starts_with('[')
+        || query.starts_with("ssh ")
+}
+
+/// Something held that the text could mean.
+struct Candidate<'a> {
+    rank: Rank,
+    /// Saved, then remembered and contexts, then config: the order among equals.
+    kind: u8,
+    age: u64,
+    target: Target,
+    /// Its host and its name or alias, as written.
+    own: [&'a str; 2],
+    /// Only Core gives it, and by case alone.
+    guessed: bool,
+}
+
+/// What Return does with `query`. `read` is what Core made of it, `None` while it has not.
+pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> Decision {
     let query = query.trim();
-    // Core says which text is a command; until it has, the first word does.
-    let command = address.map_or_else(|| query.starts_with("ssh "), |a| a.command);
-    if query.is_empty() || command {
-        return Named::No;
+    if query.is_empty() {
+        return Decision::Search;
     }
-    let read = address.filter(|a| a.plain);
+    let address = match read {
+        Some(Read::Is(address)) => Some(address),
+        _ => None,
+    };
+    // Core says which text is a command; until it has, the first word does. It runs as written.
+    if address.map_or_else(|| query.starts_with("ssh "), |a| a.command) {
+        return Decision::AsTyped(None);
+    }
+    let plain = address.filter(|a| a.plain);
     let mut want = parts(query);
-    if let Some(a) = read {
+    if let Some(a) = plain {
         want = Parts {
             user: a.user.as_deref(),
             host: &a.host,
             port: a.port,
         };
     }
+    let core = plain.and_then(|a| Some((a.saved_host_id.as_deref()?, a.saved_exact)));
+    let found = candidates(held, query, &want, core);
+    // An alias, or a name that cannot be used, that is the host part as written: nothing whose
+    // own names differ from that only in case is it.
+    let aliased =
+        held.config.iter().any(|c| c.alias == want.host) || held.barred.contains(&want.host);
+    let core_exact =
+        |t: &Target| matches!((t, core), (Target::Host(id), Some((c, true))) if id == c);
+    let recased = |c: &Candidate| {
+        aliased
+            && !core_exact(&c.target)
+            && !c.own.contains(&want.host)
+            && (c.guessed || c.own.iter().any(|n| n.eq_ignore_ascii_case(want.host)))
+    };
+    let mut kept: Vec<&Candidate> = found.iter().filter(|c| !recased(c)).collect();
+    kept.sort_by_key(|c| (c.rank, c.kind, c.age));
+    let best = kept.first().copied();
+    let full = full_address(query, address);
+    let target = best.map(|c| c.target.clone());
+    let worst = best.or_else(|| found.iter().min_by_key(|c| (c.rank, c.kind, c.age)));
+    if waits(held, query, read, worst) {
+        return Decision::Wait(target);
+    }
+    // A name exactly as written that no row stands for: it cannot be used, or it is the alias
+    // of a saved host Core did not single out.
+    let barred = held.barred.contains(&query);
+    let stood_for = |lower: bool| {
+        held.config.iter().any(|c| {
+            !c.new
+                && !held.hosts.is_empty()
+                && (c.alias == want.host || lower && c.alias.eq_ignore_ascii_case(want.host))
+        })
+    };
+    let otherwise = || {
+        if full {
+            Decision::AsTyped(None)
+        } else if barred {
+            Decision::Nothing
+        } else if stood_for(false) {
+            // `ssh` resolves the alias itself: what is typed is what was meant.
+            Decision::AsTyped(None)
+        } else if found.is_empty() {
+            Decision::Search
+        } else {
+            Decision::Nothing
+        }
+    };
+    let Some(best) = best else {
+        return otherwise();
+    };
+    let cased = best.rank >= Rank::Dns;
+    // One context listed with two namespaces is still one name.
+    let same = |a: &Target, b: &Target| match (a, b) {
+        (Target::Kube { context: a, .. }, Target::Kube { context: b, .. }) => a == b,
+        _ => a == b,
+    };
+    let others = kept
+        .iter()
+        .any(|c| c.rank == best.rank && !same(&c.target, &best.target));
+    let exact = core_exact(&best.target);
+    if best.rank > Rank::Ported && barred && !exact
+        || best.rank > Rank::Name && query == want.host && stood_for(false) && !exact
+    {
+        return otherwise();
+    }
+    // Core singles out a saved host only when no other has the word in any case.
+    let singled = matches!((&best.target, core), (Target::Host(id), Some((c, _))) if id == c);
+    if cased && (others || stood_for(true) && !singled) {
+        return Decision::Nothing;
+    }
+    match &best.target {
+        fill @ Target::Fill { text, .. } if text == query => Decision::AsTyped(Some(fill.clone())),
+        target => Decision::Pick {
+            target: target.clone(),
+            cased,
+        },
+    }
+}
+
+/// Whether a source not read yet could hold something that beats `best`.
+fn waits(held: &Held, query: &str, read: Option<&Read>, best: Option<&Candidate>) -> bool {
+    // While Core has not read the text, only a name as written is sure.
+    let Some(best) = best else {
+        // Nothing held names the text: its letters are a search, which waits for no source.
+        return read.is_none();
+    };
+    let below = |rank, kind| (rank, kind) < (best.rank, best.kind);
+    let unread = held.unread;
+    // A text with a user or a port is no alias, so the config can only settle a case.
+    let settles = if query.contains(['@', ':']) {
+        best.rank >= Rank::Dns
+    } else {
+        below(Rank::Name, 2)
+    };
+    read.is_none() && best.rank > Rank::Name
+        || unread.config && settles
+        || unread.hosts && below(Rank::Name, 0)
+        || unread.typed && below(Rank::Address, 1)
+        || unread.contexts && below(Rank::Name, 1)
+}
+
+/// Everything held that the text could mean, however weakly.
+fn candidates<'a>(
+    held: &Held<'a>,
+    query: &str,
+    want: &Parts,
+    core: Option<(&str, bool)>,
+) -> Vec<Candidate<'a>> {
     let lower = query.to_lowercase();
     let named = |name: &str, user: Option<&str>| {
         let rank = if name == query {
@@ -144,35 +297,48 @@ pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address
         };
         (!hosts::another_user(query, user)).then_some(rank)
     };
-    // Each with its place among equals: saved first, then the newest.
-    let mut found: Vec<(Rank, u8, u64, Target)> = Vec::new();
+    let mut found = Vec::new();
     for h in held.hosts {
-        let core = read
-            .and_then(|a| a.saved_host_id.as_ref())
-            .filter(|id| **id == h.id && want.user.is_none_or(|u| h.user.as_deref() == Some(u)));
-        let rank = [
+        let read_as = core
+            .filter(|(id, _)| *id == h.id && want.user.is_none_or(|u| h.user.as_deref() == Some(u)))
+            .map(|(_, exact)| if exact { Rank::Core } else { Rank::Case });
+        let own = [
             named(&h.label, h.user.as_deref()).filter(|_| !h.renamed),
-            address_rank(&want, &h.host, h.user.as_deref(), h.port).filter(|_| !h.readdressed),
-            core.map(|_| Rank::Core),
+            address_rank(want, &h.host, h.user.as_deref(), h.port).filter(|_| !h.readdressed),
         ]
         .into_iter()
         .flatten()
         .min();
+        let guessed = own.is_none() && read_as == Some(Rank::Case);
+        let rank = own.into_iter().chain(read_as).min();
         if let Some(rank) = rank {
             let open = u64::from(!h.panes.is_empty()) << 63;
-            let age = open | h.last_opened_ms.unwrap_or(0);
-            found.push((rank, 0, u64::MAX - age, Target::Host(h.id.clone())));
+            found.push(Candidate {
+                rank,
+                kind: 0,
+                age: u64::MAX - (open | h.last_opened_ms.unwrap_or(0)),
+                target: Target::Host(h.id.clone()),
+                own: [&h.host, &h.label],
+                guessed,
+            });
         }
     }
     for t in held.typed {
+        // A port the text says would be lost on a line typed without one.
+        if want.port.is_some() && t.port.is_none() && t.display != query {
+            continue;
+        }
         // What the entry was typed as is the text itself, whatever else it says.
         let by_address = if t.display == query {
             Some(Rank::Address)
         } else {
-            address_rank(&want, &t.host, t.user.as_deref(), t.port_or_default())
+            address_rank(want, &t.host, t.user.as_deref(), t.port_or_default())
         };
+        // The text and the entry agree on whether a port was said, or the other is preferred.
         let ported = |rank| match rank {
-            Rank::Address if want.port.is_none() && t.port == Some(22) => Rank::Ported,
+            Rank::Address if want.port.or(t.port) == Some(22) && want.port != t.port => {
+                Rank::Ported
+            }
             rank => rank,
         };
         if let Some(rank) = by_address.map(ported) {
@@ -184,62 +350,55 @@ pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address
                     text: t.display.clone(),
                 }
             };
-            found.push((rank, 1, u64::MAX - t.last_ms, target));
+            found.push(Candidate {
+                rank,
+                kind: 1,
+                age: u64::MAX - t.last_ms,
+                target,
+                own: [&t.host, &t.host],
+                guessed: false,
+            });
         }
     }
     for k in held.kube {
         if let Some(rank) = named(&k.context, None) {
-            let target = Target::Kube {
-                context: k.context.clone(),
-                namespace: k.namespace.clone(),
-            };
-            found.push((rank, 1, u64::MAX - k.last_ms, target));
+            found.push(Candidate {
+                rank,
+                kind: 1,
+                age: u64::MAX - k.last_ms,
+                target: Target::Kube {
+                    context: k.context.clone(),
+                    namespace: k.namespace.clone(),
+                },
+                own: [&k.context, &k.context],
+                guessed: false,
+            });
         }
     }
     // An alias a saved host stands for is that host, which is listed above by what it says.
-    let mut stood_for = false;
     for c in held.config {
-        let shown = config_address(c);
         if !c.new && !held.hosts.is_empty() {
-            stood_for |= c.alias == query;
             continue;
         }
-        let at = parts(shown);
+        let at = parts(config_address(c));
         let rank = [
             named(&c.alias, at.user),
-            address_rank(&want, at.host, at.user, at.port.unwrap_or(22))
+            address_rank(want, at.host, at.user, at.port.unwrap_or(22))
                 .filter(|_| query.contains(['@', ':'])),
         ]
         .into_iter()
         .flatten()
         .min();
         if let Some(rank) = rank {
-            let target = Target::Config(c.alias.clone(), c.file.clone());
-            found.push((rank, 2, 0, target));
+            found.push(Candidate {
+                rank,
+                kind: 2,
+                age: 0,
+                target: Target::Config(c.alias.clone(), c.file.clone()),
+                own: [&c.alias, &c.alias],
+                guessed: false,
+            });
         }
     }
-    found.sort_by_key(|(rank, kind, age, _)| (*rank, *kind, *age));
-    let Some((best, _, _, target)) = found.first() else {
-        return Named::No;
-    };
-    let cased = *best >= Rank::Dns;
-    // One context listed with two namespaces is still one name.
-    let same = |a: &Target, b: &Target| match (a, b) {
-        (Target::Kube { context: a, .. }, Target::Kube { context: b, .. }) => a == b,
-        _ => a == b,
-    };
-    let others = found
-        .iter()
-        .any(|(rank, _, _, other)| rank == best && !same(target, other));
-    // The text is exactly a name that is not listed: only Core's own reading beats that.
-    let barred = *best > Rank::Address && *best != Rank::Core && held.barred.contains(&query);
-    // An alias a saved host stands for is exactly the text: no near match is it.
-    if barred || cased && (others || stood_for) {
-        return Named::Several;
-    }
-    Named::One {
-        target: target.clone(),
-        cased,
-        beatable: *best > Rank::Address,
-    }
+    found
 }

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use seyal_protocol::ErrorBody;
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
 
+use super::quick::Read;
 use super::{
     App, Overlay, UiRect, UiScene, Width, cards, contains, hosts, kube_page, pages, panel, panels,
     view_rect, width_of,
@@ -172,6 +173,9 @@ pub(super) struct Data {
     pub own_label: HashMap<String, String>,
     pub typed: Vec<Typed>,
     pub typed_known: bool,
+    /// How often the read of each failed since it last answered.
+    pub typed_failures: u8,
+    pub hosts_failures: u8,
     /// Remembered entries left out because they cannot be used: their names.
     pub barred: Vec<String>,
     pub labels: Vec<Label>,
@@ -214,6 +218,8 @@ pub(in crate::app) struct State {
     awaiting_config: Option<u64>,
     /// When a failed read is tried again.
     retry: Option<Instant>,
+    /// What Core made of the search, and the text it was asked about.
+    reading: Option<(String, Read)>,
     /// A Return the search waits on a read for: the text it was pressed on, and how.
     held: Option<(String, How)>,
     /// A typed host on its way to being saved: its id and address.

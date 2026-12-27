@@ -1203,3 +1203,72 @@ fn a_search_an_unread_config_may_beat_selects_nothing_until_it_answers_or_fails(
         sent(&app)
     );
 }
+
+/// The Connections search: the same five, with the replies Core really gives.
+#[test]
+fn the_search_never_opens_another_case_and_never_leaves_return_dead() {
+    let host = |label: &str, name: &str| json!({"host_id": "h1", "label": label, "host": name, "user": "deploy"});
+    let core = |text: &str, user: Option<&str>, exact: bool| {
+        json!({"kind": "address", "display": text, "user": user, "host": "web",
+            "saved_host_id": "h1", "saved_exact": exact})
+    };
+    let open = |app: &mut App| {
+        press_key(
+            app,
+            ModifiersState::empty(),
+            WinitKey::Named(NamedKey::Enter),
+            None,
+        );
+        !sent_named(app, "remote.open_session").is_empty()
+    };
+    let search = |stub: Stub, text: &str, config: Value| {
+        let mut app = opened_with(stub);
+        crate::app::cx::quick::stub_reads(&mut app);
+        app.cx_text(text);
+        if crate::app::cx::quick::reads_asked(&app).contains(&"host.import_ssh_config".to_owned()) {
+            app.cx_answered("host.import_ssh_config", &config);
+        }
+        app
+    };
+    let alias = json!({"candidates": [{"alias": "web", "status": "new", "effective": {}}]});
+    let skipped = json!({"candidates": [{"alias": "web", "status": "skipped"}]});
+    // G1 and G2.
+    let stub = stub_with(vec![host("one", "Web")]).with(
+        "host.read_address",
+        core("deploy@web", Some("deploy"), false),
+    );
+    assert!(!open(&mut search(stub, "deploy@web", alias)));
+    let stub = stub_with(vec![host("Web", "a.example")])
+        .with("host.read_address", core("web", None, false));
+    assert!(!open(&mut search(stub, "web", skipped)));
+    // G3: only Core can match it.
+    let stub = stub_with(vec![host("one", "a.example")])
+        .with("host.read_address", core("web", None, true));
+    assert!(open(&mut search(stub, "web", json!({"candidates": []}))));
+    // G4: an entry typed with 22, on the page that lists remembered hosts.
+    let entry = json!({"hosts": [{"id": "t1", "display": "web", "host": "web", "port": 22,
+        "replay": true, "last_ms": 5}]});
+    let mut app = opened_with(stub_with(Vec::new()).with("host.typed_list", entry));
+    crate::app::cx::quick::stub_reads(&mut app);
+    app.cx.view.page = Page::Recent;
+    app.cx_text("web:22");
+    app.cx_answered("host.import_ssh_config", &json!({"candidates": []}));
+    assert_eq!(list::cursor(&app), Some(Cursor::Typed("t1".into())));
+    // G5: the remembered entries cannot be read once: a second failure ends the wait.
+    let stub = stub_with(vec![host("Web", "a.example")])
+        .with("host.read_address", core("web", None, false));
+    let mut app = opened_with(stub);
+    let view_stub = app.cx.view.stub.as_mut().expect("stub");
+    view_stub.replies.insert(
+        "host.typed_list".into(),
+        Err(ErrorBody::new("busy", "busy")),
+    );
+    app.cx.view.data.typed_known = false;
+    read_typed(&mut app);
+    crate::app::cx::quick::stub_reads(&mut app);
+    app.cx_text("web");
+    app.cx_answered("host.import_ssh_config", &json!({"candidates": []}));
+    assert!(!open(&mut app), "held while one more read is due");
+    app.cx_tick(std::time::Instant::now() + std::time::Duration::from_secs(5));
+    assert_eq!(sent_named(&app, "remote.open_session").len(), 1);
+}

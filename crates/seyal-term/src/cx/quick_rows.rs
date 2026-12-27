@@ -29,7 +29,7 @@ pub(in crate::app) use data::*;
 
 #[path = "quick_resolve.rs"]
 mod resolver;
-pub(in crate::app) use resolver::{Held, Named, resolve};
+pub(in crate::app) use resolver::{Decision, Held, Unread, decide};
 
 #[path = "quick_scoped.rs"]
 mod scoped;
@@ -388,17 +388,6 @@ pub(in crate::app) fn build(
             .map(|k| (k.last_ms, None, kube_row(data, k))),
     );
     recent.sort_by_key(|(when, ..)| std::cmp::Reverse(*when));
-    // The row the text names is listed whatever the cap says.
-    let address = match read {
-        Read::Is(address) => Some(address),
-        _ => None,
-    };
-    if let Named::One { target, .. } = resolve(&Held::of(data), query, address)
-        && let Some(at) = recent.iter().position(|(_, _, row)| row.target == target)
-        && at >= RECENT_COUNT
-    {
-        recent.swap(RECENT_COUNT - 1, at);
-    }
     recent.truncate(RECENT_COUNT);
     listed.extend(recent.iter().filter_map(|(_, id, _)| *id));
     caption(
@@ -428,23 +417,12 @@ pub(in crate::app) fn build(
         caption(&mut out, SAVED_HOSTS, saved.collect());
     }
 
-    let address = match read {
-        Read::Is(address) if searching => Some(address),
-        _ => None,
-    };
-    let saved = address.and_then(|a| a.saved_host_id.as_deref());
     if searching {
         let mut rest: Vec<(u8, &Host)> = shown
             .iter()
             .copied()
             .filter(|(_, host)| !listed.contains(&host.id.as_str()))
             .collect();
-        // The saved host the typed address names is listed even when its words do not match.
-        if let Some(host) = data.hosts.iter().find(|h| Some(h.id.as_str()) == saved)
-            && !shown.iter().any(|(_, h)| h.id == host.id)
-        {
-            rest.push((0, host));
-        }
         rest.sort_by_key(|(rank, _)| *rank);
         if !rest.is_empty() {
             if !out.is_empty() {
@@ -487,6 +465,7 @@ pub(in crate::app) fn build(
         out.insert(0, Item::Message(why.clone()));
     }
     if searching {
+        ensure_listed(&mut out, data, query, read, panes, now);
         address_rows(data, query, read, &mut out);
     }
     out
@@ -545,15 +524,21 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
             && !query.contains('@')
             && query.split_whitespace().next() != Some("ssh")
     };
-    let listed_already = |a: &Address| {
+    // Where Return is to run what is typed, a row that does so is offered whatever else is listed.
+    let typed_runs = decide(&Held::of(data), query, Some(read)) == Decision::AsTyped(None);
+    // As it will be once every source has answered, so that rows do not come and go.
+    let listed_already = || {
+        let settled = Held {
+            unread: Unread::default(),
+            ..Held::of(data)
+        };
         matches!(
-            resolve(&Held::of(data), query, Some(a)),
-            Named::One { target, cased: false, .. }
-                if line_of(out, &target).is_some() && !only_fills(&target, query)
+            decide(&settled, query, Some(read)),
+            Decision::Pick { target, cased: false } if line_of(out, &target).is_some()
         )
     };
     match read {
-        Read::Is(a) if !known && !stray(a) && !listed_already(a) => {
+        Read::Is(a) if typed_runs && !stray(a) || !known && !stray(a) && !listed_already() => {
             if a.command {
                 out.push(Item::ReadAs(a.chips.clone()));
             }
@@ -604,24 +589,6 @@ fn user_in(address: &str) -> Option<&str> {
     address.rsplit_once('@').map(|(user, _)| user)
 }
 
-/// Whether the text names one machine in full, rather than being some letters of a name.
-fn full_address(query: &str, address: Option<&Address>) -> bool {
-    address.is_some_and(|a| a.command)
-        || query.contains(['@', '.', ':'])
-        || query.starts_with('[')
-        || query.starts_with("ssh ")
-}
-
-/// Whether `query` is a full address by its look alone.
-pub(in crate::app) fn is_full(query: &str) -> bool {
-    full_address(query.trim(), None)
-}
-
-/// Whether choosing `target` would only put `query`, already there, in the field.
-fn only_fills(target: &Target, query: &str) -> bool {
-    matches!(target, Target::Fill { text, .. } if text == query)
-}
-
 /// The line of `target` in the list.
 fn line_of(list: &[Item], target: &Target) -> Option<usize> {
     rows(list)
@@ -659,26 +626,48 @@ fn row_for(data: &Data, target: &Target, panes: &[String], now: u64) -> Option<R
     }
 }
 
-/// Moves the row Return should act on to the first row's place: the one the text names, adding
-/// it when `list` does not hold it, else the best-ranked saved host. With [`Named::Several`] no
-/// row may be picked for the person.
-pub(in crate::app) fn named_first(
+/// Adds the row of what Return is about to be, or waits to be, where no section holds it: a
+/// name Core matched, or one a section's cap cut.
+fn ensure_listed(
     list: &mut Vec<Item>,
     data: &Data,
-    held: &Held,
-    all: &Data,
     query: &str,
-) -> Named {
+    read: &Read,
+    panes: &[String],
+    now: u64,
+) {
+    let target = match decide(&Held::of(data), query, Some(read)) {
+        Decision::Pick { target, .. }
+        | Decision::AsTyped(Some(target))
+        | Decision::Wait(Some(target)) => target,
+        _ => return,
+    };
+    if line_of(list, &target).is_none()
+        && let Some(row) = row_for(data, &target, panes, now)
+    {
+        list.push(Item::Row(Box::new(row)));
+    }
+}
+
+/// Moves the row Return should act on to the first row's place: the decided one, else the
+/// best-ranked saved host when the text names nothing.
+pub(in crate::app) fn lead_with(
+    list: &mut Vec<Item>,
+    data: &Data,
+    all: &Data,
+    decision: &Decision,
+    query: &str,
+) {
     let query = query.trim();
-    let named = resolve(held, query, None);
-    let best = match &named {
-        Named::One { target, .. } => line_of(list, target).or_else(|| {
+    let best = match decision {
+        Decision::Pick { target, .. }
+        | Decision::AsTyped(Some(target))
+        | Decision::Wait(Some(target)) => line_of(list, target).or_else(|| {
             let row = row_for(all, target, &[], 0)?;
             list.push(Item::Row(Box::new(row)));
             Some(list.len() - 1)
         }),
-        Named::Several => None,
-        Named::No => rows(list)
+        Decision::Search => rows(list)
             .filter_map(|(line, r)| {
                 let Target::Host(id) = &r.target else {
                     return None;
@@ -688,56 +677,38 @@ pub(in crate::app) fn named_first(
             })
             .min_by_key(|(rank, _)| *rank)
             .map(|(_, line)| line),
+        _ => None,
     };
     let first = rows(list).next().map(|(line, _)| line);
     if let (Some(first), Some(best)) = (first, best) {
         list[first..=best].rotate_right(1);
     }
-    named
 }
 
-/// The line Return acts on while the person has not chosen a row. Return must never open
-/// another machine than one typed in full: (1) what the text names ([`resolve`]); (2) for a
-/// full address or a command, the row that connects to what was typed, and nothing while the
-/// text is not read (`current` is false) or does not read; (3) else the first row. `waits`: a
-/// source that may hold a better match than one differing in case is still being read.
+/// The line Return acts on while the person has not chosen a row: what [`decide`] says, the
+/// first row when the text names nothing. `read` is `None` while Core has not read the text.
 pub(in crate::app) fn default_row(
     list: &[Item],
     data: &Data,
     query: &str,
-    read: &Read,
-    current: bool,
-    waits: bool,
+    read: Option<&Read>,
 ) -> Option<usize> {
     let query = query.trim();
-    let address = match read {
-        Read::Is(address) if current => Some(address),
-        _ => None,
+    let as_typed = || {
+        rows(list)
+            .find(|(_, r)| matches!(r.target, Target::Connect(_)))
+            .map(|(line, _)| line)
     };
-    if !query.is_empty() {
-        match resolve(&Held::of(data), query, address) {
-            Named::One { beatable: true, .. } if waits => return None,
-            // A remembered line that cannot be run again, typed whole: what is in the field
-            // connects as typed, where a row offers that.
-            Named::One { target, .. } if only_fills(&target, query) => {
-                return rows(list)
-                    .find(|(_, r)| matches!(r.target, Target::Connect(_)))
-                    .map(|(line, _)| line)
-                    .or_else(|| line_of(list, &target));
-            }
-            Named::One { target, .. } => return line_of(list, &target),
-            Named::Several => return None,
-            Named::No => {}
+    match decide(&Held::of(data), query, read) {
+        Decision::Pick { target, .. } => line_of(list, &target).or_else(as_typed),
+        Decision::AsTyped(fill) => {
+            as_typed().or_else(|| fill.and_then(|target| line_of(list, &target)))
         }
-        if full_address(query, address) {
-            return rows(list)
-                .find(|(_, r)| matches!(r.target, Target::Connect(_)))
-                .map(|(line, _)| line);
-        }
+        Decision::Wait(_) | Decision::Nothing => None,
+        Decision::Search => rows(list)
+            .find(|(_, r)| !matches!(&r.target, Target::Fill { text, .. } if text == query))
+            .map(|(line, _)| line),
     }
-    rows(list)
-        .find(|(_, r)| !matches!(&r.target, Target::Fill { text, .. } if text == query))
-        .map(|(line, _)| line)
 }
 
 /// The rows of `items`, in order, each with its place in the list.
@@ -750,3 +721,7 @@ pub(in crate::app) fn rows(items: &[Item]) -> impl Iterator<Item = (usize, &Row)
             _ => None,
         })
 }
+
+#[cfg(test)]
+#[path = "quick_decide_tests.rs"]
+mod decide_tests;

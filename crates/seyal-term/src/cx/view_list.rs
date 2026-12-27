@@ -2,12 +2,12 @@
 //! drawn. Drawing and pressing read the same placement.
 
 use std::cmp::Reverse;
-use std::time::SystemTime;
+use std::time::{Instant, SystemTime};
+
+use serde_json::json;
 
 use super::super::hosts::{self, Host, effect_words, matches_fields, spoken, trouble_short};
-use super::super::quick::{
-    Held, Named, Target, config_unread, held_elsewhere, resolve, seek_exact,
-};
+use super::super::quick::{Decision, Held, Target, Unread, address_from, decide, held_elsewhere};
 use super::{App, Column, Frame, Hit, Page, Typed, UiRect, UiScene, Width, current_hosts};
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
@@ -191,10 +191,22 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
     }
     let query = view.query.trim();
     let all = current_hosts(app);
-    let shown: Vec<Host> = hosts::search(all.iter().filter(|h| on_page(&view.page, h)), query)
+    let mut shown: Vec<Host> = hosts::search(all.iter().filter(|h| on_page(&view.page, h)), query)
         .into_iter()
         .map(|(_, h)| h.clone())
         .collect();
+    let decided = match decision(app) {
+        Decision::Pick { target, .. }
+        | Decision::AsTyped(Some(target))
+        | Decision::Wait(Some(target)) => Some(target),
+        _ => None,
+    };
+    if let Some(Target::Host(id)) = &decided
+        && !shown.iter().any(|h| h.id == *id)
+        && let Some(host) = all.iter().find(|h| h.id == *id && on_page(&view.page, h))
+    {
+        shown.push(host.clone());
+    }
     let mut found = shown.len();
     let narrow = super::frame(app).mode == Width::Narrow;
     // Recent goes by time and a narrow window shows one plain list: neither has group headers.
@@ -207,7 +219,10 @@ pub(super) fn lines(app: &App) -> Vec<Line> {
             .data
             .typed
             .iter()
-            .filter(|t| matches_fields(&[&t.display], query).is_some())
+            .filter(|t| {
+                matches_fields(&[&t.display, &t.shown()], query).is_some()
+                    || matches!(&decided, Some(Target::Typed(id) | Target::Fill { id, .. }) if t.id == *id)
+            })
             .map(|t| (t.last_ms, Line::Typed(t.clone())));
         rows.extend(typed);
         rows.sort_by_key(|(when, _)| Reverse(*when));
@@ -277,38 +292,52 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
     preferred(app, &lines(app))
 }
 
-/// What the search names, over everything held. Config hosts and contexts are not listed
-/// here, so a text that names one picks nothing.
-fn named(app: &App) -> Named {
-    let (config, kube, mut barred) = held_elsewhere(app);
-    barred.extend(app.cx.view.data.barred.iter().map(String::as_str));
+/// What Return does with the search ([`decide`]), over everything held. Config hosts and
+/// contexts are not listed here, so a text that names one picks nothing.
+fn decision(app: &App) -> Decision {
+    let view = &app.cx.view;
+    let (config, kube, mut barred, config_unread) = held_elsewhere(app);
+    barred.extend(view.data.barred.iter().map(String::as_str));
     let held = Held {
-        hosts: &app.cx.view.data.hosts,
-        typed: &app.cx.view.data.typed,
+        hosts: &view.data.hosts,
+        typed: &view.data.typed,
         config,
         kube,
         barred,
+        unread: Unread {
+            config: config_unread,
+            typed: view.data.typed_failures == 1,
+            hosts: view.data.hosts_failures == 1,
+            contexts: false,
+        },
     };
-    resolve(&held, app.cx.view.query.trim(), None)
+    let query = view.query.trim();
+    let read = view.reading.as_ref().filter(|(text, _)| text == query);
+    decide(&held, query, read.map(|(_, read)| read))
 }
 
-/// Whether the config or the remembered entries may still name the search exactly.
-fn unread(app: &App) -> bool {
-    let data = &app.cx.view.data;
-    // An alias holds no `@`: the config cannot beat a text that gives its user.
-    config_unread(app) && !app.cx.view.query.contains('@') || data.hosts_known && !data.typed_known
-}
-
-/// The search names something less than exactly, and that may not be taken yet.
+/// Whether Return on the search is held for a source still unread.
 pub(super) fn waits(app: &App) -> bool {
-    matches!(named(app), Named::One { beatable: true, .. }) && unread(app)
+    matches!(decision(app), Decision::Wait(_))
 }
 
-/// Starts the config read a weaker match waits on; the view lists no contexts.
+/// Has Core read the search, and starts the reads a held decision waits for.
 pub(super) fn seek(app: &mut App) {
-    let named = named(app);
-    let query = app.cx.view.query.clone();
-    seek_exact(app, &query, &named, false);
+    let query = app.cx.view.query.trim().to_owned();
+    if query.is_empty() || super::super::over(&query) {
+        return;
+    }
+    match super::call(app, "host.read_address", json!({"text": query})) {
+        Err(e) if e.code == "busy" => {
+            app.cx.view.retry = Some(Instant::now() + super::super::READ_RETRY);
+        }
+        reply => {
+            let reply = reply.unwrap_or_default();
+            app.cx.view.reading = Some((query, address_from(&reply)));
+        }
+    }
+    let decision = decision(app);
+    super::super::quick::seek(app, &decision, false);
 }
 
 /// Among `lines` as drawn: under a search, what the text names ([`resolve`]), else the best
@@ -331,16 +360,12 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
                 })
                 .and_then(cursor_of)
         };
-        match named(app) {
-            Named::One { beatable: true, .. } if unread(app) => return None,
-            Named::One { target, .. } => return line_of(&target),
-            Named::Several => return None,
-            Named::No => {}
-        }
-        // An address typed in full that no host equals selects nothing: Return connects to the
-        // selected row, and must not reach another machine.
-        if query.contains(['@', '.', ':']) || query.starts_with('[') {
-            return None;
+        match decision(app) {
+            Decision::Pick { target, .. } | Decision::AsTyped(Some(target)) => {
+                return line_of(&target);
+            }
+            Decision::AsTyped(None) | Decision::Wait(_) | Decision::Nothing => return None,
+            Decision::Search => {}
         }
     }
     let rank = |line: &Line| -> Option<u8> {

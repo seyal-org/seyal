@@ -5,7 +5,7 @@
 use super::super::super::hosts::{self, Host, INITIALS, matches_fields};
 use super::{
     Data, FAVORITES, Item, OPEN_NOW, RECENT, RECENT_COUNT, Read, Row, SAVED_HOSTS, Target, Tile,
-    address_rows, caption, host_row, typed_row,
+    address_rows, caption, ensure_listed, host_row, typed_row,
 };
 
 /// Which list narrows to hosts.
@@ -81,14 +81,6 @@ pub(super) fn build(
     if by_letters && !data.commands.is_empty() {
         found.clear();
     }
-    // The saved host a typed address names is listed even when its words do not match.
-    if let Read::Is(address) = read
-        && let Some(id) = &address.saved_host_id
-        && !found.iter().any(|(.., h)| h.id == *id)
-        && let Some(host) = data.hosts.iter().find(|h| h.id == *id)
-    {
-        found.push((0, host.panes.is_empty(), host));
-    }
     found.sort_by_key(|(rank, closed, _)| (*rank, *closed));
     let saved = found.len();
     let mut rows: Vec<Row> = found.iter().map(|(.., h)| as_host(h)).collect();
@@ -151,6 +143,7 @@ pub(super) fn build(
         caption(&mut out, "SSH commands", commands);
         return out;
     }
+    ensure_listed(&mut out, data, query, read, panes, now);
     if bare(query) && !matches!(read, Read::Refused(_)) {
         let known = data.hosts.iter().any(|h| h.label == query);
         if none {

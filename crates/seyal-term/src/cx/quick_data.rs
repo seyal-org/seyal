@@ -35,20 +35,6 @@ impl Data {
     pub(in crate::app) fn names_contexts(&self) -> bool {
         self.only.is_none_or(|only| only == super::Only::UnderOffer)
     }
-
-    /// Whether a source that could name `query` exactly has not answered, so that a weaker
-    /// match may not be taken yet. A source that failed has answered.
-    pub(in crate::app) fn may_still_name(&self, query: &str) -> bool {
-        // An alias holds no `@`, so the config cannot beat a text that gives its user.
-        self.config_unread() && !query.contains('@')
-            || self.typed_unread
-            || self.unread.is_some()
-            || self.names_contexts() && !self.contexts_read
-    }
-
-    pub(in crate::app) fn config_unread(&self) -> bool {
-        self.reading_config || !self.config_read
-    }
 }
 
 impl Typed {
@@ -194,6 +180,9 @@ pub(in crate::app) struct Address {
     /// The `Read as` chips of a command.
     pub chips: Vec<String>,
     pub saved_host_id: Option<String>,
+    /// Core found that host by what was written, not by case alone. An older Core says
+    /// nothing, which is read as case.
+    pub saved_exact: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -221,8 +210,9 @@ pub(in crate::app) struct Data {
     pub config_read: bool,
     /// The same for the recent contexts.
     pub contexts_read: bool,
-    /// The remembered entries could not be read.
+    /// The remembered entries, or the saved hosts, could not be read and are to be read again.
     pub typed_unread: bool,
+    pub hosts_unread: bool,
     /// Names that exist and are not listed, because they cannot be used as written: no name
     /// differing from one only in case is taken for it.
     pub barred_config: Vec<String>,
@@ -438,6 +428,7 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
         display,
         chips,
         saved_host_id: text(&reply["saved_host_id"]),
+        saved_exact: reply["saved_exact"] == true,
     })
 }
 

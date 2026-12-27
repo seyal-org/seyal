@@ -415,7 +415,14 @@ fn an_address_that_is_a_saved_host_selects_it_instead() {
     reply["user"] = json!("ops");
     reply["host"] = json!("orders.example");
     reply["saved_host_id"] = json!("h2");
+    reply["saved_exact"] = json!(true);
     answer(&mut app, "host.read_address", reply);
+    // The recent contexts could still hold a closer match.
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": []}),
+    );
     assert_eq!(listed(&app), ["orders"]);
     assert_eq!(chosen(&app), Target::Host("h2".into()));
 }
