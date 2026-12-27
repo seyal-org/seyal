@@ -41,14 +41,14 @@ if ! identities=$(security find-identity -v -p codesigning "$keychain"); then
   echo "::error::Could not enumerate signing identities in the temporary keychain."
   exit 1
 fi
-identity=$(awk -v team="($APPLE_TEAM_ID)" '
+identity=$(printf '%s\n' "$identities" | awk -v team="($APPLE_TEAM_ID)" '
   /"Developer ID Application:/ {
     line=$0
     sub(/[[:space:]]+$/, "", line)
     suffix=team "\""
     if (substr(line, length(line)-length(suffix)+1) == suffix) print $2
   }
-' <<< "$identities")
+')
 if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
   echo "::error::Expected exactly one valid Developer ID Application identity for the configured team."
   exit 1
