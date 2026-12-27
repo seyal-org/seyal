@@ -843,3 +843,17 @@ fn an_export_too_long_to_hold_is_refused_not_cut() {
     );
     assert!(!shown.iter().any(|t| t == "Host a"), "{shown:?}");
 }
+
+/// What one saving would leave behind is said for that address only.
+#[test]
+fn the_note_of_one_save_goes_when_the_address_changes_or_the_form_reopens() {
+    let why = "The command had other options.";
+    let mut app = form(stub(), Some("ops@h.example"));
+    crate::app::cx::cards::new_host::note(&mut app, why);
+    assert!(drawn(&app).iter().any(|t| t == why));
+    app.cx_text("x");
+    assert!(!drawn(&app).iter().any(|t| t == why), "{:?}", drawn(&app));
+    crate::app::cx::cards::new_host::note(&mut app, why);
+    app.cx_ask(json!({"view": "manage", "new_host": true}));
+    assert!(!drawn(&app).iter().any(|t| t == why), "{:?}", drawn(&app));
+}

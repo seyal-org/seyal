@@ -29,10 +29,10 @@ mod paint;
 #[path = "quick_rows.rs"]
 mod rows;
 pub(in crate::app) use rows::{Command, Item, Mark, Row, Target, Tile};
-pub(super) use rows::{Held, Named, Route, Typed, resolve, typed_from};
+pub(super) use rows::{Held, Named, Route, Typed, left_out, resolve, typed_from};
 
 pub(super) const OTHER_OPTIONS_LOST: &str =
-    "The command used other ssh options. They are not saved with the host.";
+    "The command had other options or a remote command. They are not saved with the host.";
 
 /// `Save as Host\u{2026}` of a remembered entry: New Host with every field it holds, never
 /// its display text or its alias alone. An entry that names an alias of the very config file
@@ -50,7 +50,7 @@ pub(super) fn save_remembered(app: &mut App, entry: &Typed) {
         show(app, json!({"view": "manage"}));
         super::view::import_alias(app, route.host);
     } else {
-        save_route(app, &route, !entry.replay);
+        save_route(app, &route, entry.other_options || !entry.replay);
     }
 }
 
@@ -65,11 +65,32 @@ pub(super) fn save_route(app: &mut App, route: &Route, lost: bool) {
     }
 }
 
-/// The config hosts and recent contexts held, and whether the config is still being read: a
-/// list that shows neither still must not pick another case of a name they hold.
-pub(super) fn held_elsewhere(app: &App) -> (&[rows::ConfigHost], &[rows::KubeRecent], bool) {
+/// For a test of another view: the reads Quick Connect asks of the worker are only recorded.
+#[cfg(test)]
+pub(super) fn stub_reads(app: &mut App) {
+    app.cx.quick.stub = Some(tests::Stub::default());
+}
+
+#[cfg(test)]
+pub(super) fn reads_asked(app: &App) -> Vec<String> {
+    let stub = app.cx.quick.stub.as_ref().expect("stub");
+    stub.launched.iter().map(|(name, _)| name.clone()).collect()
+}
+
+/// The config hosts and recent contexts held: a list that shows neither still must not pick
+/// another case of a name they hold.
+pub(super) fn held_elsewhere(app: &App) -> (&[rows::ConfigHost], &[rows::KubeRecent], Vec<&str>) {
     let data = &app.cx.quick.data;
-    (&data.config, &data.kube, data.reading_config)
+    let barred = data.barred_config.iter().chain(&data.barred_contexts);
+    (
+        &data.config,
+        &data.kube,
+        barred.map(String::as_str).collect(),
+    )
+}
+
+pub(super) fn config_unread(app: &App) -> bool {
+    app.cx.quick.data.config_unread()
 }
 #[path = "scopes_flow.rs"]
 mod flow;
@@ -231,9 +252,62 @@ fn read_hosts(app: &mut App) {
 }
 
 fn read_typed(app: &mut App) {
-    if let Ok(typed) = call(app, "host.typed_list", json!({})) {
-        app.cx.quick.data.typed = rows::typed_from(&typed);
+    match call(app, "host.typed_list", json!({})) {
+        Ok(typed) => {
+            let list = rows::typed_from(&typed);
+            let kept: Vec<&str> = list.iter().map(|t| t.display.as_str()).collect();
+            app.cx.quick.data.barred_typed = rows::left_out(&typed, "hosts", "display", &kept);
+            app.cx.quick.data.typed = list;
+            app.cx.quick.data.typed_unread = false;
+        }
+        Err(_) => app.cx.quick.data.typed_unread = true,
     }
+}
+
+/// Starts the reads that could name `query` exactly, when what it names now is weaker than
+/// that. Only for a text a person typed, or one the card or view was opened with.
+pub(super) fn seek_exact(app: &mut App, query: &str, named: &rows::Named, contexts: bool) {
+    if !matches!(
+        named,
+        rows::Named::One { beatable: true, .. } | rows::Named::Several
+    ) {
+        return;
+    }
+    let data = &app.cx.quick.data;
+    if !data.config_read && !data.reading_config && !query.contains('@') {
+        read_config(app);
+    }
+    if contexts && !app.cx.quick.data.contexts_read && !app.cx.quick.awaiting_contexts {
+        app.cx.quick.awaiting_contexts = true;
+        launch(app, "kube.contexts", json!({}));
+    }
+}
+
+/// What the field names, over everything held for the list that shows.
+fn named_now(app: &App) -> (rows::Named, Data) {
+    let data = Data {
+        hosts: current_hosts(app),
+        only: flow::only(app),
+        ..app.cx.quick.data.clone()
+    };
+    let named = rows::resolve(&rows::Held::of(&data), flow::field(app), None);
+    (named, data)
+}
+
+/// [`seek_exact`] for the field of the card or of a list of hosts in the palette.
+pub(super) fn seek_for_field(app: &mut App) {
+    let level = app.scopes.pills.level();
+    if level.is_some_and(|l| {
+        !matches!(
+            l,
+            super::scopes::Level::Hosts | super::scopes::Level::ForwardHosts
+        )
+    }) {
+        return;
+    }
+    let (named, data) = named_now(app);
+    let query = flow::field(app).to_owned();
+    seek_exact(app, &query, &named, data.names_contexts());
 }
 
 fn read_config(app: &mut App) {
@@ -267,6 +341,12 @@ pub(super) fn opened(app: &mut App) {
     app.cx.quick.data.config = before.data.config;
     app.cx.quick.data.config_path = before.data.config_path;
     app.cx.quick.data.reading_config = before.data.reading_config;
+    app.cx.quick.data.config_read = before.data.config_read;
+    app.cx.quick.data.config_cut = before.data.config_cut;
+    app.cx.quick.data.contexts_read = before.data.contexts_read;
+    app.cx.quick.data.barred_config = before.data.barred_config;
+    app.cx.quick.data.barred_typed = before.data.barred_typed;
+    app.cx.quick.data.barred_contexts = before.data.barred_contexts;
     app.scopes_reset();
     app.scopes.loaded = true;
     flow::words(app);
@@ -295,6 +375,7 @@ pub(super) fn opened(app: &mut App) {
     if !app.scopes.pilled() && !app.cx.quick.field.is_empty() {
         read_address(app);
     }
+    seek_for_field(app);
 }
 
 /// Hosts that look connected are checked again: Core asks only its local control connection.
@@ -340,30 +421,23 @@ fn read_address(app: &mut App) {
 
 /// Remembers a Return that found nothing to act on because the text is still to be read.
 fn hold_return(app: &mut App, how: How) {
-    if app.cx.quick.read_due.is_some() || waits_for_config(app) {
+    if app.cx.quick.read_due.is_some() || waits_for_exact(app) {
         let text = flow::field(app).trim().to_owned();
         app.cx.quick.return_for = Some((text, how));
     }
 }
 
-/// The text names something only but for its case, and the config still being read may name it
+/// The text names something less than exactly, and a source that has not answered may name it
 /// exactly.
-pub(super) fn waits_for_config(app: &App) -> bool {
-    let data = &app.cx.quick.data;
-    data.reading_config && {
-        let data = Data {
-            hosts: current_hosts(app),
-            only: flow::only(app),
-            ..data.clone()
-        };
-        let named = rows::resolve(&rows::Held::of(&data), flow::field(app), None);
-        matches!(named, rows::Named::One { near: true, .. })
-    }
+pub(super) fn waits_for_exact(app: &App) -> bool {
+    let (named, data) = named_now(app);
+    data.may_still_name(flow::field(app))
+        && matches!(named, rows::Named::One { beatable: true, .. })
 }
 
 fn press_held_return(app: &mut App) {
     let text = flow::field(app).trim().to_owned();
-    if app.cx.quick.read_due.is_some() || waits_for_config(app) {
+    if app.cx.quick.read_due.is_some() || waits_for_exact(app) {
         return;
     }
     let Some((asked, how)) = app.cx.quick.return_for.take() else {
@@ -440,8 +514,11 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         }
         "kube.contexts" if state.awaiting_contexts => {
             state.awaiting_contexts = false;
+            state.data.contexts_read = true;
             if value.get("error").is_none() {
                 state.data.kube = rows::recent_contexts(value);
+                let kept: Vec<&str> = state.data.kube.iter().map(|k| k.context.as_str()).collect();
+                state.data.barred_contexts = rows::left_out(value, "recent", "context", &kept);
             }
         }
         IMPORT_DRY_RUN
@@ -452,9 +529,15 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             state.config_asked = None;
             {
                 state.data.reading_config = false;
+                state.data.config_read = true;
+                state.data.config_cut = value["candidates"]
+                    .as_array()
+                    .is_some_and(|all| all.len() > 256);
                 // Config rows are extras under what was typed, so a failed read lists none and
                 // claims nothing; it is not remembered as read, and is made again shortly.
                 state.data.config = rows::config_from(value);
+                let kept: Vec<&str> = state.data.config.iter().map(|c| c.alias.as_str()).collect();
+                state.data.barred_config = rows::left_out(value, "candidates", "alias", &kept);
                 let home = std::env::var("HOME").ok();
                 state.data.config_path = rows::home_as_tilde(
                     &panels::plain(value["path"].as_str().unwrap_or(""), 512),
@@ -474,6 +557,12 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             press_held_return(app);
         }
         _ => return false,
+    }
+    if matches!(name, "kube.contexts" | IMPORT_DRY_RUN) {
+        // The Return that waited for this answer acts on the list as it is now.
+        flow::refresh(app);
+        press_held_return(app);
+        super::view::exact_read(app);
     }
     app.force_dirty = true;
     if let Some(window) = &app.window {
@@ -623,7 +712,7 @@ fn default_line(app: &App, items: &[Item]) -> Option<usize> {
             ..data
         }
     };
-    let waits = state.read_due.is_some() || state.data.reading_config;
+    let waits = state.read_due.is_some() || data.may_still_name(query);
     rows::default_row(items, &data, query, &state.read, current, waits)
 }
 
@@ -681,6 +770,7 @@ fn changed(app: &mut App) {
     } else {
         read_address(app);
         config_for_typing(app);
+        seek_for_field(app);
     }
 }
 

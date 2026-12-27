@@ -1012,6 +1012,7 @@ fn the_host_core_recognises_and_a_context_named_in_full_beat_a_partial_name() {
         stub.replies.insert("host.read_address".into(), Ok(reply));
         let mut app = opened_with(stub);
         type_in(&mut app, text);
+        config_read(&mut app);
         app
     };
     let fleet = [
@@ -1401,6 +1402,10 @@ fn tab_reaches_every_control_of_a_card_with_no_row() {
 /// The config read a search starts answers: a name in another case is taken only then.
 fn config_read(app: &mut App) {
     answer(app, IMPORT_DRY_RUN, json!({"candidates": []}));
+    // The recent contexts too: either could hold the exact name.
+    if app.cx.quick.awaiting_contexts {
+        answer(app, "kube.contexts", json!({"contexts": [], "recent": []}));
+    }
 }
 
 fn typed_into(stub: Stub, pill: bool, text: &str) -> App {
@@ -1420,6 +1425,9 @@ fn default_of(app: &App) -> Option<Target> {
     selected(app, &list).map(|(_, row)| row.target.clone())
 }
 
+/// Exact names against near ones.
+#[path = "quick_list_exact_tests.rs"]
+mod exact;
 /// Names told apart, lengths and pastes.
 #[path = "quick_list_names_tests.rs"]
 mod names;

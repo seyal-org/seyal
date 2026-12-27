@@ -238,6 +238,9 @@ fn title(host: &str) -> String {
 /// Edit of a saved rule, filled with what it holds: the same sentence, and the kind stays.
 pub(in crate::app) fn edit(host_id: &str, host: &str, row: &Row) -> Option<Form> {
     let rule_id = row.rule_id.as_deref()?;
+    if !editable(row) {
+        return None;
+    }
     let rule = &row.rule;
     let mut fields = blank_fields(host);
     for field in &mut fields {
@@ -266,6 +269,11 @@ pub(in crate::app) fn edit(host_id: &str, host: &str, row: &Row) -> Option<Form>
     form.preset.insert("rule_id".to_owned(), json!(rule_id));
     arrange(&mut form);
     Some(form)
+}
+
+/// Whether the rule's values can be written back as they are.
+pub(in crate::app) fn editable(row: &Row) -> bool {
+    crate::app::panels::intact(&row.rule, &["target_host", "label"])
 }
 
 fn number(value: &Value) -> String {

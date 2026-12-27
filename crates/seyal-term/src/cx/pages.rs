@@ -1356,6 +1356,11 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                     form.selected = true;
                 }
                 ask_form(app, form);
+            } else if !forward_form::editable(&row) {
+                app.failed(
+                    "Couldn\u{2019}t edit the forward",
+                    crate::app::panels::UNSHOWN,
+                );
             }
         }
         Cmd::RemoveRule { host, rule } => launch(

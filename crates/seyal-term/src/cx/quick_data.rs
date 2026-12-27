@@ -30,7 +30,42 @@ pub(in crate::app) struct Typed {
     pub last_ms: u64,
 }
 
+impl Data {
+    /// Whether the list may name Kubernetes contexts: a pill over hosts does not.
+    pub(in crate::app) fn names_contexts(&self) -> bool {
+        self.only.is_none_or(|only| only == super::Only::UnderOffer)
+    }
+
+    /// Whether a source that could name `query` exactly has not answered, so that a weaker
+    /// match may not be taken yet. A source that failed has answered.
+    pub(in crate::app) fn may_still_name(&self, query: &str) -> bool {
+        // An alias holds no `@`, so the config cannot beat a text that gives its user.
+        self.config_unread() && !query.contains('@')
+            || self.typed_unread
+            || self.unread.is_some()
+            || self.names_contexts() && !self.contexts_read
+    }
+
+    pub(in crate::app) fn config_unread(&self) -> bool {
+        self.reading_config || !self.config_read || self.config_cut
+    }
+}
+
 impl Typed {
+    /// The address as a row shows it: a port typed as 22 is said.
+    pub(in crate::app) fn shown(&self) -> String {
+        if self.port != Some(22) {
+            return self.display.clone();
+        }
+        let user = self.user.as_deref().map(|u| format!("{u}@"));
+        let user = user.unwrap_or_default();
+        if self.host.contains(':') {
+            format!("{user}[{}]:22", self.host)
+        } else {
+            format!("{user}{}:22", self.host)
+        }
+    }
+
     pub(in crate::app) fn port_or_default(&self) -> u16 {
         self.port.unwrap_or(22)
     }
@@ -182,6 +217,19 @@ pub(in crate::app) struct Data {
     /// The config file that was read, home shown as `~`.
     pub config_path: String,
     pub reading_config: bool,
+    /// The config read has answered, a failure too; until then it is unread, not empty.
+    pub config_read: bool,
+    /// The config listed more hosts than are kept: any of the rest may be what was typed.
+    pub config_cut: bool,
+    /// The same for the recent contexts.
+    pub contexts_read: bool,
+    /// The remembered entries could not be read.
+    pub typed_unread: bool,
+    /// Names that exist and are not listed, because they cannot be used as written: no name
+    /// differing from one only in case is taken for it.
+    pub barred_config: Vec<String>,
+    pub barred_typed: Vec<String>,
+    pub barred_contexts: Vec<String>,
     /// Why the saved hosts could not be read: nothing is said to be missing then.
     pub unread: Option<String>,
     pub workspaces: usize,
@@ -393,4 +441,18 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
         chips,
         saved_host_id: text(&reply["saved_host_id"]),
     })
+}
+
+/// The names of the entries under `list` that [`config_from`], [`typed_from`] or
+/// [`recent_contexts`] leave out.
+pub(in crate::app) fn left_out(reply: &Value, list: &str, key: &str, kept: &[&str]) -> Vec<String> {
+    reply[list]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .take(256)
+        .filter_map(|entry| entry[key].as_str())
+        .filter(|name| !kept.contains(name))
+        .map(str::to_owned)
+        .collect()
 }

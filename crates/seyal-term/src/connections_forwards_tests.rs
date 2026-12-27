@@ -86,3 +86,23 @@ fn the_host_chip_counts_open_forwards() {
             .contains("3 forwards open on saved hosts")
     );
 }
+
+/// A rule with a value cleaning changes is still listed, turned on and off by its id; only
+/// editing, which would write the cleaned value back, is refused.
+#[test]
+fn a_rule_that_cannot_be_written_back_is_listed_but_not_edited() {
+    let rules = json!([{"rule_id":"r1","kind":"local","listen_port":8080,
+        "target_host":"127.0.0.1","target_port":80,"label":"d\u{200b}b","state":"open",
+        "forward_id":"f1"}]);
+    let open = json!([{"forward_id":"f1","kind":"local","listen":"127.0.0.1:8080",
+        "target":"127.0.0.1:80","rule_id":"r1","state":"open"}]);
+    let rows = parse_rows(&rules, &open);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].title, "db");
+    assert_eq!(rows[0].rule_id.as_deref(), Some("r1"));
+    assert_eq!(rows[0].forward_id.as_deref(), Some("f1"));
+    assert!(forward_form::edit("h1", "h", &rows[0]).is_none());
+    let pill = crate::app::cx::scopes::rules_from(&rules);
+    assert_eq!(pill.len(), 1);
+    assert_eq!((pill[0].id.as_str(), pill[0].title.as_str()), ("r1", "db"));
+}

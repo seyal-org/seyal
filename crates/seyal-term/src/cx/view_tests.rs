@@ -1120,3 +1120,86 @@ fn moving_into_a_group_that_differs_only_in_case_keeps_its_label() {
     assert!(!asks("\u{e9}quipe"));
     assert!(asks("equipe"));
 }
+
+/// The search that is a remembered entry's whole text picks it, never a host in another case;
+/// and one in another case waits for the config that was never read.
+#[test]
+fn a_search_waits_for_the_config_and_never_passes_over_a_remembered_name() {
+    let web = || vec![json!({"host_id": "h1", "label": "Web", "host": "a.example"})];
+    let lossy = json!({"hosts": [{"id": "t1", "display": "web", "host": "web",
+        "replay": false, "other_options": true, "last_ms": 5}]});
+    let mut app = opened_with(stub_with(web()).with("host.typed_list", lossy));
+    // Where remembered entries are listed it is the one picked; where they are not, nothing.
+    for (page, want) in [
+        (Page::All, None),
+        (Page::Recent, Some(Cursor::Typed("t1".into()))),
+    ] {
+        let named = format!("{page:?}");
+        app.cx.view.page = page;
+        app.cx.view.query = "web".into();
+        changed(&mut app);
+        assert_eq!(list::cursor(&app), want, "{named}");
+    }
+
+    let mut app = opened_with(stub_with(web()));
+    crate::app::cx::quick::stub_reads(&mut app);
+    app.cx_text("web");
+    assert_eq!(list::cursor(&app), None);
+    let asked = crate::app::cx::quick::reads_asked(&app);
+    assert!(
+        asked.contains(&"host.import_ssh_config".to_owned()),
+        "{asked:?}"
+    );
+    press_key(
+        &mut app,
+        ModifiersState::empty(),
+        WinitKey::Named(NamedKey::Enter),
+        None,
+    );
+    assert!(sent_named(&app, "remote.open_session").is_empty());
+    app.cx_answered(
+        "host.import_ssh_config",
+        &json!({"error": {"code": "internal", "message": "no"}}),
+    );
+    // The read failed, so the only name is taken, and the Return that waited runs it.
+    assert_eq!(list::cursor(&app), Some(Cursor::Host("h1".into())));
+    assert_eq!(
+        sent_named(&app, "remote.open_session").len(),
+        1,
+        "{:?}",
+        sent(&app)
+    );
+}
+
+#[test]
+fn a_search_an_unread_config_may_beat_selects_nothing_until_it_answers_or_fails() {
+    let mut app = opened_with(stub_with(vec![
+        json!({"host_id": "h1", "label": "one", "host": "web", "user": "deploy"}),
+    ]));
+    crate::app::cx::quick::stub_reads(&mut app);
+    app.cx_text("web");
+    assert_eq!(list::cursor(&app), None);
+    let asked = crate::app::cx::quick::reads_asked(&app);
+    assert!(
+        asked.contains(&"host.import_ssh_config".to_owned()),
+        "{asked:?}"
+    );
+    press_key(
+        &mut app,
+        ModifiersState::empty(),
+        WinitKey::Named(NamedKey::Enter),
+        None,
+    );
+    assert!(sent_named(&app, "remote.open_session").is_empty());
+    app.cx_answered(
+        "host.import_ssh_config",
+        &json!({"error": {"code": "internal", "message": "no"}}),
+    );
+    assert_eq!(list::cursor(&app), Some(Cursor::Host("h1".into())));
+    assert_eq!(
+        sent_named(&app, "remote.open_session").len(),
+        1,
+        "{:?}",
+        sent(&app)
+    );
+}

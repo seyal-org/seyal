@@ -65,7 +65,11 @@ pub(super) fn read_typed(app: &mut App) {
     match call(app, "host.typed_list", json!({})) {
         Ok(reply) => {
             app.cx.view.data.typed_known = true;
-            app.cx.view.data.typed = super::super::quick::typed_from(&reply);
+            let list = super::super::quick::typed_from(&reply);
+            let kept: Vec<&str> = list.iter().map(|t| t.display.as_str()).collect();
+            app.cx.view.data.barred =
+                super::super::quick::left_out(&reply, "hosts", "display", &kept);
+            app.cx.view.data.typed = list;
         }
         Err(e) => could_not_read(app, "the typed hosts", &e),
     }

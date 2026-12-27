@@ -948,3 +948,14 @@ fn a_context_whose_name_cannot_be_shown_is_no_row_of_the_pill() {
         titles(&app)
     );
 }
+
+#[test]
+fn an_edit_takes_back_a_return_that_waited_for_the_config() {
+    let mut app = palette_with(hosts(&[host("h1", "Web", json!({}))]));
+    typing(&mut app, "web");
+    key(&mut app, NamedKey::Enter);
+    assert!(app.scopes.waiting.is_some());
+    typing(&mut app, "x");
+    key(&mut app, NamedKey::Backspace);
+    assert!(app.scopes.waiting.is_none());
+}

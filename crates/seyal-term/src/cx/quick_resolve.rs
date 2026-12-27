@@ -10,10 +10,12 @@ use super::{Address, ConfigHost, Data, KubeRecent, Only, Target, Typed, config_a
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) enum Named {
     No,
-    /// `near`: only but for upper and lower case, which a source still being read may beat.
     One {
         target: Target,
-        near: bool,
+        /// The text gives it only but for upper and lower case.
+        cased: bool,
+        /// Weaker than an exact name or address: a source still unread may hold one.
+        beatable: bool,
     },
     /// Different targets differ from the text only in case: nothing is picked for the person.
     Several,
@@ -24,18 +26,32 @@ pub(in crate::app) struct Held<'a> {
     pub typed: &'a [Typed],
     pub config: &'a [ConfigHost],
     pub kube: &'a [KubeRecent],
+    /// Names that exist and cannot be used.
+    pub barred: Vec<&'a str>,
 }
 
 impl<'a> Held<'a> {
     /// What the list `data` builds may name: a pill holds hosts, not contexts.
     pub(in crate::app) fn of(data: &'a Data) -> Self {
         let forward = data.only == Some(Only::Forward);
-        let scoped = data.only.is_some_and(|only| only != Only::UnderOffer);
+        let mut barred: Vec<&str> = Vec::new();
+        if !forward {
+            barred.extend(data.barred_config.iter().map(String::as_str));
+            barred.extend(data.barred_typed.iter().map(String::as_str));
+            if data.names_contexts() {
+                barred.extend(data.barred_contexts.iter().map(String::as_str));
+            }
+        }
         Held {
             hosts: &data.hosts,
             typed: if forward { &[] } else { &data.typed },
             config: if forward { &[] } else { &data.config },
-            kube: if scoped { &[] } else { &data.kube },
+            kube: if data.names_contexts() {
+                &data.kube
+            } else {
+                &[]
+            },
+            barred,
         }
     }
 }
@@ -47,6 +63,8 @@ enum Rank {
     Name,
     /// An address exactly as written; a bare remembered word is one.
     Address,
+    /// The same, typed with `-p 22` where the text gives no port.
+    Ported,
     /// The same, the text leaving out the user or the port.
     Parts,
     /// The saved host Core reads the address as.
@@ -147,11 +165,17 @@ pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address
         }
     }
     for t in held.typed {
-        // A line that only fills the field, filled: what is there connects as typed.
-        if !t.replay && t.display == query {
-            continue;
-        }
-        if let Some(rank) = address_rank(&want, &t.host, t.user.as_deref(), t.port_or_default()) {
+        // What the entry was typed as is the text itself, whatever else it says.
+        let by_address = if t.display == query {
+            Some(Rank::Address)
+        } else {
+            address_rank(&want, &t.host, t.user.as_deref(), t.port_or_default())
+        };
+        let ported = |rank| match rank {
+            Rank::Address if want.port.is_none() && t.port == Some(22) => Rank::Ported,
+            rank => rank,
+        };
+        if let Some(rank) = by_address.map(ported) {
             let target = if t.replay {
                 Target::Typed(t.id.clone())
             } else {
@@ -198,7 +222,7 @@ pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address
     let Some((best, _, _, target)) = found.first() else {
         return Named::No;
     };
-    let near = *best >= Rank::Dns;
+    let cased = *best >= Rank::Dns;
     // One context listed with two namespaces is still one name.
     let same = |a: &Target, b: &Target| match (a, b) {
         (Target::Kube { context: a, .. }, Target::Kube { context: b, .. }) => a == b,
@@ -207,11 +231,13 @@ pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address
     let others = found
         .iter()
         .any(|(rank, _, _, other)| rank == best && !same(target, other));
-    if near && (others || stood_for && *best == Rank::Case) {
+    // An alias a saved host stands for is exactly the text: no near match is it.
+    if cased && (others || stood_for || held.barred.contains(&query)) {
         return Named::Several;
     }
     Named::One {
         target: target.clone(),
-        near,
+        cased,
+        beatable: *best > Rank::Address,
     }
 }

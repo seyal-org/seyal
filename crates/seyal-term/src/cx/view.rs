@@ -172,6 +172,8 @@ pub(super) struct Data {
     pub own_label: HashMap<String, String>,
     pub typed: Vec<Typed>,
     pub typed_known: bool,
+    /// Remembered entries left out because they cannot be used: their names.
+    pub barred: Vec<String>,
     pub labels: Vec<Label>,
     pub remember: bool,
     pub contexts: Option<usize>,
@@ -212,6 +214,8 @@ pub(in crate::app) struct State {
     awaiting_config: Option<u64>,
     /// When a failed read is tried again.
     retry: Option<Instant>,
+    /// A Return the search waits on a read for: the text it was pressed on, and how.
+    held: Option<(String, How)>,
     /// A typed host on its way to being saved: its id and address.
     saving: Option<Typed>,
     #[cfg(test)]
@@ -375,6 +379,7 @@ pub(super) fn opened(app: &mut App) {
     if app.cx.view.page == Page::Keys {
         need_keys(app);
     }
+    list::seek(app);
     if app.cx.view.cursor.is_none() {
         app.cx.view.cursor = list::default_cursor(app);
     }
@@ -801,7 +806,24 @@ fn changed(app: &mut App) {
     view.error = None;
     view.cursor = None;
     view.focus = Column::List;
+    view.held = None;
+    list::seek(app);
     app.cx.view.cursor = list::default_cursor(app);
+}
+
+/// A read a near name waited for answered: a Return pressed meanwhile, on the same text, acts.
+pub(super) fn exact_read(app: &mut App) {
+    if app.overlay != Overlay::ConnectionsView || list::waits(app) {
+        return;
+    }
+    let Some((text, how)) = app.cx.view.held.take() else {
+        return;
+    };
+    if text == app.cx.view.query
+        && let Some(cursor) = list::cursor(app)
+    {
+        connect(app, &cursor, how);
+    }
 }
 
 fn favorite(app: &mut App, id: &str) {
@@ -1052,6 +1074,7 @@ fn escape(app: &mut App) -> bool {
 
 fn arrow(app: &mut App, down: bool) {
     app.cx.view.ring = true;
+    app.cx.view.held = None;
     match app.cx.view.focus {
         Column::Rail => rail::step(app, down),
         Column::List if app.modifiers.shift_key() => extend(app, down),
@@ -1079,6 +1102,8 @@ fn enter(app: &mut App) {
             };
             if let Some(cursor) = list::cursor(app) {
                 connect(app, &cursor, how);
+            } else if list::waits(app) {
+                app.cx.view.held = Some((app.cx.view.query.clone(), how));
             }
         }
     }
@@ -1131,6 +1156,7 @@ fn slide_up(app: &mut App) {
 
 /// What a press on `hit` does.
 fn press(app: &mut App, hit: Hit) {
+    app.cx.view.held = None;
     match hit {
         Hit::Done => app.cx_close(),
         Hit::NewHost => show(app, json!({"view": "manage", "new_host": true})),

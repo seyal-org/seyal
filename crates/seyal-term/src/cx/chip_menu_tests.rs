@@ -483,3 +483,22 @@ fn a_cleaned_destination_is_copied_but_never_saved_or_opened() {
     assert!(press_chip(&mut app));
     assert_eq!(labels(&app), ["Copy Address"]);
 }
+
+#[test]
+fn save_from_the_chip_says_what_a_replayable_line_loses() {
+    let (mut app, _) = window();
+    set_row(
+        &mut app,
+        json!({"identity": {"typed": {"destination": "web", "replay": true, "plain": false,
+            "other_options": true}}}),
+    );
+    assert!(press_chip(&mut app));
+    pick(&mut app, "Save as Host\u{2026}");
+    let mut scene = UiScene::default();
+    app.cx_draw(&mut scene, 1280.0, 720.0);
+    let said: Vec<&str> = scene.texts().iter().map(|t| t.text.as_str()).collect();
+    assert!(
+        said.iter().any(|t| t.contains("remote command")),
+        "{said:?}"
+    );
+}

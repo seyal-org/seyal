@@ -59,6 +59,14 @@ fn text(v: &Value, key: &str, max: usize) -> String {
     super::panels::plain(v[key].as_str().unwrap_or(""), max)
 }
 
+/// A rule's or forward's id, exactly; one longer than any Core makes is none.
+fn id_of(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .filter(|id| id.len() <= 255)
+        .map(str::to_owned)
+}
+
 /// The route of a forward in words: `127.0.0.1:8080 → 127.0.0.1:3000`.
 fn route(kind: &str, listen: &str, target: &str) -> String {
     match kind {
@@ -90,19 +98,11 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             .find(|f| id.is_some() && f["forward_id"].as_str() == id)
             .and_then(|f| port_of(f["listen"].as_str()?))
     };
-    // A rule that cannot be saved again as written is not offered.
-    let usable = |r: &&Value| super::panels::intact(r, &["rule_id", "target_host", "label"]);
-    for r in rules
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(usable)
-        .take(64)
-    {
+    for r in rules.as_array().into_iter().flatten().take(64) {
         let kind = text(r, "kind", 16);
         let listen = text(r, "listen", 64);
         let target = match (r["target_host"].as_str(), r["target_port"].as_u64()) {
-            (Some(h), Some(p)) => format!("{}:{p}", crate::app::panels::name(h)),
+            (Some(h), Some(p)) => format!("{}:{p}", super::panels::plain(h, 255)),
             _ => String::new(),
         };
         let port = open_port(r["forward_id"].as_str()).or_else(|| {
@@ -131,8 +131,9 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             detail.push_str(" \u{b7} all interfaces");
         }
         rows.push(Row {
-            rule_id: r["rule_id"].as_str().map(crate::app::panels::name),
-            forward_id: r["forward_id"].as_str().map(crate::app::panels::name),
+            // Ids go back to Core as they are; they are never shown.
+            rule_id: id_of(&r["rule_id"]),
+            forward_id: id_of(&r["forward_id"]),
             title: if label.is_empty() {
                 default_title(&kind, port)
             } else {
@@ -168,7 +169,7 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
         }
         rows.push(Row {
             rule_id: None,
-            forward_id: f["forward_id"].as_str().map(crate::app::panels::name),
+            forward_id: id_of(&f["forward_id"]),
             title: default_title(&kind, port),
             kind,
             detail,

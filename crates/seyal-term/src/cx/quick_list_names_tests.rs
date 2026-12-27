@@ -42,6 +42,7 @@ fn saved_hosts_whose_bare_addresses_differ_only_in_case_are_told_apart() {
             ("deploy@DB", None),
         ] {
             let mut app = typed_into(hosts(&fleet), pill, text);
+            config_read(&mut app);
             let got = match default_of(&app) {
                 Some(Target::Host(id)) => Some(id),
                 _ => None,
@@ -394,6 +395,7 @@ fn saved_and_remembered_dns_names_are_told_apart_over_everything_held() {
             ("DB.corp", &None),
         ] {
             let mut app = typed_into(with_typed(hosts(&fleet), &entries), pill, text);
+            config_read(&mut app);
             assert_eq!(default_of(&app), *want, "{text} {pill}");
             if want.is_none() {
                 enter(&mut app, ModifiersState::empty());
@@ -414,6 +416,12 @@ fn a_return_waits_for_the_config_before_taking_another_case() {
     let fleet = [saved("h1", "Web", "b.example")];
     let unread = || {
         let mut app = typed_into(hosts(&fleet), false, "web");
+        // Only the config is awaited here.
+        answer(
+            &mut app,
+            "kube.contexts",
+            json!({"contexts": [], "recent": []}),
+        );
         assert_eq!(default_of(&app), None);
         enter(&mut app, ModifiersState::empty());
         assert!(acts(&app).is_empty(), "{:?}", acts(&app));

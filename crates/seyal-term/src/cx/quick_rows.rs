@@ -272,7 +272,7 @@ fn typed_row(typed: &Typed, now: u64) -> Row {
             text: typed.display.clone(),
         }
     };
-    let mut row = Row::new(target, Tile::Host, typed.display.clone(), idle);
+    let mut row = Row::new(target, Tile::Host, typed.shown(), idle);
     let mut words = vec!["Typed".to_owned()];
     words.extend(typed.key_name.as_ref().map(|k| format!("key {k}")));
     words.extend(typed.config_file.as_ref().map(|c| format!("config {c}")));
@@ -285,7 +285,7 @@ fn typed_row(typed: &Typed, now: u64) -> Row {
     row.badge = Some("Not saved");
     row.buttons = vec![Button::Save, Button::Remove];
     row.buttons_below = true;
-    row.spoken = format!("{}, not saved, {}", typed.display, row.subtitle);
+    row.spoken = format!("{}, not saved, {}", typed.shown(), row.subtitle);
     if typed.replay {
         row.acting(CONNECT)
     } else {
@@ -548,7 +548,8 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
     let listed_already = |a: &Address| {
         matches!(
             resolve(&Held::of(data), query, Some(a)),
-            Named::One { target, near: false } if line_of(out, &target).is_some()
+            Named::One { target, cased: false, .. }
+                if line_of(out, &target).is_some() && !only_fills(&target, query)
         )
     };
     match read {
@@ -614,6 +615,11 @@ fn full_address(query: &str, address: Option<&Address>) -> bool {
 /// Whether `query` is a full address by its look alone.
 pub(in crate::app) fn is_full(query: &str) -> bool {
     full_address(query.trim(), None)
+}
+
+/// Whether choosing `target` would only put `query`, already there, in the field.
+fn only_fills(target: &Target, query: &str) -> bool {
+    matches!(target, Target::Fill { text, .. } if text == query)
 }
 
 /// The line of `target` in the list.
@@ -710,7 +716,15 @@ pub(in crate::app) fn default_row(
     };
     if !query.is_empty() {
         match resolve(&Held::of(data), query, address) {
-            Named::One { near: true, .. } if waits => return None,
+            Named::One { beatable: true, .. } if waits => return None,
+            // A remembered line that cannot be run again, typed whole: what is in the field
+            // connects as typed, where a row offers that.
+            Named::One { target, .. } if only_fills(&target, query) => {
+                return rows(list)
+                    .find(|(_, r)| matches!(r.target, Target::Connect(_)))
+                    .map(|(line, _)| line)
+                    .or_else(|| line_of(list, &target));
+            }
             Named::One { target, .. } => return line_of(list, &target),
             Named::Several => return None,
             Named::No => {}

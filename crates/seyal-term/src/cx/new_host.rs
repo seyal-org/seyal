@@ -194,6 +194,8 @@ pub(super) fn opened(app: &mut App) {
     }
     add.scroll = 0.0;
     add.refusal = None;
+    // Said again by whoever opens the form with something to leave behind.
+    add.note = None;
     add.caret = add.draft.address.chars().count();
     app.cx.sheets.focus = Some(Ctl::Address);
     view::set_focus(app, Column::Panel);
@@ -516,6 +518,7 @@ fn put(app: &mut App, ctl: Ctl, text: String) {
     add.refusal = None;
     match ctl {
         Ctl::Address => {
+            add.note = None;
             add.draft.address = text;
             read(app);
         }

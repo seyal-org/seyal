@@ -129,8 +129,8 @@ pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {
             say(id, list::line_spoken(app, line), selected);
             match line {
                 list::Line::Typed(t) if here => {
-                    say(id + 1, format!("{}: {}", list::SAVE_AS, t.display), false);
-                    say(id + 2, format!("{}: {}", list::REMOVE, t.display), false);
+                    say(id + 1, format!("{}: {}", list::SAVE_AS, t.shown()), false);
+                    say(id + 2, format!("{}: {}", list::REMOVE, t.shown()), false);
                 }
                 list::Line::Empty | list::Line::NoMatch(_) => {
                     say(EMPTY_NEW_ID, list::NEW_HOST.into(), false);

@@ -496,18 +496,20 @@ pub(in crate::app) fn rules_from(reply: &Value) -> Vec<Rule> {
         .into_iter()
         .flatten()
         .take(64)
-        .filter(|r| crate::app::panels::intact(r, &["rule_id", "target_host", "label"]))
         .filter_map(|r| {
-            let id = crate::app::panels::name(r["rule_id"].as_str()?);
+            let id = r["rule_id"]
+                .as_str()
+                .filter(|id| id.len() <= 255)?
+                .to_owned();
             let listen = r["listen_port"].as_u64().unwrap_or(0);
-            let to = crate::app::panels::name(r["target_host"].as_str().unwrap_or("127.0.0.1"));
+            let to = plain(r["target_host"].as_str().unwrap_or("127.0.0.1"), 255);
             let port = r["target_port"].as_u64().unwrap_or(0);
             let route = match r["kind"].as_str() {
                 Some("dynamic") => format!("{listen} \u{2192} SOCKS proxy"),
                 Some("reverse") => format!("there {listen} \u{2192} {to} port {port}"),
                 _ => format!("{listen} \u{2192} {to} port {port}"),
             };
-            let label = crate::app::panels::name(r["label"].as_str().unwrap_or(""));
+            let label = plain(r["label"].as_str().unwrap_or(""), 64);
             let open = r["state"] == "open";
             let state = if open { "Open" } else { "Off" };
             Some(Rule {
@@ -517,7 +519,10 @@ pub(in crate::app) fn rules_from(reply: &Value) -> Vec<Rule> {
                     label
                 },
                 words: format!("{route} \u{b7} {state}"),
-                forward_id: r["forward_id"].as_str().map(crate::app::panels::name),
+                forward_id: r["forward_id"]
+                    .as_str()
+                    .filter(|id| id.len() <= 255)
+                    .map(str::to_owned),
                 open,
                 id,
             })

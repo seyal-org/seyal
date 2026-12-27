@@ -136,11 +136,15 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     }
     load_hosts(app);
     super::read_typed(app);
-    let mut found = current_hosts(app);
-    let all = Data {
-        hosts: found.clone(),
+    let everything = |app: &App| Data {
+        hosts: current_hosts(app),
         ..app.cx.quick.data.clone()
     };
+    // Before the rows: an answer that comes at once is in them.
+    let first = rows::resolve(&rows::Held::of(&everything(app)), &query, None);
+    super::seek_exact(app, &query, &first, true);
+    let all = everything(app);
+    let mut found = all.hosts.clone();
     if !commands.is_empty() {
         found.retain(|h| hosts::matches(h, &query).is_none_or(|rank| rank < hosts::SCATTERED));
     }
@@ -154,17 +158,9 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
     // full: what the text names leads, and a full address that names none lists no host
     // where nothing else would be ahead of it.
     let held = rows::Held::of(&all);
-    // Only a case-twin asks for the config, which may hold the very name.
-    if matches!(
-        rows::resolve(&held, &query, None),
-        rows::Named::One { near: true, .. }
-    ) && !data.hosts.is_empty()
-    {
-        super::config_for_typing(app);
-    }
     let named = rows::named_first(&mut list, &data, &held, &all, &query);
     let waits =
-        matches!(named, rows::Named::One { near: true, .. }) && app.cx.quick.data.reading_config;
+        matches!(named, rows::Named::One { beatable: true, .. }) && all.may_still_name(&query);
     if named == rows::Named::No && rows::is_full(&query) && commands.is_empty() {
         return;
     }
@@ -415,6 +411,7 @@ pub(super) fn text_changed(app: &mut App) {
     if app.scopes.pills.level() == Some(&Level::Hosts) {
         super::config_for_typing(app);
     }
+    super::seek_for_field(app);
 }
 
 // ---------------------------------------------------------------- pills
@@ -904,7 +901,7 @@ pub(super) fn refresh(app: &mut App) {
         || app.scopes.untold.as_deref() == Some(app.query.as_str())
     {
         // A Return that waited for the SSH config is this search's now.
-        if !app.cx.quick.data.reading_config
+        if !super::waits_for_exact(app)
             && app
                 .scopes
                 .waiting
@@ -1054,10 +1051,10 @@ fn palette_key(app: &mut App, key: &WinitKey, leader: bool) -> bool {
         run_in_palette(app, &row.target.clone(), how);
         return true;
     }
-    // Nothing is picked until the SSH config is read: the Return waits for it.
+    // Nothing is picked until the sources are read: the Return waits for them.
     if enter
         && !app.scopes.pilled()
-        && app.cx.quick.data.reading_config
+        && super::waits_for_exact(app)
         && app.scopes.untold.as_deref() == Some(app.query.as_str())
     {
         app.scopes.waiting = Some((app.query.clone(), app.modifiers));
@@ -1209,6 +1206,14 @@ impl App {
             .is_some_and(|(q, _)| *q != self.query)
         {
             self.scopes.held = None;
+        }
+        if self
+            .scopes
+            .waiting
+            .as_ref()
+            .is_some_and(|(q, _)| *q != self.query)
+        {
+            self.scopes.waiting = None;
         }
         if super::super::over(&self.query) {
             too_long(self);

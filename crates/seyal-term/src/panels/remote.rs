@@ -25,8 +25,15 @@ pub(crate) struct TypedSsh {
     pub identity_file: Option<String>,
     pub config_file: Option<String>,
     pub hostname: Option<String>,
+    /// The command held options or a remote command that no saved host keeps.
+    pub other_options: bool,
     /// A value is shown cleaned: nothing may be opened or saved from these.
     pub altered: bool,
+}
+
+/// A path or jump list, to Core's limit; one over it has set [`TypedSsh::altered`].
+fn long(value: &Value) -> Option<String> {
+    value.as_str().map(super::path).filter(|s| !s.is_empty())
 }
 
 /// Shown, and written again only when [`TypedSsh::altered`] is false: never cut.
@@ -45,17 +52,22 @@ fn whole(value: &Value) -> Option<String> {
 
 impl TypedSsh {
     pub(super) fn parse(typed: &Value) -> Option<Self> {
-        let altered = !super::intact(
-            typed,
-            &[
-                "destination",
-                "user",
-                "jump",
-                "identity_file",
-                "config_file",
-                "hostname",
-            ],
-        );
+        // A host name is a name: one over that limit is not kept, and must be known of.
+        let hostname_lost = typed["hostname"]
+            .as_str()
+            .is_some_and(|h| super::name(h).is_empty() && !h.is_empty());
+        let altered = hostname_lost
+            || !super::intact(
+                typed,
+                &[
+                    "destination",
+                    "user",
+                    "jump",
+                    "identity_file",
+                    "config_file",
+                    "hostname",
+                ],
+            );
         let typed_id = typed["typed_id"]
             .as_str()
             .filter(|id| !id.is_empty() && id.len() <= 64)
@@ -71,15 +83,16 @@ impl TypedSsh {
             plain: typed["plain"] == true,
             destination: shown(&typed["destination"])?,
             altered,
+            other_options: typed["other_options"] == true,
             user,
             port: typed["port"]
                 .as_u64()
                 .and_then(|port| u16::try_from(port).ok())
                 .filter(|port| *port > 0),
             saved_label: opt(&typed["saved_label"], 64),
-            jump: whole(&typed["jump"]),
-            identity_file: whole(&typed["identity_file"]),
-            config_file: whole(&typed["config_file"]),
+            jump: long(&typed["jump"]),
+            identity_file: long(&typed["identity_file"]),
+            config_file: long(&typed["config_file"]),
             hostname: whole(&typed["hostname"]),
         })
     }
@@ -138,5 +151,16 @@ mod tests {
             Ended::parse(&json!({"reason": "no_answer", "at_ms": 5, "host_id": "h1"})).unwrap();
         assert_eq!((ended.reason.as_str(), ended.at_ms), ("no_answer", 5));
         assert_eq!(Ended::parse(&json!({"reason": "dropped"})), None);
+    }
+
+    #[test]
+    fn a_route_keeps_its_long_paths_and_says_when_one_is_over_the_limit() {
+        let row = |file: &str| json!({"destination": "h.example", "identity_file": file, "jump": "j".repeat(400)});
+        let typed = TypedSsh::parse(&row(&format!("/{}", "k".repeat(600)))).unwrap();
+        assert!(!typed.altered);
+        assert_eq!(typed.identity_file.map(|f| f.len()), Some(601));
+        assert_eq!(typed.jump.map(|j| j.len()), Some(400));
+        let over = TypedSsh::parse(&row(&format!("/{}", "k".repeat(1100)))).unwrap();
+        assert!(over.altered);
     }
 }

@@ -637,3 +637,18 @@ fn a_typed_port_of_22_and_the_kept_route_stay_as_typed() {
         serde_json::json!({"jump": "bastion", "identity_file": "/k/id", "config_file": "/c/conf"})
     );
 }
+
+/// A forward, agent forwarding or a remote command is said to be there, and nothing of it.
+#[test]
+fn what_the_route_does_not_keep_is_said_on_the_row() {
+    let (r, _) = runtime("lost");
+    for argv in [
+        &["ssh", "-L", "1:localhost:2", "web"][..],
+        &["ssh", "-A", "web"],
+        &["ssh", "web", "uptime"],
+    ] {
+        let mut to = serde_json::json!({});
+        r.typed_route_kept(&words(argv), &mut to);
+        assert_eq!(to, serde_json::json!({"other_options": true}), "{argv:?}");
+    }
+}

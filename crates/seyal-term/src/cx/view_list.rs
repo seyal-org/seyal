@@ -5,7 +5,9 @@ use std::cmp::Reverse;
 use std::time::SystemTime;
 
 use super::super::hosts::{self, Host, effect_words, matches_fields, spoken, trouble_short};
-use super::super::quick::{Held, Named, Target, held_elsewhere, resolve};
+use super::super::quick::{
+    Held, Named, Target, config_unread, held_elsewhere, resolve, seek_exact,
+};
 use super::{App, Column, Frame, Hit, Page, Typed, UiRect, UiScene, Width, current_hosts};
 use crate::app::appearance::{ChromeColors, Status};
 use crate::app::chrome::{self, Icon};
@@ -275,6 +277,40 @@ pub(super) fn default_cursor(app: &App) -> Option<Cursor> {
     preferred(app, &lines(app))
 }
 
+/// What the search names, over everything held. Config hosts and contexts are not listed
+/// here, so a text that names one picks nothing.
+fn named(app: &App) -> Named {
+    let (config, kube, mut barred) = held_elsewhere(app);
+    barred.extend(app.cx.view.data.barred.iter().map(String::as_str));
+    let held = Held {
+        hosts: &app.cx.view.data.hosts,
+        typed: &app.cx.view.data.typed,
+        config,
+        kube,
+        barred,
+    };
+    resolve(&held, app.cx.view.query.trim(), None)
+}
+
+/// Whether the config or the remembered entries may still name the search exactly.
+fn unread(app: &App) -> bool {
+    let data = &app.cx.view.data;
+    // An alias holds no `@`: the config cannot beat a text that gives its user.
+    config_unread(app) && !app.cx.view.query.contains('@') || data.hosts_known && !data.typed_known
+}
+
+/// The search names something less than exactly, and that may not be taken yet.
+pub(super) fn waits(app: &App) -> bool {
+    matches!(named(app), Named::One { beatable: true, .. }) && unread(app)
+}
+
+/// Starts the config read a weaker match waits on; the view lists no contexts.
+pub(super) fn seek(app: &mut App) {
+    let named = named(app);
+    let query = app.cx.view.query.clone();
+    seek_exact(app, &query, &named, false);
+}
+
 /// Among `lines` as drawn: under a search, what the text names ([`resolve`]), else the best
 /// match wherever its group sits (the first drawn among equals), since Return connects to it.
 /// Else the first host or typed host, else the first header.
@@ -286,15 +322,6 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
             .filter(|l| !matches!(cursor_of(l), None | Some(Cursor::Header(_))))
     };
     if !query.is_empty() {
-        // Over everything held, not the lines a page draws: config hosts and contexts are
-        // not listed here, so a text that names one picks nothing.
-        let (config, kube, reading) = held_elsewhere(app);
-        let held = Held {
-            hosts: &app.cx.view.data.hosts,
-            typed: &app.cx.view.data.typed,
-            config,
-            kube,
-        };
         let line_of = |target: &Target| {
             rows()
                 .find(|line| match (line, target) {
@@ -304,8 +331,8 @@ fn preferred(app: &App, lines: &[Line]) -> Option<Cursor> {
                 })
                 .and_then(cursor_of)
         };
-        match resolve(&held, query, None) {
-            Named::One { near: true, .. } if reading => return None,
+        match named(app) {
+            Named::One { beatable: true, .. } if unread(app) => return None,
             Named::One { target, .. } => return line_of(&target),
             Named::Several => return None,
             Named::No => {}
@@ -959,7 +986,7 @@ fn draw_typed(
     cut(
         scene,
         [left, y + lines_top(h), room, NAME_LINE],
-        &typed.display,
+        &typed.shown(),
         13.0,
         colors.text,
         Weight::Medium,
@@ -1215,7 +1242,7 @@ pub(super) fn line_spoken(app: &App, line: &Line) -> String {
         }
         Line::Typed(typed) => format!(
             "{}, not saved, {}",
-            typed.display,
+            typed.shown(),
             typed_under(typed, false)
         ),
         Line::Error(why) => why.clone(),

@@ -335,7 +335,7 @@ impl App {
                 identity_file: typed.identity_file.clone(),
                 config_file: typed.config_file.clone(),
                 hostname: typed.hostname.clone(),
-                lost: !typed.replay,
+                lost: typed.other_options || !typed.replay,
                 route: typed.typed_id.clone().filter(|_| typed.replay),
                 plain: typed.plain && typed.typed_id.is_none(),
             }),
