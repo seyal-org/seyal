@@ -835,6 +835,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("runtime/lifecycle.rs", &[]),
     // Test-only file (`#[cfg(test)]` at its declaration): channels between its own threads.
     ("runtime/f19_state_tests.rs", &[]),
+    // Test-only idle fixtures also wait for their own threads at publication boundaries.
+    ("runtime/idle_tests.rs", &[]),
     ("runtime/mod.rs", &["events.poll"]),
     ("screen_sync.rs", &["screen.sync"]),
     ("terminal/capture_calls.rs", &["session.run"]),
