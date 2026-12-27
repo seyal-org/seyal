@@ -423,12 +423,7 @@ fn contexts_reply(
     })
 }
 
-/// The steps a Kubernetes pane action makes besides its own, each authorized against the same
-/// caller: the pane is a split of the focused one or a tab, and is then focused. `token.list`
-/// asks the gate about the same three.
-pub(crate) const PANE_SPLIT: &str = "pane.split";
-pub(crate) const PANE_TAB: &str = "tab.create";
-pub(crate) const PANE_FOCUS: &str = "pane.focus";
+pub(crate) use crate::remote::grant_reach::{PANE_FOCUS, PANE_SPLIT, PANE_TAB};
 
 impl Runtime {
     pub(crate) fn kube_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {

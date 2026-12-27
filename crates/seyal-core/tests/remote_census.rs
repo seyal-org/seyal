@@ -683,7 +683,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/runtime/sessions.rs", 2, "event payloads"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
     (
-        "src/security/grant_reach.rs",
+        "src/remote/grant_reach.rs",
         14,
         "names the actions each word of what a grant reaches stands for (calls nothing)",
     ),

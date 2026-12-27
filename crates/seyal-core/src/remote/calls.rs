@@ -810,7 +810,7 @@ impl Runtime {
                             self.destination_environment(to)
                                 .is_some_and(|name| self.label_protected(&name))
                         };
-                        v["remote"] = crate::security::grant_reach::of(g, &saved, protected);
+                        v["remote"] = crate::remote::grant_reach::of(g, &saved, protected);
                         v["ending_on_hosts"] = json!(self.hosts_ending(&g.id));
                         v
                     })

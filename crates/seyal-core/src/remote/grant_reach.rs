@@ -6,11 +6,17 @@
 
 use serde_json::{Value, json};
 
-use super::token::Grant;
 use crate::access::{Caller, target_params};
-use crate::kube::{PANE_FOCUS, PANE_SPLIT, PANE_TAB};
 use crate::panel_api::typed_ssh::names;
 use crate::remote::{opens_saved_host, profile::Profile, valid_host};
+use crate::security::token::Grant;
+
+/// The steps a Kubernetes pane action makes besides its own, each authorized against the same
+/// caller: the pane is a split of the focused one or a tab, and is then focused. `token.list`
+/// asks the gate about the same three.
+pub(crate) const PANE_SPLIT: &str = "pane.split";
+pub(crate) const PANE_TAB: &str = "tab.create";
+pub(crate) const PANE_FOCUS: &str = "pane.focus";
 
 /// A word of the answer and the actions it stands for.
 type Word = (&'static str, &'static [&'static str]);
