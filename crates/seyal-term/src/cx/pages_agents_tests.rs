@@ -166,7 +166,8 @@ fn a_grant_for_an_ssh_destination_is_under_the_host_it_is() {
     );
     to["remote"]["host_can"] = json!([]);
     to["remote"]["destination_can"] = json!(["exec", "files"]);
-    to["remote"]["destinations"] = json!([{"to": "ops@web.example", "host_ids": ["h2"]}]);
+    to["remote"]["destinations"] =
+        json!([{"to": "ops@web.example", "host_ids": ["h2"], "own_ids": ["h2"]}]);
     to["protected"] = json!(false);
     let mut other = grant("other", "listed", "none", json!({}));
     let names: Vec<String> = (0..5).map(|i| format!("ops@db{i}.example")).collect();
@@ -595,4 +596,75 @@ fn the_page_says_that_typing_in_a_pane_reaches_an_ssh_there() {
     failing(&app, "token.list");
     let unread = words(&page(&mut app, Page::Agents));
     assert!(!unread.contains(&PANES.to_owned()), "{unread:?}");
+}
+
+/// A destination is under every saved host on its machine, and says it as given where it is not
+/// that host's own; one grant is counted once.
+#[test]
+fn a_destination_is_under_every_host_of_its_machine_and_says_it_as_given() {
+    // The destination, its hosts, and those it names as saved.
+    let cases: [(&str, &str, &[&str], &[&str]); 6] = [
+        ("plain", "ops@plain.example", &["h1"], &[]),
+        ("imported", "ops@db.example", &["h2"], &[]),
+        ("alias", "ops@prod-db", &["h2"], &[]),
+        ("root", "root@one.example", &["h3", "h4"], &["h4"]),
+        ("own", "ops@one.example", &["h3"], &["h3"]),
+        ("apart", "ops@build.example", &[], &[]),
+    ];
+    let tokens: Vec<Value> = cases
+        .iter()
+        .map(|(id, to, on, own)| {
+            let mut grant = grant(id, "listed", "none", json!({"hosts": [to]}));
+            grant["remote"]["host_can"] = json!([]);
+            grant["remote"]["destination_can"] = json!(["exec"]);
+            grant["remote"]["destinations"] =
+                json!([{"to": to, "host_ids": on, "own_ids": own, "protected": false}]);
+            grant
+        })
+        .collect();
+    let tokens = Value::Array(tokens);
+    let hosts: Vec<Value> = ["plain", "prod-db", "one", "one root"]
+        .iter()
+        .enumerate()
+        .map(|(i, label)| host(&format!("h{}", i + 1), label, "connected", 0))
+        .collect();
+    let mut app = app_with(
+        stub()
+            .with("host.list", Value::Array(hosts))
+            .with("token.list", tokens.clone()),
+    );
+    let run = "Can run commands";
+    let [panes, elsewhere] = last();
+    assert_eq!(
+        shown(&page(&mut app, Page::Agents)),
+        [
+            "Agent Access, heading".to_owned(),
+            "plain, heading".to_owned(),
+            format!("bot-plain, {run} \u{b7} as ops@plain.example"),
+            "prod-db, heading".to_owned(),
+            format!("bot-imported, {run} \u{b7} as ops@db.example"),
+            format!("bot-alias, {run} \u{b7} as ops@prod-db"),
+            "one, heading".to_owned(),
+            format!("bot-root, {run} \u{b7} as root@one.example"),
+            format!("bot-own, {run}"),
+            "one root, heading".to_owned(),
+            format!("bot-root, {run}"),
+            "Other ssh destinations, heading".to_owned(),
+            format!("bot-apart, {run} \u{b7} ops@build.example"),
+            panes,
+            elsewhere,
+        ]
+    );
+    assert_eq!(
+        shown(&tab(&mut app, "h3", Tab::Agents))[..2],
+        [
+            format!("bot-root, {run} \u{b7} as root@one.example"),
+            format!("bot-own, {run}"),
+        ]
+    );
+    // The counts beside a host's tab and in its pane's menu, and the page's own.
+    for (id, count) in [("h1", 1), ("h2", 2), ("h3", 2), ("h4", 1), ("h5", 0)] {
+        assert_eq!(agents::count_for(&tokens, id), count, "{id}");
+    }
+    assert_eq!(agents::count_reaching(&tokens), 6);
 }

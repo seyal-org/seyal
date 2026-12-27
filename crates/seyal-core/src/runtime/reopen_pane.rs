@@ -326,10 +326,13 @@ mod tests {
             let first = e.session.clone();
             let (shown, text) = e.reopen();
             assert!(shown >= 2 && text.contains("old-marker-line"), "{text}");
-            // Cleared after it was already carried into the next session.
+            // Cleared after it was already carried into the next session: what that one printed
+            // itself is still shown.
             let p = json!({"session": first, "confirm": "clear"});
             ok(&e.r, "history.clear", p);
-            e.shows_nothing_old();
+            let (shown, text) = e.reopen();
+            assert_eq!(shown, 1, "{text}");
+            assert!(!text.contains("marker"), "{text}");
         }
 
         /// With saved history off (the default) nothing is deleted: the lines show, and are kept
@@ -399,6 +402,302 @@ mod tests {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             };
             assert!(!text.contains("zebra"), "{text}");
+        }
+
+        const SECRET: &str = "zebra-a";
+
+        /// Every saved file of history, joined.
+        fn files(d: &std::path::Path) -> String {
+            let dir = d.join("more/history");
+            std::fs::read_dir(dir)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|f| std::fs::read_to_string(f.path()).unwrap_or_default())
+                .collect()
+        }
+
+        fn sessions(r: &Arc<Runtime>) -> Vec<String> {
+            ok(r, "session.list", json!({}))
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["session"].as_str().unwrap().to_owned())
+                .collect()
+        }
+
+        /// What a screen holds once `word` is on it.
+        fn screen_with(r: &Arc<Runtime>, session: &str, word: &str) -> String {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                let read = ok(r, "session.read", json!({"session": session}));
+                let text = read["text"].as_str().unwrap().to_owned();
+                if text.contains(word) {
+                    return text;
+                }
+                assert!(std::time::Instant::now() < end, "no {word}: {text}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+
+        impl Ended {
+            /// The invariant: once lines were cleared or deleted, their text is in no saved
+            /// file, in none written afterwards (explicitly or at a stop), in no `history.get`,
+            /// no restore and no Reconnect. (A screen that already shows it is left alone.)
+            fn holds_no_trace_of(&mut self, word: &str, case: &str) {
+                assert!(!files(&self.d).contains(word), "{case}: saved file");
+                for session in sessions(&self.r) {
+                    let _ = self.r.call("history.save", json!({"session": session}));
+                }
+                assert!(!files(&self.d).contains(word), "{case}: explicit save");
+                crate::persistence::restore::save_all(&self.r);
+                assert!(!files(&self.d).contains(word), "{case}: automatic save");
+                for n in 1..=self.r.last_assigned_session_id() {
+                    let session = format!("s{n}");
+                    if let Ok(got) = self.r.call("history.get", json!({"session": session})) {
+                        assert!(!got.to_string().contains(word), "{case}: history.get");
+                        let argv = json!({"argv": ["/bin/sh", "-c", "sleep 30"]});
+                        let into = ok(&self.r, "pane.new", argv)["session"].clone();
+                        let into = into.as_str().unwrap();
+                        let p = json!({"session": into, "from": session});
+                        ok(&self.r, "history.restore", p);
+                        let text = screen_with(&self.r, into, "end of restored history");
+                        assert!(!text.contains(word), "{case}: restore: {text}");
+                    }
+                }
+                self.settle(&self.session);
+                let (_, text) = self.reopen();
+                assert!(!text.contains(word), "{case}: reconnect: {text}");
+            }
+
+            fn save(&self, session: &str) {
+                ok(&self.r, "history.save", json!({"session": session}));
+            }
+
+            fn clear(&self, session: &str) {
+                let p = json!({"session": session, "confirm": "clear"});
+                ok(&self.r, "history.clear", p);
+            }
+        }
+
+        #[test]
+        fn cleared_lines_leave_no_trace_in_a_session_that_carries_them() {
+            for reconnects in [1, 2] {
+                let case = format!("after {reconnects} reconnects");
+                let mut e = ended(&format!("carried{reconnects}"), "echo zebra-a");
+                e.history_on();
+                let first = e.session.clone();
+                e.save(&first);
+                for _ in 0..reconnects {
+                    e.reopen();
+                    e.save(&e.session);
+                }
+                e.clear(&first);
+                e.holds_no_trace_of(SECRET, &case);
+                // What the sessions printed themselves stays.
+                assert!(files(&e.d).contains("new-output"), "{case}");
+                assert!(e.screen().contains("new-output"), "{case}");
+            }
+        }
+
+        #[test]
+        fn cleared_lines_leave_no_trace_in_a_session_they_were_restored_into() {
+            let mut e = ended("restored-into", "echo zebra-a");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            let argv = json!({"argv": ["/bin/sh", "-c", "echo own-b; sleep 30"]});
+            let other = ok(&e.r, "pane.new", argv)["session"].clone();
+            let other = other.as_str().unwrap().to_owned();
+            screen_with(&e.r, &other, "own-b");
+            let p = json!({"session": other, "from": first});
+            ok(&e.r, "history.restore", p);
+            screen_with(&e.r, &other, "end of restored history");
+            e.save(&other);
+            e.clear(&first);
+            e.holds_no_trace_of(SECRET, "restored");
+            assert!(files(&e.d).contains("own-b"));
+        }
+
+        #[test]
+        fn cleared_or_deleted_lines_of_a_running_session_are_not_saved_again() {
+            for (case, what) in [
+                ("clear", "clear"),
+                ("clear-all", "all"),
+                ("delete", "delete"),
+            ] {
+                let mut e = ended(&format!("running-{case}"), "echo first");
+                e.history_on();
+                let argv = json!({"argv": ["/bin/sh", "-c", "echo zebra-a; cat"]});
+                let v = ok(&e.r, "pane.new", argv);
+                let live = v["session"].as_str().unwrap().to_owned();
+                screen_with(&e.r, &live, SECRET);
+                e.save(&live);
+                match what {
+                    "clear" => e.clear(&live),
+                    "all" => {
+                        let p = json!({"all": true, "confirm": "clear"});
+                        ok(&e.r, "history.clear", p);
+                    }
+                    _ => {
+                        let p = json!({"what": ["history"], "confirm": "delete"});
+                        ok(&e.r, "privacy.delete", p);
+                    }
+                }
+                // The service stopping writes nothing for it again.
+                crate::persistence::restore::save_all(&e.r);
+                assert!(
+                    !e.d.join(format!("more/history/{live}.json")).exists(),
+                    "{case}: saved on its own"
+                );
+                e.holds_no_trace_of(SECRET, case);
+                // An explicit save still works, with what came afterwards.
+                let typed = json!({"session": live, "text": "later-line\n"});
+                ok(&e.r, "session.send_text", typed);
+                screen_with(&e.r, &live, "later-line");
+                e.save(&live);
+                let got = ok(&e.r, "history.get", json!({"session": live})).to_string();
+                assert!(
+                    got.contains("later-line") && !got.contains(SECRET),
+                    "{case}: {got}"
+                );
+            }
+        }
+
+        #[test]
+        fn only_sessions_that_exist_are_remembered_as_cleared() {
+            let e = ended("bounded", "echo one");
+            for n in 0..50 {
+                let p = json!({"session": format!("s{}", 1000 + n), "confirm": "clear"});
+                ok(&e.r, "history.clear", p);
+            }
+            assert_eq!(e.r.history.cleared_len(), 0);
+            e.clear(&e.session);
+            assert_eq!(e.r.history.cleared_len(), 1);
+        }
+
+        /// What a live handoff passes on keeps the lines held back.
+        #[test]
+        fn lines_stay_held_back_in_a_successor_process() {
+            let mut e = ended("handed-on", "echo zebra-a");
+            e.history_on();
+            let first = e.session.clone();
+            e.save(&first);
+            e.reopen();
+            let argv = json!({"argv": ["/bin/sh", "-c", "echo zebra-a-live; sleep 30"]});
+            let live = ok(&e.r, "pane.new", argv)["session"].clone();
+            let live = live.as_str().unwrap().to_owned();
+            screen_with(&e.r, &live, "zebra-a-live");
+            e.clear(&first);
+            e.clear(&live);
+            let wire = crate::persistence::restore::history_to_wire(&e.r);
+            e.r.history.forget();
+            crate::persistence::restore::history_from_wire(&e.r, &wire);
+            e.holds_no_trace_of(SECRET, "handed on");
+            assert!(files(&e.d).contains("new-output"));
+        }
+
+        #[test]
+        fn a_long_line_is_folded_not_cut() {
+            let long = format!("{}tail-marker", "0123456789".repeat(130));
+            let mut e = ended("long", &format!("echo {long}"));
+            e.history_on();
+            let (shown, _) = e.reopen();
+            assert_eq!(shown, 4);
+            ok(&e.r, "history.save", json!({"session": e.session}));
+            let p = json!({"session": e.session, "scope": "all", "unwrap": true});
+            let read = ok(&e.r, "pane.capture", p).to_string();
+            assert!(read.contains("tail-marker"), "{read}");
+        }
+
+        /// Stops with state and starts again, as the service does.
+        fn restart(r: Arc<Runtime>, d: &std::path::Path) -> Arc<Runtime> {
+            crate::persistence::restore::save_all(&r);
+            r.shutdown(std::time::Duration::from_secs(5));
+            drop(r);
+            let r = Runtime::with_state(Some(d.join("layout.json")));
+            r.cold_restore();
+            r
+        }
+
+        /// What the pane shows (all of it), once a restore it has to show is there.
+        fn shown_in(r: &Arc<Runtime>, session: &str, restored: bool) -> String {
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            loop {
+                let p = json!({"session": session, "scope": "all", "unwrap": true});
+                let text = ok(r, "pane.capture", p).to_string();
+                if !restored || text.contains("end of restored history") {
+                    return text;
+                }
+                assert!(std::time::Instant::now() < end, "nothing restored: {text}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        }
+
+        /// A pane keeps its own saved lines through restarts, after a Reconnect too; only what
+        /// was cleared or deleted, or came from another session, leaves them.
+        #[test]
+        fn saved_history_through_two_restarts() {
+            for case in ["kept", "reconnected", "cleared", "deleted"] {
+                let first = if case == "reconnected" {
+                    "echo marker-old"
+                } else {
+                    "echo marker-own; sleep 600"
+                };
+                let mut e = ended_or_running(&format!("restarts-{case}"), first);
+                e.history_on();
+                if case == "reconnected" {
+                    e.settle(&e.session);
+                    let script = "echo marker-own; sleep 600";
+                    let argv = ["/bin/sh", "-c", script].map(str::to_owned);
+                    e.session =
+                        e.r.reopen_in_pane(&e.pane, &e.session, &argv, SessMeta::default())
+                            .unwrap()
+                            .0;
+                }
+                let session = e.session.clone();
+                let p = json!({"session": session, "contains": "marker-own", "timeout_ms": 20000});
+                ok(&e.r, "session.wait", p);
+                ok(&e.r, "history.save", json!({"session": session}));
+                match case {
+                    "cleared" => {
+                        let p = json!({"session": session, "confirm": "clear"});
+                        ok(&e.r, "history.clear", p);
+                    }
+                    "deleted" => {
+                        let p = json!({"what": ["history"], "confirm": "delete"});
+                        ok(&e.r, "privacy.delete", p);
+                    }
+                    _ => {}
+                }
+                let gone = matches!(case, "cleared" | "deleted");
+                let mut r = e.r;
+                for n in 1..=2 {
+                    r = restart(r, &e.d);
+                    let screen = shown_in(&r, &session, !gone);
+                    let got = r
+                        .call("history.get", json!({"session": session}))
+                        .map_or_else(|e| e.code.to_string(), |v| v.to_string());
+                    let case = format!("{case}, restart {n}");
+                    assert_eq!(screen.contains("marker-own"), !gone, "{case}: {screen}");
+                    assert_eq!(got.contains("marker-own"), !gone, "{case}: {got}");
+                    // Another session's lines: the pane's saved history does not hold them.
+                    assert!(!screen.contains("marker-old") && !got.contains("marker-old"));
+                }
+                r.shutdown(std::time::Duration::from_secs(5));
+            }
+        }
+
+        fn ended_or_running(name: &str, script: &str) -> Ended {
+            let d = crate::test_support::unique_dir(&format!("old-lines-{name}"));
+            let r = Runtime::with_state(Some(d.join("layout.json")));
+            let v = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
+            Ended {
+                pane: v["pane"].as_str().unwrap().into(),
+                session: v["session"].as_str().unwrap().into(),
+                r,
+                d,
+            }
         }
     }
 }

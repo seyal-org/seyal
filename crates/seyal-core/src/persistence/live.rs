@@ -392,7 +392,8 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     }
     let body = serde_json::to_vec(
         &json!({"schema": SCHEMA, "daemon": {"version": env!("CARGO_PKG_VERSION"),
-        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions}),
+        "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
+        "history": crate::persistence::restore::history_to_wire(rt)}),
     )
     .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
@@ -540,6 +541,7 @@ pub fn adopt(rt: &Arc<Runtime>, hs: &Path) -> Result<UnixStream, String> {
         .map_err(|e| fail(&mut conn, e.message))?;
         adopted.push(id.to_string());
     }
+    crate::persistence::restore::history_from_wire(rt, &msg["history"]);
     write_msg(&mut conn, &json!({"adopted": adopted})).map_err(|e| e.to_string())?;
     let go = read_msg(&mut conn).map_err(|e| e.to_string())?;
     if go["go"] != true {

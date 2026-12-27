@@ -408,10 +408,11 @@ fn retention_expiry_and_deletion_remove_data_from_disk_and_exports() {
             .len(),
         0
     );
-    // An explicit authorized resave is allowed, but the export still omits terminal text.
+    // An explicit authorized resave is allowed; what was on the screen at the deletion stays
+    // deleted, and the export still omits terminal text.
     rt.call("history.save", json!({"session": sid})).unwrap();
     let explicit = rt.call("history.get", json!({"session": sid})).unwrap();
-    assert!(explicit["total"].as_u64().unwrap() > 0, "{explicit}");
+    assert!(!explicit.to_string().contains(MARKER), "{explicit}");
     let export = rt.call("privacy.export", json!({})).unwrap().to_string();
     assert!(
         !export.contains("line59"),
