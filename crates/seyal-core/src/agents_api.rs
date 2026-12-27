@@ -855,9 +855,22 @@ impl Runtime {
         // Read before the agents lock: the session whose pane token this caller holds, if any.
         let pane_token_session = self.caller_pane_token_session();
         let mut ag = self.agents.locked();
-        let x = ag
-            .get_mut(&a.agent)
-            .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?;
+        let x = if let Some((pane, session, created, _)) = &occupant {
+            // A pane report may have resolved its provisional label just before an explicit
+            // start renamed the same occupant. Re-find only this pane-bound caller's exact
+            // occupant under the final registry lock; label-based callers keep their authority
+            // tied to the label they supplied.
+            ag.values_mut()
+                .find(|agent| {
+                    agent.pane.as_deref() == Some(pane)
+                        && agent.session == *session
+                        && agent.created == *created
+                })
+                .ok_or_else(|| err("not_found", "pane occupant changed"))?
+        } else {
+            ag.get_mut(&a.agent)
+                .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?
+        };
         if let Some((pane, session, created, _)) = &occupant
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
@@ -1406,6 +1419,29 @@ impl Runtime {
             }
             other => Err(err("unknown_method", format!("no action {other}"))),
         }
+    }
+}
+
+impl Runtime {
+    pub(crate) fn reserve_agent_start(&self, session: &str) -> AgentStartReservation<'_> {
+        self.agent_starting_sessions
+            .locked()
+            .insert(session.to_owned());
+        AgentStartReservation {
+            sessions: &self.agent_starting_sessions,
+            session: session.to_owned(),
+        }
+    }
+}
+
+pub(crate) struct AgentStartReservation<'a> {
+    sessions: &'a std::sync::Mutex<std::collections::HashSet<String>>,
+    session: String,
+}
+
+impl Drop for AgentStartReservation<'_> {
+    fn drop(&mut self) {
+        self.sessions.locked().remove(&self.session);
     }
 }
 

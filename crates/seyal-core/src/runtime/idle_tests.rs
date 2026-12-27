@@ -229,6 +229,95 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
 }
 
 #[test]
+fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key": "agents.detect_interval_ms", "value": 60_000}),
+    )
+    .expect("slow background detection for a manually swept session");
+    let dir = crate::test_support::unique_dir("autodetect-foreground-replacement");
+    std::fs::create_dir_all(&dir).unwrap();
+    let first = named_program_link(&dir, "zeta");
+    let second = named_program_link(&dir, "eta");
+    rt.call(
+        "agent.manifest_load",
+        json!({"json": json!({"version": 1, "kinds": {
+            "zeta": {"command": [first.to_string_lossy()], "process_names": ["zeta"]},
+            "eta": {"command": [second.to_string_lossy()], "process_names": ["eta"]},
+        }}).to_string()}),
+    )
+    .expect("load two synthetic detection kinds");
+    let mut argv = vec![
+        "/usr/bin/env".to_owned(),
+        "ENV=/dev/null".to_owned(),
+        format!("ETA={}", second.display()),
+        "/bin/sh".to_owned(),
+        "-ic".to_owned(),
+        "\"$0\" \"$@\"; \"$ETA\" 30; sleep 30; :".to_owned(),
+        first.to_string_lossy().into_owned(),
+    ];
+    argv.extend(link_target().1.into_iter().map(str::to_owned));
+    let sid = rt
+        .call(
+            "session.create",
+            json!({"argv": argv, "cols": 80, "rows": 24}),
+        )
+        .expect("session")["session"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    wait_until("the first program is observed", || {
+        sweep(&rt);
+        rt.observed_agents.locked().contains_key(&sid)
+    });
+    let old_name = rt.observed_agents.locked()[&sid].clone();
+    assert!(old_name.starts_with("zeta-"), "{old_name}");
+    let old_pid = i32::from_str_radix(old_name.rsplit_once('-').unwrap().1, 16).unwrap();
+    crate::platform::sys::signal_group(old_pid, Signal::KILL).expect("end the first program");
+    let manifest = rt.x_inner(|inner| inner.manifest.active.clone());
+    wait_until("the next program is a recognized eta foreground", || {
+        let Some(fg) = rt.get(&sid).ok().and_then(|session| session.pids().1) else {
+            return false;
+        };
+        if fg == old_pid {
+            return false;
+        }
+        let Some(comm) = rt.foreground_name(&sid, fg) else {
+            return false;
+        };
+        crate::agents::identify::kind_of(
+            &manifest.manifest,
+            &comm,
+            || crate::agents::discover::process_args(fg),
+            None,
+        )
+        .is_some_and(|identified| identified.kind == "eta")
+    });
+
+    sweep(&rt);
+    assert!(
+        !rt.agents
+            .locked()
+            .values()
+            .any(|agent| agent.session == sid),
+        "the old occupant must be retired before eta is published"
+    );
+    assert!(!rt.observed_agents.locked().contains_key(&sid));
+    assert!(
+        !rt.agents.locked().contains_key(&old_name),
+        "the prior alias must be cleaned up"
+    );
+
+    sweep(&rt);
+    let next_name = rt.observed_agents.locked()[&sid].clone();
+    assert!(next_name.starts_with("eta-"), "{next_name}");
+    assert_eq!(rt.agents.locked().get(&next_name).unwrap().session, sid);
+    let _ = rt.shutdown(Duration::from_secs(5));
+    let _ = crate::test_support::remove_own(&dir);
+}
+
+#[test]
 fn a_session_that_already_holds_an_agent_gets_no_second_record_from_detection() {
     let rt = Runtime::new();
     let dir = crate::test_support::unique_dir("autodetect-occupant");
@@ -518,17 +607,48 @@ fn a_pane_report_record_is_promoted_without_losing_its_report() {
         .find(|pane| pane.session == session)
         .map(|pane| pane.id.clone())
         .expect("the explicit session has a pane");
-    rt.call(
-        "pane.report",
-        json!({"pane": pane, "state": "blocked", "message": "wait for review"}),
-    )
-    .expect("the pane creates an unindexed provisional report record");
+    let (report_entered_tx, report_entered_rx) = mpsc::channel();
+    let (report_release_tx, report_release_rx) = mpsc::channel();
+    let report_release_rx = Arc::new(Mutex::new(report_release_rx));
+    *rt.pane_report_after_identity.lock().unwrap() = Some(Arc::new({
+        let report_release_rx = report_release_rx.clone();
+        move || {
+            report_entered_tx.send(()).unwrap();
+            report_release_rx
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(10))
+                .expect("release pane report after explicit promotion");
+        }
+    }));
+    let report_rt = rt.clone();
+    let report_pane = pane.clone();
+    let report = thread::spawn(move || {
+        report_rt.call(
+            "pane.report",
+            json!({
+                "pane": report_pane,
+                "state": "blocked",
+                "wait": {"kind": "approval"},
+                "message": "wait for review",
+            }),
+        )
+    });
+    report_entered_rx
+        .recv_timeout(Duration::from_secs(10))
+        .expect("pane report resolved the provisional occupant before its final commit");
     release_tx.send(()).unwrap();
     let started = start
         .join()
         .expect("agent.start thread did not panic")
-        .expect("explicit start promotes the pane record");
+        .expect("explicit start promotes the pane record while its report is in flight");
     assert_eq!(started["session"], session);
+    report_release_tx.send(()).unwrap();
+    let applied = report
+        .join()
+        .expect("pane report thread did not panic")
+        .expect("the exact pane occupant survives the name promotion");
+    assert_eq!(applied["applied"], true);
     let records = rt
         .agents
         .locked()
@@ -543,8 +663,37 @@ fn a_pane_report_record_is_promoted_without_losing_its_report() {
             .expect("the promoted explicit record retains the report")["report"]["state"],
         "blocked"
     );
+    assert_eq!(
+        rt.call("agent.get", json!({"agent": "purposeful"}))
+            .expect("the promoted explicit record retains its approval wait")["report"]["wait"]["kind"],
+        "approval"
+    );
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);
+}
+
+impl Runtime {
+    pub(crate) fn checkpoint_agent_start_after_place(&self, session: &str) {
+        let hook = self
+            .agent_start_after_place
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(session);
+        }
+    }
+
+    pub(crate) fn checkpoint_agent_detect_after_insert(&self, session: &str, name: &str) {
+        let hook = self
+            .agent_detect_after_insert
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        if let Some(hook) = hook {
+            hook(session, name);
+        }
+    }
 }
 
 #[test]

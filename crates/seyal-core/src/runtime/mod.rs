@@ -192,6 +192,8 @@ pub struct Runtime {
     pub(crate) agent_start_after_place: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
     #[cfg(test)]
     pub(crate) agent_detect_after_insert: Mutex<Option<Arc<dyn Fn(&str, &str) + Send + Sync>>>,
+    #[cfg(test)]
+    pub(crate) pane_report_after_identity: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
     /// Packs moved onto hooks (`packs::hooks`).
@@ -200,7 +202,7 @@ pub struct Runtime {
     pub(crate) device_policy: Arc<crate::device_policy::DevicePolicy>,
     last_auto_detect: Mutex<Instant>,
     /// Sessions an explicit agent start has placed but not yet published as an agent.
-    agent_starting_sessions: Mutex<HashSet<String>>,
+    pub(crate) agent_starting_sessions: Mutex<HashSet<String>>,
     /// Per session: the foreground process group, its executable as the kernel reports it, and the
     /// name `ps` gave it. Reading the name forks `ps`, so it is read again only when the first two change.
     detect_names: Mutex<HashMap<String, (i32, String, String)>>,
@@ -611,6 +613,8 @@ impl Runtime {
             agent_start_after_place: Mutex::new(None),
             #[cfg(test)]
             agent_detect_after_insert: Mutex::new(None),
+            #[cfg(test)]
+            pane_report_after_identity: Mutex::new(None),
             session_wake: Mutex::new(None),
             screens: Default::default(),
             packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone(), pack_files),
@@ -813,40 +817,6 @@ impl Runtime {
             .clone();
         if let Some(hook) = hook {
             hook(self, point, pid);
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn checkpoint_agent_start_after_place(&self, session: &str) {
-        let hook = self
-            .agent_start_after_place
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(hook) = hook {
-            hook(session);
-        }
-    }
-
-    pub(crate) fn reserve_agent_start(&self, session: &str) -> AgentStartReservation<'_> {
-        self.agent_starting_sessions
-            .locked()
-            .insert(session.to_owned());
-        AgentStartReservation {
-            sessions: &self.agent_starting_sessions,
-            session: session.to_owned(),
-        }
-    }
-
-    #[cfg(test)]
-    fn checkpoint_agent_detect_after_insert(&self, session: &str, name: &str) {
-        let hook = self
-            .agent_detect_after_insert
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(hook) = hook {
-            hook(session, name);
         }
     }
 
@@ -1319,6 +1289,7 @@ impl Runtime {
         let manifest = self.x_inner(|i| i.manifest.active.clone());
         let sessions: Vec<String> = self.sessions.locked().keys().cloned().collect();
         let mut detected: HashMap<String, String> = HashMap::new();
+        let mut changed_foreground = std::collections::HashSet::new();
         let live: std::collections::HashSet<String> = sessions.iter().cloned().collect();
         // Records this sweep itself made earlier (not a person's or an agent's own start). Read
         // here, before `agents` is locked below, so the two locks keep one order.
@@ -1373,6 +1344,17 @@ impl Runtime {
                             }
                             let mut observed = self.observed_agents.locked();
                             let mut agents = self.agents.locked();
+                            // A positively identified new foreground process replaces the old
+                            // observed occupant. Retire the old record in this sweep, then let
+                            // the new foreground be published on the next one. Publishing both
+                            // names here would lose the old alias before its cleanup can run.
+                            if observed
+                                .get(&sid)
+                                .is_some_and(|previous| previous != &agent_name)
+                            {
+                                changed_foreground.insert(sid.clone());
+                                break 'session_sweep;
+                            }
                             // One record per occupant: a session that already holds an agent (a
                             // manual start, a hook's registration) is that agent. A second record
                             // from the process name alone would show the same program twice.
@@ -1466,6 +1448,7 @@ impl Runtime {
                 .is_some_and(|pid| crate::platform::sys::exists(pid as i32));
             if alive
                 && live.contains(sid)
+                && !changed_foreground.contains(sid)
                 && !detected.contains_key(sid)
                 && self
                     .agents
@@ -1476,43 +1459,36 @@ impl Runtime {
                 detected.insert(sid.clone(), name.clone());
             }
         }
-        let gone: Vec<(String, String)> = {
+        {
             let mut observed = self.observed_agents.locked();
             let agents = self.agents.locked();
             detected
                 .retain(|sid, name| agents.get(name).is_some_and(|agent| agent.session == *sid));
-            let gone = observed
+            let gone: Vec<(String, String)> = observed
                 .iter()
                 .filter(|(_, name)| !detected.values().any(|n| n == *name))
                 .map(|(sid, name)| (sid.clone(), name.clone()))
                 .collect();
+            drop(agents);
+            // Keep the observed map locked until retirement is complete. Explicit starts take
+            // this lock before the Agent registry, so a stale sweep cannot close a promoted
+            // explicit record that happens to keep the same name and session.
+            for (sid, agent_name) in gone {
+                if self
+                    .finish_agent(&agent_name, &sid, "process_ended")
+                    .is_ok()
+                {
+                    self.emit(
+                        "agent.removed",
+                        json!({
+                            "agent": agent_name,
+                            "source": "observed",
+                        }),
+                    );
+                }
+            }
             *observed = detected;
-            gone
-        };
-        for (sid, agent_name) in gone {
-            // The same cleanup as any other ending, so its mail and tasks do not pass to a later
-            // agent of this name. An error means the record is already closed, or the name is now
-            // another session's agent: neither is ours to remove.
-            let _ = self.finish_agent(&agent_name, &sid, "process_ended");
-            self.emit(
-                "agent.removed",
-                json!({
-                    "agent": agent_name,
-                    "source": "observed",
-                }),
-            );
         }
-    }
-}
-
-pub(crate) struct AgentStartReservation<'a> {
-    sessions: &'a Mutex<HashSet<String>>,
-    session: String,
-}
-
-impl Drop for AgentStartReservation<'_> {
-    fn drop(&mut self) {
-        self.sessions.locked().remove(&self.session);
     }
 }
 

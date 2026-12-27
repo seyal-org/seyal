@@ -545,6 +545,10 @@ impl Runtime {
             .filter(|agent| agent.session == session)
             .map(|agent| agent.created)
             .ok_or_else(|| err("not_found", "pane occupant changed"))?;
+        #[cfg(test)]
+        if let Some(checkpoint) = self.pane_report_after_identity.locked().clone() {
+            checkpoint();
+        }
         let transcript = transcript.map(|(kind, path)| crate::agent::TranscriptRef { kind, path });
         let mut report = json!({"agent": name, "state": state, "message": a.message, "seq": a.seq, "reply": a.reply});
         if let Some(wait) = mapped_wait.unwrap_or(supplied_wait) {
