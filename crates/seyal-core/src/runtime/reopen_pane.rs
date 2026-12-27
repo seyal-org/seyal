@@ -441,13 +441,16 @@ mod tests {
         }
 
         impl Ended {
-            /// The invariant: once lines were cleared or deleted, their text is in no saved
-            /// file, in none written afterwards (explicitly or at a stop), in no `history.get`,
-            /// no restore and no Reconnect. (A screen that already shows it is left alone.)
-            fn holds_no_trace_of(&mut self, word: &str, case: &str) {
+            /// The invariant: no trace of a cleared or deleted session in any saved file, in
+            /// none written at a stop or by saving the other sessions, in no `history.get`,
+            /// restore or Reconnect. The one exception is an explicit save of that very
+            /// session, so those named in `cleared` are not saved here.
+            fn holds_no_trace_of(&mut self, word: &str, case: &str, cleared: &[&str]) {
                 assert!(!files(&self.d).contains(word), "{case}: saved file");
                 for session in sessions(&self.r) {
-                    let _ = self.r.call("history.save", json!({"session": session}));
+                    if !cleared.contains(&session.as_str()) {
+                        let _ = self.r.call("history.save", json!({"session": session}));
+                    }
                 }
                 assert!(!files(&self.d).contains(word), "{case}: explicit save");
                 crate::persistence::restore::save_all(&self.r);
@@ -456,12 +459,10 @@ mod tests {
                     let session = format!("s{n}");
                     if let Ok(got) = self.r.call("history.get", json!({"session": session})) {
                         assert!(!got.to_string().contains(word), "{case}: history.get");
-                        let argv = json!({"argv": ["/bin/sh", "-c", "sleep 30"]});
-                        let into = ok(&self.r, "pane.new", argv)["session"].clone();
-                        let into = into.as_str().unwrap();
+                        let into = self.running("sleep 30");
                         let p = json!({"session": into, "from": session});
                         ok(&self.r, "history.restore", p);
-                        let text = screen_with(&self.r, into, "end of restored history");
+                        let text = screen_with(&self.r, &into, "end of restored history");
                         assert!(!text.contains(word), "{case}: restore: {text}");
                     }
                 }
@@ -470,13 +471,64 @@ mod tests {
                 assert!(!text.contains(word), "{case}: reconnect: {text}");
             }
 
+            /// Another pane, its program still running.
+            fn running(&self, script: &str) -> String {
+                let argv = json!({"argv": ["/bin/sh", "-c", script]});
+                ok(&self.r, "pane.new", argv)["session"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+
+            fn pane_of(&self, session: &str) -> String {
+                let model = self.r.model.locked();
+                let pane = model.panes.iter().find(|p| p.session == session);
+                pane.unwrap().id.clone()
+            }
+
+            /// Sends end of input, and reconnects the pane of `session`.
+            fn end_and_reopen(&mut self, session: &str) -> (usize, String) {
+                let p = json!({"session": session, "key": "d", "ctrl": true});
+                ok(&self.r, "session.send_key", p);
+                self.settle(session);
+                self.pane = self.pane_of(session);
+                self.session = session.to_owned();
+                self.reopen()
+            }
+
+            fn type_line(&self, session: &str, line: &str) {
+                let p = json!({"session": session, "text": format!("{line}\n")});
+                ok(&self.r, "session.send_text", p);
+            }
+
             fn save(&self, session: &str) {
                 ok(&self.r, "history.save", json!({"session": session}));
+            }
+
+            fn saved_of(&self, session: &str) -> String {
+                ok(&self.r, "history.get", json!({"session": session})).to_string()
             }
 
             fn clear(&self, session: &str) {
                 let p = json!({"session": session, "confirm": "clear"});
                 ok(&self.r, "history.clear", p);
+            }
+
+            fn redact(&self, pattern: &str) {
+                ok(&self.r, "privacy.config", json!({"redact": [pattern]}));
+            }
+
+            /// As after a live handoff: only what is passed on is known.
+            fn hand_off(&self, wire: impl FnOnce(Value) -> Value) {
+                let history = wire(crate::persistence::restore::history_to_wire(&self.r));
+                self.receive(json!({"history": history}));
+            }
+
+            /// A successor process receives `message`.
+            fn receive(&self, message: Value) {
+                self.r.history.forget();
+                let adopted = sessions(&self.r);
+                crate::persistence::restore::history_from_wire(&self.r, &message, &adopted);
             }
         }
 
@@ -493,7 +545,7 @@ mod tests {
                     e.save(&e.session);
                 }
                 e.clear(&first);
-                e.holds_no_trace_of(SECRET, &case);
+                e.holds_no_trace_of(SECRET, &case, &[&first]);
                 // What the sessions printed themselves stays.
                 assert!(files(&e.d).contains("new-output"), "{case}");
                 assert!(e.screen().contains("new-output"), "{case}");
@@ -506,31 +558,26 @@ mod tests {
             e.history_on();
             let first = e.session.clone();
             e.save(&first);
-            let argv = json!({"argv": ["/bin/sh", "-c", "echo own-b; sleep 30"]});
-            let other = ok(&e.r, "pane.new", argv)["session"].clone();
-            let other = other.as_str().unwrap().to_owned();
+            let other = e.running("echo own-b; cat");
             screen_with(&e.r, &other, "own-b");
             let p = json!({"session": other, "from": first});
             ok(&e.r, "history.restore", p);
             screen_with(&e.r, &other, "end of restored history");
             e.save(&other);
             e.clear(&first);
-            e.holds_no_trace_of(SECRET, "restored");
+            e.holds_no_trace_of(SECRET, "restored", &[&first]);
             assert!(files(&e.d).contains("own-b"));
+            // A session showing restored lines of a cleared one carries nothing on.
+            let (shown, text) = e.end_and_reopen(&other);
+            assert_eq!(shown, 0, "{text}");
         }
 
         #[test]
-        fn cleared_or_deleted_lines_of_a_running_session_are_not_saved_again() {
-            for (case, what) in [
-                ("clear", "clear"),
-                ("clear-all", "all"),
-                ("delete", "delete"),
-            ] {
-                let mut e = ended(&format!("running-{case}"), "echo first");
+        fn a_cleared_or_deleted_session_stays_so_for_its_whole_life() {
+            for what in ["clear", "all", "delete"] {
+                let mut e = ended(&format!("running-{what}"), "echo first");
                 e.history_on();
-                let argv = json!({"argv": ["/bin/sh", "-c", "echo zebra-a; cat"]});
-                let v = ok(&e.r, "pane.new", argv);
-                let live = v["session"].as_str().unwrap().to_owned();
+                let live = e.running("echo zebra-a; cat");
                 screen_with(&e.r, &live, SECRET);
                 e.save(&live);
                 match what {
@@ -544,24 +591,92 @@ mod tests {
                         ok(&e.r, "privacy.delete", p);
                     }
                 }
-                // The service stopping writes nothing for it again.
+                e.type_line(&live, "later-line");
+                screen_with(&e.r, &live, "later-line");
                 crate::persistence::restore::save_all(&e.r);
                 assert!(
                     !e.d.join(format!("more/history/{live}.json")).exists(),
-                    "{case}: saved on its own"
+                    "{what}: saved on its own"
                 );
-                e.holds_no_trace_of(SECRET, case);
-                // An explicit save still works, with what came afterwards.
-                let typed = json!({"session": live, "text": "later-line\n"});
-                ok(&e.r, "session.send_text", typed);
-                screen_with(&e.r, &live, "later-line");
+                e.holds_no_trace_of(SECRET, what, &[&live]);
+                // An explicit save is a new snapshot of its screen.
                 e.save(&live);
-                let got = ok(&e.r, "history.get", json!({"session": live})).to_string();
-                assert!(
-                    got.contains("later-line") && !got.contains(SECRET),
-                    "{case}: {got}"
-                );
+                let got = e.saved_of(&live);
+                assert!(got.contains(SECRET) && got.contains("later-line"), "{got}");
+                // Reconnect shows nothing of it, also not what it printed afterwards.
+                let (shown, text) = e.end_and_reopen(&live);
+                assert_eq!(shown, 0, "{what}: {text}");
+                assert!(!text.contains("later-line"), "{what}: {text}");
             }
+        }
+
+        /// M1: a pattern added afterwards changes how lines read, and brings nothing back.
+        #[test]
+        fn a_new_pattern_brings_nothing_back() {
+            for pattern in ["zebra", "reconnected"] {
+                let mut e = ended(&format!("pattern-{pattern}"), "echo keep-zebra-a");
+                e.history_on();
+                let first = e.session.clone();
+                e.save(&first);
+                e.reopen();
+                e.clear(&first);
+                e.redact(pattern);
+                e.holds_no_trace_of("keep-", pattern, &[&first]);
+                assert!(files(&e.d).contains("new-output"), "{pattern}");
+            }
+        }
+
+        /// M2: a line that grows after the clear is still a cleared session's line.
+        #[test]
+        fn a_line_that_grows_after_a_clear_stays_out() {
+            let mut e = ended("grows", "echo first");
+            e.history_on();
+            let live = e.running("printf zebra-a; cat");
+            screen_with(&e.r, &live, SECRET);
+            e.clear(&live);
+            e.type_line(&live, "-more");
+            screen_with(&e.r, &live, "-more");
+            crate::persistence::restore::save_all(&e.r);
+            assert!(!files(&e.d).contains(SECRET));
+            let (shown, text) = e.end_and_reopen(&live);
+            assert_eq!(shown, 0, "{text}");
+        }
+
+        /// M5: a program that prints the line a Reconnect shows loses nothing of its own.
+        #[test]
+        fn a_program_printing_the_separator_loses_nothing() {
+            let mut e = ended("separator", "echo zebra-a");
+            e.history_on();
+            let argv = ["/bin/sh", "-c", "cat"].map(str::to_owned);
+            e.session =
+                e.r.reopen_in_pane(&e.pane, &e.session, &argv, SessMeta::default())
+                    .unwrap()
+                    .0;
+            let shown = screen_with(&e.r, &e.session, "reconnected");
+            let line = shown.lines().find(|l| l.contains("reconnected")).unwrap();
+            for typed in ["own-before", line.trim_end(), "own-after"] {
+                e.type_line(&e.session, typed);
+            }
+            screen_with(&e.r, &e.session, "own-after");
+            e.save(&e.session);
+            let got = e.saved_of(&e.session);
+            assert!(
+                got.contains("own-before") && got.contains("own-after"),
+                "{got}"
+            );
+            assert!(!got.contains(SECRET), "{got}");
+        }
+
+        /// M6: a session cleared before a Reconnect carries nothing, its ancestors' lines
+        /// included.
+        #[test]
+        fn a_session_cleared_before_a_reconnect_carries_nothing() {
+            let mut e = ended("cleared-first", "echo zebra-a");
+            e.history_on();
+            e.reopen();
+            e.clear(&e.session);
+            let (shown, text) = e.reopen();
+            assert_eq!(shown, 0, "{text}");
         }
 
         #[test]
@@ -576,25 +691,95 @@ mod tests {
             assert_eq!(e.r.history.cleared_len(), 1);
         }
 
-        /// What a live handoff passes on keeps the lines held back.
+        /// M3: what a live handoff passes on is enough, and no more than the screens.
         #[test]
-        fn lines_stay_held_back_in_a_successor_process() {
+        fn a_successor_process_holds_the_same_lines_back() {
             let mut e = ended("handed-on", "echo zebra-a");
             e.history_on();
             let first = e.session.clone();
             e.save(&first);
             e.reopen();
-            let argv = json!({"argv": ["/bin/sh", "-c", "echo zebra-a-live; sleep 30"]});
-            let live = ok(&e.r, "pane.new", argv)["session"].clone();
-            let live = live.as_str().unwrap().to_owned();
+            let carrier = e.session.clone();
+            let live = e.running("echo zebra-a-live; sleep 30");
             screen_with(&e.r, &live, "zebra-a-live");
-            e.clear(&first);
             e.clear(&live);
-            let wire = crate::persistence::restore::history_to_wire(&e.r);
-            e.r.history.forget();
-            crate::persistence::restore::history_from_wire(&e.r, &wire);
-            e.holds_no_trace_of(SECRET, "handed on");
+            e.hand_off(|wire| wire);
+            e.save(&carrier);
+            assert!(!e.saved_of(&carrier).contains(SECRET));
+            e.clear(&first);
+            e.holds_no_trace_of(SECRET, "handed on", &[&first, &live]);
             assert!(files(&e.d).contains("new-output"));
+        }
+
+        /// An older predecessor says nothing about history: nothing is held back, and only the
+        /// deletion marker on disk applies.
+        #[test]
+        fn a_handoff_from_an_older_service_holds_nothing_back() {
+            for deleted in [false, true] {
+                let mut e = ended(&format!("older-{deleted}"), "echo zebra-a");
+                e.history_on();
+                if deleted {
+                    let p = json!({"what": ["history"], "confirm": "delete"});
+                    ok(&e.r, "privacy.delete", p);
+                }
+                e.receive(json!({"sessions": []}));
+                crate::persistence::restore::save_all(&e.r);
+                let file = e.d.join(format!("more/history/{}.json", e.session));
+                assert_eq!(file.exists(), !deleted);
+                let (shown, text) = e.reopen();
+                assert_eq!(shown == 0, deleted, "{text}");
+            }
+        }
+
+        /// A field that is there and cannot be read turns automatic saving and Reconnect
+        /// lines off; an explicit save still works.
+        #[test]
+        fn a_handoff_that_says_too_little_saves_nothing_on_its_own() {
+            type Damage = fn(Value) -> Value;
+            let damages: [(&str, Damage); 3] = [
+                ("null", |_| Value::Null),
+                ("no-cleared", |mut w| {
+                    w.as_object_mut().unwrap().remove("cleared");
+                    w
+                }),
+                ("bad-entry", |mut w| {
+                    for entry in w["others"].as_object_mut().unwrap().values_mut() {
+                        *entry = json!(7);
+                    }
+                    w
+                }),
+            ];
+            for (case, damage) in damages {
+                let mut e = ended(&format!("damaged-{case}"), "echo zebra-a");
+                e.history_on();
+                e.reopen();
+                e.hand_off(damage);
+                crate::persistence::restore::save_all(&e.r);
+                let file = e.d.join(format!("more/history/{}.json", e.session));
+                assert!(!file.exists(), "{case}");
+                e.save(&e.session);
+                let (shown, text) = e.reopen();
+                assert_eq!(shown, 0, "{case}: {text}");
+            }
+        }
+
+        #[test]
+        fn what_a_handoff_passes_on_is_bounded_by_the_screens() {
+            let e = ended("handoff-size", "echo first");
+            e.history_on();
+            let long = "i=0; while [ $i -lt 2000 ]; do echo line-$i-0123456789012345678901234567890123456789; i=$((i+1)); done";
+            for _ in 0..20 {
+                let old = e.running(long);
+                e.settle(&old);
+                let argv = ["/bin/sh", "-c", "sleep 30"].map(str::to_owned);
+                let pane = e.pane_of(&old);
+                e.r.reopen_in_pane(&pane, &old, &argv, SessMeta::default())
+                    .unwrap();
+            }
+            let wire = crate::persistence::restore::history_to_wire(&e.r);
+            assert_eq!(wire["others"].as_object().unwrap().len(), 20);
+            let bytes = wire.to_string().len();
+            assert!(bytes < 1 << 20, "{bytes}");
         }
 
         #[test]

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::token::Grant;
 use crate::access::{Caller, target_params};
 use crate::kube::{PANE_FOCUS, PANE_SPLIT, PANE_TAB};
-use crate::panel_api::typed_ssh::names;
+use crate::remote::machine::names;
 use crate::remote::{opens_saved_host, profile::Profile, valid_host};
 
 /// A word of the answer and the actions it stands for.

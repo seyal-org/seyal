@@ -19,6 +19,7 @@ mod forwards;
 pub(crate) mod grants;
 mod groups;
 pub(crate) mod host_calls;
+pub(crate) mod machine;
 pub(crate) use host_calls::{KeyedErr, op_digest, settle_ssh};
 pub mod hosts;
 pub mod install_key;
