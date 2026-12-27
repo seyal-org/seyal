@@ -797,3 +797,180 @@ fn a_card_is_drawn_while_the_hosts_key_is_read_off_the_drawing_path() {
     assert!(app.recovery_answered("host.list", &reply));
     assert!(card(&app).expect("card").words.text.contains("id_ed25519"));
 }
+
+/// Two tiles whose ssh ended; the first of `app.views` is returned first.
+fn two_ended(reason: &str) -> (App, String, String, String) {
+    let (mut app, host) = window();
+    let first = app.focused.clone();
+    app.action("pane.split", json!({"pane": first, "dir": "right"}));
+    app.force_dirty = true;
+    app.sync();
+    let second = app.focused.clone();
+    let rows: Vec<Value> = [&first, &second]
+        .iter()
+        .map(|pane| {
+            json!({"pane": pane, "workspace": app.workspace, "tab": app.tab,
+                "host": "me@gpu-box.example", "saved_host": {"id": host, "label": "gpu-box"},
+                "ended": {"reason": reason, "at_ms": AT, "at": "14:32", "host_id": host}})
+        })
+        .collect();
+    app.panels
+        .replace_pane_rows(panels::pane_rows(&json!({"rows": rows})));
+    (app, host, first, second)
+}
+
+fn node_of(rows: &[(u64, String, bool)], words: &str, nth: usize) -> accesskit::NodeId {
+    let found = rows.iter().filter(|r| r.1.starts_with(words)).nth(nth);
+    accesskit::NodeId(found.unwrap_or_else(|| panic!("{words}: {rows:?}")).0)
+}
+
+/// A screen reader's button stands for its pane, its ending and its action, not for a place.
+#[test]
+fn a_card_button_read_before_the_cards_changed_is_that_cards_or_nothing() {
+    let (mut app, _, first, _) = two_ended("refused");
+    assert_eq!(app.views[0].pane, first);
+    let rows = app.recovery_accessible().expect("cards").rows;
+    let retry = node_of(&rows, "Retry, button", 0);
+    // The tiles changed places: the button is still the first pane's.
+    app.views.reverse();
+    assert!(app.recovery_accessible_click(retry));
+    assert_eq!(
+        asked(&app),
+        [("remote.reopen_session".to_owned(), json!({"pane": first}))]
+    );
+    // The card says something else now, or ended again: what was read does nothing.
+    for change in ["reason", "time"] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, "refused");
+        let rows = app.recovery_accessible().expect("cards").rows;
+        let (retry, close) = (
+            node_of(&rows, "Retry, button", 0),
+            node_of(&rows, "Close Pane, button", 0),
+        );
+        match change {
+            "reason" => ended(&mut app, &host, "dropped"),
+            _ => {
+                let pane = app.focused.clone();
+                set_row(
+                    &mut app,
+                    json!({"pane": pane, "saved_host": {"id": host, "label": "gpu-box"},
+                        "ended": {"reason": "refused", "at_ms": AT + 1, "at": "14:33",
+                            "host_id": host}}),
+                );
+            }
+        }
+        assert!(!app.recovery_accessible_click(retry), "{change}");
+        if change == "time" {
+            assert!(!app.recovery_accessible_click(close), "{change}");
+        }
+        assert!(asked(&app).is_empty(), "{change}: {:?}", asked(&app));
+    }
+}
+
+#[test]
+fn a_chip_read_before_the_tiles_changed_opens_its_own_pane_or_nothing() {
+    let (mut app, _, first, _) = two_ended("refused");
+    let rows = app.chip_rows();
+    assert_eq!(rows.len(), 2);
+    let rows = app.recovery_accessible().expect("cards").rows;
+    let chip = node_of(&rows, "gpu-box, host menu", 0);
+    app.views.reverse();
+    assert!(app.recovery_accessible_click(chip));
+    assert_eq!(app.chip_menu_pane(), Some(first.as_str()));
+    app.chip_menu_close();
+    app.panels.replace_pane_rows(Vec::new());
+    assert!(!app.recovery_accessible_click(chip));
+    assert!(!app.chip_menu_open());
+}
+
+/// A pane floated over the first one at `rect`, the first one focused and ended.
+fn under_a_float(rect: [f64; 4]) -> (App, String) {
+    let (mut app, host) = window();
+    let pane = app.focused.clone();
+    app.action("pane.split", json!({"pane": pane, "dir": "right"}));
+    app.force_dirty = true;
+    app.sync();
+    let second = app.focused.clone();
+    app.action("pane.float", json!({"pane": second}));
+    app.action("pane.float_rect", json!({"pane": second, "rect": rect}));
+    app.action("pane.focus", json!({"pane": pane}));
+    app.refresh_layout();
+    app.transition = None;
+    app.force_dirty = true;
+    app.sync();
+    assert!(app.views.iter().any(|v| v.floating), "a floating pane");
+    ended_on(&mut app, &pane, &host, "refused");
+    (app, pane)
+}
+
+/// A card hidden under a floating pane takes no key, press or screen reader's press; one the
+/// float leaves in sight stays, though the float overlaps its tile.
+#[test]
+fn a_hidden_card_takes_no_key_and_no_press() {
+    let (app, pane) = under_a_float([0.0, 0.0, 1.0, 0.25]);
+    let (_, at) = app
+        .recovery_layout(&pane)
+        .expect("in sight under the float");
+    let button = at.buttons[0].1;
+    let rows = app.recovery_accessible().expect("cards").rows;
+    let retry = node_of(&rows, "Retry, button", 0);
+    let mut scene = UiScene::default();
+    app.recovery_draw_all(&mut scene, &app.geometry());
+    assert!(scene.texts().iter().any(|t| t.text == "Retry"));
+
+    let (mut covered, pane) = under_a_float([0.0, 0.4, 1.0, 0.6]);
+    assert!(covered.recovery_layout(&pane).is_none());
+    covered.announce("something else".into());
+    covered.recovery_refresh();
+    assert_eq!(
+        covered.announcement_now(),
+        "something else",
+        "not said unseen"
+    );
+    enter(&mut covered);
+    assert!(!covered.recovery_click(&pane, (button[0] + 2.0, button[1] + 2.0)));
+    assert!(!covered.recovery_accessible_click(retry));
+    assert!(
+        covered
+            .recovery_accessible()
+            .is_none_or(|p| p.rows.iter().all(|r| !r.1.contains("button")))
+    );
+    let mut scene = UiScene::default();
+    covered.recovery_draw_all(&mut scene, &covered.geometry());
+    assert!(scene.texts().iter().all(|t| t.text != "Retry"));
+    assert!(asked(&covered).is_empty(), "{:?}", asked(&covered));
+}
+
+/// Retry, Reconnect and Test Connection on the card save what is typed for the host first, or
+/// start nothing.
+#[test]
+fn the_card_starts_nothing_over_an_unsaved_field() {
+    use crate::app::cx::panel::fields::Field;
+    for (reason, act) in [
+        ("refused", Act::Retry),
+        ("dropped", Act::Reconnect),
+        ("no_answer", Act::Test),
+    ] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, reason);
+        app.cx.panel.drafts.set(&host, Field::Port, "70000".into());
+        if !card(&app).expect("card").words.acts.contains(&act) {
+            continue;
+        }
+        press(&mut app, act);
+        assert_eq!(reopens(&app), 0, "{act:?}: {:?}", asked(&app));
+        assert_eq!(app.cx.card, None, "{act:?}");
+        assert_eq!(app.overlay, Overlay::ConnectionsView, "{act:?}");
+        assert!(app.cx.panel.drafts.of_host(&host), "{act:?}");
+    }
+}
+
+/// With no path to copy, the card says nothing was copied.
+#[test]
+fn an_empty_known_hosts_path_is_said_not_to_have_been_copied() {
+    let (mut app, host) = window();
+    ended(&mut app, &host, "host_key_changed");
+    press(&mut app, Act::CopyKnownHostsPath);
+    assert!(app.recovery_answered("host.known_hosts_path", &json!({"path": ""})));
+    assert!(app.notices.latest().is_some(), "nothing was said");
+}

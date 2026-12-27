@@ -332,3 +332,22 @@ fn a_held_return_runs_on_the_rebuilt_list() {
     assert_eq!(acts(&app).len(), 1, "{opened}");
     assert!(opened.contains("/srv/team/config"), "{opened}");
 }
+
+/// A word and an option that no row would run says why nothing is listed.
+#[test]
+fn a_line_that_lists_nothing_beside_saved_hosts_says_why() {
+    let line = "web -p 2222";
+    let asked = json!({"text": line});
+    let read = app_with_real_tabs(1).0.rt.call("host.read_address", asked);
+    let app = on(
+        "card",
+        hosts(&[host("h1", "orders-db", json!({}))]),
+        line,
+        read.expect("read"),
+    );
+    let drawn = drawn(&app);
+    assert!(
+        drawn.iter().any(|t| t.contains("start with ssh")),
+        "{drawn:?}"
+    );
+}

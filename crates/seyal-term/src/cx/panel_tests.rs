@@ -209,7 +209,11 @@ fn connect_through_takes_several_hosts_in_order() {
     press(&mut app, Stop::Field(Field::Through));
     named(&mut app, NamedKey::Escape);
     app.cx_text("stag");
-    assert_eq!(menu::rows(&app)[0].title, "staging-web");
+    // `stag` is itself an address ssh could take: what is typed is not replaced by another host
+    // without being chosen, so Return on the suggestion takes one press down.
+    assert_eq!(menu::rows(&app)[0].title, "stag");
+    assert_eq!(menu::rows(&app)[1].title, "staging-web");
+    named(&mut app, NamedKey::ArrowDown);
     named(&mut app, NamedKey::Enter);
     assert_eq!(
         edits(&app),
@@ -708,4 +712,239 @@ fn a_busy_edit_is_sent_again_by_the_next_connect() {
     view.replies.remove("host.edit");
     assert!(super::settle(&mut app, "h1"));
     assert_eq!(edits(&app).len(), sent + 2);
+}
+
+/// Return in Connect through saves what was typed, or the host called exactly that: never
+/// another whose name only starts with it.
+#[test]
+fn connect_through_never_takes_another_host_for_the_one_typed() {
+    let named_hosts = |labels: &[&str]| {
+        let mut all = fleet();
+        for (i, label) in labels.iter().enumerate() {
+            let mut row = all[1].clone();
+            row["host_id"] = json!(format!("g{i}"));
+            row["label"] = json!(label);
+            row["host"] = json!(format!("{label}.example"));
+            row["user"] = json!("ops");
+            all.push(row);
+        }
+        all
+    };
+    for (labels, text, want) in [
+        (["gw-old", "gw"], "gw", "ops@gw.example"),
+        (["gw-prod", "gw-test"], "gw", "gw"),
+    ] {
+        let mut app = on(stub_with(named_hosts(&labels)), "h1");
+        press(&mut app, Stop::Field(Field::Through));
+        named(&mut app, NamedKey::Escape);
+        app.cx_text(text);
+        named(&mut app, NamedKey::Enter);
+        assert_eq!(
+            edits(&app)[0]["proxy_jump"],
+            json!(format!("me@bastion.example,{want}")),
+            "{labels:?}"
+        );
+    }
+}
+
+/// An IPv6 address goes in brackets wherever a port may follow it.
+#[test]
+fn an_ipv6_jump_host_is_written_in_brackets() {
+    for (port, want, shown) in [
+        (json!(2222), "ops@[fd00::1]:2222", "ops@[fd00::1]:2222"),
+        (Value::Null, "ops@[fd00::1]", "ops@fd00::1"),
+    ] {
+        let mut all = fleet();
+        all[1]["host"] = json!("fd00::1");
+        all[1]["user"] = json!("ops");
+        all[1]["port"] = port;
+        let label = all[1]["label"].as_str().unwrap().to_owned();
+        let mut app = on(stub_with(all), "h1");
+        press(&mut app, Stop::Field(Field::Through));
+        let rows = menu::rows(&app);
+        let at = rows.iter().position(|r| r.title == label).expect("listed");
+        assert_eq!(rows[at].hint.as_deref(), Some(shown));
+        menu::run(&mut app, at);
+        assert_eq!(
+            edits(&app)[0]["proxy_jump"],
+            json!(format!("me@bastion.example,{want}"))
+        );
+    }
+}
+
+/// A shown address with brackets is still the address as typed without them.
+#[test]
+fn a_bracketed_address_matches_what_is_typed_either_way() {
+    for typed in ["me@[fd00::1]:2222", "me@fd00::1:2222"] {
+        assert!(
+            crate::app::cx::hosts::same_address(typed, "me@[fd00::1]:2222"),
+            "{typed}"
+        );
+    }
+}
+
+/// A host from the SSH config is never said to use port 22 when that is not known.
+#[test]
+fn an_imported_hosts_port_is_the_configs_or_said_to_be() {
+    for (reply, want) in [
+        (None, "From your SSH config"),
+        (
+            Some(json!({"candidates": [{"alias": "prod-db",
+                "effective": {"hostname": "db.example", "user": "ops", "port": 2222}}]})),
+            "2222",
+        ),
+    ] {
+        let mut all = fleet();
+        all[0]["ssh_alias"] = json!("prod-db");
+        all[0]["source"] = json!("/srv/cfg");
+        all[0]["port"] = Value::Null;
+        let mut app = on(stub_with(all), "h1");
+        if let Some(reply) = reply {
+            app.cx_answered("host.import_ssh_config", &reply);
+        }
+        for unlocked in [false, true] {
+            if unlocked {
+                press(&mut app, Stop::CardEdit);
+                named(&mut app, NamedKey::Tab);
+            }
+            assert!(
+                spoken_rows(&app)
+                    .iter()
+                    .any(|r| r.starts_with(&format!("Port, {want}"))),
+                "{unlocked}: {:?}",
+                spoken_rows(&app)
+            );
+            assert!(!says(&app, "22"), "{:?}", drawn(&app));
+            assert!(!says(&app, "From\u{2026}"), "read whole: {:?}", drawn(&app));
+        }
+    }
+}
+
+/// Several tags pasted at once: the refused one and all after it stay typed.
+#[test]
+fn tags_after_a_refused_one_are_not_lost() {
+    let mut app = on(stub(), "h1");
+    press(&mut app, Stop::Field(Field::Tags));
+    app.cx_text("eu west,prod,db");
+    assert!(edits(&app).is_empty(), "{:?}", edits(&app));
+    let draft = app.cx.panel.drafts.get("h1", Field::Tags).expect("kept");
+    assert_eq!(draft.text, "eu west,prod,db");
+    assert!(draft.error.is_some());
+}
+
+fn keys_reply() -> Value {
+    json!({"keys": [{"file": "/home/x/.ssh/work", "in_agent": true},
+        {"file": "/home/x/.ssh/id_ed25519", "in_agent": false}]})
+}
+
+/// A menu opened before the keys were read keeps the row that was lit, by what it is.
+#[test]
+fn the_key_list_keeps_its_lit_row_when_the_keys_arrive() {
+    // A host with no key: Default stays lit, though the keys go in above it.
+    let mut app = on(stub(), "h2");
+    press(&mut app, Stop::Field(Field::Key));
+    assert_eq!(menu::rows(&app).len(), 1);
+    assert!(app.cx_answered("sshkey.list", &keys_reply()));
+    named(&mut app, NamedKey::Enter);
+    assert!(
+        edits(&app).iter().all(|e| e["identity_file"].is_null()),
+        "{:?}",
+        edits(&app)
+    );
+    // A host with a key: its own is lit once it is listed, and nothing else is saved.
+    let mut app = on(stub(), "h1");
+    press(&mut app, Stop::Field(Field::Key));
+    app.cx_answered("sshkey.list", &keys_reply());
+    named(&mut app, NamedKey::Enter);
+    assert!(
+        edits(&app)
+            .iter()
+            .all(|e| e["identity_file"] == "/home/x/.ssh/id_ed25519"),
+        "{:?}",
+        edits(&app)
+    );
+}
+
+/// The host menu keeps its lit row when rows above it come and go.
+#[test]
+fn the_host_menu_keeps_its_lit_row_when_a_pane_opens() {
+    let mut app = on(stub(), "h2");
+    menu::open_host_menu(&mut app, "h2", None);
+    named(&mut app, NamedKey::ArrowDown);
+    let lit = |app: &App| menu::rows(app)[menu::lit(app).expect("lit")].title.clone();
+    let (before, count) = (lit(&app), menu::rows(&app).len());
+    give_pane(&mut app, "h2", "staging-web");
+    assert!(menu::rows(&app).len() > count, "a row came in above");
+    assert_eq!(lit(&app), before);
+}
+
+/// The wheel reaches every row of a long pick list.
+#[test]
+fn the_wheel_scrolls_a_long_pick_list() {
+    let mut all = fleet();
+    for i in 0..30 {
+        let mut row = all[1].clone();
+        row["host_id"] = json!(format!("g{i}"));
+        row["label"] = json!(format!("extra-{i:02}"));
+        row["group"] = json!(format!("zz-{i:02}"));
+        all.push(row);
+    }
+    let mut app = on(stub_with(all), "h1");
+    press(&mut app, Stop::Field(Field::Group));
+    let count = menu::rows(&app).len();
+    assert!(count > 20, "{count}");
+    let shown = |app: &App| -> Vec<usize> {
+        let area = crate::app::cx::view::view_area(app);
+        let (_, rows) = menu::placed(app, area).expect("open");
+        rows.into_iter().map(|(i, _)| i).collect()
+    };
+    assert!(!shown(&app).contains(&(count - 1)));
+    let [x, y, w, _] = {
+        let area = crate::app::cx::view::view_area(&app);
+        menu::placed(&app, area).expect("open").0
+    };
+    app.pointer = (
+        f64::from((x + w * 0.5) * app.scale),
+        f64::from((y + 30.0) * app.scale),
+    );
+    crate::app::cx::view::wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -60.0),
+    );
+    assert!(shown(&app).contains(&(count - 1)), "{:?}", shown(&app));
+    crate::app::cx::view::wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::LineDelta(0.0, 60.0),
+    );
+    assert!(shown(&app).contains(&0), "{:?}", shown(&app));
+}
+
+/// A refused value that stops a connect is come back to where it can be read and changed.
+#[test]
+fn a_refused_draft_is_shown_as_typed_when_it_is_come_back_to() {
+    let mut all = fleet();
+    all[0]["ssh_alias"] = json!("prod-db");
+    all[0]["source"] = json!("/srv/cfg");
+    let mut app = on(stub_with(all), "h1");
+    press(&mut app, Stop::CardEdit);
+    retype(&mut app, Field::Port, "70000");
+    named(&mut app, NamedKey::Tab);
+    app.cx_close();
+    app.cx_show(manage());
+    select_host(&mut app, "h1");
+    assert!(!crate::app::cx::panel::settle(&mut app, "h1"));
+    assert!(says(&app, "70000"), "{:?}", drawn(&app));
+
+    // An upload folder is under More options: they open.
+    let mut app = on(stub(), "h1");
+    app.cx
+        .panel
+        .drafts
+        .set("h1", Field::UploadDir, "relative".into());
+    app.cx
+        .panel
+        .drafts
+        .refuse("h1", Field::UploadDir, "Must be absolute.".into());
+    assert!(!crate::app::cx::panel::settle(&mut app, "h1"));
+    assert!(app.cx.panel.more);
 }

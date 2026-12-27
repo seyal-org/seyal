@@ -3,6 +3,7 @@
 
 use crate::app::connections::Link;
 use serde_json::{Value, json};
+use winit::event::MouseScrollDelta;
 use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use super::super::hosts::Host;
@@ -40,8 +41,11 @@ pub(super) struct Menu {
     pub kind: Kind,
     /// The host it is about.
     host: String,
-    /// The lit row.
-    pub at: Option<usize>,
+    /// The lit row, by what it does: rows come and go while the menu is open.
+    lit: Option<Act>,
+    /// The first row shown, and wheel travel not yet a whole row.
+    first: usize,
+    travel: f32,
     /// Where the pointer asked for it.
     point: Option<[f32; 2]>,
 }
@@ -243,9 +247,11 @@ pub(in super::super) fn hop_of(app: &App, host: &Host) -> String {
     if let Some(alias) = view::record(app, &host.id).and_then(|r| r.ssh_alias.clone()) {
         return alias;
     }
+    // ssh takes an IPv6 address as a jump host only in brackets.
+    let name = super::super::hosts::bracketed(&host.host);
     let mut hop = match &host.user {
-        Some(user) => format!("{user}@{}", host.host),
-        None => host.host.clone(),
+        Some(user) => format!("{user}@{name}"),
+        None => name.into_owned(),
     };
     if let Some(port) = host.port.filter(|port| *port != 22) {
         hop = format!("{hop}:{port}");
@@ -263,22 +269,67 @@ fn hop_rows(app: &App, host: &Host) -> Vec<Row> {
         .panel
         .drafts
         .get(&host.id, Field::Through)
-        .map(|d| crate::app::form::fold(crate::app::form::trim_spaces(&d.text)))
+        .map(|d| crate::app::form::trim_spaces(&d.text).to_owned())
         .unwrap_or_default();
+    let folded = crate::app::form::fold(&typed);
     let hops = record.hops();
-    view::hosts(app)
+    let hop_row = |title: &str, hint: Option<String>, hop: String| {
+        let mut r = row(title.to_owned(), hint, Act::Hop(hop));
+        r.leading = Some(Lead::Glyph(Glyph::Servers));
+        r
+    };
+    let mut found: Vec<(u8, Row)> = view::hosts(app)
         .into_iter()
-        .filter(|h| h.id != host.id && crate::app::form::fold(&h.label).starts_with(&typed))
+        .filter(|h| h.id != host.id && crate::app::form::fold(&h.label).starts_with(&folded))
         .filter(|h| !h.readdressed)
         .filter_map(|h| {
             let hop = hop_of(app, &h);
-            (!hops.contains(&hop.as_str())).then(|| {
-                let mut r = row(h.label.clone(), Some(h.address.clone()), Act::Hop(hop));
-                r.leading = Some(Lead::Glyph(Glyph::Servers));
-                r
-            })
+            // The host called exactly what is typed leads; then one that differs in case.
+            let rank = if h.label == typed {
+                0
+            } else if crate::app::form::fold(&h.label) == folded {
+                2
+            } else {
+                3
+            };
+            let listed = hop_row(&h.label, Some(h.address.clone()), hop.clone());
+            (!hops.contains(&hop.as_str())).then_some((rank, listed))
         })
-        .collect()
+        .collect();
+    // What is typed is not replaced by another host without being chosen: where no host is
+    // called exactly that and ssh could take it, it is a row of its own, ahead of the rest.
+    if valid_hop(&typed)
+        && !found.iter().any(|(rank, _)| *rank == 0)
+        && !hops.contains(&typed.as_str())
+    {
+        found.push((1, hop_row(&typed, Some("as typed".into()), typed.clone())));
+    }
+    found.sort_by_key(|(rank, _)| *rank);
+    found.into_iter().map(|(_, row)| row).collect()
+}
+
+/// Whether `text` is one jump hop as Core takes it: `[user@]host`, a port only in what ssh
+/// reads as the host.
+fn valid_hop(text: &str) -> bool {
+    let (user, host) = match text.rsplit_once('@') {
+        Some((user, host)) => (Some(user), host),
+        None => (None, text),
+    };
+    let user_ok = user.is_none_or(|user| {
+        !user.is_empty()
+            && user.len() <= 64
+            && !user.starts_with('-')
+            && user
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    });
+    user_ok
+        && !host.is_empty()
+        && host.len() <= 255
+        && !host.starts_with('-')
+        && host
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-_:[]%".contains(c))
 }
 
 fn pick_rows(app: &App, host: &Host, field: Field) -> Vec<Row> {
@@ -335,34 +386,34 @@ fn pick_rows(app: &App, host: &Host, field: Field) -> Vec<Row> {
     }
 }
 
-/// The row of a pick that is what the host has now.
-fn current(app: &App, host: &str, field: Field, rows: &[Row]) -> usize {
-    let Some(record) = view::record(app, host) else {
-        return 0;
-    };
+/// The row of a pick that is what the host has now; it need not be listed yet.
+fn current(app: &App, host: &str, field: Field) -> Option<Act> {
+    let record = view::record(app, host)?;
     let group = view::hosts(app)
         .into_iter()
         .find(|h| h.id == host)
         .and_then(|h| h.group);
-    rows.iter()
-        .position(|r| match (&r.act, field) {
-            (Act::Key(k), Field::Key) => *k == record.identity_file,
-            (Act::Group(g), Field::Group) => *g == group,
-            (Act::Environment(e), Field::Environment) => *e == record.environment,
-            _ => false,
-        })
-        .unwrap_or(0)
+    match field {
+        Field::Key => Some(Act::Key(record.identity_file.clone())),
+        Field::Group => Some(Act::Group(group)),
+        Field::Environment => Some(Act::Environment(record.environment.clone())),
+        _ => None,
+    }
 }
 
 fn put(app: &mut App, kind: Kind, host: String, at: Option<usize>, point: Option<[f32; 2]>) {
     app.cx.panel.menu = Some(Menu {
         kind,
         host,
-        at,
+        lit: None,
+        first: 0,
+        travel: 0.0,
         point,
     });
     if rows(app).is_empty() {
         app.cx.panel.menu = None;
+    } else if let Some(at) = at {
+        light(app, at);
     }
     app.force_dirty = true;
 }
@@ -396,9 +447,12 @@ pub(super) fn open_pick(app: &mut App, field: Field) {
         return;
     }
     put(app, Kind::Pick(field), host.id.clone(), None, None);
-    let at = current(app, &host.id, field, &rows(app));
+    let now = current(app, &host.id, field);
     if let Some(menu) = app.cx.panel.menu.as_mut() {
-        menu.at = Some(at);
+        menu.lit = now;
+    }
+    if let Some(at) = lit(app) {
+        light(app, at);
     }
 }
 
@@ -494,13 +548,14 @@ fn show_tab(app: &mut App, host: &str, tab: usize) {
 
 /// A key while a menu is open. False for a character that should be typed into the field.
 pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
-    let Some(menu) = app.cx.panel.menu.clone() else {
+    if app.cx.panel.menu.is_none() {
         return false;
-    };
+    }
     let all = rows(app);
     let count = all.len().max(1);
+    let now = lit(app);
     let step = |down: bool| {
-        let mut at = menu.at.unwrap_or(if down { count - 1 } else { 0 });
+        let mut at = now.unwrap_or(if down { count - 1 } else { 0 });
         for _ in 0..count {
             at = (at + if down { 1 } else { count - 1 }) % count;
             if all.get(at).is_some_and(|r| r.enabled) {
@@ -517,7 +572,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
             light(app, step(!back));
         }
         WinitKey::Named(NamedKey::Enter) => {
-            if let Some(at) = menu.at.filter(|_| !all.is_empty()) {
+            if let Some(at) = now {
                 run(app, at);
             }
         }
@@ -533,10 +588,30 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
     true
 }
 
+/// Lights row `at`, and shows it.
 fn light(app: &mut App, at: usize) {
+    let act = rows(app).into_iter().nth(at).map(|r| r.act);
     if let Some(menu) = app.cx.panel.menu.as_mut() {
-        menu.at = Some(at);
+        menu.lit = act;
+        menu.first = menu.first.min(at).max((at + 1).saturating_sub(SHOWN));
     }
+}
+
+/// The wheel over an open menu moves what is shown of a long list.
+pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
+    let long = rows(app).len().saturating_sub(SHOWN);
+    let scale = app.scale;
+    let Some(menu) = app.cx.panel.menu.as_mut() else {
+        return;
+    };
+    menu.travel += match delta {
+        MouseScrollDelta::LineDelta(_, y) => -y,
+        MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / scale / ITEM,
+    };
+    let whole = menu.travel.trunc();
+    menu.travel -= whole;
+    menu.first = (menu.first.min(long) as f32 + whole).clamp(0.0, long as f32) as usize;
+    app.force_dirty = true;
 }
 
 /// The surface of the open menu and its rows, in `view`.
@@ -553,10 +628,7 @@ pub(super) fn placed(app: &App, view: UiRect) -> Option<(UiRect, Vec<(usize, UiR
     });
     let [x, y, w, h] = view;
     let width = wanted.min(w - 2.0 * PAD);
-    let first = menu
-        .at
-        .map_or(0, |at| (at + 1).saturating_sub(SHOWN))
-        .min(all.len().saturating_sub(SHOWN));
+    let first = menu.first.min(all.len().saturating_sub(SHOWN));
     let shown: Vec<usize> = (first..all.len().min(first + SHOWN)).collect();
     let rules = shown.iter().filter(|i| all[**i].rule).count() as f32;
     let tall = head + shown.len() as f32 * ITEM + rules * kit::RULE_HEIGHT + 2.0 * PAD;
@@ -597,6 +669,12 @@ pub(super) fn placed(app: &App, view: UiRect) -> Option<(UiRect, Vec<(usize, UiR
     Some(([left, top, width, tall.min(h - 2.0 * PAD)], placed))
 }
 
+/// The lit row of the open menu, where it is now.
+pub(super) fn lit(app: &App) -> Option<usize> {
+    let act = app.cx.panel.menu.as_ref()?.lit.as_ref()?;
+    rows(app).iter().position(|r| r.act == *act)
+}
+
 /// The host's name, over its menu.
 pub(super) fn caption(app: &App) -> Option<String> {
     let menu = app.cx.panel.menu.as_ref()?;
@@ -614,7 +692,7 @@ pub(super) fn paint(app: &App, scene: &mut UiScene, view: UiRect) {
         return;
     };
     let colors = app.chrome_colors();
-    let at = app.cx.panel.menu.as_ref().and_then(|m| m.at);
+    let at = lit(app);
     kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
     let start = scene.len();
     if let Some(title) = caption(app) {

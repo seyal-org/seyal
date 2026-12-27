@@ -198,7 +198,15 @@ fn parse_one(row: &Value) -> Option<Host> {
     let saved = row["port"].as_u64().filter(|p| *p != 0);
     let port = saved.filter(|p| *p != 22);
     let address = match port {
-        Some(port) => format!("{}:{port}", entry.destination),
+        // Where a port follows, an IPv6 address is set apart from it.
+        Some(port) => {
+            let (user, name) = entry
+                .destination
+                .rsplit_once('@')
+                .map_or(("", entry.destination.as_str()), |(u, h)| (u, h));
+            let at = if user.is_empty() { "" } else { "@" };
+            format!("{user}{at}{}:{port}", bracketed(name))
+        }
         None => entry.destination.clone(),
     };
     let end = &row["last_end"];
@@ -389,7 +397,18 @@ pub(in crate::app) fn same_host(a: &str, b: &str) -> bool {
 /// `[user@]host[:port]` against the same: the user and the port exactly, the host as
 /// [`same_host`].
 pub(in crate::app) fn same_address(typed: &str, address: &str) -> bool {
+    // A shown address brackets an IPv6 host before its port; it may be typed without.
     compare(typed, address, same_host)
+        || address.contains('[') && compare(typed, &address.replace(['[', ']'], ""), same_host)
+}
+
+/// `host` with brackets around it when it is an IPv6 address written bare.
+pub(in crate::app) fn bracketed(host: &str) -> std::borrow::Cow<'_, str> {
+    if host.contains(':') && !host.starts_with('[') {
+        format!("[{host}]").into()
+    } else {
+        host.into()
+    }
 }
 
 fn compare(a: &str, b: &str, host: fn(&str, &str) -> bool) -> bool {
@@ -398,10 +417,14 @@ fn compare(a: &str, b: &str, host: fn(&str, &str) -> bool) -> bool {
             Some((user, rest)) => (Some(user.to_owned()), rest),
             None => (None, text),
         };
-        // `name:22`; more than one colon is an IPv6 address.
-        let (name, port) = match rest.split_once(':') {
-            Some((name, port)) if !port.contains(':') => (name, Some(port.to_owned())),
-            _ => (rest, None),
+        // `[v6]:22` or `name:22`; more than one colon bare is an IPv6 address.
+        let bracket = rest.strip_prefix('[').and_then(|r| r.split_once(']'));
+        let (name, port) = match bracket {
+            Some((name, after)) => (name, after.strip_prefix(':').map(str::to_owned)),
+            None => match rest.split_once(':') {
+                Some((name, port)) if !port.contains(':') => (name, Some(port.to_owned())),
+                _ => (rest, None),
+            },
         };
         (user, port, name.to_owned())
     };

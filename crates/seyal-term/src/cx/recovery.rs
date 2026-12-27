@@ -13,7 +13,7 @@ use std::{
 use serde_json::{Value, json};
 use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
-use super::{A11Y_RECOVERY, App, Overlay, UiRect, UiScene, contains, panels};
+use super::{A11Y_RECOVERY, App, Overlay, UiRect, UiScene, a11y_ids, contains, panels};
 use crate::app::backend::CallResult;
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::kit::{self, ButtonKind, ButtonState};
@@ -478,7 +478,11 @@ impl App {
                 state.seen.clear();
             }
             let key = (pane.clone(), card.at_ms);
-            if state.seen.contains_key(&key) {
+            // A card under a floating pane is said when it comes into sight.
+            let hidden =
+                self.recovery_shown(&pane).is_none() && self.recovery_layout_under(&pane).is_some();
+            let state = &mut self.cx.recovery;
+            if hidden || state.seen.contains_key(&key) {
                 continue;
             }
             state.seen.insert(key, session);
@@ -548,7 +552,28 @@ impl App {
         Some(self.geometry().view(view).card)
     }
 
+    /// The pane's card where it is shown: what is drawn, takes keys and presses, and is read
+    /// aloud. None under a floating pane that covers any of the card's own box.
+    fn recovery_shown(&self, pane: &str) -> Option<(Card, Layout)> {
+        let (card, layout) = self.recovery_layout_under(pane)?;
+        let view = self.views.iter().find(|view| view.pane == pane)?;
+        let [bx, by, bw, bh] = layout.card;
+        let geometry = self.geometry();
+        let covered = !view.floating
+            && self.views.iter().filter(|over| over.floating).any(|over| {
+                let [x, y, w, h] = geometry.view(over).card;
+                bx < x + w && bx + bw > x && by < y + h && by + bh > y
+            });
+        (!covered).then_some((card, layout))
+    }
+
+    #[cfg(test)]
     fn recovery_layout(&self, pane: &str) -> Option<(Card, Layout)> {
+        self.recovery_shown(pane)
+    }
+
+    /// Where the card goes in its pane, whatever lies over it.
+    fn recovery_layout_under(&self, pane: &str) -> Option<(Card, Layout)> {
         let card = self.recovery_card(pane)?;
         let mut layout = layout(self.pane_frame(pane)?, &card.words)?;
         // ssh's own words stay in sight: they are the lines above the cursor, so on a full
@@ -568,7 +593,7 @@ impl App {
 
     /// Called once per visible pane, over its text.
     pub(in crate::app) fn recovery_draw(&self, scene: &mut UiScene, pane: &str, _body: UiRect) {
-        let Some((card, at)) = self.recovery_layout(pane) else {
+        let Some((card, at)) = self.recovery_shown(pane) else {
             return;
         };
         let colors = self.chrome_colors();
@@ -650,7 +675,10 @@ impl App {
         let host_id = card.host_id.clone();
         match act {
             Act::Retry | Act::Reconnect => {
-                if self.cx.recovery.reopening.contains_key(pane) {
+                // What is typed for the host is saved first, or nothing is started.
+                if self.cx.recovery.reopening.contains_key(pane)
+                    || !super::panel::settle(self, &host_id)
+                {
                     return;
                 }
                 let n = super::requests::next();
@@ -675,7 +703,11 @@ impl App {
                     self.hook_launch("sshkey.list", json!({}));
                 }
             },
-            Act::Test => self.cx_card(super::cards::Card::Test { host_id }),
+            Act::Test => {
+                if super::panel::settle(self, &host_id) {
+                    self.cx_card(super::cards::Card::Test { host_id });
+                }
+            }
             Act::CopyKnownHostsPath => {
                 let n = super::requests::next();
                 self.cx.recovery.finding_path = Some(n);
@@ -702,7 +734,7 @@ impl App {
 
     /// A press in `pane`'s body, before a selection starts; `point` is in the pane's coordinates.
     pub(in crate::app) fn recovery_click(&mut self, pane: &str, point: (f32, f32)) -> bool {
-        let Some((card, at)) = self.recovery_layout(pane) else {
+        let Some((card, at)) = self.recovery_shown(pane) else {
             return false;
         };
         let point = [point.0, point.1];
@@ -726,7 +758,7 @@ impl App {
             return false;
         }
         let pane = self.focused.clone();
-        let Some((card, at)) = self.recovery_layout(&pane) else {
+        let Some((card, at)) = self.recovery_shown(&pane) else {
             return false;
         };
         let on = self.recovery_button(&pane, &card);
@@ -763,11 +795,11 @@ impl App {
         }
     }
 
-    /// The cards of the shown panes, then their host chips.
-    pub(in crate::app) fn recovery_accessible(&self) -> Option<panels::AccessiblePanel> {
+    /// The cards of the shown panes, then their host chips, by place.
+    fn recovery_rows(&self) -> Vec<(u64, String, bool)> {
         let mut rows = Vec::new();
         for (i, view) in self.views.iter().enumerate() {
-            let Some(card) = self.recovery_card(&view.pane) else {
+            let Some((card, _)) = self.recovery_shown(&view.pane) else {
                 continue;
             };
             let id = A11Y_RECOVERY + 0x100 + i as u64 * 8;
@@ -787,6 +819,30 @@ impl App {
             }
         }
         rows.extend(self.chip_rows());
+        rows
+    }
+
+    /// What each button among [`Self::recovery_rows`] stands for: a pane, the ending its card is
+    /// about and the action; or a pane's chip. A screen reader's id is bound to that.
+    fn recovery_keys(&self) -> a11y_ids::Keys {
+        let mut keys = a11y_ids::Keys::new();
+        for (i, view) in self.views.iter().enumerate() {
+            let Some((card, _)) = self.recovery_shown(&view.pane) else {
+                continue;
+            };
+            let id = A11Y_RECOVERY + 0x100 + i as u64 * 8;
+            for (k, act) in card.words.acts.iter().enumerate() {
+                let key = format!("card {} {} {} {act:?}", view.pane, card.host_id, card.at_ms);
+                keys.push((id + 1 + k as u64, key));
+            }
+        }
+        keys.extend(self.chip_keys());
+        keys
+    }
+
+    pub(in crate::app) fn recovery_accessible(&self) -> Option<panels::AccessiblePanel> {
+        let mut rows = self.recovery_rows();
+        self.cx.ids.bind(&mut rows, self.recovery_keys());
         (!rows.is_empty()).then(|| panels::AccessiblePanel {
             id: A11Y_RECOVERY,
             label: "Pane connections".into(),
@@ -795,10 +851,14 @@ impl App {
     }
 
     pub(in crate::app) fn recovery_accessible_click(&mut self, node: accesskit::NodeId) -> bool {
-        if self.chip_row_click(node) {
+        // Its target where it is now, else nothing.
+        let Some(at) = self.cx.ids.place(node.0, self.recovery_keys()) else {
+            return false;
+        };
+        if self.chip_row_click(accesskit::NodeId(at)) {
             return true;
         }
-        let Some(slot) = node.0.checked_sub(A11Y_RECOVERY + 0x100) else {
+        let Some(slot) = at.checked_sub(A11Y_RECOVERY + 0x100) else {
             return false;
         };
         let (Some(view), Some(k)) = (
@@ -808,13 +868,14 @@ impl App {
             return false;
         };
         let pane = view.pane.clone();
-        let Some(card) = self.recovery_card(&pane) else {
+        let Some((card, layout)) = self.recovery_shown(&pane) else {
             return false;
         };
         let Some(&act) = card.words.acts.get(k as usize) else {
             return false;
         };
-        let button = self.pane_frame(&pane).unwrap_or_default();
+        let drawn = layout.buttons.iter().find(|(a, _)| *a == act);
+        let button = drawn.map_or_else(|| layout.card, |(_, rect)| *rect);
         self.recovery_run(&pane, &card, act, button);
         self.sync();
         true
@@ -905,7 +966,12 @@ impl App {
                 } else {
                     let path = crate::app::panels::path(value["path"].as_str().unwrap_or(""));
                     let mut clipboard = crate::clipboard::RealClipboard;
-                    if !path.is_empty() && self.copy_text(&mut clipboard, "The path", &path) {
+                    if path.is_empty() {
+                        self.failed(
+                            "Nothing was copied",
+                            "There is no known hosts file path that can be used".to_owned(),
+                        );
+                    } else if self.copy_text(&mut clipboard, "The path", &path) {
                         self.confirm("Path copied");
                     }
                 }

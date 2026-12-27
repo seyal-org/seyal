@@ -346,12 +346,23 @@ pub(in crate::app) struct Context {
     pub unusable: Option<String>,
 }
 
+/// The most contexts the pill lists.
+const CONTEXTS_SHOWN: usize = 256;
+
+/// How many of the kubeconfig's contexts are not listed: those Core left out, and any past the
+/// pill's own limit.
+pub(in crate::app) fn contexts_left_out(reply: &Value) -> usize {
+    let sent = reply["contexts"].as_array().map_or(0, Vec::len);
+    let omitted = reply["omitted"].as_u64().unwrap_or(0);
+    sent.saturating_sub(CONTEXTS_SHOWN) + usize::try_from(omitted).unwrap_or(0)
+}
+
 pub(in crate::app) fn contexts_from(reply: &Value) -> Vec<Context> {
     reply["contexts"]
         .as_array()
         .into_iter()
         .flatten()
-        .take(256)
+        .take(CONTEXTS_SHOWN)
         .filter_map(|c| {
             let changed = !crate::app::panels::intact(c, &["name", "namespace"]);
             let name = plain(c["name"].as_str()?, 255);
@@ -546,7 +557,11 @@ pub(in crate::app) fn local_port(there: u16) -> u16 {
     if there >= 1024 { there } else { there + 8000 }
 }
 
-pub(in crate::app) fn forward_items(rules: &[Rule], query: &str) -> Vec<Item> {
+pub(in crate::app) fn forward_items(
+    rules: &[Rule],
+    problem: Option<&str>,
+    query: &str,
+) -> Vec<Item> {
     let mut out = Vec::new();
     let port = typed_port(query);
     if let Some(there) = port {
@@ -583,10 +598,13 @@ pub(in crate::app) fn forward_items(rules: &[Rule], query: &str) -> Vec<Item> {
                 item(row)
             }),
     );
-    if out.is_empty() {
-        out.push(Item::Message(
+    // What could not be read is said, never that there is nothing.
+    match problem.filter(|_| rules.is_empty()) {
+        Some(why) => out.push(Item::Message(why.to_owned())),
+        None if out.is_empty() => out.push(Item::Message(
             "No saved forwards. Type a port to make one.".into(),
-        ));
+        )),
+        None => {}
     }
     out
 }
@@ -621,7 +639,11 @@ pub(in crate::app) struct Active {
     pub wheel: f32,
     /// Why the contexts listed are not what the kubeconfig holds now.
     pub contexts_problem: Option<String>,
+    /// How many contexts are not listed.
+    pub contexts_left_out: usize,
     pub rules: Vec<Rule>,
+    /// Why the forwards of the host shown were not read.
+    pub rules_problem: Option<String>,
     /// The palette's lists were read since it opened.
     pub loaded: bool,
     /// The saved hosts, at least, were read since it opened.

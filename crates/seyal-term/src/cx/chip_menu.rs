@@ -11,7 +11,7 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 
 use super::hosts::hosts_from;
 use super::quick::Route;
-use super::{A11Y_CHIP_MENU, App, Overlay, UiRect, UiScene, contains, panels};
+use super::{A11Y_CHIP_MENU, App, Overlay, UiRect, UiScene, a11y_ids, contains, panels};
 use crate::app::gpu::{UiShape, UiText};
 use crate::app::{chrome, kit, menu_glyphs, tokens};
 
@@ -402,6 +402,12 @@ impl App {
         };
         self.cx_show_menu(menu);
         true
+    }
+
+    /// The pane whose chip the open menu hangs from.
+    #[cfg(test)]
+    pub(in crate::app) fn chip_menu_pane(&self) -> Option<&str> {
+        self.cx.chip.open.as_ref().map(|menu| menu.pane.as_str())
     }
 
     fn cx_show_menu(&mut self, menu: Menu) {
@@ -845,6 +851,19 @@ impl App {
                     ),
                 };
                 Some((A11Y_CHIP_MENU + 0x1000 + i as u64, said, false))
+            })
+            .collect()
+    }
+
+    /// What each of [`Self::chip_rows`] stands for: the chip of its pane.
+    pub(in crate::app) fn chip_keys(&self) -> a11y_ids::Keys {
+        self.views
+            .iter()
+            .enumerate()
+            .filter(|(_, view)| self.chip_kind(&view.pane).is_some())
+            .map(|(i, view)| {
+                let at = A11Y_CHIP_MENU + 0x1000 + i as u64;
+                (at, format!("chip {}", view.pane))
             })
             .collect()
     }

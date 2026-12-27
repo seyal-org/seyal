@@ -804,6 +804,17 @@ fn follows(record: &Record) -> String {
     format!("Follows {path}. Edit that file and this host changes too. A value you set here wins.")
 }
 
+/// What an empty port means: 22, or for a host that follows the SSH config what the config
+/// gives, when that was read.
+fn unset_port(app: &App, record: &Record) -> String {
+    if record.ssh_alias.is_none() {
+        return "22".to_owned();
+    }
+    let found = app.cx.panel.effective.get(&record.id);
+    let port = found.map(|e| e.port.clone()).filter(|p| !p.is_empty());
+    port.unwrap_or_else(|| FROM_CONFIG.to_owned())
+}
+
 /// The Details tab's fields from `y` down; returns their height.
 fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], host: &Host, record: &Record) -> f32 {
     let second = pen.second();
@@ -813,11 +824,18 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], host: &Host, recor
         at += config_card(app, pen, [x, at, w], record) + GAP;
     }
     // Address, user and port on one line.
-    let address = w - USER_W - PORT_W - 16.0;
+    let port = unset_port(app, record);
+    // Wider where it says in words that the port is not known here, so they are read whole.
+    let port_w = if port == FROM_CONFIG && record.port.is_none() {
+        kit::text_width(FROM_CONFIG, 13.0) + 24.0
+    } else {
+        PORT_W
+    };
+    let address = w - USER_W - port_w - 16.0;
     let columns = [
         (Field::Address, x, address, ""),
         (Field::User, x + address + 8.0, USER_W, FROM_CONFIG),
-        (Field::Port, x + w - PORT_W, PORT_W, "22"),
+        (Field::Port, x + w - port_w, port_w, port.as_str()),
     ];
     for (field, left, width, placeholder) in columns {
         label(pen, [left, at], width, field.label());
@@ -1209,7 +1227,7 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         if let Some(title) = menu::caption(app) {
             out.push((Press::Nothing, format!("{title}, menu"), false));
         }
-        let at = app.cx.panel.menu.as_ref().and_then(|m| m.at);
+        let at = menu::lit(app);
         for (i, row) in menu::rows(app).into_iter().enumerate() {
             let mut said = row.title;
             if let Some(hint) = row.hint {
@@ -1301,11 +1319,13 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
     // A host that follows the config is read before it can be edited.
     if read_only(app, &record) {
         for field in [Field::Address, Field::User, Field::Port] {
-            let said = format!(
-                "{}, {}, {FROM_CONFIG}",
-                field.label(),
-                effective(app, &record, field)
-            );
+            let (label, value) = (field.label(), effective(app, &record, field));
+            // Nothing read is no value: the port is never said to be what it may not be.
+            let said = if value.is_empty() {
+                format!("{label}, {FROM_CONFIG}")
+            } else {
+                format!("{label}, {value}, {FROM_CONFIG}")
+            };
             out.push((Press::Nothing, said, false));
         }
     }
@@ -1337,7 +1357,7 @@ fn spoken_field(app: &App, host: &Host, record: &Record, field: Field) -> String
     let value = match field {
         Field::Address | Field::UploadDir => or(text_of(app, record, field), "empty"),
         Field::User => or(text_of(app, record, field), FROM_CONFIG),
-        Field::Port => or(text_of(app, record, field), "22"),
+        Field::Port => or(text_of(app, record, field), &unset_port(app, record)),
         Field::Through => {
             let hops: Vec<String> = record.hops().iter().map(|h| hop_name(app, h)).collect();
             or(hops.join(", "), "none")

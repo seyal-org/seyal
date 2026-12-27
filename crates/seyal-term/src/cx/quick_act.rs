@@ -48,18 +48,24 @@ fn open(app: &mut App, name: &str, params: Value) -> bool {
 }
 
 /// The worker's answer to a Kubernetes pane the card asked for.
-pub(super) fn opened_kube(app: &mut App, name: &str, value: &Value) {
+pub(super) fn opened_kube(app: &mut App, name: &str, value: &Value, card_up: bool) {
     match value.get("error") {
-        Some(error) => refused(
-            app,
-            &ErrorBody::new(
-                error["code"].as_str().unwrap_or_default(),
-                error["message"].as_str().unwrap_or_default(),
-            ),
-        ),
+        Some(error) => {
+            let code = error["code"].as_str().unwrap_or_default();
+            let message = error["message"].as_str().unwrap_or_default();
+            if card_up {
+                refused(app, &ErrorBody::new(code, message));
+            } else {
+                let message = super::super::panels::plain(message, 200);
+                app.fail(name, code, &message);
+            }
+        }
         None => {
             app.result = None;
-            app.cx_close();
+            // Only the card that asked is closed for it.
+            if card_up {
+                app.cx_close();
+            }
             app.after_action(name, value);
             app.refresh_layout();
         }
@@ -114,6 +120,7 @@ pub(super) fn recent_pane(app: &App, panes: &[String]) -> Option<String> {
 
 pub(super) fn connect(app: &mut App, target: &Target, how: How) {
     app.cx.quick.error = None;
+    let target = &flow::placed_target(app, target, how);
     if flow::activate(app, target) {
         return;
     }
@@ -159,11 +166,13 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
             }
             // It runs kubectl, so it goes to the worker; a second press asks nothing more. The
             // card stays up for the answer, while the palette closes and a failure is a notice.
-            if app.cx.quick.opening_kube.is_some() {
+            // Another choice made after that card closed is asked like any other.
+            let on_card = app.overlay == Overlay::QuickConnect;
+            if on_card && app.cx.quick.opening_kube.is_some() {
                 return;
             }
             let n = super::super::requests::next();
-            app.cx.quick.opening_kube = (app.overlay == Overlay::QuickConnect).then_some(n);
+            app.cx.quick.opening_kube = on_card.then_some(n);
             let asked = super::super::requests::tag("quick-kube", n);
             super::launch_asked(app, "kube.open_pane", params, asked);
         }
@@ -247,7 +256,10 @@ pub(super) fn press_button(app: &mut App, target: &Target, button: Button) {
                 .filter(|pane| app.panels.rows.iter().any(|row| row.pane == *pane));
             match (button, ended) {
                 (Button::Retry, Some(pane)) => {
-                    if open(app, "remote.reopen_session", json!({"pane": pane})) {
+                    // What is typed for the host is saved first, or nothing is started.
+                    if super::super::panel::settle(app, id)
+                        && open(app, "remote.reopen_session", json!({"pane": pane}))
+                    {
                         focus_pane(app, &pane);
                     }
                 }

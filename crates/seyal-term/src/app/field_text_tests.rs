@@ -408,3 +408,37 @@ fn a_command_search_with_another_space_between_words_finds_no_command() {
     app.refilter_now();
     assert!(app.filtered.iter().any(|r| r["title"] == "New Tab"));
 }
+
+/// A number field takes a pasted number whole, or refuses the line: never its digits alone.
+#[test]
+fn a_number_field_takes_a_pasted_number_or_nothing() {
+    let number = Control::Number {
+        min: Some(1.0),
+        max: Some(65535.0),
+        integer: true,
+    };
+    for (text, want) in [
+        ("80:80", ""),
+        ("22 22", ""),
+        ("8O80", ""),
+        (" 8080 ", "8080"),
+    ] {
+        let fields = vec![Field::new("listen_port", "Port", number.clone())];
+        let mut form = Form::new("forward.rule_add", "T", "Run", fields);
+        form.key(FormKey::Paste(text.to_owned()));
+        assert_eq!(form.fields[0].text, want, "{text:?}");
+        assert_eq!(form.fields[0].error.is_some(), want.is_empty(), "{text:?}");
+    }
+}
+
+/// An open setting field's refusal names the unit its limit is in.
+#[test]
+fn an_open_setting_fields_limit_is_said_in_its_own_unit() {
+    use crate::app::settings_sheet::Target;
+    let mut app = app();
+    app.open_settings(None);
+    app.settings_activate(Target::Text("shell.program".into()));
+    app.settings_text(&"é".repeat(600));
+    let said = app.notices.latest().expect("refused").text.clone();
+    assert!(said.contains("1024 bytes"), "{said}");
+}

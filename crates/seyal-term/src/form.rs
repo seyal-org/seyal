@@ -274,6 +274,8 @@ const MAX_PASTE: usize = 1024;
 pub(crate) const PASTE_ONE: &str = "Paste one command at a time";
 /// Several lines in any other field.
 pub(crate) const PASTE_LINE: &str = "Paste one line at a time";
+/// A paste into a number field that holds anything else.
+pub(crate) const PASTE_NUMBER: &str = "Paste a number only";
 /// Why a line that would be run or saved is not taken: cleaning it would change it.
 pub(crate) const UNSHOWN_TEXT: &str = "It holds characters that cannot be shown";
 pub(crate) const TOO_LONG_PASTE: &str =
@@ -547,7 +549,16 @@ impl Form {
                         } else {
                             field.text.chars().count()
                         };
-                        let why = match line(&text) {
+                        let number = matches!(field.control, Control::Number { .. });
+                        let why = match line(&text).and_then(|line| {
+                            // A number goes in as pasted, never as the digits found in it.
+                            if !number {
+                                return Ok(line);
+                            }
+                            let line = trim_spaces(&line).to_owned();
+                            let digit = |c: char| c.is_ascii_digit() || matches!(c, '-' | '.');
+                            line.chars().all(digit).then_some(line).ok_or(PASTE_NUMBER)
+                        }) {
                             Err(why) => why,
                             Ok(line) if held + line.chars().count() > MAX_PASTE => TOO_LONG_PASTE,
                             Ok(line) => return self.put(at, FormKey::Paste(line)),

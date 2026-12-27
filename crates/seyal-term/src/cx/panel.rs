@@ -278,6 +278,12 @@ fn commit(app: &mut App, host: &str, field: Field) {
         return;
     }
     let text = draft.text.clone();
+    // Tags typed with commas are each their own, however they got there.
+    if field == Field::Tags && text.contains(',') {
+        let parts: Vec<&str> = text.split(',').collect();
+        add_tags(app, host, &parts, "");
+        return;
+    }
     let Some(record) = view::record(app, host).cloned() else {
         return;
     };
@@ -322,6 +328,14 @@ pub(in crate::app) fn settle(app: &mut App, host: &str) -> bool {
         if let Some(show) = Show::parse(&json!({"view": "manage", "host_id": host})) {
             app.cx_show(show);
         }
+    }
+    // Where what was typed can be seen and changed: a host that follows the SSH config is
+    // edited here from now, and the upload folder is under More options.
+    if matches!(field, Field::User | Field::Port) {
+        app.cx.panel.unlocked.insert(host.to_owned());
+    }
+    if field == Field::UploadDir {
+        app.cx.panel.more = true;
     }
     switch_tab(app, 0);
     view::set_focus(app, Column::Panel);
@@ -881,21 +895,8 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     if field == Field::Tags && whole.contains(',') {
         // A comma adds what is before it, as Return does.
         let mut parts: Vec<&str> = whole.split(',').collect();
-        let rest = parts.pop().unwrap_or("").to_owned();
-        for part in parts {
-            let Some(record) = view::record(app, &host).cloned() else {
-                break;
-            };
-            typed(app, &record, field, part.to_owned());
-            commit(app, &host, field);
-            if app.cx.panel.drafts.get(&host, field).is_some() {
-                return true;
-            }
-        }
-        if let Some(record) = view::record(app, &host).cloned() {
-            app.cx.panel.caret = rest.chars().count();
-            typed(app, &record, field, rest);
-        }
+        let rest = parts.pop().unwrap_or("");
+        add_tags(app, &host, &parts, rest);
     } else {
         typed(app, &record, field, whole);
         if field == Field::Through {
@@ -904,6 +905,37 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
     }
     app.force_dirty = true;
     true
+}
+
+/// Adds `parts` as tags one by one, then keeps `rest` as typed. At the first one that is not
+/// added, it and all after it stay typed, with why.
+fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
+    let field = Field::Tags;
+    for (at, part) in parts.iter().enumerate() {
+        let Some(record) = view::record(app, host).cloned() else {
+            return;
+        };
+        typed(app, &record, field, (*part).to_owned());
+        commit(app, host, field);
+        let Some(draft) = app.cx.panel.drafts.get(host, field) else {
+            continue;
+        };
+        let why = draft.error.clone();
+        let mut left = parts[at..].join(",");
+        if !rest.is_empty() {
+            left = format!("{left},{rest}");
+        }
+        app.cx.panel.caret = left.chars().count();
+        app.cx.panel.drafts.set(host, field, left);
+        if let Some(why) = why {
+            app.cx.panel.drafts.refuse(host, field, why);
+        }
+        return;
+    }
+    if let Some(record) = view::record(app, host).cloned() {
+        app.cx.panel.caret = rest.chars().count();
+        typed(app, &record, field, rest.to_owned());
+    }
 }
 
 // ---------------------------------------------------------------- pointer
@@ -956,6 +988,7 @@ pub(super) fn hover(app: &mut App) {
 /// The wheel over the panel. True when it was the panel's.
 pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
     if app.cx.panel.menu.is_some() {
+        menu::wheel(app, delta);
         return true;
     }
     let point = app.logical_pointer();

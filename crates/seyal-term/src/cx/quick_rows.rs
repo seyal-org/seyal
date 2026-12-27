@@ -583,6 +583,12 @@ fn address_rows(data: &Data, query: &str, read: &Read, out: &mut Vec<Item>) {
         Read::Refused(why) if !out.iter().any(|i| matches!(i, Item::Row(_))) => {
             out.push(Item::Message(why.clone()));
         }
+        // Left out as a likely shell command: said, or Return is dead with no reason.
+        Read::Is(a) if stray(a) && !out.iter().any(|i| matches!(i, Item::Row(_))) => {
+            out.push(Item::Message(format!(
+                "Nothing matches. To run it, start with ssh: ssh {query}"
+            )));
+        }
         _ => {}
     }
 }

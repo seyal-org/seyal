@@ -982,3 +982,96 @@ fn a_forward_is_not_turned_on_over_an_unsaved_field() {
         launched(&app)
     );
 }
+
+/// A read of one host's forwards that fails never leaves another's rules on show or in reach.
+#[test]
+fn a_failed_read_of_forwards_shows_and_runs_no_other_hosts_rules() {
+    let rules = json!([{"rule_id": "r1", "kind": "local", "listen_port": 8080,
+        "target_host": "10.0.4.50", "target_port": 80, "label": "Admin page", "state": "closed"}]);
+    let mut app = palette_with(hosts(&saved()).with("forward.rule_list", rules));
+    typing(&mut app, "forward ");
+    select(&mut app, "orders-db");
+    key(&mut app, NamedKey::Enter);
+    assert!(titles(&app).contains(&"Admin page".to_owned()));
+    key(&mut app, NamedKey::Backspace);
+    let busy = seyal_protocol::ErrorBody::new("busy", "the service is busy");
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies.insert("forward.rule_list".into(), Err(busy));
+    select(&mut app, "orders-api-1");
+    key(&mut app, NamedKey::Enter);
+    assert_eq!(pills(&app), ["Forward \u{203a}", "orders-api-1 \u{203a}"]);
+    let drawn = palette_drawn(&app);
+    let shown = titles(&app);
+    assert!(!shown.contains(&"Admin page".to_owned()), "{shown:?}");
+    assert!(
+        !drawn.iter().any(|t| t.contains("No saved forwards")),
+        "{drawn:?}"
+    );
+    assert!(
+        drawn.iter().any(|t| t.contains("the service is busy")),
+        "{drawn:?}"
+    );
+    key(&mut app, NamedKey::Enter);
+    assert!(
+        !launched(&app)
+            .iter()
+            .any(|(name, _)| name == "forward.open")
+    );
+}
+
+/// The keys an action list shows for New Tab and Split Right work there.
+#[test]
+fn command_and_option_return_at_a_hosts_actions_open_a_new_tab_or_a_split() {
+    for (mods, placement) in [(primary_mod(), "new_tab"), (ModifiersState::ALT, "split")] {
+        let mut app = palette_with(hosts(&saved()).with("actions.search", host_menu()));
+        app.panels
+            .rows
+            .append(&mut crate::app::panels::pane_rows(&json!({"rows": [
+                {"pane": "p9", "session": "s9", "title": "t", "tab": "t9",
+                 "host": "ops@orders-db.example",
+                 "saved_host": {"id": "h1", "label": "orders-db",
+                     "endpoint": "ops@orders-db.example"}}]})));
+        typing(&mut app, "ssh ");
+        select(&mut app, "orders-db");
+        key(&mut app, NamedKey::Tab);
+        assert_eq!(titles(&app)[0], "Go to Pane", "{:?}", titles(&app));
+        key_of(&mut app, WinitKey::Named(NamedKey::Enter), None, mods);
+        let opened: Vec<&Value> = launched(&app)
+            .iter()
+            .chain(sent(&app))
+            .filter(|(name, _)| name == "remote.open_session")
+            .map(|(_, params)| params)
+            .collect();
+        assert_eq!(opened.len(), 1, "{placement}: {:?}", sent(&app));
+        assert_eq!(opened[0]["placement"], placement);
+    }
+}
+
+/// Contexts that are not listed are said to be, and a failed search for a host's actions says why.
+#[test]
+fn what_the_contexts_pill_and_a_hosts_actions_leave_out_is_said() {
+    let contexts = json!({"contexts": [{"name": "dev", "namespace": "default"}], "omitted": 44});
+    let mut app = palette_with(hosts(&saved()));
+    typing(&mut app, "kube ");
+    app.cx_answered("kube.contexts", &contexts);
+    app.settle_palette();
+    let drawn = palette_drawn(&app);
+    assert!(
+        drawn.iter().any(|t| t.contains("44 more")),
+        "{:?} {drawn:?}",
+        titles(&app)
+    );
+
+    let busy = seyal_protocol::ErrorBody::new("busy", "the service is busy");
+    let mut stub = hosts(&saved());
+    stub.replies.insert("actions.search".into(), Err(busy));
+    let mut app = palette_with(stub);
+    typing(&mut app, "ssh ");
+    select(&mut app, "orders-db");
+    key(&mut app, NamedKey::Tab);
+    let said = app.notices.latest().map(|n| n.text.clone());
+    assert!(
+        said.as_deref().is_some_and(|t| t.contains("busy")),
+        "{said:?}"
+    );
+}

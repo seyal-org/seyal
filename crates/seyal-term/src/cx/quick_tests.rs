@@ -573,6 +573,28 @@ fn ended_box() -> Stub {
     )])
 }
 
+/// Retry into the pane the ssh ended in saves what is typed for the host first, or does not run.
+#[test]
+fn retry_into_an_ended_pane_stops_over_an_unsaved_field() {
+    use crate::app::cx::panel::fields::Field;
+    let mut app = opened_with(ended_box());
+    app.panels
+        .rows
+        .append(&mut panels::pane_rows(&json!({"rows": [
+        {"pane": "p3", "session": "s3", "title": "t", "host": "ops@gpu-box.example",
+         "saved_host": {"id": "h1", "label": "gpu-box", "endpoint": "ops@gpu-box.example"},
+         "ended": {"reason": "no_answer", "at_ms": 1, "host_id": "h1"}}]})));
+    app.cx.panel.drafts.set("h1", Field::Port, "70000".into());
+    named(&mut app, NamedKey::Tab);
+    enter(&mut app, ModifiersState::empty());
+    assert!(
+        acts(&app).iter().all(|(n, _)| n == "connections.show"),
+        "{:?}",
+        acts(&app)
+    );
+    assert!(app.overlay != Overlay::None, "the field is come back to");
+}
+
 #[test]
 fn retry_and_show_output_on_an_ended_host() {
     let line = "ssh ended 2 minutes ago. Likely no answer.";
@@ -663,4 +685,65 @@ fn no_part_of_a_long_reading_is_left_out_on_a_narrow_card() {
             .iter()
             .any(|r| r.1.contains("through ops@bastion.internal.example"))
     );
+}
+
+/// A Kubernetes pane asked for by a card that was closed meanwhile: its failure is said in the
+/// window, its success closes nothing else, and another context chosen meanwhile still opens.
+#[test]
+fn a_kubernetes_answer_after_the_card_closed_is_said_and_closes_nothing() {
+    let asked_for = || {
+        let mut app = opened_with(Stub::default());
+        answer(
+            &mut app,
+            "kube.contexts",
+            json!({"contexts": [], "recent": [
+                {"context": "staging-eu", "namespace": "payments", "last_ms": 5}]}),
+        );
+        enter(&mut app, ModifiersState::empty());
+        assert!(launched(&app).iter().any(|(n, _)| n == "kube.open_pane"));
+        let n = app.cx.quick.opening_kube.expect("under way");
+        app.cx_close();
+        (app, crate::app::cx::requests::tag("quick-kube", n))
+    };
+    let (mut app, tag) = asked_for();
+    let mut refused = json!({"error": {"code": "denied", "message": "no kubectl"}});
+    crate::app::cx::requests::attach(&mut refused, &tag);
+    assert!(app.cx_answered("kube.open_pane", &refused));
+    assert!(
+        app.notices
+            .latest()
+            .is_some_and(|n| n.text.to_lowercase().contains("no kubectl")),
+        "{:?}",
+        app.notices.latest().map(|n| n.text.clone())
+    );
+    // The palette's own choice of another context is asked, though the first is still out.
+    let (mut app, _) = asked_for();
+    app.set_overlay(Overlay::Palette);
+    let other = Target::Kube {
+        context: "dev".into(),
+        namespace: None,
+    };
+    act::connect(&mut app, &other, How::Return);
+    let asked = launched(&app);
+    assert_eq!(
+        asked.iter().filter(|(n, _)| n == "kube.open_pane").count(),
+        2,
+        "{asked:?}"
+    );
+    // What is up by now stays up.
+    let (mut app, tag) = asked_for();
+    app.cx_show(Show {
+        view: View::Manage,
+        host_id: None,
+        page: None,
+        tab: None,
+        group: None,
+        new_host: false,
+        text: None,
+        refused: None,
+    });
+    let mut opened = json!({"pane": "p7"});
+    crate::app::cx::requests::attach(&mut opened, &tag);
+    assert!(app.cx_answered("kube.open_pane", &opened));
+    assert_eq!(app.overlay, Overlay::ConnectionsView);
 }

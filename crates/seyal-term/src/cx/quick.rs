@@ -612,12 +612,20 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     let state = &mut app.cx.quick;
     match name {
         "kube.open_pane"
-            if state
-                .opening_kube
-                .is_some_and(|n| super::requests::answers(value, "quick-kube", n)) =>
+            if super::requests::asked(value)["owner"] == "quick-kube"
+                || state
+                    .opening_kube
+                    .is_some_and(|n| super::requests::answers(value, "quick-kube", n)) =>
         {
-            state.opening_kube = None;
-            act::opened_kube(app, name, value);
+            // The card that asked may be gone by now: then the window says how it went.
+            let waiting = state
+                .opening_kube
+                .is_some_and(|n| super::requests::answers(value, "quick-kube", n));
+            let up = waiting && app.overlay == Overlay::QuickConnect;
+            if waiting {
+                state.opening_kube = None;
+            }
+            act::opened_kube(app, name, value, up);
         }
         "kube.contexts" if state.awaiting_contexts => {
             state.awaiting_contexts = false;

@@ -520,3 +520,14 @@ fn a_saved_host_chip_counts_destinations_on_the_hosts_machine() {
     let agents = menu(&app).items.iter().find(|i| i.label == "Agent Access");
     assert_eq!(agents.expect("listed").right, "2");
 }
+
+/// An overlay opened by another route closes the chip's menu for good.
+#[test]
+fn another_overlay_closes_the_chip_menu() {
+    let (mut app, host) = window();
+    saved(&mut app, &host);
+    assert!(press_chip(&mut app));
+    app.set_overlay(Overlay::Palette);
+    app.set_overlay(Overlay::None);
+    assert!(!app.chip_menu_open());
+}

@@ -746,7 +746,8 @@ impl App {
             sheet.binding_filter.push_str(&clean);
         } else if let Some((_, buffer)) = &mut sheet.editing {
             if buffer.len() + clean.len() > 1024 {
-                return self.failed("Not added", crate::app::form::TOO_LONG_PASTE);
+                // The limit is in bytes, so the refusal says bytes.
+                return self.failed("Not added", "A value here holds at most 1024 bytes");
             }
             buffer.push_str(&clean);
         } else if sheet.popup.is_none() && sheet.focus == Target::Search {

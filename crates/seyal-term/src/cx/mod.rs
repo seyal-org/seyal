@@ -947,21 +947,10 @@ impl App {
         self.recovery_click(&pane, (point[0], point[1]))
     }
 
-    /// Each visible pane's card, over its text. A tile under a floating pane draws none.
+    /// Each visible pane's card, over its text; `recovery_shown` says which.
     pub(super) fn recovery_draw_all(&self, scene: &mut UiScene, geometry: &Geometry) {
         for view in &self.views {
-            let body = geometry.view(view).content;
-            let covered = !view.floating
-                && self.views.iter().filter(|over| over.floating).any(|over| {
-                    let [x, y, w, h] = geometry.view(over).card;
-                    body[0] < x + w
-                        && body[0] + body[2] > x
-                        && body[1] < y + h
-                        && body[1] + body[3] > y
-                });
-            if !covered {
-                self.recovery_draw(scene, &view.pane, body);
-            }
+            self.recovery_draw(scene, &view.pane, geometry.view(view).content);
         }
     }
 }

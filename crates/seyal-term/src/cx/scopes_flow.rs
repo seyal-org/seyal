@@ -244,6 +244,12 @@ pub(super) fn level_items(app: &App, level: &Level) -> Option<Vec<Item>> {
                 problem => {
                     let mut list =
                         scopes::context_items(listed, &app.cx.quick.data.contexts, query);
+                    // Never an empty end where there is more than is listed.
+                    let left = app.scopes.contexts_left_out;
+                    if left > 0 {
+                        let words = format!("{left} more contexts are not listed here");
+                        list.push(Item::Message(words));
+                    }
                     list.extend(problem.clone().map(Item::Message));
                     list
                 }
@@ -269,7 +275,10 @@ pub(super) fn level_items(app: &App, level: &Level) -> Option<Vec<Item>> {
                 .collect();
             scopes::namespace_items(context, default, &recent, query)
         }
-        Level::ForwardPort { .. } => scopes::forward_items(&app.scopes.rules, query),
+        Level::ForwardPort { .. } => {
+            let problem = app.scopes.rules_problem.as_deref();
+            scopes::forward_items(&app.scopes.rules, problem, query)
+        }
     })
 }
 
@@ -525,8 +534,13 @@ pub(super) fn open_host_actions(app: &mut App, id: &str, label: &str) {
     let mut context = app.palette_scope();
     context["host_id"] = json!(id);
     let asked = json!({"row": "host", "context": context, "limit": 20});
-    let Ok(reply) = call(app, "actions.search", asked) else {
-        return;
+    let reply = match call(app, "actions.search", asked) {
+        Ok(reply) => reply,
+        Err(e) => {
+            let why = super::super::unread("what this host can do", &e);
+            app.failed("Couldn\u{2019}t open the actions", why);
+            return;
+        }
     };
     let subject = Subject {
         kind: "host".into(),
@@ -583,6 +597,9 @@ fn open_forward(app: &mut App, id: &str) {
     else {
         return;
     };
+    // Never another host's rules under this one, whether or not the read answers.
+    app.scopes.rules.clear();
+    app.scopes.rules_problem = None;
     read_rules(app, id);
     let level = Level::ForwardPort {
         host_id: id.to_owned(),
@@ -593,9 +610,13 @@ fn open_forward(app: &mut App, id: &str) {
 
 fn read_rules(app: &mut App, host: &str) {
     match call(app, "forward.rule_list", json!({"host_id": host})) {
-        Ok(reply) => app.scopes.rules = scopes::rules_from(&reply),
+        Ok(reply) => {
+            app.scopes.rules = scopes::rules_from(&reply);
+            app.scopes.rules_problem = None;
+        }
         Err(e) => {
             let why = super::super::unread("the saved forwards", &e);
+            app.scopes.rules_problem = Some(why.clone());
             app.failed("Couldn\u{2019}t list the forwards", why);
         }
     }
@@ -710,6 +731,17 @@ fn new_forward(app: &mut App, there: u16) {
 
 /// Runs a row that only a pill or the offer of one lists. False for a row that connects, which
 /// Quick Connect's own code does.
+/// What a Return means here with `how` held: at a host's actions, `⌘⏎` and `⌥⏎` open the host in
+/// a new tab or beside the pane, whichever row is lit, as the keys shown there say.
+pub(super) fn placed_target(app: &App, target: &Target, how: How) -> Target {
+    match app.scopes.pills.level() {
+        Some(Level::HostActions { host_id, .. }) if how != How::Return => {
+            Target::Host(host_id.clone())
+        }
+        _ => target.clone(),
+    }
+}
+
 pub(super) fn activate(app: &mut App, target: &Target) -> bool {
     match target {
         // Nothing connects: the address is the person's to run or change.
@@ -788,6 +820,7 @@ pub(super) fn activate(app: &mut App, target: &Target) -> bool {
 /// A press on a row in the palette: what Quick Connect does with it, and the palette closes when
 /// that did something.
 fn run_in_palette(app: &mut App, target: &Target, how: How) {
+    let target = &placed_target(app, target, how);
     // A remembered line that only fills the field, already in it: the card has the row that
     // connects what is typed.
     if let Target::Fill { text, .. } = target
@@ -1347,6 +1380,7 @@ impl App {
             match value["error"]["message"].as_str() {
                 None => {
                     self.scopes.contexts = Some(scopes::contexts_from(value));
+                    self.scopes.contexts_left_out = scopes::contexts_left_out(value);
                     self.scopes.contexts_problem = None;
                 }
                 // What was listed stays; entering the level again reads them again.

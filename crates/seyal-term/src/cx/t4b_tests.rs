@@ -935,3 +935,30 @@ fn a_test_says_only_what_ssh_verified() {
         assert!(!only_ok.contains("known_hosts"), "{only_ok}");
     }
 }
+
+/// The wheel reaches every row of a long pick list of New Host.
+#[test]
+fn the_wheel_scrolls_a_long_pick_list_of_new_host() {
+    let mut hosts = fleet_hosts();
+    for i in 0..30 {
+        let mut row = hosts[1].clone();
+        row["host_id"] = json!(format!("g{i}"));
+        row["label"] = json!(format!("extra-{i:02}"));
+        row["group"] = json!(format!("group-{i:02}"));
+        hosts.push(row);
+    }
+    let mut app = form(stub_with(hosts), None);
+    press(&mut app, Ctl::More);
+    press(&mut app, Ctl::Group);
+    assert!(!says(&app, "group-29"), "{:?}", drawn(&app));
+    let [x, y, w, h] = rect_of(&app, Ctl::Group).expect("the box");
+    app.pointer = (
+        f64::from((x + w * 0.5) * app.scale),
+        f64::from((y + h + 30.0) * app.scale),
+    );
+    crate::app::cx::view::wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -60.0),
+    );
+    assert!(says(&app, "group-29"), "{:?}", drawn(&app));
+}
