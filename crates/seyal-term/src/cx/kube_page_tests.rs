@@ -620,6 +620,10 @@ fn a_context_is_listed_whatever_the_case_and_a_look_alike_is_not_chosen_for_it()
         Some("a")
     );
     app.cx.view.query = "kiosk".into();
-    assert!(said(&app).iter().any(|r| r.starts_with("\u{212a}iosk")));
+    assert!(!said(&app).iter().any(|r| r.starts_with("\u{212a}iosk")));
+    assert!(selected(&app).is_none());
+    // And a Kelvin sign typed is not the `k` of a name.
+    let mut app = app_with(json!({"contexts": [{"name": "kiosk", "cluster": "a"}]}));
+    app.cx.view.query = "\u{212a}iosk".into();
     assert!(selected(&app).is_none());
 }

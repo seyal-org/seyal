@@ -468,11 +468,11 @@ pub(super) fn filtered_options(
     s: &Setting,
     filter: &str,
 ) -> Vec<(Value, String)> {
-    let q = crate::app::form::trim_spaces(filter).to_lowercase();
+    let q = crate::app::form::fold(crate::app::form::trim_spaces(filter));
     sheet
         .select_options(s)
         .into_iter()
-        .filter(|(_, label)| q.is_empty() || label.to_lowercase().contains(&q))
+        .filter(|(_, label)| q.is_empty() || crate::app::form::fold(label).contains(&q))
         .collect()
 }
 

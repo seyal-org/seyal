@@ -323,46 +323,39 @@ pub(crate) fn trim_spaces(text: &str) -> &str {
     text.trim_matches(' ')
 }
 
-/// Whether a typed query may select a row by itself. Not when cleaning would change it, when a
-/// space other than a plain one is at an end, or when it holds a letter beyond ASCII that
-/// lowercasing turns into an ASCII one: each only looks like another text.
-pub(crate) fn may_choose(query: &str) -> bool {
-    let text = trim_spaces(query);
-    !crate::app::text_safe::needs_clean(query)
-        && text.trim() == text
-        && !text.chars().any(lowers_to_ascii)
+/// `text` as a typed query and a row are compared: lower case in any script, except that a
+/// letter beyond ASCII whose lower case is or holds an ASCII one (the Kelvin sign, a dotted
+/// capital I) stays itself, so it is only ever equal to itself. Words are then parted by plain
+/// spaces only, and any other space is a character like any other.
+pub(crate) fn fold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if folds_to_ascii(c) {
+            out.push(c);
+        } else {
+            out.extend(c.to_lowercase());
+        }
+    }
+    out
 }
 
-/// A letter beyond ASCII that lowercasing turns into an ASCII one (the Kelvin sign, a dotted
-/// capital I).
-fn lowers_to_ascii(c: char) -> bool {
+fn folds_to_ascii(c: char) -> bool {
     !c.is_ascii() && c.to_lowercase().any(|l| l.is_ascii())
 }
 
-/// Whether `query` is found in the `fields` of a row only by reading such a letter of theirs as
-/// the ASCII one. Such a row is listed and never selected by itself.
-pub(crate) fn only_looks_alike(fields: &[&str], query: &str) -> bool {
-    if !fields
-        .iter()
-        .any(|field| field.chars().any(lowers_to_ascii))
-    {
-        return false;
+/// Whether a row ranked by Core's own search stays listed for `query`. Core folds and parts
+/// words its own way: where that could differ, this window's comparison has to find it too.
+pub(crate) fn also_found(row: &serde_json::Value, query: &str) -> bool {
+    let differs = |c: char| !c.is_ascii() && (c.is_whitespace() || folds_to_ascii(c));
+    if !query.chars().any(differs) {
+        return true;
     }
-    let folded = |text: &str| -> String {
-        text.chars()
-            .flat_map(|c| {
-                if lowers_to_ascii(c) {
-                    vec![c]
-                } else {
-                    c.to_lowercase().collect()
-                }
-            })
-            .collect()
-    };
-    let row = folded(&fields.join(" "));
-    !folded(trim_spaces(query))
+    let fields = row.as_object().into_iter().flatten();
+    let words: Vec<&str> = fields.filter_map(|(_, value)| value.as_str()).collect();
+    let words = fold(&words.join(" "));
+    fold(trim_spaces(query))
         .split(' ')
-        .all(|word| row.contains(word))
+        .all(|word| words.contains(word))
 }
 
 /// The first line of `text`, at most `max` characters (never cut inside a character), with

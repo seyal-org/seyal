@@ -33,7 +33,7 @@ pub(in crate::app) struct SessionHit {
 
 /// The tabs the list shows: the active workspace's, narrowed by the filter (name, path, program).
 pub(in crate::app) fn filtered_tabs(app: &App) -> Vec<TabEntry> {
-    let query = crate::app::form::trim_spaces(&app.query).to_lowercase();
+    let query = crate::app::form::fold(crate::app::form::trim_spaces(&app.query));
     tab_jump::tabs(app, false)
         .into_iter()
         .filter(|tab| tab.matches(&query))
@@ -189,8 +189,7 @@ pub(in crate::app) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f
     }
     // With the pointer on the footer the footer holds the lens, not the keyboard's row.
     let footer_hot = contains(layout.footer, app.logical_pointer());
-    // Past the last row nothing is chosen, and no row is lit.
-    let selected = app.selected;
+    let selected = app.selected.min(layout.tabs.len().saturating_sub(1));
     for (index, rect) in &layout.rows {
         let tab = &layout.tabs[*index];
         let lit = *index == selected && !footer_hot;

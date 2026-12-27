@@ -3,7 +3,7 @@ use serde_json::Value;
 /// A typed query without what is only decoration: "..." is the ellipsis a title ends in, and
 /// trailing punctuation is dropped, so "settings..." means "settings".
 pub(super) fn normalize(text: &str) -> String {
-    text.to_lowercase()
+    crate::app::form::fold(text)
         .replace("...", "\u{2026}")
         .trim_end_matches(|c: char| {
             c == ' ' || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?')
@@ -41,8 +41,8 @@ pub(super) fn action_matches(action: &Value, query: &str) -> bool {
         action["name"].as_str().unwrap_or(""),
         action["description"].as_str().unwrap_or(""),
         action["keywords"].as_str().unwrap_or("")
-    )
-    .to_lowercase();
+    );
+    let text = crate::app::form::fold(&text);
     let mut chars = text.chars();
     query
         .chars()
@@ -61,7 +61,7 @@ fn words(text: &str) -> String {
 /// letters in order anywhere; `None` when it does not match at all. The palette ranks command
 /// names with it.
 pub(super) fn text_rank(text: &str, query: &str, query_words: &str) -> Option<u8> {
-    let text = text.to_lowercase();
+    let text = crate::app::form::fold(text);
     let text_words = words(&text);
     if text == query {
         Some(0)
@@ -85,7 +85,7 @@ fn action_rank(action: &Value, query: &str, query_words: &str) -> u8 {
         return 0;
     }
     let name = action["name"].as_str().unwrap_or("");
-    let description = action["description"].as_str().unwrap_or("").to_lowercase();
+    let description = crate::app::form::fold(action["description"].as_str().unwrap_or(""));
     if let Some(rank) = text_rank(name, query, query_words).filter(|rank| *rank <= 3) {
         rank
     } else if description.contains(query) {

@@ -162,10 +162,8 @@ fn the_connections_search_lists_every_case_and_opens_no_look_alike() {
     ] {
         let mut app = opened_with(stub_with(all.clone()));
         app.cx_text(typed);
-        assert!(
-            spoken_rows(&app).iter().any(|r| r.starts_with(listed)),
-            "{typed}"
-        );
+        let shown = spoken_rows(&app).iter().any(|r| r.starts_with(listed));
+        assert_eq!(shown, opens, "{typed}");
         press_key(
             &mut app,
             ModifiersState::empty(),

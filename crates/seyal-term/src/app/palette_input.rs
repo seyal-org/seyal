@@ -38,7 +38,7 @@ impl App {
 
     /// Rows only this window can run, matching `query`.
     fn local_palette_rows(&self, query: &str) -> Vec<Value> {
-        let lowered = query.to_lowercase();
+        let lowered = form::fold(query);
         let mut rows: Vec<Value> = self
             .palette_extras()
             .into_iter()
@@ -247,6 +247,7 @@ impl App {
             .palette_raw
             .iter()
             .flat_map(|r| palette_rows::rows_from_search(r, mac, &claimed))
+            .filter(|row| form::also_found(row, &query))
             .collect();
         // Advanced rows fetched only because they are favorites; `arrange` lists them there.
         for extra in reply["favorite_rows"]["results"]
@@ -254,7 +255,8 @@ impl App {
             .into_iter()
             .flatten()
         {
-            for row in palette_rows::rows_from_search(extra, mac, &claimed) {
+            let found = palette_rows::rows_from_search(extra, mac, &claimed);
+            for row in found.into_iter().filter(|r| form::also_found(r, &query)) {
                 let key = palette_rows::key_of(&row);
                 if self.palette_favorites.iter().any(|f| f == key)
                     && !rows.iter().any(|r| palette_rows::key_of(r) == key)
@@ -321,13 +323,13 @@ impl App {
         if let Some(at) = reselect {
             self.selected = at;
         } else if !keep {
-            self.selected = palette_rows::default_for(&rows, &self.query);
+            self.selected = palette_rows::first_selectable(&rows);
         }
-        // Nothing is picked for a search cut short, nor for one that only looks like another.
+        // Nothing is picked for a search cut short, nor for one that cleaning would change.
         if [&self.scopes.unselected, &self.scopes.untold]
             .iter()
             .any(|query| query.as_deref() == Some(self.query.as_str()))
-            || !form::may_choose(&self.query)
+            || crate::app::text_safe::needs_clean(&self.query)
         {
             self.selected = rows.len();
         }

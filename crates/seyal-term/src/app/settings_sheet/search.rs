@@ -88,8 +88,8 @@ impl SettingsSheet {
         }
         // A command whose own name holds the query comes first (the Agent status switch for
         // "agent status"); the rest keep the catalogue's order.
-        let q = crate::app::form::trim_spaces(query).to_lowercase();
-        out.sort_by_key(|f| !f.title.to_lowercase().contains(&q));
+        let q = crate::app::form::fold(crate::app::form::trim_spaces(query));
+        out.sort_by_key(|f| !crate::app::form::fold(&f.title).contains(&q));
         out
     }
 }

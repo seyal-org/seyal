@@ -714,7 +714,7 @@ fn a_text_that_only_looks_like_a_name_picks_nothing() {
 }
 
 #[test]
-fn a_host_is_listed_whatever_the_case_and_a_look_alike_is_never_chosen_for_it() {
+fn a_host_is_listed_whatever_the_case_and_never_for_a_look_alike() {
     let list = [
         host("h1", "\u{c4}rger", json!({"host": "a.example"})),
         host(
@@ -739,9 +739,48 @@ fn a_host_is_listed_whatever_the_case_and_a_look_alike_is_never_chosen_for_it() 
             );
             let target = Target::Host(id.into());
             let listed = rows::rows(&items(&app)).any(|(_, r)| r.target == target);
-            assert!(listed, "{typed} {pill}");
+            assert_eq!(listed, id != "h3", "{typed} {pill}");
             let chosen = default_of(&app) == Some(target);
             assert_eq!(chosen, id != "h3", "{typed} {pill}");
         }
+    }
+}
+
+/// A name with a dotted capital I is that name, typed exactly.
+#[test]
+fn an_exact_name_with_a_dotted_capital_is_chosen() {
+    let name = "\u{130}stanbul";
+    let list = [host("h1", name, json!({"host": "a.example"}))];
+    for pill in [false, true] {
+        let mut app = typed_into(hosts(&list), pill, name);
+        answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+        answer(
+            &mut app,
+            "kube.contexts",
+            json!({"contexts": [], "recent": []}),
+        );
+        assert_eq!(default_of(&app), Some(Target::Host("h1".into())), "{pill}");
+    }
+}
+
+/// A whole command line runs as typed, whatever letters or spaces it holds.
+#[test]
+fn a_command_line_runs_as_typed() {
+    for line in [
+        "ssh -p 22 ops@h.example\u{3000}",
+        "ssh -p 22 \u{212a}@h.example",
+    ] {
+        let mut app = opened_with(Stub::default());
+        type_in(&mut app, line);
+        answer(
+            &mut app,
+            "host.read_address",
+            json!({"kind": "command", "display": "ops@h.example", "user": "ops",
+                "host": "h.example", "port": 22}),
+        );
+        enter(&mut app, ModifiersState::empty());
+        let ran = acts(&app);
+        assert_eq!(ran.len(), 1, "{line:?}: {ran:?}");
+        assert_eq!(ran[0].1["text"], json!(line), "{line:?}");
     }
 }

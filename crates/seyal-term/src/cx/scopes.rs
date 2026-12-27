@@ -92,9 +92,9 @@ impl Scopes {
     /// `<word> <rest>` entered in one go: the pill and what stays in the field. A rest with
     /// options or several words is a command line, which is read as one and makes no pill.
     pub(in crate::app) fn split(&self, field: &str) -> Option<(Kind, String)> {
-        let (word, rest) = field.split_once(char::is_whitespace)?;
+        let (word, rest) = field.split_once(' ')?;
         let kind = self.lone(word)?;
-        let mut words = rest.split_whitespace();
+        let mut words = rest.split(' ').filter(|w| !w.is_empty());
         let first = words.next().unwrap_or("");
         if words.next().is_some() || first.starts_with('-') {
             return None;
@@ -232,8 +232,10 @@ fn item(row: Row) -> Item {
 
 /// Every word of `query` is somewhere in `text`.
 fn has_words(text: &str, query: &str) -> bool {
-    let text = text.to_lowercase();
-    query.split(' ').all(|w| text.contains(&w.to_lowercase()))
+    let text = crate::app::form::fold(text);
+    query
+        .split(' ')
+        .all(|w| text.contains(&crate::app::form::fold(w)))
 }
 
 // ---------------------------------------------------------------- one level in: a host

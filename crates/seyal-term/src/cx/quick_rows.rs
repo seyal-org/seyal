@@ -720,15 +720,6 @@ pub(in crate::app) fn default_row(
         }
         Decision::Wait(_) | Decision::Nothing => None,
         Decision::Search => rows(list)
-            // A row found only through a letter that looks like another is not chosen for it.
-            .filter(|(_, r)| {
-                let words = match &r.target {
-                    Target::Host(id) => data.hosts.iter().find(|h| h.id == *id).map(Host::words),
-                    _ => None,
-                };
-                let words = words.unwrap_or_else(|| vec![r.title.as_str()]);
-                !crate::app::form::only_looks_alike(&words, query)
-            })
             .find(|(_, r)| !matches!(&r.target, Target::Fill { text, .. } if text == query))
             .map(|(line, _)| line),
     }

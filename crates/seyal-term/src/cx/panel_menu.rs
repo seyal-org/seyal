@@ -263,12 +263,12 @@ fn hop_rows(app: &App, host: &Host) -> Vec<Row> {
         .panel
         .drafts
         .get(&host.id, Field::Through)
-        .map(|d| crate::app::form::trim_spaces(&d.text).to_lowercase())
+        .map(|d| crate::app::form::fold(crate::app::form::trim_spaces(&d.text)))
         .unwrap_or_default();
     let hops = record.hops();
     view::hosts(app)
         .into_iter()
-        .filter(|h| h.id != host.id && h.label.to_lowercase().starts_with(&typed))
+        .filter(|h| h.id != host.id && crate::app::form::fold(&h.label).starts_with(&typed))
         .filter(|h| !h.readdressed)
         .filter_map(|h| {
             let hop = hop_of(app, &h);

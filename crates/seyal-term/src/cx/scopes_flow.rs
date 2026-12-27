@@ -177,7 +177,7 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
         rows::Decision::Search => data
             .hosts
             .iter()
-            .any(|h| h.label.to_lowercase().starts_with(&query.to_lowercase())),
+            .any(|h| crate::app::form::fold(&h.label).starts_with(&crate::app::form::fold(&query))),
         _ => !as_typed,
     };
     let at = if leads {
@@ -361,7 +361,7 @@ fn read_commands(app: &mut App, query: &str) {
     let Ok(reply) = call(app, "actions.search", asked) else {
         return;
     };
-    let lowered = word.to_lowercase();
+    let lowered = crate::app::form::fold(word);
     let mut found = Vec::new();
     for result in reply["results"].as_array().into_iter().flatten() {
         let name = result["name"].as_str().unwrap_or("");
@@ -374,7 +374,7 @@ fn read_commands(app: &mut App, query: &str) {
             continue;
         };
         // Core's search is loose; a row here names the word or has it as a keyword.
-        let named = title.to_lowercase().contains(&lowered)
+        let named = crate::app::form::fold(title).contains(&lowered)
             || shown["keywords"]
                 .as_array()
                 .into_iter()

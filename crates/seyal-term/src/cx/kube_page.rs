@@ -267,7 +267,7 @@ fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTa
 
 /// The contexts the search leaves, in kubeconfig order.
 fn shown(app: &App) -> Vec<Context> {
-    let query = app.cx_view_query().to_lowercase();
+    let query = crate::app::form::fold(app.cx_view_query());
     let state = app.cx.kube.0.borrow();
     state
         .contexts
@@ -277,7 +277,7 @@ fn shown(app: &App) -> Vec<Context> {
             [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()]
                 .into_iter()
                 .flatten()
-                .any(|word| word.to_lowercase().contains(&query))
+                .any(|word| crate::app::form::fold(word).contains(&query))
         })
         .cloned()
         .collect()
@@ -325,16 +325,9 @@ fn selected(app: &App) -> Option<Context> {
                 close.next().filter(|_| close.next().is_none())
             })
         });
-    // One listed only through a letter that looks like another is not chosen for the search.
-    let query = app.cx_view_query();
-    let own = |c: &&Context| {
-        let words = [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()];
-        let words: Vec<&str> = words.into_iter().flatten().map(String::as_str).collect();
-        !crate::app::form::only_looks_alike(&words, query)
-    };
     found
-        .or_else(|| shown.iter().filter(own).find(|c| c.current))
-        .or_else(|| shown.iter().find(own))
+        .or_else(|| shown.iter().find(|c| c.current))
+        .or_else(|| shown.first())
         .cloned()
 }
 

@@ -761,36 +761,6 @@ impl App {
         }
         self.force_dirty = true;
     }
-    /// The tab or workspace picker's query changed from `asked`: a row listed only through a
-    /// letter that looks like another is not the one Return takes by itself.
-    pub(super) fn select_listed(&mut self, asked: &str) {
-        if self.query == asked {
-            return;
-        }
-        let query = self.query.clone();
-        let alike = |words: &[&str]| super::form::only_looks_alike(words, &query);
-        match self.overlay {
-            Overlay::Sessions => {
-                let tabs = super::filtered_session_tabs(self);
-                let first = tabs.iter().position(|t| {
-                    let more = [t.directory.as_deref(), t.process.as_deref()];
-                    let mut words = vec![t.title.as_str(), t.workspace.as_str()];
-                    words.extend(more.into_iter().flatten());
-                    !alike(&words)
-                });
-                self.selected = first.unwrap_or(tabs.len());
-            }
-            Overlay::Workspaces => {
-                let rows = super::workspaces::rows(self, self.chrome_colors());
-                let first = rows
-                    .iter()
-                    .position(|(_, entry)| entry.as_ref().is_none_or(|e| !alike(&[&e.name])));
-                self.selected = first.unwrap_or(rows.len());
-            }
-            _ => {}
-        }
-    }
-
     pub(super) fn refresh_search_results(&mut self) {
         // Nothing typed lists every pane, so the overlay is a way to jump before it is a search.
         if super::form::trim_spaces(&self.query).is_empty() {
@@ -802,25 +772,12 @@ impl App {
         }
         let response = self.call("session.search", json!({"query":self.query,"limit":100}));
         self.search_results = pane_search_results(response);
-        self.selected = if super::form::may_choose(&self.query) {
-            let at = self
-                .selected
-                .min(self.search_results.len().saturating_sub(1));
-            let alike = |result: &Value| {
-                let fields = result.as_object().into_iter().flatten();
-                let words: Vec<&str> = fields.filter_map(|(_, v)| v.as_str()).collect();
-                super::form::only_looks_alike(&words, &self.query)
-            };
-            if self.search_results.get(at).is_some_and(alike) {
-                let other = self.search_results.iter().position(|r| !alike(r));
-                other.unwrap_or(self.search_results.len())
-            } else {
-                at
-            }
-        } else {
-            // The query only looks like another text: the person picks.
-            self.search_results.len()
-        };
+        let query = self.query.clone();
+        self.search_results
+            .retain(|row| super::form::also_found(row, &query));
+        self.selected = self
+            .selected
+            .min(self.search_results.len().saturating_sub(1));
     }
     pub(super) fn refresh_hint_results(&mut self) {
         let mut results = Vec::new();

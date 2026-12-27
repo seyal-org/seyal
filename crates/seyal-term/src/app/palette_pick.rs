@@ -62,15 +62,13 @@ impl App {
             return;
         };
         self.filtered = chosen.rows(&self.query);
-        self.selected = if self.scopes.unselected.as_deref() == Some(self.query.as_str())
-            || !form::may_choose(&self.query)
-        {
-            // Cut to fit, or only looks like another text: the person picks.
+        self.selected = if self.scopes.unselected.as_deref() == Some(self.query.as_str()) {
+            // Cut to fit: the person picks.
             self.filtered.len()
         } else if form::trim_spaces(&self.query).is_empty() {
             chosen.start_at(&self.filtered)
         } else {
-            palette_rows::default_for(&self.filtered, &self.query)
+            palette_rows::first_selectable(&self.filtered)
         };
         self.force_dirty = true;
     }

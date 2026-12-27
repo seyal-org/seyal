@@ -335,9 +335,7 @@ fn a_tab_and_a_workspace_are_listed_whatever_the_case() {
         app.set_overlay(Overlay::Sessions);
         app.ime_commit(typed.into());
         let tabs = filtered_session_tabs(&app);
-        assert_eq!(tabs.len(), 1, "{typed}");
-        let chosen = app.selected < tabs.len();
-        assert_eq!(chosen, name != LOOK_ALIKE, "{typed}: {}", app.selected);
+        assert_eq!(tabs.len(), usize::from(name != LOOK_ALIKE), "{typed}");
 
         app.last_layout["model"]["workspaces"][0]["name"] = json!(name);
         app.set_overlay(Overlay::None);
@@ -349,4 +347,64 @@ fn a_tab_and_a_workspace_are_listed_whatever_the_case() {
         let listed = matches!(target, Some(crate::app::workspaces::Target::Workspace(_)));
         assert_eq!(listed, name != LOOK_ALIKE, "{typed}");
     }
+}
+
+/// Both directions: the Kelvin sign is never `k`, in the query or in the row.
+#[test]
+fn the_tab_and_workspace_pickers_choose_nothing_for_a_look_alike_query() {
+    let mut app = app();
+    let tab = crate::app::tab_jump::tabs(&app, false)[0].id.clone();
+    app.call("tab.rename", json!({"tab": tab, "name": "kiosk"}));
+    app.refresh_layout();
+    app.set_overlay(Overlay::Sessions);
+    app.ime_commit(LOOK_ALIKE.into());
+    assert!(filtered_session_tabs(&app).is_empty());
+
+    app.last_layout["model"]["workspaces"][0]["name"] = json!("kiosk");
+    app.set_overlay(Overlay::None);
+    app.set_overlay(Overlay::Workspaces);
+    app.query.clear();
+    app.ime_commit(LOOK_ALIKE.into());
+    let target = app.selected_workspace_target();
+    let create = crate::app::workspaces::Target::Create(LOOK_ALIKE.into());
+    assert_eq!(
+        target,
+        Some(create),
+        "only the typed name itself is offered"
+    );
+}
+
+#[test]
+fn a_settings_option_list_is_not_narrowed_to_a_look_alike() {
+    use crate::app::settings_sheet::{Popup, Target, filtered_options};
+    let mut app = app();
+    app.open_settings(None);
+    app.settings_activate(Target::Select("term.theme_mode".into()));
+    let options = |app: &App, typed: &str| {
+        let sheet = app.settings_sheet.as_ref().expect("open");
+        let setting = sheet.model.get("term.theme_mode").expect("setting");
+        filtered_options(sheet, setting, typed).len()
+    };
+    assert!(matches!(
+        app.settings_sheet.as_ref().expect("open").popup,
+        Some(Popup::Select { .. })
+    ));
+    assert_eq!(options(&app, "DARK"), 1);
+    assert_eq!(options(&app, "dar\u{212a}"), 0);
+}
+
+/// Words are parted by plain spaces only: any other space is a character like any other.
+#[test]
+fn a_command_search_with_another_space_between_words_finds_no_command() {
+    for space in ["\u{3000}", "\u{a0}"] {
+        let mut app = palette();
+        app.push_palette_query(&format!("new{space}tab"));
+        app.refilter_now();
+        let commands: Vec<_> = app.filtered.iter().filter(|r| r["name"] != "").collect();
+        assert!(commands.is_empty(), "{space:?}: {commands:?}");
+    }
+    let mut app = palette();
+    app.push_palette_query("new tab");
+    app.refilter_now();
+    assert!(app.filtered.iter().any(|r| r["title"] == "New Tab"));
 }

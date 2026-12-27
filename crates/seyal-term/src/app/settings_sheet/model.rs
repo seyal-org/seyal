@@ -548,7 +548,7 @@ impl Model {
         seen == self.settings.len()
     }
 
-    pub(super) fn get(&self, key: &str) -> Option<&Setting> {
+    pub(in crate::app) fn get(&self, key: &str) -> Option<&Setting> {
         self.settings.iter().find(|s| s.key == key)
     }
 
@@ -775,13 +775,13 @@ impl Model {
                 }));
             }
             items.push(Item::BindingFilter);
-            let q = crate::app::form::trim_spaces(data.filter).to_lowercase();
+            let q = crate::app::form::fold(crate::app::form::trim_spaces(data.filter));
             let mut shown = 0;
             for b in data.bindings {
                 if q.is_empty()
-                    || b.title.to_lowercase().contains(&q)
-                    || b.chord.to_lowercase().contains(&q)
-                    || b.action.to_lowercase().contains(&q)
+                    || crate::app::form::fold(&b.title).contains(&q)
+                    || crate::app::form::fold(&b.chord).contains(&q)
+                    || crate::app::form::fold(&b.action).contains(&q)
                 {
                     items.push(Item::Binding(b.clone()));
                     shown += 1;

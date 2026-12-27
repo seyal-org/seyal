@@ -164,8 +164,8 @@ struct Candidate<'a> {
 
 /// What Return does with `query`. `read` is what Core made of it, `None` while it has not.
 pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> Decision {
-    // A query that only looks like another text picks nothing by itself.
-    if !crate::app::form::may_choose(query) {
+    // Hidden characters, which no field takes, pick nothing.
+    if crate::app::text_safe::needs_clean(query) {
         return Decision::Nothing;
     }
     let query = crate::app::form::trim_spaces(query);

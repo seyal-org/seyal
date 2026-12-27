@@ -66,7 +66,7 @@ impl TabEntry {
             ]
             .into_iter()
             .flatten()
-            .any(|text| text.to_lowercase().contains(query))
+            .any(|text| crate::app::form::fold(text).contains(query))
     }
 }
 
