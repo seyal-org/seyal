@@ -296,18 +296,31 @@ fn key_pairs(dir: &Path) -> (Vec<(PathBuf, PathBuf)>, usize) {
     let Ok(rd) = std::fs::read_dir(dir) else {
         return (Vec::new(), 0);
     };
-    let mut pairs: Vec<(PathBuf, PathBuf)> = rd
+    let found: std::collections::BTreeSet<PathBuf> = rd
         .take(MAX_DIR_ENTRIES)
         .filter_map(Result::ok)
         .map(|e| e.path())
+        .collect();
+    // A path the system refuses for its length (1023 bytes on macOS) names a key all the same.
+    let too_long = |path: &Path| {
+        path.metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidFilename)
+    };
+    let mut unreachable = 0;
+    let mut pairs: Vec<(PathBuf, PathBuf)> = found
+        .iter()
         .filter_map(|public| {
             let private = public.to_str()?.strip_suffix(".pub").map(PathBuf::from)?;
+            if found.contains(&private) && (too_long(public) || too_long(&private)) {
+                unreachable += 1;
+                return None;
+            }
             // The private file is only checked to exist; it is never opened by Seyal.
-            (public.is_file() && private.is_file()).then_some((private, public))
+            (public.is_file() && private.is_file()).then(|| (private, public.clone()))
         })
         .collect();
     pairs.sort();
-    let omitted = pairs.len().saturating_sub(MAX_KEYS);
+    let omitted = unreachable + pairs.len().saturating_sub(MAX_KEYS);
     pairs.truncate(MAX_KEYS);
     (pairs, omitted)
 }
@@ -853,6 +866,41 @@ mod tests {
         );
     }
 
+    /// Writes a key pair by its bare names: its full path may be longer than the system takes.
+    fn write_key_in(dir: &std::path::Path, name: &str) {
+        let made = std::process::Command::new("/bin/sh")
+            .args(["-c", "cd \"$1\" && : > \"$2\" && : > \"$2.pub\"", "sh"])
+            .arg(dir)
+            .arg(name)
+            .status()
+            .unwrap();
+        assert!(made.success());
+    }
+
+    #[test]
+    fn a_key_whose_path_the_system_refuses_is_counted() {
+        let system = if cfg!(target_os = "macos") {
+            1024
+        } else {
+            4096
+        };
+        let mut dir = crate::test_support::unique_dir("sshkeys-refused");
+        while dir.as_os_str().len() + 150 < system - 150 {
+            dir.push("d".repeat(149));
+        }
+        std::fs::create_dir_all(&dir).unwrap();
+        let long = "i".repeat(240);
+        write_key_in(&dir, &long);
+        assert!(std::fs::metadata(dir.join(&long)).is_err());
+        write_key_in(&dir, "ok");
+        let (pairs, omitted) = key_pairs(&dir);
+        let names: Vec<_> = pairs
+            .iter()
+            .filter_map(|(key, _)| key.file_name())
+            .collect();
+        assert_eq!((names, omitted), (vec!["ok".as_ref()], 1));
+    }
+
     #[test]
     fn a_listed_key_path_is_whole_or_left_out_and_counted() {
         let d = crate::test_support::unique_dir("sshkeys-long");
@@ -866,8 +914,7 @@ mod tests {
                 dir.push("d".repeat(200));
             }
             std::fs::create_dir_all(&dir).unwrap();
-            std::fs::write(dir.join(&name), "x").unwrap();
-            std::fs::write(dir.join(format!("{name}.pub")), "x").unwrap();
+            write_key_in(&dir, &name);
             r.call(
                 "settings.set",
                 json!({"key": "remote.ssh_key_dir", "value": dir.to_str().unwrap()}),
