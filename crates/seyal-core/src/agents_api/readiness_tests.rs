@@ -1,6 +1,40 @@
 use super::*;
 
 #[test]
+fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
+    let now = Instant::now();
+    let guard = ApprovalGuard {
+        report_id: 1,
+        at: now - WAIT_GRACE - Duration::from_secs(1),
+        screen_gen: 10,
+    };
+    assert!(!approval_answered_on_screen(
+        guard,
+        false,
+        State::Working,
+        11,
+        Some(guard.at - Duration::from_millis(1)),
+        now,
+    ));
+    assert!(!approval_answered_on_screen(
+        guard,
+        false,
+        State::Working,
+        10,
+        Some(guard.at + Duration::from_millis(1)),
+        now,
+    ));
+    assert!(approval_answered_on_screen(
+        guard,
+        false,
+        State::Working,
+        11,
+        Some(guard.at + Duration::from_millis(1)),
+        now,
+    ));
+}
+
+#[test]
 fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
     let rt = Runtime::new();
     rt.call(
@@ -43,6 +77,38 @@ fn a_same_turn_approval_revokes_a_sample_before_input_or_checkpointing() {
     assert_eq!(denied.code, "not_ready");
     let current = rt.agent_state("review", Some(&ready.session)).unwrap();
     assert_eq!(current.lifecycle.0, State::Blocked);
+}
+
+#[test]
+fn active_approval_guard_blocks_a_fresh_input_submission_before_send() {
+    use std::cell::Cell;
+
+    let rt = Runtime::new();
+    rt.call(
+        "agent.start",
+        json!({"name":"review","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+    )
+    .unwrap();
+    let sent = rt
+        .call("agent.prompt", json!({"agent":"review","text":"work"}))
+        .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"review","state":"blocked","submission":sent["submission"],"seq":1,
+               "wait":{"kind":"approval"}}),
+    )
+    .unwrap();
+
+    let (_, session, evidence) = rt.x_state_with_evidence("review", None).unwrap();
+    let called = Cell::new(false);
+    let denied = rt
+        .submit_agent_input("review", &session, evidence, None, true, || {
+            called.set(true);
+            Ok(())
+        })
+        .unwrap_err();
+    assert_eq!(denied.code, "blocked");
+    assert!(!called.get(), "blocked input reached its send closure");
 }
 
 #[test]
@@ -269,6 +335,24 @@ fn a_correlated_failure_report_after_eof_reserves_a_failed_event() {
 
 #[test]
 fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
+    let (result, stamp) = prompt_wait_report_batch(false);
+    assert_eq!(result["outcome"], "settled_after_activity");
+    assert_eq!(result["submission"], stamp);
+    assert_eq!(result["reply"]["text"], "complete");
+}
+
+#[test]
+fn a_prompt_wait_does_not_settle_while_an_approval_guard_remains() {
+    let (result, stamp) = prompt_wait_report_batch(true);
+    assert_eq!(
+        result["outcome"], "stalled_working",
+        "a later terminal report cannot settle a turn while its approval guard remains: {result}"
+    );
+    assert_eq!(result["submission"], stamp);
+    assert!(result.get("reply").is_none());
+}
+
+fn prompt_wait_report_batch(approval_first: bool) -> (Value, Value) {
     let rt = Runtime::new();
     let script = "stty -echo; while IFS= read -r input; do echo \"received:$input\"; done";
     let started = rt
@@ -314,13 +398,15 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
     });
     let stamp = json!({"session":sid,"generation":generation});
     let mut batch = "bad report\n".repeat(63);
-    batch.push_str(
-        &json!({
+    let first_report = if approval_first {
+        json!({
             "token":token, "seq":1, "state":"blocked", "submission":stamp,
             "wait":{"kind":"approval"},
         })
-        .to_string(),
-    );
+    } else {
+        json!({"token":token, "seq":1, "state":"working", "submission":stamp})
+    };
+    batch.push_str(&first_report.to_string());
     batch.push('\n');
     batch.push_str(
         &json!({
@@ -331,15 +417,13 @@ fn a_prompt_wait_keeps_its_submission_while_report_batches_drain() {
     batch.push('\n');
     std::fs::write(path, batch).unwrap();
     let result = caller.join().unwrap().unwrap();
-    assert_eq!(result["outcome"], "settled_after_activity");
-    assert_eq!(result["submission"], stamp);
-    assert_eq!(result["reply"]["text"], "complete");
     assert_eq!(
         screen_text(&session.snapshot().screen)
             .matches("received:one")
             .count(),
         1
     );
+    (result, stamp)
 }
 
 #[test]

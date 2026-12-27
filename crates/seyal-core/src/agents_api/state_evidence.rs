@@ -6,10 +6,44 @@ use serde_json::{Value, json};
 
 use super::ReportIdentity;
 use crate::{
-    agent::{Agent, Report, ReportedWork, Source, State, exit_failure, lifecycle, wait_for},
+    agent::{
+        Agent, ApprovalGuard, Report, ReportedWork, Source, State, WAIT_GRACE, exit_failure,
+        lifecycle, wait_for,
+    },
     runtime::{CallResult, Runtime, screen_text},
     sync::LockExt,
 };
+
+/// The report as far as the pane still bears it out, and whether it was set aside. A login shell
+/// back at its prompt (from its own prompt marks) means the program that reported is gone; a
+/// newer screen that shows work means a reported approval or question was answered.
+pub(super) fn report_in_force(
+    shell_back: bool,
+    report: Option<Report>,
+    observed: State,
+    generation: u64,
+    now: Instant,
+) -> (Option<Report>, bool) {
+    match report {
+        Some(r) if shell_back || r.answered_on_screen(observed, generation, now) => (None, true),
+        other => (other, false),
+    }
+}
+
+pub(super) fn approval_answered_on_screen(
+    guard: ApprovalGuard,
+    shell_back: bool,
+    live_observed: State,
+    screen_generation: u64,
+    output_at: Option<Instant>,
+    now: Instant,
+) -> bool {
+    shell_back
+        || (live_observed == State::Working
+            && screen_generation > guard.screen_gen
+            && output_at.is_some_and(|at| at > guard.at)
+            && now.saturating_duration_since(guard.at) >= WAIT_GRACE)
+}
 
 /// How long observed work must last for its end to count as a finished turn.
 const REAL_TURN: Duration = Duration::from_secs(3);
@@ -75,6 +109,11 @@ impl Runtime {
         session: &crate::session::Session,
         snap: &crate::session::Snapshot,
     ) -> Option<Value> {
+        // An approval safety fact remains active even when a later or expired completion report
+        // would otherwise make this submission look settled.
+        if agent.approval_guard.is_some() {
+            return None;
+        }
         let report = agent.submission_report.as_ref()?;
         if agent.completion_emitted
             || !matches!(report.state, State::Idle | State::Done | State::Failed)

@@ -502,7 +502,7 @@ fn a_forced_start_and_discovery_publication_race_shares_one_session() {
         .expect("the explicit session has a pane");
     rt.call(
         "pane.report",
-        json!({"pane": pane, "state": "blocked", "message": "wait for review"}),
+        json!({"pane": pane, "state": "blocked", "wait": {"kind": "approval"}, "message": "wait for review"}),
     )
     .expect("a pane report attaches to the same provisional occupant");
     start_release_tx.send(()).unwrap();
@@ -533,6 +533,10 @@ fn a_forced_start_and_discovery_publication_race_shares_one_session() {
             .expect("explicit agent remains addressable")["report"]["state"],
         "blocked",
         "the report on the provisional same-session record survives promotion"
+    );
+    assert!(
+        rt.agents.locked()["purposeful"].approval_guard.is_some(),
+        "the same occupant keeps its pending approval guard after promotion"
     );
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);

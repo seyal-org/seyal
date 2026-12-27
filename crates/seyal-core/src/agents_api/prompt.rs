@@ -58,6 +58,12 @@ impl Runtime {
             enqueue_deadline,
             wait_for_sample,
         )?;
+        if sample.approval_guarded {
+            return Err(err(
+                "blocked",
+                "agent cannot receive a prompt while an approval remains unresolved",
+            ));
+        }
         let AgentStateView {
             exited,
             lifecycle: (state, _),
@@ -192,6 +198,7 @@ impl Runtime {
                 generation,
                 hint,
                 correlated: report,
+                approval_guard,
                 awaiting_reported_idle,
                 reported_work,
                 turn,
@@ -254,6 +261,7 @@ impl Runtime {
                 Some("blocked")
             } else if !reports_pending
                 && started
+                && approval_guard.is_none()
                 && matches!(st, State::Idle | State::Done | State::Failed)
             {
                 Some("settled_after_activity")
@@ -274,6 +282,12 @@ impl Runtime {
                         "turn_replaced",
                         "another prompt was submitted or the agent changed",
                     ));
+                }
+                if outcome == "settled_after_activity" && agent.approval_guard.is_some() {
+                    if now < end {
+                        continue;
+                    }
+                    outcome = "stalled_working";
                 }
                 let report_outcome = outcome == "settled_after_activity"
                     || (outcome == "blocked" && src == Source::Reported);

@@ -245,6 +245,15 @@ pub struct Report {
     pub via: &'static str,
 }
 
+/// Core's sticky safety fact that this occupant reported an approval. Unlike the visible
+/// lifecycle report, it is cleared only by evidence that the same occupant moved past it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ApprovalGuard {
+    pub report_id: u64,
+    pub at: Instant,
+    pub screen_gen: u64,
+}
+
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
 /// stays unique across restarts (a cleared outcome is stored under it), and only grows after.
 pub fn next_report_id() -> u64 {
@@ -763,6 +772,8 @@ pub struct Agent {
     pub role: Option<String>,
     pub lifetime: Lifetime,
     pub report: Option<Report>,
+    /// Pending approval safety survives report freshness and unrelated report replacement.
+    pub(crate) approval_guard: Option<ApprovalGuard>,
     pub(crate) submission_generation: u64,
     /// The submission generation `report` was recorded in: a report of the same state in a later
     /// turn is a new outcome.
@@ -830,6 +841,18 @@ impl Agent {
         let prev = [self.report.as_ref(), self.submission_report.as_ref()][usize::from(correlated)];
         if let Some(prev) = prev.filter(|p| p.state == report.state && !new_turn) {
             report.id = prev.id;
+        }
+        if report.state == State::Blocked
+            && report
+                .wait
+                .as_ref()
+                .is_some_and(|wait| wait.kind == WaitKind::Approval)
+        {
+            self.approval_guard = Some(ApprovalGuard {
+                report_id: report.id,
+                at: report.at,
+                screen_gen: report.screen_gen,
+            });
         }
         if report.state == State::Working {
             self.reported_work = work;

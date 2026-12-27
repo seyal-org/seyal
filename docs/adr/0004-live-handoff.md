@@ -26,7 +26,10 @@ over the public socket and exits without running destructors (dropping a session
 child). The embedded `seyal-term` service can be the successor when a window upgrades an older
 service. Zero-session handoff is supported by current builds. Any failed step, protocol mismatch
 or running job leaves the old daemon serving. Evidence: tests/fr_c.rs `live_handoff_*` (same pid,
-same screen, new daemon serves input). Not carried: scrollback, mouse/paste modes, exit codes of
-adopted children; output in the instant before the old daemon exits can be lost. Older builds that
-refuse an empty handoff stay running; callers do not cold-stop them automatically. Cold restart
+same screen, new daemon serves input); `agent_faults_live::f_b_multi_line_prompts_stay_bracketed_after_a_live_update`
+checks bracketed-paste preservation and the disabled case. The outgoing service must be a build
+that includes this mode in its replay; an older predecessor cannot provide it. Not carried:
+scrollback, mouse mode, exit codes of adopted children; output in the instant before the old daemon
+exits can be lost. Older builds that refuse an empty handoff stay running; callers do not cold-stop
+them automatically. Cold restart
 (`core.stop {restart:true}`) remains the separate, labelled fallback.

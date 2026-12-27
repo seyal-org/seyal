@@ -629,6 +629,7 @@ fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
         role: None,
         lifetime: Default::default(),
         report: None,
+        approval_guard: None,
         submission_generation: 0,
         report_generation: 0,
         submission_report: None,

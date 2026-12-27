@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State, TurnRecord,
-        lifecycle, resolve_at, settle_idle, valid_name, wait_for,
+        Agent, ApprovalGuard, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State,
+        TurnRecord, lifecycle, resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -107,22 +107,6 @@ struct Rep {
     agent_token: Option<String>,
 }
 
-/// The report as far as the pane still bears it out, and whether it was set aside. A login shell
-/// back at its prompt (from its own prompt marks) means the program that reported is gone; a
-/// newer screen that shows work means a reported approval or question was answered.
-fn report_in_force(
-    shell_back: bool,
-    report: Option<Report>,
-    observed: State,
-    generation: u64,
-    now: Instant,
-) -> (Option<Report>, bool) {
-    match report {
-        Some(r) if shell_back || r.answered_on_screen(observed, generation, now) => (None, true),
-        other => (other, false),
-    }
-}
-
 pub(crate) struct AgentStateView {
     state: State,
     source: Source,
@@ -137,6 +121,7 @@ pub(crate) struct AgentStateView {
     /// The current submission ended with an accepted stamped terminal report and the live
     /// view shows no new work or question. Independent of the report's display freshness.
     submission_settled: bool,
+    approval_guarded: bool,
 }
 
 type ReportIdentity = (Instant, u64, bool);
@@ -148,6 +133,7 @@ pub(crate) struct StateEvidence {
     generation: u64,
     hint: Option<ReportIdentity>,
     correlated: Option<ReportIdentity>,
+    approval_guard: Option<ApprovalGuard>,
     idle_report_deadline: Option<Instant>,
     pub(crate) screen_generation: u64,
 }
@@ -159,6 +145,7 @@ impl StateEvidence {
         }
         if agent.report.as_ref().map(report_identity) != self.hint
             || agent.submission_report.as_ref().map(report_identity) != self.correlated
+            || agent.approval_guard != self.approval_guard
             || self
                 .idle_report_deadline
                 .is_some_and(|deadline| Instant::now() > deadline)
@@ -178,6 +165,7 @@ struct AgentReports {
     generation: u64,
     hint: Option<Report>,
     correlated: Option<Report>,
+    approval_guard: Option<ApprovalGuard>,
     awaiting_reported_idle: bool,
     reported_work: Option<ReportedWork>,
     turn: TurnRecord,
@@ -188,7 +176,8 @@ mod prompt;
 mod state_evidence;
 pub(crate) use state_evidence::turn_ended;
 use state_evidence::{
-    capture_report_screen, live_screen_fingerprint, report_identity, session_exit_failure,
+    approval_answered_on_screen, capture_report_screen, live_screen_fingerprint, report_identity,
+    report_in_force, session_exit_failure,
 };
 
 impl Runtime {
@@ -342,6 +331,12 @@ impl Runtime {
         evidence
             .check_agent(agent)
             .map_err(|e| err("not_ready", e.message))?;
+        if agent.approval_guard.is_some() {
+            return Err(err(
+                "blocked",
+                "agent cannot receive input while an approval remains unresolved",
+            ));
+        }
         let generation = crate::agent::next_submission_generation()
             .ok_or_else(|| err("limit", "submission generation exhausted"))?;
         let screen = self.get(session)?.snapshot().screen;
@@ -387,6 +382,7 @@ impl Runtime {
                 generation: ag.submission_generation,
                 hint: ag.report.clone(),
                 correlated: ag.submission_report.clone(),
+                approval_guard: ag.approval_guard,
                 awaiting_reported_idle: ag.awaiting_reported_idle,
                 reported_work: ag.reported_work,
                 turn: ag.turn_record.clone(),
@@ -467,6 +463,7 @@ impl Runtime {
             generation,
             hint: report,
             correlated: submission_report,
+            approval_guard,
             awaiting_reported_idle,
             reported_work,
             turn,
@@ -497,6 +494,7 @@ impl Runtime {
             generation,
             hint: report.as_ref().map(report_identity),
             correlated: submission_report.as_ref().map(report_identity),
+            approval_guard,
             idle_report_deadline: None,
             screen_generation: snap.generation,
         };
@@ -588,6 +586,23 @@ impl Runtime {
             report.set_aside = true;
             evidence.correlated = Some(report_identity(report));
         }
+        // A failed/unrelated report never clears this safety fact. It ends only when the same
+        // occupant's live screen gives the existing post-grace working evidence, or the agent
+        // process has returned to its shell. Check the screen once more before storing the clear.
+        let approval_answered = approval_guard.is_some_and(|guard| {
+            approval_answered_on_screen(
+                guard,
+                shell_back,
+                live_observed,
+                snap.generation,
+                snap.output_at,
+                now,
+            )
+        });
+        if approval_answered && session.matches_screen(snap.generation, snap.exited) {
+            ag.approval_guard = None;
+            evidence.approval_guard = None;
+        }
         // The stamped end counts once a live sample bears it out, and stops counting for the
         // rest of the submission when work or a question is recognised after it: shown on the
         // live screen or in a fresh report. A working projection that only holds readiness back
@@ -602,7 +617,11 @@ impl Runtime {
             .as_ref()
             .is_some_and(|r| r.is_fresh(now, lim));
         ag.turn_record.observe_acceptance(busy, live, report_fresh);
-        let submission_settled = generation != 0 && live && !busy && ag.turn_record.settled();
+        let submission_settled = generation != 0
+            && live
+            && !busy
+            && ag.approval_guard.is_none()
+            && ag.turn_record.settled();
         let correlated_terminal = ag
             .submission_report
             .as_ref()
@@ -622,26 +641,27 @@ impl Runtime {
             ag.observed_work_ended = None;
             now
         };
-        let turn_finished = if generation != 0 && ag.completion_emitted {
-            false
-        } else if correlated_terminal {
-            matches!(action_state, State::Idle | State::Done | State::Failed)
-        } else if generation == 0 {
-            // The output that drew the idle prompt ended the work, even when the first idle
-            // sample comes much later.
-            turn_ended(
-                ag.last_state,
-                action_state,
-                action_source,
-                work_ended.saturating_duration_since(ag.state_since),
-            )
-        } else {
-            // A submitted turn reads observed idle only after fresh evidence and a settled
-            // prompt; it finishes once any reader recognised work or a question for it, the
-            // same record the prompt waiter reads, whatever the settle window showed.
-            (action_state, action_source) == (State::Idle, Source::Observed)
-                && ag.turn_record.activity()
-        };
+        let turn_finished =
+            if ag.approval_guard.is_some() || (generation != 0 && ag.completion_emitted) {
+                false
+            } else if correlated_terminal {
+                matches!(action_state, State::Idle | State::Done | State::Failed)
+            } else if generation == 0 {
+                // The output that drew the idle prompt ended the work, even when the first idle
+                // sample comes much later.
+                turn_ended(
+                    ag.last_state,
+                    action_state,
+                    action_source,
+                    work_ended.saturating_duration_since(ag.state_since),
+                )
+            } else {
+                // A submitted turn reads observed idle only after fresh evidence and a settled
+                // prompt; it finishes once any reader recognised work or a question for it, the
+                // same record the prompt waiter reads, whatever the settle window showed.
+                (action_state, action_source) == (State::Idle, Source::Observed)
+                    && ag.turn_record.activity()
+            };
         ag.completion_emitted |= turn_finished && generation != 0;
         let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {
             session: sid.clone(),
@@ -654,6 +674,7 @@ impl Runtime {
             ag.state_since = now;
         }
         let changed = ag.last_display_state != st || ag.last_wait != kind;
+        let approval_guarded = ag.approval_guard.is_some();
         if changed {
             ag.last_display_state = st;
             ag.last_wait = kind;
@@ -684,6 +705,7 @@ impl Runtime {
             rule,
             evidence,
             submission_settled,
+            approval_guarded,
         })
     }
 
@@ -742,6 +764,7 @@ impl Runtime {
             rule,
             evidence,
             submission_settled,
+            ..
         } = self.sample_agent_state(name, expected)?;
         // Whether a person has an unsent draft: automated text waits while one is there.
         let person_draft = with_text
@@ -1132,6 +1155,7 @@ impl Runtime {
                             role: a.role,
                             lifetime: a.lifetime,
                             report: None,
+                            approval_guard: None,
                             submission_generation: 0,
                             report_generation: 0,
                             submission_report: None,

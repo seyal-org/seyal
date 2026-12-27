@@ -3,8 +3,8 @@
 //! notice: same pids, same controlling terminals. The successor redraws each screen from a VT
 //! replay and takes over the public socket; any failed step leaves the old daemon serving.
 //!
-//! Limits (stated, not hidden): terminal modes beyond the visible screen (mouse, bracketed paste,
-//! scrollback) are not carried; output printed in the instant between the successor starting to
+//! Limits (stated, not hidden): terminal modes beyond the visible screen other than bracketed
+//! paste (mouse, scrollback) are not carried; output printed in the instant between the successor starting to
 //! read and the old daemon exiting can be read by the old daemon and is lost; exit codes of
 //! adopted children are unknown; running jobs are not handed off, so a handoff is refused while
 //! any run.
@@ -103,6 +103,17 @@ pub fn replay(s: &Screen) -> String {
         None => o.push_str("\x1b[?25l"),
     }
     o
+}
+
+fn replay_with_modes(s: &Screen, bracketed_paste: bool) -> String {
+    let mut replay = replay(s);
+    if bracketed_paste {
+        // Reapply the one terminal mode needed by Core's multi-line input after the visible
+        // screen has been reconstructed. This is parsed by the successor's engine, not written
+        // to the child PTY, and the engine's initial mode is off for a fresh adopted session.
+        replay.push_str("\x1b[?2004h");
+    }
+    replay
 }
 
 fn send_with_fds(
@@ -314,7 +325,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
         parts.push(fd);
         let mut session = json!({"session": id, "pid": pid, "cols": cols, "rows": rows,
             "generation": s.generation(), "login_shell": s.is_login_shell(),
-            "replay": replay(&snap.screen)});
+            "replay": replay_with_modes(&snap.screen, snap.bracketed_paste)});
         endpoint_to_wire(meta.get(id), &mut session);
         sessions.push(session);
     }

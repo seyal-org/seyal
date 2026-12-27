@@ -1387,6 +1387,7 @@ impl Runtime {
                                         role: None,
                                         lifetime: crate::agent::Lifetime::Persistent,
                                         report: None,
+                                        approval_guard: None,
                                         submission_generation: 0,
                                         report_generation: 0,
                                         submission_report: None,
