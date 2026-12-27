@@ -69,20 +69,26 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     }
     say(Node::Namespace, field, focus == Focus::Namespace);
     say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
-    let read = pods_of(app, &context);
-    say(
-        Node::None,
-        format!("{}, heading", heading(read.as_ref())),
-        false,
-    );
-    let label = if read.is_some() { REFRESH } else { SHOW_PODS };
+    let pods = shown_pods(app, &context);
+    let read = match &pods {
+        Shown::Listed(read) => Some(read),
+        _ => None,
+    };
+    say(Node::None, format!("{}, heading", heading(read)), false);
+    let label = if last_read(app, &context).is_some() {
+        REFRESH
+    } else {
+        SHOW_PODS
+    };
     say(Node::Load, label.to_owned(), focus == Focus::Load);
+    match &pods {
+        Shown::Reading => say(Node::None, READING_PODS.to_owned(), false),
+        Shown::Failed(why) => say(Node::None, why.clone(), false),
+        Shown::NotAsked | Shown::Listed(_) => {}
+    }
     let Some(read) = read else {
         return out;
     };
-    if let Some(problem) = &read.problem {
-        say(Node::None, problem.clone(), false);
-    }
     for (i, row) in read.rows.iter().enumerate() {
         let words = format!("{}, {}", row.name, pod_line(row).replace(" \u{b7}", ","));
         let lit = i == pod && matches!(focus, Focus::Pods(_));

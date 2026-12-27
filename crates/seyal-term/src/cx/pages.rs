@@ -28,8 +28,11 @@ use crate::app::connections_keys::{self as keys, KeyList, KeyRow};
 mod listed;
 #[path = "pages_draw.rs"]
 mod paint;
+#[path = "pages_read.rs"]
+mod reads;
 #[path = "pages_wait.rs"]
 mod wait;
+use reads::{Activity, Round, current};
 use wait::{Wait, read_again};
 
 #[cfg(test)]
@@ -50,6 +53,8 @@ pub(in crate::app) const PRIVATE: &str = if cfg!(target_os = "macos") {
 } else {
     "Kept on this computer only. Never what you type in a pane, never output."
 };
+pub(in crate::app) const READING: &str = "Reading\u{2026}";
+pub(in crate::app) const UPDATING: &str = "Updating\u{2026}";
 pub(in crate::app) const EXPORT: &str = "Copy as JSON Lines";
 pub(in crate::app) const NOTHING_RAN: &str = "Nothing has run on your hosts yet.";
 pub(in crate::app) const NO_AGENT: &str = "No agent can reach this host.";
@@ -308,14 +313,6 @@ pub(super) struct Data {
     pub grants_problem: Option<String>,
 }
 
-struct Activity {
-    caller: u8,
-    host: Option<String>,
-    records: Vec<Record>,
-    damaged: u64,
-    problem: Option<String>,
-}
-
 /// A small list over the page: what a `···` offers, or the hosts to pick one from.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Popup {
@@ -331,6 +328,12 @@ pub(super) struct Popup {
 struct Inner {
     data: Option<Rc<Data>>,
     activity: Option<Rc<Activity>>,
+    /// The read of the records that is out.
+    activity_out: Option<(u64, u8, Option<String>)>,
+    /// The read of hosts, forwards and grants that is out.
+    round: Option<Round>,
+    /// This service lists rules and forwards only host by host.
+    per_host: bool,
     /// What is kept is to be read again; it stays shown until that read answers.
     stale: bool,
     activity_stale: bool,
@@ -414,6 +417,7 @@ pub(super) fn closed(app: &mut App) {
 
 /// A Core event that says what is listed may have changed.
 pub(super) fn core_event(app: &mut App, event: &Value) {
+    wait::connection_ended(app, event);
     let kind = event["kind"].as_str().unwrap_or("");
     if ["host.", "forward.", "token."]
         .iter()
@@ -434,8 +438,11 @@ pub(super) fn forget_connect(app: &mut App, host: &str) {
     app.force_dirty = true;
 }
 
-/// An action answered. Never takes it from anyone else.
-pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
+/// An action answered. True when it was one of the pages' own reads, which goes no further.
+pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    if reads::answered(app, name, value) {
+        return true;
+    }
     if name == "sshkey.list" {
         let reply = match value.get("error") {
             Some(error) => Err(panels::plain(error["message"].as_str().unwrap_or(""), 200)),
@@ -450,6 +457,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
     } else if name.starts_with("forward.") || name == "token.revoke" {
         changed(app);
     }
+    false
 }
 
 /// A `host.connect` answered: for the host it was launched for, and only when nothing newer was
@@ -486,7 +494,7 @@ fn connected(app: &mut App, value: &Value) {
     if value.get("error").is_some() || pending.is_empty() {
         return;
     }
-    let data = data(app);
+    let data = current(app);
     for (host, rule) in pending {
         let up = data.hosts.iter().any(|h| h.id == host && h.connected);
         let open = data.forwards.iter().any(|(id, rows)| {
@@ -518,7 +526,11 @@ fn connected(app: &mut App, value: &Value) {
 /// person asking again, so a host whose sign-in failed is tried again (`force`; it trusts
 /// nothing).
 pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
-    if data(app).hosts.iter().any(|h| h.id == host && h.connected) {
+    if current(app)
+        .hosts
+        .iter()
+        .any(|h| h.id == host && h.connected)
+    {
         launch(
             app,
             "forward.open",
@@ -537,7 +549,7 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
                 }
             }
         }
-        let failed = data(app).hosts.iter().any(|h| h.id == host && h.failed);
+        let failed = current(app).hosts.iter().any(|h| h.id == host && h.failed);
         let params = if failed {
             json!({"host_id": host, "force": true})
         } else {
@@ -558,80 +570,11 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
     app.force_dirty = true;
 }
 
-/// Reads the records. What a failed call would have said is kept from `before`, with why.
-fn read_data(app: &App, before: Option<&Data>) -> Data {
-    let mut data = before.cloned().unwrap_or_default();
-    (data.hosts_problem, data.grants_problem) = (None, None);
-    match call(app, "token.list", json!({})) {
-        Ok(grants) => (data.grants, data.grants_known) = (grants, true),
-        Err(e) => data.grants_problem = Some(super::unread("what agents can reach", &e)),
-    }
-    let list = match call(app, "host.list", json!({})) {
-        Ok(list) => list,
-        Err(e) => {
-            data.hosts_problem = Some(super::unread("your saved hosts", &e));
-            return data;
-        }
-    };
-    let users = hosts::hosts_from(&list);
-    let known = std::mem::take(&mut data.forwards);
-    data.hosts.clear();
-    for entry in &parse_hosts(&list) {
-        let more = users.iter().find(|h| h.id == entry.id);
-        data.hosts.push(Host {
-            id: entry.id.clone(),
-            label: entry.label.clone(),
-            user: more.and_then(|h| h.user.clone()).unwrap_or_default(),
-            address: more.map(|h| h.host.clone()).unwrap_or_default(),
-            connected: entry.link == Link::Connected,
-            failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
-        });
-        if entry.forward_rules == 0 && entry.forwards_open == 0 {
-            continue;
-        }
-        let rules = call(app, "forward.rule_list", json!({"host_id": entry.id}));
-        let open = call(app, "forward.list", json!({"host_id": entry.id}));
-        let rows = match (rules, open) {
-            (Ok(rules), Ok(open)) => forwards::parse_rows(&rules, &open),
-            (Err(e), _) | (_, Err(e)) => {
-                data.hosts_problem = Some(super::unread("the forwards", &e));
-                known
-                    .iter()
-                    .find(|(id, _)| *id == entry.id)
-                    .map_or_else(Vec::new, |(_, rows)| rows.clone())
-            }
-        };
-        if !rows.is_empty() {
-            data.forwards.push((entry.id.clone(), rows));
-        }
-    }
-    data
-}
-
-pub(super) fn data(app: &App) -> Rc<Data> {
-    let (kept, stale) = {
-        let state = app.cx.pages.0.borrow();
-        (state.data.clone(), state.stale)
-    };
-    if let Some(kept) = &kept
-        && !stale
-    {
-        return kept.clone();
-    }
-    let data = Rc::new(read_data(app, kept.as_deref()));
-    let mut state = app.cx.pages.0.borrow_mut();
-    if data.hosts_problem.is_some() || data.grants_problem.is_some() {
-        state.retry = Some(Instant::now() + super::READ_RETRY);
-    }
-    state.data = Some(data.clone());
-    state.stale = false;
-    data
-}
-
 /// A read that failed is due again: the next look makes it.
 pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
     let wake = wait::tick(app, now);
-    [wake, retry(app, now)].into_iter().flatten().min()
+    let labels = kube_page::tick(app, now);
+    [wake, labels, retry(app, now)].into_iter().flatten().min()
 }
 
 fn retry(app: &mut App, now: Instant) -> Option<Instant> {
@@ -669,46 +612,6 @@ fn labels(grants: &Value) -> Vec<(String, String)> {
             ))
         })
         .collect()
-}
-
-fn activity_of(app: &App, host: Option<&str>) -> Rc<Activity> {
-    let (caller, kept) = {
-        let state = app.cx.pages.0.borrow();
-        (state.caller, state.activity.clone())
-    };
-    let same = kept.filter(|kept| kept.caller == caller && kept.host.as_deref() == host);
-    if let Some(kept) = &same
-        && !app.cx.pages.0.borrow().activity_stale
-    {
-        return kept.clone();
-    }
-    let grants = data(app);
-    let mut params = caller_param(caller, host);
-    params["limit"] = json!(RECORDS);
-    let read = match call(app, "activity.remote_list", params) {
-        Ok(reply) => Activity {
-            caller,
-            host: host.map(str::to_owned),
-            records: activity::page_lines(&reply, &labels(&grants.grants)),
-            damaged: reply["damaged"].as_u64().unwrap_or(0),
-            problem: None,
-        },
-        Err(e) => {
-            app.cx.pages.0.borrow_mut().retry = Some(Instant::now() + super::READ_RETRY);
-            Activity {
-                caller,
-                host: host.map(str::to_owned),
-                records: same.as_ref().map_or_else(Vec::new, |k| k.records.clone()),
-                damaged: same.as_ref().map_or(0, |k| k.damaged),
-                problem: Some(super::unread("the record of remote activity", &e)),
-            }
-        }
-    };
-    let read = Rc::new(read);
-    let mut state = app.cx.pages.0.borrow_mut();
-    state.activity = Some(read.clone());
-    state.activity_stale = false;
-    read
 }
 
 fn now_ms() -> u64 {
@@ -1209,7 +1112,7 @@ fn open_popup(app: &mut App, title: &str, items: Vec<(String, Cmd)>, from: UiRec
 }
 
 fn host_items(app: &App, make: impl Fn(String) -> Cmd) -> Vec<(String, Cmd)> {
-    data(app)
+    current(app)
         .hosts
         .iter()
         .map(|h| (h.label.clone(), make(h.id.clone())))
@@ -1217,7 +1120,7 @@ fn host_items(app: &App, make: impl Fn(String) -> Cmd) -> Vec<(String, Cmd)> {
 }
 
 fn label_of(app: &App, host: &str) -> String {
-    data(app)
+    current(app)
         .hosts
         .iter()
         .find(|h| h.id == host)

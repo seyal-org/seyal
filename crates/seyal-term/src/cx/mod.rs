@@ -743,7 +743,9 @@ impl App {
             self.force_dirty = true;
             return true;
         }
-        pages::answered(self, name, value);
+        if pages::answered(self, name, value) {
+            return true;
+        }
         if kube_page::answered(self, name, value) {
             return true;
         }

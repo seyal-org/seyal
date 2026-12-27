@@ -102,3 +102,52 @@ fn each_action_makes_one_call_with_exact_params() {
         )
     );
 }
+
+/// An incomplete listing: only what was read is claimed, per key.
+#[test]
+fn an_incomplete_listing_claims_only_what_was_read() {
+    let key = |print: Value, in_agent: bool, hosts: Value| {
+        json!({"file":"/k/a","type":"ed25519","fingerprint":print,"in_agent":in_agent,
+            "passphrase":"set","hosts":hosts})
+    };
+    let said = |incomplete: bool, key: Value, agent: &str, checked: bool| {
+        let list = parse_list(&json!({"dir":"/k","incomplete":incomplete,"keys":[key],
+            "agents":[{"socket":"/s","source":"environment","state":agent,"keys":[],"hosts":[]}],
+            "hosts":[{"host_id":"h1","checked":checked}]}));
+        (state_word(&list.keys[0]), used_by(&list.keys[0]))
+    };
+    let print = || json!("SHA256:x");
+    let user = json!([{"host_id":"h1"}]);
+    let passphrase = " \u{b7} has a passphrase";
+    let unused = format!("Used by no host{passphrase}");
+    let unread = format!("Hosts not checked{passphrase}");
+    // Everything this key needs was read before the listing ran out of time.
+    assert_eq!(
+        said(true, key(print(), false, json!([])), "running", true),
+        ("Not loaded", unused.clone())
+    );
+    // Its own line was not read, so no agent could be matched.
+    assert_eq!(
+        said(true, key(Value::Null, false, json!([])), "running", true).0,
+        "Not checked"
+    );
+    assert_eq!(
+        said(true, key(print(), false, json!([])), "not_checked", true).0,
+        "Not checked"
+    );
+    // A host that was not read may name another agent, or this key.
+    assert_eq!(
+        said(true, key(print(), false, json!([])), "running", false),
+        ("Not checked", unread)
+    );
+    // What was found stands.
+    assert_eq!(
+        said(true, key(print(), true, user), "not_checked", false),
+        ("Loaded", format!("Used by 1 host{passphrase}"))
+    );
+    // A host `ssh -G` cannot read is unread host evidence in a complete listing too.
+    assert_eq!(
+        said(false, key(print(), false, json!([])), "running", false).1,
+        format!("Hosts not checked{passphrase}")
+    );
+}

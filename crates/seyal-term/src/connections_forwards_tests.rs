@@ -106,3 +106,96 @@ fn a_rule_that_cannot_be_written_back_is_listed_but_not_edited() {
     assert_eq!(pill.len(), 1);
     assert_eq!((pill[0].id.as_str(), pill[0].title.as_str()), ("r1", "db"));
 }
+
+fn edited_open() -> (Value, Value) {
+    // Saved: edited since it was turned on. Live: what ssh is still doing.
+    let rules = json!([{"rule_id":"r1","kind":"local","listen_port":9999,
+        "target_host":"10.0.0.9","target_port":81,"label":"web","expose":false,
+        "listen":"127.0.0.1:9999","state":"open","forward_id":"f1"}]);
+    let open = json!([{"forward_id":"f1","kind":"local","listen":"0.0.0.0:8080",
+        "target":"127.0.0.1:3000","exposed":true,"rule_id":"r1","state":"open"}]);
+    (rules, open)
+}
+
+#[test]
+fn an_open_rule_reads_as_its_live_forward_and_is_edited_from_the_saved_one() {
+    let (rules, open) = edited_open();
+    let row = parse_rows(&rules, &open).remove(0);
+    let words = route_words(&row, "db", "db.example");
+    let machine = forward_form::this_machine();
+    assert_eq!(
+        words,
+        format!("{machine} 8080 \u{2192} db 3000 \u{b7} all interfaces")
+    );
+    assert!(
+        row.detail.contains("0.0.0.0:8080 \u{2192} 127.0.0.1:3000"),
+        "{}",
+        row.detail
+    );
+    assert!(row.detail.contains("all interfaces"), "{}", row.detail);
+    let edit = forward_form::edit("h1", "db", &row).expect("edit");
+    let values = edit.values();
+    assert_eq!(values["listen_port"], 9999);
+    assert_eq!(values["target_port"], 81);
+}
+
+fn edit_of(rule: Value) -> crate::app::form::Form {
+    let row = parse_rows(&json!([rule]), &json!([])).remove(0);
+    forward_form::edit("h1", "db", &row).expect("edit")
+}
+
+fn type_into(form: &mut crate::app::form::Form, key: &str, text: &str) {
+    let field = form.fields.iter_mut().find(|f| f.key == key).expect(key);
+    field.text = text.to_owned();
+}
+
+#[test]
+fn an_edit_sends_only_what_changed() {
+    let rule = json!({"rule_id":"r1","kind":"local","listen_port":8080,"target_host":"localhost",
+        "target_port":3000,"label":"web","auto_start":true,"state":"closed"});
+    let ids = json!({"host_id": "h1", "rule_id": "r1"});
+    let with = |extra: Value| {
+        let mut all = ids.clone();
+        for (key, value) in extra.as_object().expect("object") {
+            all[key] = value.clone();
+        }
+        all
+    };
+    // Untouched: `localhost` is not turned into an address.
+    let form = edit_of(rule.clone());
+    assert_eq!(forward_form::params(&form), ids);
+    let mut form = edit_of(rule.clone());
+    type_into(&mut form, "listen_port", "8081");
+    assert_eq!(
+        forward_form::params(&form),
+        with(json!({"listen_port": 8081}))
+    );
+    for text in ["true", "12", "null"] {
+        let mut form = edit_of(rule.clone());
+        type_into(&mut form, "label", text);
+        assert_eq!(forward_form::params(&form), with(json!({"label": text})));
+    }
+    let mut form = edit_of(rule);
+    type_into(&mut form, "label", "");
+    assert_eq!(forward_form::params(&form), with(json!({"label": null})));
+    // An emptied machine means the host itself again.
+    let mut form = edit_of(json!({"rule_id":"r1","kind":"local","listen_port":8080,
+        "target_host":"10.0.0.9","target_port":80,"state":"closed"}));
+    type_into(&mut form, "target_host", "");
+    assert_eq!(
+        forward_form::params(&form),
+        with(json!({"target_host": "127.0.0.1"}))
+    );
+}
+
+#[test]
+fn a_new_rules_name_and_machine_are_text() {
+    let mut form = add_form("h1");
+    type_into(&mut form, "listen_port", "8080");
+    type_into(&mut form, "target_port", "80");
+    type_into(&mut form, "label", "12");
+    type_into(&mut form, "target_host", "true");
+    let params = forward_form::params(&form);
+    assert_eq!(params["label"], "12");
+    assert_eq!(params["target_host"], "true");
+}

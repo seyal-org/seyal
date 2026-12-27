@@ -3,7 +3,7 @@
 //! accessibility nodes); only the fields it has and how they are laid out are its own. `expose`
 //! is never offered: a port is open to the machine that listens and nobody else.
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{App, Overlay, UiRect, UiScene};
 use crate::app::connections_forwards::Row;
@@ -30,6 +30,8 @@ pub(in crate::app) struct Sheet {
     pub plain: bool,
     /// Fields the chosen kind does not show, kept so that going back to it finds them.
     stash: Vec<Field>,
+    /// What an edit's fields held when it opened: only what differs is sent.
+    was: Option<Map<String, Value>>,
 }
 
 /// What this machine is called in the sentence.
@@ -212,6 +214,7 @@ fn sheet(host: &str, editing: Option<String>) -> Box<Sheet> {
         editing,
         plain: false,
         stash: Vec::new(),
+        was: None,
     })
 }
 
@@ -264,10 +267,14 @@ pub(in crate::app) fn edit(host_id: &str, host: &str, row: &Row) -> Option<Form>
         SAVE,
         fields,
     );
-    form.kind = Kind::Forward(sheet(host, Some(row.kind.clone())));
+    form.kind = Kind::Forward(sheet(host, row.rule["kind"].as_str().map(str::to_owned)));
     form.preset.insert("host_id".to_owned(), json!(host_id));
     form.preset.insert("rule_id".to_owned(), json!(rule_id));
     arrange(&mut form);
+    let was = values_of(&form);
+    if let Kind::Forward(sheet) = &mut form.kind {
+        sheet.was = Some(was);
+    }
     Some(form)
 }
 
@@ -311,15 +318,32 @@ pub(in crate::app) fn reword(form: &mut Form) {
     }
 }
 
-/// What the form sends: its values, without the kind when a rule is edited.
-pub(in crate::app) fn params(form: &Form) -> Value {
+/// The form's values, a name and a machine always as the text typed.
+fn values_of(form: &Form) -> Map<String, Value> {
     let mut values = form.values();
-    // Core keeps what is not sent: an emptied machine means the host itself again.
+    for field in &form.fields {
+        if matches!(field.key.as_str(), "label" | "target_host") && values.contains_key(&field.key)
+        {
+            values.insert(field.key.clone(), json!(field.text.trim()));
+        }
+    }
+    values
+}
+
+/// What the form sends: its values for a new rule; for an edit, only what changed.
+pub(in crate::app) fn params(form: &Form) -> Value {
+    let mut values = values_of(form);
     if let Kind::Forward(sheet) = &form.kind
-        && sheet.editing.as_deref() == Some("local")
-        && !values.contains_key("target_host")
+        && let Some(was) = &sheet.was
     {
-        values.insert("target_host".to_owned(), json!("127.0.0.1"));
+        // Core keeps what is not sent: an emptied name is cleared, and an emptied machine
+        // means the host itself again.
+        for (key, emptied) in [("label", Value::Null), ("target_host", json!("127.0.0.1"))] {
+            if was.contains_key(key) && !values.contains_key(key) {
+                values.insert(key.to_owned(), emptied);
+            }
+        }
+        values.retain(|key, value| form.preset.contains_key(key) || was.get(key) != Some(value));
     }
     Value::Object(values)
 }

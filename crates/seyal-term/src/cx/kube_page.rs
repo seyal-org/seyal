@@ -7,7 +7,7 @@
 //! typed actions on the selected pod.
 
 use std::cell::RefCell;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 use winit::{event::MouseScrollDelta, keyboard::Key as WinitKey, keyboard::NamedKey};
@@ -25,7 +25,11 @@ use crate::app::tokens;
 
 #[path = "kube_a11y.rs"]
 mod a11y;
+#[path = "kube_labels.rs"]
+mod env_labels;
 pub(super) use a11y::{accessible, accessible_click};
+use env_labels::{labels, take_labels};
+pub(super) use env_labels::{refresh, tick};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
 mod tests;
@@ -40,6 +44,7 @@ pub(in crate::app) const NAMESPACE_RULE: &str = "A namespace is lowercase letter
 pub(in crate::app) const OPEN_SHELL: &str = "Open Shell";
 pub(in crate::app) const SHOW_PODS: &str = "Show Pods";
 pub(in crate::app) const REFRESH: &str = "Refresh";
+pub(in crate::app) const READING_PODS: &str = "Reading pods\u{2026}";
 pub(in crate::app) const LOOK: &str = "Pods load only when you look.";
 pub(in crate::app) const FORWARD_HELP: &str =
     "Opens a pane that holds the port. Close the pane and the port closes.";
@@ -94,6 +99,9 @@ struct Inner {
     missing: bool,
     recent: Vec<Recent>,
     labels: Option<Vec<(String, EnvTag)>>,
+    /// The read of the labels that is out, and when one that failed is tried again.
+    labels_out: Option<u64>,
+    labels_retry: Option<Instant>,
     selected: Option<String>,
     /// What is typed in the namespace field, when it is not the context's own, with the
     /// context it was typed for: it is never used for another one.
@@ -117,14 +125,6 @@ struct Inner {
 
 #[derive(Default)]
 pub(in crate::app) struct State(RefCell<Inner>);
-
-fn call(app: &App, name: &str, params: Value) -> crate::app::backend::CallResult {
-    #[cfg(test)]
-    if let Some(stub) = app.cx.kube.0.borrow_mut().stub.as_mut() {
-        return stub.call(name, params);
-    }
-    app.rt.call(name, params)
-}
 
 fn launch(app: &mut App, name: &str, params: Value) {
     launch_asked(app, name, params, Value::Null);
@@ -201,6 +201,9 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         app.force_dirty = true;
         return false;
     }
+    if name == "connections.environments" {
+        return take_labels(app, value);
+    }
     if name != "kube.pods" {
         return false;
     }
@@ -237,18 +240,6 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         }
         None => (read.rows, read.omitted) = pods::page_rows(value, now),
     }
-    if value.get("error").is_some() {
-        // The pods listed before stay under the reason the new read failed.
-        let state = app.cx.kube.0.borrow();
-        if let Some(before) = state
-            .pods
-            .as_ref()
-            .filter(|p| p.context == read.context && p.namespace == read.namespace)
-        {
-            read.rows.clone_from(&before.rows);
-            read.omitted = before.omitted;
-        }
-    }
     {
         let mut state = app.cx.kube.0.borrow_mut();
         state.pod = state.pod.min(read.rows.len().saturating_sub(1));
@@ -267,35 +258,6 @@ fn none_title(app: &App) -> &'static str {
     } else {
         NONE_TITLE
     }
-}
-
-fn labels(app: &App) -> Vec<(String, EnvTag)> {
-    if let Some(labels) = app.cx.kube.0.borrow().labels.clone() {
-        return labels;
-    }
-    // A failed read is not kept: the next look asks again, and says so.
-    let reply = match call(app, "connections.environments", json!({})) {
-        Ok(reply) => reply,
-        Err(e) => {
-            app.cx.kube.0.borrow_mut().problem = Some(super::unread("the environment labels", &e));
-            return Vec::new();
-        }
-    };
-    let labels: Vec<(String, EnvTag)> = reply["labels"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .take(32)
-        .filter_map(|label| Some((label, environment_tag::parse(label)?)))
-        .flat_map(|(label, tag)| {
-            let contexts = label["contexts"].as_array().into_iter().flatten();
-            contexts
-                .filter_map(Value::as_str)
-                .map(move |c| (crate::app::panels::name(c), tag.clone()))
-        })
-        .collect();
-    app.cx.kube.0.borrow_mut().labels = Some(labels.clone());
-    labels
 }
 
 fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTag> {
@@ -404,8 +366,8 @@ fn suggestions(app: &App, context: &Context) -> Vec<(String, String)> {
     out
 }
 
-/// The pods shown for `context` and what the namespace field says now.
-fn pods_of(app: &App, context: &Context) -> Option<Pods> {
+/// The last read of `context` and what the namespace field says now.
+fn last_read(app: &App, context: &Context) -> Option<Pods> {
     let namespace = namespace(app, context);
     let state = app.cx.kube.0.borrow();
     state
@@ -423,6 +385,36 @@ fn loading(app: &App, context: &Context) -> bool {
         .loading
         .as_ref()
         .is_some_and(|(c, n, _)| *c == context.name && *n == namespace)
+}
+
+/// What stands under the Pods heading. Drawing, hit testing, focus, keys, accessibility and
+/// [`run`] all go by this: only `Listed` has pods, so no other state offers one to act on.
+enum Shown {
+    NotAsked,
+    Reading,
+    Failed(String),
+    Listed(Pods),
+}
+
+fn shown_pods(app: &App, context: &Context) -> Shown {
+    if loading(app, context) {
+        return Shown::Reading;
+    }
+    match last_read(app, context) {
+        None => Shown::NotAsked,
+        Some(Pods {
+            problem: Some(why), ..
+        }) => Shown::Failed(why),
+        Some(read) => Shown::Listed(read),
+    }
+}
+
+/// The pods that can be seen and acted on.
+fn listed(app: &App, context: &Context) -> Option<Pods> {
+    match shown_pods(app, context) {
+        Shown::Listed(read) => Some(read),
+        _ => None,
+    }
 }
 
 fn heading(pods: Option<&Pods>) -> String {
@@ -542,8 +534,12 @@ fn places(app: &App, area: UiRect) -> Places {
     top += 10.0;
     out.rule = top;
     top += 12.0;
-    let pods = pods_of(app, &context);
-    let label = if pods.is_some() { REFRESH } else { SHOW_PODS };
+    let label = if last_read(app, &context).is_some() {
+        REFRESH
+    } else {
+        SHOW_PODS
+    };
+    let pods = listed(app, &context);
     let load_w = kit::button_width(label, None, true);
     out.heading = [left, top, wide - load_w - 8.0, SMALL];
     out.load = [left + wide - load_w, top, load_w, SMALL];
@@ -849,17 +845,25 @@ fn draw_panel(
         fill: tokens::line(colors.dark),
         ..UiShape::default()
     });
-    let pods = pods_of(app, &context);
+    let pods = shown_pods(app, &context);
+    let read = match &pods {
+        Shown::Listed(read) => Some(read),
+        _ => None,
+    };
     let [hx, hy, hw, hh] = at.heading;
     words(
         scene,
         [hx, hy, hw, hh],
-        &heading(pods.as_ref()),
+        &heading(read),
         12.0,
         second,
         Weight::Semibold,
     );
-    let label = if pods.is_some() { REFRESH } else { SHOW_PODS };
+    let label = if last_read(app, &context).is_some() {
+        REFRESH
+    } else {
+        SHOW_PODS
+    };
     button(app, scene, at.load, label, ButtonKind::Secondary, colors);
     let (focus, ring, pod) = {
         let s = app.cx.kube.0.borrow();
@@ -875,17 +879,14 @@ fn draw_panel(
         }
     };
     match &pods {
-        _ if loading(app, &context) => line_at(scene, at.below, "Reading pods\u{2026}", second),
-        None => line_at(scene, at.below, LOOK, second),
-        Some(p) if p.problem.is_some() => {
-            let why = p.problem.clone().unwrap_or_default();
-            line_at(scene, at.below, &why, colors.danger);
-        }
-        Some(p) if p.rows.is_empty() => {
+        Shown::Reading => line_at(scene, at.below, READING_PODS, second),
+        Shown::NotAsked => line_at(scene, at.below, LOOK, second),
+        Shown::Failed(why) => line_at(scene, at.below, why, colors.danger),
+        Shown::Listed(p) if p.rows.is_empty() => {
             let none = format!("There are no pods in namespace {}.", p.namespace);
             line_at(scene, at.below, &none, second);
         }
-        Some(p) => {
+        Shown::Listed(p) => {
             let start = scene.len();
             for (i, rect) in &at.pods {
                 let Some(row) = p.rows.get(*i) else { continue };
@@ -1107,9 +1108,11 @@ fn checked_namespace(app: &App, context: &Context) -> Option<String> {
     ok.then_some(value)
 }
 
-/// Whether the person chose a namespace other than leaving the context's own unset.
+/// Whether `value` is another namespace than the one the context uses by itself (its own, or
+/// `default` when it sets none). Only then is it sent: Core takes an override only for a context
+/// that names its cluster and user.
 fn chosen_namespace(context: &Context, value: &str) -> bool {
-    context.namespace.is_some() || value != own_namespace(context)
+    context.namespace.as_deref().unwrap_or("default") != value
 }
 
 fn open_shell(app: &mut App, split: bool) {
@@ -1148,6 +1151,9 @@ fn load(app: &mut App) {
             return;
         }
         state.loading = Some((context.name.clone(), namespace.clone(), n));
+        if matches!(state.focus, Focus::Pods(_)) {
+            state.focus = Focus::Load;
+        }
     }
     launch_asked(
         app,
@@ -1162,7 +1168,7 @@ fn run(app: &mut App, act: Act, split: bool) {
     let Some(context) = selected(app) else {
         return;
     };
-    let Some(read) = pods_of(app, &context) else {
+    let Some(read) = listed(app, &context) else {
         return;
     };
     let pod = app.cx.kube.0.borrow().pod;
@@ -1202,7 +1208,7 @@ fn stops(app: &App) -> Vec<Focus> {
         return out;
     };
     out.extend([Focus::Namespace, Focus::Open, Focus::Load]);
-    if pods_of(app, &context).is_some_and(|p| !p.rows.is_empty()) {
+    if listed(app, &context).is_some_and(|p| !p.rows.is_empty()) {
         out.extend((0..pods::ACTS.len()).map(Focus::Pods));
     }
     out
@@ -1238,7 +1244,7 @@ fn move_pod(app: &App, down: bool) {
     let Some(context) = selected(app) else {
         return;
     };
-    let count = pods_of(app, &context).map_or(0, |p| p.rows.len());
+    let count = listed(app, &context).map_or(0, |p| p.rows.len());
     if count == 0 {
         return;
     }
@@ -1461,7 +1467,7 @@ pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool
     let pointer = app.logical_pointer();
     let count = shown(app).len();
     let pods = selected(app)
-        .and_then(|c| pods_of(app, &c))
+        .and_then(|c| listed(app, &c))
         .map_or(0, |p| p.rows.len() + 1);
     {
         let mut state = app.cx.kube.0.borrow_mut();

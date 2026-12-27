@@ -49,6 +49,15 @@ impl Act {
             Act::CopyKnownHostsPath => "Copy Known Hosts Path",
         }
     }
+
+    /// What the button says while its request may be out.
+    fn said(self, under_way: bool) -> &'static str {
+        match self {
+            Act::Retry if under_way => "Retrying\u{2026}",
+            Act::Reconnect if under_way => "Reconnecting\u{2026}",
+            act => act.label(),
+        }
+    }
 }
 
 /// The words and buttons of one card.
@@ -58,6 +67,8 @@ pub(in crate::app) struct Words {
     pub text: String,
     /// The first one is what Return runs.
     pub acts: Vec<Act>,
+    /// A Retry or Reconnect of this pane is out: its button says so and does nothing.
+    pub under_way: bool,
     /// A lost or unexplained end is a caution, not a failure.
     pub caution: bool,
 }
@@ -75,6 +86,7 @@ pub(in crate::app) fn words(
         title,
         text,
         acts: acts.to_vec(),
+        under_way: false,
         caution,
     };
     match reason {
@@ -158,6 +170,9 @@ const REMEMBERED: usize = 256;
 pub(in crate::app) struct Stub {
     pub asked: Vec<(String, Value)>,
     pub replies: HashMap<String, Value>,
+    /// Keep the reads a draw asks for, unanswered.
+    pub hold_reads: bool,
+    pub held: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -167,6 +182,9 @@ pub(in crate::app) struct State {
     pub stub: Option<Stub>,
     /// `identity_file` per host, for the cards that name or copy the key.
     keys: HashMap<String, (Instant, Option<String>)>,
+    /// The hosts whose key is being read, by request number, and when a read last failed.
+    reading_keys: HashMap<String, u64>,
+    unread_keys: HashMap<String, Instant>,
     /// By pane and end time, the session that ended: said to a screen reader when first seen.
     /// A row that still says `ended` after the pane's session was replaced gets no card.
     seen: HashMap<(String, u64), String>,
@@ -176,6 +194,8 @@ pub(in crate::app) struct State {
     picking: Option<(String, UiRect)>,
     /// The known-hosts path was asked for.
     finding_path: Option<u64>,
+    /// The Retry or Reconnect each pane waits for: its request number and the end it is for.
+    reopening: HashMap<String, (u64, u64)>,
 }
 
 // ---------------------------------------------------------------- asking Core
@@ -249,10 +269,11 @@ pub(in crate::app) struct Layout {
     pub buttons: Vec<(Act, UiRect)>,
 }
 
-fn button_width(act: Act, first: bool) -> f32 {
-    let chord = (first && enter_cap(act)).then_some("\u{23ce}");
+fn button_width(act: Act, first: bool, under_way: bool) -> f32 {
+    let waits = act.said(under_way) != act.label();
+    let chord = (first && enter_cap(act) && !waits).then_some("\u{23ce}");
     let glyph = if act == Act::InstallKey { 20.0 } else { 0.0 };
-    kit::button_width(act.label(), chord, false) + glyph
+    kit::button_width(act.said(under_way), chord, false) + glyph
 }
 
 /// The first button shows the Return cap where the design does.
@@ -282,7 +303,7 @@ pub(in crate::app) fn layout(body: UiRect, words: &Words) -> Option<Layout> {
     let room = bh - 2.0 * INSET;
     let one_line = |first: Act| {
         let h = BUTTON + 2.0 * GAP;
-        let button = button_width(first, true).min(w - 36.0);
+        let button = button_width(first, true, words.under_way).min(w - 36.0);
         if room < h || button < 40.0 {
             return None;
         }
@@ -310,7 +331,7 @@ pub(in crate::app) fn layout(body: UiRect, words: &Words) -> Option<Layout> {
     let mut flow: Vec<(Act, f32, f32, f32)> = Vec::new();
     let (mut left, mut row) = (0.0_f32, 0.0_f32);
     for (i, act) in words.acts.iter().enumerate() {
-        let width = button_width(*act, i == 0).min(inner);
+        let width = button_width(*act, i == 0, words.under_way).min(inner);
         if left > 0.0 && left + width > inner {
             (left, row) = (0.0, row + BUTTON + GAP);
         }
@@ -421,12 +442,14 @@ impl App {
                 .map(|name| panels::plain(&name.to_string_lossy(), 64))
         });
         let host = panels::plain(&saved.label, 64);
+        let mut words = words(&ended.reason, &host, ended.at.as_deref(), key.as_deref());
+        words.under_way = state.reopening.contains_key(pane);
         Some(Card {
             host_id: ended.host_id.clone(),
             at_ms: ended.at_ms,
             reason: ended.reason.clone(),
             identity_file,
-            words: words(&ended.reason, &host, ended.at.as_deref(), key.as_deref()),
+            words,
         })
     }
 
@@ -467,21 +490,56 @@ impl App {
         }
     }
 
+    /// Reads the host's set key off the drawing path; the card is drawn without it until then.
     fn read_host_key(&mut self, host_id: &str) {
-        // A read that failed is not taken for "no key": it is made again.
-        let Ok(hosts) = self.rt.call("host.list", json!({})) else {
+        let state = &mut self.cx.recovery;
+        let failed = state.unread_keys.get(host_id);
+        if state.reading_keys.contains_key(host_id)
+            || failed.is_some_and(|at| at.elapsed() < HOST_FRESH)
+        {
             return;
+        }
+        let n = super::requests::next();
+        state.reading_keys.insert(host_id.to_owned(), n);
+        let mut asked = super::requests::tag("host-key", n);
+        asked["host"] = json!(host_id);
+        #[cfg(test)]
+        if let Some(stub) = self.cx.recovery.stub.as_mut()
+            && stub.hold_reads
+        {
+            stub.held.push(asked);
+            return;
+        }
+        self.launch_asked("host.list".to_owned(), json!({}), asked);
+    }
+
+    fn host_key_read(&mut self, value: &Value) -> bool {
+        let asked = super::requests::asked(value);
+        let Some(host_id) = asked["host"].as_str() else {
+            return false;
+        };
+        let n = self.cx.recovery.reading_keys.get(host_id);
+        if asked["owner"] != "host-key" || n.copied() != asked["n"].as_u64() {
+            return false;
+        }
+        self.cx.recovery.reading_keys.remove(host_id);
+        // A read that failed is not taken for "no key": it is made again.
+        let Some(hosts) = super::requests::body(value).as_array() else {
+            let now = Instant::now();
+            self.cx.recovery.unread_keys.insert(host_id.to_owned(), now);
+            return true;
         };
         let file = hosts
-            .as_array()
-            .into_iter()
-            .flatten()
+            .iter()
             .find(|host| host["host_id"] == host_id)
             .and_then(|host| host["identity_file"].as_str().map(str::to_owned));
+        self.cx.recovery.unread_keys.remove(host_id);
         self.cx
             .recovery
             .keys
             .insert(host_id.to_owned(), (Instant::now(), file));
+        self.force_dirty = true;
+        true
     }
 
     /// The pane's own rectangle, which the card is inset from, when the pane is shown.
@@ -550,12 +608,14 @@ impl App {
                 _ if i == 0 => ButtonKind::Primary,
                 _ => ButtonKind::Secondary,
             };
+            let label = act.said(card.words.under_way);
+            let waits = label != act.label();
             let state = ButtonState {
-                hot: contains(*rect, pointer),
+                hot: !waits && contains(*rect, pointer),
                 focused: focused && i == on,
                 ..ButtonState::default()
             };
-            let chord = (i == 0 && on == 0 && enter_cap(*act)).then_some("\u{23ce}");
+            let chord = (i == 0 && on == 0 && !waits && enter_cap(*act)).then_some("\u{23ce}");
             if *act == Act::InstallKey {
                 kit::pill_button(scene, *rect, "", kind, state, None, colors);
                 let ink = if kind == ButtonKind::Primary {
@@ -580,7 +640,7 @@ impl App {
                     false,
                 );
             } else {
-                kit::pill_button(scene, *rect, act.label(), kind, state, chord, colors);
+                kit::pill_button(scene, *rect, label, kind, state, chord, colors);
             }
         }
     }
@@ -590,14 +650,15 @@ impl App {
         let host_id = card.host_id.clone();
         match act {
             Act::Retry | Act::Reconnect => {
-                match self.hook_call("remote.reopen_session", json!({"pane": pane})) {
-                    Ok(value) => {
-                        self.result = None;
-                        self.after_action("remote.reopen_session", &value);
-                        self.refresh_layout();
-                    }
-                    Err(e) => self.fail("remote.reopen_session", &e.code, &e.message),
+                if self.cx.recovery.reopening.contains_key(pane) {
+                    return;
                 }
+                let n = super::requests::next();
+                let reopening = &mut self.cx.recovery.reopening;
+                reopening.insert(pane.to_owned(), (n, card.at_ms));
+                let mut asked = super::requests::tag("reopen", n);
+                asked["pane"] = json!(pane);
+                self.hook_launch_asked("remote.reopen_session", json!({"pane": pane}), asked);
             }
             Act::EditHost => {
                 self.cx_ask(json!({"view": "manage", "host_id": host_id, "tab": "details"}));
@@ -720,7 +781,7 @@ impl App {
                     view.pane == self.focused && k == self.recovery_button(&view.pane, &card);
                 rows.push((
                     id + 1 + k as u64,
-                    format!("{}, button", act.label()),
+                    format!("{}, button", act.said(card.words.under_way)),
                     focused,
                 ));
             }
@@ -759,11 +820,61 @@ impl App {
         true
     }
 
+    /// A Retry or Reconnect answered. For a pane that has closed, or runs again, nothing is
+    /// said; the layout is still read, so a session that did start is shown.
+    fn reopened(&mut self, value: &Value) -> bool {
+        let asked = super::requests::asked(value);
+        let pane = match asked["pane"].as_str() {
+            Some(pane) => Some(pane.to_owned()),
+            // Only a test's hand-made reply has no tag: it stands for whatever is waiting.
+            None if cfg!(test) => self.cx.recovery.reopening.keys().next().cloned(),
+            None => None,
+        };
+        let waiting = pane.and_then(|pane| {
+            let (n, at_ms) = *self.cx.recovery.reopening.get(&pane)?;
+            super::requests::answers(value, "reopen", n).then_some((pane, at_ms))
+        });
+        let Some((pane, at_ms)) = waiting else {
+            return false;
+        };
+        self.cx.recovery.reopening.remove(&pane);
+        self.force_dirty = true;
+        let same_end = self
+            .panels
+            .pane_metadata(&pane)
+            .and_then(|row| row.ended.as_ref())
+            .is_some_and(|ended| ended.at_ms == at_ms);
+        let same_session = self
+            .views
+            .iter()
+            .find(|view| view.pane == pane)
+            .is_none_or(|view| {
+                let seen = self.cx.recovery.seen.get(&(pane.clone(), at_ms));
+                seen.is_none_or(|session| *session == view.session)
+            });
+        match value.get("error") {
+            None => {
+                self.result = None;
+                self.after_action("remote.reopen_session", value);
+                self.request_layout();
+            }
+            Some(error) if same_end && same_session => {
+                let code = error["code"].as_str().unwrap_or("");
+                let message = error["message"].as_str().unwrap_or("");
+                self.fail("remote.reopen_session", code, &panels::plain(message, 200));
+            }
+            Some(_) => {}
+        }
+        true
+    }
+
     pub(in crate::app) fn recovery_answered(&mut self, name: &str, value: &Value) -> bool {
         if self.card_answered(name, value) {
             return true;
         }
         match name {
+            "remote.reopen_session" => self.reopened(value),
+            "host.list" => self.host_key_read(value),
             "sshkey.list" => {
                 let Some((pane, button)) = self.cx.recovery.picking.take() else {
                     return false;

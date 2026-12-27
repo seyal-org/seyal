@@ -121,7 +121,7 @@ In the Connections view, choose **New Host**. One field is enough: an address, a
 
 ### Test a connection
 
-**Test Connection** on a host runs `host.check` once, when you press it. It shows four steps: reaching the host, the host key, sign-in and a system check. A step that fails says why and offers a fix: **Install This Key…**, **Use Another Key…** or **Connect in a Pane**, where `ssh` asks you for a password itself. The test runs one read-only command there and is recorded in **Activity**. Seyal never accepts a host key for you. See [Trust the host key yourself](#trust-the-host-key-yourself). (**Not in release 2026.12.16**)
+**Test Connection** on a host runs `host.check` once, when you press it. Each press is a fresh test, also after an earlier sign-in or host-key failure. It shows four steps: reaching the host, the host key, sign-in and a system check. The card says only what that run checked: when it reused an open connection, the host key and sign-in were not checked again, and it says so. A step that fails says why and offers a fix: **Install This Key…**, **Use Another Key…** or **Connect in a Pane**, where `ssh` asks you for a password itself. The test runs one read-only command there and is recorded in **Activity**. Seyal never accepts a host key for you. See [Trust the host key yourself](#trust-the-host-key-yourself). (**Not in release 2026.12.16**)
 
 ### When ssh ends
 
@@ -139,7 +139,7 @@ The reason is read from the last lines on screen. The far side can print text to
 | **ssh ended at HH:MM, likely a lost connection** | Reconnect, Close Pane | **Not in release 2026.12.16** |
 | **ssh ended with an error** | Test Connection, Retry, Close Pane | **Not in release 2026.12.16** |
 
-**Retry** and **Reconnect** start `ssh` again in the same pane. The old output stays above a line **— reconnected HH:MM —** as plain text, without its colours. Nothing is typed or run again. In the focused pane, **Return** presses the first button, **Tab** and **Shift+Tab** move between the buttons, and **Return** or **Space** presses the one with the keyboard. None of this applies while input goes to several panes. **Copy Known Hosts Path** copies the file your local SSH config names. (**Not in release 2026.12.16**)
+**Retry** and **Reconnect** start `ssh` again in the same pane. The old output stays above a line **— reconnected HH:MM —** as plain text, without its colours. Nothing is typed or run again. While one is under way the button reads **Retrying…** or **Reconnecting…**, a second press does nothing, and you can go on typing in other panes. In the focused pane, **Return** presses the first button, **Tab** and **Shift+Tab** move between the buttons, and **Return** or **Space** presses the one with the keyboard. None of this applies while input goes to several panes. **Copy Known Hosts Path** copies the file your local SSH config names. (**Not in release 2026.12.16**)
 
 ### The host chip on a pane
 
@@ -336,6 +336,8 @@ Open the **SSH Keys** page of the Connections view to see: (**Not in release 202
 - whether the key has a passphrase and whether an agent holds it;
 - which saved hosts would offer it.
 
+Reading all of this has a time limit. A key whose agents or hosts were not read in time, or a host whose settings cannot be read, shows **Not checked** or **Hosts not checked** instead of **Not loaded** or **Used by no host**.
+
 **Create Key…** opens a pane running `ssh-keygen` for a new Ed25519 key, and you type the passphrase there. **Load Key…** opens a pane running `ssh-add` for a key. On a Mac it also saves the passphrase in your Keychain. **Install on Host…** installs a public key, as below. You type a passphrase into the tool itself: Seyal never reads, keeps or logs it. (**Not in release 2026.12.16**)
 
 The same actions work from the CLI or an agent:
@@ -402,7 +404,7 @@ Close the forward with `forward.close` and its returned `forward_id`. For file t
 | SOCKS | `dynamic` | A SOCKS proxy on this machine; connections through it leave from the remote machine |
 | Remote | `reverse` | A port on the remote machine reaches `target_host:target_port` on this machine |
 
-The **Forwards** page of the Connections view, and a host's **Forwards** tab, show each forward as a sentence, such as `This Mac 8080 → db port 5432, by way of web`, with a switch to turn it on or off. Turning one on signs in to the host first if needed. A port that is taken says who holds it and offers **use another port**. A rule holding characters that cannot be shown stays listed and turns on and off, but cannot be edited. If the host does not show as connected shortly after you sign in, Seyal says **The forward was not turned on**, and no later sign-in opens it. **New Forward…** asks which way the port goes: **Use a port on the host from this Mac**, **Let the host use a port on this Mac** or **Browse the web through the host**, then the ports. A forward can turn on together with the host's other forwards. A forward's `···` menu has **Edit**, **Open in Browser** (a local forward that is on) and **Remove Rule**. **Off means the port is closed.** While forwards are open, the host chip shows how many. (**Not in release 2026.12.16**)
+The **Forwards** page of the Connections view, and a host's **Forwards** tab, show each forward as a sentence, such as `This Mac 8080 → db port 5432, by way of web`, with a switch to turn it on or off. A forward that is on shows what it does now: its port, target and whether it is open on all interfaces. **Edit** starts from the saved rule, and until you turn the forward off and on the page says **Edited; turn it off and on to apply**. Turning one on signs in to the host first if needed. A port that is taken says who holds it and offers **use another port**. A rule holding characters that cannot be shown stays listed and turns on and off, but cannot be edited. If the host does not show as connected shortly after you sign in, Seyal says **The forward was not turned on**, and no later sign-in opens it. A disconnect of the host while a forward waits for it drops the request the same way. **New Forward…** asks which way the port goes: **Use a port on the host from this Mac**, **Let the host use a port on this Mac** or **Browse the web through the host**, then the ports. A forward can turn on together with the host's other forwards. A forward's `···` menu has **Edit**, **Open in Browser** (a local forward that is on) and **Remove Rule**. **Off means the port is closed.** While forwards are open, the host chip shows how many. (**Not in release 2026.12.16**)
 
 From a terminal:
 
@@ -456,7 +458,7 @@ From the CLI and for agents:
 Press **Show Pods** on the Kubernetes page, or choose **Pods…** under the `k8s` word, to see the pods of one namespace. (**Not in release 2026.12.16**)
 
 - **What it shows.** The context and namespace at the top, then one row per pod with its name, status, ready containers, restarts, age and node. The status is always written out; the dot only adds colour (green for Running and Completed, amber for Pending and ContainerCreating, red for anything else). The namespace starts as the context's own, or `default`. Type another one in the **Namespace** field.
-- **When it asks the cluster.** Only when you press **Show Pods** or **Refresh**. Pods are not loaded before that. There is no timer and nothing refreshes by itself. A failure shows one line with the reason and no rows. If the namespace has more pods than are listed, a line says how many more.
+- **When it asks the cluster.** Only when you press **Show Pods** or **Refresh**. Pods are not loaded before that. There is no timer and nothing refreshes by itself. While a read is under way, and after it failed, one line says so and no pods are listed, so none from an earlier read can be acted on. If the namespace has more pods than are listed, a line says how many more.
 - **Actions on a pod.** **Shell** opens a pane running `kubectl exec -it` in the pod. **Logs** opens a pane that follows the pod's log. **Forward…** asks for ports (`8080:80`, or one port for both) and opens a pane running `kubectl port-forward`. Each names the context and namespace shown, never your current one. A pod with several containers uses kubectl's default container. Return runs the highlighted action in a new tab, and Option+Return (Alt+Return on Linux) in a split to the right.
 - **A forward ends with its pane.** Close the pane and the forward is gone. It listens on this machine only (`127.0.0.1`) and shows in `forward.list` as a `kube` forward.
 

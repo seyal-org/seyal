@@ -20,13 +20,25 @@ pub(in crate::app) fn tag(owner: &str, n: u64) -> Value {
     json!({"owner": owner, "n": n})
 }
 
+/// The key of a reply that is not an object (a list), once what was asked is put beside it.
+const LIST: &str = "cx_list";
+
 /// Puts what was asked on the reply.
 pub(in crate::app) fn attach(reply: &mut Value, asked: &Value) {
-    if !asked.is_null()
-        && let Some(object) = reply.as_object_mut()
-    {
+    if asked.is_null() {
+        return;
+    }
+    if !reply.is_object() {
+        *reply = json!({LIST: reply.take()});
+    }
+    if let Some(object) = reply.as_object_mut() {
         object.insert(ASKED.to_owned(), asked.clone());
     }
+}
+
+/// What Core answered, a list taken out from beside what was asked.
+pub(in crate::app) fn body(reply: &Value) -> &Value {
+    reply.get(LIST).unwrap_or(reply)
 }
 
 /// What `reply` was asked with.
