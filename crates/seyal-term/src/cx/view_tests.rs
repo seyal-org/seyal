@@ -1339,3 +1339,17 @@ fn agent_access_counts_every_grant_that_reaches_a_host_or_a_context() {
     let app = opened_with(stub_with(Vec::new()).with("token.list", tokens));
     assert_eq!(app.cx.view.data.grants, Some(3));
 }
+
+/// After the wheel, the lit row of a page menu is one that shows.
+#[test]
+fn the_wheel_leaves_the_lit_row_of_a_page_menu_in_sight() {
+    let mut app = app_at(500, stub(), manage());
+    app.viewport_size = (500, 300);
+    menus::open(&mut app, MenuKind::Pages, None);
+    named(&mut app, NamedKey::ArrowDown);
+    let at = |app: &App| app.cx.view.menu.as_ref().expect("menu").at.expect("lit");
+    let before = at(&app);
+    app.pointer = (0.0, 0.0);
+    wheel(&mut app, MouseScrollDelta::LineDelta(0.0, -60.0));
+    assert!(at(&app) > before, "{} {before}", at(&app));
+}

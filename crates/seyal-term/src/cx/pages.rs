@@ -28,10 +28,14 @@ use crate::app::connections_keys::{self as keys, KeyList, KeyRow};
 mod listed;
 #[path = "pages_draw.rs"]
 mod paint;
+#[path = "pages_popup.rs"]
+mod popup;
 #[path = "pages_read.rs"]
 mod reads;
 #[path = "pages_wait.rs"]
 mod wait;
+pub(super) use popup::{close_popup, popup_wheel};
+use popup::{open_popup, popup_key};
 use reads::{Activity, Round, current};
 use wait::{Wait, read_again};
 
@@ -336,6 +340,8 @@ pub(super) struct Popup {
     pub first: usize,
     /// Where it was asked for.
     pub from: UiRect,
+    /// The page or host tab it opened on: it takes the wheel only there.
+    scope: Option<Scope>,
 }
 
 #[derive(Default)]
@@ -1201,61 +1207,6 @@ fn click_in(app: &mut App, scope: &Scope, point: [f32; 2]) -> bool {
         focus += usize::from(!line.controls.is_empty());
     }
     false
-}
-
-fn popup_key(app: &mut App, key: &WinitKey) {
-    let Some(mut popup) = app.cx.pages.0.borrow().popup.clone() else {
-        return;
-    };
-    let last = popup.items.len().saturating_sub(1);
-    match key {
-        WinitKey::Named(NamedKey::ArrowDown) => popup.at = (popup.at + 1).min(last),
-        WinitKey::Named(NamedKey::ArrowUp) => popup.at = popup.at.saturating_sub(1),
-        WinitKey::Named(NamedKey::Enter) => {
-            app.cx.pages.0.borrow_mut().popup = None;
-            if let Some((_, cmd)) = popup.items.get(popup.at) {
-                run(app, cmd.clone(), popup.from);
-            }
-            redraw(app);
-            return;
-        }
-        WinitKey::Named(NamedKey::Escape | NamedKey::Backspace) => {
-            app.cx.pages.0.borrow_mut().popup = None;
-            redraw(app);
-            return;
-        }
-        _ => return,
-    }
-    popup.first =
-        crate::app::kit::keep_in_view(popup.first, popup.at, popup.items.len(), paint::POPUP_ROWS);
-    app.cx.pages.0.borrow_mut().popup = Some(popup);
-    redraw(app);
-}
-
-/// The wheel over an open popup: whole rows. False when none is open.
-pub(super) fn popup_wheel(app: &mut App, by: isize) -> bool {
-    {
-        let mut state = app.cx.pages.0.borrow_mut();
-        let Some(popup) = state.popup.as_mut() else {
-            return false;
-        };
-        let count = popup.items.len();
-        popup.first = crate::app::kit::wheel_window(popup.first, count, paint::POPUP_ROWS, by);
-    }
-    redraw(app);
-    true
-}
-
-fn open_popup(app: &mut App, title: &str, items: Vec<(String, Cmd)>, from: UiRect) {
-    if !items.is_empty() {
-        app.cx.pages.0.borrow_mut().popup = Some(Popup {
-            title: title.to_owned(),
-            items,
-            at: 0,
-            first: 0,
-            from,
-        });
-    }
 }
 
 fn host_items(app: &App, make: impl Fn(String) -> Cmd) -> Vec<(String, Cmd)> {

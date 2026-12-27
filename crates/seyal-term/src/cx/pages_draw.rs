@@ -896,9 +896,15 @@ fn popup_places(popup: &Popup, area: UiRect) -> (UiRect, Vec<(usize, UiRect)>) {
     ([x, y, wide, tall], rows)
 }
 
-pub(super) fn popup_hit(popup: &Popup, area: UiRect, point: [f32; 2]) -> Option<Cmd> {
+/// The item of the row at `point`.
+pub(super) fn popup_row(popup: &Popup, area: UiRect, point: [f32; 2]) -> Option<usize> {
     let (_, rows) = popup_places(popup, area);
-    let (index, _) = rows.into_iter().find(|(_, r)| contains(*r, point))?;
+    let found = rows.into_iter().find(|(_, r)| contains(*r, point));
+    found.map(|(index, _)| index)
+}
+
+pub(super) fn popup_hit(popup: &Popup, area: UiRect, point: [f32; 2]) -> Option<Cmd> {
+    let index = popup_row(popup, area, point)?;
     popup.items.get(index).map(|(_, cmd)| cmd.clone())
 }
 

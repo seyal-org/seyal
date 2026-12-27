@@ -201,6 +201,12 @@ fn page_row(row: &Row) -> (String, Option<&'static str>) {
         "already_saved" => (row.place.clone(), Some("Saved")),
         "conflict" => (row.place.clone(), Some("Name in use")),
         _ if row.reason.starts_with("cannot be saved") => (row.reason.clone(), Some("Skipped")),
+        // A short row of a large read gives no such reason: it is read, or says why.
+        _ if row.reason.ends_with("is too long") => (row.reason.clone(), Some("Skipped")),
+        _ if !row.place.is_empty() => (
+            format!("Cannot be saved as it is \u{b7} {}", row.place),
+            Some("Skipped"),
+        ),
         _ => (UNREADABLE.to_owned(), Some("Skipped")),
     }
 }

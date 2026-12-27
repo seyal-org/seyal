@@ -1221,6 +1221,17 @@ pub(super) fn wheel_window(first: usize, total: usize, capacity: usize, rows: is
     first.saturating_add_signed(rows).min(last_first)
 }
 
+/// The lit row once the wheel has moved a list: the one under the pointer, else `lit` brought to
+/// the nearest of the `shown` rows from `first`. Return never acts on a row that is out of sight.
+pub(super) fn lit_after_wheel(
+    lit: usize,
+    first: usize,
+    shown: usize,
+    under: Option<usize>,
+) -> usize {
+    under.unwrap_or_else(|| lit.clamp(first, first + shown.saturating_sub(1)))
+}
+
 /// `first`, moved only as far as needed for `selected` to be inside `capacity` rows.
 pub(super) fn keep_in_view(first: usize, selected: usize, total: usize, capacity: usize) -> usize {
     let last_first = total.saturating_sub(capacity);

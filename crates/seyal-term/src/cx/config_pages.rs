@@ -127,6 +127,10 @@ pub(super) fn whole(app: &mut App, owner: &str, n: u64, value: &Value) -> Option
         ask(app, owner, n, params);
         return None;
     }
+    // A file that changed between pages can put an alias on two of them.
+    let mut seen = std::collections::HashSet::new();
+    read.rows
+        .retain(|row| seen.insert(row["alias"].as_str().unwrap_or("").to_owned()));
     read.rows.truncate(MOST);
     let mut reply = json!({"path": path, "dry_run": true, "candidates": read.rows});
     for key in ["skipped", "skipped_patterns"] {

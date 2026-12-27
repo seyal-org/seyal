@@ -765,3 +765,26 @@ fn a_config_file_and_a_trailing_command_are_among_the_chips() {
         ]
     );
 }
+
+/// An answer that arrives while the card fades out belongs to no card: it is said.
+#[test]
+fn a_kubernetes_answer_during_the_closing_fade_is_said_in_the_window() {
+    let mut app = opened_with(Stub::default());
+    answer(
+        &mut app,
+        "kube.contexts",
+        json!({"contexts": [], "recent": [
+            {"context": "staging-eu", "namespace": "payments", "last_ms": 5}]}),
+    );
+    enter(&mut app, ModifiersState::empty());
+    let n = app.cx.quick.opening_kube.expect("under way");
+    (app.animations, app.reduced_motion) = (true, false);
+    app.cx_close();
+    assert_eq!(app.overlay, Overlay::QuickConnect, "still fading");
+    let mut refused = json!({"error": {"code": "denied", "message": "no kubectl"}});
+    let tag = crate::app::cx::requests::tag("quick-kube", n);
+    crate::app::cx::requests::attach(&mut refused, &tag);
+    assert!(app.cx_answered("kube.open_pane", &refused));
+    let said = app.notices.latest().map(|n| n.text.clone());
+    assert!(said.is_some(), "nothing was said");
+}

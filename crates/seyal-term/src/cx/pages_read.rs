@@ -245,7 +245,7 @@ fn read_activity(app: &mut App, host: Option<&str>) {
 }
 
 /// The page or host tab the view shows, when it lists records.
-fn visible(app: &App) -> Option<Scope> {
+pub(super) fn visible(app: &App) -> Option<Scope> {
     if app.overlay != Overlay::ConnectionsView && !app.cx_is_under() {
         return None;
     }

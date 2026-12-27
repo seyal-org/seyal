@@ -345,6 +345,8 @@ fn show(app: &mut App, params: Value) {
 }
 
 pub(super) fn opened(app: &mut App) {
+    // What is shown anew, New Host too, has no page's list left open over it.
+    pages::close_popup(app);
     let request = app.cx.request.clone();
     let before = std::mem::take(&mut app.cx.view);
     app.cx.view = State {
@@ -838,6 +840,7 @@ fn leave_bar(app: &mut App) {
 }
 
 fn set_page(app: &mut App, page: Page) {
+    pages::close_popup(app);
     let view = &mut app.cx.view;
     view.page = page;
     view.marked.clear();

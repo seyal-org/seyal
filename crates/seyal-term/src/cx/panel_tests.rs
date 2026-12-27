@@ -991,6 +991,9 @@ fn a_refused_draft_is_shown_as_typed_when_it_is_come_back_to() {
     assert!(app.cx.panel.more);
 }
 
+#[path = "rest_tests.rs"]
+mod rest;
+
 /// Pages of the SSH config, key states and the shared tag rule.
 #[path = "r17_tests.rs"]
 mod r17;

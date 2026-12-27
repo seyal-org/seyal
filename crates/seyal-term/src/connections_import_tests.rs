@@ -142,3 +142,19 @@ fn the_import_pages_messages_are_spoken_as_they_are_drawn() {
     assert!(empty.contains("No hosts to save"), "{empty}");
     assert!(empty.contains("The file names no single host."), "{empty}");
 }
+
+/// A short row of a large read that ssh read, or says why, is not called unreadable.
+#[test]
+fn a_compact_row_that_cannot_be_saved_does_not_say_ssh_could_not_read_it() {
+    let rows = json!({"path": "/c", "dry_run": true, "candidates": [
+        {"alias": "read", "status": "skipped",
+         "effective": {"hostname": "a.example", "user": "me", "port": 22, "proxy_jump": null}},
+        {"alias": "long", "status": "skipped", "reason": "its user name is too long"},
+        {"alias": "bad", "status": "skipped", "reason": "ssh -G failed: bad"}]});
+    let mut view = ImportView::default();
+    view.read_candidates(&rows);
+    let said: Vec<String> = view.rows.iter().map(|r| page_row(r).0).collect();
+    assert!(said[0].starts_with("Cannot be saved as it is"), "{said:?}");
+    assert_eq!(said[1], "its user name is too long");
+    assert_eq!(said[2], UNREADABLE);
+}

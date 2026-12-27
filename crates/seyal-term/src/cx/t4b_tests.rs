@@ -1038,3 +1038,31 @@ fn an_install_card_with_no_key_to_offer_says_why() {
     let why = "There is no key in your key folder.";
     assert!(heard(&app).contains(why), "{}", heard(&app));
 }
+
+/// After the wheel, Return picks a row of the list that is on screen.
+#[test]
+fn the_wheel_leaves_the_lit_row_of_a_picker_in_sight() {
+    let mut hosts = fleet_hosts();
+    for i in 0..30 {
+        let mut row = hosts[1].clone();
+        row["host_id"] = json!(format!("g{i}"));
+        row["label"] = json!(format!("extra-{i:02}"));
+        row["group"] = json!(format!("group-{i:02}"));
+        hosts.push(row);
+    }
+    let mut app = form(stub_with(hosts), None);
+    press(&mut app, Ctl::More);
+    press(&mut app, Ctl::Group);
+    app.pointer = (0.0, 0.0);
+    crate::app::cx::view::wheel(
+        &mut app,
+        winit::event::MouseScrollDelta::LineDelta(0.0, -60.0),
+    );
+    let picker = app.cx.sheets.picker.as_ref().expect("open");
+    assert!(
+        picker.sel >= picker.first,
+        "{} {}",
+        picker.sel,
+        picker.first
+    );
+}

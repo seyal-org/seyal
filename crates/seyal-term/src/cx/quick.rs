@@ -621,10 +621,11 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             let waiting = state
                 .opening_kube
                 .is_some_and(|n| super::requests::answers(value, "quick-kube", n));
-            let up = waiting && app.overlay == Overlay::QuickConnect;
             if waiting {
                 state.opening_kube = None;
             }
+            // A card that is fading out is gone already: `cx_open` knows.
+            let up = waiting && app.overlay == Overlay::QuickConnect && app.cx_open();
             act::opened_kube(app, name, value, up);
         }
         "kube.contexts" if state.awaiting_contexts => {

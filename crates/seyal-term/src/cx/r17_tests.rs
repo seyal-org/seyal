@@ -161,3 +161,32 @@ fn an_export_counts_the_refusals_it_does_not_show() {
     );
     assert!(says(&app, "and 2 more were left out"), "{:?}", drawn(&app));
 }
+
+/// An alias that moved to a later page while the file was read is listed once.
+#[test]
+fn an_alias_that_came_twice_is_listed_once() {
+    let mut app = opened_with(stub());
+    crate::app::cx::view::import_alias(&mut app, "a1", "/etc/demo/config");
+    app.cx_answered(ACTION, &page(vec![row("a0"), row("a1")], Some(2)));
+    app.cx_answered(ACTION, &page(vec![row("a1"), row("a2")], None));
+    let listed: Vec<String> = app
+        .ssh_import_page_rows()
+        .into_iter()
+        .map(|r| r.0)
+        .collect();
+    assert_eq!(listed, ["a0", "a1", "a2"]);
+}
+
+/// A second imported host chosen while the first is read is asked for when that answer comes.
+#[test]
+fn a_second_imported_host_is_asked_for_when_the_first_answers() {
+    let mut hosts = imported_host();
+    hosts[1]["ssh_alias"] = json!("orders-api");
+    hosts[1]["source"] = json!("/etc/demo/config");
+    let mut app = on(stub_with(hosts), "h1");
+    select_host(&mut app, "h2");
+    assert_eq!(asked(&app).len(), 1);
+    app.cx_answered(ACTION, &page(vec![row("orders-db")], None));
+    assert_eq!(asked(&app).len(), 2, "{:?}", asked(&app));
+    assert_eq!(asked(&app)[1]["select"], json!(["orders-api"]));
+}

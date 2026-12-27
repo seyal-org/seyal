@@ -41,13 +41,22 @@ pub(super) struct Menu {
     pub kind: Kind,
     /// The host it is about.
     host: String,
-    /// The lit row, by what it does: rows come and go while the menu is open.
-    lit: Option<Act>,
+    /// The lit row, by what it is: rows come and go while the menu is open.
+    lit: Option<Lit>,
     /// The first row shown, and wheel travel not yet a whole row.
     first: usize,
     travel: f32,
     /// Where the pointer asked for it.
     point: Option<[f32; 2]>,
+}
+
+/// What tells the lit row apart: what it does and says, and which of the rows alike in both.
+#[derive(Clone, Debug)]
+struct Lit {
+    act: Act,
+    /// `None` for what the host has now, before its row is looked at.
+    title: Option<String>,
+    nth: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -454,7 +463,11 @@ pub(super) fn open_pick(app: &mut App, field: Field) {
     put(app, Kind::Pick(field), host.id.clone(), None, None);
     let now = current(app, &host.id, field);
     if let Some(menu) = app.cx.panel.menu.as_mut() {
-        menu.lit = now;
+        menu.lit = now.map(|act| Lit {
+            act,
+            title: None,
+            nth: 0,
+        });
     }
     if let Some(at) = lit(app) {
         light(app, at);
@@ -593,20 +606,47 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
     true
 }
 
+/// Whether `row` is one of those `lit` may be: the same act, and the same words once known.
+fn alike(row: &Row, lit: &Lit) -> bool {
+    row.act == lit.act && lit.title.as_ref().is_none_or(|title| *title == row.title)
+}
+
 /// Lights row `at`, and shows it.
 fn light(app: &mut App, at: usize) {
     let all = rows(app);
     let count = all.len();
-    let act = all.into_iter().nth(at).map(|r| r.act);
+    let found = all.get(at).map(|row| {
+        let lit = Lit {
+            act: row.act.clone(),
+            title: Some(row.title.clone()),
+            nth: 0,
+        };
+        let nth = all[..at].iter().filter(|r| r.enabled && alike(r, &lit));
+        Lit {
+            nth: nth.count(),
+            ..lit
+        }
+    });
+    let fit = fit(app, view::view_area(app));
     if let Some(menu) = app.cx.panel.menu.as_mut() {
-        menu.lit = act;
-        menu.first = kit::keep_in_view(menu.first, at, count, SHOWN);
+        menu.lit = found;
+        menu.first = kit::keep_in_view(menu.first, at, count, fit);
     }
+}
+
+/// How many rows the menu shows at once in `view`: no more than the surface holds.
+fn fit(app: &App, view: UiRect) -> usize {
+    let head = if caption(app).is_some() { CAPTION } else { 0.0 };
+    let rules = rows(app).iter().filter(|r| r.rule).count() as f32;
+    // The surface keeps a margin in the view, and its rows a padding in the surface.
+    let room = view[3] - 4.0 * PAD - head - rules * kit::RULE_HEIGHT;
+    ((room / ITEM).floor().max(1.0) as usize).min(SHOWN)
 }
 
 /// The wheel over an open menu moves what is shown of a long list.
 pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
-    let long = rows(app).len().saturating_sub(SHOWN);
+    let count = rows(app).len();
+    let fit = fit(app, view::view_area(app));
     let scale = app.scale;
     let Some(menu) = app.cx.panel.menu.as_mut() else {
         return;
@@ -617,7 +657,17 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     };
     let whole = menu.travel.trunc();
     menu.travel -= whole;
-    menu.first = kit::wheel_window(menu.first, long + SHOWN, SHOWN, whole as isize);
+    menu.first = kit::wheel_window(menu.first, count, fit, whole as isize);
+    let first = menu.first.min(count.saturating_sub(fit));
+    let under = row_at(app, app.logical_pointer());
+    match lit(app) {
+        Some(at) => light(app, kit::lit_after_wheel(at, first, fit, under)),
+        None => {
+            if let Some(at) = under {
+                light(app, at);
+            }
+        }
+    }
     app.force_dirty = true;
 }
 
@@ -635,8 +685,9 @@ pub(super) fn placed(app: &App, view: UiRect) -> Option<(UiRect, Vec<(usize, UiR
     });
     let [x, y, w, h] = view;
     let width = wanted.min(w - 2.0 * PAD);
-    let first = menu.first.min(all.len().saturating_sub(SHOWN));
-    let shown: Vec<usize> = (first..all.len().min(first + SHOWN)).collect();
+    let fit = fit(app, view);
+    let first = menu.first.min(all.len().saturating_sub(fit));
+    let shown: Vec<usize> = (first..all.len().min(first + fit)).collect();
     let rules = shown.iter().filter(|i| all[**i].rule).count() as f32;
     let tall = head + shown.len() as f32 * ITEM + rules * kit::RULE_HEIGHT + 2.0 * PAD;
     let anchor = match menu.kind {
@@ -678,12 +729,16 @@ pub(super) fn placed(app: &App, view: UiRect) -> Option<(UiRect, Vec<(usize, UiR
 
 /// The lit row of the open menu, where it is now.
 pub(super) fn lit(app: &App) -> Option<usize> {
-    let act = app.cx.panel.menu.as_ref()?.lit.as_ref()?;
+    let lit = app.cx.panel.menu.as_ref()?.lit.as_ref()?;
     let all = rows(app);
     // A line that only says something may carry the act of a row that does it.
-    let same = |r: &Row| r.act == *act;
-    let doing = all.iter().position(|r| r.enabled && same(r));
-    doing.or_else(|| all.iter().position(same))
+    let mut doing = (all.iter().enumerate()).filter(|(_, r)| r.enabled && alike(r, lit));
+    let found = doing.nth(lit.nth).map(|(at, _)| at);
+    found.or_else(|| {
+        let same = |r: &Row| r.act == lit.act;
+        let doing = all.iter().position(|r| r.enabled && same(r));
+        doing.or_else(|| all.iter().position(same))
+    })
 }
 
 /// The host's name, over its menu.

@@ -235,8 +235,14 @@ pub(super) fn sync(app: &mut App) {
         app.cx.panel.scroll = 0.0;
         app.cx.panel.menu = None;
     }
-    if let Some(record) = host
-        && let (Some(alias), Some(source)) = (&record.ssh_alias, &record.source)
+    if let Some(record) = host {
+        ask_settings(app, &record);
+    }
+}
+
+/// Asks what `ssh` makes of an imported host's alias, unless that is known or a read is out.
+fn ask_settings(app: &mut App, record: &Record) {
+    if let (Some(alias), Some(source)) = (&record.ssh_alias, &record.source)
         && !app.cx.panel.effective.contains_key(&record.id)
         && app.cx.panel.awaiting.is_none()
     {
@@ -336,9 +342,7 @@ pub(in crate::app) fn settle(app: &mut App, host: &str) -> bool {
     }
     // Where what was typed can be seen and changed: a host that follows the SSH config is
     // edited here from now, and the upload folder is under More options.
-    if matches!(field, Field::User | Field::Port) {
-        app.cx.panel.unlocked.insert(host.to_owned());
-    }
+    app.cx.panel.unlocked.insert(host.to_owned());
     if field == Field::UploadDir {
         app.cx.panel.more = true;
     }
@@ -566,11 +570,12 @@ fn test(app: &mut App, host: &str) {
     });
 }
 
-/// The keys `sshkey.list` last answered with.
+/// How many keys `sshkey.list` found that the pickers do not offer.
 pub(super) fn keys_left(app: &App) -> usize {
     app.cx.panel.keys_left
 }
 
+/// The keys `sshkey.list` last answered with.
 pub(super) fn keys(app: &App) -> &[KeyRow] {
     &app.cx.panel.keys
 }
@@ -615,6 +620,10 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             // `None`: the settings could not be read, and the panel says so.
             let found = fields::effective(&value, &alias);
             app.cx.panel.effective.insert(host, found);
+            // Another host chosen meanwhile is asked for now.
+            if let Some((_, record)) = shown(app) {
+                ask_settings(app, &record);
+            }
             app.force_dirty = true;
             !view::awaiting_config(app)
         }
@@ -929,6 +938,9 @@ pub(super) fn text(app: &mut App, line: &str) -> bool {
 /// added, it and all after it stay typed, with why.
 fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
     let field = Field::Tags;
+    // Where the caret was in the whole line: it stays on the same text.
+    let caret = app.cx.panel.caret;
+    let before = |at: usize| -> usize { parts[..at].iter().map(|p| p.chars().count() + 1).sum() };
     for (at, part) in parts.iter().enumerate() {
         let Some(record) = view::record(app, host).cloned() else {
             return;
@@ -943,7 +955,7 @@ fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
         if !rest.is_empty() {
             left = format!("{left},{rest}");
         }
-        app.cx.panel.caret = left.chars().count();
+        app.cx.panel.caret = caret.saturating_sub(before(at)).min(left.chars().count());
         app.cx.panel.drafts.set(host, field, left);
         if let Some(why) = why {
             app.cx.panel.drafts.refuse(host, field, why);
@@ -951,7 +963,8 @@ fn add_tags(app: &mut App, host: &str, parts: &[&str], rest: &str) {
         return;
     }
     if let Some(record) = view::record(app, host).cloned() {
-        app.cx.panel.caret = rest.chars().count();
+        let kept = caret.saturating_sub(before(parts.len()));
+        app.cx.panel.caret = kept.min(rest.chars().count());
         typed(app, &record, field, rest.to_owned());
     }
 }

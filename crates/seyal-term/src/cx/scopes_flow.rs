@@ -729,8 +729,6 @@ fn new_forward(app: &mut App, there: u16) {
     app.set_overlay(Overlay::Palette);
 }
 
-/// Runs a row that only a pill or the offer of one lists. False for a row that connects, which
-/// Quick Connect's own code does.
 /// What a Return means here with `how` held: at a host's actions, `⌘⏎` and `⌥⏎` open the host in
 /// a new tab or beside the pane, whichever row is lit, as the keys shown there say.
 pub(super) fn placed_target(app: &App, target: &Target, how: How) -> Target {
@@ -742,6 +740,8 @@ pub(super) fn placed_target(app: &App, target: &Target, how: How) -> Target {
     }
 }
 
+/// Runs a row that only a pill or the offer of one lists. False for a row that connects, which
+/// Quick Connect's own code does.
 pub(super) fn activate(app: &mut App, target: &Target) -> bool {
     match target {
         // Nothing connects: the address is the person's to run or change.

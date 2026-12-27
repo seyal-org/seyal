@@ -1488,3 +1488,7 @@ fn stop_access_says_what_stays_and_what_the_setting_closes() {
         assert!(app.announcement_now().contains("2 panes"));
     }
 }
+
+/// The list of hosts a page's button opens.
+#[path = "pages_popup_tests.rs"]
+mod popup;

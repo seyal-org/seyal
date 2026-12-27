@@ -170,9 +170,15 @@ fn the_wheel_reaches_the_last_row_of_a_new_host_list() {
     wheel(&mut app, 60.0);
     assert!(seen(&app).iter().any(|(t, _)| t == "jump-39"));
     assert!(!seen(&app).iter().any(|(t, _)| t == "jump-00"));
-    // The keyboard brings its row back into sight.
-    named(&mut app, NamedKey::ArrowDown);
-    assert!(seen(&app).iter().any(|(t, _)| t == "jump-01"));
+    // The lit row came with the wheel, so Return has none out of sight and the arrows go on
+    // from what shows.
+    let chosen = |app: &App| app.cx.sheets.picker.as_ref().expect("open").sel;
+    let shows = |app: &App, at: usize| seen(app).iter().any(|(t, _)| *t == format!("jump-{at:02}"));
+    let before = chosen(&app);
+    assert!(before > 0 && shows(&app, before), "{before}");
+    named(&mut app, NamedKey::ArrowUp);
+    assert_eq!(chosen(&app), before - 1);
+    assert!(shows(&app, before - 1));
 }
 
 fn mark_two(app: &mut App) {

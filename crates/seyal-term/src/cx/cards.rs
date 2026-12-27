@@ -117,6 +117,7 @@ impl App {
                 return;
             }
         }
+        super::pages::close_popup(self);
         self.cx.card = Some(card.clone());
         self.cx.sheets.picker = None;
         match card {
@@ -273,6 +274,10 @@ pub(super) fn picker_wheel(app: &mut App, by: isize) -> bool {
     let shown = picker_rects(app).map_or(0, |(_, rows)| rows.len());
     if let Some(picker) = app.cx.sheets.picker.as_mut() {
         picker.first = kit::wheel_window(picker.first, picker.rows.len(), shown, by);
+    }
+    let under = picker_hit(app, app.logical_pointer());
+    if let Some(picker) = app.cx.sheets.picker.as_mut() {
+        picker.sel = kit::lit_after_wheel(picker.sel, picker.first, shown, under);
     }
     app.force_dirty = true;
     true

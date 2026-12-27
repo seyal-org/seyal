@@ -230,8 +230,17 @@ pub(super) fn scroll(app: &mut App, by: isize) {
         return;
     };
     let count = items(app, &kind).len();
+    let point = app.logical_pointer();
+    let under = rows.iter().position(|r| contains(*r, point));
     if let Some(menu) = app.cx.view.menu.as_mut() {
         menu.first = kit::wheel_window(menu.first, count, rows.len(), by);
+        let (first, shown) = (menu.first, rows.len());
+        let under = under.map(|at| first + at);
+        // A menu with no lit row has none for Return: it lights only what the pointer is on.
+        menu.at = match menu.at {
+            Some(at) => Some(kit::lit_after_wheel(at, first, shown, under)),
+            None => under,
+        };
     }
 }
 
