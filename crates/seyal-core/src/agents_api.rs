@@ -673,9 +673,9 @@ impl Runtime {
             ag.observed_work_ended = None;
             now
         };
-        let turn_finished = if ag.approval_guard.is_some() {
-            false
-        } else if generation != 0 && ag.completion_emitted {
+        let turn_finished = if ag.approval_guard.is_some()
+            || (generation != 0 && ag.completion_emitted)
+        {
             false
         } else if correlated_terminal {
             matches!(action_state, State::Idle | State::Done | State::Failed)
