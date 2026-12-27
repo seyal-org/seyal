@@ -163,16 +163,9 @@ pub(crate) struct TypedHosts {
 impl TypedHosts {
     pub(crate) fn load(dir: Option<&Path>, handed_off: Option<&str>) -> TypedHosts {
         let (file, hosts) = ListFile::open(dir, FILE, "hosts", VERSION, handed_off);
-        let mut seen = HashSet::new();
-        let mut entries: Vec<Entry> = hosts
-            .iter()
-            .filter_map(|h| Entry::deserialize(h).ok())
-            .filter(|e| valid_id(&e.id) && e.route.valid() && seen.insert(e.id.clone()))
-            .collect();
-        order(&mut entries);
         TypedHosts {
             file,
-            entries,
+            entries: checked(&hosts),
             ..Default::default()
         }
     }
@@ -182,7 +175,9 @@ impl TypedHosts {
     }
 
     pub(crate) fn thaw(&mut self, reason: &str) {
-        self.file.thaw(reason);
+        if let Some(hosts) = self.file.thaw(reason) {
+            self.entries = checked(&hosts);
+        }
     }
 
     /// Writes `next` and only then holds it, so a failed write changes nothing.
@@ -248,6 +243,18 @@ impl TypedHosts {
             let _ = self.commit(next);
         }
     }
+}
+
+/// The entries of a loaded file that check out, newest first.
+fn checked(hosts: &[Value]) -> Vec<Entry> {
+    let mut seen = HashSet::new();
+    let mut entries: Vec<Entry> = hosts
+        .iter()
+        .filter_map(|h| Entry::deserialize(h).ok())
+        .filter(|e| valid_id(&e.id) && e.route.valid() && seen.insert(e.id.clone()))
+        .collect();
+    order(&mut entries);
+    entries
 }
 
 fn order(entries: &mut Vec<Entry>) {

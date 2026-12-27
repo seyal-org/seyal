@@ -523,3 +523,49 @@ fn text_with_characters_that_cannot_be_seen_is_refused() {
         json!({"text": " web.example \r\n"}),
     );
 }
+
+#[test]
+fn joiners_inside_a_name_are_kept_and_nowhere_else() {
+    let (r, _d) = runtime("joiners");
+    let names = [
+        "\u{1f469}\u{200d}\u{1f4bb} dev",
+        "\u{1f3f3}\u{fe0f}\u{200d}\u{1f308}",
+        "\u{645}\u{6cc}\u{200c}\u{62e}\u{648}\u{627}\u{647}\u{645}",
+        "\u{dc1}\u{dca}\u{200d}\u{dbb}\u{dd3}",
+    ];
+    for (n, name) in names.iter().enumerate() {
+        let v = ok(
+            &r,
+            "host.add",
+            json!({"label": name, "host": format!("j{n}.example"), "group": name}),
+        );
+        assert_eq!(v["label"], *name);
+        assert_eq!(v["group"], *name);
+        ok(
+            &r,
+            "host.edit",
+            json!({"host_id": v["host_id"], "label": format!("{name} 2")}),
+        );
+    }
+    for bad in [
+        "a\u{200d}",
+        "\u{200c}a",
+        "a \u{200d}b",
+        "a\u{200d} b",
+        "a\u{200d}\u{200d}b",
+        "a\u{200b}b",
+        "a\u{202e}b",
+    ] {
+        for field in ["label", "group"] {
+            let mut p = json!({"label": "x", "host": "x.example"});
+            p[field] = json!(bad);
+            let e = r.call("host.add", p).unwrap_err();
+            assert_eq!(e.code, "invalid_params", "{field} {bad:?}");
+        }
+    }
+    for field in ["host", "user"] {
+        let mut p = json!({"label": "x", "host": "x.example"});
+        p[field] = json!("a\u{200d}b");
+        assert!(r.call("host.add", p).is_err(), "{field}");
+    }
+}

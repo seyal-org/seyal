@@ -38,6 +38,7 @@ if [ "$1" = -G ]; then
     echo "userknownhostsfile ~/.ssh/kh_$dest ~/.ssh/known_hosts2"
   fi
   echo "stricthostkeychecking $(cat "$D/strict-$dest" 2>/dev/null || echo ask)"
+  [ -f "$D/more-$dest" ] && cat "$D/more-$dest" && echo
   exit 0
 fi
 case " $* " in *" -O check "*) [ -f "$D/master-$dest" ] && exit 0; exit 255 ;; esac
@@ -970,7 +971,11 @@ fn the_time_on_a_card_is_the_persons_zone_without_running_a_program() {
             .output()
             .unwrap();
         let said = String::from_utf8_lossy(&out.stdout);
-        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        let why = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            out.status.success() && said.contains("1 passed"),
+            "{said}{why}"
+        );
         return;
     }
     let minute = || {
@@ -989,4 +994,29 @@ fn the_time_on_a_card_is_the_persons_zone_without_running_a_program() {
     settled(&r, &session);
     let at = row(&r, &pane)["ended"]["at"].as_str().unwrap().to_owned();
     assert!(at == before || at == minute(), "{at} is not {before}");
+}
+
+#[test]
+fn host_check_claims_no_host_key_for_a_sign_in_failure_behind_a_jump_host() {
+    let (r, _d) = runtime("check-jump");
+    let denied = "echo 'ops@h: Permission denied (publickey).' >&2\nexit 255\n";
+    let check = |dest: &str, jump: Option<&str>| {
+        script(dest, denied);
+        let mut p = json!({"label": dest, "host": dest});
+        if let Some(jump) = jump {
+            p["proxy_jump"] = json!(jump);
+        }
+        let host = ok(&r, "host.add", p)["host_id"].clone();
+        ok(&r, "host.check", json!({"host_id": host}))["verified"]["host_key"].clone()
+    };
+    assert_eq!(check("direct.example", None), true);
+    assert_eq!(check("hop.example", Some("bastion.example")), false);
+    // A jump host that only the ssh config names.
+    for (dest, line) in [
+        ("conf.example", "proxyjump bastion.example"),
+        ("cmd.example", "proxycommand nc %h %p"),
+    ] {
+        std::fs::write(stub_dir().join(format!("more-{dest}")), line).unwrap();
+        assert_eq!(check(dest, None), false, "{line}");
+    }
 }

@@ -223,3 +223,56 @@ fn a_file_handed_to_a_successor_is_never_set_aside_or_written() {
     }
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
 }
+
+#[test]
+fn a_thaw_reads_again_what_was_read_while_handed_off() {
+    let why = "handed off";
+    let names = |d: &std::path::Path| {
+        let mut names: Vec<String> = std::fs::read_dir(d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    let kept_aside = |d: &std::path::Path, name: &str| {
+        names(d)
+            .iter()
+            .any(|n| n.starts_with(name) && n.contains(".corrupt-"))
+    };
+    // Corrupt files, first read while handed off: set aside at the thaw, never written over.
+    let d = dir("thaw-corrupt");
+    for name in ["hosts.json", FILE, "kube-recent.json"] {
+        std::fs::write(d.join(name), "{not json").unwrap();
+    }
+    let state = crate::remote::hosts::State::new(Some(d.clone()), Some(why));
+    state.thaw(why);
+    for name in ["hosts.json", FILE, "kube-recent.json"] {
+        assert!(kept_aside(&d, name), "{name}: {:?}", names(&d));
+    }
+    state.typed.locked().note(route("h"), false, true, 1);
+    assert_eq!(TypedHosts::load(Some(&d), None).entries.len(), 1);
+    // Good files the successor wrote after they were read: loaded at the thaw.
+    let d = dir("thaw-good");
+    let state = crate::remote::hosts::State::new(Some(d.clone()), Some(why));
+    TypedHosts::load(Some(&d), None).note(route("later"), false, true, 1);
+    let profile = serde_json::json!([{"id": "h7", "label": "l", "host": "later.example",
+        "user": null, "port": null, "identity_file": null, "proxy_jump": null,
+        "forward_agent": false, "keepalive_secs": 15, "managed_control": true, "uid": "u"}]);
+    std::fs::write(d.join("hosts.json"), profile.to_string()).unwrap();
+    std::fs::write(
+        d.join("kube-recent.json"),
+        r#"{"version":1,"items":[{"context":"later"}]}"#,
+    )
+    .unwrap();
+    state.thaw("another reason");
+    assert!(state.hosts.locked().profiles.is_empty());
+    state.thaw(why);
+    let hosts = state.hosts.locked();
+    assert_eq!(hosts.profiles[0].host, "later.example");
+    assert_eq!(hosts.next, 7, "no id is given twice");
+    drop(hosts);
+    assert_eq!(state.typed.locked().entries[0].route.host, "later");
+    assert_eq!(state.kube_recent.locked().1.len(), 1);
+    state.edit_hosts().map(drop).unwrap();
+}

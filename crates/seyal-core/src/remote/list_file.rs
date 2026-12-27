@@ -26,6 +26,8 @@ pub(crate) struct ListFile {
     version: u64,
     /// Why the file is not written, if it is not.
     frozen: Option<String>,
+    /// Opened while it was a successor's: what was read then is read again once it is ours.
+    handed_off: bool,
 }
 
 impl ListFile {
@@ -45,6 +47,7 @@ impl ListFile {
             version,
             // Frozen before it is read: a successor's file is never touched.
             frozen: handed_off.map(str::to_owned),
+            handed_off: handed_off.is_some(),
         };
         let items = file.read();
         (file, items)
@@ -93,10 +96,15 @@ impl ListFile {
         self.frozen.get_or_insert_with(|| reason.into());
     }
 
-    pub(crate) fn thaw(&mut self, reason: &str) {
-        if self.frozen.as_deref() == Some(reason) {
-            self.frozen = None;
+    /// Lifts the freeze if `reason` is still why. A file that was opened frozen is read again,
+    /// now that it is ours (one that is not this format is set aside), and its items returned:
+    /// the caller holds those in place of what it had.
+    pub(crate) fn thaw(&mut self, reason: &str) -> Option<Vec<Value>> {
+        if self.frozen.as_deref() != Some(reason) {
+            return None;
         }
+        self.frozen = None;
+        std::mem::take(&mut self.handed_off).then(|| self.read())
     }
 
     /// Writes `items` as the whole list. The caller holds them only once this succeeds.

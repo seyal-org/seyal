@@ -247,7 +247,13 @@ impl crate::runtime::Runtime {
                     .source
                     .as_deref()
                     .is_none_or(crate::remote::ssh_config::is_default_config);
-                *alias == route.host && by_itself && !said_more && !other
+                // A user, port, jump host or key of its own takes it somewhere the bare
+                // alias does not go.
+                let adds = p.user.is_some()
+                    || p.port.is_some()
+                    || p.proxy_jump.is_some()
+                    || p.identity_file.is_some();
+                *alias == route.host && by_itself && !adds && !said_more && !other
             }
             None => {
                 replay
