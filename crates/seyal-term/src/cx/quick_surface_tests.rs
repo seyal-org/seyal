@@ -219,6 +219,24 @@ fn a_list_that_keeps_failing_is_read_until_it_answers() {
     assert!(!app.cx.quick.data.typed_unread);
 }
 
+/// The saved hosts could not be read yet, and Core names one of them for the text: Return waits
+/// for that host rather than running the text.
+#[test]
+fn a_host_core_names_is_waited_for_while_the_hosts_are_unread() {
+    let mut stub = hosts(&web());
+    let good = stub
+        .replies
+        .insert("host.list".into(), Err(ErrorBody::new("busy", "busy")))
+        .expect("list");
+    let mut app = on("card", stub, "web", core("web", Some(("h1", true))));
+    answer_all(&mut app, json!({"candidates": []}));
+    assert_eq!(default_of(&app), None);
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies.insert("host.list".into(), good);
+    app.cx_tick(Instant::now() + Duration::from_secs(3));
+    assert_eq!(default_of(&app), Some(Target::Host("h1".into())));
+}
+
 /// H3: a port in the text and a saved host with none saved.
 #[test]
 fn a_port_in_the_text_is_not_lost_to_a_saved_host_with_no_port() {

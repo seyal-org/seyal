@@ -114,6 +114,7 @@ fn load_hosts(app: &mut App) {
     match call(app, "host.list", json!({})) {
         Ok(list) => {
             app.cx.quick.data.hosts_unread = false;
+            app.cx.quick.host_failures = 0;
             app.scopes.hosts_read = true;
             app.cx.quick.data.hosts = hosts::hosts_from(&list);
             app.cx.quick.data.unread = None;

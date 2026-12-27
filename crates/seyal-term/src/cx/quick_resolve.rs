@@ -202,7 +202,10 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
     let full = full_address(query, address);
     let target = best.map(|c| c.target.clone());
     let worst = best.or_else(|| found.iter().min_by_key(|c| (c.rank, c.kind, c.age)));
-    if waits(held, query, read, worst) {
+    // Core names a saved host that could not be read yet: the text is that host.
+    let unseen =
+        held.unread.hosts && core.is_some_and(|(id, _)| held.hosts.iter().all(|h| h.id != id));
+    if unseen || waits(held, query, read, worst) {
         return Decision::Wait(target);
     }
     // An alias of that very host may set another port: what is typed is what runs.
