@@ -20,15 +20,80 @@ const ZONES: &[&str] = &[
     "Etc/UTC",
 ];
 
-/// Rules `TZ` may hold itself, one per form the parser takes.
-const RULES: &[&str] = &[
-    "XYZ-05:45",
-    "<+05>-5",
-    "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1",
-    "IST-2IDT,M3.4.4/26,M10.5.0",
-    "<+1030>-10:30<+11>-0:30,M10.1.0,M4.1.0",
-    "EST5EDT",
-    "AAA3BBB,59/1:30,J300/3:00:15",
+/// Rules `TZ` may hold itself, one per form the parser takes: for each of [`YEARS`] the offset it
+/// begins with, then each change in it and the offset from there. Written down, not asked of
+/// `date`: some systems' own does not take every form (macOS: a change before midnight).
+#[allow(clippy::type_complexity, reason = "a table")]
+const RULES: &[(&str, [(i64, &[(i64, i64)]); 3])] = &[
+    ("XYZ-05:45", [(20_700, &[]), (20_700, &[]), (20_700, &[])]),
+    ("<+05>-5", [(18_000, &[]), (18_000, &[]), (18_000, &[])]),
+    (
+        "<-03>3<-02>,M3.5.0/-2,M10.5.0/-1",
+        [
+            (
+                -10_800,
+                &[(1_774_746_000, -7_200), (1_792_890_000, -10_800)],
+            ),
+            (
+                -10_800,
+                &[(1_806_195_600, -7_200), (1_824_944_400, -10_800)],
+            ),
+            (
+                -10_800,
+                &[(2_216_250_000, -7_200), (2_234_998_800, -10_800)],
+            ),
+        ],
+    ),
+    (
+        "IST-2IDT,M3.4.4/26,M10.5.0",
+        [
+            (7_200, &[(1_774_569_600, 10_800), (1_792_882_800, 7_200)]),
+            (7_200, &[(1_806_019_200, 10_800), (1_824_937_200, 7_200)]),
+            (7_200, &[(2_216_073_600, 10_800), (2_234_991_600, 7_200)]),
+        ],
+    ),
+    (
+        "<+1030>-10:30<+11>-0:30,M10.1.0,M4.1.0",
+        [
+            (1_800, &[(1_775_352_600, 37_800), (1_791_041_400, 1_800)]),
+            (1_800, &[(1_806_802_200, 37_800), (1_822_491_000, 1_800)]),
+            (1_800, &[(2_216_856_600, 37_800), (2_233_150_200, 1_800)]),
+        ],
+    ),
+    (
+        "EST5EDT",
+        [
+            (
+                -18_000,
+                &[(1_772_953_200, -14_400), (1_793_512_800, -18_000)],
+            ),
+            (
+                -18_000,
+                &[(1_805_007_600, -14_400), (1_825_567_200, -18_000)],
+            ),
+            (
+                -18_000,
+                &[(2_215_062_000, -14_400), (2_235_621_600, -18_000)],
+            ),
+        ],
+    ),
+    (
+        "AAA3BBB,59/1:30,J300/3:00:15",
+        [
+            (
+                -10_800,
+                &[(1_772_339_400, -7_200), (1_793_077_215, -10_800)],
+            ),
+            (
+                -10_800,
+                &[(1_803_875_400, -7_200), (1_824_613_215, -10_800)],
+            ),
+            (
+                -10_800,
+                &[(2_214_102_600, -7_200), (2_234_926_815, -10_800)],
+            ),
+        ],
+    ),
 ];
 
 /// 2026-01-01, 2027-01-01 and 2040-01-01, 00:00 UTC.
@@ -114,23 +179,22 @@ fn instants(tz: &str) -> Vec<i64> {
 #[test]
 fn the_offset_is_the_one_date_gives() {
     let mut checked = 0;
-    for tz in ZONES.iter().chain(RULES) {
-        if ZONES.contains(tz)
-            && !std::path::Path::new("/usr/share/zoneinfo")
-                .join(tz)
-                .exists()
+    for tz in ZONES {
+        if !std::path::Path::new("/usr/share/zoneinfo")
+            .join(tz)
+            .exists()
         {
             continue;
         }
         let at = instants(tz);
-        // A rule without dates means the United States' own. Where no file has this old name
-        // `date` may not know it, so it is asked for the city that keeps the same time.
-        let known = if *tz == "EST5EDT" {
-            "America/New_York"
+        // Greenland's clock changes before midnight, which the `date` of macOS does not take once
+        // only the rule is left (after 2037). It changes with London's, two hours behind it.
+        let want = if cfg!(target_os = "macos") && *tz == "America/Nuuk" {
+            let london = date_says("Europe/London", &at);
+            london.into_iter().map(|east| east - 7200).collect()
         } else {
-            tz
+            date_says(tz, &at)
         };
-        let want = date_says(known, &at);
         assert_eq!(want.len(), at.len(), "{tz}");
         for (t, want) in at.iter().zip(want) {
             assert_eq!(
@@ -141,10 +205,26 @@ fn the_offset_is_the_one_date_gives() {
         }
         checked += 1;
     }
-    assert!(
-        checked >= RULES.len() + 12,
-        "zone files are missing: {checked}"
-    );
+    assert!(checked >= 12, "zone files are missing: {checked}");
+}
+
+#[test]
+fn a_rule_changes_when_it_says() {
+    for (tz, years) in RULES {
+        let of = |t: i64| i64::from(offset(t, Some(OsStr::new(tz))));
+        for (&year, (begins, changes)) in YEARS.iter().zip(years) {
+            let mut now = (year, *begins);
+            for &(at, then) in changes.iter().chain(&[(year + 366 * 86_400, 0)]) {
+                let mut t = now.0;
+                while t < at {
+                    assert_eq!(of(t), now.1, "{tz} at {t}");
+                    t += 6 * 3600;
+                }
+                assert_eq!(of(at - 1), now.1, "{tz} before {at}");
+                now = (at, then);
+            }
+        }
+    }
 }
 
 #[test]
