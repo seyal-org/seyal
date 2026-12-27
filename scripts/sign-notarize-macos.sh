@@ -36,7 +36,19 @@ rm "$work/identity.p12"
 # Fresh runners may lack the Developer ID G2 intermediate.
 curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$work/developer-id-g2.cer"
 keychain_step "import Developer ID intermediate" security import "$work/developer-id-g2.cer" -k "$keychain"
-identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application:/ && index($0, team) {print $2}')
+echo "Keychain step: verify Developer ID signing identity"
+if ! identities=$(security find-identity -v -p codesigning "$keychain"); then
+  echo "::error::Could not enumerate signing identities in the temporary keychain."
+  exit 1
+fi
+identity=$(awk -v team="($APPLE_TEAM_ID)" '
+  /"Developer ID Application:/ {
+    line=$0
+    sub(/[[:space:]]+$/, "", line)
+    suffix=team "\""
+    if (substr(line, length(line)-length(suffix)+1) == suffix) print $2
+  }
+' <<< "$identities")
 if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
   echo "::error::Expected exactly one valid Developer ID Application identity for the configured team."
   exit 1
