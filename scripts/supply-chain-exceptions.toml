@@ -44,3 +44,10 @@ id = "https://github.com/uzaaft/libghostty-rs"
 rationale = "libghostty-vt (the terminal engine binding) for engine 1.x is not on crates.io; pinned to commit 2ebb50de3415da4fe3c473f3a10951347a268c87. Remove at the first crates.io release that targets engine 1.x."
 owner = "seyal-org/maintainers"
 expires = 2027-03-25
+
+[[exception]]
+kind = "advisory"
+id = "RUSTSEC-2026-0724"
+rationale = "Temporary risk acceptance for zbus 5.19 via Linux accessibility (accesskit_unix/atspi). D-Bus peers may cause a local denial of service. Direct zbus is upgraded to 6.9; remove this exception when the accessibility stack supports zbus 6 or a patched 5.x release. Reassess before expiry."
+owner = "seyal-org/maintainers"
+expires = 2027-01-26
