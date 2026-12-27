@@ -101,6 +101,8 @@ pub(super) fn held_elsewhere(
 }
 #[path = "scopes_flow.rs"]
 mod flow;
+#[path = "quick_pages.rs"]
+mod pages;
 #[cfg(test)]
 #[path = "quick_tests.rs"]
 mod tests;
@@ -133,6 +135,8 @@ const WHEEL_LINE: f32 = 40.0;
 
 /// A dry run that only lists what the person's OpenSSH config holds.
 const IMPORT_DRY_RUN: &str = "host.import_ssh_config";
+/// The most aliases asked of Core in one compact page.
+const CONFIG_PAGE: usize = 256;
 /// How long a read of the config serves a search before typing reads it again.
 const CONFIG_FRESH: Duration = Duration::from_secs(300);
 /// How soon a read the busy service refused is asked again.
@@ -164,6 +168,10 @@ pub(in crate::app) struct State {
     /// Dry runs of the config not yet answered, and when the last one was asked.
     config_asked: Option<u64>,
     config_at: Option<Instant>,
+    /// The pages of the config read so far, while more are to come.
+    config_pages: Option<pages::Pages>,
+    /// This service refused the compact read: the config is asked whole.
+    config_whole: bool,
     /// The card is being set up: what is in the field was not typed here.
     opening: bool,
     /// The row the person chose; the first one when they have not.
@@ -369,6 +377,8 @@ pub(super) fn config_moved(app: &mut App) {
     let state = &mut app.cx.quick;
     state.config_asked = None;
     state.config_at = None;
+    state.config_pages = None;
+    state.config_whole = false;
     state.data.reading_config = false;
     state.data.config_read = false;
     state.data.config.clear();
@@ -391,11 +401,26 @@ pub(super) fn config_moved(app: &mut App) {
 
 fn read_config(app: &mut App) {
     app.cx.quick.data.reading_config = true;
+    app.cx.quick.config_at = Some(Instant::now());
+    app.cx.quick.config_pages = None;
+    ask_config(app, None);
+}
+
+/// Asks for one page of the config's aliases: the first, or the one `after` those read.
+fn ask_config(app: &mut App, after: Option<u64>) {
     let n = super::requests::next();
     app.cx.quick.config_asked = Some(n);
-    app.cx.quick.config_at = Some(Instant::now());
+    let params = if app.cx.quick.config_whole {
+        json!({})
+    } else {
+        let mut params = json!({"compact": true, "limit": CONFIG_PAGE});
+        if let Some(after) = after {
+            params["after"] = json!(after);
+        }
+        params
+    };
     let asked = super::requests::tag("quick", n);
-    launch_asked(app, IMPORT_DRY_RUN, json!({}), asked);
+    launch_asked(app, IMPORT_DRY_RUN, params, asked);
 }
 
 pub(super) fn opened(app: &mut App) {
@@ -407,6 +432,8 @@ pub(super) fn opened(app: &mut App) {
         saving: before.saving,
         config_asked: before.config_asked,
         config_at: before.config_at,
+        config_pages: before.config_pages,
+        config_whole: before.config_whole,
         opening: true,
         #[cfg(test)]
         stub: before.stub,
@@ -602,27 +629,35 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
                 .is_some_and(|n| super::requests::answers(value, "quick", n)) =>
         {
             state.config_asked = None;
+            let read = match pages::took(&mut state.config_pages, value, !state.config_whole) {
+                pages::Step::Whole => {
+                    state.config_whole = true;
+                    ask_config(app, None);
+                    return true;
+                }
+                pages::Step::More(after) => {
+                    ask_config(app, Some(after));
+                    return true;
+                }
+                pages::Step::Done(read) => read,
+            };
             {
                 state.data.reading_config = false;
                 state.data.config_read = true;
-                // Config rows are extras under what was typed, so a failed read lists none and
-                // claims nothing; it is not remembered as read, and is made again shortly.
-                state.data.config = rows::config_from(value);
-                // A reply too large to send lists nothing of a file that has aliases.
-                state.data.config_cut = value["error"]["code"] == "too_large";
-                let kept: Vec<&str> = state.data.config.iter().map(|c| c.alias.as_str()).collect();
-                state.data.barred_config = rows::left_out(value, "candidates", "alias", &kept);
+                state.data.config = read.rows;
+                state.data.config_cut = read.cut;
+                state.data.barred_config = read.barred;
                 let home = std::env::var("HOME").ok();
-                state.data.config_path = rows::home_as_tilde(
-                    &panels::plain(value["path"].as_str().unwrap_or(""), 512),
-                    home.as_deref(),
-                );
+                state.data.config_path =
+                    rows::home_as_tilde(&panels::plain(&read.path, 512), home.as_deref());
                 // No config file is not a failure: the card then says how to start. A search
-                // among saved hosts says nothing either.
-                if value.get("error").is_some() && value["error"]["code"] != "not_found" {
+                // among saved hosts says nothing either. A failed read lists none, is not
+                // remembered as read, and is made again shortly.
+                if let Some((code, message)) = read.failed
+                    && code != "not_found"
+                {
                     if state.data.hosts.is_empty() {
-                        let message = value["error"]["message"].as_str().unwrap_or("");
-                        state.error = Some(panels::plain(message, 200));
+                        state.error = Some(panels::plain(&message, 200));
                     }
                     // Not at once: with no worker the answer arrives inside the ask.
                     state.config_at = Instant::now().checked_sub(CONFIG_FRESH - super::READ_RETRY);

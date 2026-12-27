@@ -19,7 +19,8 @@ fn dry_run() -> Value {
 fn qc_config_hosts_list_without_a_connection() {
     let machine = rows::local_name(cfg!(target_os = "macos"));
     let mut app = opened_with(Stub::default());
-    assert!(launched(&app).contains(&(IMPORT_DRY_RUN.into(), json!({}))));
+    let first = json!({"compact": true, "limit": 256});
+    assert!(launched(&app).contains(&(IMPORT_DRY_RUN.into(), first)));
     answer(&mut app, IMPORT_DRY_RUN, dry_run());
     assert_eq!(
         listed(&app),
@@ -1458,3 +1459,6 @@ mod exact;
 /// Names told apart, lengths and pastes.
 #[path = "quick_list_names_tests.rs"]
 mod names;
+/// The config read in pages.
+#[path = "quick_list_pages_tests.rs"]
+mod pages;

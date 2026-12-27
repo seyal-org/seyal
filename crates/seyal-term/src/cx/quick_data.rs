@@ -336,8 +336,8 @@ pub(in crate::app) fn context_labels(reply: &Value) -> Vec<(String, EnvTag)> {
         .collect()
 }
 
-/// The most config hosts listed.
-pub(in crate::app) const CONFIG_MOST: usize = 256;
+/// The most config hosts listed: as many aliases as Core lists of one file.
+pub(in crate::app) const CONFIG_MOST: usize = 1024;
 
 /// The hosts a dry run of `host.import_ssh_config` lists; entries ssh could not read are not.
 pub(in crate::app) fn config_from(reply: &Value) -> Vec<ConfigHost> {

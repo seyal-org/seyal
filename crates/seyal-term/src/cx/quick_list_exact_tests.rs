@@ -64,7 +64,7 @@ fn every_surface_waits_for_a_config_that_was_never_read() {
     let read_asked = |app: &App| {
         launched(app)
             .iter()
-            .any(|(n, p)| n == IMPORT_DRY_RUN && *p == json!({}))
+            .any(|(n, p)| n == IMPORT_DRY_RUN && *p == json!({"compact": true, "limit": 256}))
     };
     // Opened with the text already in it.
     let mut app = opened_with(hosts(&web()));
@@ -294,14 +294,14 @@ fn a_text_with_its_user_does_not_wait_for_the_config() {
 /// never replaced by a weaker match, and any other text is picked as with a short config.
 #[test]
 fn a_config_longer_than_the_list_still_names_its_hosts_and_holds_nothing() {
-    let many: Vec<Value> = (0..300)
+    let many: Vec<Value> = (0..1100)
         .map(|n| json!({"alias": format!("node-{n}"), "status": "new", "effective": {}}))
         .collect();
     let remembered = |host: &str| {
         json!([{"id": "t1", "display": format!("deploy@{host}"), "host": host,
             "user": "deploy", "replay": true, "last_ms": 5}])
     };
-    for (host, picked) in [("node-299", false), ("web", true)] {
+    for (host, picked) in [("node-1099", false), ("web", true)] {
         let mut app = typed_into(remembering(remembered(host)), false, host);
         answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": many}));
         answer(
