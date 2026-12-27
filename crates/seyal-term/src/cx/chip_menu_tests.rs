@@ -502,3 +502,21 @@ fn save_from_the_chip_says_what_a_replayable_line_loses() {
         "{said:?}"
     );
 }
+
+/// The pane's menu counts the grants for an ssh destination on the host's machine, whoever the
+/// user, and no other: from what Core itself answers.
+#[test]
+fn a_saved_host_chip_counts_destinations_on_the_hosts_machine() {
+    let (mut app, host) = window();
+    for to in ["root@10.0.4.21", "10.0.4.21", "ops@10.0.4.22"] {
+        app.call(
+            "token.issue",
+            json!({"label": to, "kind": "agent", "subject": "demo-agent", "ttl_secs": 3600,
+                "scopes": ["read", "control"], "hosts": [to]}),
+        );
+    }
+    saved(&mut app, &host);
+    assert!(press_chip(&mut app));
+    let agents = menu(&app).items.iter().find(|i| i.label == "Agent Access");
+    assert_eq!(agents.expect("listed").right, "2");
+}

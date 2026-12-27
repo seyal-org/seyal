@@ -49,7 +49,7 @@ pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
 }
 
 /// Whether `p` may be what `host` means, ignoring case: how rows are found, and what protects.
-fn names(p: &Profile, host: &str) -> bool {
+pub(crate) fn names(p: &Profile, host: &str) -> bool {
     let host = host.trim_end_matches('.');
     p.ssh_alias
         .as_deref()

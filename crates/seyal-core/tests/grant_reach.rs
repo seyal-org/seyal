@@ -196,7 +196,11 @@ impl World {
         let bin = common::root().join("oracle-bin");
         SSH.call_once(|| {
             std::fs::create_dir_all(&bin).unwrap();
-            write_exec(&bin.join("ssh"), "#!/bin/sh\nexit 0\n");
+            // `-G` is how an import asks for an alias's settings.
+            write_exec(
+                &bin.join("ssh"),
+                "#!/bin/sh\ncase \" $* \" in *\" -G \"*) printf 'hostname db.example\\nuser ops\\nport 22\\n' ;; esac\nexit 0\n",
+            );
             write_exec(
                 &bin.join("kubectl"),
                 "#!/bin/sh\ncase \" $* \" in\n  *\" config view \"*) echo '{\"contexts\":[\
@@ -618,38 +622,65 @@ fn the_words_for_protected_targets_are_what_is_refused_there() {
     assert!(runs("remote.read_file", json!({"host": to, "path": "/t"})));
 }
 
-/// A destination says whether it is protected now, and is exactly then refused commands and
-/// writing: whoever the user, however the machine is written, though it is not that saved host.
+/// A destination says which saved hosts are on the machine it names (`host_ids`), which of those
+/// it names as they are saved (`own_ids`), and whether it is protected now: exactly then it is
+/// refused commands and writing, whoever the user and however the machine is written.
 #[test]
 fn a_destination_says_whether_it_is_protected() {
     let world = World::new();
-    let protected = [
-        "other@three.example",
-        "three.example",
-        "OPS@THREE.example.",
-        "ops@three.example",
-    ];
-    let open = ["ops@one.example", "other@db.example"];
-    let all: Vec<&str> = protected.iter().chain(&open).copied().collect();
-    let (id, secret) = world.fx.issue("to", json!({"hosts": all}));
-    let flags = || -> Vec<(String, bool)> {
-        let remote = world.fx.listed(&id)["remote"].clone();
-        let destinations = remote["destinations"].as_array().expect("listed").clone();
-        destinations
-            .iter()
-            .map(|d| {
-                let to = d["to"].as_str().expect("to").to_owned();
-                (to, d["protected"].as_bool().expect("protected"))
-            })
-            .collect()
+    let ok = |method: &str, params: Value| {
+        world
+            .fx
+            .rt
+            .call(method, params)
+            .unwrap_or_else(|e| panic!("{method}: {e:?}"))
     };
-    let said = flags();
-    assert_eq!(said.len(), all.len(), "{said:?}");
-    for (to, flag) in said {
-        assert_eq!(flag, protected.contains(&to.as_str()), "{to}");
+    // `h4` is saved without a user; `h5` is an imported alias of db.example, user ops.
+    ok(
+        "host.add",
+        json!({"label": "plain", "host": "plain.example", "managed_control": false}),
+    );
+    let config = world.fx.dir.join("ssh_config");
+    std::fs::write(&config, "Host prod-db\n  HostName db.example\n  User ops\n").unwrap();
+    ok(
+        "host.import_ssh_config",
+        json!({"path": config, "select": ["prod-db"], "confirm": true}),
+    );
+    // The destination, its saved hosts, those it names as saved, and whether it is protected.
+    let cases: [(&str, &[&str], &[&str], bool); 13] = [
+        ("ops@plain.example", &["h4"], &[], false),
+        // An imported alias saves no user: its ssh config has it.
+        ("ops@db.example", &["h5"], &[], false),
+        ("ops@prod-db", &["h5"], &[], false),
+        ("db.example", &["h5"], &["h5"], false),
+        ("prod-db", &["h5"], &["h5"], false),
+        ("root@one.example", &["h1"], &[], false),
+        ("root@three.example", &["h3"], &[], true),
+        ("ops@one.example", &["h1"], &["h1"], false),
+        ("other@three.example", &["h3"], &[], true),
+        ("three.example", &["h3"], &["h3"], true),
+        ("OPS@THREE.example.", &["h3"], &[], true),
+        ("ops@three.example", &["h3"], &["h3"], true),
+        // No saved host's machine.
+        ("ops@build.example", &[], &[], false),
+    ];
+    let all: Vec<&str> = cases.iter().map(|c| c.0).collect();
+    let (id, secret) = world.fx.issue("to", json!({"hosts": all}));
+    let listed = || -> Vec<Value> {
+        let remote = world.fx.listed(&id)["remote"].clone();
+        remote["destinations"].as_array().expect("listed").clone()
+    };
+    let said = listed();
+    assert_eq!(said.len(), cases.len(), "{said:?}");
+    for (to, hosts, own, protected) in cases {
+        let found = said.iter().find(|d| d["to"] == to).expect(to);
+        assert_eq!(
+            found,
+            &json!({"to": to, "host_ids": hosts, "own_ids": own, "protected": protected}),
+        );
         let mut c = Client::connect(&world.fx.sock).expect("connect");
         c.call("core.auth", json!({"token": secret})).expect("auth");
-        let commands = world.does(&secret, "destination: run commands", &to);
+        let commands = world.does(&secret, "destination: run commands", to);
         let write = json!({"host": to, "path": "/t", "text": "x"});
         let writes = world.lets(&mut c, "remote.write_file", write);
         let read = world.lets(
@@ -657,16 +688,68 @@ fn a_destination_says_whether_it_is_protected() {
             "remote.read_file",
             json!({"host": to, "path": "/t"}),
         );
-        assert_eq!((commands, writes, read), (!flag, !flag, true), "{to}");
+        assert_eq!(
+            (commands, writes, read),
+            (!protected, !protected, true),
+            "{to}"
+        );
     }
     // The switch off: nothing is protected, and it says so.
+    ok(
+        "settings.set",
+        json!({"key": "connections.protection", "value": false}),
+    );
+    assert!(
+        listed().iter().all(|d| d["protected"] == false),
+        "{:?}",
+        listed()
+    );
+}
+
+/// Every saved host on a machine is one its destination is on.
+#[test]
+fn a_destination_is_on_every_saved_host_of_its_machine() {
+    let world = World::new();
     world
         .fx
         .rt
         .call(
-            "settings.set",
-            json!({"key": "connections.protection", "value": false}),
+            "host.add",
+            json!({"label": "one again", "host": "One.Example", "user": "root",
+                "managed_control": false}),
         )
-        .expect("switched");
-    assert!(flags().iter().all(|(_, flag)| !flag), "{:?}", flags());
+        .expect("added");
+    let (id, _) = world.fx.issue("to", json!({"hosts": ["root@one.example"]}));
+    let found = world.fx.listed(&id)["remote"]["destinations"][0].clone();
+    assert_eq!(
+        (&found["host_ids"], &found["own_ids"]),
+        (&json!(["h1", "h4"]), &json!([]))
+    );
+}
+
+/// The answer for as many grants as can be held, each with destinations of a real size.
+#[test]
+fn destinations_for_every_grant_are_quick_and_fit() {
+    let world = World::new();
+    for i in 0..250 {
+        let to: Vec<String> = (0..8)
+            .map(|n| format!("deploy@build-{i}-{n}.internal.example.com"))
+            .collect();
+        world.fx.issue(&format!("g{i}"), json!({"hosts": to}));
+    }
+    let mut c = Client::connect(&world.fx.sock).expect("connect");
+    let from = Instant::now();
+    let list = c.call("token.list", json!({})).expect("over the socket");
+    let took = from.elapsed();
+    // Beside them are the panes' own credentials.
+    let grants = list.as_array().expect("list").iter();
+    let named = grants
+        .filter(|g| g["remote"]["destinations"].as_array().map(Vec::len) == Some(8))
+        .count();
+    assert_eq!(named, 250);
+    assert!(took < Duration::from_secs(2), "{took:?}");
+    println!(
+        "token.list with destinations: {took:?}, {} bytes",
+        list.to_string().len()
+    );
 }

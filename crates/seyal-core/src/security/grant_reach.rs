@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use super::token::Grant;
 use crate::access::{Caller, target_params};
 use crate::kube::{PANE_FOCUS, PANE_SPLIT, PANE_TAB};
-use crate::remote::environments::names_destination;
+use crate::panel_api::typed_ssh::names;
 use crate::remote::{opens_saved_host, profile::Profile, valid_host};
 
 /// A word of the answer and the actions it stands for.
@@ -120,7 +120,8 @@ fn host_id_shaped(entry: &str) -> bool {
 /// The `remote` field of `grant`'s view. `hosts` and `kube_contexts` are whether it reaches `all`,
 /// the `listed` ones or `none`, if only to look; `host_can`, `kube_can` and `destination_can` are
 /// what it can do there; `destinations` are the entries of its host list that are ssh destinations, each with the
-/// saved hosts it is and whether it is protected now (`protected`, the gate's own question).
+/// saved hosts on its machine, those of them it names as they are saved, and whether it is
+/// protected now (`protected`, the gate's own question).
 pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> bool) -> Value {
     let view = grant.view();
     let mut caller = Caller::full();
@@ -174,12 +175,20 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> b
     let destinations: Vec<Value> = destinations
         .into_iter()
         .map(|to| {
-            let ids: Vec<&str> = saved
-                .iter()
-                .filter(|p| names_destination(to, p))
-                .map(|p| p.id.as_str())
-                .collect();
-            json!({"to": to, "host_ids": ids, "protected": protected(to)})
+            let (user, host) = match to.rsplit_once('@') {
+                Some((user, host)) => (Some(user), host),
+                None => (None, to.as_str()),
+            };
+            // Every saved host on the machine it names, as protection goes.
+            let (mut on, mut own) = (Vec::new(), Vec::new());
+            for p in saved.iter().filter(|p| names(p, host)) {
+                on.push(p.id.as_str());
+                let as_saved = p.ssh_alias.as_deref() == Some(host) || p.host == host;
+                if as_saved && user.is_none_or(|u| p.user.as_deref() == Some(u)) {
+                    own.push(p.id.as_str());
+                }
+            }
+            json!({"to": to, "host_ids": on, "own_ids": own, "protected": protected(to)})
         })
         .collect();
     json!({"hosts": word(host_all, host_some),
@@ -311,9 +320,10 @@ mod tests {
         });
         assert_eq!(
             of(&held, &saved, |to| to == "ops@db.example")["destinations"],
-            json!([{"to": "ops@ONE.example.", "host_ids": ["h1"], "protected": false},
-                {"to": "OPS@one.example", "host_ids": [], "protected": false},
-                {"to": "ops@db.example", "host_ids": [], "protected": true}])
+            json!([
+                {"to": "ops@ONE.example.", "host_ids": ["h1"], "own_ids": [], "protected": false},
+                {"to": "OPS@one.example", "host_ids": ["h1"], "own_ids": [], "protected": false},
+                {"to": "ops@db.example", "host_ids": [], "own_ids": [], "protected": true}])
         );
     }
 }

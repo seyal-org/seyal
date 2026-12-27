@@ -28,8 +28,10 @@ impl Reach {
 /// An ssh destination a grant names, as the service says it.
 struct Destination {
     to: String,
-    /// The saved hosts it is.
+    /// The saved hosts on the machine it names.
     host_ids: Vec<String>,
+    /// Those of them it names as they are saved.
+    own_ids: Vec<String>,
     /// It is protected now, whether or not it is one of them.
     protected: bool,
 }
@@ -129,6 +131,7 @@ fn from_remote(grant: &Value) -> Grant {
             Some(Destination {
                 to,
                 host_ids: strings(&d["host_ids"]).unwrap_or_default(),
+                own_ids: strings(&d["own_ids"]).unwrap_or_default(),
                 protected: d["protected"] == true,
             })
         })
@@ -443,6 +446,18 @@ impl Grant {
         Some(format!("{what} not on Protected"))
     }
 
+    /// What a row under the host `id` says of the destinations on its machine that are not
+    /// written as it is saved: another user or name.
+    fn as_given(&self, id: &str) -> Option<String> {
+        let other: Vec<&String> = self
+            .destinations
+            .iter()
+            .filter(|d| d.host_ids.iter().any(|n| n == id) && !d.own_ids.iter().any(|n| n == id))
+            .map(|d| &d.to)
+            .collect();
+        a_few(&other, 253).map(|names| format!("as {names}"))
+    }
+
     /// Whether any of the destinations it names that `which` picks is protected.
     fn protected_among(&self, which: impl Fn(&Destination) -> bool) -> bool {
         self.destinations.iter().any(|d| d.protected && which(d))
@@ -525,7 +540,8 @@ pub(super) fn host_rows(
             let to = every.is_some() && guarded
                 || g.protected_among(|d| d.host_ids.iter().any(|id| id == host_id));
             let known = Guarded::hosts(Some(guarded), Some(to));
-            Some(g.host_row((on, user, "this host"), every, known, now))
+            let also = every.map(str::to_owned).or_else(|| g.as_given(host_id));
+            Some(g.host_row((on, user, "this host"), also.as_deref(), known, now))
         })
         .collect()
 }
@@ -602,7 +618,7 @@ pub(super) fn page_groups(
                 let how = (on, host.user, "this host");
                 let to = g.protected_among(|d| d.host_ids.iter().any(|id| id == host.id));
                 let known = Guarded::hosts(Some(host.protected), Some(to));
-                Some(g.host_row(how, None, known, now))
+                Some(g.host_row(how, g.as_given(host.id).as_deref(), known, now))
             });
         // Two hosts may be called alike: then the address tells them apart.
         let twice = hosts.iter().filter(|h| h.label == host.label).count() > 1;
