@@ -123,7 +123,14 @@ fn the_offset_is_the_one_date_gives() {
             continue;
         }
         let at = instants(tz);
-        let want = date_says(tz, &at);
+        // A rule without dates means the United States' own. Where no file has this old name
+        // `date` may not know it, so it is asked for the city that keeps the same time.
+        let known = if *tz == "EST5EDT" {
+            "America/New_York"
+        } else {
+            tz
+        };
+        let want = date_says(known, &at);
         assert_eq!(want.len(), at.len(), "{tz}");
         for (t, want) in at.iter().zip(want) {
             assert_eq!(
