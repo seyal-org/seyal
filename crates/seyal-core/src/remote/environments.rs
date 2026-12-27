@@ -381,11 +381,26 @@ impl crate::runtime::Runtime {
         )
     }
 
-    /// The label of an ssh destination: that of a saved host with the same destination, a
-    /// protected one first when several match. `None` when no saved host has it.
+    /// The label of an ssh destination. A protected one of that machine first, by the rule
+    /// typed panes follow (`protected_destination`): whatever the user, and however the alias or
+    /// host name is written. Else that of a saved host with the same destination. `None` when
+    /// there is neither.
     pub(crate) fn destination_environment(&self, dest: &str) -> Option<String> {
+        let (user, host) = match dest.rsplit_once('@') {
+            Some((user, host)) => (Some(user), host),
+            None => (None, dest),
+        };
+        let machine = crate::remote::ssh_text::Destination {
+            host: host.to_owned(),
+            user: user.map(str::to_owned),
+            port: None,
+            hostname: None,
+        };
+        if let Some(protected) = self.protected_destination(&machine) {
+            return Some(protected);
+        }
         let labels = self.labels();
-        // Host names and aliases ignore case here, as in `protected_destination`: only stricter.
+        // Host names and aliases ignore case here too, and the root dot.
         let split = |d: &str| {
             let (user, host) = d.rsplit_once('@').map_or((None, d), |(u, h)| (Some(u), h));
             (
@@ -395,21 +410,13 @@ impl crate::runtime::Runtime {
         };
         let asked = split(dest);
         let h = self.rx().hosts.locked();
-        let found: Vec<String> = h
-            .profiles
+        h.profiles
             .iter()
             .filter(|x| {
                 split(&super::ssh::destination(x)) == asked
                     || asked.0.is_none() && split(&x.host) == asked
             })
-            .filter_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
-            .collect();
-        drop(h);
-        found
-            .iter()
-            .find(|name| self.label_protected(name))
-            .or(found.first())
-            .cloned()
+            .find_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
     }
 
     /// Refuses input to protected sessions for a caller that may not reach them (CONN-004).
@@ -752,5 +759,125 @@ mod tests {
         assert!(check_field("contexts", &json!(["kind-a"])).is_none());
         assert!(check_field("display", &json!("\u{7}")).is_some());
         assert!(check_field("colour", &json!("#000000")).is_some());
+    }
+
+    /// Every place that decides or shows the protection of a destination gives the same answer
+    /// however the machine is written.
+    #[test]
+    fn a_protected_host_stays_protected_however_it_is_written() {
+        use crate::access::Caller;
+        let rt = crate::runtime::Runtime::new();
+        let add = |label: &str, host: &str| {
+            let p = json!({"label": label, "host": host, "user": "deploy", "environment": "prod"});
+            rt.call("host.add", p).unwrap()["host_id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        let named = add("named", "db.example");
+        let by_address = add("address", "10.9.8.7");
+        // Only an import sets an alias.
+        rt.rx().hosts.locked().profiles[0].ssh_alias = Some("Prod-Db".into());
+        let mut grant = Caller::full();
+        grant.token = Some("t9".into());
+
+        let names = [
+            "Prod-Db",
+            "Prod-Db.",
+            "PROD-DB",
+            "PROD-DB.",
+            "prod-db",
+            "db.example",
+            "db.example.",
+            "DB.Example",
+            "DB.EXAMPLE.",
+            "10.9.8.7",
+        ];
+        let written: Vec<String> = names
+            .iter()
+            .flat_map(|n| [(*n).to_owned(), format!("deploy@{n}"), format!("other@{n}")])
+            .collect();
+
+        // Typed in a pane, and opened by address: the same reading of the same words.
+        let mut lines: Vec<String> = written.iter().map(|w| format!("ssh {w}")).collect();
+        for n in names {
+            lines.extend([
+                format!("ssh -l other {n}"),
+                format!("ssh -p 9 {n}"),
+                format!("ssh -o HostName={n} jump"),
+                format!("ssh -o HostName={n}. jump"),
+            ]);
+        }
+        for line in &lines {
+            // Two root dots are no name ssh reads.
+            if line.contains("..") {
+                continue;
+            }
+            let argv: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            let typed =
+                crate::panel_api::typed_ssh::parse(&argv).unwrap_or_else(|| panic!("{line}"));
+            assert_eq!(
+                rt.protected_destination(&typed).as_deref(),
+                Some("prod"),
+                "pane: {line}"
+            );
+            assert_eq!(
+                rt.typed_destination(&typed)["environment"]["name"],
+                "prod",
+                "row: {line}"
+            );
+            let read =
+                crate::remote::ssh_text::parse(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            let opened = crate::remote::open_typed::destination(&read);
+            assert_eq!(
+                rt.protected_destination(&opened).as_deref(),
+                Some("prod"),
+                "open_typed: {line}"
+            );
+        }
+
+        // By destination: remote.session, exec and write_file.
+        for host in &written {
+            assert_eq!(
+                rt.destination_environment(host).as_deref(),
+                Some("prod"),
+                "remote.session: {host}"
+            );
+            for (action, p) in [
+                ("remote.exec", json!({"host": host, "command": "uptime"})),
+                (
+                    "remote.write_file",
+                    json!({"host": host, "path": "/tmp/x", "text": "x"}),
+                ),
+            ] {
+                let refused = rt.protected_gate(&grant, action, &p);
+                assert_eq!(
+                    refused.map_err(|e| e.code),
+                    Err("protected_target".to_owned()),
+                    "{action}: {host}"
+                );
+            }
+        }
+        assert_eq!(rt.destination_environment("other.example"), None);
+
+        // By id: host actions, what a list and a reconnect carry.
+        for id in [&named, &by_address] {
+            for action in ["host.exec", "host.api", "host.copy_to", "host.install_key"] {
+                let refused = rt.protected_gate(&grant, action, &json!({"host_id": id}));
+                assert!(refused.is_err(), "{action}");
+            }
+            let listed = rt.call("host.list", json!({})).unwrap();
+            let row = listed
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|h| h["host_id"] == id.as_str())
+                .unwrap()
+                .clone();
+            assert_eq!(row["environment_label"]["name"], "prod");
+            let prof = rt.host(id).unwrap();
+            let meta = rt.saved_host_meta(&prof);
+            assert_eq!(meta.environment.as_deref(), Some("prod"));
+        }
     }
 }

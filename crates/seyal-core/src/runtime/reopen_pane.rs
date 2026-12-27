@@ -1,7 +1,7 @@
 //! A new program in the pane an ended one was in, under the old output and a line saying when
 //! (`remote.reopen_session`). Nothing is typed into it.
 
-use crate::persistence::restore::replay_lines;
+use crate::persistence::restore::{old_lines, show_old_lines};
 use crate::runtime::Runtime;
 use crate::runtime::sessions::Replacing;
 use crate::runtime::state::SessMeta;
@@ -17,7 +17,7 @@ impl Runtime {
         meta: SessMeta,
     ) -> Result<(String, usize), crate::proto::ErrorBody> {
         let ended = self.get(old)?;
-        let lines = replay_lines(self, &ended);
+        let old_text = old_lines(self, old, &ended);
         let screen = ended.snapshot().screen;
         let rows = u16::try_from(screen.rows.len()).unwrap_or(0);
         let environment = meta.environment.clone();
@@ -36,26 +36,17 @@ impl Runtime {
             meta,
             Replacing {
                 old,
-                replay: shown_again(&lines, &line),
                 pane,
                 environment,
                 saved_host: saved,
             },
         )?;
-        Ok((session, lines.len()))
+        // Held until here: what it prints stays below the old lines and the line.
+        let shown = self.get(&session).map_or(0, |new| {
+            show_old_lines(self, &session, &new, old_text, &line)
+        });
+        Ok((session, shown))
     }
-}
-
-/// The old output, dimmed and without its colours, and the line under it.
-fn shown_again(lines: &[String], line: &str) -> Vec<u8> {
-    let mut out = String::new();
-    for l in lines {
-        out.push_str("\x1b[2m");
-        out.push_str(l);
-        out.push_str("\x1b[0m\r\n");
-    }
-    out.push_str(&format!("\x1b[7m{line}\x1b[0m\r\n"));
-    out.into_bytes()
 }
 
 /// This machine's clock as `HH:MM` in the person's time zone, read in this process
@@ -183,5 +174,231 @@ mod tests {
         }
         done.store(true, Ordering::Relaxed);
         reader.join().unwrap();
+    }
+
+    mod old_lines {
+        use std::sync::Arc;
+
+        use serde_json::{Value, json};
+
+        use crate::runtime::Runtime;
+        use crate::runtime::state::SessMeta;
+
+        /// A pane whose program printed `script` and ended, in a runtime with saved state.
+        struct Ended {
+            r: Arc<Runtime>,
+            d: std::path::PathBuf,
+            pane: String,
+            session: String,
+        }
+
+        fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
+            r.call(m, p)
+                .unwrap_or_else(|e| panic!("{m}: {} {}", e.code, e.message))
+        }
+
+        fn ended(name: &str, script: &str) -> Ended {
+            let d = crate::test_support::unique_dir(&format!("old-lines-{name}"));
+            let r = Runtime::with_state(Some(d.join("layout.json")));
+            let v = ok(&r, "pane.new", json!({"argv": ["/bin/sh", "-c", script]}));
+            let e = Ended {
+                pane: v["pane"].as_str().unwrap().into(),
+                session: v["session"].as_str().unwrap().into(),
+                r,
+                d,
+            };
+            e.settle(&e.session);
+            e
+        }
+
+        impl Ended {
+            fn settle(&self, session: &str) {
+                let p = json!({"session": session, "until_exit": true, "timeout_ms": 20000});
+                ok(&self.r, "session.wait", p);
+            }
+
+            /// Reconnects; returns the new session and what it shows.
+            fn reopen(&mut self) -> (usize, String) {
+                let argv = vec!["printf".to_owned(), "new-output\\n".to_owned()];
+                let (new, shown) = self
+                    .r
+                    .reopen_in_pane(&self.pane, &self.session, &argv, SessMeta::default())
+                    .unwrap();
+                self.session = new;
+                self.settle(&self.session);
+                (shown, self.screen())
+            }
+
+            fn screen(&self) -> String {
+                let p = json!({"session": self.session});
+                ok(&self.r, "session.read", p)["text"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            }
+
+            fn history_on(&self) {
+                ok(&self.r, "history.policy", json!({"enabled": true}));
+            }
+
+            /// What is saved for the session the pane shows now, as `history.get` gives it.
+            fn saved(&self) -> String {
+                ok(&self.r, "history.save", json!({"session": self.session}));
+                ok(&self.r, "history.get", json!({"session": self.session})).to_string()
+            }
+
+            /// Only the line and what the new program printed.
+            fn shows_nothing_old(&mut self) {
+                let (shown, text) = self.reopen();
+                assert_eq!(shown, 0, "{text}");
+                assert!(!text.contains("marker"), "{text}");
+                let line = text.find("— reconnected ").unwrap();
+                assert!(line < text.find("new-output").unwrap(), "{text}");
+            }
+        }
+
+        const PRINT: &str = "echo old-marker-line; echo two";
+
+        #[test]
+        fn are_masked_like_saved_history() {
+            let mut e = ended(
+                "masked",
+                "echo old-marker-line; echo 'password=hunter2'; printf 'aaaaaaaaaaaa zebra-%s-crossing bbbbbbbbbb\\n' phrase",
+            );
+            let id = e.session.clone();
+            let narrow = json!({"session": id, "cols": 16, "rows": 30});
+            ok(&e.r, "session.resize", narrow);
+            ok(
+                &e.r,
+                "privacy.config",
+                json!({"redact": ["zebra-phrase-crossing"]}),
+            );
+            let (shown, text) = e.reopen();
+            assert!(shown >= 3, "{text}");
+            let joined: String = text.split('\n').collect();
+            for gone in ["hunter2", "zebra", "phrase-cross"] {
+                assert!(!joined.contains(gone), "{gone}: {text}");
+            }
+            assert!(joined.contains("old-marker-line"), "{text}");
+        }
+
+        #[test]
+        fn are_not_shown_after_saved_history_was_deleted() {
+            let mut e = ended("deleted", PRINT);
+            e.history_on();
+            ok(
+                &e.r,
+                "privacy.delete",
+                json!({"what": ["history"], "confirm": "delete"}),
+            );
+            e.shows_nothing_old();
+            assert!(!e.saved().contains("marker"));
+        }
+
+        #[test]
+        fn are_not_shown_when_what_was_deleted_cannot_be_read() {
+            let mut e = ended("unreadable", PRINT);
+            let marker = e.d.join("more/history-deleted-through");
+            std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+            std::fs::write(&marker, "not a number").unwrap();
+            e.shows_nothing_old();
+        }
+
+        #[test]
+        fn are_not_shown_after_history_was_cleared() {
+            for (name, clear) in [
+                ("one", json!({"confirm": "clear"})),
+                ("all", json!({"all": true, "confirm": "clear"})),
+            ] {
+                let mut e = ended(&format!("clear-{name}"), PRINT);
+                let mut p = clear;
+                if p.get("all").is_none() {
+                    p["session"] = json!(e.session);
+                }
+                ok(&e.r, "history.clear", p);
+                e.shows_nothing_old();
+            }
+        }
+
+        #[test]
+        fn stay_gone_through_a_second_reconnect() {
+            let mut e = ended("twice", PRINT);
+            let first = e.session.clone();
+            let (shown, text) = e.reopen();
+            assert!(shown >= 2 && text.contains("old-marker-line"), "{text}");
+            // Cleared after it was already carried into the next session.
+            let p = json!({"session": first, "confirm": "clear"});
+            ok(&e.r, "history.clear", p);
+            e.shows_nothing_old();
+        }
+
+        /// With saved history off (the default) nothing is deleted: the lines show, and are kept
+        /// nowhere.
+        #[test]
+        fn show_without_saved_history_and_are_kept_nowhere() {
+            let mut e = ended("off", PRINT);
+            let (_, text) = e.reopen();
+            assert!(text.contains("old-marker-line"), "{text}");
+            assert!(!e.d.join("more/history").exists());
+        }
+
+        #[test]
+        fn are_left_out_when_something_changes_while_the_program_starts() {
+            for (name, change) in [
+                ("pattern", "privacy.config"),
+                ("delete", "privacy.delete"),
+                ("clear", "history.clear"),
+            ] {
+                let mut e = ended(&format!("during-{name}"), PRINT);
+                let params = match change {
+                    "privacy.config" => json!({"redact": ["old-marker"]}),
+                    "privacy.delete" => json!({"what": ["history"], "confirm": "delete"}),
+                    _ => json!({"session": e.session, "confirm": "clear"}),
+                };
+                let rt = e.r.clone();
+                *e.r.session_start_checkpoint.lock().unwrap() =
+                    Some(Arc::new(move |_, point, _| {
+                        if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                            ok(&rt, change, params.clone());
+                        }
+                    }));
+                e.shows_nothing_old();
+            }
+        }
+
+        #[test]
+        fn saved_lines_are_masked_again_when_they_are_shown() {
+            let e = ended("restore", "echo old-marker-line zebra-phrase");
+            e.history_on();
+            ok(&e.r, "history.save", json!({"session": e.session}));
+            ok(&e.r, "privacy.config", json!({"redact": ["zebra-phrase"]}));
+            let get = ok(&e.r, "history.get", json!({"session": e.session})).to_string();
+            assert!(
+                get.contains("old-marker-line") && !get.contains("zebra"),
+                "{get}"
+            );
+            let other = ok(
+                &e.r,
+                "pane.new",
+                json!({"argv": ["/bin/sh", "-c", "sleep 30"]}),
+            );
+            ok(
+                &e.r,
+                "history.restore",
+                json!({"session": other["session"], "from": e.session}),
+            );
+            // The restored lines enter the terminal on its own thread.
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let text = loop {
+                let read = ok(&e.r, "session.read", json!({"session": other["session"]}));
+                let text = read["text"].as_str().unwrap().to_owned();
+                if text.contains("old-marker-line") {
+                    break text;
+                }
+                assert!(std::time::Instant::now() < end, "never shown: {text}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            assert!(!text.contains("zebra"), "{text}");
+        }
     }
 }

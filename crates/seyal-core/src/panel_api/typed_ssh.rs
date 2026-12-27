@@ -15,7 +15,7 @@ use crate::sync::LockExt;
 /// session in this terminal (`-G`, `-N`, `-V`, `-Q`, `-W`, `-O`), for an option this does not
 /// know, and for a destination that is not a plain name or address. The user and port are the
 /// ones `login` reads; one that cannot be read is left out, never replaced by a later one.
-pub(super) fn parse(argv: &[String]) -> Option<Destination> {
+pub(crate) fn parse(argv: &[String]) -> Option<Destination> {
     let read = scan(argv.iter().skip(1).map(String::as_str)).ok()?;
     let target = split_target(read.target?)?;
     // A `:` would be a password in a URI: never repeat it.
@@ -155,7 +155,7 @@ impl crate::runtime::Runtime {
 
     /// The identity fields for a typed `ssh`: the destination, the label of the saved host it
     /// matches, and the environment: a protected one of that machine first.
-    pub(super) fn typed_destination(&self, d: &Destination) -> Value {
+    pub(crate) fn typed_destination(&self, d: &Destination) -> Value {
         let matches = self.saved_matches(d, false);
         // Two saved hosts for one destination: name neither.
         let label = match matches.as_slice() {

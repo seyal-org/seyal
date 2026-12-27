@@ -54,11 +54,10 @@ pub(crate) struct PlacedSession {
     pub tab: String,
 }
 
-/// The ended session a new one takes the place of, in the pane that shows it: what was on its
-/// screen, and what the pane carries from now on.
+/// The ended session a new one takes the place of, in the pane that shows it, and what the pane
+/// carries from now on. The new session is held at its start until `Session::release`.
 pub(crate) struct Replacing<'a> {
     pub old: &'a str,
-    pub replay: Vec<u8>,
     pub pane: &'a str,
     pub environment: Option<String>,
     pub saved_host: Option<crate::layout::SavedHost>,
@@ -513,10 +512,7 @@ impl Runtime {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
         let cursor = self.cursor_default();
-        let (rebind, replay) = match replacing {
-            Some(r) => (Some((r.old, r.pane, r.environment, r.saved_host)), r.replay),
-            None => (None, Vec::new()),
-        };
+        let rebind = replacing.map(|r| (r.old, r.pane, r.environment, r.saved_host));
         let replaces = rebind.as_ref().map(|r| r.0);
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
@@ -531,7 +527,8 @@ impl Runtime {
                 theme,
                 scrollback,
                 cursor: Some(cursor),
-                replay,
+                // A replacement's output waits until the old lines are above it.
+                hold: rebind.is_some(),
             },
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.

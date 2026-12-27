@@ -203,7 +203,7 @@ fn expand_config(mut words: Vec<String>, home: Option<&std::path::Path>) -> Vec<
 }
 
 /// What a typed line points at, for matching saved hosts.
-fn destination(read: &Address) -> ssh_text::Destination {
+pub(crate) fn destination(read: &Address) -> ssh_text::Destination {
     let trim = |h: &str| h.strip_suffix('.').unwrap_or(h).to_owned();
     ssh_text::Destination {
         host: trim(&read.host),

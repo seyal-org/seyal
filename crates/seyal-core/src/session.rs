@@ -138,9 +138,9 @@ pub struct Start {
     pub scrollback: usize,
     /// The cursor shape and blink until the program asks for another (DECSCUSR).
     pub cursor: Option<(CursorStyle, bool)>,
-    /// VT text already on the screen: queued before the program's output is read, so nothing the
-    /// program prints can come above it.
-    pub replay: Vec<u8>,
+    /// The program's output is not read until [`Session::release`], so that what is put on the
+    /// screen there is above all of it.
+    pub hold: bool,
 }
 
 impl Default for Start {
@@ -149,7 +149,7 @@ impl Default for Start {
             theme: None,
             scrollback: MAX_SCROLLBACK,
             cursor: None,
-            replay: Vec::new(),
+            hold: false,
         }
     }
 }
@@ -243,6 +243,8 @@ impl Shared {
 pub type Tap = Box<dyn FnMut(&[u8]) -> bool + Send>;
 
 pub struct Session {
+    /// Keeps the reader of a held start waiting; see [`Session::release`].
+    held: Mutex<Option<mpsc::Sender<()>>>,
     tx: SyncSender<Msg>,
     tap: Arc<Mutex<Option<Tap>>>,
     shared: Arc<(Mutex<Shared>, Condvar)>,
@@ -412,7 +414,7 @@ impl Session {
             theme,
             scrollback,
             cursor,
-            replay: shown,
+            hold,
         }: Start,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Session> {
@@ -428,12 +430,13 @@ impl Session {
 
         let mut reader = spawned.reader;
         let out = tx.clone();
-        for text in [replay, &shown] {
-            if !text.is_empty() {
-                let received_at = shared.0.locked().register_output();
-                let _ = tx.send(Msg::Output(text.to_vec(), received_at));
-            }
+        if !replay.is_empty() {
+            let received_at = shared.0.locked().register_output();
+            let _ = tx.send(Msg::Output(replay.to_vec(), received_at));
         }
+        // Dropping the sender (released, or the session discarded) lets the reader start.
+        let (held, go) = mpsc::channel::<()>();
+        let held = hold.then_some(held);
         let tap: Arc<Mutex<Option<Tap>>> = Arc::new(Mutex::new(None));
         let reader_tap = tap.clone();
         let child = Arc::new(Mutex::new(spawned.child));
@@ -448,6 +451,7 @@ impl Session {
             thread::Builder::new()
                 .name("seyal-pty-read".into())
                 .spawn(move || {
+                    let _ = go.recv();
                     let mut buf = vec![0u8; READ_CHUNK];
                     loop {
                         match reader.read(&mut buf) {
@@ -530,6 +534,7 @@ impl Session {
 
         Ok(Session {
             tx,
+            held: Mutex::new(held),
             tap,
             shared,
             interest,
@@ -628,6 +633,15 @@ impl Session {
     /// so it must be quick and bounded.
     pub fn set_tap(&self, tap: Option<Tap>) {
         *self.tap.locked() = tap;
+    }
+
+    /// Puts `above` on the screen of a session started with [`Start::hold`], then reads its
+    /// program's output.
+    pub(crate) fn release(&self, above: Vec<u8>) {
+        if !above.is_empty() {
+            self.inject_output(above);
+        }
+        drop(self.held.locked().take());
     }
 
     /// Feeds bytes to the terminal emulator as if the program had printed them. The program

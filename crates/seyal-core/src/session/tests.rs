@@ -913,8 +913,8 @@ fn a_panic_in_the_engine_loop_ends_the_session_and_records_why() {
     assert!(why.contains("engine fault for the test"), "{why}");
 }
 
-/// The program has printed before anything of it is read, so text that is queued any later than
-/// ahead of the reader shows up under what the program printed.
+/// The program has printed before anything of it is read, and the reader is held until the text
+/// is given, so it shows up above what the program printed.
 #[test]
 fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
     let d = crate::test_support::unique_dir("replay-first");
@@ -926,10 +926,13 @@ fn text_already_on_the_screen_comes_before_output_that_was_waiting() {
         let spawned = pty::spawn(&argv, 80, 24, None, &[]).unwrap();
         std::thread::sleep(Duration::from_millis(300));
         let start = Start {
-            replay: b"already here\r\n".to_vec(),
+            hold: true,
             ..Start::default()
         };
         let session = Session::from_spawned(spawned, false, (80, 24), &[], start, || {}).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!text(&session.snapshot().screen).contains("printed"));
+        session.release(b"already here\r\n".to_vec());
         let until = Instant::now() + Duration::from_secs(20);
         let shown = loop {
             let snap = session.snapshot();
