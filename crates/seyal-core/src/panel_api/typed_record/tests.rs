@@ -70,6 +70,8 @@ fn a_typed_ssh_is_remembered_after_thirty_seconds_and_not_before() {
 #[test]
 fn only_fields_are_kept_never_options_or_the_command() {
     let (r, d) = runtime("fields");
+    // Says so when the pack that keeps the list is locked off.
+    r.call("host.typed_list", json!({})).unwrap();
     r.remember_typed(&front(
         "s1",
         31,
@@ -201,6 +203,8 @@ fn a_saved_host_pane_and_a_matching_saved_host_are_not_recorded() {
 #[test]
 fn the_setting_off_records_nothing_and_hides_the_list() {
     let (r, d) = runtime("off");
+    // Says so when the pack that keeps the list is locked off.
+    r.call("host.typed_list", json!({})).unwrap();
     let set = |on: bool| {
         r.call(
             "settings.set",
@@ -541,6 +545,24 @@ fn the_row_and_the_remembered_route_read_the_same_account() {
         let kept = fields(&argv, None).unwrap().route;
         assert_eq!((row.user, row.port), (kept.user, kept.port), "{line:?}");
     }
+}
+
+#[test]
+fn a_jump_written_as_a_uri_is_kept_like_the_plain_form() {
+    for line in [
+        &["ssh", "-J", "ssh://ops@b.example:2222", "h.example"][..],
+        &["ssh", "-oProxyJump=ssh://ops@b.example:2222", "h.example"],
+        &["ssh", "-J", "ops@b.example:2222", "h.example"],
+    ] {
+        let kept = fields(&words(line), None).unwrap_or_else(|| panic!("{line:?}"));
+        assert_eq!(
+            kept.route.jump.as_deref(),
+            Some("ops@b.example:2222"),
+            "{line:?}"
+        );
+    }
+    let secret = ["ssh", "-J", "ssh://ops:pw@b.example", "h.example"];
+    assert!(fields(&words(&secret), None).is_none());
 }
 
 /// `plain`: the line said nothing but user, host and port, so a client may write it again from

@@ -7,7 +7,6 @@
 mod common;
 
 use std::{
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
@@ -36,8 +35,7 @@ fn wrapper() -> Option<&'static Path> {
             ssh = ssh.display()
         );
         let w = d.join("ssh");
-        std::fs::write(&w, body).unwrap();
-        std::fs::set_permissions(&w, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::common::write_program(&w, body);
         Some(d)
     })
     .as_deref()
@@ -726,7 +724,7 @@ fn a_confirmed_import_answers_with_its_result_only() {
     // Over the saved-host limit nothing is imported; up to it everything selected is.
     let p = json!({"path": path, "confirm": true, "select": select});
     assert_eq!(
-        r.call("host.import_ssh_config", p).unwrap_err().code,
+        common::code(r.call("host.import_ssh_config", p).unwrap_err()),
         "limit"
     );
     let p = json!({"path": path, "confirm": true, "select": &select[..250]});
@@ -774,4 +772,25 @@ fn a_dry_run_with_select_reads_those_aliases_only() {
     assert_eq!(statuses(&got), [("m0299".to_string(), "new".to_string())]);
     assert_eq!(got["total"], 1);
     assert_eq!(got["next"], Value::Null);
+}
+
+/// Both replies are over a control frame and are listings, so they travel as metadata.
+#[test]
+fn large_import_replies_fit_their_frame_class() {
+    let Some(_) = under_wrapper("large_import_replies_fit_their_frame_class") else {
+        return;
+    };
+    let (r, d) = rt("frames");
+    let path = many_aliases(&d, 300);
+    let call = |p: Value| {
+        r.call_within_class("host.import_ssh_config", p)
+            .unwrap_or_else(|e| panic!("{} {}", e.code, e.message))
+    };
+    let listed = call(json!({"path": path}));
+    assert_eq!(listed["candidates"].as_array().unwrap().len(), 300);
+    let mut select: Vec<String> = (0..999).map(|i| format!("{}{i}", "n".repeat(40))).collect();
+    select.push("m0000".into());
+    let got = call(json!({"path": path, "confirm": true, "select": select}));
+    assert_eq!(got["imported"].as_array().unwrap().len(), 1);
+    assert_eq!(got["not_imported"].as_array().unwrap().len(), 999);
 }

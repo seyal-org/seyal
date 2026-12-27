@@ -12,7 +12,6 @@
 
 use std::{
     io::Write,
-    os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::{Command, Stdio},
     time::Duration,
@@ -219,15 +218,13 @@ pub fn start(sshd_opts: &[&str], exec_log: bool) -> Option<Live> {
     )
     .ok()?;
     let wrap = dir.join("ssh");
-    std::fs::write(
+    crate::common::write_program(
         &wrap,
         format!(
             "#!/bin/sh\nexec ssh -F \"{}/config\" \"$@\"\n",
             dir.display()
         ),
-    )
-    .ok()?;
-    std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).ok()?;
+    );
     // SAFETY: set once inside OnceLock initialisation before any test uses it.
     unsafe { std::env::set_var("SEYAL_SSH", &wrap) };
     Some(live)

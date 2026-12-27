@@ -51,8 +51,7 @@ fn set(r: &Arc<Runtime>, key: &str, value: &str) {
 }
 
 fn write_exec(path: &Path, body: &str) {
-    std::fs::write(path, body).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    common::write_program(path, body);
 }
 
 fn real_kubectl() -> Option<PathBuf> {
@@ -363,7 +362,7 @@ fn a_failed_or_refused_open_stamps_nothing() {
         (json!({"context": "dev", "dir": "left"}), "invalid_params"),
     ] {
         let e = r.call("kube.open_pane", p.clone()).unwrap_err();
-        assert_eq!(e.code, code, "{p}");
+        assert_eq!(common::code(e), code, "{p}");
     }
     let mut caller = seyal_core::access::Caller::full();
     caller.kube_contexts = Some(vec!["other".into()]);

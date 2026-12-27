@@ -303,19 +303,13 @@ fn live_opening_connections_data_makes_no_connection() {
     )
     .unwrap();
     let kubectl = d.join("kubectl");
-    std::fs::write(
+    crate::common::write_program(
         &kubectl,
         format!(
             "#!/bin/sh\necho '{{\"contexts\":[{{\"name\":\"c\",\"context\":{{\"cluster\":\"https://127.0.0.1:{}\"}}}}]}}'\n",
             l.port
         ),
-    )
-    .unwrap();
-    std::fs::set_permissions(
-        &kubectl,
-        std::os::unix::fs::PermissionsExt::from_mode(0o755),
-    )
-    .unwrap();
+    );
     ok(
         &r,
         "settings.set",
