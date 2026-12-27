@@ -69,7 +69,7 @@ impl Entry {
 
 /// A path kept or replayed: absolute, bounded and printable.
 pub(crate) fn valid_path(p: &str) -> bool {
-    p.starts_with('/') && p.len() <= MAX_PATH && !p.chars().any(crate::activity::is_unsafe_char)
+    p.starts_with('/') && p.len() <= MAX_PATH && !p.chars().any(super::ssh_text::is_hidden)
 }
 
 pub(crate) fn valid_host(h: &str) -> bool {
@@ -201,16 +201,17 @@ impl TypedHosts {
         false
     }
 
-    /// Adds the route, or moves the entry that already has it to the front. `replay` is of the
-    /// latest command with this route.
+    /// Adds the route, or moves the entry that already has it to the front. `replay` is of this
+    /// command; once a command with the route could be replayed, the entry stays so.
     pub(crate) fn note(&mut self, route: Route, other_options: bool, replay: bool, now: u64) {
         let mut next = self.entries.clone();
         match next.iter().position(|e| e.route.same(&route)) {
             Some(at) => {
                 let mut entry = next.remove(at);
                 entry.last_ms = now;
+                // What a plainer command proved stays: opening uses the kept fields only.
+                entry.replay = Some(entry.replayable() || replay);
                 entry.other_options |= other_options;
-                entry.replay = Some(replay);
                 next.insert(0, entry);
             }
             None => {

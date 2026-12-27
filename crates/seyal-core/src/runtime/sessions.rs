@@ -354,6 +354,7 @@ impl Runtime {
     ) -> Result<String, ErrorBody> {
         self.refuse_layout_if_handed_off()?;
         self.grant_kind_admit("session")?;
+        self.admit_replacement(&replacing)?;
         let id = self.reserve_session_id()?;
         self.spawn_session_transaction(
             &id,
@@ -370,6 +371,25 @@ impl Runtime {
             Some(replacing),
         )?;
         Ok(id)
+    }
+
+    /// What would refuse a replacement, looked at before its program is started. Publication
+    /// looks again.
+    fn admit_replacement(&self, replacing: &Replacing<'_>) -> Result<(), ErrorBody> {
+        let cap = self.max_sessions();
+        {
+            let sessions = self.sessions.locked();
+            let ended = sessions.get(replacing.old);
+            let freed = ended.is_some_and(|old| old.exited_now());
+            if self.occupied_session_count_with_active(&sessions) - usize::from(freed) >= cap {
+                return Err(err("busy", "too many sessions"));
+            }
+        }
+        let shown = |p: &crate::layout::Pane| p.id == replacing.pane && p.session == replacing.old;
+        if !self.model.locked().panes.iter().any(shown) {
+            return Err(err("not_found", format!("no pane {}", replacing.pane)));
+        }
+        Ok(())
     }
 
     /// Replacement variant: the incumbent is revalidated at the short publication commit.

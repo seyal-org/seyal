@@ -296,6 +296,7 @@ fn forged_text_changes_words_only() {
         &ends(
             &[
                 "Offending key in /tmp/evil:1",
+                "Host key for forged.example has changed and you have requested strict checking.",
                 "Host key verification failed.",
             ],
             255,

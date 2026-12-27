@@ -362,8 +362,9 @@ fn import_is_explicit_idempotent_and_never_overwrites() {
         .map(|x| x["alias"].as_str().unwrap())
         .collect();
     assert_eq!(not, ["pi", "nope"]);
-    assert_eq!(by_alias(&v, "pi")["status"], "conflict");
-    assert_eq!(by_alias(&v, "pi")["host_id"], mine.as_str());
+    assert_eq!(v["not_imported"][0]["status"], "conflict");
+    let listed = ok(&r, "host.import_ssh_config", json!({"path": path}));
+    assert_eq!(by_alias(&listed, "pi")["host_id"], mine.as_str());
     let hosts = ok(&r, "host.list", json!({}));
     let pi = hosts
         .as_array()
@@ -393,7 +394,7 @@ fn import_is_explicit_idempotent_and_never_overwrites() {
         json!({"path": path, "confirm": true, "select": ["nas", "build"]}),
     );
     assert_eq!(again["imported"].as_array().unwrap().len(), 0);
-    assert_eq!(by_alias(&again, "nas")["status"], "already_saved");
+    assert_eq!(again["not_imported"][0]["status"], "already_saved");
     assert_eq!(std::fs::read(d.join("ext/hosts.json")).unwrap(), before);
     // The config moved a host: reported as a conflict, the saved one stays.
     std::fs::write(
@@ -701,4 +702,76 @@ fn a_compact_dry_run_pages_a_thousand_aliases_into_frames() {
         )
         .unwrap_err();
     assert_eq!(refused.code, "invalid_params");
+}
+
+/// A config with `n` aliases, each with a long host name and user.
+fn many_aliases(d: &Path, n: usize) -> PathBuf {
+    let pad = "x".repeat(200);
+    let config = d.join("many");
+    let text: String = (0..n)
+        .map(|i| format!("Host m{i:04}\n  HostName m{i:04}.{pad}.example\n  User ops\n"))
+        .collect();
+    std::fs::write(&config, text).unwrap();
+    config
+}
+
+#[test]
+fn a_confirmed_import_answers_with_its_result_only() {
+    let Some(_) = under_wrapper("a_confirmed_import_answers_with_its_result_only") else {
+        return;
+    };
+    let (r, d) = rt("confirm-reply");
+    let path = many_aliases(&d, 300);
+    let select: Vec<String> = (0..300).map(|i| format!("m{i:04}")).collect();
+    // Over the saved-host limit nothing is imported; up to it everything selected is.
+    let p = json!({"path": path, "confirm": true, "select": select});
+    assert_eq!(
+        r.call("host.import_ssh_config", p).unwrap_err().code,
+        "limit"
+    );
+    let p = json!({"path": path, "confirm": true, "select": &select[..250]});
+    let got = ok(&r, "host.import_ssh_config", p);
+    let mut keys: Vec<&str> = got
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["dry_run", "imported", "limit", "not_imported"]);
+    assert_eq!(got["imported"].as_array().unwrap().len(), 250);
+    // Nothing imported, every name refused: still a reply that fits one frame.
+    let p = json!({"path": path, "confirm": true, "select": &select[..250]});
+    let again = ok(&r, "host.import_ssh_config", p);
+    assert_eq!(again["not_imported"].as_array().unwrap().len(), 250);
+    assert!(again.to_string().len() < 128 * 1024);
+    // More names than a config can list are refused before anything is read.
+    let names: Vec<String> = (0..1025).map(|i| format!("n{i}")).collect();
+    let p = json!({"path": path, "confirm": true, "select": names});
+    let e = r.call("host.import_ssh_config", p).unwrap_err();
+    assert_eq!(e.code, "invalid_params");
+}
+
+#[test]
+fn a_dry_run_with_select_reads_those_aliases_only() {
+    let Some(w) = under_wrapper("a_dry_run_with_select_reads_those_aliases_only") else {
+        return;
+    };
+    let (r, d) = rt("one-alias");
+    let path = many_aliases(&d, 300);
+    let p = json!({"path": path, "select": ["m0123"]});
+    let got = ok(&r, "host.import_ssh_config", p);
+    assert_eq!(statuses(&got), [("m0123".to_string(), "new".to_string())]);
+    assert_eq!(by_alias(&got, "m0123")["effective"]["user"], "ops");
+    assert!(by_alias(&got, "m0123")["effective"]["identity_files"].is_array());
+    // ssh read that file for that alias alone.
+    let log = std::fs::read_to_string(w.join("log")).unwrap();
+    let file = path.display().to_string();
+    let read: Vec<&str> = log.lines().filter(|l| l.contains(&file)).collect();
+    assert_eq!(read, [format!("-G -F {file} -- m0123")]);
+    let p = json!({"path": path, "compact": true, "select": ["m0299", "absent"]});
+    let got = ok(&r, "host.import_ssh_config", p);
+    assert_eq!(statuses(&got), [("m0299".to_string(), "new".to_string())]);
+    assert_eq!(got["total"], 1);
+    assert_eq!(got["next"], Value::Null);
 }

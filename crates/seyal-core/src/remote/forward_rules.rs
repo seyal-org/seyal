@@ -204,9 +204,10 @@ impl Runtime {
             "forward.rule_list" => {
                 // Without a host, every host's: a caller limited to some hosts is refused at
                 // the gate unless it names one.
-                let hosts = match p["host_id"].as_str() {
-                    Some(id) => vec![self.host(id)?],
-                    None => self.rx().hosts.locked().profiles.clone(),
+                let hosts = match &p["host_id"] {
+                    Value::Null => self.rx().hosts.locked().profiles.clone(),
+                    Value::String(id) => vec![self.host(id)?],
+                    _ => return Err(err("invalid_params", "host_id must be text")),
                 };
                 let count: usize = hosts.iter().map(|h| h.forward_rules.len()).sum();
                 if count > MAX_ALL_RULES {

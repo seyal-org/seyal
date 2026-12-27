@@ -27,6 +27,63 @@ fn each_ssh_message_gets_its_reason() {
             ],
             Reason::HostKeyChanged,
         ),
+        // OpenSSH's own words for a changed key when the warning above has scrolled away.
+        (
+            vec![
+                "Add correct host key in /Users/me/.ssh/known_hosts to get rid of this message.",
+                "Offending ED25519 key in /Users/me/.ssh/known_hosts:12",
+                "Host key for web.example has changed and you have requested strict checking.",
+                "Host key verification failed.",
+            ],
+            Reason::HostKeyChanged,
+        ),
+        // The words of OpenSSH one by one, as a narrow pane or a short tail leaves them.
+        (
+            vec!["@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @"],
+            Reason::HostKeyChanged,
+        ),
+        (
+            vec![
+                "Offending RSA key in /etc/ssh/ssh_known_hosts:3",
+                "Host key verification failed.",
+            ],
+            Reason::HostKeyChanged,
+        ),
+        (
+            vec![
+                "web has changed and you have requested strict checking.",
+                "Host key verification failed.",
+            ],
+            Reason::HostKeyChanged,
+        ),
+        // A key ssh does not know, answered no.
+        (
+            vec![
+                "The authenticity of host 'web.example (10.0.4.9)' can't be established.",
+                "ED25519 key fingerprint is SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s.",
+                "This key is not known by any other names.",
+                "Are you sure you want to continue connecting (yes/no/[fingerprint])? no",
+                "Host key verification failed.",
+            ],
+            Reason::Unknown,
+        ),
+        // A key ssh does not know, with strict checking.
+        (
+            vec![
+                "No ED25519 host key is known for web.example and you have requested strict checking.",
+                "Host key verification failed.",
+            ],
+            Reason::Unknown,
+        ),
+        (vec!["Host key verification failed."], Reason::Unknown),
+        // What stands above the bare line is not read as this end's reason.
+        (
+            vec![
+                "Connection to web.example closed by remote host.",
+                "Host key verification failed.",
+            ],
+            Reason::Unknown,
+        ),
         (
             vec![
                 "10.0.8.4 GET /health 200",

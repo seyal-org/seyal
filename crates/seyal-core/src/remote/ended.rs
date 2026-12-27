@@ -57,13 +57,26 @@ fn reason(lines: &[&str]) -> Reason {
     let during_kex = lower
         .iter()
         .any(|l| l.starts_with("kex_exchange_identification"));
-    for l in lower.iter().rev() {
+    // Only words that say a known key is another now. A key ssh does not know, or a person's
+    // "no", ends in the bare "Host key verification failed." as well.
+    let changed = |l: &String| {
+        l.contains("remote host identification has changed")
+            || l.contains("has changed and you have requested strict checking")
+            || l.contains("host key for ") && l.contains(" has changed")
+            || l.starts_with("offending ") && l.contains(" key ")
+    };
+    for (at, l) in lower.iter().enumerate().rev() {
         let any = |needles: &[&str]| needles.iter().any(|n| l.contains(n));
-        if any(&[
-            "remote host identification has changed",
-            "host key verification failed",
-        ]) {
+        if changed(l) {
             return Reason::HostKeyChanged;
+        }
+        // The bare line ends the reading: what stands above it is not this end's reason.
+        if l.contains("host key verification failed") {
+            return if lower[..at].iter().any(changed) {
+                Reason::HostKeyChanged
+            } else {
+                Reason::Unknown
+            };
         }
         if any(&[
             "permission denied (",

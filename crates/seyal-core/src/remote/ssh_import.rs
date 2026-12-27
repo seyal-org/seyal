@@ -4,7 +4,8 @@
 //! settings of each. `ssh -G` prints the configuration and exits: it opens no SSH connection, but
 //! it evaluates the user's config, so a `Match exec` line runs its local command and
 //! `CanonicalizeHostname` may look a name up in DNS. Nothing is saved without `confirm:true` and
-//! an explicit selection, and a saved host is never overwritten.
+//! an explicit selection, and a saved host is never overwritten. A confirmed import answers with
+//! its result only; a dry run with `select` lists those aliases only.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -56,6 +57,9 @@ const PAGE_TIME: Duration = Duration::from_secs(20);
 /// is never longer than the listing allows (`valid_alias`).
 const MAX_HOSTNAME: usize = 253;
 const MAX_LOGIN: usize = 512;
+
+/// The most characters of why an alias was not imported.
+const MAX_REASON: usize = 150;
 
 /// An alias, what ssh says about it, and what importing it would do.
 struct Candidate {
@@ -287,14 +291,38 @@ impl Runtime {
                 "compact is a dry run; after and limit page a compact one",
             ));
         }
+        // Each name once, in the caller's order.
+        let mut seen = std::collections::HashSet::new();
+        let select: Option<Vec<&str>> = a.select.as_ref().map(|all| {
+            let all = all.iter().map(String::as_str);
+            all.filter(|name| seen.insert(*name)).collect()
+        });
+        if select
+            .as_ref()
+            .is_some_and(|s| s.len() > ssh_config::MAX_ALIASES)
+        {
+            return Err(err(
+                "invalid_params",
+                format!("select takes at most {} aliases", ssh_config::MAX_ALIASES),
+            ));
+        }
         // A dry run saves nothing, so it has no use for the group.
-        let group = a.group.as_deref().filter(|_| a.confirm).map(str::trim);
+        let group = a.group.as_deref().filter(|_| a.confirm);
+        if group.is_some_and(|g| super::ssh_text::holds_hidden(g, true)) {
+            return Err(err("invalid_params", super::ssh_text::HIDDEN));
+        }
+        let group = group.map(str::trim);
         if group.is_some_and(|g| !super::profile::valid_group(g)) {
             return Err(err("invalid_params", super::profile::group_rule()));
         }
         let home = ssh_config::home().ok_or_else(|| err("not_configured", "HOME is not set"))?;
         let path = self.ssh_config_path(a.path, &home)?;
-        let listing = ssh_config::list_aliases(&path, &home).map_err(|e| err("not_found", e.0))?;
+        let mut listing =
+            ssh_config::list_aliases(&path, &home).map_err(|e| err("not_found", e.0))?;
+        // With `select`, ssh is asked about those aliases only.
+        if select.is_some() {
+            listing.aliases.retain(|al| seen.contains(al.name.as_str()));
+        }
         let path_s = path.display().to_string();
         // The default config is read by ssh on its own (with the system-wide one); any other file is
         // named with -F, exactly as a launch of the imported host will name it.
@@ -389,16 +417,16 @@ impl Runtime {
         for c in &mut cands {
             classify(c, &saved, &defaults.user);
         }
-        let mut imported = Vec::new();
-        let mut not_imported = Vec::new();
         if a.confirm {
-            let select = a.select.unwrap_or_default();
+            let mut imported = Vec::new();
+            let mut not_imported = Vec::new();
+            let select = select.unwrap_or_default();
             let mut h = self.rx().edit_hosts()?;
             // Classify again under the lock: a host saved meanwhile is not duplicated.
             let current = h.profiles.clone();
             let mut take = Vec::new();
             for name in &select {
-                match cands.iter_mut().find(|c| &c.alias == name) {
+                match cands.iter_mut().find(|c| c.alias == *name) {
                     None => not_imported
                         .push(json!({"alias": name, "reason": "not an alias in this config"})),
                     Some(c) => {
@@ -406,8 +434,11 @@ impl Runtime {
                         if c.status == "new" && !take.iter().any(|t: &Profile| t.label == c.alias) {
                             take.extend(c.profile.clone());
                         } else {
+                            // Bounded, so that the whole result fits one reply.
+                            let why = c.reason.clone();
+                            let why = why.unwrap_or_else(|| c.status.replace('_', " "));
                             not_imported.push(json!({"alias": name, "status": c.status,
-                                "reason": c.reason.clone().unwrap_or_else(|| c.status.replace('_', " "))}));
+                                "reason": why.chars().take(MAX_REASON).collect::<String>()}));
                         }
                     }
                 }
@@ -432,14 +463,14 @@ impl Runtime {
             if !imported.is_empty() {
                 self.rx().save_hosts(&h);
             }
-            let now = h.profiles.clone();
             drop(h);
-            for c in &mut cands {
-                classify(c, &now, &defaults.user);
-            }
             for i in &imported {
                 self.emit("host.added", json!({"host_id": i["host_id"]}));
             }
+            // The result only: the listing of a large file would not fit the reply, and a
+            // change that was made must not read as an error.
+            return Ok(json!({"dry_run": false, "imported": imported,
+                "not_imported": not_imported, "limit": MAX_PROFILES}));
         }
         let skipped: Vec<Value> = listing
             .skipped
@@ -447,10 +478,10 @@ impl Runtime {
             .map(|s| json!({"pattern": s.pattern, "file": s.file, "reason": s.reason}))
             .collect();
         Ok(json!({
-            "path": path_s, "dry_run": !a.confirm, "files": listing.files,
+            "path": path_s, "dry_run": true, "files": listing.files,
             "match_blocks": listing.match_blocks, "problems": listing.problems,
             "candidates": cands.iter().map(Candidate::view).collect::<Vec<_>>(),
-            "skipped": skipped, "imported": imported, "not_imported": not_imported,
+            "skipped": skipped, "imported": [], "not_imported": [],
             "limit": MAX_PROFILES,
             "note": "read with the local ssh -G: no SSH connection is made, but your config's Match exec commands and hostname canonicalization run as they would for ssh",
         }))
