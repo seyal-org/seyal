@@ -871,6 +871,7 @@ impl Runtime {
             ag.get_mut(&a.agent)
                 .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?
         };
+        let report_agent = x.name.clone();
         if let Some((pane, session, created, _)) = &occupant
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
@@ -901,7 +902,7 @@ impl Runtime {
             Some(t) => {
                 let stored = self.x_inner(|i| {
                     i.per
-                        .get(&a.agent)
+                        .get(&report_agent)
                         .filter(|p| p.session == x.session)
                         .map(|p| p.token.clone())
                         .unwrap_or_default()
@@ -929,7 +930,7 @@ impl Runtime {
                 format!(
                     "agent {} state is accepted only with the agent's own agent_token \
                      (SEYAL_AGENT_TOKEN) or from the agent's own pane",
-                    a.agent
+                    report_agent
                 ),
             ));
         }
@@ -1014,25 +1015,25 @@ impl Runtime {
             None
         };
         if starts_turn {
-            self.x_per(&a.agent, &sid, |per| per.report_done = false);
+            self.x_per(&report_agent, &sid, |per| per.report_done = false);
         }
         // A turn that starts and ends between two samples still counts.
         let checkpoint = (correlated
             || matches!(a.state, State::Working | State::Blocked)
             || (x.submission_generation == 0 && matches!(a.state, State::Done | State::Failed)))
-        .then(|| self.note_reported(&a.agent, &sid, a.state, correlated))
+        .then(|| self.note_reported(&report_agent, &sid, a.state, correlated))
         .flatten();
         drop(ag);
         if let Some(event) = completion {
             self.emit("agent.state", event);
         }
         if correlated {
-            let _ = self.agent_state(&a.agent, Some(&sid));
+            let _ = self.agent_state(&report_agent, Some(&sid));
         }
         if let Some((dir, turn)) = checkpoint {
-            self.queue_checkpoint(&a.agent, a.state.to_string_lower(), dir, turn);
+            self.queue_checkpoint(&report_agent, a.state.to_string_lower(), dir, turn);
         }
-        Ok(json!({"applied": true}))
+        Ok(json!({"applied": true, "agent": report_agent}))
     }
 
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {

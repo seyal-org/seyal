@@ -1459,6 +1459,7 @@ impl Runtime {
                 detected.insert(sid.clone(), name.clone());
             }
         }
+        let _dispatch = self.defer_dispatch();
         {
             let mut observed = self.observed_agents.locked();
             let agents = self.agents.locked();
@@ -1470,9 +1471,7 @@ impl Runtime {
                 .map(|(sid, name)| (sid.clone(), name.clone()))
                 .collect();
             drop(agents);
-            // Keep the observed map locked until retirement is complete. Explicit starts take
-            // this lock before the Agent registry, so a stale sweep cannot close a promoted
-            // explicit record that happens to keep the same name and session.
+            // Serialize retirement with explicit starts, which take observed_agents first.
             for (sid, agent_name) in gone {
                 if self
                     .finish_agent(&agent_name, &sid, "process_ended")

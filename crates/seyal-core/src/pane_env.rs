@@ -529,22 +529,22 @@ impl Runtime {
         {
             return Err(err("denied", "pane session changed"));
         }
-        let name = if a.details.submission.is_some() {
+        let (name, created) = if a.details.submission.is_some() {
             let agents = self.agents.locked();
             let Some(agent) = agents.values().find(|a| a.session == session) else {
                 return Ok(json!({"applied": false, "reason": "stale submission"}));
             };
-            agent.name.clone()
+            (agent.name.clone(), agent.created)
         } else {
-            self.register_pane_agent(&a.pane, &session)
+            let mut agents = self.agents.locked();
+            let name = add_pane_agent(&mut agents, &a.pane, &session);
+            let created = agents
+                .get(&name)
+                .filter(|agent| agent.session == session)
+                .map(|agent| agent.created)
+                .ok_or_else(|| err("not_found", "pane occupant changed"))?;
+            (name, created)
         };
-        let created = self
-            .agents
-            .locked()
-            .get(&name)
-            .filter(|agent| agent.session == session)
-            .map(|agent| agent.created)
-            .ok_or_else(|| err("not_found", "pane occupant changed"))?;
         #[cfg(test)]
         if let Some(checkpoint) = self.pane_report_after_identity.locked().clone() {
             checkpoint();
@@ -559,7 +559,9 @@ impl Runtime {
         }
         self.apply_agent_report(report, Some((&a.pane, &session, created, transcript)))
             .map(|mut r| {
-                r["agent"] = json!(name);
+                if r.get("agent").is_none() {
+                    r["agent"] = json!(name);
+                }
                 r
             })
     }

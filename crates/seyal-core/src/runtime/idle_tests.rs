@@ -649,6 +649,7 @@ fn a_pane_report_record_is_promoted_without_losing_its_report() {
         .expect("pane report thread did not panic")
         .expect("the exact pane occupant survives the name promotion");
     assert_eq!(applied["applied"], true);
+    assert_eq!(applied["agent"], "purposeful");
     let records = rt
         .agents
         .locked()
