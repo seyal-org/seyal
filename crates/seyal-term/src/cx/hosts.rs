@@ -145,14 +145,16 @@ pub(in crate::app) struct Host {
     /// The parts of the address.
     pub host: String,
     pub user: Option<String>,
-    pub port: u16,
+    /// The port saved; none saved is not the same as 22.
+    pub port: Option<u16>,
     /// `user@host` without the port, what a pane row names.
     destination: String,
 }
 
 fn parse_one(row: &Value) -> Option<Host> {
     let entry = parse_entry(row)?;
-    let port = row["port"].as_u64().filter(|p| *p != 22 && *p != 0);
+    let saved = row["port"].as_u64().filter(|p| *p != 0);
+    let port = saved.filter(|p| *p != 22);
     let address = match port {
         Some(port) => format!("{}:{port}", entry.destination),
         None => entry.destination.clone(),
@@ -170,7 +172,7 @@ fn parse_one(row: &Value) -> Option<Host> {
             .as_str()
             .map(|user| crate::app::panels::plain(user, 255))
             .filter(|user| !user.is_empty()),
-        port: port.and_then(|p| u16::try_from(p).ok()).unwrap_or(22),
+        port: saved.and_then(|p| u16::try_from(p).ok()),
         env: environment_tag::parse(&row["environment_label"]),
         last_end,
         follows_config: row["ssh_alias"].is_string(),

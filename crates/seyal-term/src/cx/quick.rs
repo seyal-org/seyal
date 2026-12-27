@@ -145,6 +145,8 @@ pub(in crate::app) struct State {
     /// How often each of those reads failed since it last answered.
     host_failures: u8,
     typed_failures: u8,
+    /// The reads now made are the ones [`State::retry`] asked for.
+    retrying: bool,
     /// The service was busy when the address was to be read: it is asked again then.
     read_due: Option<Instant>,
     awaiting_contexts: bool,
@@ -246,7 +248,7 @@ fn read_hosts(app: &mut App) {
             app.cx.quick.data.hosts = hosts::hosts_from(&list);
             app.cx.quick.data.unread = None;
             app.cx.quick.data.hosts_unread = false;
-            app.cx.quick.retry = None;
+            app.cx.quick.host_failures = 0;
         }
         // The hosts read before stay, and the card says why it could not read them again.
         Err(e) => {
@@ -257,19 +259,22 @@ fn read_hosts(app: &mut App) {
     announce_troubles(app);
 }
 
-/// Counts a read that failed and asks for one more: true while that one is still to come. A
-/// read that failed twice has answered, so that nothing is held for good.
+/// A list that could not be read is read again for as long as this is open. True while the
+/// first such read is still to come: what it holds then is unread. After a second failure it
+/// counts as answered, so that nothing is held for good.
 fn again(app: &mut App, failures: fn(&mut State) -> &mut u8) -> bool {
     let state = &mut app.cx.quick;
     // A read asked for between is not another try.
-    if state.retry.is_none() {
-        *failures(state) += 1;
+    let retrying = state.retrying;
+    let count = failures(state);
+    if *count == 0 || retrying {
+        *count = count.saturating_add(1);
     }
-    let pending = *failures(state) < 2;
-    if pending && state.retry.is_none() {
-        state.retry = Some(Instant::now() + super::READ_RETRY);
-    }
-    pending
+    let first = *count < 2;
+    state
+        .retry
+        .get_or_insert_with(|| Instant::now() + super::READ_RETRY);
+    first
 }
 
 fn read_typed(app: &mut App) {
@@ -280,6 +285,7 @@ fn read_typed(app: &mut App) {
             app.cx.quick.data.barred_typed = rows::left_out(&typed, "hosts", "display", &kept);
             app.cx.quick.data.typed = list;
             app.cx.quick.data.typed_unread = false;
+            app.cx.quick.typed_failures = 0;
         }
         Err(_) => app.cx.quick.data.typed_unread = again(app, |state| &mut state.typed_failures),
     }
@@ -493,6 +499,7 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
     }
     if app.cx.quick.retry.is_some_and(|due| due <= now) {
         app.cx.quick.retry = None;
+        app.cx.quick.retrying = true;
         if app.cx_open() && app.overlay == Overlay::QuickConnect {
             read_hosts(app);
             read_typed(app);
@@ -500,6 +507,7 @@ pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
         } else if app.overlay == Overlay::Palette {
             flow::reload_hosts(app);
         }
+        app.cx.quick.retrying = false;
         press_held_return(app);
     }
     [app.cx.quick.read_due, app.cx.quick.retry]
@@ -613,6 +621,8 @@ pub(super) fn hosts_changed(app: &mut App, event: &Value) {
         // A failure leaves the entry listed, where it can be removed by hand.
         let _ = call(app, "host.typed_remove", json!({"id": entry.id}));
     }
+    // The palette reads its lists once; this one is out of date.
+    app.scopes.hosts_read = false;
     if app.overlay == Overlay::QuickConnect {
         read_hosts(app);
         read_typed(app);

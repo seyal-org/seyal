@@ -42,7 +42,7 @@ impl Runtime {
         };
         let saved_exact = saved_host_id
             .as_deref()
-            .map(|id| self.matched_as_written(id, &destination(&read), by_label));
+            .map(|id| self.matched_as_written(id, &read.host, by_label));
         Ok(json!({
             "kind": if read.command { "command" } else { "address" },
             "display": read.display(),

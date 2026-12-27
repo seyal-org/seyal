@@ -302,6 +302,7 @@ fn decision(app: &App) -> Decision {
         hosts: &view.data.hosts,
         typed: &view.data.typed,
         config,
+        picks_config: true,
         kube,
         barred,
         unread: Unread {

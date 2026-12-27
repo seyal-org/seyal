@@ -35,6 +35,9 @@ pub(in crate::app) struct Held<'a> {
     pub hosts: &'a [Host],
     pub typed: &'a [Typed],
     pub config: &'a [ConfigHost],
+    /// Whether a config host can be what the text means. Where it cannot (a forward is added to
+    /// a saved host), its alias still keeps another case of it away.
+    pub picks_config: bool,
     pub kube: &'a [KubeRecent],
     /// Names that exist and cannot be used.
     pub barred: Vec<&'a str>,
@@ -46,17 +49,16 @@ impl<'a> Held<'a> {
     pub(in crate::app) fn of(data: &'a Data) -> Self {
         let forward = data.only == Some(Only::Forward);
         let mut barred: Vec<&str> = Vec::new();
-        if !forward {
-            barred.extend(data.barred_config.iter().map(String::as_str));
-            barred.extend(data.barred_typed.iter().map(String::as_str));
-            if data.names_contexts() {
-                barred.extend(data.barred_contexts.iter().map(String::as_str));
-            }
+        barred.extend(data.barred_config.iter().map(String::as_str));
+        barred.extend(data.barred_typed.iter().map(String::as_str));
+        if data.names_contexts() {
+            barred.extend(data.barred_contexts.iter().map(String::as_str));
         }
         Held {
             hosts: &data.hosts,
             typed: if forward { &[] } else { &data.typed },
-            config: if forward { &[] } else { &data.config },
+            config: &data.config,
+            picks_config: !forward,
             kube: if data.names_contexts() {
                 &data.kube
             } else {
@@ -65,7 +67,7 @@ impl<'a> Held<'a> {
             barred,
             unread: Unread {
                 // A config being read again stands as last answered.
-                config: !forward && !data.config_read,
+                config: !data.config_read,
                 typed: !forward && data.typed_unread,
                 hosts: data.hosts_unread,
                 contexts: data.names_contexts() && !data.contexts_read,
@@ -153,6 +155,8 @@ struct Candidate<'a> {
     own: [&'a str; 2],
     /// Only Core gives it, and by case alone.
     guessed: bool,
+    /// The text says a port and this saved host has none: `ssh` may give it another.
+    portless: bool,
 }
 
 /// What Return does with `query`. `read` is what Core made of it, `None` while it has not.
@@ -200,6 +204,10 @@ pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> D
     let worst = best.or_else(|| found.iter().min_by_key(|c| (c.rank, c.kind, c.age)));
     if waits(held, query, read, worst) {
         return Decision::Wait(target);
+    }
+    // An alias of that very host may set another port: what is typed is what runs.
+    if best.is_some_and(|c| c.portless) && aliased {
+        return Decision::AsTyped(None);
     }
     // A name exactly as written that no row stands for: it cannot be used, or it is the alias
     // of a saved host Core did not single out.
@@ -266,14 +274,15 @@ fn waits(held: &Held, query: &str, read: Option<&Read>, best: Option<&Candidate>
     };
     let below = |rank, kind| (rank, kind) < (best.rank, best.kind);
     let unread = held.unread;
-    // A text with a user or a port is no alias, so the config can only settle a case.
-    let settles = if query.contains(['@', ':']) {
+    // A text with a user or a port is no alias, so the config can only settle a case; as it
+    // can where a config host is never what is meant.
+    let settles = if query.contains(['@', ':']) || !held.picks_config {
         best.rank >= Rank::Dns
     } else {
         below(Rank::Name, 2)
     };
     read.is_none() && best.rank > Rank::Name
-        || unread.config && settles
+        || unread.config && (settles || best.portless)
         || unread.hosts && below(Rank::Name, 0)
         || unread.typed && below(Rank::Address, 1)
         || unread.contexts && below(Rank::Name, 1)
@@ -301,17 +310,27 @@ fn candidates<'a>(
     for h in held.hosts {
         let read_as = core
             .filter(|(id, _)| *id == h.id && want.user.is_none_or(|u| h.user.as_deref() == Some(u)))
-            .map(|(_, exact)| if exact { Rank::Core } else { Rank::Case });
+            .map(|(_, exact)| match exact {
+                true => Rank::Core,
+                false if want.host.contains(['.', ':']) => Rank::Dns,
+                false => Rank::Case,
+            });
         let own = [
             named(&h.label, h.user.as_deref()).filter(|_| !h.renamed),
-            address_rank(want, &h.host, h.user.as_deref(), h.port).filter(|_| !h.readdressed),
+            address_rank(want, &h.host, h.user.as_deref(), h.port.unwrap_or(22))
+                .filter(|_| !h.readdressed),
         ]
         .into_iter()
         .flatten()
         .min();
-        let guessed = own.is_none() && read_as == Some(Rank::Case);
+        let guessed = own.is_none() && read_as.is_some_and(|rank| rank >= Rank::Dns);
         let rank = own.into_iter().chain(read_as).min();
-        if let Some(rank) = rank {
+        if let Some(mut rank) = rank {
+            // Below a host that has the port saved.
+            let portless = want.port.is_some() && h.port.is_none() && rank != Rank::Name;
+            if portless {
+                rank = rank.max(Rank::Ported);
+            }
             let open = u64::from(!h.panes.is_empty()) << 63;
             found.push(Candidate {
                 rank,
@@ -320,6 +339,7 @@ fn candidates<'a>(
                 target: Target::Host(h.id.clone()),
                 own: [&h.host, &h.label],
                 guessed,
+                portless,
             });
         }
     }
@@ -357,6 +377,7 @@ fn candidates<'a>(
                 target,
                 own: [&t.host, &t.host],
                 guessed: false,
+                portless: false,
             });
         }
     }
@@ -372,12 +393,13 @@ fn candidates<'a>(
                 },
                 own: [&k.context, &k.context],
                 guessed: false,
+                portless: false,
             });
         }
     }
     // An alias a saved host stands for is that host, which is listed above by what it says.
     for c in held.config {
-        if !c.new && !held.hosts.is_empty() {
+        if !held.picks_config || !c.new && !held.hosts.is_empty() {
             continue;
         }
         let at = parts(config_address(c));
@@ -397,6 +419,7 @@ fn candidates<'a>(
                 target: Target::Config(c.alias.clone(), c.file.clone()),
                 own: [&c.alias, &c.alias],
                 guessed: false,
+                portless: false,
             });
         }
     }

@@ -247,8 +247,8 @@ pub(in super::super) fn hop_of(app: &App, host: &Host) -> String {
         Some(user) => format!("{user}@{}", host.host),
         None => host.host.clone(),
     };
-    if host.port != 22 {
-        hop = format!("{hop}:{}", host.port);
+    if let Some(port) = host.port.filter(|port| *port != 22) {
+        hop = format!("{hop}:{port}");
     }
     hop
 }

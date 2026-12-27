@@ -115,14 +115,17 @@ impl crate::runtime::Runtime {
             .collect()
     }
 
-    /// Whether the saved host `id` is what `d` means by a name, address or alias as written,
-    /// rather than by case alone.
-    pub(crate) fn matched_as_written(&self, id: &str, d: &Destination, by_label: bool) -> bool {
+    /// Whether the label, alias or address of the saved host `id` is `host` as typed, byte for
+    /// byte. A DNS name in another case, or with its root dot, finds a host and is no such
+    /// match: an ssh alias of that very spelling may name another machine.
+    pub(crate) fn matched_as_written(&self, id: &str, host: &str, by_label: bool) -> bool {
         let hosts = self.rx().hosts.locked();
-        hosts
-            .profiles
-            .iter()
-            .any(|p| p.id == id && (by_label && p.label == d.host || names_exactly(p, &d.host)))
+        hosts.profiles.iter().any(|p| {
+            p.id == id
+                && (by_label && p.label == host
+                    || p.ssh_alias.as_deref() == Some(host)
+                    || p.host == host)
+        })
     }
 
     /// Whether a saved host is this destination as written.
@@ -413,10 +416,11 @@ mod tests {
                 reply["saved_exact"].clone(),
             )
         };
-        for text in ["Solo", "Edge", "10.0.0.4", "box.example"] {
+        for text in ["Solo", "Edge", "10.0.0.4", "Box.example"] {
             assert_eq!(said(text), (true, json!(true)), "{text}");
         }
-        for text in ["solo", "edge"] {
+        // A DNS name in another case, or with its root dot, is found and said to be a guess.
+        for text in ["solo", "edge", "box.example", "Box.example."] {
             assert_eq!(said(text), (true, json!(false)), "{text}");
         }
         assert_eq!(said("other"), (false, Value::Null));

@@ -179,3 +179,107 @@ fn a_port_in_the_text_is_not_lost_to_an_entry_typed_without_one() {
         assert!(ran.contains(&format!("String(\"{text}\")")), "{ran}");
     }
 }
+
+/// H2: two busy answers do not end the reading; one good read does not stop the other's.
+#[test]
+fn a_list_that_keeps_failing_is_read_until_it_answers() {
+    let busy = || Err(ErrorBody::new("busy", "busy"));
+    let later = |n: u64| Instant::now() + Duration::from_secs(3 * n);
+    // The saved hosts: busy, busy, then good.
+    let mut stub = hosts(&web());
+    let good = stub
+        .replies
+        .insert("host.list".into(), busy())
+        .expect("list");
+    let mut app = opened_with(stub);
+    app.cx_tick(later(1));
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies.insert("host.list".into(), good);
+    app.cx_tick(later(2));
+    assert_eq!(app.cx.quick.data.hosts.len(), 1);
+    assert_eq!(app.cx.quick.data.unread, None);
+    // Both fail, the hosts recover alone: the remembered entries are still read again.
+    let mut stub = hosts(&web());
+    let good = stub
+        .replies
+        .insert("host.list".into(), busy())
+        .expect("list");
+    stub.replies.insert("host.typed_list".into(), busy());
+    let mut app = opened_with(stub);
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies.insert("host.list".into(), good);
+    app.cx_tick(later(1));
+    app.cx_tick(later(2));
+    let entry = json!({"enabled": true, "hosts": [{"id": "t1", "display": "db", "host": "db",
+        "replay": true, "last_ms": 1}]});
+    let stub = app.cx.quick.stub.as_mut().expect("stub");
+    stub.replies.insert("host.typed_list".into(), Ok(entry));
+    app.cx_tick(later(3));
+    assert_eq!(app.cx.quick.data.typed.len(), 1);
+    assert!(!app.cx.quick.data.typed_unread);
+}
+
+/// H3: a port in the text and a saved host with none saved.
+#[test]
+fn a_port_in_the_text_is_not_lost_to_a_saved_host_with_no_port() {
+    let at = |id: &str, port: Value| {
+        json!({"host_id": id, "label": format!("lab-{id}"), "host": "web", "port": port,
+            "last_opened_ms": if id == "h1" { 9 } else { 1 }, "state": "disconnected"})
+    };
+    let open = |fleet: &[Value], config: Value| {
+        let mut app = on("card", hosts(fleet), "web:22", core("web:22", None));
+        answer_all(&mut app, config);
+        app
+    };
+    // The one that has the port saved comes first.
+    let app = open(
+        &[at("h1", Value::Null), at("h2", json!(22))],
+        json!({"candidates": []}),
+    );
+    assert_eq!(default_of(&app), Some(Target::Host("h2".into())));
+    // An alias `web` may set another port: what is typed is what runs.
+    let app = open(&[at("h1", Value::Null)], config("web"));
+    assert_eq!(default_of(&app), Some(Target::Connect("web:22".into())));
+    // Unread is not "no alias".
+    let app = on(
+        "card",
+        hosts(&[at("h1", Value::Null)]),
+        "web:22",
+        core("web:22", None),
+    );
+    assert_eq!(default_of(&app), None);
+    // With no alias, as before.
+    let app = open(&[at("h1", Value::Null)], json!({"candidates": []}));
+    assert_eq!(default_of(&app), Some(Target::Host("h1".into())));
+}
+
+/// H4: under `Forward \u{203a}` a config alias, listed nowhere, still keeps another case away,
+/// and what is picked has its row.
+#[test]
+fn the_forward_pill_knows_the_aliases_and_lists_what_it_picks() {
+    let forward = |stub: Stub| {
+        stub.with(
+            "palette.scopes",
+            json!({"scopes": [{"id": "forward", "words": ["forward"]}]}),
+        )
+    };
+    let open = |fleet: &[Value], text: &str, reply: Value| {
+        let mut stub = forward(hosts(fleet));
+        stub.replies.insert("host.read_address".into(), Ok(reply));
+        let mut app = opened_with(stub);
+        type_in(&mut app, "forward ");
+        assert!(app.scopes.pilled());
+        type_in(&mut app, text);
+        app
+    };
+    let mut app = open(&[saved("h1", "Web", "a.example")], "web", core("web", None));
+    answer_all(&mut app, config("web"));
+    assert_eq!(default_of(&app), None);
+    let mut app = open(
+        &[saved("h1", "one", "a.example")],
+        "edge",
+        core("edge", Some(("h1", true))),
+    );
+    answer_all(&mut app, json!({"candidates": []}));
+    assert_eq!(default_of(&app), Some(Target::Host("h1".into())));
+}

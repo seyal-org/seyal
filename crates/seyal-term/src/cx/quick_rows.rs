@@ -626,6 +626,16 @@ fn row_for(data: &Data, target: &Target, panes: &[String], now: u64) -> Option<R
     }
 }
 
+/// What Return is about to be, or waits to be.
+fn decided(data: &Data, query: &str, read: &Read) -> Option<Target> {
+    match decide(&Held::of(data), query, Some(read)) {
+        Decision::Pick { target, .. }
+        | Decision::AsTyped(Some(target))
+        | Decision::Wait(Some(target)) => Some(target),
+        _ => None,
+    }
+}
+
 /// Adds the row of what Return is about to be, or waits to be, where no section holds it: a
 /// name Core matched, or one a section's cap cut.
 fn ensure_listed(
@@ -636,11 +646,8 @@ fn ensure_listed(
     panes: &[String],
     now: u64,
 ) {
-    let target = match decide(&Held::of(data), query, Some(read)) {
-        Decision::Pick { target, .. }
-        | Decision::AsTyped(Some(target))
-        | Decision::Wait(Some(target)) => target,
-        _ => return,
+    let Some(target) = decided(data, query, read) else {
+        return;
     };
     if line_of(list, &target).is_none()
         && let Some(row) = row_for(data, &target, panes, now)

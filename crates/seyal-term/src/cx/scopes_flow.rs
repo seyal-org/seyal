@@ -74,7 +74,6 @@ fn load(app: &mut App) {
     app.cx.quick.return_for = None;
     app.cx.quick.error = None;
     load_hosts(app);
-    super::read_typed(app);
     app.cx.quick.awaiting_contexts = true;
     launch(app, "kube.contexts", json!({}));
     if app.cx.quick.data.hosts.is_empty() {
@@ -98,7 +97,10 @@ fn too_long(app: &mut App) {
 /// The hosts the palette could not read, read again.
 pub(super) fn reload_hosts(app: &mut App) {
     load_hosts(app);
-    super::read_typed(app);
+    // Read with the hosts, else on its own here.
+    if app.cx.quick.data.typed_unread {
+        super::read_typed(app);
+    }
     refresh(app);
 }
 
@@ -107,6 +109,8 @@ fn load_hosts(app: &mut App) {
     if app.scopes.hosts_read {
         return;
     }
+    // The remembered entries with them: once for this list, not for each key.
+    super::read_typed(app);
     match call(app, "host.list", json!({})) {
         Ok(list) => {
             app.cx.quick.data.hosts_unread = false;
@@ -137,7 +141,6 @@ fn hosts_in_search(app: &mut App, commands: &mut Vec<Value>) {
         return;
     }
     load_hosts(app);
-    super::read_typed(app);
     super::read_address(app);
     // Before the rows: an answer that comes at once is in them.
     let first = super::decision(app);

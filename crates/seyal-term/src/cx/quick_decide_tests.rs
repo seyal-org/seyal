@@ -150,7 +150,7 @@ fn split(text: &str) -> (Option<&str>, &str, Option<u16>) {
 fn core_reads(world: &[Thing], text: &str) -> Read {
     let command = text.starts_with("ssh ");
     let (user, host, port) = split(text.strip_prefix("ssh ").unwrap_or(text));
-    let saved: Vec<(usize, bool, bool)> = world
+    let saved: Vec<(usize, bool, bool, bool)> = world
         .iter()
         .enumerate()
         .filter_map(|(at, thing)| {
@@ -162,16 +162,17 @@ fn core_reads(world: &[Thing], text: &str) -> Read {
             if port.is_some_and(|p| p != 22) || label && command {
                 return None;
             }
+            // Picked as DNS would, exact only as written.
             let dns = matches!(thing, Thing::Host(_)) && name.contains('.');
             let exact = name == host || dns && name.eq_ignore_ascii_case(host);
-            Some((at, exact, name.eq_ignore_ascii_case(host)))
+            Some((at, exact, name.eq_ignore_ascii_case(host), name == host))
         })
         .collect();
     let exact: Vec<_> = saved.iter().filter(|s| s.1).collect();
     let near: Vec<_> = saved.iter().filter(|s| s.2).collect();
     let picked = if exact.is_empty() { near } else { exact };
     let id = match picked.as_slice() {
-        [(at, exact, _)] => Some((format!("{at}"), *exact)),
+        [(at, _, _, written)] => Some((format!("{at}"), *written)),
         _ => None,
     };
     address_from(&json!({"kind": if command { "command" } else { "address" },
@@ -324,11 +325,7 @@ fn check(
         let pick_recased = picked_things
             .iter()
             .all(|t| name_of(*t) != host && name_of(*t).eq_ignore_ascii_case(host));
-        let dns_host = host.contains('.')
-            && picked_things
-                .iter()
-                .all(|t| matches!(t, Thing::Host(_) | Thing::Typed { .. }));
-        if alias_is_host && pick_recased && !dns_host {
+        if alias_is_host && pick_recased {
             return Some("G1: the host part is an alias and another case is picked");
         }
         let unusable = answered.config
@@ -363,12 +360,9 @@ fn check(
 /// Core found the picked saved host by the host part as written.
 fn core_exact(world: &[Thing], text: &str, picked: &[usize]) -> bool {
     let (_, host, _) = split(text);
-    picked.iter().any(|at| match world[*at] {
-        Thing::Alias(n) => n == host,
-        // DNS names have no case.
-        Thing::Host(n) => n == host || n.contains('.') && n.eq_ignore_ascii_case(host),
-        _ => false,
-    })
+    picked
+        .iter()
+        .any(|at| matches!(world[*at], Thing::Alias(n) | Thing::Host(n) if n == host))
 }
 
 fn run(
@@ -497,5 +491,482 @@ fn card(data: &Data, text: &str, read: &Read, current: bool) -> Answer {
         waits: line.is_none() && waits,
         picked,
         as_typed,
+    }
+}
+
+/// Reviewer's own model: which machine a text means, and which one a pick reaches.
+mod ext {
+    use super::*;
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum T2 {
+        Saved {
+            label: Option<&'static str>,
+            host: Option<&'static str>,
+            alias: Option<&'static str>,
+            user: Option<&'static str>,
+            port: Option<u16>,
+        },
+        Mem {
+            host: &'static str,
+            user: Option<&'static str>,
+            port: Option<u16>,
+            replay: bool,
+        },
+        Conf {
+            alias: &'static str,
+            status: &'static str,
+        },
+        Ctx(&'static str),
+    }
+    use T2::*;
+    fn split6(t: &str) -> (Option<String>, String, Option<u16>) {
+        let (u, r) = match t.rsplit_once('@') {
+            Some((u, r)) => (Some(u.to_owned()), r),
+            None => (None, t),
+        };
+        if let Some(i) = r.strip_prefix('[') {
+            let (h, p) = i.split_once(']').unwrap();
+            return (
+                u,
+                h.to_owned(),
+                p.strip_prefix(':').and_then(|p| p.parse().ok()),
+            );
+        }
+        match r.split_once(':') {
+            Some((h, p)) if !p.contains(':') => (u, h.to_owned(), p.parse().ok()),
+            _ => (u, r.trim_end_matches('.').to_owned(), None),
+        }
+    }
+    /// Core's own tiers: `saved_matches`, `names`, `names_exactly`, `same_login`.
+    fn core(world: &[T2], text: &str) -> Read {
+        let command = text.starts_with("ssh ");
+        let (user, host, port) = split6(text.strip_prefix("ssh ").unwrap_or(text));
+        let dns = host.contains(['.', ':']);
+        let saved: Vec<(usize, String, String, Option<String>)> = world
+            .iter()
+            .enumerate()
+            .filter_map(|(at, t)| match t {
+                Saved {
+                    label,
+                    host: h,
+                    alias,
+                    user: u,
+                    port: p,
+                } => {
+                    let login = (user.is_none() || u.is_none() || user.as_deref() == *u)
+                        && port.is_none_or(|q| q == p.unwrap_or(22));
+                    login.then(|| {
+                        (
+                            at,
+                            label.map_or(format!("lab{at}"), str::to_owned),
+                            h.map_or(format!("h{at}.x"), str::to_owned),
+                            alias.map(str::to_owned),
+                        )
+                    })
+                }
+                _ => None,
+            })
+            .collect();
+        let ci = |a: &str| a.eq_ignore_ascii_case(&host);
+        let near: Vec<_> = saved
+            .iter()
+            .filter(|(_, l, h, a)| a.as_deref().is_some_and(ci) || ci(h) || !command && ci(l))
+            .collect();
+        let named: Vec<_> = near
+            .iter()
+            .copied()
+            .filter(|(_, l, _, a)| !command && (*l == host || a.as_deref() == Some(&host)))
+            .collect();
+        let exactly = |(_, l, h, a): &(usize, String, String, Option<String>)| {
+            a.as_deref() == Some(&host) || *h == host || dns && ci(h) || {
+                let _ = l;
+                false
+            }
+        };
+        let mut picked = named;
+        if picked.is_empty() {
+            picked = near.iter().copied().filter(|x| exactly(x)).collect();
+        }
+        if picked.is_empty() {
+            picked = near;
+        }
+        // Exact only byte for byte, a trailing dot included.
+        let raw = text.strip_prefix("ssh ").unwrap_or(text);
+        let raw = raw.rsplit_once('@').map_or(raw, |(_, r)| r);
+        let written = |(_, l, h, a): &(usize, String, String, Option<String>)| {
+            !command && l == raw.split(':').next().unwrap_or(raw)
+                || a.as_deref() == Some(&host) && raw.trim_end_matches('.') == raw
+                || *h == raw.split(':').next().unwrap_or(raw)
+        };
+        let id = match picked.as_slice() {
+            [x] => Some((x.0, written(x))),
+            _ => None,
+        };
+        address_from(
+            &json!({"kind": if command { "command" } else { "address" }, "display": text, "host": host,
+            "user": user, "port": port, "saved_host_id": id.map(|i| i.0.to_string()), "saved_exact": id.map(|i| i.1)}),
+        )
+    }
+    fn data2(world: &[T2], a: Answered, only: Option<Only>) -> Data {
+        let (mut hs, mut ty, mut co, mut re) = (vec![], vec![], vec![], vec![]);
+        for (at, t) in world.iter().enumerate() {
+            let id = at.to_string();
+            match t {
+                Saved { label, host, alias, user, port } => {
+                    hs.push(json!({"host_id": id, "label": label.map_or(format!("lab{at}"), str::to_owned),
+                        "host": host.map_or(format!("h{at}.x"), str::to_owned), "ssh_alias": alias, "user": user, "port": port}));
+                    if let Some(alias) = alias { co.push(json!({"alias": alias, "status": "saved", "effective": {}})); }
+                }
+                Mem { host, user, port, replay } => {
+                    let mut d = user.map_or(String::new(), |u| format!("{u}@"));
+                    let p = port.filter(|p| *p != 22);
+                    d += &match p { Some(p) if host.contains(':') => format!("[{host}]:{p}"), Some(p) => format!("{host}:{p}"), None => host.to_string() };
+                    ty.push(json!({"id": id, "display": d, "host": host, "user": user, "port": port, "replay": replay, "last_ms": 100 - at}));
+                }
+                Conf { alias, status } => co.push(json!({"alias": alias, "status": status, "effective": {"hostname": format!("c{at}.x")}})),
+                Ctx(n) => re.push(json!({"context": n, "last_ms": 100 - at})),
+            }
+        }
+        let mut d = Data {
+            hosts: hosts_from(&Value::Array(hs)),
+            only,
+            config_read: a.config,
+            reading_config: !a.config,
+            contexts_read: a.contexts,
+            typed_unread: !a.typed,
+            ..Data::default()
+        };
+        if a.typed {
+            d.typed = typed_from(&json!({"hosts": ty}));
+        }
+        if a.config {
+            let r = json!({"candidates": co});
+            d.config = config_from(&r);
+            let kept: Vec<&str> = d.config.iter().map(|c| c.alias.as_str()).collect();
+            d.barred_config = left_out(&r, "candidates", "alias", &kept);
+        }
+        if a.contexts {
+            d.kube = recent_contexts(&json!({"recent": re}));
+        }
+        d
+    }
+    /// Where `ssh name` goes, given the config.
+    fn machine(world: &[T2], name: &str) -> String {
+        let is_alias = world.iter().any(|t| {
+            matches!(t, Conf { alias, .. } if *alias == name)
+                || matches!(t, Saved { alias: Some(a), .. } if *a == name)
+        });
+        if is_alias {
+            format!("alias {name}")
+        } else {
+            format!("dns {}", name.trim_end_matches('.').to_lowercase())
+        }
+    }
+    fn verdict(
+        world: &[T2],
+        text: &str,
+        a: Answered,
+        read: bool,
+        only: Option<Only>,
+        ans: &Answer,
+    ) -> Option<&'static str> {
+        let command = text.starts_with("ssh ");
+        let all = read && a.config && a.typed && a.contexts;
+        let _ = only;
+        if !ans.listed {
+            return Some("R0 pick without a row");
+        }
+        if all && ans.waits {
+            return Some("R1 waits with all read");
+        }
+        let (user, host, port) = split6(text);
+        let Some(t) = &ans.picked else {
+            // A full address with everything read must do something on the card.
+            if all
+                && only.is_none()
+                && !ans.as_typed
+                && !command
+                && (user.is_some() || port.is_some() || host.contains(['.', ':']))
+                && !twins(world, &host, text.ends_with('.'))
+            {
+                return Some("R2 dead Return on a full address");
+            }
+            return None;
+        };
+        if command {
+            return Some("R3 command picks");
+        }
+        if let Target::Kube { context, .. } = t {
+            // Letters of a name are a search, which does not wait for the config (F8).
+            if !a.config && !context.eq_ignore_ascii_case(text) {
+                return None;
+            }
+            return (context != text
+                && (machine(world, &host).starts_with("alias")
+                    || user.is_some()
+                    || port.is_some()))
+            .then_some("R4 context for an alias");
+        }
+        let (reach, pu, pp, exact_name) = match t {
+            Target::Host(id) | Target::Typed(id) | Target::Fill { id, .. } => {
+                match world[id.parse::<usize>().unwrap()] {
+                    Saved {
+                        label,
+                        host: h,
+                        alias,
+                        user,
+                        port,
+                    } => (
+                        alias.or(h).map_or("other".into(), |n| machine(world, n)),
+                        user,
+                        port,
+                        label.is_some_and(|l| l == text || l == host)
+                            || alias.is_some_and(|x| x == host),
+                    ),
+                    Mem {
+                        host: h,
+                        user,
+                        port,
+                        ..
+                    } => (machine(world, h), user, port, false),
+                    _ => unreachable!(),
+                }
+            }
+            Target::Config(al, _) => (format!("alias {al}"), None, None, al == text),
+            _ => return None,
+        };
+        let letters = !reach.to_lowercase().ends_with(&host.to_lowercase())
+            && !exact_name
+            && !matches!(t, Target::Host(id) if matches!(world[id.parse::<usize>().unwrap()], Saved { label: Some(l), .. } if l.eq_ignore_ascii_case(&host)));
+        if letters && user.is_none() && port.is_none() {
+            return None;
+        }
+        if user.is_some() && pu.map(str::to_owned) != user && !matches!(t, Target::Config(..)) {
+            return Some("R5 another user");
+        }
+        if let Some(p) = port
+            && !matches!(t, Target::Config(..))
+        {
+            if pp.unwrap_or(22) != p {
+                return Some("R6 another port");
+            }
+            if pp.is_none() && matches!(t, Target::Typed(_)) {
+                return Some("R6b a typed port is lost");
+            }
+        }
+        if exact_name {
+            return None;
+        }
+        let want = machine(world, &host);
+        // An alias is that very machine; a DNS name in another case is the same machine.
+        if want.starts_with("alias") && reach != want {
+            return Some("R7 text is an alias, another machine opens");
+        }
+        // A DNS name may open a saved host whose alias differs in case when nothing held is
+        // the text exactly: that is what DNS would name.
+        None
+    }
+    /// Whether two or more things differ from `host` only in case, none being it: then nothing
+    /// is to be picked for the person, on a full address too.
+    fn twins(world: &[T2], host: &str, rooted: bool) -> bool {
+        let names = world.iter().filter_map(|t| match t {
+            Saved {
+                label, host, alias, ..
+            } => label.or(*host).or(*alias),
+            Mem { host, .. } => Some(*host),
+            Conf { alias, .. } => Some(*alias),
+            Ctx(n) => Some(*n),
+        });
+        let bare = host.trim_end_matches('.');
+        let cased: Vec<&str> = names.filter(|n| n.eq_ignore_ascii_case(bare)).collect();
+        // With its root dot the text is no name byte for byte.
+        cased.len() > 1 && (rooted || !cased.contains(&host))
+    }
+    fn things2() -> Vec<T2> {
+        let mut v = vec![];
+        for n in ["web", "Web", "web.corp", "Web.corp"] {
+            for user in [None, Some("deploy"), Some("root")] {
+                v.push(Saved {
+                    label: Some(n),
+                    host: None,
+                    alias: None,
+                    user,
+                    port: None,
+                });
+                v.push(Saved {
+                    label: None,
+                    host: None,
+                    alias: Some(n),
+                    user,
+                    port: None,
+                });
+                for port in [None, Some(22), Some(2222)] {
+                    v.push(Saved {
+                        label: None,
+                        host: Some(n),
+                        alias: None,
+                        user,
+                        port,
+                    });
+                }
+            }
+            for user in [None, Some("deploy")] {
+                for port in [None, Some(22), Some(2222)] {
+                    for replay in [true, false] {
+                        v.push(Mem {
+                            host: n,
+                            user,
+                            port,
+                            replay,
+                        });
+                    }
+                }
+            }
+            for status in ["new", "skipped", "saved"] {
+                v.push(Conf { alias: n, status });
+            }
+            v.push(Ctx(n));
+        }
+        for h in ["::1", "2001:DB8::5"] {
+            for port in [None, Some(22), Some(2222)] {
+                v.push(Saved {
+                    label: None,
+                    host: Some(h),
+                    alias: None,
+                    user: None,
+                    port,
+                });
+                v.push(Mem {
+                    host: h,
+                    user: None,
+                    port,
+                    replay: true,
+                });
+            }
+        }
+        v
+    }
+    fn run_model(all: &[T2], texts: &[&str]) {
+        let mut fail = std::collections::BTreeMap::<String, (usize, String)>::new();
+        let mut ran = 0usize;
+        let started = std::time::Instant::now();
+        let mut one = |w: &[T2]| {
+            for &text in texts {
+                for only in [
+                    None,
+                    Some(Only::Card),
+                    Some(Only::Palette),
+                    Some(Only::Forward),
+                ] {
+                    for bits in 0..16 {
+                        if only.is_some() && bits != 0 && bits != 8 {
+                            continue;
+                        }
+                        let a = Answered {
+                            config: bits & 1 == 0,
+                            typed: bits & 2 == 0,
+                            contexts: bits & 4 == 0,
+                        };
+                        let read = bits & 8 == 0;
+                        let d = data2(w, a, only);
+                        let r = if read { core(w, text) } else { Read::Nothing };
+                        let ans = card(&d, text, &r, read);
+                        ran += 1;
+                        if let Some(rule) = verdict(w, text, a, read, only, &ans) {
+                            let e = fail.entry(format!("{rule} [{only:?}]")).or_insert_with(|| {
+                                (
+                                    0,
+                                    format!(
+                                        "{text:?} {w:?} {a:?} read={read} picked={:?}",
+                                        ans.picked
+                                    ),
+                                )
+                            });
+                            e.0 += 1;
+                        }
+                    }
+                }
+            }
+        };
+        for (i, x) in all.iter().enumerate() {
+            one(&[*x]);
+            for y in &all[i + 1..] {
+                one(&[*x, *y]);
+            }
+        }
+        println!("{ran} combinations in {:?}", started.elapsed());
+        let broken: String = fail
+            .iter()
+            .map(|(r, (n, f))| format!("\n{r}: {n} times, first {f}"))
+            .collect();
+        assert!(broken.is_empty(), "{ran} combinations; {broken}");
+    }
+
+    const TEXTS6: [&str; 19] = [
+        "web",
+        "WEB",
+        "deploy@web",
+        "deploy@Web",
+        "web:22",
+        "web:2222",
+        "deploy@web:2222",
+        "web.corp",
+        "WEB.corp",
+        "deploy@web.corp",
+        "web.corp:22",
+        "web.corp:2222",
+        "web.corp.",
+        "::1",
+        "[::1]:22",
+        "[::1]:2222",
+        "2001:db8::5",
+        "ssh web",
+        "ssh deploy@web.corp",
+    ];
+
+    /// The part that runs every time: the two dotted names and IPv6, a saved host signing in as
+    /// nobody or `deploy`, against the texts that have told them apart.
+    #[test]
+    fn reviewer_model() {
+        let small: Vec<T2> = things2()
+            .into_iter()
+            .filter(|t| match t {
+                Saved {
+                    user,
+                    port,
+                    label,
+                    host,
+                    alias,
+                } => {
+                    *user != Some("root")
+                        && *port != Some(22)
+                        && [label, host, alias]
+                            .iter()
+                            .all(|n| !matches!(n, Some("web") | Some("Web")) || user.is_none())
+                }
+                Mem { user, port, .. } => user.is_none() && *port != Some(2222),
+                _ => true,
+            })
+            .collect();
+        run_model(
+            &small,
+            &[
+                "web",
+                "WEB",
+                "deploy@web.corp",
+                "web:22",
+                "web.corp",
+                "web.corp.",
+                "[::1]:22",
+            ],
+        );
+    }
+
+    /// Every pair of the whole world against every text, about four million combinations:
+    /// `sh scripts/test.sh --release -p seyal-term --bin seyal-term -- reviewer_model_in_full --ignored --nocapture`
+    #[test]
+    #[ignore = "millions of combinations; the command is in the comment"]
+    fn reviewer_model_in_full() {
+        run_model(&things2(), &TEXTS6);
     }
 }
