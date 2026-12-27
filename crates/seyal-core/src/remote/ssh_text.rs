@@ -408,15 +408,19 @@ fn port_of(port: &str) -> Result<u16, Refusal> {
 /// A jump list, held to the rule of a saved host's `proxy_jump`.
 fn jump_of(jump: &str) -> Result<String, Refusal> {
     no_password(jump)?;
-    // A hop written as `ssh://[user@]host[:port]` is kept without the scheme: ssh reads both.
-    let hops: Vec<&str> = jump
-        .split(',')
-        .map(|hop| hop.strip_prefix("ssh://").unwrap_or(hop))
-        .collect();
-    let jump = hops.join(",");
+    let jump = plain_jump(jump);
     crate::remote::profile::valid_jump(&jump)
         .then_some(jump)
         .ok_or(Refusal::Invalid)
+}
+
+/// A hop written as `ssh://[user@]host[:port]` is kept without the scheme: ssh reads both.
+pub(crate) fn plain_jump(jump: &str) -> String {
+    let hops = jump.split(',');
+    let hops: Vec<&str> = hops
+        .map(|hop| hop.strip_prefix("ssh://").unwrap_or(hop))
+        .collect();
+    hops.join(",")
 }
 
 /// Refuses `user:password@host` in a comma-separated list of hops.

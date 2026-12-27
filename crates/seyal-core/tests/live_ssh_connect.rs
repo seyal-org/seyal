@@ -9,7 +9,6 @@ mod common;
 use std::{
     io::{BufRead, BufReader},
     net::{TcpListener, TcpStream, ToSocketAddrs},
-    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, OnceLock},
@@ -72,15 +71,10 @@ fn shim() -> &'static Path {
         );
         std::fs::write(d.join("config"), config).unwrap();
         let wrap = d.join("ssh");
-        std::fs::write(
-            &wrap,
-            format!(
+        crate::common::write_program(&wrap, format!(
                 "#!/bin/sh\nf=$(mktemp '{0}/run.XXXXXX')\nprintf '%s\\n' \"$@\" > \"$f\"\nmv \"$f\" \"$f.args\"\nexec '{real}' -F '{0}/config' \"$@\"\n",
                 d.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&wrap, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ));
         // Every test starts its sshd, which comes here, before it starts anything.
         common::use_ssh(&wrap);
         d
@@ -129,15 +123,13 @@ impl Sshd {
         // The far shell: a known prompt, and nothing written to the real home.
         let prompt = format!("remote-{name}$");
         let force = dir.join("force.sh");
-        std::fs::write(
+        crate::common::write_program(
             &force,
             format!(
                 "#!/bin/sh\nif [ -n \"$SSH_ORIGINAL_COMMAND\" ]; then exec /bin/sh -c \"$SSH_ORIGINAL_COMMAND\"; fi\nunset ENV\nHOME='{}' HISTFILE=/dev/null PS1='{prompt} ' exec /bin/sh -i\n",
                 dir.join("home").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&force, std::fs::Permissions::from_mode(0o755)).unwrap();
+        );
         let mut s = Sshd {
             name: name.to_string(),
             port: 0,

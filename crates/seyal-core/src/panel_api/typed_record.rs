@@ -69,7 +69,9 @@ fn fields(argv: &[String], home: Option<&std::path::Path>) -> Option<Fields> {
             // Read by `login`.
             'l' | 'p' => {}
             'J' => {
-                route.jump.get_or_insert_with(|| value.to_owned());
+                route
+                    .jump
+                    .get_or_insert_with(|| ssh_text::plain_jump(value));
             }
             'H' => {
                 if route.hostname.is_none() {
