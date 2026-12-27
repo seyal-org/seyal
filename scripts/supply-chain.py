@@ -83,7 +83,7 @@ def check_workflow(name, text):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
-        if name == "release.yml" and job == "sign":
+        if name == "release.yml" and job == "build":
             sign_lines = range(start, end)
         if name == "release.yml" and job == "publish":
             publish_lines = range(start, end)
