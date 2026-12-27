@@ -282,12 +282,15 @@ fn agent_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
             let hosts: Vec<agents::Saved<'_>> = data
                 .hosts
                 .iter()
-                .map(|h| {
-                    let (id, label) = (h.id.as_str(), h.label.as_str());
-                    (id, label, h.user.as_str(), h.protected)
+                .map(|h| agents::Saved {
+                    id: &h.id,
+                    label: &h.label,
+                    user: &h.user,
+                    address: &h.address,
+                    protected: h.protected,
                 })
                 .collect();
-            let unread = data.hosts_problem.is_some();
+            let unread = data.hosts_unread;
             let protection = data.protection.as_ref();
             for group in agents::page_groups(&data.grants, &hosts, protection, unread, now) {
                 lines.push(Line::new(Body::Group(group.title)));
@@ -302,16 +305,18 @@ fn agent_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     }
     // Only grants read now can say that nobody has access.
     if none && data.grants_known && data.grants_problem.is_none() {
-        let words = if only.is_some() {
-            NO_AGENT
-        } else {
-            NO_AGENT_ANYWHERE
+        let what = match only {
+            Some(_) => "this host",
+            None => "your hosts or Kubernetes contexts",
         };
-        lines.push(Line::new(Body::Quiet(words.to_owned())));
+        let mac = crate::app::cx::forward_form::this_machine_inside();
+        let words = format!("{NO_AGENT} on {mac} can reach {what}.");
+        lines.push(Line::new(Body::Quiet(words)));
     }
     // A pane is not a host of a grant: said beside what the grants reach, once they are read.
     if data.grants_known {
         lines.push(Line::new(Body::Quiet(PANES_TOO.to_owned())));
+        lines.push(Line::new(Body::Quiet(ELSEWHERE.to_owned())));
     }
     lines
 }

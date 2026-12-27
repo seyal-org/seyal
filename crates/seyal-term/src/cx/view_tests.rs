@@ -1316,8 +1316,8 @@ fn a_held_return_survives_the_config_being_named_again() {
 fn agent_access_counts_every_grant_that_reaches_a_host_or_a_context() {
     let grant = |id: &str, hosts: &str, contexts: &str, named: Value| {
         let mut grant = json!({"token_id": id, "label": id, "active": true,
-            "remote": {"hosts": hosts, "kube_contexts": contexts, "host_families": [],
-                "kube_families": [], "host_connects": false}});
+            "remote": {"hosts": hosts, "kube_contexts": contexts, "host_can": [],
+                "kube_can": [], "destination_can": [], "destinations": []}});
         for (key, value) in named.as_object().into_iter().flatten() {
             grant[key] = value.clone();
         }

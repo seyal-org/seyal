@@ -49,6 +49,21 @@ pub struct Label {
     pub contexts: Vec<String>,
 }
 
+/// Whether the ssh destination `dest` (`[user@]host`) is the saved host `prof`. Host names and
+/// aliases ignore case here, as in `protected_destination`: only stricter.
+pub(crate) fn names_destination(dest: &str, prof: &super::profile::Profile) -> bool {
+    let split = |d: &str| {
+        let (user, host) = d.rsplit_once('@').map_or((None, d), |(u, h)| (Some(u), h));
+        (
+            user.map(str::to_owned),
+            host.trim_end_matches('.').to_lowercase(),
+        )
+    };
+    let asked = split(dest);
+    split(&super::ssh::destination(prof)) == asked
+        || asked.0.is_none() && split(&prof.host) == asked
+}
+
 impl Label {
     /// What `panel.state` and `connections.environments` say about it; `protected` already
     /// takes the human switch into account.
@@ -385,23 +400,11 @@ impl crate::runtime::Runtime {
     /// protected one first when several match. `None` when no saved host has it.
     pub(crate) fn destination_environment(&self, dest: &str) -> Option<String> {
         let labels = self.labels();
-        // Host names and aliases ignore case here, as in `protected_destination`: only stricter.
-        let split = |d: &str| {
-            let (user, host) = d.rsplit_once('@').map_or((None, d), |(u, h)| (Some(u), h));
-            (
-                user.map(str::to_owned),
-                host.trim_end_matches('.').to_lowercase(),
-            )
-        };
-        let asked = split(dest);
         let h = self.rx().hosts.locked();
         let found: Vec<String> = h
             .profiles
             .iter()
-            .filter(|x| {
-                split(&super::ssh::destination(x)) == asked
-                    || asked.0.is_none() && split(&x.host) == asked
-            })
+            .filter(|x| names_destination(dest, x))
             .filter_map(|x| for_host(&labels, x.environment.as_deref(), x.group.as_deref()))
             .collect();
         drop(h);

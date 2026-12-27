@@ -57,11 +57,11 @@ pub(in crate::app) const READING: &str = "Reading\u{2026}";
 pub(in crate::app) const UPDATING: &str = "Updating\u{2026}";
 pub(in crate::app) const EXPORT: &str = "Copy as JSON Lines";
 pub(in crate::app) const NOTHING_RAN: &str = "Nothing has run on your hosts yet.";
-pub(in crate::app) const NO_AGENT: &str = "No agent can reach this host.";
-pub(in crate::app) const NO_AGENT_ANYWHERE: &str =
-    "No agent can reach your hosts or Kubernetes contexts.";
-pub(in crate::app) const PANES_TOO: &str =
-    "An agent that can type in a pane can also type in an ssh open there.";
+/// How the line that says no grant reaches starts; the rest names this computer and what.
+pub(in crate::app) const NO_AGENT: &str = "No agent grant";
+pub(in crate::app) const PANES_TOO: &str = "An agent that can type in a pane can also type in an \
+                                           ssh open there, unless the pane is protected.";
+pub(in crate::app) const ELSEWHERE: &str = "Access given on another computer is not listed here.";
 pub(in crate::app) const STOP: &str = "Stop Access";
 pub(in crate::app) const CALLERS: [&str; 3] = ["Everyone", "Me", "Agents"];
 
@@ -321,6 +321,10 @@ pub(super) struct Data {
     /// Why the hosts or forwards, and the grants, shown are not what Core holds now.
     pub hosts_problem: Option<String>,
     pub grants_problem: Option<String>,
+    /// The saved hosts themselves could not be read; else only something of theirs.
+    pub hosts_unread: bool,
+    /// The last read of the labels had no answer.
+    pub labels_unread: bool,
 }
 
 /// A small list over the page: what a `···` offers, or the hosts to pick one from.
@@ -761,7 +765,11 @@ pub(super) fn host_tab_keys(app: &App, host_id: &str, tab: &str) -> Vec<Option<S
 
 /// A screen reader's press on a node of a page. False when it is not one.
 pub(super) fn accessible_click(app: &mut App, page: Page, node: u64) -> bool {
-    let Some(at) = node.checked_sub(PAGE_ID).filter(|at| *at < 0x2000) else {
+    // Up to the next range of ids that a records page has: no row is past reach.
+    let Some(at) = node
+        .checked_sub(PAGE_ID)
+        .filter(|at| *at < super::view::SHEET_ID - PAGE_ID)
+    else {
         return false;
     };
     if page == Page::Kubernetes {

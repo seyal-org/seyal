@@ -734,7 +734,7 @@ impl Runtime {
             }
             return Err(err("not_found", "the new pane ended before it started"));
         }
-        self.call("pane.focus", json!({"pane": pane}))?;
+        self.call(super::PANE_FOCUS, json!({"pane": pane}))?;
         let mut out = json!({
             "pane": pane, "session": session, "kind": kind.word(), "context": ctx.name,
             "namespace": namespace, "target": plan.target, "command": display(&plan.argv),

@@ -85,20 +85,24 @@ fn assemble(
 ) -> Data {
     let mut data = before.cloned().unwrap_or_default();
     (data.hosts_problem, data.grants_problem) = (None, None);
+    (data.hosts_unread, data.labels_unread) = (false, false);
     match call("token.list", json!({})) {
         Ok(grants) => (data.grants, data.grants_known) = (grants, true),
         Err(e) => data.grants_problem = Some(super::super::unread("what agents can reach", &e)),
     }
     // What is read stands until it is read again; with no answer nothing is known.
-    if let Ok(reply) = call("connections.environments", json!({}))
-        && let Some(protection) = agents::Protection::parse(&reply)
+    match call("connections.environments", json!({}))
+        .ok()
+        .and_then(|reply| agents::Protection::parse(&reply))
     {
-        data.protection = Some(protection);
+        Some(protection) => data.protection = Some(protection),
+        None => data.labels_unread = true,
     }
     let list = match call("host.list", json!({})) {
         Ok(list) => list,
         Err(e) => {
             data.hosts_problem = Some(super::super::unread("your saved hosts", &e));
+            data.hosts_unread = true;
             return data;
         }
     };
@@ -144,7 +148,7 @@ fn assemble(
 fn keep(app: &App, data: Data) -> Rc<Data> {
     let data = Rc::new(data);
     let mut state = app.cx.pages.0.borrow_mut();
-    if data.hosts_problem.is_some() || data.grants_problem.is_some() {
+    if data.hosts_problem.is_some() || data.grants_problem.is_some() || data.labels_unread {
         state.retry = Some(Instant::now() + super::super::READ_RETRY);
     }
     state.data = Some(data.clone());

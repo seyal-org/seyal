@@ -24,7 +24,7 @@ const PANEL_ID: u64 = A11Y_VIEW + 0x4000;
 const BACK_ID: u64 = A11Y_VIEW + 13;
 const LINES_ID: u64 = A11Y_VIEW + 0x1_0000;
 /// The nodes of a card, a page or New Host.
-const SHEET_ID: u64 = A11Y_VIEW + 0x8_0000;
+pub(in super::super) const SHEET_ID: u64 = A11Y_VIEW + 0x8_0000;
 const STRIDE: u64 = 4;
 
 pub(in super::super) fn accessible(app: &App) -> panels::AccessiblePanel {

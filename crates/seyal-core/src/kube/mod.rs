@@ -423,6 +423,13 @@ fn contexts_reply(
     })
 }
 
+/// The steps a Kubernetes pane action makes besides its own, each authorized against the same
+/// caller: the pane is a split of the focused one or a tab, and is then focused. `token.list`
+/// asks the gate about the same three.
+pub(crate) const PANE_SPLIT: &str = "pane.split";
+pub(crate) const PANE_TAB: &str = "tab.create";
+pub(crate) const PANE_FOCUS: &str = "pane.focus";
+
 impl Runtime {
     pub(crate) fn kube_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
@@ -674,7 +681,7 @@ impl Runtime {
             front::remove(&file);
             return Err(err("not_found", "the new pane ended before it started"));
         }
-        self.call("pane.focus", json!({"pane": pane}))?;
+        self.call(PANE_FOCUS, json!({"pane": pane}))?;
         // Recent is the person's own list, as for typed ssh: an agent's opens are not in it.
         if crate::remote::the_person_asks() {
             self.kube_remember(&ctx.name, a.namespace.as_deref());
@@ -710,7 +717,8 @@ impl Runtime {
     }
 
     /// Splits the focused pane of the active tab, or opens a tab (also when there is no pane),
-    /// with the pane's KUBECONFIG.
+    /// with the pane's KUBECONFIG. The caller then focuses the new pane ([`PANE_FOCUS`]); one
+    /// that may not is refused here, before any pane is made.
     fn kube_spawn(
         self: &Arc<Self>,
         dir: &str,
@@ -718,6 +726,7 @@ impl Runtime {
         kubeconfig: &str,
         argv: Option<&[String]>,
     ) -> CallResult {
+        self.gate(&crate::access::current(), PANE_FOCUS, &json!({"pane": ""}))?;
         let mut env = json!({"KUBECONFIG": kubeconfig});
         // A shell pane reports at each prompt whether this file is still the first one.
         if argv.is_none() {
@@ -737,7 +746,7 @@ impl Runtime {
                 if let Some(argv) = argv {
                     a["argv"] = json!(argv);
                 }
-                self.call("pane.split", a)
+                self.call(PANE_SPLIT, a)
             }
             _ => {
                 let workspace = match workspace {
@@ -751,7 +760,7 @@ impl Runtime {
                 if let Some(argv) = argv {
                     a["argv"] = json!(argv);
                 }
-                self.call("tab.create", a)
+                self.call(PANE_TAB, a)
             }
         }
     }

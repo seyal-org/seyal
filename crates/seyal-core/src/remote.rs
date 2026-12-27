@@ -4,6 +4,7 @@
 
 pub(crate) mod audit;
 mod calls;
+pub(crate) use calls::opens_saved_host;
 pub(crate) mod cancel;
 pub mod census;
 mod conn;

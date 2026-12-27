@@ -684,8 +684,8 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/runtime/specs/tools.rs", 4, "action specs"),
     (
         "src/security/grant_reach.rs",
-        4,
-        "names the host actions of the connection that belong to no family (calls nothing)",
+        14,
+        "names the actions each word of what a grant reaches stands for (calls nothing)",
     ),
     (
         "src/untargeted.rs",

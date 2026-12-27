@@ -5,6 +5,7 @@
   {"action": "token.issue", "params": {"label": "deploy-bot", "kind": "agent", "subject": "deploy-bot", "scopes": ["control"], "hosts": ["h1"], "families": ["exec", "forward"], "protected": true, "ttl_secs": 2900}},
   {"action": "token.issue", "params": {"label": "cluster-watch", "kind": "agent", "subject": "cluster-watch", "scopes": ["read"], "kube_contexts": ["prod-eu"], "ttl_secs": 2900}},
   {"action": "token.issue", "params": {"label": "helper", "kind": "agent", "subject": "helper", "scopes": ["read", "input", "control"], "ttl_secs": 2900}},
+  {"action": "token.issue", "params": {"label": "backup-job", "kind": "agent", "subject": "backup-job", "scopes": ["control"], "hosts": ["ops@db.example"], "families": ["exec"], "ttl_secs": 2900}},
   {"action": "connections.show", "params": {"view": "manage", "page": "agents"}},
   {"wait_ms": 300},
   {"snapshot": "docs/screens/connections/cx/cx-agents-page.png"}

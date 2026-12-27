@@ -42,7 +42,7 @@ use data::{read_grants, read_hosts, read_labels, read_setting, read_typed};
 pub(super) mod tests;
 
 pub(super) use a11y::keys as a11y_keys;
-pub(super) use a11y::{accessible, accessible_click};
+pub(super) use a11y::{SHEET_ID, accessible, accessible_click};
 use list::Cursor;
 pub(super) use list::raised;
 use menus::{Menu, MenuKind};

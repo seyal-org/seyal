@@ -1,6 +1,7 @@
-//! `token.list` says what each grant reaches on saved hosts and Kubernetes contexts (`remote`).
-//! It is held against the gate every call goes through: each grant is presented on a connection,
-//! and the caller that connection gets is asked about every action on a host or context.
+//! `token.list` says what each grant reaches on saved hosts, ssh destinations and Kubernetes
+//! contexts (`remote`). It is held against real calls: each grant is presented on a connection,
+//! and a phrase the Agent Access page prints from the answer is true exactly when a call of it is
+//! let through.
 mod common;
 
 use std::{
@@ -13,17 +14,7 @@ use std::{
 
 use serde_json::{Value, json};
 use seyal_client::Client;
-use seyal_core::{
-    access::{Caller, Trust, target_params},
-    policy,
-    runtime::{ACTIONS, Runtime},
-    server,
-};
-
-/// A target no list can name: longer than a grant may hold.
-fn unlisted() -> String {
-    "u".repeat(129)
-}
+use seyal_core::{runtime::Runtime, server};
 
 struct Fixture {
     rt: Arc<Runtime>,
@@ -68,87 +59,10 @@ impl Fixture {
         found.expect("listed").clone()
     }
 
-    /// The caller a connection that presents `secret` acts as, from the service's own answer.
-    fn caller(&self, secret: &str) -> Option<Caller> {
+    /// Whether a connection that presents `secret` is let in.
+    fn authenticates(&self, secret: &str) -> bool {
         let mut c = Client::connect(&self.sock).expect("connect");
-        let got = c.call("core.auth", json!({"token": secret})).ok()?;
-        let list = |key: &str| -> Option<Vec<String>> {
-            serde_json::from_value(got[key].clone()).expect("list")
-        };
-        Some(Caller {
-            trust: Trust::Managed,
-            scopes: list("scopes").expect("scopes"),
-            sessions: list("sessions"),
-            panes: list("panes"),
-            hosts: list("hosts"),
-            kube_contexts: list("kube_contexts"),
-            families: list("families"),
-            actions: list("actions"),
-            token: Some(got["token_id"].as_str().expect("id").to_owned()),
-            approved_for: None,
-            remote_grant: None,
-        })
-    }
-
-    /// What the gate lets `caller` do, in the words of `remote`.
-    fn enforced(&self, caller: &Caller) -> Value {
-        let mut reach = [(false, false), (false, false)];
-        let mut families = [BTreeSet::new(), BTreeSet::new()];
-        let mut connects = false;
-        for spec in ACTIONS.iter() {
-            let targets = target_params(spec.name);
-            let Some(at) = targets.iter().find_map(|(_, kind)| match *kind {
-                "host" => Some(0),
-                "kube_context" => Some(1),
-                _ => None,
-            }) else {
-                continue;
-            };
-            let passes = |unlisted_target: bool| {
-                let mut params = json!({});
-                for (param, kind) in &targets {
-                    let list = match *kind {
-                        "host" => &caller.hosts,
-                        "kube_context" => &caller.kube_contexts,
-                        "pane" => &caller.panes,
-                        _ => &caller.sessions,
-                    };
-                    let target_of_the_reach = matches!(*kind, "host" | "kube_context");
-                    let value = match list.as_ref().and_then(|l| l.first()) {
-                        Some(first) if !(unlisted_target && target_of_the_reach) => first.clone(),
-                        _ => unlisted(),
-                    };
-                    params[*param] = json!(value);
-                }
-                // The gate finds a forward's host from the forward; with none open it is
-                // asked as the gate then asks, by host.
-                if spec.name == "forward.close" {
-                    caller.authorize(spec.name, spec.scope, &params).is_ok()
-                } else {
-                    self.rt.gate(caller, spec.name, &params).is_ok()
-                }
-            };
-            let (other, named) = (passes(true), passes(false));
-            reach[at].0 |= other;
-            reach[at].1 |= named;
-            if other || named {
-                if let Some(family) = policy::family_of(spec.name) {
-                    families[at].insert(family.to_owned());
-                }
-                connects |= matches!(
-                    spec.name,
-                    "host.connect" | "host.disconnect" | "host.check" | "forward.close"
-                );
-            }
-        }
-        let word = |(all, listed): (bool, bool)| match (all, listed) {
-            (true, _) => "all",
-            (false, true) => "listed",
-            _ => "none",
-        };
-        json!({"hosts": word(reach[0]), "kube_contexts": word(reach[1]),
-            "host_families": families[0], "kube_families": families[1],
-            "host_connects": connects})
+        c.call("core.auth", json!({"token": secret})).is_ok()
     }
 }
 
@@ -158,96 +72,7 @@ impl Drop for Fixture {
     }
 }
 
-/// `remote` with its family lists in name order, to compare as sets.
-fn sorted(mut remote: Value) -> Value {
-    for key in ["host_families", "kube_families"] {
-        if let Some(list) = remote[key].as_array_mut() {
-            list.sort_by_key(|f| f.as_str().map(str::to_owned));
-        }
-    }
-    remote
-}
-
-fn spread() -> Vec<(&'static str, Value)> {
-    let hosts = json!(["h1", "h2"]);
-    let contexts = json!(["staging", "prod"]);
-    let mut out = vec![
-        ("no limits", json!({})),
-        ("hosts only", json!({"hosts": hosts})),
-        ("contexts only", json!({"kube_contexts": contexts})),
-        ("both", json!({"hosts": hosts, "kube_contexts": contexts})),
-        ("panes only", json!({"panes": ["p1"]})),
-        ("sessions only", json!({"sessions": ["s1"]})),
-        ("panes and hosts", json!({"panes": ["p1"], "hosts": hosts})),
-        (
-            "a destination as host",
-            json!({"hosts": ["ops@db.example"]}),
-        ),
-        ("read scope", json!({"scopes": ["read"]})),
-        (
-            "read scope, hosts",
-            json!({"scopes": ["read"], "hosts": hosts}),
-        ),
-        ("input scope", json!({"scopes": ["input"]})),
-        ("task scope", json!({"scopes": ["task"]})),
-        ("protected", json!({"protected": true})),
-        ("only protected family", json!({"families": ["protected"]})),
-        ("mcp", json!({"profile": "mcp", "scopes": []})),
-        (
-            "mcp, hosts",
-            json!({"profile": "mcp", "scopes": [], "hosts": hosts}),
-        ),
-        (
-            "mcp, contexts",
-            json!({"profile": "mcp", "scopes": [], "kube_contexts": contexts}),
-        ),
-        (
-            "plugin profile",
-            json!({"profile": "plugin", "scopes": [], "sessions": ["s1"]}),
-        ),
-        // The only action list `token.issue` takes without a profile.
-        (
-            "allowlist",
-            json!({"actions": ["remote.open_session"], "scopes": ["read", "control"],
-            "hosts": hosts, "panes": ["p1"]}),
-        ),
-    ];
-    for (name, family) in [
-        ("exec", "exec"),
-        ("open_pane", "open_pane"),
-        ("forward", "forward"),
-        ("copy", "copy"),
-        ("kube.read", "kube.read"),
-        ("kube.exec", "kube.exec"),
-    ] {
-        out.push((name, json!({"families": [family]})));
-        out.push((
-            name,
-            json!({"families": [family], "hosts": hosts, "panes": ["p1"],
-            "kube_contexts": contexts}),
-        ));
-    }
-    out
-}
-
-#[test]
-fn every_grant_says_what_the_gate_lets_it_reach() {
-    let fx = Fixture::new();
-    let mut wrong = Vec::new();
-    for (name, extra) in spread() {
-        let (id, secret) = fx.issue(name, extra.clone());
-        let caller = fx.caller(&secret).expect("authenticates");
-        let said = sorted(fx.listed(&id)["remote"].clone());
-        let enforced = sorted(fx.enforced(&caller));
-        if said != enforced {
-            wrong.push(format!("{name} {extra}: said {said}, gate {enforced}"));
-        }
-        fx.rt.call("token.revoke", json!({"token_id": id})).unwrap();
-    }
-    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
-}
-
-/// Some answers as they must read, so that the comparison above cannot agree on nothing.
+/// Some answers as they must read, so that the oracle below cannot agree on nothing.
 #[test]
 fn the_reach_of_common_grants_is_what_it_should_be() {
     let fx = Fixture::new();
@@ -261,12 +86,16 @@ fn the_reach_of_common_grants_is_what_it_should_be() {
         (&json!("all"), &json!("all"))
     );
     assert_eq!(
-        all["host_families"],
-        json!(["exec", "open_pane", "forward", "copy"])
+        all["host_can"],
+        json!(["exec", "forward", "copy", "connect", "edit"])
     );
     assert_eq!(
-        all["kube_families"],
-        json!(["open_pane", "kube.read", "kube.exec"])
+        all["kube_can"],
+        json!(["pods", "logs", "exec", "port_forward", "open_pane"])
+    );
+    assert_eq!(
+        all["destination_can"],
+        json!(["exec", "open_pane", "files"])
     );
     let hosts = remote("hosts", json!({"hosts": ["h1"]}));
     assert_eq!(
@@ -283,32 +112,30 @@ fn the_reach_of_common_grants_is_what_it_should_be() {
         (&panes["hosts"], &panes["kube_contexts"]),
         (&json!("none"), &json!("none"))
     );
+    // Limited to a context, a grant cannot make the pane the other actions open.
+    assert_eq!(contexts["kube_can"], json!(["pods"]));
     let read = remote("read", json!({"scopes": ["read"]}));
     assert_eq!(
-        (&read["host_families"], &read["host_connects"]),
-        (&json!([]), &json!(false))
+        (&read["host_can"], &read["kube_can"]),
+        (&json!([]), &json!(["pods"]))
     );
-    assert_eq!(read["kube_families"], json!(["kube.read"]));
     // Allowed on a context only, it may still check and connect every host.
     let kube_read = remote("kube read", json!({"families": ["kube.read"]}));
     assert_eq!(kube_read["hosts"], "all");
-    assert_eq!(
-        (&kube_read["host_families"], &kube_read["host_connects"]),
-        (&json!([]), &json!(true))
-    );
+    assert_eq!(kube_read["host_can"], json!(["connect"]));
 }
 
 /// Revoked and expired grants reach nothing.
 #[test]
 fn a_grant_that_has_ended_reaches_nothing() {
     let fx = Fixture::new();
-    let none = json!({"hosts": "none", "kube_contexts": "none", "host_families": [],
-        "kube_families": [], "host_connects": false});
+    let none = json!({"hosts": "none", "kube_contexts": "none", "host_can": [], "kube_can": [],
+        "destination_can": [], "destinations": []});
     let (revoked, secret) = fx.issue("revoked", json!({}));
     fx.rt
         .call("token.revoke", json!({"token_id": revoked}))
         .unwrap();
-    assert!(fx.caller(&secret).is_none());
+    assert!(!fx.authenticates(&secret));
     assert_eq!(fx.listed(&revoked)["remote"], none);
     let (expired, secret) = fx.issue("expired", json!({"ttl_secs": 1}));
     let end = Instant::now() + Duration::from_secs(5);
@@ -316,7 +143,7 @@ fn a_grant_that_has_ended_reaches_nothing() {
         assert!(Instant::now() < end, "never expired");
         thread::sleep(Duration::from_millis(100));
     }
-    assert!(fx.caller(&secret).is_none());
+    assert!(!fx.authenticates(&secret));
     assert_eq!(fx.listed(&expired)["remote"], none);
 }
 
@@ -343,4 +170,450 @@ fn the_answer_for_every_grant_a_runtime_holds_is_quick_and_fits() {
         "token.list of 256 grants: {took:?}, {} bytes",
         list.to_string().len()
     );
+}
+
+// ---------------------------------------------------------------- the oracle
+
+/// The codes that mean a call was not let through.
+const REFUSED: [&str; 4] = ["denied", "missing_scope", "protected_target", "unsupported"];
+
+fn write_exec(path: &std::path::Path, script: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// A daemon with stand-ins for ssh and kubectl: saved hosts `h1`, `h2` and the protected `h3`,
+/// contexts `dev`, `qa` and the protected `prod-eu`, two panes, and a folder files may use.
+struct World {
+    fx: Fixture,
+    panes: [String; 2],
+}
+
+impl World {
+    fn new() -> Self {
+        static SSH: std::sync::Once = std::sync::Once::new();
+        let bin = common::root().join("oracle-bin");
+        SSH.call_once(|| {
+            std::fs::create_dir_all(&bin).unwrap();
+            write_exec(&bin.join("ssh"), "#!/bin/sh\nexit 0\n");
+            write_exec(
+                &bin.join("kubectl"),
+                "#!/bin/sh\ncase \" $* \" in\n  *\" config view \"*) echo '{\"contexts\":[\
+                 {\"name\":\"dev\",\"context\":{\"cluster\":\"c\",\"user\":\"u\"}},\
+                 {\"name\":\"qa\",\"context\":{\"cluster\":\"c\",\"user\":\"u\"}},\
+                 {\"name\":\"prod-eu\",\"context\":{\"cluster\":\"c\",\"user\":\"u\"}}]}' ;;\n  \
+                 *) echo '{\"items\":[]}' ;;\nesac\n",
+            );
+            common::use_ssh(&bin.join("ssh"));
+        });
+        let fx = Fixture::new();
+        let rt = &fx.rt;
+        let ok = |method: &str, params: Value| {
+            rt.call(method, params)
+                .unwrap_or_else(|e| panic!("{method}: {} {}", e.code, e.message))
+        };
+        let kubectl = bin.join("kubectl");
+        ok(
+            "settings.set",
+            json!({"key": "kube.kubectl_path", "value": kubectl}),
+        );
+        std::fs::write(fx.dir.join("kubeconfig"), "unread").unwrap();
+        ok(
+            "settings.set",
+            json!({"key": "kube.kubeconfig", "value": fx.dir.join("kubeconfig")}),
+        );
+        let config = fx.dir.join("config.toml");
+        std::fs::write(
+            &config,
+            "version = 1\n[environments.prod]\ncontexts = [\"prod-eu\"]\n",
+        )
+        .unwrap();
+        ok("config.reload", json!({"path": config}));
+        for (label, host, label_of) in [
+            ("one", "one.example", None),
+            ("two", "two.example", None),
+            ("three", "three.example", Some("prod")),
+        ] {
+            let mut params = json!({"label": label, "host": host, "user": "ops",
+                "managed_control": false});
+            if let Some(environment) = label_of {
+                params["environment"] = json!(environment);
+            }
+            ok("host.add", params);
+        }
+        std::fs::create_dir_all(fx.dir.join("files")).unwrap();
+        std::fs::write(fx.dir.join("files/up"), "x").unwrap();
+        ok("files.roots", json!({"set": [fx.dir.join("files")]}));
+        let workspace =
+            ok("workspace.create", json!({"name": "w2", "focus": true}))["workspace"].clone();
+        let tab = ok(
+            "tab.create",
+            json!({"workspace": workspace, "argv": ["/bin/cat"]}),
+        );
+        let first = tab["pane"].as_str().unwrap().to_owned();
+        let split = ok(
+            "pane.split",
+            json!({"pane": first, "dir": "right", "argv": ["/bin/cat"]}),
+        );
+        let second = split["pane"].as_str().unwrap().to_owned();
+        Self {
+            fx,
+            panes: [first, second],
+        }
+    }
+
+    /// One call as the grant's connection makes it, from the listed pane; true unless refused.
+    /// Panes the call opened are closed again.
+    fn lets(&self, c: &mut Client, method: &str, params: Value) -> bool {
+        let rt = &self.fx.rt;
+        rt.call("pane.reveal", json!({"pane": self.panes[0]}))
+            .unwrap();
+        let panes = || -> BTreeSet<String> {
+            let tree = rt.call("layout.get", json!({})).unwrap().to_string();
+            tree.split('"')
+                .filter(|w| {
+                    w.len() > 1 && w.starts_with('p') && w[1..].bytes().all(|b| b.is_ascii_digit())
+                })
+                .map(str::to_owned)
+                .collect()
+        };
+        let before = panes();
+        let said = c.call(method, params);
+        let opened: Vec<String> = panes().difference(&before).cloned().collect();
+        for pane in &opened {
+            let _ = rt.call("pane.terminate", json!({"pane": pane}));
+        }
+        let ran = match said {
+            Ok(_) => true,
+            Err(seyal_client::ClientError::Service(e)) => !REFUSED.contains(&e.code.as_str()),
+            Err(e) => panic!("{method}: {e}"),
+        };
+        assert!(
+            ran || opened.is_empty(),
+            "{method} was refused and opened a pane"
+        );
+        ran
+    }
+
+    /// Whether the grant's connection can do the thing a phrase of the page names, on `target`
+    /// (a saved host id, a context, or an ssh destination).
+    fn does(&self, secret: &str, phrase: &str, target: &str) -> bool {
+        let mut c = Client::connect(&self.fx.sock).expect("connect");
+        c.call("core.auth", json!({"token": secret})).expect("auth");
+        let pane = &self.panes[0];
+        let up = self.fx.dir.join("files/up");
+        let down = self
+            .fx
+            .dir
+            .join(format!("files/down-{}", common::unique_id()));
+        let host = json!({"host_id": target});
+        let with = |extra: Value| {
+            let mut all = host.clone();
+            for (key, value) in extra.as_object().unwrap() {
+                all[key] = value.clone();
+            }
+            all
+        };
+        // A pane action opens a split of the listed pane, or a tab.
+        let placed = |params: Value| {
+            let mut split = params.clone();
+            split["dir"] = json!("right");
+            let mut tab = params;
+            tab["tab"] = json!(true);
+            [split, tab]
+        };
+        let calls: Vec<(&str, Value)> = match phrase {
+            "host: run commands" => vec![
+                ("host.exec", with(json!({"command": "true"}))),
+                ("host.api", with(json!({"method": "core.info"}))),
+            ],
+            "host: open panes" => vec![(
+                "remote.open_session",
+                with(json!({"pane": pane, "placement": "split"})),
+            )],
+            "host: use forwards" => vec![
+                (
+                    "forward.open",
+                    with(json!({"direction": "local", "listen_port": 47311, "target_port": 80})),
+                ),
+                (
+                    "forward.socket",
+                    with(json!({"remote_socket": "/tmp/s.sock"})),
+                ),
+            ],
+            "host: copy files" => vec![
+                (
+                    "host.copy_to",
+                    with(json!({"local_path": up, "remote_path": "/tmp/x"})),
+                ),
+                (
+                    "host.copy_from",
+                    with(json!({"remote_path": "/tmp/x", "local_path": down})),
+                ),
+            ],
+            "host: connect" => vec![("host.connect", host.clone()), ("host.check", host.clone())],
+            "host: change or remove" => vec![
+                ("host.edit", with(json!({"tags": ["t"]}))),
+                ("host.remove", with(json!({"not_a_parameter": true}))),
+            ],
+            "context: list pods" => vec![("kube.pods", json!({"context": target}))],
+            "context: look at logs" => placed(json!({"context": target, "pod": "p"}))
+                .map(|p| ("kube.logs_pane", p))
+                .to_vec(),
+            "context: run commands" => placed(json!({"context": target, "pod": "p"}))
+                .map(|p| ("kube.exec_pane", p))
+                .to_vec(),
+            "context: forward ports" => {
+                placed(json!({"context": target, "target": "pod/p", "ports": ["8080:80"]}))
+                    .map(|p| ("kube.port_forward", p))
+                    .to_vec()
+            }
+            "context: open panes" => placed(json!({"context": target}))
+                .map(|p| ("kube.open_pane", p))
+                .to_vec(),
+            "destination: run commands" => {
+                vec![("remote.exec", json!({"host": target, "command": "true"}))]
+            }
+            "destination: open sessions" => vec![("remote.session", json!({"host": target}))],
+            "destination: read and write files" => vec![
+                (
+                    "remote.read_file",
+                    json!({"host": target, "path": "/tmp/x"}),
+                ),
+                (
+                    "remote.write_file",
+                    json!({"host": target, "path": "/tmp/x", "text": "x"}),
+                ),
+            ],
+            other => panic!("no phrase {other}"),
+        };
+        // Every one is made: a phrase is true when any way of doing it runs.
+        let let_through: Vec<bool> = calls
+            .into_iter()
+            .map(|(method, params)| self.lets(&mut c, method, params))
+            .collect();
+        let_through.contains(&true)
+    }
+}
+
+const HOST_PHRASES: [&str; 6] = [
+    "host: run commands",
+    "host: open panes",
+    "host: use forwards",
+    "host: copy files",
+    "host: connect",
+    "host: change or remove",
+];
+const CONTEXT_PHRASES: [&str; 5] = [
+    "context: list pods",
+    "context: look at logs",
+    "context: run commands",
+    "context: forward ports",
+    "context: open panes",
+];
+const DESTINATION_PHRASES: [&str; 3] = [
+    "destination: run commands",
+    "destination: open sessions",
+    "destination: read and write files",
+];
+
+/// The phrases the page prints from `remote`.
+fn claimed(remote: &Value) -> BTreeSet<&'static str> {
+    let has = |key: &str, word: &str| {
+        remote[key]
+            .as_array()
+            .is_some_and(|all| all.iter().any(|w| w == word))
+    };
+    let table: [(&str, &str, &str); 14] = [
+        ("host_can", "exec", "host: run commands"),
+        ("host_can", "open_pane", "host: open panes"),
+        ("host_can", "forward", "host: use forwards"),
+        ("host_can", "copy", "host: copy files"),
+        ("host_can", "connect", "host: connect"),
+        ("host_can", "edit", "host: change or remove"),
+        ("kube_can", "pods", "context: list pods"),
+        ("kube_can", "logs", "context: look at logs"),
+        ("kube_can", "exec", "context: run commands"),
+        ("kube_can", "port_forward", "context: forward ports"),
+        ("kube_can", "open_pane", "context: open panes"),
+        ("destination_can", "exec", "destination: run commands"),
+        ("destination_can", "open_pane", "destination: open sessions"),
+        (
+            "destination_can",
+            "files",
+            "destination: read and write files",
+        ),
+    ];
+    table
+        .iter()
+        .filter(|(key, word, _)| has(key, word))
+        .map(|(.., phrase)| *phrase)
+        .collect()
+}
+
+fn oracle_spread(panes: &[String; 2]) -> Vec<(String, Value)> {
+    let hosts = json!(["h1"]);
+    let contexts = json!(["dev"]);
+    let dest = "ops@db.example";
+    let pane = json!([panes[0]]);
+    let mut out: Vec<(&str, Value)> = vec![
+        ("no limits", json!({})),
+        ("hosts only", json!({"hosts": hosts})),
+        ("contexts only", json!({"kube_contexts": contexts})),
+        ("hosts and panes", json!({"hosts": hosts, "panes": pane})),
+        (
+            "contexts and panes",
+            json!({"kube_contexts": contexts, "panes": pane}),
+        ),
+        ("a destination", json!({"hosts": [dest]})),
+        ("both", json!({"hosts": hosts, "kube_contexts": contexts})),
+        ("panes only", json!({"panes": pane})),
+        ("sessions only", json!({"sessions": ["s1"]})),
+        ("input scope", json!({"scopes": ["input"]})),
+        ("task scope", json!({"scopes": ["task"]})),
+        ("only protected family", json!({"families": ["protected"]})),
+        (
+            "plugin profile",
+            json!({"profile": "plugin", "scopes": [], "sessions": ["s1"]}),
+        ),
+        ("read scope", json!({"scopes": ["read"]})),
+        ("protected", json!({"protected": true})),
+        ("mcp", json!({"profile": "mcp", "scopes": []})),
+        (
+            "mcp, hosts",
+            json!({"profile": "mcp", "scopes": [], "hosts": hosts}),
+        ),
+        (
+            "mcp, contexts",
+            json!({"profile": "mcp", "scopes": [], "kube_contexts": contexts}),
+        ),
+        (
+            "one action",
+            json!({"actions": ["remote.open_session"], "scopes": ["read", "control"],
+                "hosts": hosts, "panes": pane}),
+        ),
+    ];
+    for family in [
+        "exec",
+        "open_pane",
+        "forward",
+        "copy",
+        "kube.read",
+        "kube.exec",
+    ] {
+        out.push((family, json!({"families": [family]})));
+        out.push((
+            family,
+            json!({"families": [family], "hosts": ["h1", dest], "kube_contexts": contexts,
+                "panes": pane}),
+        ));
+    }
+    out.into_iter()
+        .map(|(name, extra)| (format!("{name} {extra}"), extra))
+        .collect()
+}
+
+/// A phrase is on the page exactly when the service lets such a call through, on the target the
+/// grant names and on another one.
+#[test]
+fn every_phrase_is_what_the_service_lets_the_grant_do() {
+    let world = World::new();
+    let mut wrong = Vec::new();
+    for (name, extra) in oracle_spread(&world.panes) {
+        let (id, secret) = world
+            .fx
+            .issue(&format!("g{}", common::unique_id()), extra.clone());
+        let remote = world.fx.listed(&id)["remote"].clone();
+        let claims = claimed(&remote);
+        let named = |list: &str| -> Vec<String> {
+            extra[list]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        };
+        // Each kind of target: its reach, the phrases, a target the grant names (or any, when
+        // it reaches all) and one it does not.
+        let saved: Vec<String> = named("hosts")
+            .into_iter()
+            .filter(|h| h.starts_with('h'))
+            .collect();
+        let destinations: Vec<String> = named("hosts")
+            .into_iter()
+            .filter(|h| h.contains('@'))
+            .collect();
+        let all = remote["hosts"] == "all";
+        let kube_all = remote["kube_contexts"] == "all";
+        let kinds: [(&[&str], Vec<String>, bool, &str); 3] = [
+            (&HOST_PHRASES, saved, all, "h2"),
+            (&CONTEXT_PHRASES, named("kube_contexts"), kube_all, "qa"),
+            (&DESTINATION_PHRASES, destinations, all, "ops@other.example"),
+        ];
+        for (phrases, listed, every, other) in kinds {
+            for phrase in phrases {
+                let claim = claims.contains(phrase);
+                let mut targets = Vec::new();
+                // On a named target (or any, under "all") a phrase is true exactly when it runs.
+                match listed.first() {
+                    Some(first) => targets.push((first.clone(), claim)),
+                    None if every => targets.push((other.to_owned(), claim)),
+                    None => targets.push((other.to_owned(), false)),
+                }
+                if !listed.is_empty() {
+                    targets.push((other.to_owned(), claim && every));
+                }
+                for (target, want) in targets {
+                    if world.does(&secret, phrase, &target) != want {
+                        wrong.push(format!("{name}: \"{phrase}\" on {target}: said {want}"));
+                    }
+                }
+            }
+        }
+        world
+            .fx
+            .rt
+            .call("token.revoke", json!({"token_id": id}))
+            .unwrap();
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The words for protected targets: what is refused there to a grant without them.
+#[test]
+fn the_words_for_protected_targets_are_what_is_refused_there() {
+    let world = World::new();
+    let (_, secret) = world.fx.issue("plain", json!({}));
+    let runs = |method: &str, params: Value| {
+        let mut c = Client::connect(&world.fx.sock).expect("connect");
+        c.call("core.auth", json!({"token": secret})).expect("auth");
+        world.lets(&mut c, method, params)
+    };
+    // "commands" and "uploads" not on Protected; downloads, panes and forwards are.
+    assert!(!world.does(&secret, "host: run commands", "h3"));
+    let up = world.fx.dir.join("files/up");
+    let down = world.fx.dir.join("files/down-protected");
+    assert!(!runs(
+        "host.copy_to",
+        json!({"host_id": "h3", "local_path": up, "remote_path": "/t"})
+    ));
+    assert!(runs(
+        "host.copy_from",
+        json!({"host_id": "h3", "remote_path": "/t", "local_path": down})
+    ));
+    assert!(world.does(&secret, "host: use forwards", "h3"));
+    // "pods" not on Protected: every pod action, but not a pane on the context.
+    for phrase in CONTEXT_PHRASES {
+        let want = phrase == "context: open panes";
+        assert_eq!(world.does(&secret, phrase, "prod-eu"), want, "{phrase}");
+    }
+    // A destination that is the protected host: no commands, no writing; reading runs.
+    let to = "ops@three.example";
+    assert!(!world.does(&secret, "destination: run commands", to));
+    assert!(!runs(
+        "remote.write_file",
+        json!({"host": to, "path": "/t", "text": "x"})
+    ));
+    assert!(runs("remote.read_file", json!({"host": to, "path": "/t"})));
 }

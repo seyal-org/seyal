@@ -27,6 +27,26 @@ pub(crate) fn holds_every_scope() -> bool {
     crate::access::acts_for_person(&crate::access::current())
 }
 
+/// What `remote.open_session` asks of a grant besides the gate: one issued for that single action,
+/// naming this saved host and this pane. `token.list` asks the same.
+pub(crate) fn opens_saved_host(grant: &token::Grant, host_id: &str, pane: &str) -> bool {
+    let holds = |list: &Option<Vec<String>>, one: &str| {
+        list.as_ref().is_some_and(|l| l.iter().any(|x| x == one))
+    };
+    grant.authenticatable(token::now())
+        && grant.profile.is_none()
+        && grant.policy_revision == Some(crate::policy::POLICY_REVISION)
+        && grant.origin == Some(token::Origin::User)
+        && grant
+            .actions
+            .as_ref()
+            .is_some_and(|a| a.len() == 1 && a[0] == "remote.open_session")
+        && grant.scopes.iter().any(|scope| scope == "read")
+        && grant.scopes.iter().any(|scope| scope == "control")
+        && holds(&grant.hosts, host_id)
+        && holds(&grant.panes, pane)
+}
+
 impl Runtime {
     /// The host, token, port and copy actions; a remote action writes its one record of remote
     /// activity (`remote::audit`) when it finishes.
@@ -779,13 +799,18 @@ impl Runtime {
                 )
             }
             "token.list" => {
-                let mut list: Vec<Value> = self.tokens().items.iter().map(|g| g.view()).collect();
+                let grants: Vec<token::Grant> = self.tokens().items.clone();
                 // Worked out after the table is released: it asks the gate's own checks.
-                for v in &mut list {
-                    v["remote"] = crate::security::grant_reach::of(v);
-                    let id = v["token_id"].as_str().unwrap_or_default();
-                    v["ending_on_hosts"] = json!(self.hosts_ending(id));
-                }
+                let saved = self.rx().hosts.locked().profiles.clone();
+                let list: Vec<Value> = grants
+                    .iter()
+                    .map(|g| {
+                        let mut v = g.view();
+                        v["remote"] = crate::security::grant_reach::of(g, &saved);
+                        v["ending_on_hosts"] = json!(self.hosts_ending(&g.id));
+                        v
+                    })
+                    .collect();
                 Ok(json!(list))
             }
             "token.revoke" => {
@@ -842,28 +867,9 @@ impl Runtime {
         }
         if let Some(token_id) = crate::access::ambient().and_then(|caller| caller.token) {
             let tokens = self.tokens();
-            let grant = tokens
-                .items
-                .iter()
-                .find(|grant| grant.id == token_id && grant.authenticatable(token::now()));
-            let exact_saved_host_grant = grant.is_some_and(|grant| {
-                grant.profile.is_none()
-                    && grant.policy_revision == Some(crate::policy::POLICY_REVISION)
-                    && grant.origin == Some(token::Origin::User)
-                    && grant.actions.as_ref().is_some_and(|actions| {
-                        actions.len() == 1 && actions[0] == "remote.open_session"
-                    })
-                    && grant.scopes.iter().any(|scope| scope == "read")
-                    && grant.scopes.iter().any(|scope| scope == "control")
-                    && grant
-                        .hosts
-                        .as_ref()
-                        .is_some_and(|hosts| hosts.contains(&a.host_id))
-                    && grant
-                        .panes
-                        .as_ref()
-                        .is_some_and(|panes| panes.contains(&a.pane))
-            });
+            let grant = tokens.items.iter().find(|grant| grant.id == token_id);
+            let exact_saved_host_grant =
+                grant.is_some_and(|grant| opens_saved_host(grant, &a.host_id, &a.pane));
             if !exact_saved_host_grant {
                 return Err(err(
                     "denied",

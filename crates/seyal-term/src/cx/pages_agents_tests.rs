@@ -1,31 +1,54 @@
 //! Agent Access: every grant that reaches a host or a Kubernetes context has a row.
 
 use super::*;
+use crate::app::connections_agents as agents;
 
-const NONE: &str = "No agent can reach your hosts or Kubernetes contexts.";
-const HOST_ALL: [&str; 4] = ["exec", "open_pane", "forward", "copy"];
-const KUBE_ALL: [&str; 3] = ["open_pane", "kube.read", "kube.exec"];
-const RUN: &str = "Can run any command, open panes, use forwards, and copy files";
-const ON_PODS: &str = "Can look at pods and logs, run commands in pods and forward their ports, \
+const HOST_ALL: [&str; 5] = ["exec", "forward", "copy", "connect", "edit"];
+const KUBE_ALL: [&str; 5] = ["pods", "logs", "exec", "port_forward", "open_pane"];
+const DEST_ALL: [&str; 3] = ["exec", "open_pane", "files"];
+/// Every host: what can be done with the saved ones and with any ssh destination.
+const RUN: &str = "Can run commands, open ssh sessions, use forwards, copy files, and change or \
+                   remove hosts";
+/// One saved host, by its id.
+const ONE: &str = "Can run commands as ops, use forwards, copy files, and change or remove this \
+                   host";
+const ON_PODS: &str = "Can list pods and look at logs, run commands in pods, forward pod ports, \
                        and open panes";
-const PODS: &str = "Kubernetes: can look at pods and logs, run commands in pods and forward \
-                    their ports, and open panes";
+const PODS: &str = "Kubernetes: can list pods and look at logs, run commands in pods, forward \
+                    pod ports, and open panes";
+
+fn none() -> String {
+    format!(
+        "No agent grant on {} can reach your hosts or Kubernetes contexts.",
+        crate::app::cx::forward_form::this_machine_inside()
+    )
+}
+
+fn no_agent_here() -> String {
+    format!(
+        "No agent grant on {} can reach this host.",
+        crate::app::cx::forward_form::this_machine_inside()
+    )
+}
 
 /// A grant as a service says it: what it names, and what `remote` says it reaches.
 fn grant(id: &str, hosts: &str, contexts: &str, named: Value) -> Value {
-    let word = |families: &[&str], reach: &str| match reach {
-        "none" => json!([]),
-        _ => json!(families),
-    };
+    let word = |words: &[&str], on: bool| if on { json!(words) } else { json!([]) };
     let mut grant = json!({"token_id": id, "label": format!("bot-{id}"), "active": true,
         "expires": now_ms() / 1000 + 48 * 60 + 30,
         "remote": {"hosts": hosts, "kube_contexts": contexts,
-            "host_families": word(&HOST_ALL, hosts), "kube_families": word(&KUBE_ALL, contexts),
-            "host_connects": hosts != "none"}});
+            "host_can": word(&HOST_ALL, hosts != "none"),
+            "kube_can": word(&KUBE_ALL, contexts != "none"),
+            "destination_can": word(&DEST_ALL, hosts == "all"), "destinations": []}});
     for (key, value) in named.as_object().into_iter().flatten() {
         grant[key] = value.clone();
     }
     grant
+}
+
+/// The last lines of the page and of a tab.
+fn last() -> [String; 2] {
+    [PANES.to_owned(), ELSEWHERE.to_owned()]
 }
 
 /// One grant of each kind of reach.
@@ -58,8 +81,7 @@ fn shown(lines: &[Line]) -> Vec<String> {
 fn every_grant_with_remote_reach_has_a_row_in_its_group() {
     let mut app = with(every_kind());
     let all = shown(&page(&mut app, Page::Agents));
-    let ops = "Can run any command as ops, open panes, use forwards, and copy files";
-    let want = [
+    let mut want = vec![
         "Agent Access, heading".to_owned(),
         "Every host and context, heading".to_owned(),
         format!("bot-both, {RUN} \u{b7} {PODS}"),
@@ -68,13 +90,16 @@ fn every_grant_with_remote_reach_has_a_row_in_its_group() {
         "Every Kubernetes context, heading".to_owned(),
         format!("bot-kube, {ON_PODS}"),
         "orders-db, heading".to_owned(),
-        format!("bot-listed, {ops}"),
+        format!("bot-listed, {ONE}"),
         "Kubernetes: prod-eu, heading".to_owned(),
         format!("bot-ctx, {ON_PODS}"),
         "Hosts no longer saved, heading".to_owned(),
-        format!("bot-listed, h9 \u{b7} {RUN}"),
-        PANES.to_owned(),
+        format!(
+            "bot-listed, {} \u{b7} h9",
+            ONE.replace(" as ops", "").replace("this host", "hosts")
+        ),
     ];
+    want.extend(last());
     assert_eq!(all, want);
 }
 
@@ -82,13 +107,15 @@ fn every_grant_with_remote_reach_has_a_row_in_its_group() {
 fn a_hosts_tab_includes_the_grants_that_reach_every_host() {
     let mut app = with(every_kind());
     let all = shown(&tab(&mut app, "h2", Tab::Agents));
-    let ops = "Can run any command as ops, open panes, use forwards, and copy files";
+    let here = RUN.replace("remove hosts", "remove this host");
+    let [panes, elsewhere] = last();
     assert_eq!(
         all,
         [
-            format!("bot-both, {ops} \u{b7} every host"),
-            format!("bot-hosts, {ops} \u{b7} every host"),
-            PANES.to_owned(),
+            format!("bot-both, {here} \u{b7} every host"),
+            format!("bot-hosts, {here} \u{b7} every host"),
+            panes,
+            elsewhere,
         ]
     );
 }
@@ -97,21 +124,185 @@ fn a_hosts_tab_includes_the_grants_that_reach_every_host() {
 #[test]
 fn the_words_come_from_what_the_service_says_it_reaches() {
     let mut only = grant("status", "all", "listed", json!({"kube_contexts": ["dev"]}));
-    only["remote"]["host_families"] = json!([]);
-    only["remote"]["kube_families"] = json!(["kube.read"]);
+    only["remote"]["host_can"] = json!(["connect"]);
+    only["remote"]["destination_can"] = json!([]);
+    only["remote"]["kube_can"] = json!(["pods"]);
     only["protected"] = json!(true);
     let mut look = grant("look", "listed", "none", json!({"hosts": ["h1"]}));
-    look["remote"]["host_families"] = json!([]);
-    look["remote"]["host_connects"] = json!(false);
-    let mut app = with(json!([only, look]));
+    look["remote"]["host_can"] = json!([]);
+    let mut logs = grant("logs", "none", "listed", json!({"kube_contexts": ["dev"]}));
+    logs["remote"]["kube_can"] = json!(["logs"]);
+    // Only sessions on any destination: more than looking at the saved ones.
+    let mut session = grant("session", "all", "none", json!({}));
+    session["remote"]["host_can"] = json!(["connect"]);
+    session["remote"]["destination_can"] = json!(["open_pane"]);
+    // Commands and files without the copy action.
+    let mut exec = grant("exec", "all", "none", json!({}));
+    exec["remote"]["host_can"] = json!(["exec", "connect"]);
+    exec["remote"]["destination_can"] = json!(["exec", "files"]);
+    let mut app = with(json!([only, look, logs, session, exec]));
     let all = shown(&page(&mut app, Page::Agents));
     for line in [
         "bot-status, Can check, connect and disconnect it only \u{b7} allowed on Protected",
-        "bot-status, Can look at pods and logs \u{b7} allowed on Protected",
+        "bot-status, Can list pods \u{b7} allowed on Protected",
         "bot-look, Can look at its connection only",
+        "bot-logs, Can look at logs",
+        "bot-session, Can open ssh sessions",
+        "bot-exec, Can run commands, and read and write files",
     ] {
         assert!(all.contains(&line.to_owned()), "{line}: {all:?}");
     }
+}
+
+/// An ssh destination named by a grant is under the saved host it is, on that host's tab and in
+/// its count; one that is no saved host has a group of its own.
+#[test]
+fn a_grant_for_an_ssh_destination_is_under_the_host_it_is() {
+    let mut to = grant(
+        "to",
+        "listed",
+        "none",
+        json!({"hosts": ["ops@web.example"]}),
+    );
+    to["remote"]["host_can"] = json!([]);
+    to["remote"]["destination_can"] = json!(["exec", "files"]);
+    to["remote"]["destinations"] = json!([{"to": "ops@web.example", "host_ids": ["h2"]}]);
+    to["protected"] = json!(false);
+    let mut other = grant("other", "listed", "none", json!({}));
+    let names: Vec<String> = (0..5).map(|i| format!("ops@db{i}.example")).collect();
+    other["hosts"] = json!(names);
+    other["remote"]["host_can"] = json!([]);
+    other["remote"]["destination_can"] = json!(["open_pane"]);
+    other["remote"]["destinations"] = json!(
+        names
+            .iter()
+            .map(|n| json!({"to": n, "host_ids": []}))
+            .collect::<Vec<_>>()
+    );
+    let tokens = json!([to, other]);
+    let can = "Can run commands, and read and write files";
+    let mut app = with(tokens.clone());
+    let [panes, elsewhere] = last();
+    assert_eq!(
+        shown(&page(&mut app, Page::Agents)),
+        [
+            "Agent Access, heading".to_owned(),
+            "staging-web, heading".to_owned(),
+            format!("bot-to, {can}"),
+            "Other ssh destinations, heading".to_owned(),
+            "bot-other, Can open ssh sessions \u{b7} ops@db0.example, ops@db1.example, \
+             ops@db2.example and 2 more"
+                .to_owned(),
+            panes,
+            elsewhere,
+        ]
+    );
+    assert_eq!(
+        shown(&tab(&mut app, "h2", Tab::Agents))[0],
+        format!("bot-to, {can}")
+    );
+    assert!(says(&tab(&mut app, "h1", Tab::Agents), &no_agent_here()));
+    assert_eq!(agents::count_for(&tokens, "h2"), 1);
+    assert_eq!(agents::count_for(&tokens, "h1"), 0);
+    // The host's protected label applies to the destination too.
+    let mut app = guarded(
+        json!([{"token_id": "p", "label": "bot-p", "active": true, "protected": false,
+            "hosts": ["ops@db.example"],
+            "remote": {"hosts": "listed", "kube_contexts": "none", "host_can": [],
+                "kube_can": [], "destination_can": ["exec", "files"],
+                "destinations": [{"to": "ops@db.example", "host_ids": ["h1"]}]}}]),
+        true,
+    );
+    let all = words(&page(&mut app, Page::Agents));
+    assert!(
+        all.iter()
+            .any(|w| w.ends_with("commands and uploads not on Protected")),
+        "{all:?}"
+    );
+}
+
+#[test]
+fn hosts_with_one_label_are_told_apart_by_their_address() {
+    let tokens = json!([grant("a", "listed", "none", json!({"hosts": ["h1", "h2"]}))]);
+    let mut one = host("h1", "web", "connected", 0);
+    one["host"] = json!("one.example");
+    let mut two = host("h2", "web", "connected", 0);
+    two["host"] = json!("two.example");
+    let mut app = app_with(
+        stub()
+            .with("host.list", json!([one, two]))
+            .with("token.list", tokens),
+    );
+    let all = words(&page(&mut app, Page::Agents));
+    for head in ["web (one.example), heading", "web (two.example), heading"] {
+        assert!(all.contains(&head.to_owned()), "{head}: {all:?}");
+    }
+}
+
+/// Only a host list that could not be read makes the hosts unread.
+#[test]
+fn hosts_are_called_unread_only_when_the_host_list_is() {
+    let tokens = json!([grant("a", "listed", "none", json!({"hosts": ["h1", "h9"]}))]);
+    let mut app = with(tokens.clone());
+    failing(&app, "forward.rule_list h1");
+    let all = words(&page(&mut app, Page::Agents));
+    assert!(
+        all.contains(&"Hosts no longer saved, heading".to_owned()),
+        "{all:?}"
+    );
+    let mut app = with(tokens);
+    failing(&app, "host.list");
+    let all = words(&page(&mut app, Page::Agents));
+    assert!(
+        all.contains(&"Hosts that could not be read, heading".to_owned()),
+        "{all:?}"
+    );
+}
+
+/// Until the labels are read, the rows that depend on them say so, and they are asked again.
+#[test]
+fn labels_that_are_not_read_are_said_and_asked_again() {
+    let mut a = grant("all", "all", "none", json!({}));
+    a["protected"] = json!(false);
+    let mut c = grant("ctx", "none", "listed", json!({"kube_contexts": ["dev"]}));
+    c["protected"] = json!(false);
+    let mut fwd = grant("fwd", "all", "none", json!({}));
+    fwd["protected"] = json!(false);
+    fwd["remote"]["host_can"] = json!(["forward"]);
+    fwd["remote"]["destination_can"] = json!([]);
+    let mut app = with(json!([a, c, fwd]));
+    failing(&app, "connections.environments");
+    let all = shown(&page(&mut app, Page::Agents));
+    let said = |who: &str| {
+        let line = all.iter().find(|w| w.starts_with(who)).expect("a row");
+        line.ends_with(" \u{b7} Protected limits not read")
+    };
+    assert!(said("bot-all,") && said("bot-ctx,"), "{all:?}");
+    assert!(!said("bot-fwd,"), "{all:?}");
+    assert!(app.cx.pages.0.borrow().retry.is_some(), "asked again");
+}
+
+/// A screen reader's press works on every row, past any count of nodes.
+#[test]
+fn a_screen_reader_can_press_the_last_of_very_many_rows() {
+    let many: Vec<Value> = (0..5000)
+        .map(|i| grant(&format!("t{i}"), "listed", "none", json!({"hosts": ["h1"]})))
+        .collect();
+    let mut app = with(Value::Array(many));
+    page(&mut app, Page::Agents);
+    let spoken = accessible(&app, Page::Agents);
+    let at = spoken
+        .iter()
+        .rposition(|r| r.1.starts_with("Stop Access"))
+        .expect("a button");
+    assert!(at > 0x2000, "{at}");
+    assert!(accessible_click(
+        &mut app,
+        Page::Agents,
+        PAGE_ID + at as u64
+    ));
+    let card = app.confirm.as_ref().expect("asked");
+    assert_eq!(card.params, json!({"token_id": "t4999"}));
 }
 
 #[test]
@@ -136,8 +327,8 @@ fn every_one_of_many_grants_has_its_own_stop_and_the_last_is_reached_by_key() {
 fn no_agent_is_said_only_when_none_reaches_anything() {
     let panes = json!([grant("panes", "none", "none", json!({"panes": ["p1"]}))]);
     let mut app = with(panes);
-    assert!(says(&page(&mut app, Page::Agents), NONE));
-    assert!(says(&tab(&mut app, "h2", Tab::Agents), NO_AGENT));
+    assert!(says(&page(&mut app, Page::Agents), &none()));
+    assert!(says(&tab(&mut app, "h2", Tab::Agents), &no_agent_here()));
     for reach in [
         grant("a", "all", "none", json!({})),
         grant("b", "none", "listed", json!({"kube_contexts": ["dev"]})),
@@ -145,17 +336,17 @@ fn no_agent_is_said_only_when_none_reaches_anything() {
     ] {
         let every = reach["remote"]["hosts"] == "all";
         let mut app = with(json!([reach]));
-        assert!(!says(&page(&mut app, Page::Agents), NONE));
+        assert!(!says(&page(&mut app, Page::Agents), &none()));
         let tab = tab(&mut app, "h2", Tab::Agents);
-        assert_eq!(!says(&tab, NO_AGENT), every, "{:?}", words(&tab));
+        assert_eq!(!says(&tab, &no_agent_here()), every, "{:?}", words(&tab));
     }
     // A later read that fails keeps the rows and claims nothing.
     let mut app = with(json!([]));
-    assert!(says(&page(&mut app, Page::Agents), NONE));
+    assert!(says(&page(&mut app, Page::Agents), &none()));
     failing(&app, "token.list");
     changed(&mut app);
     let after = page(&mut app, Page::Agents);
-    assert!(!says(&after, "No agent can reach"), "{:?}", words(&after));
+    assert!(!says(&after, "No agent grant"), "{:?}", words(&after));
 }
 
 /// A service from before `remote`: what its lists say, never less, and worded as what may be.
@@ -179,8 +370,9 @@ fn an_older_service_is_read_carefully_and_no_grant_is_left_out() {
         old("s", json!({"sessions": ["s1"]})),
     ]));
     let all = words(&page(&mut app, Page::Agents));
-    let run = "May run any command, open panes, use forwards, and copy files";
-    let pods = "Kubernetes: may look at pods and logs, run commands in pods and forward their \
+    let run = "May run commands, open panes, open ssh sessions, use forwards, copy files, and \
+               change or remove hosts";
+    let pods = "Kubernetes: may list pods and look at logs, run commands in pods, forward pod \
                 ports, and open panes";
     assert_eq!(
         all,
@@ -189,10 +381,11 @@ fn an_older_service_is_read_carefully_and_no_grant_is_left_out() {
             "Every host and context, heading".to_owned(),
             format!("bot-free, {run} \u{b7} {pods}"),
             "orders-db, heading".to_owned(),
-            "bot-h, May run any command as ops".to_owned(),
+            "bot-h, May run commands as ops".to_owned(),
             "Kubernetes: dev, heading".to_owned(),
-            "bot-k, May look at pods and logs".to_owned(),
+            "bot-k, May list pods and look at logs".to_owned(),
             PANES.to_owned(),
+            ELSEWHERE.to_owned(),
         ]
     );
 }
@@ -230,10 +423,12 @@ fn stopping_a_grant_removes_every_row_it_has() {
     answered(&mut app, "token.revoke", &json!({"revoked": "two"}));
     let after = page(&mut app, Page::Agents);
     assert_eq!(after.iter().flat_map(|l| &l.controls).count(), 0);
-    assert!(says(&after, NONE));
+    assert!(says(&after, &none()));
 }
 
-const PANES: &str = "An agent that can type in a pane can also type in an ssh open there.";
+const PANES: &str = "An agent that can type in a pane can also type in an ssh open there, \
+                     unless the pane is protected.";
+const ELSEWHERE: &str = "Access given on another computer is not listed here.";
 
 /// One protected and one plain host, and the labels as read.
 fn guarded(tokens: Value, protection: bool) -> App {
@@ -263,9 +458,9 @@ fn a_grant_without_protected_says_what_is_not_allowed_there() {
         grant
     };
     let mut copies = plain("copy", "listed", "none", json!({"hosts": ["h1"]}));
-    copies["remote"]["host_families"] = json!(["copy"]);
+    copies["remote"]["host_can"] = json!(["copy"]);
     let mut forwards = plain("fwd", "listed", "none", json!({"hosts": ["h1"]}));
-    forwards["remote"]["host_families"] = json!(["open_pane", "forward"]);
+    forwards["remote"]["host_can"] = json!(["open_pane", "forward"]);
     let tokens = json!([
         plain("all", "all", "all", json!({})),
         plain("hosts", "all", "none", json!({})),
@@ -338,7 +533,15 @@ fn a_grant_without_protected_says_what_is_not_allowed_there() {
         .remove("connections.environments");
     let all = shown(&page(&mut app, Page::Agents));
     let said = all.iter().filter(|w| w.contains("Protected")).count();
-    assert_eq!(said, 2, "h1's own rows only, as host.list says: {all:?}");
+    let unread = all
+        .iter()
+        .filter(|w| w.contains("Protected limits not read"))
+        .count();
+    assert_eq!(
+        (said - unread, unread),
+        (2, 4),
+        "h1's own rows as host.list says; all, hosts and contexts unread: {all:?}"
+    );
     // The switch changed elsewhere: it is read again.
     app.cx.pages.0.borrow_mut().stale = false;
     super::super::core_event(
@@ -358,12 +561,12 @@ fn the_page_says_that_typing_in_a_pane_reaches_an_ssh_there() {
             page(&mut app, Page::Agents),
             tab(&mut app, "h2", Tab::Agents),
         ] {
-            let last = lines.last().expect("a line");
-            assert_eq!(last.words(), PANES);
-            assert!(last.controls.is_empty());
+            let end = &lines[lines.len() - 2..];
+            assert_eq!(words(end), last());
+            assert!(end.iter().all(|l| l.controls.is_empty()));
         }
         let spoken = accessible(&app, Page::Agents);
-        assert_eq!(spoken.last().expect("spoken").1, PANES);
+        assert_eq!(spoken.last().expect("spoken").1, ELSEWHERE);
     }
     let mut app = with(json!([]));
     failing(&app, "token.list");

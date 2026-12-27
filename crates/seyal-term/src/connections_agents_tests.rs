@@ -4,9 +4,9 @@ use serde_json::json;
 const NOW: u64 = 1_000_000;
 
 fn list() -> Value {
-    let remote = |hosts: &str, families: &[&str]| {
-        json!({"hosts": hosts, "kube_contexts": "none", "host_families": families,
-            "kube_families": [], "host_connects": true})
+    let remote = |hosts: &str, can: &[&str]| {
+        json!({"hosts": hosts, "kube_contexts": "none", "host_can": can,
+            "kube_can": [], "destination_can": [], "destinations": []})
     };
     let all = ["exec", "open_pane", "forward", "copy"];
     json!([
@@ -34,7 +34,7 @@ fn rows_are_the_live_grants_reaching_the_host_with_what_they_may_do_and_for_how_
     assert_eq!(rows[0].label, "deploy bot");
     assert_eq!(
         rows[0].detail,
-        "Can run any command as me, and use forwards \u{b7} allowed on Protected \u{b7} 2 h left"
+        "Can run commands as me, and use forwards \u{b7} allowed on Protected \u{b7} 2 h left"
     );
     assert!(rows[1].detail.ends_with("1 min left"), "{rows:?}");
     assert!(rows[2].detail.contains("every host"), "{rows:?}");
@@ -70,9 +70,16 @@ fn grant_text_is_cleaned_for_drawing_and_stopped_by_its_exact_id() {
 fn names_that_differ_only_in_case_are_different_hosts_and_contexts() {
     let list = json!([{"token_id":"t1","label":"a","hosts":["H1"],"kube_contexts":["Dev","dev"],
         "active":true,"remote":{"hosts":"listed","kube_contexts":"listed",
-        "host_families":["exec"],"kube_families":["kube.read"],"host_connects":true}}]);
+        "host_can":["exec"],"kube_can":["pods"],"destination_can":[],"destinations":[]}}]);
     assert_eq!(count_for(&list, "h1"), 0);
-    let groups = page_groups(&list, &[("h1", "web", "", false)], None, false, NOW);
+    let web = Saved {
+        id: "h1",
+        label: "web",
+        user: "",
+        address: "web.example",
+        protected: false,
+    };
+    let groups = page_groups(&list, &[web], None, false, NOW);
     let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
     assert_eq!(
         titles,

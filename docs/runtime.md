@@ -218,13 +218,15 @@ Only ssh's own failure counts: exit status 255, or the process ended by a signal
 
 ## What a grant reaches
 
-**Not in release 2026.12.16.** `token.list` gives each grant a `remote` field: `{hosts, kube_contexts, host_families, kube_families, host_connects}`.
+**Not in release 2026.12.16.** `token.list` gives each grant a `remote` field: `{hosts, kube_contexts, host_can, kube_can, destination_can, destinations}`.
 
-- `hosts` and `kube_contexts`: `all` (also a host or context the grant does not name), `listed` (only those it names) or `none`.
-- `host_families` and `kube_families`: each action family with at least one action the grant may call on a host or a context (`exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec`). Empty for a grant that may only look.
-- `host_connects`: it may check, connect or disconnect a host, or close a forward. A grant whose families allow contexts only may still do this on hosts.
+- `hosts` and `kube_contexts`: `all` (also a host or context the grant does not name), `listed` (only those it names) or `none`. Looking counts.
+- `host_can`, on a saved host: `exec` (`host.exec`, `host.api`), `open_pane` (`remote.open_session`), `forward` (`forward.open`, `forward.socket`), `copy` (`host.copy_to`, `host.copy_from`), `connect` (`host.connect`, `host.check`), `edit` (`host.edit`, `host.remove`).
+- `kube_can`, in a context: `pods` (`kube.pods`), `logs` (`kube.logs_pane`), `exec` (`kube.exec_pane`), `port_forward`, `open_pane` (`kube.open_pane`).
+- `destination_can`, on an ssh destination: `exec` (`remote.exec`), `open_pane` (`remote.session`), `files` (`remote.read_file`, `remote.write_file`).
+- `destinations`: the entries of the grant's host list that are ssh destinations, each `{to, host_ids}`; `host_ids` are the saved hosts it is, matched as protected targets are.
 
-It is worked out by the authorization check every call goes through, for the caller the grant makes. A revoked, expired or otherwise unusable grant reaches `none`. Protected targets still need a grant that includes them. Typing into a pane that is already connected to a host is not a host action: the grant's sessions, panes and scopes decide it.
+A word is listed when a call of one of its actions would be let through: by the authorization check every call goes through, for the caller the grant makes, for the action and for every step it composes, and by the handler's own rule where it has one (`remote.open_session` takes only a grant issued for that one action, with the saved host and the pane). The actions that open a Kubernetes pane also split a pane or open a tab, then focus the new pane, which a grant limited to sessions, panes, hosts or contexts may not do: such a call is refused before any pane is made. A revoked, expired or otherwise unusable grant reaches `none`. Protected targets still need a grant that includes them. Typing into a pane that is already connected to a host is not a host action: the grant's sessions, panes and scopes decide it. `token.list` answers for this computer's grants only.
 
 ## Kubernetes contexts
 

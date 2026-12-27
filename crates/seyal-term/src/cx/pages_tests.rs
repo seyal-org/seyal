@@ -108,8 +108,8 @@ fn grants() -> Value {
     json!([{"token_id": "t1", "label": "deploy-bot", "active": true, "hosts": ["h1"],
         "families": ["exec", "forward"], "protected": true, "expires": later,
         "remote": {"hosts": "listed", "kube_contexts": "none",
-            "host_families": ["exec", "forward"], "kube_families": [],
-            "host_connects": true}}])
+            "host_can": ["exec", "forward", "connect"], "kube_can": [],
+            "destination_can": [], "destinations": []}}])
 }
 
 fn stub() -> Stub {
@@ -214,7 +214,14 @@ fn a_page_lists_every_host_and_a_tab_only_its_own() {
     assert!(none[0].starts_with(NO_FORWARDS), "{none:?}");
     assert_eq!(
         words(&tab(&mut app, "h2", Tab::Agents)),
-        [NO_AGENT.to_owned(), PANES_TOO.to_owned()]
+        [
+            format!(
+                "{NO_AGENT} on {} can reach this host.",
+                crate::app::cx::forward_form::this_machine_inside()
+            ),
+            PANES_TOO.to_owned(),
+            ELSEWHERE.to_owned()
+        ]
     );
 }
 
@@ -733,7 +740,7 @@ fn export_copies_every_page_as_json_lines() {
 fn agent_rows_say_what_the_grant_may_do_and_stop_access_asks() {
     let mut app = app();
     let all = words(&page(&mut app, Page::Agents));
-    let row = "deploy-bot, Can run any command as ops, and use forwards \u{b7} allowed on \
+    let row = "deploy-bot, Can run commands as ops, and use forwards \u{b7} allowed on \
                Protected \u{b7} 48 min left";
     assert!(all.contains(&row.to_owned()), "{all:?}");
     assert!(!all.iter().any(|w| w.contains("Give Access")));
@@ -944,11 +951,8 @@ fn agent_access_never_says_nobody_can_reach_the_hosts_when_it_could_not_read() {
         &shown,
         "Could not read what agents can reach: the service is busy"
     ));
-    assert!(!says(&shown, "No agent can reach"));
-    assert!(!says(
-        &tab(&mut app, "h2", Tab::Agents),
-        "No agent can reach"
-    ));
+    assert!(!says(&shown, "No agent grant"));
+    assert!(!says(&tab(&mut app, "h2", Tab::Agents), "No agent grant"));
     // It is read again once due, and then what Core says is shown.
     let stub = app.cx.pages.0.borrow_mut().stub.as_mut().map(|stub| {
         stub.replies.insert("token.list".into(), Ok(grants()));
