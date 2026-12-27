@@ -165,6 +165,20 @@ The build also fetches the terminal engine's source and packages (`scripts/engin
 
 The site in `website/` is a Next.js static export (`website/README.md`); the docs sources stay in `website/src/content/docs/`. `make docs-check` runs the whole static gate, `make site-blog-check` repeats it with the optional blog switched on, and `make site-e2e` and `make site-quality` run the browser and visual checks. The site in `website/` describes one released artifact, so verify it against that artifact. `make verify-release-docs RELEASE=2026.12.16 APP=/path/Seyal.app ZIP=/path/archive.zip SHA256=<hex>` runs `scripts/verify-release-quickstart.py`: it checks the archive digest and bundle version, replays the quick start against the app with a private `HOME` and synthetic fixtures (add `VERIFY_FLAGS=--window` for the real window, `--ui` for scripted key chords on a GPU), and checks that every action, setting and command the pages name exists in that release. It installs and removes nothing. `python3 -I scripts/verify-release-quickstart.py --release R --self-test --sha256 <hex>` proves the static checks fail on broken pages. `make docs-check` is the pull-request gate (CI job `docs`): it takes the release and digest the pages claim, runs the static checks and their self-test, builds the site from the committed lockfile, and checks every rendered link, anchor, image alt text, title, `lang` and single `h1` (`scripts/check-site-links.mjs`, which also has a self-test and rejects a lockfile entry without an integrity hash). `.github/workflows/release-docs-verify.yml` is run by a maintainer (workflow dispatch with the tag) after a release is published: it checks the default branch's pages against that release's archive (an archive digest cannot be written into the commit that produces it, and a release published with the workflow token cannot trigger another workflow). A red run means the pages do not yet describe that release. Rendered review (390, 768 and 1440 px, both themes) and independent review stay manual: [website/README.md](../website/README.md).
 
+## Issue reconciliation
+
+At pickup, check the issue's current owner and assign the agreed developer if permitted. AI-assisted work needs an accountable human owner. Contributors without assignment permissions can ask a maintainer for help and continue authorized work.
+
+Before merge, the author maps acceptance criteria to the diff and tests. Use `Closes #NUMBER` for full completion and `Refs #NUMBER` for partial work, recording remaining criteria on the issue. For partial work, avoid closing keywords in commit messages and avoid manually linking the issue in GitHub's Development sidebar, since either can close it on merge. The reviewer checks ownership, links and evidence. Update `docs/status.md` when product status changes.
+
+After merge, maintainers verify linked and related issues potentially satisfied by the change against the merged revision. At existing milestone close, check open issues against current main and tests for completion by other PRs. Close only fully satisfied issues and link evidence; update partially satisfied issues with remaining work. No new tracking system or CI gate is required.
+
+## Delivery feedback at milestone close
+
+PR authors may record an actionable lesson or follow-up in the [PR template](../.github/pull_request_template.md). At the existing milestone close, maintainers scan these notes for recurring lessons, link follow-up issues where action is needed, and record the links in the milestone discussion. Keep the notes brief and skip them when there is nothing actionable.
+
+AI usage estimates are optional. When useful, attribute an estimate to the change, state the units and source or method, and describe uncertainty. Omit prompts, credentials and private data. No AI tools, telemetry or cost reporting are required. Estimates are not a basis for ranking contributors.
+
 ## Review the boundaries the change touches
 
 | Boundary | Evidence to look for |
