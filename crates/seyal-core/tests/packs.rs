@@ -284,6 +284,9 @@ fn mcp_lists_no_tool_of_an_off_pack_and_a_direct_call_is_refused() {
 const ADDED_SINCE: &[(&str, &str, &str)] = &[
     // A host action needs a host to be available (#555).
     ("actions.search", "task?}", "task?, host_id?}"),
+    // An explicit test asks afresh, and the rules of every host are read at once (#555).
+    ("host.check", "timeout_ms?}", "timeout_ms?, force?:bool}"),
+    ("forward.rule_list", "{host_id}", "{host_id?}"),
     ("tab.create", "cwd?}", "cwd?, env?:object}"),
     (
         "core.restrict",
