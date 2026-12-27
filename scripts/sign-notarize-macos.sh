@@ -2,12 +2,13 @@
 # Sign and notarize the built release on an ephemeral macOS runner.
 set -euo pipefail
 : "${APPLE_CERTIFICATE_P12_BASE64:?missing certificate}"
-: "${APPLE_CERTIFICATE_PASSWORD:?missing certificate password}"
+: "${APPLE_CERTIFICATE_PASSWORD?missing certificate password variable}"
 : "${APPLE_TEAM_ID:?missing team ID}"
 : "${APPLE_ID:?missing Apple ID}"
 : "${APPLE_APP_SPECIFIC_PASSWORD:?missing notarization password}"
 : "${RELEASE_VERSION:?missing release version}"
 : "${CASK_CHANNEL:?missing channel}"
+umask 077
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/seyal-sign.XXXXXX")
 keychain="$work/signing.keychain-db"
 cleanup() {
@@ -15,23 +16,32 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
+keychain_step() {
+  local label=$1
+  shift
+  echo "Keychain step: $label"
+  if ! "$@"; then
+    echo "::error::Keychain step failed: $label"
+    exit 1
+  fi
+}
 keychain_password=$(openssl rand -hex 32)
-security create-keychain -p "$keychain_password" "$keychain"
-security set-keychain-settings -lut 21600 "$keychain"
-security unlock-keychain -p "$keychain_password" "$keychain"
+keychain_step "create temporary keychain" security create-keychain -p "$keychain_password" "$keychain"
+keychain_step "set keychain timeout" security set-keychain-settings -lut 21600 "$keychain"
+keychain_step "unlock temporary keychain" security unlock-keychain -p "$keychain_password" "$keychain"
 python3 -I -c 'import base64,os,sys; sys.stdout.buffer.write(base64.b64decode(os.environ["APPLE_CERTIFICATE_P12_BASE64"], validate=True))' > "$work/identity.p12"
 chmod 600 "$work/identity.p12"
-security import "$work/identity.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
+keychain_step "import PKCS12 identity" security import "$work/identity.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security >/dev/null
 rm "$work/identity.p12"
-security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
 # Fresh runners may lack the Developer ID G2 intermediate.
 curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$work/developer-id-g2.cer"
-security import "$work/developer-id-g2.cer" -k "$keychain" >/dev/null
+keychain_step "import Developer ID intermediate" security import "$work/developer-id-g2.cer" -k "$keychain" >/dev/null
 identity=$(security find-identity -v -p codesigning "$keychain" | awk -v team="($APPLE_TEAM_ID)" '/Developer ID Application:/ && index($0, team) {print $2}')
 if [[ ! "$identity" =~ ^[0-9A-Fa-f]{40}$ ]]; then
   echo "::error::Expected exactly one valid Developer ID Application identity for the configured team."
   exit 1
 fi
+keychain_step "configure signing key permissions" security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
 archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
 ditto -x -k "dist/$archive" "$work"
 app="$work/Seyal.app"
