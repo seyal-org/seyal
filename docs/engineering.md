@@ -171,7 +171,7 @@ At pickup, check the issue's current owner and assign the agreed developer if pe
 
 Before merge, the author maps acceptance criteria to the diff and tests. Use `Closes #NUMBER` for full completion and `Refs #NUMBER` for partial work, recording remaining criteria on the issue. The reviewer checks ownership, links and evidence. Update `docs/status.md` when product status changes.
 
-After merge, maintainers verify the linked issues against the merged revision. At existing milestone close, check open issues against current main and tests for completion by other PRs. Close only fully satisfied issues and link evidence; update partially satisfied issues with remaining work. No new tracking system or CI gate is required.
+After merge, maintainers verify linked and related issues potentially satisfied by the change against the merged revision. At existing milestone close, check open issues against current main and tests for completion by other PRs. Close only fully satisfied issues and link evidence; update partially satisfied issues with remaining work. No new tracking system or CI gate is required.
 
 ## Delivery feedback at milestone close
 
