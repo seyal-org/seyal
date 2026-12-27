@@ -33,9 +33,18 @@ python3 -I -c 'import base64,os,sys; sys.stdout.buffer.write(base64.b64decode(os
 chmod 600 "$work/identity.p12"
 keychain_step "import PKCS12 identity" security import "$work/identity.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
 rm "$work/identity.p12"
-# Fresh runners may lack the Developer ID G2 intermediate.
+# The PKCS12 may already include the Developer ID G2 intermediate.
 curl --fail --silent --show-error --location https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer -o "$work/developer-id-g2.cer"
-keychain_step "import Developer ID intermediate" security import "$work/developer-id-g2.cer" -k "$keychain"
+openssl x509 -inform DER -in "$work/developer-id-g2.cer" -noout >/dev/null
+intermediate_sha256=$(shasum -a 256 "$work/developer-id-g2.cer" | awk '{print $1}')
+if security find-certificate -a -Z "$keychain" | awk -v digest="$intermediate_sha256" '
+  $1 == "SHA-256" && $2 == "hash:" && tolower($3) == digest { found = 1 }
+  END { exit !found }
+'; then
+  echo "Keychain step: Developer ID intermediate already present"
+else
+  keychain_step "import Developer ID intermediate" security import "$work/developer-id-g2.cer" -k "$keychain"
+fi
 echo "Keychain step: verify Developer ID signing identity"
 if ! identities=$(security find-identity -v -p codesigning "$keychain"); then
   echo "::error::Could not enumerate signing identities in the temporary keychain."
