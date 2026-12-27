@@ -189,9 +189,9 @@ pub struct Runtime {
     #[cfg(test)]
     save_entered: std::sync::atomic::AtomicBool,
     #[cfg(test)]
-    pub(crate) agent_start_after_place: Mutex<Option<Arc<dyn Fn(&str) + Send + Sync>>>,
+    pub(crate) agent_start_after_place: Mutex<Option<idle_tests::AgentStartAfterPlace>>,
     #[cfg(test)]
-    pub(crate) agent_detect_after_insert: Mutex<Option<Arc<dyn Fn(&str, &str) + Send + Sync>>>,
+    pub(crate) agent_detect_after_insert: Mutex<Option<idle_tests::AgentDetectAfterInsert>>,
     #[cfg(test)]
     pub(crate) pane_report_after_identity: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,

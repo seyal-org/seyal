@@ -10,6 +10,9 @@ use super::Runtime;
 use crate::agents::discover::COMM_READS;
 use crate::sync::LockExt;
 
+pub(crate) type AgentStartAfterPlace = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+pub(crate) type AgentDetectAfterInsert = std::sync::Arc<dyn Fn(&str, &str) + Send + Sync>;
+
 fn sweep(rt: &Runtime) {
     *rt.last_auto_detect.locked() = Instant::now() - Duration::from_secs(60);
     rt.sweep_auto_detect();
