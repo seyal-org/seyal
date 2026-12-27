@@ -136,19 +136,32 @@ mod tests {
             )
             .unwrap();
         };
+        // `cat` prints the file as soon as it starts, then stays until it is told to end: macOS can
+        // drop what a program printed last when it ends before that was read.
+        let file = d.join("marker");
+        let argv = ["cat", file.to_str().unwrap(), "-"].map(str::to_owned);
         for n in 0..200 {
             ended(&session);
             let marker = format!("fresh-{n}-end");
-            let argv = vec!["printf".to_owned(), format!("{marker}\\n")];
+            std::fs::write(&file, format!("{marker}\n")).unwrap();
             let (new, _) = r
                 .reopen_in_pane(pane, &session, &argv, SessMeta::default())
                 .unwrap();
-            ended(&new);
+            r.call(
+                "session.wait",
+                json!({"session": new, "contains": marker, "timeout_ms": 20000}),
+            )
+            .unwrap();
             let read = r.call("session.read", json!({"session": new})).unwrap();
             let text = read["text"].as_str().unwrap();
             let line = text.rfind("— reconnected ").unwrap();
             let at = text.find(&marker).unwrap_or_else(|| panic!("{n}: {text}"));
             assert!(line < at, "{n}: {text}");
+            r.call(
+                "session.send_key",
+                json!({"session": new, "key": "d", "ctrl": true}),
+            )
+            .unwrap();
             session = new;
         }
     }
