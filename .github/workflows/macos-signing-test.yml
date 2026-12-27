@@ -1,0 +1,139 @@
+name: macOS signing test
+# Manual, isolated test. No normal release, tap update, website deployment or full build.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: macos-signing-test
+  cancel-in-progress: false
+
+env:
+  SOURCE_TAG: v0.0.1-beta.3
+  SOURCE_COMMIT: 8d2728f8587ae763971d8048e95ef19b421e0d9c
+  SOURCE_SHA256: 26b1b95b2e92f2d827c09c16909ed52b1e0eed362e7df8312482c651716ce0d3
+  RELEASE_VERSION: 0.0.1-beta.3
+  CASK_CHANNEL: beta
+  GH_REPO: ${{ github.repository }}
+
+jobs:
+  sign-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-15
+    environment: macos-signing
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Reuse the checksum-pinned published beta archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(uname -m)" = arm64
+          archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
+          mkdir -p dist
+          gh release download "$SOURCE_TAG" --pattern "$archive" --dir dist
+          printf '%s  %s\n' "$SOURCE_SHA256" "dist/$archive" | shasum -a 256 -c
+
+          # The old beta predates the nested service. Recreate today's helper layout
+          # with the existing executable, so the test covers nested signing without a build.
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          ditto -x -k "dist/$archive" "$work"
+          app="$work/Seyal.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" = dev.seyal.term
+          test "$(lipo -archs "$app/Contents/MacOS/seyal-term")" = arm64
+          test "$(lipo -archs "$app/Contents/MacOS/seyalctl")" = arm64
+          helper="$app/Contents/Helpers/SeyalService.app"
+          if [ ! -d "$helper" ]; then
+            mkdir -p "$helper/Contents/MacOS"
+            cp "$app/Contents/MacOS/seyal-term" "$helper/Contents/MacOS/seyal-term-service"
+            ln -s ../../../../MacOS/seyalctl "$helper/Contents/MacOS/seyalctl"
+            ln -s ../../../../MacOS/seyal-term "$helper/Contents/MacOS/seyal-term"
+            python3 -I - "$helper/Contents/Info.plist" "$RELEASE_VERSION" <<'PY'
+          import plistlib
+          import sys
+
+          with open(sys.argv[1], "wb") as out:
+              plistlib.dump({
+                  "CFBundleName": "Seyal Service",
+                  "CFBundleIdentifier": "dev.seyal.term.service",
+                  "CFBundleExecutable": "seyal-term-service",
+                  "CFBundlePackageType": "APPL",
+                  "CFBundleShortVersionString": sys.argv[2],
+                  "CFBundleVersion": sys.argv[2],
+                  "LSMinimumSystemVersion": "12.0",
+                  "LSUIElement": True,
+              }, out)
+          PY
+          fi
+          test -x "$helper/Contents/MacOS/seyal-term-service"
+          rm "dist/$archive"
+          ditto -c -k --keepParent "$app" "dist/$archive"
+
+      - name: Test signing, notarization, stapling and Gatekeeper
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ vars.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash scripts/sign-notarize-macos-test.sh
+
+      - name: Retain the verified test files
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-signing-test
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  publish-test:
+    needs: sign-test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-signing-test
+          path: dist
+      - name: Verify signed archive and generated cask
+        run: |
+          (cd dist && shasum -a 256 -c SHA256SUMS)
+          python3 -I scripts/homebrew-cask.py "dist/Seyal-$RELEASE_VERSION-darwin-arm64.app.zip" \
+            --channel "$CASK_CHANNEL" | cmp - dist/seyal.rb
+      - name: Check tap permissions without writing
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          test -n "$GH_TOKEN"
+          test "$(gh api repos/seyal-org/homebrew-tap --jq .permissions.push)" = true
+      - name: Upload to a uniquely named test draft and verify download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="signing-test-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          archive="Seyal-$RELEASE_VERSION-darwin-arm64.app.zip"
+          url=$(gh release create "$tag" --draft --prerelease --target "$SOURCE_COMMIT" \
+            --title "Seyal signing test $GITHUB_RUN_ID (do not publish)" \
+            --notes "Internal signing fixture based on $SOURCE_TAG with a recreated helper layout. Do not publish or install from this draft." \
+            "dist/$archive" dist/SHA256SUMS dist/seyal.rb)
+          test "$(gh release view "$tag" --json isDraft --jq .isDraft)" = true
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          gh release download "$tag" --dir "$work" --pattern "$archive" --pattern SHA256SUMS --pattern seyal.rb
+          (cd "$work" && shasum -a 256 -c SHA256SUMS)
+          cmp "dist/$archive" "$work/$archive"
+          cmp dist/SHA256SUMS "$work/SHA256SUMS"
+          cmp dist/seyal.rb "$work/seyal.rb"
+          printf 'Draft upload and download verified. Draft: %s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
