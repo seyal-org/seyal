@@ -286,18 +286,21 @@ fn desktop_registration_projection_uses_custom_kinds_and_rejects_missing_data() 
         assert!(registered.contains(&format!("{} -- /bin/sh", seyal_client::channel::DIR)));
     }
 
-    let unavailable =
-        ensure_registered_from_projection(&json!({"kinds": {}}), vec![], "").unwrap_err();
+    let unavailable = ensure_registered_from_projection(&json!({"kinds": {}}), vec![], "")
+        .unwrap_err()
+        .to_string();
     assert!(unavailable.contains("unavailable or invalid"));
-    let missing_kinds =
-        ensure_registered_from_projection(&json!({"version": 1}), vec![], "").unwrap_err();
+    let missing_kinds = ensure_registered_from_projection(&json!({"version": 1}), vec![], "")
+        .unwrap_err()
+        .to_string();
     assert!(missing_kinds.contains("unavailable or invalid"));
     let before_codex = std::fs::read_to_string(&codex_state).unwrap();
     let before_zeta = std::fs::read_to_string(&zeta_state).unwrap();
     let mut unsupported = projection.clone();
     unsupported["version"] = json!(99);
-    let invalid =
-        ensure_registered_from_projection(&unsupported, vec!["/bin/sh".into()], "").unwrap_err();
+    let invalid = ensure_registered_from_projection(&unsupported, vec!["/bin/sh".into()], "")
+        .unwrap_err()
+        .to_string();
     assert!(invalid.contains("invalid"));
     assert_eq!(std::fs::read_to_string(&codex_state).unwrap(), before_codex);
     assert_eq!(std::fs::read_to_string(&zeta_state).unwrap(), before_zeta);
