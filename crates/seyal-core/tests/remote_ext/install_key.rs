@@ -33,7 +33,8 @@ fn fake_copy_id(d: &std::path::Path) -> (PathBuf, PathBuf) {
     std::fs::write(
         &tool,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nsleep 30\n",
+            // Renamed into place: the marker is complete as soon as it is there.
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{0}.part'\nmv '{0}.part' '{0}'\nsleep 30\n",
             marker.display()
         ),
     )

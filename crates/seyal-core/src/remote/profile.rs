@@ -257,6 +257,15 @@ pub fn patch(p: &mut Profile, fields: &Value) -> Result<(), String> {
     let before_host = p.host.clone();
     let obj = fields.as_object().ok_or("params must be an object")?;
     for (k, v) in obj {
+        // Refused as given, before anything is trimmed or cut; the message repeats nothing.
+        let texts = v.as_array().map_or(std::slice::from_ref(v), Vec::as_slice);
+        if texts
+            .iter()
+            .filter_map(Value::as_str)
+            .any(|t| t.chars().any(super::ssh_text::is_hidden))
+        {
+            return Err(super::ssh_text::HIDDEN.into());
+        }
         let text = || v.as_str().map(str::to_string);
         let opt = |v: &Value| -> Result<Option<String>, String> {
             if v.is_null() {

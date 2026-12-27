@@ -249,6 +249,8 @@ pub struct Fault {
 
 #[derive(Clone, Debug, Default)]
 pub struct SessMeta {
+    /// The line a reconnect wrote above this session's own output.
+    pub reconnect_line: Option<String>,
     /// `restored` (cold restart) or `resumed` (explicit request); absent means created.
     pub origin: Option<&'static str>,
     pub note: Option<String>,

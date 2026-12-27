@@ -2,9 +2,9 @@
 //! (`remote.reopen_session`). Nothing is typed into it.
 
 use crate::persistence::restore::replay_lines;
+use crate::runtime::Runtime;
 use crate::runtime::sessions::Replacing;
 use crate::runtime::state::SessMeta;
-use crate::runtime::{Runtime, err};
 
 impl Runtime {
     /// Starts `argv` in `pane`, whose session `old` has ended, and ends `old`. Returns the new
@@ -26,6 +26,9 @@ impl Runtime {
             label: o.label.clone(),
             endpoint: meta.host.clone().unwrap_or_default(),
         });
+        let line = format!("— reconnected {} —", local_time());
+        let mut meta = meta;
+        meta.reconnect_line = Some(line.clone());
         let session = self.new_session_replacing(
             argv,
             (screen.cols > 0).then_some(screen.cols),
@@ -33,47 +36,25 @@ impl Runtime {
             meta,
             Replacing {
                 old,
-                replay: shown_again(&lines, &local_time()),
+                replay: shown_again(&lines, &line),
+                pane,
+                environment,
+                saved_host: saved,
             },
         )?;
-        let replaced = {
-            let mut model = self.model.locked();
-            model
-                .panes
-                .iter_mut()
-                .find(|p| p.id == pane && p.session == old)
-                .map(|p| {
-                    p.session = session.clone();
-                    p.environment = environment;
-                    p.saved_host = saved;
-                })
-        };
-        if replaced.is_none() {
-            self.end_session(&session);
-            return Err(err("not_found", format!("no pane {pane}")));
-        }
-        self.end_session(old);
-        self.st
-            .revision
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        self.save_layout();
-        self.emit(
-            "layout.changed",
-            serde_json::json!({"action": "remote.reopen_session"}),
-        );
         Ok((session, lines.len()))
     }
 }
 
 /// The old output, dimmed and without its colours, and the line under it.
-fn shown_again(lines: &[String], time: &str) -> Vec<u8> {
+fn shown_again(lines: &[String], line: &str) -> Vec<u8> {
     let mut out = String::new();
     for l in lines {
         out.push_str("\x1b[2m");
         out.push_str(l);
         out.push_str("\x1b[0m\r\n");
     }
-    out.push_str(&format!("\x1b[7m— reconnected {time} —\x1b[0m\r\n"));
+    out.push_str(&format!("\x1b[7m{line}\x1b[0m\r\n"));
     out.into_bytes()
 }
 
@@ -164,5 +145,51 @@ mod tests {
             .unwrap();
             session = new;
         }
+    }
+
+    #[test]
+    fn a_reader_sees_the_old_session_or_the_new_one_never_a_detached_one() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let d = crate::test_support::unique_dir("reopen-atomic");
+        let r = crate::runtime::Runtime::with_state(Some(d.join("layout.json")));
+        let v = r
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "exit 0"]}))
+            .unwrap();
+        let pane = v["pane"].as_str().unwrap().to_owned();
+        let mut session = v["session"].as_str().unwrap().to_owned();
+        let done = std::sync::Arc::new(AtomicBool::new(false));
+        let reader = {
+            let (r, done) = (r.clone(), done.clone());
+            std::thread::spawn(move || {
+                while !done.load(Ordering::Relaxed) {
+                    // One reading of both tables, as a listing takes them.
+                    let sessions = r.sessions.locked();
+                    let model = r.model.locked();
+                    let bound: Vec<&String> = model.panes.iter().map(|p| &p.session).collect();
+                    let detached: Vec<&String> =
+                        sessions.keys().filter(|s| !bound.contains(s)).collect();
+                    let missing = bound.iter().any(|s| !sessions.contains_key(*s));
+                    assert!(detached.is_empty() && !missing, "{detached:?} {bound:?}");
+                    drop(model);
+                    drop(sessions);
+                    std::thread::yield_now();
+                }
+            })
+        };
+        for _ in 0..100 {
+            r.call(
+                "session.wait",
+                json!({"session": session, "until_exit": true, "timeout_ms": 20000}),
+            )
+            .unwrap();
+            let argv = vec!["true".to_owned()];
+            session = r
+                .reopen_in_pane(&pane, &session, &argv, SessMeta::default())
+                .unwrap()
+                .0;
+            assert!(!reader.is_finished(), "the reader saw a half state");
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join().unwrap();
     }
 }

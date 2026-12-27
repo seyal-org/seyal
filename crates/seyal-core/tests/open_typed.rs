@@ -466,3 +466,60 @@ fn read_address_starts_no_process() {
     thread::sleep(Duration::from_millis(200));
     assert!(runs("noproc.example").is_empty(), "ssh ran");
 }
+
+#[test]
+fn text_with_characters_that_cannot_be_seen_is_refused() {
+    let (r, _d) = runtime("hidden");
+    let (pane, _) = anchor(&r);
+    let host = ok(
+        &r,
+        "host.add",
+        json!({"label": "h", "host": "hidden.example"}),
+    )["host_id"]
+        .clone();
+    for c in [
+        '\u{7}', '\t', '\u{85}', '\u{ad}', '\u{61c}', '\u{180e}', '\u{200b}', '\u{202e}',
+        '\u{2028}', '\u{2029}', '\u{2060}', '\u{2066}', '\u{feff}',
+    ] {
+        let inside = format!("secretword{c}.example");
+        let at_end = format!("secretword.example{c}");
+        for text in [&inside, &at_end] {
+            // A tab at either end is only space around the text.
+            if c == '\t' && text == &at_end {
+                continue;
+            }
+            for (action, params) in [
+                ("host.read_address", json!({"text": text})),
+                (
+                    "remote.open_typed",
+                    json!({"text": text, "pane": pane, "placement": "split"}),
+                ),
+                ("host.add", json!({"label": "x", "host": text})),
+                ("host.add", json!({"label": text, "host": "x.example"})),
+                (
+                    "host.add",
+                    json!({"label": "x", "host": "x.example", "group": text}),
+                ),
+                (
+                    "host.add",
+                    json!({"label": "x", "host": "x.example", "tags": [text]}),
+                ),
+                ("host.edit", json!({"host_id": host, "label": text})),
+                ("host.edit", json!({"host_id": host, "user": text})),
+            ] {
+                let e = r.call(action, params).unwrap_err();
+                assert_eq!(e.code, "invalid_params", "{action} {c:?}: {}", e.message);
+                assert!(!e.message.contains("secretword"), "{}", e.message);
+            }
+        }
+    }
+    let hosts = ok(&r, "host.list", json!({}));
+    assert_eq!(hosts.as_array().unwrap().len(), 1, "{hosts}");
+    assert!(runs("secretword").is_empty());
+    // Space and line ends around a pasted address are only space.
+    ok(
+        &r,
+        "host.read_address",
+        json!({"text": " web.example \r\n"}),
+    );
+}

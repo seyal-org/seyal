@@ -629,3 +629,76 @@ fn only_a_person_may_write_the_export_to_a_file() {
     .unwrap();
     assert!(text["text"].as_str().unwrap().contains("Host x"));
 }
+
+/// 1,000 aliases and some over every limit, read a page at a time: every page fits one frame and
+/// together they name each alias once.
+#[test]
+fn a_compact_dry_run_pages_a_thousand_aliases_into_frames() {
+    let Some(_) = under_wrapper("a_compact_dry_run_pages_a_thousand_aliases_into_frames") else {
+        return;
+    };
+    let (r, d) = rt("compact");
+    let long_alias = "a".repeat(600);
+    let widest = "w".repeat(255);
+    let mut config = format!(
+        "Host {long_alias}\n  HostName long.example\nHost deep\n  HostName {}\nHost {widest}\n  User {}\n",
+        "h".repeat(9000),
+        "u".repeat(9000),
+    );
+    // Host names near the limit: the page's bytes end it before the row count does.
+    let pad = "p".repeat(230);
+    for n in 0..1000 {
+        config.push_str(&format!(
+            "Host n{n:04}\n  HostName n{n:04}.{pad}.example\n  Port 2200\n  User ops\n"
+        ));
+    }
+    let path = d.join("config");
+    std::fs::write(&path, config).unwrap();
+    let path = path.to_str().unwrap();
+    let mut after = Value::Null;
+    let mut seen: Vec<Value> = Vec::new();
+    let mut pages = 0;
+    loop {
+        let mut p = json!({"path": path, "compact": true, "limit": 256});
+        if !after.is_null() {
+            p["after"] = after.clone();
+        }
+        let page = ok(&r, "host.import_ssh_config", p);
+        assert!(
+            page.to_string().len() < 60 * 1024,
+            "{}",
+            page.to_string().len()
+        );
+        assert_eq!(page["path"], path);
+        assert_eq!(page["total"], 1002);
+        // The alias no host could be saved under is counted, not listed.
+        assert_eq!(page["skipped_patterns"], 1);
+        seen.extend(page["candidates"].as_array().unwrap().clone());
+        pages += 1;
+        after = page["next"].clone();
+        if after.is_null() {
+            break;
+        }
+        assert!(pages < 1002);
+    }
+    assert!(pages > 8, "{pages}");
+    assert_eq!(seen.len(), 1002);
+    let row = &seen[2 + 7];
+    assert_eq!(
+        *row,
+        json!({"alias": "n0007", "status": "new", "effective":
+            {"hostname": format!("n0007.{pad}.example"), "user": "ops", "port": 2200, "proxy_jump": null}})
+    );
+    // Over a limit: said, not passed on as if it were whole.
+    for over in &seen[..2] {
+        assert_eq!(over["status"], "skipped", "{over}");
+        assert!(over["reason"].is_string() && over.get("effective").is_none());
+    }
+    let refused = r
+        .call(
+            "host.import_ssh_config",
+            json!({"path": path, "compact": true, "confirm": true, "select": ["n0001"]}),
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, "invalid_params");
+}

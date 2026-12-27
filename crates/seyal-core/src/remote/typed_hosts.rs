@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use super::list_file::ListFile;
-use super::ssh_text::{Destination, plain_name};
+use super::ssh_text::{Destination, written_name};
 use crate::proto::ErrorBody;
 use crate::runtime::{CallResult, Runtime, err};
 use crate::security::token;
@@ -73,7 +73,7 @@ pub(crate) fn valid_path(p: &str) -> bool {
 }
 
 pub(crate) fn valid_host(h: &str) -> bool {
-    !h.starts_with('-') && plain_name(h).as_deref() == Some(h)
+    !h.starts_with('-') && written_name(h).is_some()
 }
 
 impl Route {

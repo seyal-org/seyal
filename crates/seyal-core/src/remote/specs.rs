@@ -123,7 +123,7 @@ pub const SPECS: &[ActionSpec] = &[
         "host.check",
         "Host setup check: reachability, authentication, host trust, remote seyald and protocol compatibility. Installs nothing. Logs in to the host with the person's ssh identity, so it needs control",
         "control",
-        "{host_id, timeout_ms?}",
+        "{host_id, timeout_ms?, force?:bool}",
     ),
     spec(
         "host.exec",
@@ -175,9 +175,9 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "forward.rule_list",
-        "A host's saved forward rules with their state: open (forward_id), failed (last_error) or closed (no network access)",
+        "Saved forward rules with their state: open (forward_id), failed (last_error) or closed (no network access). One host's, or every host's without host_id",
         "read",
-        "{host_id}",
+        "{host_id?}",
     ),
     spec(
         "forward.socket",
@@ -239,7 +239,7 @@ pub const SPECS: &[ActionSpec] = &[
         "host.import_ssh_config",
         "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group",
         "control",
-        "{path?, select?:[alias], confirm?:bool, group?}",
+        "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, limit?}",
     ),
     spec(
         "host.export_ssh_config",

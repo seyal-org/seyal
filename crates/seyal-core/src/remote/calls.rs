@@ -169,7 +169,7 @@ impl Runtime {
                 self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
                 let to = dur(&p, 20_000);
                 let stop = || attempt.cancelled();
-                if prof.managed_control && self.master_alive(&prof) {
+                if prof.managed_control && self.master_alive_unless(&prof, &stop) {
                     if !attempt.mark_up() {
                         return Err(attempt.abandon(&prof));
                     }
@@ -180,6 +180,9 @@ impl Runtime {
                         return Err(attempt.abandon(&prof));
                     }
                     return Ok(v);
+                }
+                if attempt.cancelled() {
+                    return Err(attempt.abandon(&prof));
                 }
                 self.grant_kind_admit("host")?;
                 self.note_remote_activity("connection", m, &prof.id);

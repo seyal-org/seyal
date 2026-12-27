@@ -87,7 +87,12 @@ fn forwards_run(host: &str) -> usize {
 }
 
 fn gone(pid: u32) -> bool {
-    !Path::new(&format!("/proc/{pid}")).exists()
+    // Listed by `ps`, on Linux and macOS alike, until it has been reaped.
+    let out = std::process::Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "pid="])
+        .output()
+        .expect("ps runs");
+    out.stdout.iter().all(u8::is_ascii_whitespace)
 }
 
 /// `stop` while ssh waits at `name`: the ssh ends without being released.
@@ -196,4 +201,9 @@ fn a_success_that_races_the_cancel_does_not_connect() {
         }
         assert_not_connected(&r, &id, &host);
     }
+}
+
+#[test]
+fn cancel_reaches_the_first_look_for_an_open_connection() {
+    cancelled_by("probe.a", "host.disconnect", |id| json!({"host_id": id}));
 }

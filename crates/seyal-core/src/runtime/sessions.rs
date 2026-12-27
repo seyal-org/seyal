@@ -54,10 +54,14 @@ pub(crate) struct PlacedSession {
     pub tab: String,
 }
 
-/// The ended session a new one takes the place of, and what was on its screen.
+/// The ended session a new one takes the place of, in the pane that shows it: what was on its
+/// screen, and what the pane carries from now on.
 pub(crate) struct Replacing<'a> {
     pub old: &'a str,
     pub replay: Vec<u8>,
+    pub pane: &'a str,
+    pub environment: Option<String>,
+    pub saved_host: Option<crate::layout::SavedHost>,
 }
 
 impl Runtime {
@@ -337,9 +341,10 @@ impl Runtime {
         )
     }
 
-    /// A new session that takes the slot of one that has ended (`replacing`): at
-    /// `core.max_sessions` it needs no free one, and the ended session stays until this one is
-    /// published. The caller ends the old session.
+    /// A new session that takes the slot and the pane of one that has ended (`replacing`): at
+    /// `core.max_sessions` it needs no free one. Publishing it, giving it the pane and retiring
+    /// the ended session are one step under the same locks; a failure publishes nothing and
+    /// leaves the old session in place.
     pub(crate) fn new_session_replacing(
         &self,
         argv: &[String],
@@ -365,7 +370,6 @@ impl Runtime {
             None,
             Some(replacing),
         )?;
-        self.emit("session.created", json!({"session": id}));
         Ok(id)
     }
 
@@ -509,7 +513,11 @@ impl Runtime {
         let wake = self.session_wake.locked().clone();
         let bell = Arc::clone(&self.screens.bell);
         let cursor = self.cursor_default();
-        let (replaces, replay) = replacing.map_or((None, Vec::new()), |r| (Some(r.old), r.replay));
+        let (rebind, replay) = match replacing {
+            Some(r) => (Some((r.old, r.pane, r.environment, r.saved_host)), r.replay),
+            None => (None, Vec::new()),
+        };
+        let replaces = rebind.as_ref().map(|r| r.0);
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
         // waits for this start (see `pane_peer::Starting`).
         let _starting = self.starting.begin();
@@ -546,16 +554,15 @@ impl Runtime {
             crate::runtime::SessionStartCheckpoint::ProcessStarted,
             s.pids().0.and_then(|pid| i32::try_from(pid).ok()),
         );
-        let _late_dispatch = placement.as_ref().map(|_| self.defer_dispatch());
-        let layout_gate = placement.as_ref().map(|_| {
+        let edits_layout = placement.is_some() || rebind.is_some();
+        let _late_dispatch = edits_layout.then(|| self.defer_dispatch());
+        let layout_gate = edits_layout.then(|| {
             self.st
                 .gate
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
-        if placement.is_some()
-            && let Err(error) = self.refuse_layout_if_handed_off()
-        {
+        if edits_layout && let Err(error) = self.refuse_layout_if_handed_off() {
             drop(layout_gate);
             self.cleanup_unpublished_session(id, pane_token.as_deref());
             rejected_permit.dispose(s);
@@ -649,7 +656,7 @@ impl Runtime {
                 ));
             }
         }
-        let mut model = placement.as_ref().map(|_| self.model.locked());
+        let mut model = edits_layout.then(|| self.model.locked());
         let placement_commit = match (placement.as_ref(), model.as_mut()) {
             (Some((target, held)), Some(model)) => {
                 // A pane that only names a host (`remote.open_typed`) is not a saved-host pane.
@@ -682,6 +689,20 @@ impl Runtime {
             )),
             (None, _) => Ok(None),
         };
+        // The pane must still show the session being replaced.
+        let placement_commit = placement_commit.and_then(|placed| match &rebind {
+            Some((old, pane, ..))
+                if !model.as_ref().is_some_and(|model| {
+                    model
+                        .panes
+                        .iter()
+                        .any(|p| p.id == *pane && p.session == *old)
+                }) =>
+            {
+                Err(err("not_found", format!("no pane {pane}")))
+            }
+            _ => Ok(placed),
+        });
         let placement_result = match placement_commit {
             Ok(result) => result,
             Err(error) => {
@@ -707,14 +728,35 @@ impl Runtime {
                 .or_default()
                 .push(Arc::clone(old));
         }
-        let retired_credentials =
+        let mut retired_credentials =
             tokens.replace_pane_credentials_in_memory(id, pane_token.as_deref());
+        // The pane moves to the new session and the old one leaves the table in this same step.
+        let mut retired_session = None;
+        if let Some((old, pane, environment, saved_host)) = rebind {
+            if let Some(model) = model.as_mut()
+                && let Some(record) = model.panes.iter_mut().find(|p| p.id == pane)
+            {
+                record.session = id.to_string();
+                record.environment = environment;
+                record.saved_host = saved_host;
+            }
+            let ended = m.remove(old);
+            if let Some(ended) = &ended {
+                self.closing_sessions
+                    .locked()
+                    .entry(old.to_string())
+                    .or_default()
+                    .push(Arc::clone(ended));
+            }
+            retired_credentials += tokens.remove_pane_sessions_in_memory(&[old.to_string()]);
+            retired_session = Some((old.to_string(), ended));
+        }
         // The metadata table is unranked and never takes the session lock. Publish metadata in
         // the same transaction so readers cannot observe a live session without its launch data.
         let mut table = self.st.meta.locked();
         table.insert(id.to_string(), metadata);
         drop(table);
-        if placement_result.is_some() {
+        if edits_layout {
             // This is part of publishing the saved-host pane: persist the event while the
             // session transaction is still held, with callbacks deferred by the caller.
             self.emit("session.created", json!({"session": id}));
@@ -731,14 +773,22 @@ impl Runtime {
         if retired_credentials > 0 {
             self.tokens().save_current();
         }
-        if placement_result.is_some() {
+        if edits_layout {
             self.st
                 .revision
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.save_layout();
-            self.emit("layout.changed", json!({"action": "remote.open_session"}));
+            let action = match retired_session {
+                Some(_) => "remote.reopen_session",
+                None => "remote.open_session",
+            };
+            self.emit("layout.changed", json!({ "action": action }));
         }
         drop(layout_gate);
+        if let Some((old, ended)) = retired_session {
+            self.packs.on_session_end(self, &old);
+            self.finish_ended_session(&old, ended);
+        }
         Ok(placement_result)
     }
 
@@ -834,6 +884,14 @@ impl Runtime {
                 .remove_pane_sessions_in_memory(&[id.to_string()]);
             (ended, retired)
         };
+        if retired_credentials > 0 {
+            self.tokens().save_current();
+        }
+        self.finish_ended_session(id, ended);
+    }
+
+    /// What ending a session still needs once it is out of the table.
+    fn finish_ended_session(&self, id: &str, ended: Option<Arc<Session>>) {
         #[cfg(test)]
         if ended.is_some() {
             self.checkpoint_session_end(id);
@@ -842,9 +900,6 @@ impl Runtime {
             session.terminate();
         }
         self.cleanup_ended_session_env(id);
-        if retired_credentials > 0 {
-            self.tokens().save_current();
-        }
         self.agent_session_ended(id);
         // A `kube.open_pane` pane's front kubeconfig goes with its session.
         let kube = self

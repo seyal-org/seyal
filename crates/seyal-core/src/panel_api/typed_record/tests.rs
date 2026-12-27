@@ -186,7 +186,7 @@ fn a_saved_host_pane_and_a_matching_saved_host_are_not_recorded() {
     let (r, d) = runtime("saved");
     r.call("host.add", json!({"label": "db", "host": "db.example"}))
         .unwrap();
-    r.remember_typed(&front("s1", 31, &["ssh", "ops@db.example"]));
+    r.remember_typed(&front("s1", 31, &["ssh", "db.example"]));
     r.st.meta.locked().insert(
         "s2".into(),
         crate::runtime::state::SessMeta {
@@ -650,5 +650,138 @@ fn what_the_route_does_not_keep_is_said_on_the_row() {
         let mut to = serde_json::json!({});
         r.typed_route_kept(&words(argv), &mut to);
         assert_eq!(to, serde_json::json!({"other_options": true}), "{argv:?}");
+    }
+}
+
+#[test]
+fn a_root_dot_is_part_of_the_destination_as_written() {
+    let (r, d) = runtime("root-dot");
+    r.remember_typed(&front(
+        "s1",
+        31,
+        &["ssh", "-o", "HostName=db.example.", "Gate.example."],
+    ));
+    let list = hosts(&r);
+    assert_eq!(
+        (&list[0]["host"], &list[0]["hostname"], &list[0]["display"]),
+        (
+            &json!("Gate.example."),
+            &json!("db.example."),
+            &json!("Gate.example.")
+        ),
+        "{list:?}"
+    );
+    assert_eq!(list[0]["replay"], true);
+    assert!(file(&d).unwrap().contains("Gate.example."));
+    let of = |line: &[&str]| r.typed_route_fields(&words(line)).0;
+    assert_eq!(
+        of(&["ssh", "-oHostName=db.example.", "Gate.example."]).as_deref(),
+        list[0]["id"].as_str()
+    );
+    for other in [
+        &["ssh", "-oHostName=db.example.", "Gate.example"][..],
+        &["ssh", "-oHostName=db.example", "Gate.example."],
+    ] {
+        assert_eq!(of(other), None, "{other:?}");
+    }
+    // Reading it again from the file keeps it.
+    let again = Runtime::with_state(Some(d.join("layout.json")));
+    assert_eq!(hosts(&again)[0]["host"], "Gate.example.");
+}
+
+#[test]
+fn a_saved_host_hides_only_a_command_that_goes_the_very_same_way() {
+    let (r, _) = runtime("same-way");
+    r.call(
+        "host.add",
+        json!({"label": "db", "host": "db.example", "user": "ops", "port": 2200,
+            "proxy_jump": "j.example", "identity_file": "/k/id"}),
+    )
+    .unwrap();
+    r.call("host.add", json!({"label": "w", "host": "10.0.0.1"}))
+        .unwrap();
+    r.rx().hosts.locked().profiles[1].ssh_alias = Some("web".into());
+    let same: &[&[&str]] = &[
+        &[
+            "ssh",
+            "-p",
+            "2200",
+            "-J",
+            "j.example",
+            "-i",
+            "/k/id",
+            "ops@db.example",
+        ],
+        &["ssh", "web"],
+    ];
+    let mut secs = 31;
+    for argv in same {
+        secs += 8;
+        r.remember_typed(&front("s1", secs, argv));
+        assert!(hosts(&r).is_empty(), "{argv:?}");
+    }
+    let other: &[&[&str]] = &[
+        &["ssh", "ops@db.example"],
+        &[
+            "ssh",
+            "-p",
+            "2200",
+            "-J",
+            "k.example",
+            "-i",
+            "/k/id",
+            "ops@db.example",
+        ],
+        &[
+            "ssh",
+            "-p",
+            "2200",
+            "-J",
+            "j.example",
+            "-i",
+            "/k/other",
+            "ops@db.example",
+        ],
+        &[
+            "ssh",
+            "-p",
+            "2200",
+            "-J",
+            "j.example",
+            "-i",
+            "/k/id",
+            "db.example",
+        ],
+        &[
+            "ssh",
+            "-p",
+            "2200",
+            "-J",
+            "j.example",
+            "-i",
+            "/k/id",
+            "-F",
+            "/c",
+            "ops@db.example",
+        ],
+        &[
+            "ssh",
+            "-p",
+            "2200",
+            "-J",
+            "j.example",
+            "-i",
+            "/k/id",
+            "-oProxyCommand=x",
+            "ops@db.example",
+        ],
+        &["ssh", "-p", "22", "web"],
+        &["ssh", "-v", "web"],
+        &["ssh", "10.0.0.1x"],
+    ];
+    for (n, argv) in other.iter().enumerate() {
+        secs += 8;
+        r.remember_typed(&front(&format!("t{n}"), secs, argv));
+        assert_eq!(hosts(&r).len(), n + 1, "{argv:?}: {:?}", hosts(&r).len());
     }
 }

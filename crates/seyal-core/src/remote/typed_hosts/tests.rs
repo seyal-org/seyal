@@ -200,3 +200,26 @@ fn a_newer_file_is_reported_and_removal_refused() {
     assert_eq!(e.code, "io", "{}", e.message);
     assert_eq!(std::fs::read(&path).unwrap(), newer);
 }
+
+#[test]
+fn a_file_handed_to_a_successor_is_never_set_aside_or_written() {
+    let d = dir("handed");
+    let file = d.join(FILE);
+    for content in ["{not json", r#"{"version":1,"hosts":7}"#] {
+        std::fs::write(&file, content).unwrap();
+        let mut t = TypedHosts::load(Some(&d), Some("handed off"));
+        t.note(route("h"), false, true, 1);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), content);
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1, "{content}");
+    }
+    // The pack's other lists: the saved hosts and the recent contexts.
+    std::fs::remove_file(&file).unwrap();
+    for name in ["hosts.json", "kube-recent.json"] {
+        std::fs::write(d.join(name), "{not json").unwrap();
+    }
+    let _state = crate::remote::hosts::State::new(Some(d.clone()), Some("handed off"));
+    for name in ["hosts.json", "kube-recent.json"] {
+        assert_eq!(std::fs::read_to_string(d.join(name)).unwrap(), "{not json");
+    }
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+}

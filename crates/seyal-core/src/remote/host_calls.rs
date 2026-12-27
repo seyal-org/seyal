@@ -379,6 +379,15 @@ impl Runtime {
         };
         self.guard_blocked(&prof.id, p["force"].as_bool().unwrap_or(false))?;
         let to = dur(p, 20_000);
+        // Over an open shared connection ssh neither checks the host key nor signs in again.
+        let reused = if prof.managed_control {
+            self.master_alive(&prof)
+        } else {
+            super::conn::users_master_alive(&prof, &|| false)
+        };
+        let policy = self.host_key_policy(&prof);
+        // A changed or unknown key is refused under these; under the others it may not be.
+        let strict = matches!(policy.as_deref(), Some("true" | "yes" | "ask"));
         let mut checks = vec![];
         let mut push = |name: &str, ok: bool, detail: Value| {
             checks.push(json!({"check": name, "ok": ok, "detail": detail,
@@ -410,20 +419,29 @@ impl Runtime {
                 );
                 push("platform", false, json!("not reached"));
                 failed_steps(&mut checks, &e.code);
-                return Ok(reply(&prof, false, checks));
+                // Sign-in comes after the host key: a sign-in failure means the key was passed.
+                let trusted = !reused && strict && e.code == "auth_failed";
+                let mut out = reply(&prof, false, checks);
+                verified(&mut out, reused, trusted, false, policy);
+                return Ok(out);
             }
         };
-        push("link", true, json!("ssh command ran"));
-        push(
-            "host_trust",
-            true,
-            json!("ssh accepted the host key under your known_hosts policy"),
-        );
-        push(
-            "authentication",
-            true,
-            json!("key/agent authentication worked without prompting"),
-        );
+        let [link, trust, sign_in] = if reused {
+            [
+                "ssh command ran over a connection that was already open",
+                "a connection was already open: this run did not check the host key again",
+                "a connection was already open: this run did not sign in again",
+            ]
+        } else {
+            [
+                "ssh command ran",
+                "ssh accepted the host key under your known_hosts policy",
+                "key/agent authentication worked without prompting",
+            ]
+        };
+        push("link", true, json!(link));
+        push("host_trust", true, json!(trust));
+        push("authentication", true, json!(sign_in));
         let text = String::from_utf8_lossy(&o.stdout).to_string();
         let parts: Vec<&str> = text.split("@\n").collect();
         let platform = parts
@@ -472,7 +490,21 @@ impl Runtime {
         let all = checks.iter().all(|c| c["ok"] == true);
         let mut out = reply(&prof, all, checks);
         out["protocol"] = proto;
+        verified(&mut out, reused, !reused && strict, !reused, policy);
         Ok(out)
+    }
+
+    /// `StrictHostKeyChecking` as `ssh -G` resolves it for the host; contacts nothing.
+    fn host_key_policy(&self, prof: &Profile) -> Option<String> {
+        let argv = super::ssh::config_argv(prof);
+        // census: host.check
+        let program = super::ssh::program();
+        let args: Vec<&str> = argv.iter().map(String::as_str).collect();
+        let printed = super::sshkeys::run(&program, &args, &[]).filter(|o| o.status == Some(0))?;
+        String::from_utf8_lossy(&printed.stdout)
+            .lines()
+            .find_map(|l| l.strip_prefix("stricthostkeychecking "))
+            .map(|v| v.trim().to_owned())
     }
 
     pub(crate) fn remote_info(&self, prof: &Profile, to: Duration) -> Result<Value, String> {
@@ -647,6 +679,13 @@ impl Runtime {
         serde_json::from_slice(&o.stdout)
             .map_err(|e| err("remote_failed", format!("unreadable reply: {e}")))
     }
+}
+
+/// Adds what this run of `host.check` really established.
+fn verified(out: &mut Value, reused: bool, host_key: bool, sign_in: bool, policy: Option<String>) {
+    out["reused"] = json!(reused);
+    out["verified"] = json!({"host_key": host_key, "authentication": sign_in});
+    out["host_key_policy"] = json!(policy);
 }
 
 /// What `host.check` answers, apart from the protocol.

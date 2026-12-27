@@ -129,7 +129,9 @@ impl State {
                 match serde_json::from_slice(&b) {
                     Ok(p) => Some(p),
                     Err(_) => {
-                        if crate::private::set_aside(&f, "corrupt").is_err() {
+                        // A successor's file (`handed_off`) is left where it is.
+                        if handed_off.is_none() && crate::private::set_aside(&f, "corrupt").is_err()
+                        {
                             hosts_frozen =
                                 Some("hosts.json is unreadable and could not be set aside".into());
                         }

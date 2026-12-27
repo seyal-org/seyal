@@ -132,6 +132,18 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
         "ssh -F /dev/null <base> -O cancel -L|-R|-D <spec> -- <dest>",
         "also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out",
     ),
+    row(
+        "host.check",
+        NoCommand,
+        "ssh <base> -O check -- <dest> (unmanaged: <user-base>)",
+        "first: is a shared connection already open, so that the run would check nothing anew",
+    ),
+    row(
+        "host.check",
+        NoCommand,
+        "ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>",
+        "then: your local StrictHostKeyChecking for the host; connects to nothing",
+    ),
     row("host.check", Command, CHECK_PROBE, ""),
     row(
         "host.check",

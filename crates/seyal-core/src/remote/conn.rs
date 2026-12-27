@@ -218,13 +218,18 @@ impl Runtime {
     }
 
     pub(crate) fn master_alive(&self, p: &Profile) -> bool {
+        self.master_alive_unless(p, &|| false)
+    }
+
+    /// [`Runtime::master_alive`], given up (and false) as soon as `stop` says so.
+    pub(crate) fn master_alive_unless(&self, p: &Profile, stop: &dyn Fn() -> bool) -> bool {
         let Ok(Some(c)) = self.rx().ctl_path(p) else {
             return false;
         };
-        // census: host.connect, host.status
+        // census: host.connect, host.status, host.check
         let mut cmd = crate::childenv::command(ssh::program());
         cmd.args(ssh::argv(p, Some(&c), 5, &["-O", "check"]));
-        matches!(crate::remote::run(cmd, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
+        succeeds(cmd, stop)
     }
 
     /// `stop` is polled while ssh is waited for: when it says so, ssh is killed.
@@ -253,11 +258,7 @@ impl Runtime {
         to: Duration,
         stop: &dyn Fn() -> bool,
     ) -> Result<(), (Fail, String)> {
-        // census: host.connect
-        let mut users = crate::childenv::command(ssh::program());
-        users.args(ssh::argv(p, None, 5, &["-O", "check"]));
-        if matches!(crate::remote::run(users, None, Duration::from_secs(8)), Ok(o) if o.status == Some(0))
-        {
+        if users_master_alive(p, stop) {
             return Ok(());
         }
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -317,6 +318,11 @@ impl Runtime {
         crate::childenv::clean(&mut c);
         // Its own group, so that a cancel also ends what ssh started (a proxy command).
         crate::childenv::own_group(&mut c);
+        // A cancel since the last look: no child is started for it.
+        if stop() {
+            let _ = std::fs::remove_file(&errf);
+            return Err((Fail::Other, "cancelled".into()));
+        }
         let mut child = c.spawn().map_err(|e| (Fail::Other, format!("ssh: {e}")))?;
         let end = Instant::now() + to + Duration::from_secs(5);
         let status = loop {
@@ -375,4 +381,42 @@ impl Runtime {
             json!({"host_id": p.id, "state": "disconnected"}),
         );
     }
+}
+
+/// Runs a short local question to ssh (`-O check`) and says whether it exited 0. Nothing is
+/// started once `stop` says so, and a run it reaches is killed.
+fn succeeds(mut c: std::process::Command, stop: &dyn Fn() -> bool) -> bool {
+    c.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    crate::childenv::clean(&mut c);
+    crate::childenv::own_group(&mut c);
+    if stop() {
+        return false;
+    }
+    let Ok(mut child) = c.spawn() else {
+        return false;
+    };
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) if Instant::now() < end && !stop() => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => {
+                crate::childenv::kill_group(&mut child);
+                return false;
+            }
+        }
+    }
+}
+
+/// Whether the user's own ssh connection sharing (their config's ControlMaster) is up for the
+/// host: an ordinary run of an unmanaged profile would go over it.
+pub(crate) fn users_master_alive(p: &Profile, stop: &dyn Fn() -> bool) -> bool {
+    // census: host.connect, host.check
+    let mut users = crate::childenv::command(ssh::program());
+    users.args(ssh::argv(p, None, 5, &["-O", "check"]));
+    succeeds(users, stop)
 }
