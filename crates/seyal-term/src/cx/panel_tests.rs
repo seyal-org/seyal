@@ -310,6 +310,36 @@ fn a_changed_connection_field_on_an_open_host_says_applies_on_next_connect() {
     assert!(!says(&idle, "Applies on next connect"));
 }
 
+/// What the panel draws beside its fields is read out too.
+#[test]
+fn the_panels_drawn_notes_are_spoken() {
+    let chain = "A jump host. For a chain, choose several in order.";
+    let (applies, saves) = ("Applies on next connect", "Edits save as you go");
+    // A long note is drawn over more than one line.
+    let shown = |app: &App, note: &str| drawn(app).join(" ").contains(note);
+    let mut app = on(stub(), "h1");
+    give_pane(&mut app, "h1", "orders-db");
+    let said = spoken_rows(&app);
+    for note in [chain, saves] {
+        assert!(shown(&app, note), "drawn: {note}");
+        assert!(said.iter().any(|r| r == note), "{note}: {said:?}");
+    }
+    assert!(!said.iter().any(|r| r == applies), "{said:?}");
+    retype(&mut app, Field::Port, "2200");
+    named(&mut app, NamedKey::Enter);
+    let said = spoken_rows(&app);
+    assert!(said.iter().any(|r| r == applies), "{said:?}");
+    // Each note is read once, and only where it is drawn.
+    for note in [chain, applies, saves] {
+        assert_eq!(said.iter().filter(|r| *r == note).count(), 1, "{note}");
+    }
+    super::switch_tab(&mut app, 1);
+    let said = spoken_rows(&app);
+    for note in [chain, applies, saves] {
+        assert_eq!(said.iter().any(|r| r == note), shown(&app, note), "{note}");
+    }
+}
+
 #[test]
 fn the_primary_button_is_go_to_pane_when_open_else_connect() {
     let enter = crate::app::kit::format_chord("enter", crate::app::kit::MAC);

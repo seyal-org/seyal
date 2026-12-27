@@ -1323,6 +1323,13 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
     if record.ssh_alias.is_some() {
         out.push((Press::Nothing, config_words(app, &record), false));
     }
+    // The notes drawn under Connect through and Key, each read after its field.
+    let applies = app.cx.panel.applies.contains(&record.id) && !host.panes.is_empty();
+    let mut notes = [
+        (Field::Through, Some(CHAIN_HELP)),
+        (Field::Key, applies.then_some(APPLIES)),
+    ];
+    let note = |words: &str| (Press::Nothing, words.to_owned(), false);
     for stop in stops(app) {
         let said = match stop {
             Stop::CardOpen => format!("{OPEN_FILE}, button"),
@@ -1339,7 +1346,14 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
             _ => continue,
         };
         out.push((Press::Stop(stop), said, on(stop)));
+        for (field, words) in &mut notes {
+            if stop == Stop::Field(*field) {
+                out.extend(words.take().map(note));
+            }
+        }
     }
+    // A note whose field is no stop now is drawn all the same.
+    out.extend(notes.iter().filter_map(|(_, words)| *words).map(note));
     // A host that follows the config is read before it can be edited.
     if read_only(app, &record) {
         for field in [Field::Address, Field::User, Field::Port] {
@@ -1358,6 +1372,7 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         format!("{TEST}, button"),
         on(Stop::Test),
     ));
+    out.push(note(SAVES));
     out.push((
         Press::Stop(Stop::Remove),
         off(REMOVE, CLOSE_FIRST, open),
