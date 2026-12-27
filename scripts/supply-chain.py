@@ -79,6 +79,18 @@ def check_workflow(name, text):
     deploy_lines = range(0)
     report_lines = range(0)
     sign_lines = range(0)
+    test_sign_lines = range(0)
+    # This test shares protected signing credentials, but only on a manual
+    # default-branch run. Never extend the allowance to PR or schedule triggers.
+    test_manual = False
+    if name == "macos-signing-test.yml" and "on:" in code:
+        trigger_lines = []
+        for line in code[code.index("on:") + 1:]:
+            if line.strip() and indent(line) == 0:
+                break
+            if line.strip():
+                trigger_lines.append(line)
+        test_manual = trigger_lines == ["  workflow_dispatch:"]
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
@@ -86,6 +98,18 @@ def check_workflow(name, text):
         if name == "release.yml" and job == "build":
             sign_lines = range(start, end)
         if name == "release.yml" and job == "publish":
+            publish_lines = range(start, end)
+        if test_manual and job == "sign-test" and (
+            "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in block
+            and "    environment: macos-signing" in block
+            and "    runs-on: macos-15" in block
+        ):
+            test_sign_lines = range(start, end)
+        if test_manual and test_sign_lines and job == "publish-test" and (
+            "    needs: sign-test" in block and "    environment: release" in block
+            and "    runs-on: ubuntu-latest" in block
+            and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.sign-test.result == 'success'" in block
+        ):
             publish_lines = range(start, end)
         if name == "pages.yml" and job == "deploy":
             deploy_lines = range(start, end)
@@ -122,14 +146,16 @@ def check_workflow(name, text):
         )
         # Only the protected macOS signing step may receive Apple credentials.
         apple_secret = (
-            name == "release.yml" and i in sign_lines
+            ((name == "release.yml" and i in sign_lines) or i in test_sign_lines)
             and l in (
                 "          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}",
                 "          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}",
                 "          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}",
             )
-            and any(code[k] == "      - name: Sign, notarize and verify Seyal"
-                    for k in range(i - 1, max(sign_lines.start - 1, i - 12), -1))
+            and any(code[k] == ("      - name: Test signing, notarization, stapling and Gatekeeper"
+                                if i in test_sign_lines else "      - name: Sign, notarize and verify Seyal")
+                    for k in range(i - 1, max((test_sign_lines if i in test_sign_lines else sign_lines).start - 1,
+                                              i - 12), -1))
         )
         if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not (tap_secret or pages_secret or apple_secret):
             bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
@@ -520,6 +546,58 @@ def self_test():
         ("another write scope in the report job rejected", "ci-macos.yml", report_wf.replace("contents: read", "contents: write")),
     ]:
         expect(label, check_workflow(name, text), "only read or none", results)
+    # Signing diagnostics may use exactly the protected Apple bindings in a manual
+    # default-branch macOS job, and contents: write only in the dependent draft job.
+    signing_test_wf = """name: macOS signing test
+on:
+  workflow_dispatch:
+jobs:
+  sign-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: macos-15
+    environment: macos-signing
+    permissions:
+      contents: read
+    steps:
+      - name: Test signing, notarization, stapling and Gatekeeper
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+        run: bash scripts/sign-notarize-macos-test.sh
+  publish-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.sign-test.result == 'success'
+    needs: sign-test
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - run: echo draft
+"""
+    results.append(("protected manual signing test passes",
+                    check_workflow("macos-signing-test.yml", signing_test_wf) == [], ""))
+    for label, name, mutate, needle in [
+        ("test Apple secret in another workflow rejected", "other.yml", lambda t: t, "secrets other than"),
+        ("test with PR trigger rejected", "macos-signing-test.yml",
+         lambda t: t.replace("  workflow_dispatch:", "  workflow_dispatch:\n  pull_request:"), "secrets other than"),
+        ("test without default-branch guard rejected", "macos-signing-test.yml",
+         lambda t: t.replace("    if: github.ref", "    # if: github.ref"), "secrets other than"),
+        ("test without signing environment rejected", "macos-signing-test.yml",
+         lambda t: t.replace("environment: macos-signing", "environment: other"), "secrets other than"),
+        ("test with extra secret rejected", "macos-signing-test.yml",
+         lambda t: t.replace("APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}",
+                             "GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}"), "secrets other than"),
+        ("test publish without release environment rejected", "macos-signing-test.yml",
+         lambda t: t.replace("environment: release", "environment: other"), "only read or none"),
+        ("test publish without signing dependency rejected", "macos-signing-test.yml",
+         lambda t: t.replace("needs: sign-test", "needs: other"), "only read or none"),
+        ("test publish without success guard rejected", "macos-signing-test.yml",
+         lambda t: t.replace(" && needs.sign-test.result == 'success'", ""), "only read or none"),
+        ("test signing write scope rejected", "macos-signing-test.yml",
+         lambda t: t.replace("contents: read", "contents: write"), "only read or none"),
+    ]:
+        expect(label, check_workflow(name, mutate(signing_test_wf)), needle, results)
     # unsafe boundary
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)

@@ -13,12 +13,8 @@ umask 077
 original_keychains=$(security list-keychains -d user)
 work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/seyal-sign.XXXXXX")
 keychain="$work/signing.keychain-db"
-previous_keychains=()
-while IFS= read -r entry; do
-  if [[ -n "$entry" ]]; then previous_keychains+=("$entry"); fi
-done < <(printf '%s\n' "$original_keychains" | sed -E 's/^[[:space:]]*"//; s/"[[:space:]]*$//')
 cleanup() {
-  security list-keychains -d user -s ${previous_keychains[@]+"${previous_keychains[@]}"} >/dev/null 2>&1 || true
+  python3 -I -c 'import shlex,subprocess,sys; subprocess.run(["security","list-keychains","-d","user","-s",*shlex.split(sys.argv[1])],check=True)' "$original_keychains" >/dev/null 2>&1 || true
   security delete-keychain "$keychain" >/dev/null 2>&1 || true
   rm -rf "$work"
 }
@@ -36,7 +32,7 @@ keychain_password=$(openssl rand -hex 32)
 keychain_step "create temporary keychain" security create-keychain -p "$keychain_password" "$keychain"
 keychain_step "set keychain timeout" security set-keychain-settings -lut 21600 "$keychain"
 keychain_step "unlock temporary keychain" security unlock-keychain -p "$keychain_password" "$keychain"
-keychain_step "register temporary keychain in search list" security list-keychains -d user -s "$keychain" ${previous_keychains[@]+"${previous_keychains[@]}"}
+keychain_step "register temporary keychain in search list" python3 -I -c 'import shlex,subprocess,sys; subprocess.run(["security","list-keychains","-d","user","-s",sys.argv[1],*shlex.split(sys.argv[2])],check=True)' "$keychain" "$original_keychains"
 python3 -I -c 'import base64,os,sys; sys.stdout.buffer.write(base64.b64decode(os.environ["APPLE_CERTIFICATE_P12_BASE64"], validate=True))' > "$work/identity.p12"
 chmod 600 "$work/identity.p12"
 keychain_step "import PKCS12 identity" security import "$work/identity.p12" -f pkcs12 -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
