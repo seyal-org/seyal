@@ -680,8 +680,7 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         1,
         "sshkey.list dispatch (its ssh -G runs carry the census marker)",
     ),
-    ("src/runtime/reopen_pane.rs", 1, "event payload"),
-    ("src/runtime/sessions.rs", 1, "event payload"),
+    ("src/runtime/sessions.rs", 2, "event payloads"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
     (
         "src/untargeted.rs",
