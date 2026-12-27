@@ -132,9 +132,9 @@ Each component lists its states: default, hover, selected, keyboard focus, disab
 - **Toast:** bottom-right, tier 3. A toast that needs you is sticky, with a glyph tile, title, `workspace › tab · message`, Jump ⌘J and Later; information toasts time out. Toast duration, position and kinds are settings.
 - **Right panel:** one panel with a segmented control for Changes ⇧⌘G, Files ⇧⌘O and Activity ⌘⌥0, and a close button. It is resizable.
 - **Connections:** a host chip in the sidebar footer opens the Connections view (§9). *(Owner decision 2026-12-25. Superseded text: "a host chip in the sidebar footer opens a popover", with the three items below.)* (**Not in release 2026.12.16**)
-  - Live and saved hosts, each with Focus (open) or Open Pane (saved).
-  - Add Host…, which runs the existing `host.add`.
-  - Open SSH Pane Here….
+  - *Superseded:* Live and saved hosts, each with Focus (open) or Open Pane (saved).
+  - *Superseded:* Add Host…, which runs the existing `host.add`.
+  - *Superseded:* Open SSH Pane Here….
 - **Menus, palette, dialogs, sheets:** tier 3 cards with the accent menu lens on the selected or hovered row, keyboard hints right-aligned, destructive confirmations as alert dialogs with Cancel focused, and Settings as a sheet (⌘,).
 - **Hold-⌘ hints:** holding ⌘ for `ui.shortcut_hints_delay_ms` shows key badges on actionable chrome. Any other input cancels them. Placement: a title-bar control or tab carries its badge at its top right corner (rising above the glyph, never over it; the workspace button 14 pt out), a sidebar row on its tile (the left, where a badge covers no title, subtitle or chip; the right edge is where chips sit), a rail tile at its top right corner; a badge that would touch the bell's count pip hangs below its own button; badges stay inside the window and never overlap each other or a pip.
 

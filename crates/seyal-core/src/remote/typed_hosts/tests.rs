@@ -55,6 +55,35 @@ fn fifty_entries_at_most_newest_first_and_a_repeat_only_moves_up() {
 }
 
 #[test]
+fn a_later_command_with_more_options_leaves_one_step_open_in_place() {
+    let d = dir("keeps-replay");
+    let mut t = TypedHosts::load(Some(&d), None);
+    t.note(route("h"), false, true, 1);
+    t.note(route("h"), true, false, 2);
+    assert!(t.entries[0].replayable());
+    assert!(t.entries[0].other_options);
+    // Never replayable stays so until a command that is.
+    t.note(route("g"), true, false, 3);
+    t.note(route("g"), true, false, 4);
+    assert!(!t.entries[0].replayable());
+    t.note(route("g"), false, true, 5);
+    assert!(t.entries[0].replayable());
+}
+
+#[test]
+fn a_kept_path_holds_nothing_that_cannot_be_seen() {
+    assert!(super::valid_path("/home/me/.ssh/id"));
+    for path in [
+        "/k/a\u{200b}b",
+        "/k/\u{202e}id",
+        "/k/\u{2028}",
+        "/k/\u{feff}",
+    ] {
+        assert!(!super::valid_path(path), "{path:?}");
+    }
+}
+
+#[test]
 fn the_file_is_private() {
     let d = dir("mode");
     TypedHosts::load(Some(&d), None).note(route("h"), false, true, 1);

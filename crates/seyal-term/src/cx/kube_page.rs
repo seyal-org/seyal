@@ -27,10 +27,13 @@ use crate::app::tokens;
 mod a11y;
 #[path = "kube_labels.rs"]
 mod env_labels;
+#[path = "kube_places.rs"]
+mod layout;
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
+use layout::{Places, places};
 #[cfg(test)]
 #[path = "kube_page_tests.rs"]
 mod tests;
@@ -96,6 +99,10 @@ struct Recent {
 struct Inner {
     contexts: Option<Vec<Context>>,
     problem: Option<String>,
+    /// Why the environment labels are not shown.
+    labels_problem: Option<String>,
+    /// The contexts Core left out of its bounded listing.
+    omitted: u64,
     /// The last read failed because there is no kubectl to run.
     missing: bool,
     recent: Vec<Recent>,
@@ -190,6 +197,7 @@ fn take_contexts(app: &App, value: &Value) {
         return;
     }
     state.contexts = Some(listing.contexts);
+    state.omitted = listing.omitted;
     state.problem = problem;
     state.recent = recent;
 }
@@ -243,7 +251,15 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     }
     {
         let mut state = app.cx.kube.0.borrow_mut();
-        state.pod = state.pod.min(read.rows.len().saturating_sub(1));
+        // The selection stays with its pod, not with its row number.
+        let was = state
+            .pods
+            .as_ref()
+            .filter(|p| p.context == read.context && p.namespace == read.namespace)
+            .and_then(|p| p.rows.get(state.pod))
+            .map(|row| row.name.clone());
+        let found = was.and_then(|name| read.rows.iter().position(|r| r.name == name));
+        state.pod = found.unwrap_or_else(|| state.pod.min(read.rows.len().saturating_sub(1)));
         state.pods = Some(read);
     }
     app.force_dirty = true;
@@ -267,7 +283,7 @@ fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTa
 
 /// The contexts the search leaves, in kubeconfig order.
 fn shown(app: &App) -> Vec<Context> {
-    let query = crate::app::form::fold(app.cx_view_query());
+    let query = crate::app::form::fold(crate::app::form::trim_spaces(app.cx_view_query()));
     let state = app.cx.kube.0.borrow();
     state
         .contexts
@@ -436,145 +452,38 @@ fn pod_line(row: &PageRow) -> String {
 }
 
 fn omitted_words(n: u64) -> String {
-    format!("and {n} more; narrow with a label")
+    format!("and {n} more pods are not shown")
 }
 
-// ---------------------------------------------------------------- places
-
-struct Places {
-    list: Option<UiRect>,
-    panel: Option<UiRect>,
-    rows: Vec<(usize, UiRect)>,
-    field: UiRect,
-    open: UiRect,
-    help: Vec<(UiRect, String)>,
-    rule: f32,
-    heading: UiRect,
-    load: UiRect,
-    /// Where the pod list, or the line in its place, starts.
-    below: f32,
-    pods: Vec<(usize, UiRect)>,
-    buttons: Vec<UiRect>,
-    suggest: Vec<(usize, UiRect)>,
-}
-
-fn places(app: &App, area: UiRect) -> Places {
-    let [x, y, w, h] = area;
-    let (focus, first, scroll, pod, suggesting) = {
-        let s = app.cx.kube.0.borrow();
-        (s.focus, s.list_first, s.scroll, s.pod, s.suggesting)
-    };
-    let one = w < ONE_COLUMN;
-    let panel_w = if one {
-        w
-    } else {
-        PANEL.min((w * PANEL_SHARE).round())
-    };
-    let in_panel = focus != Focus::List;
-    let list = (!one || !in_panel).then_some([x, y, if one { w } else { w - panel_w }, h]);
-    let panel = (!one || in_panel).then_some([x + w - panel_w, y, panel_w, h]);
-    let rows = list.map_or_else(Vec::new, |[lx, ly, lw, lh]| {
-        let count = shown(app).len();
-        let top = ly + 34.0;
-        (0..count)
-            .map(|i| (i, [lx + 8.0, top + i as f32 * ROW - first, lw - 16.0, ROW]))
-            .filter(|(_, r)| r[1] + r[3] > top && r[1] < ly + lh)
-            .collect()
-    });
-    let mut out = Places {
-        list,
-        panel,
-        rows,
-        field: [0.0; 4],
-        open: [0.0; 4],
-        help: Vec::new(),
-        rule: 0.0,
-        heading: [0.0; 4],
-        load: [0.0; 4],
-        below: 0.0,
-        pods: Vec::new(),
-        buttons: Vec::new(),
-        suggest: Vec::new(),
-    };
-    let (Some([px, py, pw, _]), Some(context)) = (panel, selected(app)) else {
-        return out;
-    };
-    let left = px + 14.0;
-    let wide = (pw - 28.0).max(0.0);
-    let mut top = py + 16.0 + 32.0 + 12.0 + 20.0;
-    let open_w = kit::button_width(OPEN_SHELL, None, false) + 18.0;
-    out.open = [left + wide - open_w, top, open_w, INPUT];
-    out.field = [left, top, wide - open_w - 8.0, INPUT];
-    if suggesting.is_some() {
-        let count = suggestions(app, &context).len();
-        out.suggest = (0..count)
-            .map(|i| {
-                let row = [
-                    left,
-                    top + INPUT + 6.0 + i as f32 * 30.0,
-                    out.field[2],
-                    30.0,
-                ];
-                (i, row)
-            })
-            .collect();
-    }
-    top += INPUT + 8.0;
-    let words = format!(
-        "Opens a pane set to {} and {}. Your other panes and kubeconfig stay as they are.",
-        context.name,
-        namespace(app, &context)
-    );
-    let error = app.cx.kube.0.borrow().error;
-    for line in error
-        .map(str::to_owned)
-        .into_iter()
-        .chain(kit::wrap_lines(&words, wide, 12.0, 4))
-    {
-        out.help.push(([left, top, wide, 18.0], line));
-        top += 18.0;
-    }
-    top += 10.0;
-    out.rule = top;
-    top += 12.0;
-    let label = if last_read(app, &context).is_some() {
-        REFRESH
-    } else {
-        SHOW_PODS
-    };
-    let pods = listed(app, &context);
-    let load_w = kit::button_width(label, None, true);
-    out.heading = [left, top, wide - load_w - 8.0, SMALL];
-    out.load = [left + wide - load_w, top, load_w, SMALL];
-    top += SMALL + 8.0;
-    out.below = top;
-    let from = top;
-    for (i, _) in pods.iter().flat_map(|p| &p.rows).enumerate() {
-        let row = [left - 4.0, from + i as f32 * POD - scroll, wide + 8.0, POD];
-        if row[1] + row[3] > from && row[1] < y + h {
-            out.pods.push((i, row));
-        }
-    }
-    if let Some((_, row)) = out.pods.iter().find(|(i, _)| *i == pod) {
-        let mut right = row[0] + row[2] - 10.0;
-        let mut buttons: Vec<UiRect> = pods::ACTS
-            .iter()
-            .rev()
-            .map(|act| {
-                let wide = kit::button_width(act.label(), None, true);
-                right -= wide;
-                let rect = [right, row[1] + (POD - SMALL) * 0.5, wide, SMALL];
-                right -= 6.0;
-                rect
-            })
-            .collect();
-        buttons.reverse();
-        out.buttons = buttons;
+/// What is said above a list of contexts: why something was not read, and what was left out.
+/// The flag marks a failure.
+fn notices(app: &App) -> Vec<(String, bool)> {
+    let state = app.cx.kube.0.borrow();
+    let failed = state.problem.iter().chain(&state.labels_problem);
+    let mut out: Vec<(String, bool)> = failed.map(|why| (why.clone(), true)).collect();
+    match state.omitted {
+        0 => {}
+        1 => out.push(("1 more context is not listed".to_owned(), false)),
+        n => out.push((format!("{n} more contexts are not listed"), false)),
     }
     out
 }
 
-// ---------------------------------------------------------------- drawing
+/// The lines of the notices in a list `width` wide.
+fn notice_lines(app: &App, width: f32) -> Vec<(String, bool)> {
+    notices(app)
+        .into_iter()
+        .flat_map(|(words, bad)| {
+            let lines = kit::wrap_lines(&words, (width - 36.0).max(0.0), 12.0, 3);
+            lines.into_iter().map(move |line| (line, bad))
+        })
+        .collect()
+}
+
+/// How far under the list's top its rows start: the caption, then any notices.
+fn rows_top(app: &App, width: f32) -> f32 {
+    34.0 + notice_lines(app, width).len() as f32 * 18.0
+}
 
 fn words(
     scene: &mut UiScene,
@@ -665,6 +574,12 @@ fn draw_list(
         second,
         Weight::Semibold,
     );
+    for (i, (line, bad)) in notice_lines(app, w).into_iter().enumerate() {
+        let rect = [x + 18.0, y + 32.0 + i as f32 * 18.0, w - 36.0, 18.0];
+        let color = if bad { colors.danger } else { second };
+        words(scene, rect, &line, 12.0, color, Weight::Regular);
+    }
+    let top = rows_top(app, w);
     let contexts = shown(app);
     let here = selected(app).map(|c| c.name);
     let (focus, ring) = {
@@ -674,7 +589,7 @@ fn draw_list(
     if contexts.is_empty() {
         words(
             scene,
-            [x + 18.0, y + 40.0, w - 36.0, 18.0],
+            [x + 18.0, y + rows_top(app, w) + 6.0, w - 36.0, 18.0],
             "No context matches.",
             12.0,
             second,
@@ -739,7 +654,7 @@ fn draw_list(
             Weight::Regular,
         );
     }
-    scene.clip_from(start, [list[0], list[1] + 34.0, list[2], list[3] - 34.0]);
+    scene.clip_from(start, [list[0], list[1] + top, list[2], list[3] - top]);
 }
 
 fn draw_field(app: &App, scene: &mut UiScene, at: &Places, value: &str, colors: ChromeColors) {
@@ -950,12 +865,12 @@ fn draw_panel(
                     }
                 }
             }
-            let below = [panel[0], at.below, panel[2], panel[1] + panel[3] - at.below];
-            scene.clip_from(start, below);
             if p.omitted > 0 {
-                let end = at.below + p.rows.len() as f32 * POD;
+                let end = at.below + p.rows.len() as f32 * POD - app.cx.kube.0.borrow().scroll;
                 line_at(scene, end + 4.0, &omitted_words(p.omitted), second);
             }
+            let below = [panel[0], at.below, panel[2], panel[1] + panel[3] - at.below];
+            scene.clip_from(start, below);
         }
     }
     if ring {
@@ -1237,8 +1152,12 @@ fn move_context(app: &App, down: bool) {
         .iter()
         .position(|c| c.name == contexts[next].name && c.unusable.is_none())
         .unwrap_or(next);
+    let area = app.cx.kube.0.borrow().area;
+    let under = places(app, area)
+        .list
+        .map_or(34.0, |list| rows_top(app, list[2]));
     let mut state = app.cx.kube.0.borrow_mut();
-    let room = (state.area[3] - 34.0).max(ROW);
+    let room = (state.area[3] - under).max(ROW);
     let top = next as f32 * ROW;
     state.list_first = state.list_first.clamp((top + ROW - room).max(0.0), top);
 }
@@ -1300,6 +1219,14 @@ fn pick(app: &mut App, name: Option<String>) {
     redraw(app);
 }
 
+fn activate(app: &mut App, focus: Focus, split: bool) {
+    match focus {
+        Focus::Load => load(app),
+        Focus::Pods(k) => run(app, pods::ACTS[k.min(2)], split),
+        Focus::List | Focus::Namespace | Focus::Open => open_shell(app, split),
+    }
+}
+
 pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     follow_search(app);
     if suggest_key(app, key) {
@@ -1337,11 +1264,13 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
                 _ => {}
             }
         }
-        WinitKey::Named(NamedKey::Enter) => match focus {
-            Focus::Load => load(app),
-            Focus::Pods(k) => run(app, pods::ACTS[k.min(2)], split),
-            Focus::List | Focus::Namespace | Focus::Open => open_shell(app, split),
-        },
+        WinitKey::Named(NamedKey::Enter) => activate(app, focus, split),
+        // Space presses the button that has the keyboard; elsewhere it is typed.
+        WinitKey::Named(NamedKey::Space)
+            if matches!(focus, Focus::Open | Focus::Load | Focus::Pods(_)) =>
+        {
+            activate(app, focus, split);
+        }
         WinitKey::Named(NamedKey::Backspace) if focus == Focus::Namespace => {
             let Some(context) = selected(app) else {
                 return true;
@@ -1473,7 +1402,8 @@ pub(super) fn wheel(app: &mut App, _page: Page, delta: MouseScrollDelta) -> bool
             let most = (pods as f32 * POD - (area[1] + area[3] - at.below)).max(0.0);
             state.scroll = (state.scroll + travel).clamp(0.0, most);
         } else {
-            let most = (count as f32 * ROW - (area[3] - 34.0)).max(0.0);
+            let under = at.list.map_or(34.0, |list| rows_top(app, list[2]));
+            let most = (count as f32 * ROW - (area[3] - under)).max(0.0);
             state.list_first = (state.list_first + travel).clamp(0.0, most);
         }
     }

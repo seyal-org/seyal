@@ -48,6 +48,33 @@ fn rename_moves_every_host_of_the_group() {
     );
 }
 
+/// As `host.edit` does: a name holding a character that cannot be seen is not taken.
+#[test]
+fn a_group_name_holds_nothing_that_cannot_be_seen() {
+    let (r, d) = rt_in("group-hidden");
+    let a = add(&r, "a", "a.example", json!({"group": "Web"}));
+    for to in ["W\u{200b}eb", "Web\u{202e}", "\u{feff}Ops"] {
+        assert_eq!(
+            code(&r, "host.rename_group", json!({"from": "Web", "to": to})),
+            "invalid_params",
+            "{to:?}"
+        );
+        let config = d.join("config");
+        std::fs::write(&config, "Host x\n  HostName x.example\n").unwrap();
+        let p = json!({"path": config, "confirm": true, "select": ["x"], "group": to});
+        assert_eq!(
+            code(&r, "host.import_ssh_config", p),
+            "invalid_params",
+            "{to:?}"
+        );
+    }
+    assert_eq!(group_of(&r, &a), "Web");
+    // The joiners are part of words and emoji.
+    let to = "\u{1f469}\u{200d}\u{1f4bb}";
+    ok(&r, "host.rename_group", json!({"from": "Web", "to": to}));
+    assert_eq!(group_of(&r, &a), to);
+}
+
 #[test]
 fn renaming_a_labelled_group_is_refused() {
     let (r, d) = rt_in("group-labelled");

@@ -581,7 +581,7 @@ impl App {
             }
             Does::CopyAddress => {
                 if let Some(typed) = &menu.typed {
-                    self.copy_hint(&typed.address());
+                    self.copy_hint(&typed.with_port());
                 }
             }
             Does::NewPane | Does::Upload | Does::Download

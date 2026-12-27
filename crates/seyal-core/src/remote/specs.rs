@@ -85,7 +85,7 @@ pub const SPECS: &[ActionSpec] = &[
     ),
     spec(
         "remote.open_typed",
-        "Open a pane running exactly the ssh command line or address you typed (text), or ssh rebuilt from the fields of a remembered typed host (typed_id); give exactly one. Nothing is added and no host is saved. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh unchanged, and an ssh option can start a local program",
+        "Open a pane running the ssh command line or address you typed (only a leading ~/ of a -F or -E file written out in full) (text), or ssh rebuilt from the fields of a remembered typed host (typed_id); give exactly one. Nothing is added and no host is saved. A person only: a token, an approved call, a schedule or a limited caller is denied. Options are passed to ssh as written, and an ssh option can start a local program",
         "control",
         "{text?, typed_id?, pane, placement:'split'|'new_tab', dir?:'right'|'down'}",
     ),
@@ -237,7 +237,7 @@ pub const SPECS: &[ActionSpec] = &[
     // OpenSSH config import and export (#447).
     spec(
         "host.import_ssh_config",
-        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group",
+        "List the concrete Host aliases of an OpenSSH client config (default ~/.ssh/config or the remote.ssh_config_path setting) with each one's effective settings from the local ssh -G, and their status: new, already_saved, conflict or skipped. A dry run unless confirm:true with select; imported hosts keep the alias so your config keeps applying, and a saved host is never overwritten. No SSH connection is made, but ssh -G runs your config's Match exec commands. With confirm:true, group puts every imported host in that group, and the reply is the result only: {dry_run:false, imported, not_imported, limit}. Without confirm, select lists and asks ssh about those aliases only",
         "control",
         "{path?, select?:[alias], confirm?:bool, group?, compact?:bool, after?, limit?}",
     ),

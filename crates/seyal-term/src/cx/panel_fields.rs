@@ -13,7 +13,10 @@ pub(in crate::app) const MAX_DRAFTS: usize = 64;
 pub(in crate::app) const ADDRESS_RULE: &str = "Type a host name or address. Not saved.";
 pub(in crate::app) const USER_RULE: &str = "A user name has no spaces. Not saved.";
 pub(in crate::app) const PORT_RULE: &str = "Port must be 1 to 65535. Not saved.";
-pub(in crate::app) const TAG_RULE: &str = "A tag is letters, digits, - or _. Not saved.";
+/// Core's rule for a tag (`remote/profile.rs`), for the panel and New Host alike.
+pub(in crate::app) const TAG_RULE: &str =
+    "A tag is 1 to 24 letters, digits or - _ . : /. Not saved.";
+const TAG_CHARS: usize = 24;
 pub(in crate::app) const NOT_SAVED: &str = "Not saved.";
 
 /// One thing about a host that the panel can change.
@@ -273,10 +276,8 @@ pub(in crate::app) fn check(record: &Record, field: Field, text: &str) -> Check 
         }
         Field::Tags if value.is_empty() => Check::Unchanged,
         Field::Tags => {
-            if !value
-                .chars()
-                .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
-            {
+            let allowed = |c: char| c.is_alphanumeric() || "-_.:/".contains(c);
+            if value.chars().count() > TAG_CHARS || !value.chars().all(allowed) {
                 return Check::Invalid(TAG_RULE);
             }
             let mut tags = record.tags.clone();
@@ -312,6 +313,8 @@ pub(in crate::app) struct Effective {
     pub user: String,
     pub port: String,
     pub key: Option<String>,
+    /// The reply said which key files apply; a short row of a large read does not.
+    pub key_read: bool,
     pub through: Option<String>,
 }
 
@@ -341,6 +344,7 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
             .and_then(|all| all.first())
             .and_then(Value::as_str)
             .map(crate::app::panels::path),
+        key_read: e.contains_key("identity_files"),
         through: text("proxy_jump").filter(|j| j != "none"),
     })
 }
@@ -349,23 +353,37 @@ pub(in crate::app) fn effective(reply: &Value, alias: &str) -> Option<Effective>
 #[derive(Clone, Debug, PartialEq)]
 pub(in crate::app) struct KeyRow {
     pub path: String,
-    pub loaded: bool,
+    /// `Loaded`, `Not loaded`, or `Not checked` when not every agent could be asked.
+    pub state: &'static str,
 }
 
-pub(in crate::app) fn keys(reply: &Value) -> Vec<KeyRow> {
-    reply["keys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|k| {
-            Some(KeyRow {
-                path: Some(crate::app::panels::path(k["file"].as_str()?))
-                    .filter(|p| !p.is_empty())?,
-                loaded: k["in_agent"] == true,
-            })
-        })
-        .take(64)
-        .collect()
+/// The most keys a picker offers.
+const KEYS_MOST: usize = 64;
+
+/// The keys of an `sshkey.list` reply as a picker offers them, and how many it leaves out.
+pub(in crate::app) fn keys(reply: &Value) -> (Vec<KeyRow>, usize) {
+    let list = crate::app::connections_keys::parse_list(reply);
+    let left = list.omitted + list.keys.len().saturating_sub(KEYS_MOST);
+    let rows = list.keys.iter().take(KEYS_MOST).map(|key| KeyRow {
+        path: key.file.clone(),
+        state: if key.in_agent {
+            "Loaded"
+        } else if key.agents_unread {
+            "Not checked"
+        } else {
+            "Not loaded"
+        },
+    });
+    (rows.collect(), left)
+}
+
+/// The line that says a picker does not list every key.
+pub(in crate::app) fn left_out_words(left: usize) -> Option<String> {
+    match left {
+        0 => None,
+        1 => Some("1 more key is not listed.".to_owned()),
+        n => Some(format!("{n} more keys are not listed.")),
+    }
 }
 
 /// The last part of a path.

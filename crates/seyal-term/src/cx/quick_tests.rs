@@ -9,7 +9,7 @@ use winit::keyboard::{Key as WinitKey, ModifiersState, NamedKey};
 
 use super::super::Show;
 use super::super::panels;
-use super::rows::{Item, Target};
+use super::rows::{Item, Read, Target, address_from};
 use super::*;
 use crate::app::backend::CallResult;
 use crate::app::cx::View;
@@ -746,4 +746,22 @@ fn a_kubernetes_answer_after_the_card_closed_is_said_and_closes_nothing() {
     crate::app::cx::requests::attach(&mut opened, &tag);
     assert!(app.cx_answered("kube.open_pane", &opened));
     assert_eq!(app.overlay, Overlay::ConnectionsView);
+}
+
+#[test]
+fn a_config_file_and_a_trailing_command_are_among_the_chips() {
+    let reply = json!({"kind": "command", "display": "ops@h.example", "user": "ops",
+        "host": "h.example", "config_file": "/srv/team/ssh_config", "remote_command": true});
+    let Read::Is(address) = address_from(&reply) else {
+        panic!("read");
+    };
+    assert_eq!(
+        address.chips,
+        [
+            "user ops",
+            "host h.example",
+            "config ssh_config",
+            "runs a command"
+        ]
+    );
 }

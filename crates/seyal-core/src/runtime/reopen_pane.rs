@@ -43,9 +43,19 @@ impl Runtime {
         )?;
         // Held until here: what it prints stays below the old lines and the line.
         let shown = self.get(&session).map_or(0, |new| {
+            // However this ends, a panic included, the program's output is read.
+            let _release = ReleaseOnDrop(&new);
             show_old_lines(self, &session, &new, old_text, &line)
         });
         Ok((session, shown))
+    }
+}
+
+struct ReleaseOnDrop<'a>(&'a crate::session::Session);
+
+impl Drop for ReleaseOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.release(Vec::new());
     }
 }
 
@@ -82,6 +92,103 @@ mod tests {
         );
         assert_eq!(r.pane_session(pane).as_deref(), Some(old));
         assert!(r.session(old).is_some());
+    }
+
+    /// An ended pane to reconnect, and a flag file its next program would leave.
+    fn ended_pane(name: &str) -> (std::sync::Arc<crate::runtime::Runtime>, String, String) {
+        let d = crate::test_support::unique_dir(name);
+        let r = crate::runtime::Runtime::with_state(Some(d.join("layout.json")));
+        let v = r
+            .call("pane.new", json!({"argv": ["/bin/sh", "-c", "exit 0"]}))
+            .unwrap();
+        let (pane, old) = (v["pane"].as_str().unwrap(), v["session"].as_str().unwrap());
+        r.call(
+            "session.wait",
+            json!({"session": old, "until_exit": true, "timeout_ms": 20000}),
+        )
+        .unwrap();
+        (r, pane.to_owned(), old.to_owned())
+    }
+
+    fn limit(r: &std::sync::Arc<crate::runtime::Runtime>, n: u64) {
+        r.call(
+            "settings.set",
+            json!({"key": "core.max_sessions", "value": n}),
+        )
+        .unwrap();
+    }
+
+    fn counting_starts(
+        r: &crate::runtime::Runtime,
+    ) -> std::sync::Arc<std::sync::atomic::AtomicUsize> {
+        let starts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = starts.clone();
+        *r.session_start_checkpoint.lock().unwrap() =
+            Some(std::sync::Arc::new(move |_, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }));
+        starts
+    }
+
+    #[test]
+    fn a_reconnect_refused_at_the_limit_starts_nothing_and_holds_nothing() {
+        let (r, pane, old) = ended_pane("reopen-at-limit");
+        r.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+        limit(&r, 1);
+        let starts = counting_starts(&r);
+        let argv = vec!["true".to_owned()];
+        for n in 0..300 {
+            let e = r
+                .reopen_in_pane(&pane, &old, &argv, SessMeta::default())
+                .unwrap_err();
+            assert_eq!(
+                (e.code.as_str(), e.message.as_str()),
+                ("busy", "too many sessions"),
+                "{n}"
+            );
+        }
+        limit(&r, 16);
+        let gone = r.reopen_in_pane("p999", &old, &argv, SessMeta::default());
+        assert_eq!(gone.unwrap_err().code, "not_found");
+        assert_eq!(starts.load(std::sync::atomic::Ordering::SeqCst), 0);
+        r.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
+    }
+
+    /// The pane goes while the program starts: the late check refuses, and nothing stays held.
+    #[test]
+    fn a_reconnect_refused_after_its_start_gives_everything_back() {
+        let (r, pane, old) = ended_pane("reopen-refused-late");
+        let held = pane.clone();
+        *r.session_start_checkpoint.lock().unwrap() =
+            Some(std::sync::Arc::new(move |rt, point, _| {
+                if point == crate::runtime::SessionStartCheckpoint::ProcessStarted {
+                    let mut model = rt.model.locked();
+                    if let Some(p) = model.panes.iter_mut().find(|p| p.id == held) {
+                        p.session = "s0".into();
+                    }
+                }
+            }));
+        let argv = vec!["true".to_owned()];
+        for n in 0..300 {
+            let e = r
+                .reopen_in_pane(&pane, &old, &argv, SessMeta::default())
+                .unwrap_err();
+            assert_eq!(e.code, "not_found", "{n}: {}", e.message);
+            let mut model = r.model.locked();
+            model
+                .panes
+                .iter_mut()
+                .find(|p| p.id == pane)
+                .unwrap()
+                .session = old.clone();
+        }
+        *r.session_start_checkpoint.lock().unwrap() = None;
+        r.call("pane.new", json!({"argv": ["/bin/sh", "-c", "sleep 30"]}))
+            .unwrap();
     }
 
     #[test]

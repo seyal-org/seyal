@@ -276,22 +276,59 @@ pub(super) fn head(app: &App, frame: &Frame) -> Head {
     head
 }
 
-/// The rail's lines that show, and where.
-fn placed(app: &App, rail: UiRect) -> Vec<(Entry, UiRect)> {
-    let [x, y, w, h] = rail;
+/// The room the rail's lines have, top and bottom.
+fn room([_, y, _, h]: UiRect) -> (f32, f32) {
+    (y + 10.0, y + h - 6.0)
+}
+
+/// The first line that shows: where the wheel left it, else scrolled only as far as the current
+/// section needs.
+pub(super) fn first(app: &App, rail: UiRect) -> usize {
     let all = entries(app);
-    let (top, bottom) = (y + 10.0, y + h - 6.0);
+    if let Some(at) = app.cx.view.rail_first {
+        return at.min(last_first(&all, rail));
+    }
+    let (top, bottom) = room(rail);
     let current = all
         .iter()
         .position(|e| matches!(e, Entry::Section { page, .. } if *page == app.cx.view.page))
         .unwrap_or(0);
-    // Scrolled only as far as the current section needs to show.
     let mut first = 0;
     while first < current
         && all[first..=current].iter().map(Entry::height).sum::<f32>() > bottom - top
     {
         first += 1;
     }
+    first
+}
+
+/// The last place the rail can be scrolled to and still be full.
+fn last_first(all: &[Entry], rail: UiRect) -> usize {
+    let (top, bottom) = room(rail);
+    let mut first = 0;
+    while first + 1 < all.len()
+        && all[first..].iter().map(Entry::height).sum::<f32>() > bottom - top
+    {
+        first += 1;
+    }
+    first
+}
+
+/// The wheel: whole lines.
+pub(super) fn scroll(app: &mut App, by: isize) {
+    let Some(rail) = super::frame(app).rail else {
+        return;
+    };
+    let at = first(app, rail).saturating_add_signed(by);
+    app.cx.view.rail_first = Some(at.min(last_first(&entries(app), rail)));
+}
+
+/// The rail's lines that show, and where.
+fn placed(app: &App, rail: UiRect) -> Vec<(Entry, UiRect)> {
+    let [x, _, w, _] = rail;
+    let all = entries(app);
+    let (top, bottom) = room(rail);
+    let first = first(app, rail);
     let mut at = top;
     let mut out = Vec::new();
     for entry in all.into_iter().skip(first) {
@@ -619,6 +656,9 @@ fn draw_section(
                 tokens::text_tertiary(colors.dark)
             };
             chrome::icon(scene, [plus[0] + 12.0, plus[1] + 12.0], Icon::Add, ink);
+            if app.cx.view.ring && app.cx.view.focus == Column::Add {
+                kit::focus_ring(scene, plus, colors);
+            }
         }
         Entry::More => words(
             scene,

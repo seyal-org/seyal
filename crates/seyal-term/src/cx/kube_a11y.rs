@@ -35,6 +35,9 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
         let s = app.cx.kube.0.borrow();
         (s.focus, s.pod)
     };
+    for (words, _) in notices(app) {
+        say(Node::None, words, false);
+    }
     say(Node::None, format!("{CAPTION}, list"), false);
     for context in shown(app) {
         if let Some(why) = &context.unusable {

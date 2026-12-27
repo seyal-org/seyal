@@ -499,7 +499,7 @@ fn a_host_from_the_ssh_config_shows_the_follow_card_and_edit_here_reveals_fields
     let asked = crate::app::cx::view::tests::launched(&app);
     assert!(asked.contains(&(
         "host.import_ssh_config".to_owned(),
-        json!({"path": "/etc/demo/config"})
+        json!({"path": "/etc/demo/config", "select": ["orders-db"]})
     )));
     app.cx_answered(
         "host.import_ssh_config",
@@ -865,6 +865,18 @@ fn the_key_list_keeps_its_lit_row_when_the_keys_arrive() {
     );
 }
 
+/// The line that says keys are left out is not taken for Default.
+#[test]
+fn a_list_with_keys_left_out_keeps_default_lit() {
+    let mut app = on(stub(), "h2");
+    press(&mut app, Stop::Field(Field::Key));
+    let mut reply = keys_reply();
+    reply["omitted"] = json!(3);
+    app.cx_answered("sshkey.list", &reply);
+    let at = menu::lit(&app).expect("lit");
+    assert_eq!(menu::rows(&app)[at].title, "Default (ssh decides)");
+}
+
 /// The host menu keeps its lit row when rows above it come and go.
 #[test]
 fn the_host_menu_keeps_its_lit_row_when_a_pane_opens() {
@@ -948,3 +960,7 @@ fn a_refused_draft_is_shown_as_typed_when_it_is_come_back_to() {
     assert!(!crate::app::cx::panel::settle(&mut app, "h1"));
     assert!(app.cx.panel.more);
 }
+
+/// Pages of the SSH config, key states and the shared tag rule.
+#[path = "r17_tests.rs"]
+mod r17;

@@ -128,10 +128,11 @@ Fifteen of the captures are kept in the repository as a reference, and `cx/befor
 | Connections view | `cx-main`, `cx-empty`, `cx-search`, `cx-multi`, `cx-group-menu`, `cx-more-menu`, `cx-recent`, `cx-light`, `cx-980`, `cx-440`, `cx-440-light` |
 | Host panel | `cx-panel`, `cx-panel-menu`, `cx-panel-more-options`, `cx-panel-port-error`, `cx-panel-config-host`, `cx-panel-light`, `cx-panel-440` |
 | New Host, test, install key, SSH config | `cx-new-host`, `cx-new-host-more`, `cx-new-host-error`, `cx-new-host-light`, `cx-test-ok`, `cx-test-failed`, `cx-install-key`, `cx-import`, `cx-export` |
-| Forwards, keys, activity, agents | `cx-forwards-page`, `cx-forwards-tab`, `cx-forward-new` (also `cx-forward-new-local`, `cx-forward-new-remote`), `cx-forward-port-in-use`, `cx-keys-page`, `cx-activity-page`, `cx-agents-page`, `cx-agents-tab`, `cx-pages-light` |
+| Forwards, keys, activity, agents | `cx-forwards-page`, `cx-forwards-tab`, `cx-forward-new` (also `cx-forward-new-local`, `cx-forward-new-remote`), `cx-forward-port-in-use`, `cx-keys-page`, `cx-keys-walk`, `cx-activity-page`, `cx-agents-page`, `cx-agents-tab`, `cx-pages-light` |
 | Kubernetes | `cx-kube`, `cx-kube-pods`, `cx-kube-pod-actions`, `cx-kube-empty`, `cx-kube-light` |
 | Pane chip menus | `chip-saved-menu`, `chip-saved-menu-light`, `chip-typed`, `chip-typed-menu` |
 | Recovery cards | `rec-no-answer`, `rec-sign-in`, `rec-host-key`, `rec-dropped`, `rec-unknown`, `rec-running` (no card while ssh runs), `rec-full`, `rec-narrow`, `rec-light` |
+| Whole flows, and checks that nothing hidden shows | `e2e-first-run`, `e2e-first-run-light`, `e2e-first-run-440`, `e2e-card`, `e2e-card-light`, `e2e-card-440`, `e2e-pill`, `e2e-address`, `e2e-typed-save`, `e2e-fix-port`, `e2e-leak-quick`, `e2e-leak-pill`, `e2e-leak-view`, `e2e-leak-chip`, `e2e-leak-positive` |
 | Overlay plumbing | `t0-quick-empty`, `t0-view-empty` |
 
 ## Visual findings

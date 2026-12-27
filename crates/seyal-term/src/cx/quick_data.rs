@@ -433,6 +433,14 @@ pub(in crate::app) fn address_from(reply: &Value) -> Read {
     if let Some(jump) = text(&reply["jump"]) {
         chips.push(format!("through {jump}"));
     }
+    // Another config file, and a command after the destination, change what runs.
+    if let Some(file) = text(&reply["config_file"]) {
+        let leaf = file.rsplit('/').next().unwrap_or(&file);
+        chips.push(format!("config {leaf}"));
+    }
+    if reply["remote_command"] == true {
+        chips.push("runs a command".to_owned());
+    }
     match reply["other_count"].as_u64().unwrap_or(0) {
         0 => {}
         1 => chips.push("and 1 other option".to_owned()),

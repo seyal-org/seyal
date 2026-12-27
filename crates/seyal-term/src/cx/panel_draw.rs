@@ -31,6 +31,10 @@ const PORT_W: f32 = 64.0;
 const FROM_CONFIG: &str = "From your SSH config";
 const CHAIN_HELP: &str = "A jump host. For a chain, choose several in order.";
 const DEFAULT_KEY: &str = "Default (ssh decides)";
+/// A value of the SSH config that could not be read, or one a short read does not carry.
+const NOT_READ: &str = "Not read";
+const CONFIG_KEY: &str = "Set by the SSH config";
+const UNREAD: &str = "Its settings could not be read.";
 const MORE: &str = "More options";
 const MORE_WORDS: &str = "upload folder, agent forwarding";
 const OPEN_FILE: &str = "Open the File";
@@ -595,9 +599,15 @@ fn refused<'a>(app: &'a App, record: &Record, field: Field) -> Option<&'a str> {
 /// What a field shows when the host follows the SSH config and is not edited here: the value
 /// saved here, else the one the config gives.
 fn effective(app: &App, record: &Record, field: Field) -> String {
-    let found = app.cx.panel.effective.get(&record.id);
+    let read = app.cx.panel.effective.get(&record.id);
+    let found = read.and_then(Option::as_ref);
     let saved = record.saved(field);
-    let from = |get: fn(&fields::Effective) -> &str| found.map_or("", get).to_owned();
+    // A read that failed says so; an empty field would claim the file sets nothing.
+    let failed = matches!(read, Some(None));
+    let from = |get: fn(&fields::Effective) -> &str| {
+        let missing = if failed { NOT_READ } else { "" };
+        found.map_or(missing, get).to_owned()
+    };
     match field {
         Field::Address => found
             .map(|e| e.host.clone())
@@ -714,14 +724,19 @@ fn environment_words(app: &App, host: &Host, record: &Record) -> (String, bool) 
     }
 }
 
-fn key_words(app: &App, record: &Record) -> (String, Option<bool>) {
-    let path = record.identity_file.as_deref().or_else(|| {
-        app.cx
-            .panel
-            .effective
-            .get(&record.id)
-            .and_then(|e| e.key.as_deref())
-    });
+fn key_words(app: &App, record: &Record) -> (String, Option<&'static str>) {
+    let read = app.cx.panel.effective.get(&record.id);
+    let found = read.and_then(Option::as_ref);
+    let path = record
+        .identity_file
+        .as_deref()
+        .or_else(|| found.and_then(|e| e.key.as_deref()));
+    // A host of the SSH config whose key was not read is not said to use the default.
+    let unread = match read {
+        Some(None) => Some(NOT_READ),
+        Some(Some(e)) if !e.key_read => Some(CONFIG_KEY),
+        _ => None,
+    };
     match path {
         Some(path) => (
             fields::leaf(path).to_owned(),
@@ -730,17 +745,17 @@ fn key_words(app: &App, record: &Record) -> (String, Option<bool>) {
                 .keys
                 .iter()
                 .find(|k| k.path == path)
-                .map(|k| k.loaded),
+                .map(|k| k.state),
         ),
-        None => (DEFAULT_KEY.to_owned(), None),
+        None => (unread.unwrap_or(DEFAULT_KEY).to_owned(), None),
     }
 }
 
 /// The card of a host that follows the SSH config; returns its height.
 fn config_card(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], record: &Record) -> f32 {
     let second = pen.second();
-    let text = follows(record);
-    let lines = kit::wrap_lines(&text, w - 46.0, 12.0, 6);
+    let text = config_words(app, record);
+    let lines = kit::wrap_lines(&text, w - 46.0, 12.0, 9);
     let box_h = lines.len() as f32 * HELP + 18.0;
     pen.fill([x, y, w, box_h], 9.0, tokens::tray(pen.colors.dark));
     pen.glyph([x + 18.0, y + box_h * 0.5], Glyph::Lines, second);
@@ -796,6 +811,15 @@ fn home_path(path: &str) -> String {
     }
 }
 
+/// What the card of a host of the SSH config says.
+fn config_words(app: &App, record: &Record) -> String {
+    let follows = follows(record);
+    match app.cx.panel.effective.get(&record.id) {
+        Some(None) => format!("{follows} {UNREAD}"),
+        _ => follows,
+    }
+}
+
 fn follows(record: &Record) -> String {
     let path = record
         .source
@@ -811,6 +835,7 @@ fn unset_port(app: &App, record: &Record) -> String {
         return "22".to_owned();
     }
     let found = app.cx.panel.effective.get(&record.id);
+    let found = found.and_then(Option::as_ref);
     let port = found.map(|e| e.port.clone()).filter(|p| !p.is_empty());
     port.unwrap_or_else(|| FROM_CONFIG.to_owned())
 }
@@ -860,6 +885,7 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], host: &Host, recor
             .panel
             .effective
             .get(&record.id)
+            .and_then(Option::as_ref)
             .and_then(|e| e.through.clone())
             .into_iter()
             .collect(),
@@ -886,15 +912,13 @@ fn details(app: &App, pen: &mut Pen<'_>, [x, y, w]: [f32; 3], host: &Host, recor
     key.mono = record.identity_file.is_some() || loaded.is_some();
     key.chevron = true;
     key.invalid = refused(app, record, Field::Key).is_some();
-    key.note = loaded.map(|loaded| {
-        if loaded {
-            (
-                "Loaded".to_owned(),
-                pen.colors.status_color(Status::Succeeded),
-            )
+    key.note = loaded.map(|state| {
+        let ink = if state == "Loaded" {
+            pen.colors.status_color(Status::Succeeded)
         } else {
-            ("Not loaded".to_owned(), second)
-        }
+            second
+        };
+        (state.to_owned(), ink)
     });
     boxed(app, pen, [x, at, w, BOX], key);
     at += BOX;
@@ -1297,7 +1321,7 @@ fn lines(app: &App) -> Vec<(Press, String, bool)> {
         return out;
     }
     if record.ssh_alias.is_some() {
-        out.push((Press::Nothing, follows(&record), false));
+        out.push((Press::Nothing, config_words(app, &record), false));
     }
     for stop in stops(app) {
         let said = match stop {
@@ -1366,8 +1390,7 @@ fn spoken_field(app: &App, host: &Host, record: &Record, field: Field) -> String
         Field::Key => {
             let (name, loaded) = key_words(app, record);
             match loaded {
-                Some(true) => format!("{name}, Loaded"),
-                Some(false) => format!("{name}, Not loaded"),
+                Some(state) => format!("{name}, {state}"),
                 None => name,
             }
         }

@@ -915,6 +915,7 @@ fn popup(app: &App, scene: &mut UiScene, popup: &Popup, area: UiRect, colors: Ch
         false,
     );
     let pointer = app.logical_pointer();
+    let (shown, ends) = (rows.len(), rows.first().copied().zip(rows.last().copied()));
     for (index, row) in rows {
         let Some((label, _)) = popup.items.get(index) else {
             continue;
@@ -932,6 +933,11 @@ fn popup(app: &App, scene: &mut UiScene, popup: &Popup, area: UiRect, colors: Ch
             },
             colors,
         );
+    }
+    if let Some(((_, top), (_, end))) = ends {
+        let area = [top[0], top[1], top[2], end[1] + end[3] - top[1]];
+        let all = popup.items.len();
+        kit::scroll_affordance(scene, area, popup.first, shown, all, colors.surface, colors);
     }
 }
 

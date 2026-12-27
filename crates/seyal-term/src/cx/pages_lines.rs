@@ -235,12 +235,24 @@ fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
         lines.push(Line::new(Body::Record(Box::new(record.clone()), age)));
     }
     let listed = lines.iter().any(|l| matches!(l.body, Body::Record(..)));
+    // Only the newest are loaded: the search looks in those, and both say so.
+    let loaded = read.reply["entries"].as_array().map_or(0, Vec::len);
+    let total = read.reply["total"].as_u64().unwrap_or(0);
+    let cut = (total > loaded as u64).then(|| format!("the newest {loaded} of {total}"));
+    if let Some(cut) = &cut
+        && listed
+    {
+        lines.insert(1, Line::new(Body::Quiet(format!("Showing {cut}"))));
+    }
     // A record that could not be read says so, never that nothing ran.
     if !listed && (read.problem.is_none() || !records.is_empty()) {
         let words = if records.is_empty() {
             NOTHING_RAN.to_owned()
         } else {
-            "Nothing matches.".to_owned()
+            cut.map_or_else(
+                || "Nothing matches.".to_owned(),
+                |cut| format!("Nothing matches in {cut}."),
+            )
         };
         lines.push(Line::new(Body::Quiet(words)));
     }

@@ -79,9 +79,8 @@ pub(super) struct Picker {
     pub at: Ctl,
     pub rows: Vec<(String, Choice)>,
     pub sel: usize,
-    /// The first row shown, and wheel travel not yet a whole row.
-    first: usize,
-    travel: f32,
+    /// The first row that shows, where they do not all fit.
+    pub first: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -89,6 +88,8 @@ pub(super) enum Choice {
     None,
     Value(String),
     New,
+    /// A line that says something about the list; choosing it chooses nothing.
+    Note,
 }
 
 /// Everything these surfaces remember (`App::cx.sheets`).
@@ -222,6 +223,7 @@ pub(super) fn focused(app: &App) -> Option<Ctl> {
 pub(super) fn focus(app: &mut App, ctl: Ctl) {
     app.cx.sheets.focus = Some(ctl);
     new_host::reveal(app);
+    install_key::reveal(app, ctl);
     app.force_dirty = true;
 }
 
@@ -247,11 +249,33 @@ pub(super) fn open_picker(app: &mut App, at: Ctl, rows: Vec<(String, Choice)>, s
             rows,
             sel,
             first: 0,
-            travel: 0.0,
         });
-        show_chosen(app);
+        reveal_choice(app);
     }
     app.force_dirty = true;
+}
+
+/// Scrolls the open list as little as needed for the lit row to show.
+fn reveal_choice(app: &mut App) {
+    let Some((_, rows)) = picker_rects(app) else {
+        return;
+    };
+    if let Some(picker) = app.cx.sheets.picker.as_mut() {
+        picker.first = kit::keep_in_view(picker.first, picker.sel, picker.rows.len(), rows.len());
+    }
+}
+
+/// The wheel over an open list: whole rows. False when none is open.
+pub(super) fn picker_wheel(app: &mut App, by: isize) -> bool {
+    if app.cx.sheets.picker.is_none() {
+        return false;
+    }
+    let shown = picker_rects(app).map_or(0, |(_, rows)| rows.len());
+    if let Some(picker) = app.cx.sheets.picker.as_mut() {
+        picker.first = kit::wheel_window(picker.first, picker.rows.len(), shown, by);
+    }
+    app.force_dirty = true;
+    true
 }
 
 fn choose(app: &mut App, at: usize) {
@@ -277,8 +301,12 @@ fn picker_key(app: &mut App, key: &WinitKey) {
     match key {
         WinitKey::Named(NamedKey::ArrowDown | NamedKey::Tab) => {
             picker.sel = (picker.sel + 1) % count;
+            reveal_choice(app);
         }
-        WinitKey::Named(NamedKey::ArrowUp) => picker.sel = (picker.sel + count - 1) % count,
+        WinitKey::Named(NamedKey::ArrowUp) => {
+            picker.sel = (picker.sel + count - 1) % count;
+            reveal_choice(app);
+        }
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
             let at = picker.sel;
             choose(app, at);
@@ -286,38 +314,6 @@ fn picker_key(app: &mut App, key: &WinitKey) {
         WinitKey::Named(NamedKey::Escape) => app.cx.sheets.picker = None,
         _ => {}
     }
-    show_chosen(app);
-}
-
-/// Moves what the picker shows so that its lit row is in it.
-fn show_chosen(app: &mut App) {
-    let Some(shown) = picker_rects(app).map(|(_, rows)| rows.len()) else {
-        return;
-    };
-    if let Some(picker) = app.cx.sheets.picker.as_mut() {
-        let (first, sel) = (picker.first, picker.sel);
-        picker.first = first.min(sel).max((sel + 1).saturating_sub(shown));
-    }
-}
-
-/// The wheel while a picker is open moves what is shown of a long list.
-fn picker_wheel(app: &mut App, delta: MouseScrollDelta) {
-    let Some(shown) = picker_rects(app).map(|(_, rows)| rows.len()) else {
-        return;
-    };
-    let scale = app.scale;
-    let Some(picker) = app.cx.sheets.picker.as_mut() else {
-        return;
-    };
-    picker.travel += match delta {
-        MouseScrollDelta::LineDelta(_, y) => -y,
-        MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / scale / CHOICE,
-    };
-    let whole = picker.travel.trunc();
-    picker.travel -= whole;
-    let long = picker.rows.len().saturating_sub(shown);
-    picker.first = (picker.first.min(long) as f32 + whole).clamp(0.0, long as f32) as usize;
-    app.force_dirty = true;
 }
 
 /// A key. `None` when none of these surfaces has the keyboard.
@@ -480,10 +476,6 @@ pub(super) fn hover(app: &mut App) {
 
 /// True when the wheel was one of these surfaces'.
 pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) -> bool {
-    if app.cx.sheets.picker.is_some() {
-        picker_wheel(app, delta);
-        return true;
-    }
     let by = match delta {
         MouseScrollDelta::LineDelta(_, y) => -y * 40.0,
         MouseScrollDelta::PixelDelta(p) => -(p.y as f32) / app.scale,
@@ -617,6 +609,7 @@ fn draw_picker(app: &App, scene: &mut UiScene) {
     let colors = app.chrome_colors();
     kit::popover_surface(scene, surface, kit::Radius::Popover, colors);
     let first = picker_first(app, rows.len());
+    let (shown, ends) = (rows.len(), rows.first().copied().zip(rows.last().copied()));
     for (i, rect) in rows.into_iter().enumerate() {
         let state = if picker.sel == first + i {
             kit::RowState::Selected
@@ -630,6 +623,11 @@ fn draw_picker(app: &App, scene: &mut UiScene) {
             state,
             colors,
         );
+    }
+    if let Some((top, end)) = ends {
+        let area = [top[0], top[1], top[2], end[1] + end[3] - top[1]];
+        let all = picker.rows.len();
+        kit::scroll_affordance(scene, area, first, shown, all, colors.surface, colors);
     }
 }
 

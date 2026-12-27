@@ -19,6 +19,8 @@ pub(in crate::app) enum Phase {
     /// The confirmed import is running.
     Importing,
     Failed(String),
+    /// The confirmed import was refused: the file was read.
+    NotSaved(String),
     Choose,
     Done {
         imported: usize,
@@ -64,7 +66,9 @@ impl ImportView {
     /// Reads a dry run's reply into rows; every `new` alias starts ticked.
     fn read_candidates(&mut self, v: &Value) {
         self.path = v["path"].as_str().unwrap_or("").to_owned();
-        self.patterns = v["skipped"].as_array().map_or(0, Vec::len);
+        let skipped = v["skipped"].as_array().map(Vec::len);
+        let counted = v["skipped_patterns"].as_u64();
+        self.patterns = skipped.or(counted.map(|n| n as usize)).unwrap_or(0);
         self.rows = v["candidates"]
             .as_array()
             .map(|cs| cs.iter().map(row_of).collect())
@@ -130,12 +134,15 @@ impl App {
             return;
         }
         if let Some(error) = value.get("error") {
-            view.phase = Phase::Failed(
-                error["message"]
-                    .as_str()
-                    .unwrap_or("Core did not answer")
-                    .to_owned(),
-            );
+            let why = error["message"]
+                .as_str()
+                .unwrap_or("Core did not answer")
+                .to_owned();
+            view.phase = if view.phase == Phase::Importing {
+                Phase::NotSaved(why)
+            } else {
+                Phase::Failed(why)
+            };
         } else if confirmed {
             let not_imported = value["not_imported"]
                 .as_array()
@@ -240,7 +247,14 @@ fn draw_in(
     pen.para([left, y + 46.0, inner], &follows(&view.path), 12.5, second);
     let message = match &view.phase {
         Phase::Reading => Some(("Reading your SSH config\u{2026}".to_owned(), String::new())),
-        Phase::Importing => Some(("Saving\u{2026}".to_owned(), String::new())),
+        Phase::Importing => Some((
+            "Saving\u{2026}".to_owned(),
+            "Closing this page does not stop the save.".to_owned(),
+        )),
+        Phase::NotSaved(why) => Some((
+            "Could not save the hosts".to_owned(),
+            super::super::panels::plain(why, 300),
+        )),
         Phase::Failed(why) => Some((
             "Could not read the SSH config".to_owned(),
             super::super::panels::plain(why, 300),
@@ -271,10 +285,11 @@ fn draw_in(
             Weight::Medium,
         );
         pen.para([left, top + 20.0, inner], &detail, 12.0, second);
-        let (ctl, label) = if matches!(view.phase, Phase::Done { .. }) {
-            (Ctl::Done, "Done")
-        } else {
-            (Ctl::Cancel, "Cancel")
+        let (ctl, label) = match view.phase {
+            Phase::Done { .. } => (Ctl::Done, "Done"),
+            // Nothing is left to cancel.
+            Phase::Importing | Phase::NotSaved(_) => (Ctl::Cancel, "Close"),
+            _ => (Ctl::Cancel, "Cancel"),
         };
         let wide = kit::button_width(label, None, false);
         pen.button(
@@ -430,6 +445,14 @@ impl App {
         }
     }
 
+    /// What the button that leaves the page says: while or after saving, nothing is cancelled.
+    pub(in crate::app) fn ssh_import_close_label(&self) -> &'static str {
+        match self.conn.import.as_ref().map(|v| &v.phase) {
+            Some(Phase::Importing | Phase::NotSaved(_)) => "Close",
+            _ => "Cancel",
+        }
+    }
+
     pub(in crate::app) fn ssh_import_page_end(&mut self) {
         self.conn.import = None;
     }
@@ -530,7 +553,9 @@ impl App {
         match &view.phase {
             Phase::Reading => out.push((None, "Reading your SSH config".to_owned())),
             Phase::Importing => out.push((None, "Saving".to_owned())),
-            Phase::Failed(why) => out.push((None, super::super::panels::plain(why, 300))),
+            Phase::Failed(why) | Phase::NotSaved(why) => {
+                out.push((None, super::super::panels::plain(why, 300)));
+            }
             Phase::Done {
                 imported,
                 not_imported,

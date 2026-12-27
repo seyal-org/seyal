@@ -172,8 +172,8 @@ pub(crate) fn the_person_asks() -> bool {
         && c.remote_grant.is_none()
 }
 
-/// ssh expands a leading `~/` itself in `-i` but not in `-F`, where the person's shell would have
-/// done it: without this a pasted `ssh -F ~/work.conf host` fails. No other word changes. It
+/// ssh expands a leading `~/` itself in `-i` and `-S` but not in `-F` or `-E`, where the person's
+/// shell would have done it: without this a pasted `ssh -F ~/work.conf host` fails. No other word changes. It
 /// reads as far as ssh reads options: nothing of a remote command is touched.
 fn expand_config(mut words: Vec<String>, home: Option<&std::path::Path>) -> Vec<String> {
     let (mut at, mut destination) = (0, false);
@@ -191,7 +191,7 @@ fn expand_config(mut words: Vec<String>, home: Option<&std::path::Path>) -> Vec<
         };
         let follows = ssh_text::value_follows(letters);
         at += 1;
-        if follows == Some('F')
+        if matches!(follows, Some('F' | 'E'))
             && let (Some(home), Some(value)) = (home, words.get_mut(at))
             && let Some(rest) = value.strip_prefix("~/")
         {
@@ -226,6 +226,11 @@ mod tests {
         };
         assert_eq!(run("-F ~/w.conf -i ~/k h"), "-F /h/me/w.conf -i ~/k h");
         assert_eq!(run("-F /etc/x h"), "-F /etc/x h");
+        // ssh opens the log file as written, too.
+        assert_eq!(
+            run("-E ~/ssh.log -S ~/ctl h"),
+            "-E /h/me/ssh.log -S ~/ctl h"
+        );
         assert_eq!(run("h ls ~/x"), "h ls ~/x");
         assert_eq!(run("h ls -F ~/x"), "h ls -F ~/x");
         assert_eq!(run("-l me h cat -F ~/x"), "-l me h cat -F ~/x");

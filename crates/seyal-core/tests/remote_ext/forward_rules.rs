@@ -418,6 +418,12 @@ fn rules_and_forwards_of_every_host_are_listed_without_a_host_id() {
             json!({"host_id": h, "kind": "dynamic", "listen_port": port}),
         );
     }
+    for bad in [json!(1), json!(["h1"]), json!(true)] {
+        let e = r
+            .call("forward.rule_list", json!({"host_id": bad}))
+            .unwrap_err();
+        assert_eq!(e.code, "invalid_params", "{bad}");
+    }
     let all = ok(&r, "forward.rule_list", json!({}));
     let hosts: Vec<&str> = all
         .as_array()

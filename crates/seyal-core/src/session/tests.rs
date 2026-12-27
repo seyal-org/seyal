@@ -63,6 +63,31 @@ fn rejected_cleanup_waits_for_blocked_writer_and_reclaims_its_own_slot() {
     }
 }
 
+/// A session still held at its start is disposed of like any other: the reader is let go.
+#[test]
+fn a_held_session_gives_its_slot_back_when_rejected_or_dropped() {
+    let held = || {
+        let argv = ["/bin/sh", "-c", "sleep 30"].map(str::to_owned);
+        let start = Start {
+            hold: true,
+            ..Default::default()
+        };
+        Session::spawn_themed(&argv, 80, 24, None, &[], start, || {}).unwrap()
+    };
+    let cleaner = IsolatedRejectedCleaner::new();
+    cleaner.reserve().unwrap().dispose(held());
+    let until = Instant::now() + Duration::from_secs(10);
+    while cleaner.reserved() != 0 {
+        assert!(Instant::now() < until, "the held session kept its slot");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Dropped unreleased: the reader is joined, not left behind.
+    let session = held();
+    let began = Instant::now();
+    drop(session);
+    assert!(began.elapsed() < TEARDOWN_JOIN, "{:?}", began.elapsed());
+}
+
 #[test]
 fn rejected_cleanup_reservation_is_fixed_capacity_and_recovers() {
     let cleaner = IsolatedRejectedCleaner::new();

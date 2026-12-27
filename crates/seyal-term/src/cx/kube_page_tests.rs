@@ -181,7 +181,7 @@ fn the_heading_says_when_it_was_asked() {
         .find(|w| w.starts_with("Pods, as of "))
         .expect("heading");
     assert_eq!(head, "Pods, as of 14:20, heading", "Core's local time");
-    assert!(all.contains(&"and 120 more; narrow with a label".to_owned()));
+    assert!(all.contains(&"and 120 more pods are not shown".to_owned()));
     // Another namespace has not been asked about.
     text_in_namespace(&mut app, "web");
     assert!(said(&app).contains(&"Pods, heading".to_owned()));
@@ -626,4 +626,121 @@ fn a_context_is_listed_whatever_the_case_and_a_look_alike_is_not_chosen_for_it()
     let mut app = app_with(json!({"contexts": [{"name": "kiosk", "cluster": "a"}]}));
     app.cx.view.query = "\u{212a}iosk".into();
     assert!(selected(&app).is_none());
+}
+
+fn drawn(app: &App) -> Vec<(String, UiRect)> {
+    let mut scene = crate::app::gpu::UiScene::default();
+    draw(app, &mut scene, Page::Kubernetes, AREA, None);
+    scene
+        .texts()
+        .iter()
+        .map(|t| (t.text.clone(), t.rect))
+        .collect()
+}
+
+#[test]
+fn the_cut_line_scrolls_into_sight_under_the_pods() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    let pods: Vec<Value> = (0..60)
+        .map(|i| json!({"name": format!("api-{i:02}"), "status": "Running"}))
+        .collect();
+    let reply = json!({"pods": pods, "omitted": 7, "as_of": "14:20"});
+    answered(&mut app, "kube.pods", &reply);
+    let panel = places(&app, AREA).panel.unwrap();
+    app.pointer = (
+        f64::from((panel[0] + 100.0) * app.scale),
+        f64::from((panel[1] + 400.0) * app.scale),
+    );
+    wheel(
+        &mut app,
+        Page::Kubernetes,
+        MouseScrollDelta::LineDelta(0.0, -900.0),
+    );
+    let at = drawn(&app)
+        .into_iter()
+        .find(|(t, _)| t == "and 7 more pods are not shown")
+        .expect("the line")
+        .1;
+    assert!(at[1] + at[3] <= AREA[1] + AREA[3], "{at:?}");
+}
+
+#[test]
+fn space_presses_the_focused_button() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Load);
+    assert!(press(&mut app, NamedKey::Space));
+    assert_eq!(launched(&app)[0].0, "kube.pods");
+    focus_on(&app, Focus::Open);
+    assert!(press(&mut app, NamedKey::Space));
+    assert_eq!(launched(&app)[1].0, "kube.open_pane");
+    answered(&mut app, "kube.pods", &pods_reply());
+    focus_on(&app, Focus::Pods(0));
+    assert!(press(&mut app, NamedKey::Space));
+    assert_eq!(launched(&app).len(), 3);
+}
+
+#[test]
+fn the_filter_leaves_out_plain_spaces_around_it() {
+    let mut app = app();
+    app.cx.view.query = " dev-local ".to_owned();
+    assert_eq!(shown(&app).len(), 1);
+}
+
+#[test]
+fn a_failed_read_is_said_above_a_list_that_is_there() {
+    let mut app = app();
+    let failed = json!({"error": {"code": "timeout", "message": "kubectl took too long"}});
+    take_contexts(&app, &failed);
+    assert!(said(&app).iter().any(|w| w == "kubectl took too long"));
+    let all = drawn(&app);
+    let at = |word: &str| all.iter().find(|(t, _)| t == word).expect("drawn").1;
+    assert!(at("kubectl took too long")[1] < at("prod-eu")[1]);
+    // A read of the labels that failed is said too, and no more once they are read.
+    take_contexts(&app, &contexts());
+    app.cx.kube.0.borrow_mut().labels = None;
+    let refused = seyal_protocol::ErrorBody::new("unavailable", "not now");
+    let stub = |app: &mut App, reply: CallResult| {
+        let mut state = app.cx.kube.0.borrow_mut();
+        state.labels_retry = None;
+        let stub = state.stub.as_mut().unwrap();
+        stub.replies
+            .insert("connections.environments".to_owned(), reply);
+    };
+    stub(&mut app, Err(refused));
+    look(&mut app);
+    let why = "Could not read the environment labels: not now";
+    assert!(said(&app).iter().any(|w| w == why));
+    stub(&mut app, Ok(json!({"labels": []})));
+    look(&mut app);
+    assert!(!said(&app).iter().any(|w| w == why));
+}
+
+#[test]
+fn contexts_left_out_are_said() {
+    let mut listed = contexts();
+    listed["omitted"] = json!(40);
+    let app = app_with(listed);
+    let line = "40 more contexts are not listed";
+    assert!(said(&app).iter().any(|w| w == line));
+    assert!(drawn(&app).iter().any(|(t, _)| t == line));
+}
+
+#[test]
+fn refresh_keeps_the_selected_pod_by_its_name() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    focus_on(&app, Focus::Pods(0));
+    press(&mut app, NamedKey::ArrowDown);
+    load(&mut app);
+    let mut reply = pods_reply();
+    reply["pods"].as_array_mut().unwrap().reverse();
+    answered(&mut app, "kube.pods", &reply);
+    let at = app.cx.kube.0.borrow().pod;
+    let context = selected(&app).unwrap();
+    assert_eq!(listed(&app, &context).unwrap().rows[at].name, "cache-0");
 }

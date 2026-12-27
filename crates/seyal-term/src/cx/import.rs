@@ -63,9 +63,7 @@ pub(in super::super) fn open_import_of(app: &mut App, path: Option<&str>) {
     });
     app.cx.sheets.focus = Some(Ctl::SaveHosts);
     app.ssh_import_page_begin();
-    let asked = super::super::requests::tag("import", n);
-    let params = path.map_or_else(|| json!({}), |path| json!({"path": path}));
-    view::panel_launch_asked(app, IMPORT, params, asked);
+    super::super::config_pages::start(app, "import", n, path, None);
     app.force_dirty = true;
 }
 
@@ -110,11 +108,12 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
         (IMPORT, Some(Page::Import { asked, .. }))
             if super::super::requests::answers(value, "import", *asked) =>
         {
-            // A dry run the view or the panel asked before answers them first.
-            if value["dry_run"] == true && view::dry_run_pending(app) {
-                return false;
-            }
-            app.ssh_import_answered(value);
+            // The next page of the dry run has been asked for.
+            let Some(value) = super::super::config_pages::whole(app, "import", *asked, value)
+            else {
+                return true;
+            };
+            app.ssh_import_answered(&value);
             if let Some((saved, left)) = app.ssh_import_saved()
                 && left == 0
             {
@@ -328,7 +327,7 @@ pub(super) fn text(app: &mut App, line: &str) {
         if group.chars().count() + line.chars().count() <= 48 {
             group.push_str(line);
         } else {
-            app.announce(super::super::NOT_ADDED.to_owned());
+            app.failed("Not added", super::super::NOT_ADDED);
         }
     }
     app.force_dirty = true;
@@ -438,11 +437,15 @@ fn place_export(app: &App, pen: &mut Pen<'_>, [x, y, w, h]: UiRect) {
         }
         Some(Ok((text, refused))) => {
             let shown = refused.len().min(4);
-            bottom -= shown as f32 * 34.0;
+            let more = refused.len() - shown;
+            bottom -= shown as f32 * 34.0 + if more > 0 { LINE } else { 0.0 };
             let mut at = bottom + 4.0;
             for (name, why) in refused.iter().take(shown) {
                 pen.warning([left, at, inner], &format!("{name}: {why}"));
                 at += 34.0;
+            }
+            if more > 0 {
+                pen.warning([left, at, inner], &format!("and {more} more were left out"));
             }
             let top = y + 52.0;
             let tall = (bottom - top).max(40.0);
@@ -508,17 +511,21 @@ pub(super) fn hits(app: &App) -> Vec<(UiRect, Ctl)> {
 pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
     let mut out = Vec::new();
     match &app.cx.sheets.page {
-        Some(Page::Import { group, .. }) => {
+        Some(Page::Import { group, naming, .. }) => {
             for (ctl, words) in app.ssh_import_page_lines() {
                 out.push((ctl, words));
             }
             if app.ssh_import_page_choosing() {
+                if *naming {
+                    let name = format!("New group name, text field, {group}");
+                    out.push((Some(Ctl::Name), name));
+                }
                 let group = if group.is_empty() { "None" } else { group };
                 out.push((Some(Ctl::Group), format!("Put them in group, {group}")));
             }
             for ctl in stops(app) {
                 let words = match ctl {
-                    Ctl::Cancel => "Cancel".to_owned(),
+                    Ctl::Cancel => app.ssh_import_close_label().to_owned(),
                     Ctl::Done => DONE.to_owned(),
                     Ctl::SaveHosts => app.ssh_import_page_save_label(),
                     _ => continue,

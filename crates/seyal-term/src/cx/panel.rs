@@ -84,10 +84,13 @@ pub(in crate::app) struct State {
     /// Hosts of the SSH config whose fields are edited here.
     unlocked: BTreeSet<String>,
     /// What `ssh -G` makes of a host's alias, by host.
-    effective: HashMap<String, Effective>,
+    /// `None` for a host whose settings could not be read.
+    effective: HashMap<String, Option<Effective>>,
     /// The host, alias and request number of the dry run the panel waits for.
     awaiting: Option<(String, String, u64)>,
     keys: Vec<KeyRow>,
+    /// Keys `sshkey.list` found and the pickers do not offer.
+    keys_left: usize,
     menu: Option<menu::Menu>,
     scroll: f32,
     /// Hosts changed in a way that open panes do not have yet.
@@ -239,8 +242,10 @@ pub(super) fn sync(app: &mut App) {
     {
         let n = super::requests::next();
         app.cx.panel.awaiting = Some((record.id.clone(), alias.clone(), n));
+        // The one alias, which Core answers whole, its key files included.
+        let params = json!({"path": source, "select": [alias]});
         let asked = super::requests::tag("panel", n);
-        view::panel_launch_asked(app, IMPORT_DRY_RUN, json!({"path": source}), asked);
+        view::panel_launch_asked(app, IMPORT_DRY_RUN, params, asked);
     }
 }
 
@@ -561,12 +566,11 @@ fn test(app: &mut App, host: &str) {
     });
 }
 
-/// Whether a read of an imported host's settings is out.
-pub(super) fn awaiting(app: &App) -> bool {
-    app.cx.panel.awaiting.is_some()
+/// The keys `sshkey.list` last answered with.
+pub(super) fn keys_left(app: &App) -> usize {
+    app.cx.panel.keys_left
 }
 
-/// The keys `sshkey.list` last answered with.
 pub(super) fn keys(app: &App) -> &[KeyRow] {
     &app.cx.panel.keys
 }
@@ -583,7 +587,7 @@ pub(super) fn focus_key(app: &mut App) {
 pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
     match name {
         "sshkey.list" => {
-            app.cx.panel.keys = fields::keys(value);
+            (app.cx.panel.keys, app.cx.panel.keys_left) = fields::keys(value);
             false
         }
         IMPORT_DRY_RUN => {
@@ -594,8 +598,22 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             if !super::requests::answers(value, "panel", n) {
                 return false;
             }
+            // A service that answers the whole file for it, too large to send, is read in pages.
+            if value["error"]["code"] == "too_large"
+                && !super::config_pages::reading(app, "panel", n)
+                && let Some(record) = view::record(app, &host)
+                && let Some(source) = record.source.clone()
+            {
+                super::config_pages::start(app, "panel", n, Some(&source), Some(&alias));
+                return true;
+            }
+            // The next page, when the alias is not on this one.
+            let Some(value) = super::config_pages::whole(app, "panel", n, value) else {
+                return true;
+            };
             app.cx.panel.awaiting = None;
-            let found = fields::effective(value, &alias).unwrap_or_default();
+            // `None`: the settings could not be read, and the panel says so.
+            let found = fields::effective(&value, &alias);
             app.cx.panel.effective.insert(host, found);
             app.force_dirty = true;
             !view::awaiting_config(app)

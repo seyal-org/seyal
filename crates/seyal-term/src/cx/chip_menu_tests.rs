@@ -240,7 +240,10 @@ fn copy_address_copies_the_cleaned_address() {
     assert!(press_chip(&mut app));
     RealClipboard::reset();
     pick(&mut app, "Copy Address");
-    assert_eq!(RealClipboard::peek().as_deref(), Some("deploy@10.0.4.40"));
+    assert_eq!(
+        RealClipboard::peek().as_deref(),
+        Some("deploy@10.0.4.40:2222")
+    );
     assert!(asked(&app).is_empty());
 }
 

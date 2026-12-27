@@ -347,11 +347,16 @@ fn pick_rows(app: &App, host: &Host, field: Field) -> Vec<Row> {
                 .map(|key| {
                     row(
                         fields::leaf(&key.path),
-                        Some(if key.loaded { "Loaded" } else { "Not loaded" }.to_owned()),
+                        Some(key.state.to_owned()),
                         Act::Key(Some(key.path.clone())),
                     )
                 })
                 .collect();
+            if let Some(words) = fields::left_out_words(app.cx.panel.keys_left) {
+                let mut note = row(&words, None, Act::Key(None));
+                note.enabled = false;
+                out.push(note);
+            }
             out.push(row("Default (ssh decides)", None, Act::Key(None)));
             out
         }
@@ -590,10 +595,12 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
 
 /// Lights row `at`, and shows it.
 fn light(app: &mut App, at: usize) {
-    let act = rows(app).into_iter().nth(at).map(|r| r.act);
+    let all = rows(app);
+    let count = all.len();
+    let act = all.into_iter().nth(at).map(|r| r.act);
     if let Some(menu) = app.cx.panel.menu.as_mut() {
         menu.lit = act;
-        menu.first = menu.first.min(at).max((at + 1).saturating_sub(SHOWN));
+        menu.first = kit::keep_in_view(menu.first, at, count, SHOWN);
     }
 }
 
@@ -610,7 +617,7 @@ pub(super) fn wheel(app: &mut App, delta: MouseScrollDelta) {
     };
     let whole = menu.travel.trunc();
     menu.travel -= whole;
-    menu.first = (menu.first.min(long) as f32 + whole).clamp(0.0, long as f32) as usize;
+    menu.first = kit::wheel_window(menu.first, long + SHOWN, SHOWN, whole as isize);
     app.force_dirty = true;
 }
 
@@ -672,7 +679,11 @@ pub(super) fn placed(app: &App, view: UiRect) -> Option<(UiRect, Vec<(usize, UiR
 /// The lit row of the open menu, where it is now.
 pub(super) fn lit(app: &App) -> Option<usize> {
     let act = app.cx.panel.menu.as_ref()?.lit.as_ref()?;
-    rows(app).iter().position(|r| r.act == *act)
+    let all = rows(app);
+    // A line that only says something may carry the act of a row that does it.
+    let same = |r: &Row| r.act == *act;
+    let doing = all.iter().position(|r| r.enabled && same(r));
+    doing.or_else(|| all.iter().position(same))
 }
 
 /// The host's name, over its menu.

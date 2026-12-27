@@ -408,8 +408,14 @@ fn port_of(port: &str) -> Result<u16, Refusal> {
 /// A jump list, held to the rule of a saved host's `proxy_jump`.
 fn jump_of(jump: &str) -> Result<String, Refusal> {
     no_password(jump)?;
-    crate::remote::profile::valid_jump(jump)
-        .then(|| jump.to_owned())
+    // A hop written as `ssh://[user@]host[:port]` is kept without the scheme: ssh reads both.
+    let hops: Vec<&str> = jump
+        .split(',')
+        .map(|hop| hop.strip_prefix("ssh://").unwrap_or(hop))
+        .collect();
+    let jump = hops.join(",");
+    crate::remote::profile::valid_jump(&jump)
+        .then_some(jump)
         .ok_or(Refusal::Invalid)
 }
 
@@ -932,5 +938,30 @@ mod tests {
         assert_eq!(a.other[0], "-o ServerAliveInterval=30");
         let a = read(&format!("ssh -o ProxyCommand={} h", "x".repeat(200)));
         assert_eq!(a.other[0].chars().count(), 64);
+    }
+
+    #[test]
+    fn a_jump_written_as_a_uri_is_read() {
+        for (line, jump) in [
+            (
+                "ssh -J ssh://ops@bastion.example:2222 db",
+                "ops@bastion.example:2222",
+            ),
+            (
+                "ssh -J ssh://a.example,ssh://me@b.example db",
+                "a.example,me@b.example",
+            ),
+            ("ssh -J me@b.example:22 db", "me@b.example:22"),
+        ] {
+            let read = parse(line).unwrap_or_else(|e| panic!("{line}: {e:?}"));
+            assert_eq!(read.jump.as_deref(), Some(jump), "{line}");
+            assert!(crate::remote::profile::valid_jump(jump));
+        }
+        for line in [
+            "ssh -J ssh://me:pw@b.example db",
+            "ssh -J ssh://b.example/x db",
+        ] {
+            assert!(parse(line).is_err(), "{line}");
+        }
     }
 }
