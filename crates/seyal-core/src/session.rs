@@ -281,6 +281,8 @@ pub struct Snapshot {
     /// Shared, immutable: cloning a snapshot copies a pointer, not the grid.
     pub screen: Arc<Screen>,
     pub generation: u64,
+    /// Whether the program has bracketed paste enabled in this same published engine state.
+    pub(crate) bracketed_paste: bool,
     pub(crate) output_at: Option<std::time::Instant>,
     pub(crate) viewport_baseline: Option<(std::time::Instant, u64)>,
     deferred_work_screen: Option<DeferredWorkScreen>,
@@ -1004,6 +1006,7 @@ impl Session {
         Snapshot {
             screen: Arc::clone(&s.screen),
             generation: s.generation,
+            bracketed_paste: s.bracketed,
             output_at: s.output_at,
             viewport_baseline: s.viewport_baseline,
             deferred_work_screen: s.deferred_work_screen,
