@@ -194,3 +194,38 @@ fn a_frame_of_the_view_asks_the_worker() {
     app.sync();
     assert!(names(&out(&app)).contains(&"host.list"));
 }
+
+fn hosts_are(app: &App, list: Value) {
+    let mut state = app.cx.pages.0.borrow_mut();
+    let stub = state.stub.as_mut().unwrap();
+    stub.replies.insert("host.list".to_owned(), Ok(list));
+}
+
+/// A press while the records are read again acts on them as they are now, not on what is kept.
+#[test]
+fn a_press_during_a_read_acts_on_current_records() {
+    let down = |state: &str| {
+        json!([
+            host("h1", "orders-db", state, 3),
+            host("h2", "staging-web", "disconnected", 2),
+        ])
+    };
+    let failed = json!([
+        host("h1", "orders-db", "connected", 3),
+        host("h2", "staging-web", "auth_failed", 2),
+    ]);
+    for (list, rule_host, want) in [
+        (down("disconnected"), "h1", json!({"host_id": "h1"})),
+        (failed, "h2", json!({"host_id": "h2", "force": true})),
+    ] {
+        let mut app = app();
+        page(&mut app, Page::Forwards);
+        hosts_are(&app, list);
+        app.cx.pages.0.borrow_mut().stub.as_mut().unwrap().held = true;
+        changed(&mut app);
+        reads::wanted(&mut app, &Scope::Page(Page::Forwards));
+        assert!(!out(&app).is_empty(), "the round is out");
+        turn_on(&mut app, rule_host, "r2");
+        assert_eq!(launched(&app), [("host.connect".to_owned(), want)]);
+    }
+}

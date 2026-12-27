@@ -504,6 +504,8 @@ struct App {
     input_dispatch: Option<Dispatch>,
     tab_dispatch: Option<Dispatch>,
     action_dispatch: Option<Dispatch>,
+    /// The window's own reads, apart from the actions a person starts.
+    read_dispatch: Option<Dispatch>,
     resize_dispatch: Option<Dispatch>,
     resizes_pending: HashSet<String>,
     input_epoch: Arc<std::sync::atomic::AtomicU64>,
@@ -883,6 +885,7 @@ impl Drop for App {
             &mut self.input_dispatch,
             &mut self.tab_dispatch,
             &mut self.action_dispatch,
+            &mut self.read_dispatch,
             &mut self.resize_dispatch,
             &mut self.palette_dispatch,
         ]);

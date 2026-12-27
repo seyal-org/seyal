@@ -344,6 +344,8 @@ struct Inner {
     area: UiRect,
     /// The line with the keyboard, among those with controls, and the control on it.
     row: usize,
+    /// The rule, forward or grant that line is about: the keyboard stays with it.
+    held: Option<String>,
     column: usize,
     ring: bool,
     scroll: f32,
@@ -631,6 +633,7 @@ fn show(app: &App, scope: &Scope) {
         state.shown = Some(scope.clone());
         // The first line with a control below a page's head is where Return acts.
         state.row = usize::from(matches!(scope, Scope::Page(Page::Keys)));
+        state.held = None;
         state.column = 0;
         state.scroll = 0.0;
         state.popup = None;
@@ -645,7 +648,8 @@ fn draw_scope(app: &App, scene: &mut UiScene, scope: Scope, area: UiRect) {
     app.cx.pages.0.borrow_mut().area = area;
     let lines = lines(app, &scope);
     // A tab shows its focus ring only while the panel's keyboard is in it.
-    let ring = matches!(scope, Scope::Page(_)) || super::panel::in_tab(app);
+    let ring = keep_focus(app, &focusable(&lines))
+        && (matches!(scope, Scope::Page(_)) || super::panel::in_tab(app));
     paint::draw(app, scene, &lines, area, ring);
 }
 
@@ -719,9 +723,63 @@ pub(super) fn accessible_click(app: &mut App, page: Page, node: u64) -> bool {
     true
 }
 
+/// What the line with these controls is about, when it is one thing that stays itself while rows
+/// around it change.
+fn about(controls: &[Control]) -> Option<String> {
+    let rule = |kind: &str, host: &str, row: &Forward| {
+        let id = row.rule_id.as_ref().or(row.forward_id.as_ref())?;
+        Some(format!("{kind} {host} {id}"))
+    };
+    let menu = controls.iter().find_map(|c| match &c.cmd {
+        Cmd::ForwardMenu { host, row } => rule("rule", host, row),
+        _ => None,
+    });
+    menu.or_else(|| match &controls.first()?.cmd {
+        Cmd::Close(id) => Some(format!("forward {id}")),
+        Cmd::Edit { host, row, .. } => rule("note", host, row),
+        Cmd::Stop { token, .. } => Some(format!("grant {token}")),
+        _ => None,
+    })
+}
+
+/// The controls of each line that has any.
+fn focusable(lines: &[Line]) -> Vec<Vec<Control>> {
+    lines
+        .iter()
+        .filter(|l| !l.controls.is_empty())
+        .map(|l| l.controls.clone())
+        .collect()
+}
+
+/// Moves the keyboard's row to the line it was on. False when that line is gone: nothing is
+/// acted on or ringed until the person moves.
+fn keep_focus(app: &App, rows: &[Vec<Control>]) -> bool {
+    let mut state = app.cx.pages.0.borrow_mut();
+    match state.held.clone() {
+        Some(held) => {
+            let at = rows.iter().position(|r| about(r).as_ref() == Some(&held));
+            if let Some(at) = at {
+                state.row = at;
+            }
+            at.is_some()
+        }
+        None => {
+            state.held = rows.get(state.row).and_then(|r| about(r));
+            true
+        }
+    }
+}
+
+/// The person moved the keyboard: it now stays with the line it is on.
+fn hold(app: &App, rows: &[Vec<Control>]) {
+    app.cx.pages.0.borrow_mut().held = None;
+    keep_focus(app, rows);
+}
+
 /// Each line and each of its controls, with what a press on it does.
 fn spoken(app: &App, scope: &Scope) -> Vec<(String, Option<Cmd>, bool)> {
     let lines = lines(app, scope);
+    let kept = keep_focus(app, &focusable(&lines));
     let state = app.cx.pages.0.borrow();
     let mut out = Vec::new();
     if let Some(popup) = &state.popup {
@@ -732,7 +790,7 @@ fn spoken(app: &App, scope: &Scope) -> Vec<(String, Option<Cmd>, bool)> {
     }
     let mut focus = 0;
     for line in &lines {
-        let here = !line.controls.is_empty() && focus == state.row;
+        let here = kept && !line.controls.is_empty() && focus == state.row;
         let words = line.words();
         if !words.is_empty() {
             out.push((words, None, here && state.column == 0));
@@ -775,11 +833,7 @@ fn entered_tab(app: &App, host_id: &str, tab: &str) -> Option<Scope> {
 
 /// The controls of each line that has any.
 fn controls(app: &App, scope: &Scope) -> Vec<Vec<Control>> {
-    lines(app, scope)
-        .into_iter()
-        .filter(|l| !l.controls.is_empty())
-        .map(|l| l.controls)
-        .collect()
+    focusable(&lines(app, scope))
 }
 
 /// How many controls the tab has, for the panel's Tab order.
@@ -808,6 +862,7 @@ pub(super) fn host_tab_enter(app: &mut App, host_id: &str, tab: &str, back: bool
         (state.row, state.column) = (row, column);
         state.ring = true;
     }
+    hold(app, &rows);
     reveal(app, &scope);
     redraw(app);
 }
@@ -815,6 +870,7 @@ pub(super) fn host_tab_enter(app: &mut App, host_id: &str, tab: &str, back: bool
 /// Tab among a tab's controls, one at a time. False past either end.
 fn walk(app: &mut App, scope: &Scope, back: bool) -> bool {
     let rows = controls(app, scope);
+    keep_focus(app, &rows);
     let all: Vec<(usize, usize)> = rows
         .iter()
         .enumerate()
@@ -838,6 +894,7 @@ fn walk(app: &mut App, scope: &Scope, back: bool) -> bool {
         (state.row, state.column) = to;
         state.ring = true;
     }
+    hold(app, &rows);
     reveal(app, scope);
     redraw(app);
     true
@@ -926,7 +983,7 @@ pub(super) fn text(app: &mut App, page: Page, line: &str) -> bool {
         let mut state = app.cx.pages.0.borrow_mut();
         let room = super::TEXT_MAX.saturating_sub(state.query.chars().count());
         state.query.extend(line.chars().take(room));
-        state.row = 0;
+        (state.row, state.held) = (0, None);
         state.column = 0;
         state.scroll = 0.0;
     }
@@ -948,6 +1005,7 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         }
     }
     let rows = controls(app, scope);
+    let kept = keep_focus(app, &rows);
     let last = |row: usize| rows.get(row).map_or(0, |r| r.len().saturating_sub(1));
     let (row, column) = {
         let state = app.cx.pages.0.borrow();
@@ -963,7 +1021,8 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         WinitKey::Named(NamedKey::ArrowRight) => to.1 = (column + 1).min(last(row)),
         WinitKey::Named(NamedKey::ArrowLeft) => to.1 = column.saturating_sub(1),
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
-            let cmd = rows.get(row).and_then(|r| r.get(column));
+            // What had the keyboard is gone: its neighbour is not acted on in its place.
+            let cmd = rows.get(row).filter(|_| kept).and_then(|r| r.get(column));
             if let Some(cmd) = cmd.map(|c| c.cmd.clone()) {
                 let area = app.cx.pages.0.borrow().area;
                 run(app, cmd, area);
@@ -973,7 +1032,7 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
             {
                 let mut state = app.cx.pages.0.borrow_mut();
                 state.query.pop();
-                state.row = 0;
+                (state.row, state.held) = (0, None);
                 state.column = 0;
             }
             redraw(app);
@@ -993,6 +1052,9 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         let mut state = app.cx.pages.0.borrow_mut();
         (state.row, state.column) = to;
         state.ring = true;
+    }
+    if !matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space)) {
+        hold(app, &rows);
     }
     if to.0 != row {
         reveal(app, scope);
@@ -1060,6 +1122,7 @@ fn click_in(app: &mut App, scope: &Scope, point: [f32; 2]) -> bool {
                     state.column = i;
                     state.ring = false;
                 }
+                hold(app, &focusable(&lines));
                 run(app, control.cmd.clone(), *rect);
                 redraw(app);
                 return true;

@@ -143,11 +143,11 @@ fn keep(app: &App, data: Data) -> Rc<Data> {
 }
 
 /// The records as they are now, for a press or an answer that acts on them: what is kept, or
-/// read at once when that is missing or old. Never used to draw.
+/// read at once when that is missing, old or being read again. Never used to draw.
 pub(super) fn current(app: &App) -> Rc<Data> {
     let (before, stale) = {
         let state = app.cx.pages.0.borrow();
-        (state.data.clone(), state.stale)
+        (state.data.clone(), state.stale || state.round.is_some())
     };
     if let Some(before) = &before
         && !stale

@@ -26,6 +26,7 @@ impl App {
             input_dispatch,
             tab_dispatch: None,
             action_dispatch: None,
+            read_dispatch: None,
             resize_dispatch,
             resizes_pending: HashSet::new(),
             input_epoch: Default::default(),

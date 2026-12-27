@@ -1345,3 +1345,36 @@ fn a_disconnect_drops_a_waiting_rule_and_says_so() {
 
 #[path = "pages_read_tests.rs"]
 mod read;
+
+/// The keyboard stays on the rule it is on when one above it goes, and acts on nothing once its
+/// own rule is gone.
+#[test]
+fn return_stays_with_the_focused_rule() {
+    let without = |gone: &str| {
+        let mut rules = rules_one();
+        rules
+            .as_array_mut()
+            .unwrap()
+            .retain(|r| r["rule_id"] != gone);
+        rules
+    };
+    for (gone, want) in [("r1", Some("r2")), ("r2", None)] {
+        let mut app = app();
+        page(&mut app, Page::Forwards);
+        key(&mut app, Page::Forwards, NamedKey::ArrowDown);
+        {
+            let mut state = app.cx.pages.0.borrow_mut();
+            let stub = state.stub.as_mut().unwrap();
+            stub.replies
+                .insert("forward.rule_list h1".to_owned(), Ok(without(gone)));
+        }
+        changed(&mut app);
+        page(&mut app, Page::Forwards);
+        key(&mut app, Page::Forwards, NamedKey::Enter);
+        let asked: Vec<_> = launched(&app)
+            .iter()
+            .map(|(_, p)| p["rule_id"].as_str().unwrap_or("").to_owned())
+            .collect();
+        assert_eq!(asked, want.into_iter().collect::<Vec<_>>(), "{gone} gone");
+    }
+}
