@@ -258,6 +258,15 @@ fn middle(text: &str, room: usize) -> String {
         .collect()
 }
 
+/// What stands where the keys would be.
+fn no_keys(app: &App) -> &'static str {
+    if view::keys_known(app) {
+        NO_KEY
+    } else {
+        READING_KEYS
+    }
+}
+
 const SIDE: f32 = 18.0;
 const LINE: f32 = 19.0;
 /// The most lines of the command shown at once; the wheel reaches the rest.
@@ -285,12 +294,7 @@ fn place(app: &App, pen: &mut Pen<'_>, [x, y, w, _]: UiRect) -> f32 {
     if install.file.is_none() {
         let all = keys(app);
         if all.is_empty() {
-            let why = if view::keys_known(app) {
-                NO_KEY
-            } else {
-                READING_KEYS
-            };
-            at += pen.para([x + SIDE, at, inner], why, 13.0, second);
+            at += pen.para([x + SIDE, at, inner], no_keys(app), 13.0, second);
         }
         let first = (install.scroll / 40.0) as usize;
         for (i, key) in all.iter().enumerate().skip(first).take(KEYS_SHOWN) {
@@ -442,7 +446,11 @@ pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
     };
     let mut out = vec![(None, format!("{}, heading", title_of(app)))];
     if install.file.is_none() {
-        for (i, key) in keys(app).iter().enumerate() {
+        let all = keys(app);
+        if all.is_empty() {
+            out.push((None, no_keys(app).to_owned()));
+        }
+        for (i, key) in all.iter().enumerate() {
             out.push((Some(Ctl::KeyRow(i)), format!("{}, button", leaf(key))));
         }
     } else {

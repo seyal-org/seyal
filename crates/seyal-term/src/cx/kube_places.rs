@@ -81,11 +81,7 @@ pub(super) fn places(app: &App, area: UiRect) -> Places {
             .collect();
     }
     top += INPUT + 8.0;
-    let words = format!(
-        "Opens a pane set to {} and {}. Your other panes and kubeconfig stay as they are.",
-        context.name,
-        namespace(app, &context)
-    );
+    let words = open_words(app, &context);
     let error = app.cx.kube.0.borrow().error;
     for line in error
         .map(str::to_owned)

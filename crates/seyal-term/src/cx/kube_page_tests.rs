@@ -744,3 +744,17 @@ fn refresh_keeps_the_selected_pod_by_its_name() {
     let context = selected(&app).unwrap();
     assert_eq!(listed(&app, &context).unwrap().rows[at].name, "cache-0");
 }
+
+#[test]
+fn the_panels_sentences_are_spoken() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    let all = said(&app).join("\n");
+    assert!(
+        all.contains("Opens a pane set to staging-eu and payments."),
+        "{all}"
+    );
+    assert!(all.contains(LOOK), "{all}");
+    app.cx.view.query = "nothing".to_owned();
+    assert!(said(&app).iter().any(|w| w == "No context matches."));
+}

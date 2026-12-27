@@ -107,3 +107,38 @@ fn core_answers_the_dry_run_of_a_missing_file_and_the_page_says_so() {
         other => panic!("{other:?}"),
     }
 }
+
+#[test]
+fn the_import_pages_messages_are_spoken_as_they_are_drawn() {
+    let heard = |view: ImportView| {
+        let lines = app_with(view).ssh_import_page_lines();
+        lines
+            .into_iter()
+            .map(|l| l.1)
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let said = |phase: Phase| {
+        let mut v = view();
+        v.phase = phase;
+        heard(v)
+    };
+    let saving = said(Phase::Importing);
+    assert!(
+        saving.contains("Closing this page does not stop the save."),
+        "{saving}"
+    );
+    let failed = said(Phase::Failed("no such file".into()));
+    assert!(failed.contains("Could not read the SSH config"), "{failed}");
+    assert!(failed.contains("no such file"), "{failed}");
+    let not_saved = said(Phase::NotSaved("limit".into()));
+    assert!(
+        not_saved.contains("Could not save the hosts"),
+        "{not_saved}"
+    );
+    let mut empty = view();
+    empty.rows.clear();
+    let empty = heard(empty);
+    assert!(empty.contains("No hosts to save"), "{empty}");
+    assert!(empty.contains("The file names no single host."), "{empty}");
+}

@@ -1005,3 +1005,36 @@ fn the_import_page_speaks_the_new_group_field() {
     });
     assert!(found, "{:?}", spoken_rows(&app));
 }
+
+fn heard(app: &App) -> String {
+    crate::app::cx::view::tests::spoken_rows(app).join("\n")
+}
+
+#[test]
+fn the_name_note_of_new_host_is_spoken() {
+    let app = typed(stub_with(fleet_hosts()), "ops@one.example");
+    assert!(
+        page(&app).contains("Suggested from the address. Change it if you like."),
+        "{}",
+        page(&app)
+    );
+    assert!(
+        heard(&app).contains("Suggested from the address. Change it if you like."),
+        "{}",
+        heard(&app)
+    );
+}
+
+#[test]
+fn an_install_card_with_no_key_to_offer_says_why() {
+    let mut app = app_at(1488, stub_with(fleet_hosts()), manage());
+    let card = || Card::InstallKey {
+        host_id: "h2".into(),
+        key: None,
+    };
+    app.cx_card(card());
+    assert!(heard(&app).contains("Reading your keys"), "{}", heard(&app));
+    app.cx_answered("sshkey.list", &json!({"keys": []}));
+    let why = "There is no key in your key folder.";
+    assert!(heard(&app).contains(why), "{}", heard(&app));
+}

@@ -1166,6 +1166,9 @@ pub(super) fn lines(app: &App) -> Vec<(Option<Ctl>, String)> {
     }
     out.extend(add.note.map(|why| (None, why.to_owned())));
     out.push(field(Ctl::Name, "Name"));
+    if add.draft.name.is_none() && found(add).is_some() {
+        out.push((None, NAME_HELP.to_owned()));
+    }
     let state = if add.draft.more {
         "expanded"
     } else {
