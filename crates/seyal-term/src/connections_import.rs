@@ -226,6 +226,33 @@ fn page_list(area: UiRect) -> UiRect {
     ]
 }
 
+/// What the page says in place of a list: a title and what goes under it.
+fn message(view: &ImportView) -> Option<(String, String)> {
+    let plain = |why: &str| super::super::panels::plain(why, 300);
+    let said = |title: &str, detail: String| Some((title.to_owned(), detail));
+    match &view.phase {
+        Phase::Reading => said("Reading your SSH config\u{2026}", String::new()),
+        Phase::Importing => said(
+            "Saving\u{2026}",
+            "Closing this page does not stop the save.".to_owned(),
+        ),
+        Phase::NotSaved(why) => said("Could not save the hosts", plain(why)),
+        Phase::Failed(why) => said("Could not read the SSH config", plain(why)),
+        Phase::Done {
+            imported,
+            not_imported,
+        } => said(
+            &format!("Saved {imported} of {}", imported + not_imported.len()),
+            format!("Not saved: {}", plain(&not_imported.join(", "))),
+        ),
+        Phase::Choose if view.rows.is_empty() => said(
+            "No hosts to save",
+            "The file names no single host.".to_owned(),
+        ),
+        Phase::Choose => None,
+    }
+}
+
 /// The page in `area`: the hosts with a tick on the new ones, the group and the buttons.
 fn draw_in(
     view: &ImportView,
@@ -245,36 +272,7 @@ fn draw_in(
         Weight::Semibold,
     );
     pen.para([left, y + 46.0, inner], &follows(&view.path), 12.5, second);
-    let message = match &view.phase {
-        Phase::Reading => Some(("Reading your SSH config\u{2026}".to_owned(), String::new())),
-        Phase::Importing => Some((
-            "Saving\u{2026}".to_owned(),
-            "Closing this page does not stop the save.".to_owned(),
-        )),
-        Phase::NotSaved(why) => Some((
-            "Could not save the hosts".to_owned(),
-            super::super::panels::plain(why, 300),
-        )),
-        Phase::Failed(why) => Some((
-            "Could not read the SSH config".to_owned(),
-            super::super::panels::plain(why, 300),
-        )),
-        Phase::Done {
-            imported,
-            not_imported,
-        } => Some((
-            format!("Saved {imported} of {}", imported + not_imported.len()),
-            format!(
-                "Not saved: {}",
-                super::super::panels::plain(&not_imported.join(", "), 300)
-            ),
-        )),
-        Phase::Choose if view.rows.is_empty() => Some((
-            "No hosts to save".to_owned(),
-            "The file names no single host.".to_owned(),
-        )),
-        Phase::Choose => None,
-    };
+    let message = message(view);
     let lowest = y + h - 46.0;
     if let Some((title, detail)) = message {
         pen.cut(
@@ -550,34 +548,24 @@ impl App {
             (None, format!("{PAGE_TITLE}, heading")),
             (None, follows(&view.path)),
         ];
-        match &view.phase {
-            Phase::Reading => out.push((None, "Reading your SSH config".to_owned())),
-            Phase::Importing => out.push((None, "Saving".to_owned())),
-            Phase::Failed(why) | Phase::NotSaved(why) => {
-                out.push((None, super::super::panels::plain(why, 300)));
-            }
-            Phase::Done {
-                imported,
-                not_imported,
-            } => out.push((
-                None,
-                format!("Saved {imported}. Not saved: {}", not_imported.join(", ")),
-            )),
-            Phase::Choose => {
-                for (i, row) in view.rows.iter().enumerate() {
-                    let (detail, chip) = page_row(row);
-                    let mut said = format!("{}, {detail}", row.alias);
-                    if let Some(chip) = chip {
-                        said = format!("{said}, {chip}");
-                    }
-                    if row.can {
-                        let ticked = if row.picked { "checked" } else { "unchecked" };
-                        said = format!("{said}, checkbox, {ticked}");
-                    }
-                    out.push((row.can.then_some(Ctl::Row(i)), said));
+        if let Some((title, detail)) = message(view) {
+            out.push((None, title));
+            out.extend(Some(detail).filter(|d| !d.is_empty()).map(|d| (None, d)));
+        }
+        if view.phase == Phase::Choose {
+            for (i, row) in view.rows.iter().enumerate() {
+                let (detail, chip) = page_row(row);
+                let mut said = format!("{}, {detail}", row.alias);
+                if let Some(chip) = chip {
+                    said = format!("{said}, {chip}");
                 }
-                out.extend(wildcards(view.patterns).map(|s| (None, s)));
+                if row.can {
+                    let ticked = if row.picked { "checked" } else { "unchecked" };
+                    said = format!("{said}, checkbox, {ticked}");
+                }
+                out.push((row.can.then_some(Ctl::Row(i)), said));
             }
+            out.extend(wildcards(view.patterns).map(|s| (None, s)));
         }
         out
     }

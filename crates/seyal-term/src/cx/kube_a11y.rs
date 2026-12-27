@@ -62,6 +62,9 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
             on && focus == Focus::List,
         );
     }
+    if shown(app).is_empty() {
+        say(Node::None, NO_MATCH.to_owned(), false);
+    }
     let Some(context) = here else {
         return out;
     };
@@ -72,6 +75,7 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     }
     say(Node::Namespace, field, focus == Focus::Namespace);
     say(Node::Open, OPEN_SHELL.to_owned(), focus == Focus::Open);
+    say(Node::None, open_words(app, &context), false);
     let pods = shown_pods(app, &context);
     let read = match &pods {
         Shown::Listed(read) => Some(read),
@@ -87,7 +91,9 @@ fn nodes(app: &App) -> Vec<(Node, String, bool)> {
     match &pods {
         Shown::Reading => say(Node::None, READING_PODS.to_owned(), false),
         Shown::Failed(why) => say(Node::None, why.clone(), false),
-        Shown::NotAsked | Shown::Listed(_) => {}
+        Shown::NotAsked => say(Node::None, LOOK.to_owned(), false),
+        Shown::Listed(p) if p.rows.is_empty() => say(Node::None, no_pods(&p.namespace), false),
+        Shown::Listed(_) => {}
     }
     let Some(read) = read else {
         return out;

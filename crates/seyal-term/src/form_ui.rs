@@ -14,6 +14,8 @@ use crate::app::{
 
 const WIDTH: f32 = 600.0;
 const HEADER: f32 = 48.0;
+/// What a list with no choices says.
+pub(in crate::app) const NOTHING_TO_CHOOSE: &str = "Nothing to choose from.";
 /// Room for the description line under the title.
 const DESCRIPTION: f32 = 22.0;
 const FOOTER: f32 = 60.0;
@@ -144,7 +146,7 @@ fn control_height(field: &Field, room: f32) -> f32 {
 }
 
 /// What a choice says about the option it is on (a warning about a permission mode).
-fn option_note(field: &Field) -> Option<&str> {
+pub(in crate::app) fn option_note(field: &Field) -> Option<&str> {
     match field.control {
         Control::Choice(_) => field.picked().and_then(|c| c.detail.as_deref()),
         _ => None,
@@ -686,7 +688,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32, colo
                     text(
                         scene,
                         f.control,
-                        "Nothing to choose from.",
+                        NOTHING_TO_CHOOSE,
                         colors.muted,
                         13.0,
                         false,

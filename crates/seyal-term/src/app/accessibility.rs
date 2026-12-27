@@ -462,11 +462,16 @@ pub(super) fn accessibility_tree(
                 if !field.optional {
                     node.set_required();
                 }
+                // The note drawn under the field, in the order the form picks it.
+                let note = super::popover::form_ui::option_note(field)
+                    .or(field.help.as_deref())
+                    .or(matches!(&field.control, Control::Pick(o) if o.is_empty())
+                        .then_some(super::popover::form_ui::NOTHING_TO_CHOOSE));
                 if let Some(error) = &field.error {
                     node.set_invalid(Invalid::True);
                     node.set_description(safe_text(error, 200));
-                } else if let Some(help) = &field.help {
-                    node.set_description(safe_text(help, 200));
+                } else if let Some(note) = note {
+                    node.set_description(safe_text(note, 200));
                 }
                 if form.focus == index {
                     focus_node = Some(id);
@@ -474,6 +479,19 @@ pub(super) fn accessibility_tree(
                 nodes.push((id, node));
                 members.push(id);
                 members.extend(after);
+            }
+            // Sentences drawn on their own: the description before the fields, and the line
+            // under a forward's sentence after them.
+            let under = crate::app::cx::forward_form::line_under(form);
+            for (first, words) in [(true, form.description.clone()), (false, under)] {
+                let Some(words) = words else {
+                    continue;
+                };
+                let id = take();
+                let mut line = Node::new(Role::Label);
+                line.set_label(safe_text(&words, 400));
+                nodes.push((id, line));
+                members.insert(if first { 0 } else { members.len() }, id);
             }
             let cancel = take();
             let run = take();

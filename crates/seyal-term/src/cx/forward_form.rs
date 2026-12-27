@@ -501,6 +501,19 @@ fn exposed_help(kind: &str, host: &str) -> String {
     }
 }
 
+/// The line under a forward's sentence, as drawn: `None` for another kind of form.
+pub(in crate::app) fn line_under(form: &Form) -> Option<String> {
+    let Kind::Forward(sheet) = &form.kind else {
+        return None;
+    };
+    let kind = kind_of(form);
+    Some(if sheet.exposed {
+        exposed_help(&kind, &sheet.host)
+    } else {
+        help(&kind, &sheet.host)
+    })
+}
+
 /// The notes under the help: a refused port, else the low-port note.
 fn notes(form: &Form) -> Vec<(String, bool)> {
     let mut out: Vec<(String, bool)> = Vec::new();
@@ -536,11 +549,7 @@ fn plan(form: &Form, width: f32, height: f32) -> Plan {
     let w = (width - 2.0 * MARGIN).clamp(0.0, WIDTH);
     let x = (width - w) * 0.5 + PAD;
     let inner = w - 2.0 * PAD;
-    let help_text = if sheet.exposed {
-        exposed_help(&kind, &sheet.host)
-    } else {
-        help(&kind, &sheet.host)
-    };
+    let help_text = line_under(form).unwrap_or_default();
     let mut help_lines: Vec<(String, bool)> = kit::wrap_lines(&help_text, inner, 12.0, 3)
         .into_iter()
         .map(|line| (line, false))

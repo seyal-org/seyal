@@ -54,6 +54,7 @@ pub(in crate::app) const FORWARD_HELP: &str =
     "Opens a pane that holds the port. Close the pane and the port closes.";
 
 const DEFAULT: &str = "Your default";
+const NO_MATCH: &str = "No context matches.";
 const ROW: f32 = 52.0;
 const POD: f32 = 48.0;
 const PANEL: f32 = 508.0;
@@ -436,6 +437,19 @@ fn listed(app: &App, context: &Context) -> Option<Pods> {
     }
 }
 
+/// What Open Shell does, in the panel's words.
+fn open_words(app: &App, context: &Context) -> String {
+    format!(
+        "Opens a pane set to {} and {}. Your other panes and kubeconfig stay as they are.",
+        context.name,
+        namespace(app, context)
+    )
+}
+
+fn no_pods(namespace: &str) -> String {
+    format!("There are no pods in namespace {namespace}.")
+}
+
 fn heading(pods: Option<&Pods>) -> String {
     match pods {
         Some(pods) if !pods.at.is_empty() => format!("Pods, as of {}", pods.at),
@@ -590,7 +604,7 @@ fn draw_list(
         words(
             scene,
             [x + 18.0, y + rows_top(app, w) + 6.0, w - 36.0, 18.0],
-            "No context matches.",
+            NO_MATCH,
             12.0,
             second,
             Weight::Regular,
@@ -801,8 +815,7 @@ fn draw_panel(
         Shown::NotAsked => line_at(scene, at.below, LOOK, second),
         Shown::Failed(why) => line_at(scene, at.below, why, colors.danger),
         Shown::Listed(p) if p.rows.is_empty() => {
-            let none = format!("There are no pods in namespace {}.", p.namespace);
-            line_at(scene, at.below, &none, second);
+            line_at(scene, at.below, &no_pods(&p.namespace), second);
         }
         Shown::Listed(p) => {
             let start = scene.len();
