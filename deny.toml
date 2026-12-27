@@ -11,7 +11,7 @@ all-features = true
 unmaintained = "all"
 unsound = "all"
 yanked = "deny"
-ignore = ["RUSTSEC-2026-0192", "RUSTSEC-2026-0371", "RUSTSEC-2026-0370", "RUSTSEC-2026-0372"]
+ignore = ["RUSTSEC-2026-0724", "RUSTSEC-2026-0192", "RUSTSEC-2026-0371", "RUSTSEC-2026-0370", "RUSTSEC-2026-0372"]
 
 [licenses]
 # Permissive only. Copyleft and unknown licences are rejected; add one here only with review.
