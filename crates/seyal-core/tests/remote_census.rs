@@ -660,6 +660,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
         "the remote activity line that names the action",
     ),
     (
+        "src/remote/grant_reach.rs",
+        14,
+        "names the actions each word of what a grant reaches stands for (calls nothing)",
+    ),
+    (
         "src/remote/grants.rs",
         1,
         "delegate: telling a host that a grant ended",
@@ -682,11 +687,6 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ),
     ("src/runtime/sessions.rs", 2, "event payloads"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
-    (
-        "src/remote/grant_reach.rs",
-        14,
-        "names the actions each word of what a grant reaches stands for (calls nothing)",
-    ),
     (
         "src/untargeted.rs",
         4,
