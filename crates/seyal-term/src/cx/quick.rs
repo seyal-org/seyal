@@ -342,7 +342,6 @@ pub(super) fn opened(app: &mut App) {
     app.cx.quick.data.config_path = before.data.config_path;
     app.cx.quick.data.reading_config = before.data.reading_config;
     app.cx.quick.data.config_read = before.data.config_read;
-    app.cx.quick.data.config_cut = before.data.config_cut;
     app.cx.quick.data.contexts_read = before.data.contexts_read;
     app.cx.quick.data.barred_config = before.data.barred_config;
     app.cx.quick.data.barred_typed = before.data.barred_typed;
@@ -530,9 +529,6 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
             {
                 state.data.reading_config = false;
                 state.data.config_read = true;
-                state.data.config_cut = value["candidates"]
-                    .as_array()
-                    .is_some_and(|all| all.len() > 256);
                 // Config rows are extras under what was typed, so a failed read lists none and
                 // claims nothing; it is not remembered as read, and is made again shortly.
                 state.data.config = rows::config_from(value);

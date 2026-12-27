@@ -231,8 +231,10 @@ pub(in crate::app) fn resolve(held: &Held, query: &str, address: Option<&Address
     let others = found
         .iter()
         .any(|(rank, _, _, other)| rank == best && !same(target, other));
+    // The text is exactly a name that is not listed: only Core's own reading beats that.
+    let barred = *best > Rank::Address && *best != Rank::Core && held.barred.contains(&query);
     // An alias a saved host stands for is exactly the text: no near match is it.
-    if cased && (others || stood_for || held.barred.contains(&query)) {
+    if barred || cased && (others || stood_for) {
         return Named::Several;
     }
     Named::One {

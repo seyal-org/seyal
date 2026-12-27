@@ -47,7 +47,7 @@ impl Data {
     }
 
     pub(in crate::app) fn config_unread(&self) -> bool {
-        self.reading_config || !self.config_read || self.config_cut
+        self.reading_config || !self.config_read
     }
 }
 
@@ -219,8 +219,6 @@ pub(in crate::app) struct Data {
     pub reading_config: bool,
     /// The config read has answered, a failure too; until then it is unread, not empty.
     pub config_read: bool,
-    /// The config listed more hosts than are kept: any of the rest may be what was typed.
-    pub config_cut: bool,
     /// The same for the recent contexts.
     pub contexts_read: bool,
     /// The remembered entries could not be read.
@@ -450,7 +448,6 @@ pub(in crate::app) fn left_out(reply: &Value, list: &str, key: &str, kept: &[&st
         .as_array()
         .into_iter()
         .flatten()
-        .take(256)
         .filter_map(|entry| entry[key].as_str())
         .filter(|name| !kept.contains(name))
         .map(str::to_owned)
