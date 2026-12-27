@@ -321,8 +321,11 @@ fn f_b_multi_line_prompts_stay_bracketed_after_a_live_update() {
         let off = c
             .call("session.read", json!({"session": off_session}))
             .unwrap();
-        on["text"].as_str().unwrap_or("").contains("n3")
-            && off["text"].as_str().unwrap_or("").contains("u3")
+        on["text"]
+            .as_str()
+            .unwrap_or("")
+            .contains("^[[200~n1\nn2\nn3^[[201~")
+            && off["text"].as_str().unwrap_or("").contains("u1\nu2\nu3")
     });
     let after = c.call("session.read", json!({"session": session})).unwrap()["text"]
         .as_str()
@@ -340,7 +343,7 @@ fn f_b_multi_line_prompts_stay_bracketed_after_a_live_update() {
         "the bracketed prompt arrived unbracketed: {after:?}"
     );
     assert!(
-        !off_after.contains("^[[200~u1\nu2\nu3^[[201~"),
+        !off_after.contains("^[[200~"),
         "the off-mode prompt became bracketed: {off_after:?}"
     );
     stop(&sock);
