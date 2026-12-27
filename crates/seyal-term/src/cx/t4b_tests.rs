@@ -282,14 +282,42 @@ fn other_options_are_shown_and_not_saved() {
 }
 
 #[test]
-fn a_relative_key_is_asked_for_and_not_saved() {
+fn a_relative_key_is_asked_for_and_never_dropped() {
     let mut app = typed(stub(), "ssh -i keys/ci web.example.com");
     assert!(page(&app).contains("Choose the key: its path was relative."));
+    for ctl in [Ctl::SaveConnect, Ctl::Save] {
+        press(&mut app, ctl);
+        assert!(sent_named(&app, "host.add").is_empty(), "{ctl:?}");
+        assert_eq!(app.cx.sheets.focus, Some(Ctl::Key), "{ctl:?}");
+        assert!(page(&app).contains("Default (ssh decides)") || rect_of(&app, Ctl::Key).is_some());
+    }
+    // The person says ssh decides.
+    super::new_host::chosen(&mut app, Ctl::Key, super::Choice::None);
     press(&mut app, Ctl::Save);
     assert_eq!(
         sent_named(&app, "host.add"),
         [&json!({"label": "web", "host": "web.example.com"})]
     );
+}
+
+#[test]
+fn dismissing_new_host_in_a_narrow_window_brings_the_list_back() {
+    for by_key in [true, false] {
+        let show = Show {
+            new_host: true,
+            ..manage()
+        };
+        let mut app = app_at(700, stub(), show);
+        assert!(crate::app::cx::view::panel_rect(&app).is_some());
+        if by_key {
+            named(&mut app, NamedKey::Escape);
+        } else {
+            press(&mut app, Ctl::Cancel);
+        }
+        assert!(crate::app::cx::view::panel_rect(&app).is_none(), "{by_key}");
+        assert!(crate::app::cx::view::focus(&app) == crate::app::cx::view::Column::List);
+        assert!(page(&app).contains("orders-db"), "{}", page(&app));
+    }
 }
 
 fn check_reply(failed: Option<usize>, detail: &str) -> Value {

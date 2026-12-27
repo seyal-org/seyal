@@ -591,10 +591,8 @@ fn kubernetes_pill_lists_contexts_then_namespaces_without_asking_a_cluster() {
         .iter()
         .find(|(n, _)| n == "kube.open_pane")
         .expect("open");
-    assert_eq!(
-        open.1,
-        json!({"context": "staging-eu", "namespace": "payments", "tab": true})
-    );
+    // The context's own namespace is left to it.
+    assert_eq!(open.1, json!({"context": "staging-eu", "tab": true}));
 }
 
 #[test]

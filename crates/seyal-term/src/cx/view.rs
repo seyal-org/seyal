@@ -544,6 +544,12 @@ pub(super) fn set_focus(app: &mut App, focus: Column) {
     app.cx.view.focus = focus;
 }
 
+/// The list has the keyboard again, and in a narrow window the panel no longer covers it.
+pub(super) fn back_to_list(app: &mut App) {
+    app.cx.view.panel_up = false;
+    app.cx.view.focus = Column::List;
+}
+
 /// The keyboard has been used, so focus rings show.
 pub(super) fn ring(app: &App) -> bool {
     app.cx.view.ring
@@ -1168,10 +1174,7 @@ fn press(app: &mut App, hit: Hit) {
         Hit::NewHost => show(app, json!({"view": "manage", "new_host": true})),
         Hit::More => menus::open(app, MenuKind::More, None),
         Hit::PageMenu => menus::open(app, MenuKind::Pages, None),
-        Hit::Back => {
-            app.cx.view.panel_up = false;
-            app.cx.view.focus = Column::List;
-        }
+        Hit::Back => back_to_list(app),
         Hit::Search => app.cx.view.focus = Column::List,
         Hit::SearchIcon => app.cx.view.searching = !app.cx.view.searching,
         Hit::Rail(page) => {

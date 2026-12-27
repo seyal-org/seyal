@@ -150,6 +150,32 @@ fn a_recent_kubernetes_context_opens_with_its_namespace() {
     assert!(says(&app, "no kubectl"), "{:?}", listed(&app));
 }
 
+/// The context's own namespace is not sent back to it: Core takes an override only for a
+/// context that names its cluster and user.
+#[test]
+fn a_recent_contexts_own_namespace_is_not_sent() {
+    for (own, recent, sent) in [
+        (json!("payments"), "payments", Value::Null),
+        (Value::Null, "default", Value::Null),
+        (json!("payments"), "ledger", json!("ledger")),
+        (json!("payments"), "default", json!("default")),
+    ] {
+        let mut app = opened_with(Stub::default());
+        answer(
+            &mut app,
+            "kube.contexts",
+            json!({"contexts": [{"name": "eu", "namespace": own}],
+                "recent": [{"context": "eu", "namespace": recent, "last_ms": 5}]}),
+        );
+        enter(&mut app, ModifiersState::empty());
+        let asked = launched(&app)
+            .iter()
+            .find(|(name, _)| name == "kube.open_pane")
+            .map(|(_, params)| params["namespace"].clone());
+        assert_eq!(asked, Some(sent), "{own} {recent}");
+    }
+}
+
 #[test]
 fn sections_are_open_now_recent_favorites_without_repeats() {
     let mut app = opened_with(hosts(&[

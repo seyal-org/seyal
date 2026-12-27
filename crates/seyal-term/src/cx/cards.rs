@@ -425,7 +425,7 @@ pub(super) fn click(app: &mut App, point: [f32; 2]) -> bool {
                 view::set_focus(app, Column::Panel);
                 return true;
             }
-            new_host::hide(app);
+            new_host::dismiss(app);
             false
         }
     }
