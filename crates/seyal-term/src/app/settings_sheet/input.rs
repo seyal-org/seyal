@@ -706,10 +706,16 @@ impl App {
 
     /// Typed text goes to the search field, the open text field or the colour field.
     pub(in crate::app) fn settings_text(&mut self, text: &str) {
+        if self.settings_sheet.is_none() {
+            return;
+        }
+        // Return can save and act on these fields: the text is taken as it is or not at all.
+        let Some(clean) = self.field_text(text) else {
+            return;
+        };
         let Some(sheet) = self.settings_sheet.as_mut() else {
             return;
         };
-        let clean: String = text.chars().filter(|c| !hidden_char(*c)).collect();
         if clean.is_empty() {
             return;
         }
@@ -732,7 +738,11 @@ impl App {
                 60usize.saturating_sub(sheet.binding_filter.len()),
             ));
         } else if let Some((_, buffer)) = &mut sheet.editing {
-            buffer.push_str(&take_room(&clean, 1024usize.saturating_sub(buffer.len())));
+            // Return saves it: all of the text goes in, or none.
+            if buffer.len() + clean.len() > 1024 {
+                return self.failed("Not added", crate::app::form::TOO_LONG_PASTE);
+            }
+            buffer.push_str(&clean);
         } else if sheet.popup.is_none() && sheet.focus == Target::Search {
             sheet.query.push_str(&take_room(
                 &clean,
@@ -933,8 +943,7 @@ impl App {
             }
             "v" => {
                 if let Ok(text) = clipboard.get_text() {
-                    let line = text.lines().next().unwrap_or("").to_owned();
-                    self.settings_text(&line);
+                    self.settings_text(&text);
                 }
             }
             _ => {}

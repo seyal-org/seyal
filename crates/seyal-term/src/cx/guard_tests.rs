@@ -745,17 +745,14 @@ fn hostile_event_fields_are_bounded() {
     let show = Show::parse(&json!({"view":"manage","host_id":bad,"page":bad,"tab":bad,
         "group":bad,"new_host":"yes","text":bad}))
     .unwrap();
-    for field in [
-        &show.host_id,
-        &show.page,
-        &show.tab,
-        &show.group,
-        &show.text,
-    ] {
+    for field in [&show.host_id, &show.page, &show.tab, &show.group] {
         let field = field.as_deref().expect("kept");
         assert!(field.chars().count() <= TEXT_MAX);
         assert!(!field.chars().any(|c| c.is_control() || c == '\u{202e}'));
     }
+    // The text of a field is not cleaned: it is refused whole.
+    assert_eq!(show.text, None);
+    assert!(show.refused.is_some());
     assert!(!show.new_host);
     for data in [
         json!({}),

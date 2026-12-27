@@ -626,6 +626,11 @@ fn cmd_v_pastes_one_clean_line_into_the_focused_field_or_nothing() {
     assert_eq!(field.error.as_deref(), Some(form::PASTE_ONE));
     app.fake_clipboard = Some("first line\u{202e}\n".into());
     press(&mut app, ch("v"), chord_mods());
+    let field = &app.form.as_ref().unwrap().fields[0];
+    assert_eq!(field.text, "", "never cleaned");
+    assert_eq!(field.error.as_deref(), Some(form::UNSHOWN_TEXT));
+    app.fake_clipboard = Some("first line\n".into());
+    press(&mut app, ch("v"), chord_mods());
     assert_eq!(app.form.as_ref().unwrap().fields[0].text, "first line");
 }
 

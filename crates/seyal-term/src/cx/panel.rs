@@ -853,11 +853,6 @@ fn typed(app: &mut App, record: &Record, field: Field, text: String) {
     }
 }
 
-/// Whether one of the panel's fields is being typed into.
-pub(super) fn takes_text(app: &App) -> bool {
-    typing(app).is_some()
-}
-
 /// Typed text, a commit of an input method, or a paste. False when no field of the panel takes
 /// it.
 pub(super) fn text(app: &mut App, line: &str) -> bool {

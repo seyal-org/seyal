@@ -164,6 +164,11 @@ struct Candidate<'a> {
 
 /// What Return does with `query`. `read` is what Core made of it, `None` while it has not.
 pub(in crate::app) fn decide(held: &Held, query: &str, read: Option<&Read>) -> Decision {
+    // A line that cleaning would change is taken by no field; were one here all the same, it
+    // picks nothing.
+    if crate::app::text_safe::needs_clean(query) {
+        return Decision::Nothing;
+    }
     let query = query.trim();
     if query.is_empty() {
         return Decision::Search;

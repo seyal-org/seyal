@@ -209,10 +209,7 @@ pub(super) struct Show {
 
 /// `text` as the one line a field takes, else why it is not taken.
 fn exact_line(text: &str) -> Result<String, &'static str> {
-    let line = super::form::one_line(text).ok_or(super::form::PASTE_ONE)?;
-    if super::text_safe::needs_clean(&line) {
-        return Err(super::form::UNSHOWN_TEXT);
-    }
+    let line = super::form::field_line(text)?;
     if line.len() > HOLD_MAX {
         return Err(NOT_ADDED);
     }
@@ -232,19 +229,14 @@ impl Show {
                 .map(|value| panels::plain(value, TEXT_MAX))
                 .filter(|value| !value.is_empty())
         };
-        // Text that goes into a field which connects or saves is taken as it is or not at all.
-        // A search is cleaned.
+        // Text that goes into a field, a search too, is taken as it is or not at all: Return
+        // there can open or run something.
         let new_host = data["new_host"] == true;
         let given = data["text"].as_str().filter(|value| !value.is_empty());
-        let (words, refused) = match given {
+        let (words, refused) = match given.map(exact_line) {
             None => (None, None),
-            Some(value) if view == View::Manage && !new_host => {
-                (Some(super::form::clean_line(value, HOLD_MAX)), None)
-            }
-            Some(value) => match exact_line(value) {
-                Ok(line) => (Some(line), None),
-                Err(why) => (None, Some(why)),
-            },
+            Some(Ok(line)) => (Some(line), None),
+            Some(Err(why)) => (None, Some(why)),
         };
         Some(Show {
             refused,
@@ -692,37 +684,27 @@ impl App {
         }
     }
 
-    /// Typed text, an input method's commit, or a paste: the first line, to the open field.
+    /// Typed text, an input method's commit, or a paste, to the open field: as it is or not at
+    /// all. Every field here, the searches too, can open or connect on Return.
     pub(super) fn cx_text(&mut self, text: &str) {
         if self.chip_menu_open() {
             return;
         }
-        // Several lines go nowhere that runs or saves them; a plain search keeps the first.
-        let one = super::form::one_line(text);
-        let searches = self.overlay == Overlay::ConnectionsView && view::takes_search(self);
-        if one.is_none() && !searches {
-            match self.overlay {
-                Overlay::QuickConnect => quick::refuse(self, super::form::PASTE_ONE),
-                Overlay::ConnectionsView => cards::refuse(self, super::form::PASTE_ONE),
-                _ => {}
+        let line = match super::form::field_line(text) {
+            Ok(line) => line,
+            Err(why) => {
+                match self.overlay {
+                    Overlay::QuickConnect => quick::refuse(self, why),
+                    Overlay::ConnectionsView => cards::refuse(self, why),
+                    _ => {}
+                }
+                self.announce(why.to_owned());
+                self.force_dirty = true;
+                return self.sync();
             }
-            self.force_dirty = true;
-            return self.sync();
-        }
-        let whole = one.as_deref().unwrap_or(text);
-        if !searches && super::text_safe::needs_clean(whole) {
-            let why = super::form::UNSHOWN_TEXT;
-            match self.overlay {
-                Overlay::QuickConnect => quick::refuse(self, why),
-                Overlay::ConnectionsView => cards::refuse(self, why),
-                _ => {}
-            }
-            self.announce(why.to_owned());
-            self.force_dirty = true;
-            return self.sync();
-        }
+        };
         // One past what a field takes, so that a field can tell and refuse it whole.
-        let line = super::form::clean_line(whole, HOLD_MAX + 1);
+        let line: String = line.chars().take(HOLD_MAX + 1).collect();
         match self.overlay {
             Overlay::QuickConnect => quick::text(self, &line),
             Overlay::ConnectionsView => view::typed(self, &line),
