@@ -30,6 +30,10 @@ pub(super) struct KeyRow {
     pub passphrase: Passphrase,
     /// Saved hosts that use the key.
     pub hosts: usize,
+    /// No agent holding it was found, but not every agent could be asked about it.
+    pub agents_unread: bool,
+    /// Some saved host's settings were not read, so it may use this key.
+    pub hosts_unread: bool,
 }
 
 /// One line of the agent summary.
@@ -113,6 +117,15 @@ fn agent_line(agent: &Value) -> AgentLine {
 
 pub(super) fn parse_list(reply: &Value) -> KeyList {
     let mut unshown = 0;
+    let any = |list: &str, test: fn(&Value) -> bool| {
+        reply[list].as_array().into_iter().flatten().any(test)
+    };
+    let hosts_unread = any("hosts", |host| host["checked"] == false);
+    // An incomplete listing may have left an agent unasked: one that did not answer in time, or
+    // one only an unread host's settings name.
+    let incomplete = reply["incomplete"] == true;
+    let agents_unread =
+        any("agents", |agent| agent["state"] == "not_checked") || incomplete && hosts_unread;
     let keys = reply["keys"]
         .as_array()
         .into_iter()
@@ -145,6 +158,9 @@ pub(super) fn parse_list(reply: &Value) -> KeyList {
                     _ => Passphrase::Unknown,
                 },
                 hosts: key["hosts"].as_array().map_or(0, Vec::len),
+                // Without the key's own line no agent's keys can be matched against it.
+                agents_unread: agents_unread || incomplete && key["fingerprint"].is_null(),
+                hosts_unread,
             })
         })
         .collect();
@@ -189,6 +205,7 @@ pub(super) fn state_word(key: &KeyRow) -> &'static str {
     match (key.in_agent, key.passphrase) {
         (true, _) => "Loaded",
         (false, Passphrase::None) => "No passphrase",
+        (false, _) if key.agents_unread => "Not checked",
         (false, _) => "Not loaded",
     }
 }
@@ -196,6 +213,7 @@ pub(super) fn state_word(key: &KeyRow) -> &'static str {
 /// `Used by 8 hosts \u{b7} has a passphrase`; the second part only when there is one.
 pub(super) fn used_by(key: &KeyRow) -> String {
     let used = match key.hosts {
+        0 if key.hosts_unread => "Hosts not checked".to_owned(),
         0 => "Used by no host".to_owned(),
         1 => "Used by 1 host".to_owned(),
         n => format!("Used by {n} hosts"),

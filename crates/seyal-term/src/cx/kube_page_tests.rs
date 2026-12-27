@@ -71,7 +71,16 @@ fn app_with(contexts: Value) -> App {
     app.cx.kube.0.borrow_mut().stub = Some(stub);
     take_contexts(&app, &contexts);
     app.cx.kube.0.borrow_mut().area = AREA;
+    look(&mut app);
     app
+}
+
+/// What a frame asks for while the page is up.
+fn look(app: &mut App) {
+    app.overlay = Overlay::ConnectionsView;
+    app.cx.view.page = Page::Kubernetes;
+    super::refresh(app);
+    app.overlay = Overlay::None;
 }
 
 fn app() -> App {
@@ -205,7 +214,7 @@ fn open_shell_uses_the_typed_namespace_and_rejects_a_bad_one() {
         [
             (
                 "kube.open_pane".to_owned(),
-                json!({"context": "staging-eu", "namespace": "payments", "tab": true})
+                json!({"context": "staging-eu", "tab": true})
             ),
             (
                 "kube.open_pane".to_owned(),
@@ -406,9 +415,9 @@ fn a_late_pod_reply_is_never_shown_as_another_requests() {
     assert!(app.cx_answered("kube.pods", &reply(first, "from-prod")));
     assert_eq!(waiting(&app), Some(second), "still waiting for its own");
     let staging = selected(&app).expect("context");
-    assert!(pods_of(&app, &staging).is_none());
+    assert!(listed(&app, &staging).is_none());
     assert!(app.cx_answered("kube.pods", &reply(second, "from-staging")));
-    let shown = pods_of(&app, &staging).expect("listed");
+    let shown = listed(&app, &staging).expect("listed");
     assert_eq!(shown.rows[0].name, "from-staging");
 }
 
@@ -494,4 +503,107 @@ fn only_the_usable_row_of_a_name_is_marked_selected() {
         .map(|c| is_here(c, here.as_deref()))
         .collect();
     assert_eq!(marked, [true, false]);
+}
+
+/// Listed pods, the selected one with its buttons where they are drawn.
+fn with_pods() -> (App, Vec<UiRect>) {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    answered(&mut app, "kube.pods", &pods_reply());
+    let buttons = places(&app, AREA).buttons;
+    assert_eq!(buttons.len(), 3);
+    (app, buttons)
+}
+
+/// Nothing on the page offers, names or runs a pod.
+fn no_pod_can_be_acted_on(app: &mut App, old_buttons: &[UiRect]) {
+    let asked = launched(app).len();
+    let words = said(app);
+    assert!(!words.iter().any(|w| w.contains("api-x7k2p")), "{words:?}");
+    let at = places(app, AREA);
+    assert!(at.pods.is_empty(), "rows can be hit");
+    assert!(at.buttons.is_empty(), "buttons can be hit");
+    assert!(!stops(app).iter().any(|f| matches!(f, Focus::Pods(_))));
+    for [x, y, w, h] in old_buttons.iter().copied() {
+        super::click(app, Page::Kubernetes, [x + w * 0.5, y + h * 0.5]);
+    }
+    for (k, act) in pods::ACTS.into_iter().enumerate() {
+        run(app, act, false);
+        focus_on(app, Focus::Pods(k));
+        press(app, NamedKey::Enter);
+    }
+    assert_eq!(launched(app).len(), asked, "{:?}", launched(app));
+    assert!(app.form.is_none(), "no forward form");
+}
+
+#[test]
+fn while_a_refresh_is_out_no_old_pod_can_be_acted_on() {
+    let (mut app, buttons) = with_pods();
+    focus_on(&app, Focus::Pods(0));
+    load(&mut app);
+    assert_eq!(app.cx.kube.0.borrow().focus, Focus::Load);
+    assert!(said(&app).iter().any(|w| w.starts_with("Reading pods")));
+    no_pod_can_be_acted_on(&mut app, &buttons);
+}
+
+#[test]
+fn after_a_refresh_failed_no_old_pod_can_be_acted_on() {
+    let (mut app, buttons) = with_pods();
+    load(&mut app);
+    answered(
+        &mut app,
+        "kube.pods",
+        &json!({"error": {"code": "remote_failed", "message": "the cluster said no"}}),
+    );
+    assert!(said(&app).contains(&"the cluster said no".to_owned()));
+    no_pod_can_be_acted_on(&mut app, &buttons);
+}
+
+/// A namespace is sent only when it is not the one the context uses by itself; Core refuses any
+/// override for a context that names no cluster or user.
+#[test]
+fn open_shell_sends_a_namespace_only_when_it_differs_from_the_contexts_own() {
+    let mut app = app();
+    let open = |app: &mut App, context: &str, typed: Option<&str>| {
+        pick_context(app, context);
+        if let Some(typed) = typed {
+            text_in_namespace(app, typed);
+        }
+        focus_on(app, Focus::Open);
+        press(app, NamedKey::Enter);
+        launched(app).pop().expect("asked").1["namespace"].clone()
+    };
+    for (context, typed, sent) in [
+        ("prod-eu", None, Value::Null),
+        ("prod-eu", Some("payments"), Value::Null),
+        ("prod-eu", Some("default"), json!("default")),
+        ("prod-eu", Some("web"), json!("web")),
+        ("dev-local", None, Value::Null),
+        ("dev-local", Some("default"), Value::Null),
+        ("dev-local", Some("web"), json!("web")),
+    ] {
+        assert_eq!(open(&mut app, context, typed), sent, "{context} {typed:?}");
+    }
+}
+
+#[test]
+fn drawing_the_page_asks_the_service_nothing() {
+    let app = app();
+    app.cx.kube.0.borrow_mut().labels = None;
+    app.cx
+        .kube
+        .0
+        .borrow_mut()
+        .stub
+        .as_mut()
+        .unwrap()
+        .sent
+        .clear();
+    let mut scene = UiScene::default();
+    draw(&app, &mut scene, Page::Kubernetes, AREA, None);
+    said(&app);
+    let state = app.cx.kube.0.borrow();
+    let sent = &state.stub.as_ref().unwrap().sent;
+    assert!(sent.is_empty(), "{sent:?}");
 }

@@ -299,7 +299,10 @@ fn edit_host_and_test_connection_open_the_hosts_details() {
     assert_eq!(app.overlay, Overlay::ConnectionsView);
     assert_eq!(
         asked(&app),
-        [("host.check".to_owned(), json!({"host_id": host}))]
+        [(
+            "host.check".to_owned(),
+            json!({"host_id": host, "force": true})
+        )]
     );
     assert!(app.recovery_answered(
         "host.check",
@@ -691,4 +694,106 @@ fn tab_moves_between_the_cards_buttons_and_return_or_space_presses_the_one_with_
             "{press_key:?}: the second button ran"
         );
     }
+}
+
+fn reopens(app: &App) -> usize {
+    asked(app)
+        .iter()
+        .filter(|(name, _)| name == "remote.reopen_session")
+        .count()
+}
+
+fn said(app: &App) -> Vec<String> {
+    let panel = app.recovery_accessible().expect("cards");
+    panel.rows.into_iter().map(|r| r.1).collect()
+}
+
+/// Retry and Reconnect go to the worker: the button says so, and a second press asks nothing.
+#[test]
+fn a_reopen_that_is_under_way_says_so_and_is_not_asked_twice() {
+    for (reason, act, busy) in [
+        ("refused", Act::Retry, "Retrying\u{2026}"),
+        ("dropped", Act::Reconnect, "Reconnecting\u{2026}"),
+    ] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, reason);
+        press(&mut app, act);
+        assert!(
+            said(&app).contains(&format!("{busy}, button")),
+            "{:?}",
+            said(&app)
+        );
+        let pane = app.focused.clone();
+        let mut scene = UiScene::default();
+        app.recovery_draw(&mut scene, &pane, [0.0, 0.0, 900.0, 600.0]);
+        assert!(scene.texts().iter().any(|t| t.text == busy));
+        press(&mut app, act);
+        enter(&mut app);
+        assert_eq!(reopens(&app), 1, "{reason}");
+        // Core refused: said once, and the button can be pressed again.
+        let refused = json!({"error": {"code": "not_found", "message": "no such host"}});
+        assert!(app.recovery_answered("remote.reopen_session", &refused));
+        assert!(app.notices.latest().is_some(), "{reason}");
+        assert!(said(&app).contains(&format!("{}, button", act.label())));
+        press(&mut app, act);
+        assert_eq!(reopens(&app), 2);
+    }
+}
+
+/// An answer for a pane that has closed, or already runs again, does and says nothing.
+#[test]
+fn a_late_reopen_answer_for_a_closed_or_reconnected_pane_does_nothing() {
+    let refused = json!({"error": {"code": "not_found", "message": "no such pane"}});
+    for row in [None, Some(json!({"host": "me@gpu-box.example"}))] {
+        let (mut app, host) = window();
+        ended(&mut app, &host, "refused");
+        press(&mut app, Act::Retry);
+        match row {
+            Some(row) => set_row(&mut app, row),
+            None => app.panels.replace_pane_rows(Vec::new()),
+        }
+        assert!(app.recovery_answered("remote.reopen_session", &refused));
+        assert!(app.notices.latest().is_none());
+    }
+}
+
+/// One under way per pane: another ended pane has its own.
+#[test]
+fn a_reopen_under_way_in_one_pane_leaves_the_other_panes_button() {
+    let (mut app, host) = window();
+    let first = app.focused.clone();
+    app.action("pane.split", json!({"pane": first, "dir": "right"}));
+    app.force_dirty = true;
+    app.sync();
+    let second = app.focused.clone();
+    ended_on(&mut app, &second, &host, "refused");
+    press(&mut app, Act::Retry);
+    app.action("pane.focus", json!({"pane": first}));
+    ended_on(&mut app, &first, &host, "refused");
+    press(&mut app, Act::Retry);
+    assert_eq!(reopens(&app), 2);
+}
+
+/// Drawing a card reads nothing itself: the host's key is asked of the worker, once.
+#[test]
+fn a_card_is_drawn_while_the_hosts_key_is_read_off_the_drawing_path() {
+    let (mut app, host) = window();
+    app.call(
+        "host.edit",
+        json!({"host_id": host, "identity_file": "/nonexistent/keys/id_ed25519"}),
+    );
+    app.cx.recovery.stub.as_mut().expect("stub").hold_reads = true;
+    ended(&mut app, &host, "sign_in_refused");
+    app.recovery_refresh();
+    app.recovery_refresh();
+    assert_eq!(
+        card(&app).expect("card").words.text,
+        "Check the user name, or put one of your keys on the host."
+    );
+    let held = app.cx.recovery.stub.as_ref().expect("stub").held.clone();
+    assert_eq!(held.len(), 1);
+    let mut reply = app.call("host.list", json!({}));
+    crate::app::cx::requests::attach(&mut reply, &held[0]);
+    assert!(app.recovery_answered("host.list", &reply));
+    assert!(card(&app).expect("card").words.text.contains("id_ed25519"));
 }

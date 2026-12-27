@@ -31,7 +31,6 @@ impl App {
             return;
         };
         let rt = self.rt.clone();
-        let primary = !Backend::independent_action(&name);
         let change = match rt.begin_connection_change(&name) {
             Ok(change) => change,
             Err(error) => {
@@ -39,25 +38,12 @@ impl App {
                 return;
             }
         };
-        if self.action_dispatch.is_none() {
-            self.action_dispatch = Dispatch::start(rt.clone(), "window-actions");
-        }
         let connect = self.cx.connects.launched(&name, &params);
         let queued_name = name.clone();
         let queued_asked = asked.clone();
-        if !self.action_dispatch.as_ref().is_some_and(|queue| {
+        if !self.action_queue(&name).is_some_and(|queue| {
             queue.submit(move |worker| {
-                let reply = if let Some(change) = change {
-                    change.call(&name, params)
-                } else if let Some(cancelled) = connect {
-                    cx::queued::connect(&cancelled, params, |name, params| {
-                        worker.call(name, params)
-                    })
-                } else if primary {
-                    rt.call_on_window_connection(&name, params)
-                } else {
-                    worker.call(&name, params)
-                };
+                let reply = run_action(&rt, worker, &name, params, change, connect);
                 let mut result =
                     reply.unwrap_or_else(|e| json!({"error":{"code":e.code,"message":e.message}}));
                 cx::requests::attach(&mut result, &asked);
@@ -71,6 +57,19 @@ impl App {
                 &queued_asked,
             );
         }
+    }
+
+    /// The queue a launched action waits in, its worker started on first use.
+    pub(super) fn action_queue(&mut self, name: &str) -> Option<&Dispatch> {
+        let (queue, label) = if Backend::read_queue_action(name) {
+            (&mut self.read_dispatch, "window-reads")
+        } else {
+            (&mut self.action_dispatch, "window-actions")
+        };
+        if queue.is_none() {
+            *queue = Dispatch::start(self.rt.clone(), label);
+        }
+        queue.as_ref()
     }
 
     /// The action never started. A task form or a worktree form that was waiting for it comes
@@ -101,5 +100,26 @@ impl App {
         } else {
             self.failed(&title, &message);
         }
+    }
+}
+
+/// A launched action's call, on the worker: on the worker's own connection, or the window's for
+/// the commands that share its state.
+pub(super) fn run_action(
+    rt: &Backend,
+    worker: &mut dispatch::ServiceWorker,
+    name: &str,
+    params: Value,
+    change: Option<backend::ConnectionChange>,
+    connect: Option<Arc<AtomicBool>>,
+) -> backend::CallResult {
+    if let Some(change) = change {
+        change.call(name, params)
+    } else if let Some(cancelled) = connect {
+        cx::queued::connect(&cancelled, params, |name, params| worker.call(name, params))
+    } else if Backend::independent_action(name) {
+        worker.call(name, params)
+    } else {
+        rt.call_on_window_connection(name, params)
     }
 }

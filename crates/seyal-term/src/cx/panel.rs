@@ -174,7 +174,7 @@ pub(super) fn stops(app: &App) -> Vec<Stop> {
 }
 
 /// The host and the name of the tab that lists what a page does, when one shows.
-fn shown_tab(app: &App) -> Option<(String, &'static str)> {
+pub(super) fn shown_tab(app: &App) -> Option<(String, &'static str)> {
     let (_, record) = shown(app)?;
     let tab = tab_of(app);
     (tab != 0).then(|| (record.id, TABS[tab]))

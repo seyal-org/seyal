@@ -311,6 +311,28 @@ impl Backend {
                 | "kube.exec_pane"
                 | "kube.logs_pane"
                 | "kube.port_forward"
+                // Read by the window's own surfaces, and a pane's reopen.
+                | "host.list"
+                | "token.list"
+                | "forward.rule_list"
+                | "forward.list"
+                | "connections.environments"
+                | "remote.reopen_session"
+        )
+    }
+
+    /// The reads of the window's surfaces and a pane's reopen wait in a queue of their own, so
+    /// that none waits behind a slow action.
+    pub(crate) fn read_queue_action(method: &str) -> bool {
+        matches!(
+            method,
+            "host.list"
+                | "token.list"
+                | "forward.rule_list"
+                | "forward.list"
+                | "connections.environments"
+                | "activity.remote_list"
+                | "remote.reopen_session"
         )
     }
 

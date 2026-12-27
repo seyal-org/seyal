@@ -68,6 +68,32 @@ pub(super) fn read_again(app: &mut App, value: &Value) {
     }
 }
 
+/// A rule asked for belongs to that connection: a disconnect drops it and says so, so that it
+/// never opens on a later one.
+pub(super) fn connection_ended(app: &mut App, event: &Value) {
+    let data = &event["data"];
+    let (Some("host.state"), Some(host)) = (event["kind"].as_str(), data["host_id"].as_str())
+    else {
+        return;
+    };
+    let state = data["state"].as_str().unwrap_or("");
+    let dropped = {
+        let mut pages = app.cx.pages.0.borrow_mut();
+        let waited = matches!(state, "disconnected" | "failed" | "auth_failed")
+            && pages.waiting.remove(host).is_some();
+        let pending = pages.pending.len();
+        // While the connect is out its own reply says how it failed, and a cancelled attempt's
+        // event is not about a press made since.
+        if state == "disconnected" && data["cancelled"] != true {
+            pages.pending.retain(|(h, _)| h != host);
+        }
+        waited || pages.pending.len() != pending
+    };
+    if dropped {
+        not_turned_on(app, Some("The host was disconnected."));
+    }
+}
+
 fn not_turned_on(app: &mut App, why: Option<&str>) {
     app.failed(
         "The forward was not turned on",

@@ -34,6 +34,18 @@ impl State {
     }
 }
 
+pub(super) const EDITED: &str = "Edited; turn it off and on to apply";
+
+/// What an open forward really does (`forward.list`), which a rule edited since may not say.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Live {
+    listen: String,
+    target: String,
+    pub exposed: bool,
+    /// The saved rule now says something else.
+    pub edited: bool,
+}
+
 /// One rule, or one forward open without a rule.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Row {
@@ -49,6 +61,8 @@ pub(super) struct Row {
     pub auto_start: bool,
     /// The rule as Core reported it, for Edit.
     pub rule: Value,
+    /// The open forward, when there is one; `kind`, `listen_port` and `detail` are then its own.
+    pub live: Option<Live>,
 }
 
 fn port_of(listen: &str) -> Option<u16> {
@@ -91,25 +105,31 @@ fn default_title(kind: &str, port: Option<u16>) -> String {
 /// host) that no rule opened, rules first.
 pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
     let mut rows = Vec::new();
-    // The port an open forward really listens on (a rule edited since keeps the old one).
-    let open_port = |id: Option<&str>| {
-        open.as_array()?
-            .iter()
-            .find(|f| id.is_some() && f["forward_id"].as_str() == id)
-            .and_then(|f| port_of(f["listen"].as_str()?))
-    };
     for r in rules.as_array().into_iter().flatten().take(64) {
-        let kind = text(r, "kind", 16);
-        let listen = text(r, "listen", 64);
-        let target = match (r["target_host"].as_str(), r["target_port"].as_u64()) {
-            (Some(h), Some(p)) => format!("{}:{p}", super::panels::plain(h, 255)),
+        // The open forward of this rule: a rule edited since keeps doing what it did.
+        let running = open.as_array().into_iter().flatten().find(|f| {
+            r["state"] == "open"
+                && r["forward_id"].is_string()
+                && f["forward_id"] == r["forward_id"]
+                && f["state"].as_str().is_none_or(|s| s == "open")
+        });
+        let live = running.map(|f| live_of(r, f));
+        let kind = text(running.unwrap_or(r), "kind", 16);
+        let listen = match &live {
+            Some(live) => live.listen.clone(),
+            None => text(r, "listen", 64),
+        };
+        let target = match (&live, r["target_host"].as_str(), r["target_port"].as_u64()) {
+            (Some(live), ..) => live.target.clone(),
+            (None, Some(h), Some(p)) => format!("{}:{p}", super::panels::plain(h, 255)),
             _ => String::new(),
         };
-        let port = open_port(r["forward_id"].as_str()).or_else(|| {
-            r["listen_port"]
+        let port = match &live {
+            Some(live) => port_of(&live.listen),
+            None => r["listen_port"]
                 .as_u64()
-                .and_then(|p| u16::try_from(p).ok())
-        });
+                .and_then(|p| u16::try_from(p).ok()),
+        };
         let state = match r["state"].as_str() {
             Some("open") => State::Open,
             Some("failed") => State::Failed,
@@ -127,7 +147,11 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
         if auto_start {
             detail.push_str(" \u{b7} opens on connect");
         }
-        if r["expose"].as_bool().unwrap_or(false) {
+        let exposed = match &live {
+            Some(live) => live.exposed,
+            None => r["expose"].as_bool().unwrap_or(false),
+        };
+        if exposed {
             detail.push_str(" \u{b7} all interfaces");
         }
         rows.push(Row {
@@ -145,6 +169,7 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             listen_port: port,
             auto_start,
             rule: r.clone(),
+            live,
         });
     }
     for f in open.as_array().into_iter().flatten().take(64) {
@@ -177,9 +202,38 @@ pub(super) fn parse_rows(rules: &Value, open: &Value) -> Vec<Row> {
             listen_port: port,
             auto_start: false,
             rule: Value::Null,
+            live: Some(live_of(&Value::Null, f)),
         });
     }
     rows
+}
+
+/// `forward.list`'s row `f` of the saved rule `r` (`null` for a forward no rule opened).
+fn live_of(r: &Value, f: &Value) -> Live {
+    let exposed = f["exposed"] == true;
+    // Compared as Core writes them: the bind address, then the port or target.
+    let edited = !r.is_null() && {
+        let exposes = r["expose"] == true;
+        let bind = if exposes { "0.0.0.0" } else { "127.0.0.1" };
+        let port = r["listen_port"].as_u64();
+        let target = match r["kind"].as_str() {
+            Some("dynamic") => Some("socks".to_owned()),
+            _ => r["target_host"]
+                .as_str()
+                .zip(r["target_port"].as_u64())
+                .map(|(host, port)| format!("{host}:{port}")),
+        };
+        f["kind"] != r["kind"]
+            || exposed != exposes
+            || port.is_none_or(|p| f["listen"].as_str() != Some(&format!("{bind}:{p}")))
+            || f["target"].as_str() != target.as_deref()
+    };
+    Live {
+        listen: text(f, "listen", 255),
+        target: text(f, "target", 262),
+        exposed,
+        edited,
+    }
 }
 
 /// The count badge the host chip wears while forwards are open: the number in a small capsule
@@ -218,13 +272,23 @@ pub(super) fn draw_chip_badge(
 
 // ---------------------------------------------------------------- the page's words
 
-/// The route of a forward as a sentence, for a host's tab and the Forwards page.
+/// The route of a forward as a sentence, for a host's tab and the Forwards page: an open one as
+/// it runs, else the saved rule.
 pub(super) fn route_words(row: &Row, host: &str, address: &str) -> String {
+    let mut words = sentence(row, host, address);
+    // A forward no rule opened that reads as its detail has said so already.
+    if row.live.as_ref().is_some_and(|l| l.exposed) && !words.contains("all interfaces") {
+        words.push_str(" \u{b7} all interfaces");
+    }
+    words
+}
+
+fn sentence(row: &Row, host: &str, address: &str) -> String {
     let machine = forward_form::this_machine();
     let inside = forward_form::this_machine_inside();
     let rule = &row.rule;
     let port = |v: &Value| v.as_u64().map(|p| p.to_string()).unwrap_or_default();
-    let listen = port(&rule["listen_port"]);
+    let mut listen = port(&rule["listen_port"]);
     // A forward no rule opened has only what `forward.list` says.
     if rule.is_null() {
         let listen = row
@@ -235,8 +299,14 @@ pub(super) fn route_words(row: &Row, host: &str, address: &str) -> String {
             _ => row.detail.clone(),
         };
     }
-    let target = text(rule, "target_host", 255);
-    let to = port(&rule["target_port"]);
+    let mut target = text(rule, "target_host", 255);
+    let mut to = port(&rule["target_port"]);
+    if let Some(live) = &row.live {
+        listen = row.listen_port.map(|p| p.to_string()).unwrap_or_default();
+        if let Some((host, port)) = live.target.rsplit_once(':') {
+            (target, to) = (host.to_owned(), port.to_owned());
+        }
+    }
     let itself = matches!(target.as_str(), "" | "127.0.0.1" | "localhost" | "::1")
         || target == host
         || target == address;

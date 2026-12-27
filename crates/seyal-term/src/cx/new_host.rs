@@ -217,6 +217,12 @@ pub(super) fn hide(app: &mut App) {
     app.force_dirty = true;
 }
 
+/// Put away by the person: a narrow window goes back to its list.
+pub(super) fn dismiss(app: &mut App) {
+    hide(app);
+    view::back_to_list(app);
+}
+
 fn discard(app: &mut App) {
     hide(app);
     app.cx.sheets.add = State::default();
@@ -339,6 +345,14 @@ fn save(app: &mut App, connect: bool) {
     let Some(params) = params(&app.cx.sheets.add) else {
         return;
     };
+    // A key the address named is never dropped: it is chosen, or left to ssh in so many words.
+    if relative_key(&app.cx.sheets.add) {
+        app.cx.sheets.add.draft.more = true;
+        app.announce(RELATIVE_KEY.to_owned());
+        super::focus(app, Ctl::Key);
+        app.force_dirty = true;
+        return;
+    }
     match view::panel_call(app, "host.add", params) {
         Ok(reply) => {
             let id = words(&reply["host_id"], 32);
@@ -504,7 +518,7 @@ pub(super) fn activate(app: &mut App, ctl: Ctl) {
         }
         Ctl::Cancel => {
             discard(app);
-            view::set_focus(app, Column::List);
+            view::back_to_list(app);
         }
         Ctl::Save => save(app, false),
         Ctl::SaveConnect => save(app, true),
@@ -583,10 +597,7 @@ pub(super) fn key(app: &mut App, key: &WinitKey, typed: Option<&str>, chorded: b
         return;
     };
     match named {
-        NamedKey::Escape => {
-            hide(app);
-            view::set_focus(app, Column::List);
-        }
+        NamedKey::Escape => dismiss(app),
         NamedKey::Enter => match focus {
             // A control that opens or chooses something does that; only the text fields and
             // Save and Connect save the host and connect.

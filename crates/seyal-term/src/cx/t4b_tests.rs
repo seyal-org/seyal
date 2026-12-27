@@ -286,14 +286,42 @@ fn other_options_are_shown_and_not_saved() {
 }
 
 #[test]
-fn a_relative_key_is_asked_for_and_not_saved() {
+fn a_relative_key_is_asked_for_and_never_dropped() {
     let mut app = typed(stub(), "ssh -i keys/ci web.example.com");
     assert!(page(&app).contains("Choose the key: its path was relative."));
+    for ctl in [Ctl::SaveConnect, Ctl::Save] {
+        press(&mut app, ctl);
+        assert!(sent_named(&app, "host.add").is_empty(), "{ctl:?}");
+        assert_eq!(app.cx.sheets.focus, Some(Ctl::Key), "{ctl:?}");
+        assert!(page(&app).contains("Default (ssh decides)") || rect_of(&app, Ctl::Key).is_some());
+    }
+    // The person says ssh decides.
+    super::new_host::chosen(&mut app, Ctl::Key, super::Choice::None);
     press(&mut app, Ctl::Save);
     assert_eq!(
         sent_named(&app, "host.add"),
         [&json!({"label": "web", "host": "web.example.com"})]
     );
+}
+
+#[test]
+fn dismissing_new_host_in_a_narrow_window_brings_the_list_back() {
+    for by_key in [true, false] {
+        let show = Show {
+            new_host: true,
+            ..manage()
+        };
+        let mut app = app_at(700, stub(), show);
+        assert!(crate::app::cx::view::panel_rect(&app).is_some());
+        if by_key {
+            named(&mut app, NamedKey::Escape);
+        } else {
+            press(&mut app, Ctl::Cancel);
+        }
+        assert!(crate::app::cx::view::panel_rect(&app).is_none(), "{by_key}");
+        assert!(crate::app::cx::view::focus(&app) == crate::app::cx::view::Column::List);
+        assert!(page(&app).contains("orders-db"), "{}", page(&app));
+    }
 }
 
 fn check_reply(failed: Option<usize>, detail: &str) -> Value {
@@ -316,7 +344,8 @@ fn check_reply(failed: Option<usize>, detail: &str) -> Value {
         .collect();
     json!({"host_id": "h1", "ok": false, "checks": checks,
         "reached": {"host": "10.0.4.33", "via": "me@bastion.example"},
-        "user": "ops", "identity_file": "/home/x/.ssh/id_ed25519"})
+        "user": "ops", "identity_file": "/home/x/.ssh/id_ed25519", "reused": false,
+        "verified": {"host_key": failed.is_none(), "authentication": failed.is_none()}})
 }
 
 /// The Test Connection card of h1, asked by a press.
@@ -861,4 +890,48 @@ fn the_note_of_one_save_goes_when_the_address_changes_or_the_form_reopens() {
     crate::app::cx::cards::new_host::note(&mut app, why);
     app.cx_ask(json!({"view": "manage", "new_host": true}));
     assert!(!drawn(&app).iter().any(|t| t == why), "{:?}", drawn(&app));
+}
+
+/// An explicit test asks for a fresh run, past a block an earlier failure left.
+#[test]
+fn an_explicit_test_asks_for_a_fresh_one() {
+    let app = testing();
+    let asked: Vec<&Value> = sent(&app)
+        .iter()
+        .chain(launched(&app))
+        .filter(|(name, _)| name == "host.check")
+        .map(|(_, params)| params)
+        .collect();
+    assert_eq!(asked, [&json!({"host_id": "h1", "force": true})]);
+}
+
+/// The card says what this run's ssh verified, and no more.
+#[test]
+fn a_test_says_only_what_ssh_verified() {
+    let said = |reused: bool, verified: Value| {
+        let mut app = testing();
+        let mut reply = check_reply(None, "fine");
+        reply["reused"] = json!(reused);
+        reply["verified"] = verified;
+        app.cx_answered("host.check", &reply);
+        page(&app)
+    };
+    let reused = said(true, json!({"host_key": false, "authentication": false}));
+    for want in [
+        "Host key not checked again",
+        "Already signed in as ops",
+        "This test reused an open connection.",
+    ] {
+        assert!(reused.contains(want), "{want}: {reused}");
+    }
+    assert!(!reused.contains("known_hosts"), "{reused}");
+    for verified in [
+        json!({"host_key": false, "authentication": true}),
+        Value::Null,
+    ] {
+        let only_ok = said(false, verified);
+        assert!(only_ok.contains("ssh accepted the host key"), "{only_ok}");
+        assert!(only_ok.contains("Signed in as ops"), "{only_ok}");
+        assert!(!only_ok.contains("known_hosts"), "{only_ok}");
+    }
 }

@@ -41,6 +41,9 @@ fn forward_lines(host: &Host, rows: &[Forward]) -> Vec<Line> {
             line = line.with(Control::new(cmd, "\u{b7}\u{b7}\u{b7}", Look::Dots).said(spoken));
         }
         lines.push(line);
+        if row.live.as_ref().is_some_and(|l| l.edited) {
+            lines.push(Line::new(Body::Quiet(forwards::EDITED.to_owned())));
+        }
         if let Some((port, holder)) = taken {
             let inside = forward_form::this_machine_inside();
             let (before, bold, after) = match holder {
@@ -193,7 +196,6 @@ fn found(record: &Record, query: &str) -> bool {
 }
 
 fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
-    let read = activity_of(app, only);
     let (typed, caller) = {
         let state = app.cx.pages.0.borrow();
         (state.query.clone(), state.caller)
@@ -216,27 +218,34 @@ fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
     }
     tools = tools.with(Control::new(Cmd::Export, EXPORT, Look::Button));
     let mut lines = vec![tools];
+    let Some(read) = reads::kept_activity(app, only) else {
+        lines.push(Line::new(Body::Quiet(READING.to_owned())));
+        return lines;
+    };
     if let Some(why) = &read.problem {
         lines.push(Line::new(Body::Problem(why.clone())));
     }
     let now = now_ms();
     let query = typed.to_lowercase();
-    for record in read.records.iter().filter(|r| found(r, &query)) {
+    let grants = reads::kept(app).map(|data| data.grants.clone());
+    let records = activity::page_lines(&read.reply, &labels(&grants.unwrap_or_default()));
+    let damaged = read.reply["damaged"].as_u64().unwrap_or(0);
+    for record in records.iter().filter(|r| found(r, &query)) {
         let age = hosts::ago(record.time_ms, now);
         lines.push(Line::new(Body::Record(Box::new(record.clone()), age)));
     }
     let listed = lines.iter().any(|l| matches!(l.body, Body::Record(..)));
     // A record that could not be read says so, never that nothing ran.
-    if !listed && (read.problem.is_none() || !read.records.is_empty()) {
-        let words = if read.records.is_empty() {
+    if !listed && (read.problem.is_none() || !records.is_empty()) {
+        let words = if records.is_empty() {
             NOTHING_RAN.to_owned()
         } else {
             "Nothing matches.".to_owned()
         };
         lines.push(Line::new(Body::Quiet(words)));
     }
-    if read.damaged > 0 {
-        lines.push(Line::new(Body::Quiet(match read.damaged {
+    if damaged > 0 {
+        lines.push(Line::new(Body::Quiet(match damaged {
             1 => "1 record could not be read".to_owned(),
             n => format!("{n} records could not be read"),
         })));
@@ -296,12 +305,20 @@ pub(super) fn lines(app: &App, scope: &Scope) -> Vec<Line> {
         lines.push(Line::new(Body::Problem(why)));
     }
     let only = scope.host();
-    match scope.section() {
-        Some(Tab::Forwards) => lines.extend(forwards_lines(&data(app), only)),
-        Some(Tab::Activity) => lines.extend(activity_lines(app, only)),
-        Some(Tab::Agents) => lines.extend(agent_lines(&data(app), only)),
-        None if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_lines(app)),
-        None => {}
+    let data = reads::kept(app);
+    let reading = || Line::new(Body::Quiet(READING.to_owned()));
+    match (scope.section(), &data) {
+        (Some(Tab::Activity), _) => lines.extend(activity_lines(app, only)),
+        // Nothing is said about forwards or access before they were read once.
+        (Some(_), None) => lines.push(reading()),
+        (Some(Tab::Forwards), Some(data)) => lines.extend(forwards_lines(data, only)),
+        (Some(Tab::Agents), Some(data)) => lines.extend(agent_lines(data, only)),
+        (None, _) if matches!(scope, Scope::Page(Page::Keys)) => lines.extend(key_lines(app)),
+        (None, _) => {}
+    }
+    // Last, so that no row moves under the pointer.
+    if scope.section().is_some() && reads::updating(app, scope) {
+        lines.push(Line::new(Body::Quiet(UPDATING.to_owned())));
     }
     lines
 }

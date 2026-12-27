@@ -124,6 +124,12 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     ),
     (
         "backend.rs",
+        "remote.reopen_session",
+        2,
+        "names the actions that get their own connection and queue (calls nothing)",
+    ),
+    (
+        "backend.rs",
         "sshkey.list",
         1,
         "names the actions that get their own connection (calls nothing)",
@@ -431,8 +437,8 @@ const TERM_CALLS: &[(&str, &str, usize, &str)] = &[
     (
         "cx/recovery.rs",
         "remote.reopen_session",
-        3,
-        "Retry or Reconnect pressed (or Return in the focused ended pane) on a recovery card, and its refusal",
+        4,
+        "Retry or Reconnect pressed (or Return in the focused ended pane) on a recovery card, and its answer",
     ),
     (
         "cx/recovery.rs",

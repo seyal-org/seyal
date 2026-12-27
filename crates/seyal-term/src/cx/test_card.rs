@@ -75,7 +75,8 @@ pub(super) fn start(app: &mut App, host_id: String) {
     });
     app.cx.sheets.install = None;
     app.cx.sheets.focus = Some(Ctl::Done);
-    let params = json!({"host_id": host_id});
+    // A person's explicit test is a fresh run, past a block an earlier failure left.
+    let params = json!({"host_id": host_id, "force": true});
     let asked = super::super::requests::tag("check", n);
     #[cfg(test)]
     if app.cx.recovery.stub.is_some() {
@@ -187,6 +188,10 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
             .flatten()
             .find(|c| c["check"] == name)
     };
+    // What this run established: a reused connection checked neither key nor sign-in, and
+    // ssh's success alone does not say the key was one already known.
+    let reused = reply["reused"] == true;
+    let known_key = !reused && reply["verified"]["host_key"] == true;
     let mut failed = None;
     let rows = STEPS
         .iter()
@@ -216,7 +221,11 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
                     None,
                 ),
                 (0, _) => (format!("Could not reach {host}"), detail),
-                (1, Mark::Ok) => ("Host key matches your known_hosts".to_owned(), None),
+                (1, Mark::Ok) if known_key => {
+                    ("Host key matches your known_hosts".to_owned(), None)
+                }
+                (1, Mark::Ok) if reused => ("Host key not checked again".to_owned(), None),
+                (1, Mark::Ok) => ("ssh accepted the host key".to_owned(), None),
                 (1, Mark::Failed) => (
                     "Host key did not match".to_owned(),
                     Some(detail.map_or_else(
@@ -225,6 +234,14 @@ fn steps(app: &App) -> (Vec<Step>, Option<usize>) {
                     )),
                 ),
                 (1, _) => ("Host key not checked".to_owned(), None),
+                (2, Mark::Ok) if reused => (
+                    if user.is_empty() {
+                        "Already signed in".to_owned()
+                    } else {
+                        format!("Already signed in as {user}")
+                    },
+                    Some("This test reused an open connection.".to_owned()),
+                ),
                 (2, Mark::Ok) if user.is_empty() => ("Signed in".to_owned(), None),
                 (2, Mark::Ok) => (format!("Signed in as {user}"), None),
                 (2, Mark::Failed) => (

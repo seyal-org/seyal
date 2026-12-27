@@ -28,8 +28,11 @@ use crate::app::connections_keys::{self as keys, KeyList, KeyRow};
 mod listed;
 #[path = "pages_draw.rs"]
 mod paint;
+#[path = "pages_read.rs"]
+mod reads;
 #[path = "pages_wait.rs"]
 mod wait;
+use reads::{Activity, Round, current};
 use wait::{Wait, read_again};
 
 #[cfg(test)]
@@ -50,6 +53,8 @@ pub(in crate::app) const PRIVATE: &str = if cfg!(target_os = "macos") {
 } else {
     "Kept on this computer only. Never what you type in a pane, never output."
 };
+pub(in crate::app) const READING: &str = "Reading\u{2026}";
+pub(in crate::app) const UPDATING: &str = "Updating\u{2026}";
 pub(in crate::app) const EXPORT: &str = "Copy as JSON Lines";
 pub(in crate::app) const NOTHING_RAN: &str = "Nothing has run on your hosts yet.";
 pub(in crate::app) const NO_AGENT: &str = "No agent can reach this host.";
@@ -308,14 +313,6 @@ pub(super) struct Data {
     pub grants_problem: Option<String>,
 }
 
-struct Activity {
-    caller: u8,
-    host: Option<String>,
-    records: Vec<Record>,
-    damaged: u64,
-    problem: Option<String>,
-}
-
 /// A small list over the page: what a `···` offers, or the hosts to pick one from.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Popup {
@@ -331,6 +328,12 @@ pub(super) struct Popup {
 struct Inner {
     data: Option<Rc<Data>>,
     activity: Option<Rc<Activity>>,
+    /// The read of the records that is out.
+    activity_out: Option<(u64, u8, Option<String>)>,
+    /// The read of hosts, forwards and grants that is out.
+    round: Option<Round>,
+    /// This service lists rules and forwards only host by host.
+    per_host: bool,
     /// What is kept is to be read again; it stays shown until that read answers.
     stale: bool,
     activity_stale: bool,
@@ -341,6 +344,8 @@ struct Inner {
     area: UiRect,
     /// The line with the keyboard, among those with controls, and the control on it.
     row: usize,
+    /// The rule, forward or grant that line is about: the keyboard stays with it.
+    held: Option<String>,
     column: usize,
     ring: bool,
     scroll: f32,
@@ -414,6 +419,7 @@ pub(super) fn closed(app: &mut App) {
 
 /// A Core event that says what is listed may have changed.
 pub(super) fn core_event(app: &mut App, event: &Value) {
+    wait::connection_ended(app, event);
     let kind = event["kind"].as_str().unwrap_or("");
     if ["host.", "forward.", "token."]
         .iter()
@@ -434,8 +440,11 @@ pub(super) fn forget_connect(app: &mut App, host: &str) {
     app.force_dirty = true;
 }
 
-/// An action answered. Never takes it from anyone else.
-pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
+/// An action answered. True when it was one of the pages' own reads, which goes no further.
+pub(super) fn answered(app: &mut App, name: &str, value: &Value) -> bool {
+    if reads::answered(app, name, value) {
+        return true;
+    }
     if name == "sshkey.list" {
         let reply = match value.get("error") {
             Some(error) => Err(panels::plain(error["message"].as_str().unwrap_or(""), 200)),
@@ -450,6 +459,7 @@ pub(super) fn answered(app: &mut App, name: &str, value: &Value) {
     } else if name.starts_with("forward.") || name == "token.revoke" {
         changed(app);
     }
+    false
 }
 
 /// A `host.connect` answered: for the host it was launched for, and only when nothing newer was
@@ -486,7 +496,7 @@ fn connected(app: &mut App, value: &Value) {
     if value.get("error").is_some() || pending.is_empty() {
         return;
     }
-    let data = data(app);
+    let data = current(app);
     for (host, rule) in pending {
         let up = data.hosts.iter().any(|h| h.id == host && h.connected);
         let open = data.forwards.iter().any(|(id, rows)| {
@@ -521,7 +531,11 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
     if !super::panel::settle(app, host) {
         return;
     }
-    if data(app).hosts.iter().any(|h| h.id == host && h.connected) {
+    if current(app)
+        .hosts
+        .iter()
+        .any(|h| h.id == host && h.connected)
+    {
         launch(
             app,
             "forward.open",
@@ -540,7 +554,7 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
                 }
             }
         }
-        let failed = data(app).hosts.iter().any(|h| h.id == host && h.failed);
+        let failed = current(app).hosts.iter().any(|h| h.id == host && h.failed);
         let params = if failed {
             json!({"host_id": host, "force": true})
         } else {
@@ -561,80 +575,11 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
     app.force_dirty = true;
 }
 
-/// Reads the records. What a failed call would have said is kept from `before`, with why.
-fn read_data(app: &App, before: Option<&Data>) -> Data {
-    let mut data = before.cloned().unwrap_or_default();
-    (data.hosts_problem, data.grants_problem) = (None, None);
-    match call(app, "token.list", json!({})) {
-        Ok(grants) => (data.grants, data.grants_known) = (grants, true),
-        Err(e) => data.grants_problem = Some(super::unread("what agents can reach", &e)),
-    }
-    let list = match call(app, "host.list", json!({})) {
-        Ok(list) => list,
-        Err(e) => {
-            data.hosts_problem = Some(super::unread("your saved hosts", &e));
-            return data;
-        }
-    };
-    let users = hosts::hosts_from(&list);
-    let known = std::mem::take(&mut data.forwards);
-    data.hosts.clear();
-    for entry in &parse_hosts(&list) {
-        let more = users.iter().find(|h| h.id == entry.id);
-        data.hosts.push(Host {
-            id: entry.id.clone(),
-            label: entry.label.clone(),
-            user: more.and_then(|h| h.user.clone()).unwrap_or_default(),
-            address: more.map(|h| h.host.clone()).unwrap_or_default(),
-            connected: entry.link == Link::Connected,
-            failed: matches!(entry.link, Link::Failed | Link::KeyRejected),
-        });
-        if entry.forward_rules == 0 && entry.forwards_open == 0 {
-            continue;
-        }
-        let rules = call(app, "forward.rule_list", json!({"host_id": entry.id}));
-        let open = call(app, "forward.list", json!({"host_id": entry.id}));
-        let rows = match (rules, open) {
-            (Ok(rules), Ok(open)) => forwards::parse_rows(&rules, &open),
-            (Err(e), _) | (_, Err(e)) => {
-                data.hosts_problem = Some(super::unread("the forwards", &e));
-                known
-                    .iter()
-                    .find(|(id, _)| *id == entry.id)
-                    .map_or_else(Vec::new, |(_, rows)| rows.clone())
-            }
-        };
-        if !rows.is_empty() {
-            data.forwards.push((entry.id.clone(), rows));
-        }
-    }
-    data
-}
-
-pub(super) fn data(app: &App) -> Rc<Data> {
-    let (kept, stale) = {
-        let state = app.cx.pages.0.borrow();
-        (state.data.clone(), state.stale)
-    };
-    if let Some(kept) = &kept
-        && !stale
-    {
-        return kept.clone();
-    }
-    let data = Rc::new(read_data(app, kept.as_deref()));
-    let mut state = app.cx.pages.0.borrow_mut();
-    if data.hosts_problem.is_some() || data.grants_problem.is_some() {
-        state.retry = Some(Instant::now() + super::READ_RETRY);
-    }
-    state.data = Some(data.clone());
-    state.stale = false;
-    data
-}
-
 /// A read that failed is due again: the next look makes it.
 pub(super) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
     let wake = wait::tick(app, now);
-    [wake, retry(app, now)].into_iter().flatten().min()
+    let labels = kube_page::tick(app, now);
+    [wake, labels, retry(app, now)].into_iter().flatten().min()
 }
 
 fn retry(app: &mut App, now: Instant) -> Option<Instant> {
@@ -674,46 +619,6 @@ fn labels(grants: &Value) -> Vec<(String, String)> {
         .collect()
 }
 
-fn activity_of(app: &App, host: Option<&str>) -> Rc<Activity> {
-    let (caller, kept) = {
-        let state = app.cx.pages.0.borrow();
-        (state.caller, state.activity.clone())
-    };
-    let same = kept.filter(|kept| kept.caller == caller && kept.host.as_deref() == host);
-    if let Some(kept) = &same
-        && !app.cx.pages.0.borrow().activity_stale
-    {
-        return kept.clone();
-    }
-    let grants = data(app);
-    let mut params = caller_param(caller, host);
-    params["limit"] = json!(RECORDS);
-    let read = match call(app, "activity.remote_list", params) {
-        Ok(reply) => Activity {
-            caller,
-            host: host.map(str::to_owned),
-            records: activity::page_lines(&reply, &labels(&grants.grants)),
-            damaged: reply["damaged"].as_u64().unwrap_or(0),
-            problem: None,
-        },
-        Err(e) => {
-            app.cx.pages.0.borrow_mut().retry = Some(Instant::now() + super::READ_RETRY);
-            Activity {
-                caller,
-                host: host.map(str::to_owned),
-                records: same.as_ref().map_or_else(Vec::new, |k| k.records.clone()),
-                damaged: same.as_ref().map_or(0, |k| k.damaged),
-                problem: Some(super::unread("the record of remote activity", &e)),
-            }
-        }
-    };
-    let read = Rc::new(read);
-    let mut state = app.cx.pages.0.borrow_mut();
-    state.activity = Some(read.clone());
-    state.activity_stale = false;
-    read
-}
-
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -731,6 +636,7 @@ fn show(app: &App, scope: &Scope) {
         state.shown = Some(scope.clone());
         // The first line with a control below a page's head is where Return acts.
         state.row = usize::from(matches!(scope, Scope::Page(Page::Keys)));
+        state.held = None;
         state.column = 0;
         state.scroll = 0.0;
         state.popup = None;
@@ -745,7 +651,8 @@ fn draw_scope(app: &App, scene: &mut UiScene, scope: Scope, area: UiRect) {
     app.cx.pages.0.borrow_mut().area = area;
     let lines = lines(app, &scope);
     // A tab shows its focus ring only while the panel's keyboard is in it.
-    let ring = matches!(scope, Scope::Page(_)) || super::panel::in_tab(app);
+    let ring = keep_focus(app, &focusable(&lines))
+        && (matches!(scope, Scope::Page(_)) || super::panel::in_tab(app));
     paint::draw(app, scene, &lines, area, ring);
 }
 
@@ -851,9 +758,63 @@ pub(super) fn accessible_click(app: &mut App, page: Page, node: u64) -> bool {
     true
 }
 
+/// What the line with these controls is about, when it is one thing that stays itself while rows
+/// around it change.
+fn about(controls: &[Control]) -> Option<String> {
+    let rule = |kind: &str, host: &str, row: &Forward| {
+        let id = row.rule_id.as_ref().or(row.forward_id.as_ref())?;
+        Some(format!("{kind} {host} {id}"))
+    };
+    let menu = controls.iter().find_map(|c| match &c.cmd {
+        Cmd::ForwardMenu { host, row } => rule("rule", host, row),
+        _ => None,
+    });
+    menu.or_else(|| match &controls.first()?.cmd {
+        Cmd::Close(id) => Some(format!("forward {id}")),
+        Cmd::Edit { host, row, .. } => rule("note", host, row),
+        Cmd::Stop { token, .. } => Some(format!("grant {token}")),
+        _ => None,
+    })
+}
+
+/// The controls of each line that has any.
+fn focusable(lines: &[Line]) -> Vec<Vec<Control>> {
+    lines
+        .iter()
+        .filter(|l| !l.controls.is_empty())
+        .map(|l| l.controls.clone())
+        .collect()
+}
+
+/// Moves the keyboard's row to the line it was on. False when that line is gone: nothing is
+/// acted on or ringed until the person moves.
+fn keep_focus(app: &App, rows: &[Vec<Control>]) -> bool {
+    let mut state = app.cx.pages.0.borrow_mut();
+    match state.held.clone() {
+        Some(held) => {
+            let at = rows.iter().position(|r| about(r).as_ref() == Some(&held));
+            if let Some(at) = at {
+                state.row = at;
+            }
+            at.is_some()
+        }
+        None => {
+            state.held = rows.get(state.row).and_then(|r| about(r));
+            true
+        }
+    }
+}
+
+/// The person moved the keyboard: it now stays with the line it is on.
+fn hold(app: &App, rows: &[Vec<Control>]) {
+    app.cx.pages.0.borrow_mut().held = None;
+    keep_focus(app, rows);
+}
+
 /// Each line and each of its controls, with what a press on it does.
 fn spoken(app: &App, scope: &Scope) -> Vec<(String, Option<Cmd>, bool)> {
     let lines = lines(app, scope);
+    let kept = keep_focus(app, &focusable(&lines));
     let state = app.cx.pages.0.borrow();
     let mut out = Vec::new();
     if let Some(popup) = &state.popup {
@@ -864,7 +825,7 @@ fn spoken(app: &App, scope: &Scope) -> Vec<(String, Option<Cmd>, bool)> {
     }
     let mut focus = 0;
     for line in &lines {
-        let here = !line.controls.is_empty() && focus == state.row;
+        let here = kept && !line.controls.is_empty() && focus == state.row;
         let words = line.words();
         if !words.is_empty() {
             out.push((words, None, here && state.column == 0));
@@ -907,11 +868,7 @@ fn entered_tab(app: &App, host_id: &str, tab: &str) -> Option<Scope> {
 
 /// The controls of each line that has any.
 fn controls(app: &App, scope: &Scope) -> Vec<Vec<Control>> {
-    lines(app, scope)
-        .into_iter()
-        .filter(|l| !l.controls.is_empty())
-        .map(|l| l.controls)
-        .collect()
+    focusable(&lines(app, scope))
 }
 
 /// How many controls the tab has, for the panel's Tab order.
@@ -940,6 +897,7 @@ pub(super) fn host_tab_enter(app: &mut App, host_id: &str, tab: &str, back: bool
         (state.row, state.column) = (row, column);
         state.ring = true;
     }
+    hold(app, &rows);
     reveal(app, &scope);
     redraw(app);
 }
@@ -947,6 +905,7 @@ pub(super) fn host_tab_enter(app: &mut App, host_id: &str, tab: &str, back: bool
 /// Tab among a tab's controls, one at a time. False past either end.
 fn walk(app: &mut App, scope: &Scope, back: bool) -> bool {
     let rows = controls(app, scope);
+    keep_focus(app, &rows);
     let all: Vec<(usize, usize)> = rows
         .iter()
         .enumerate()
@@ -970,6 +929,7 @@ fn walk(app: &mut App, scope: &Scope, back: bool) -> bool {
         (state.row, state.column) = to;
         state.ring = true;
     }
+    hold(app, &rows);
     reveal(app, scope);
     redraw(app);
     true
@@ -1058,7 +1018,7 @@ pub(super) fn text(app: &mut App, page: Page, line: &str) -> bool {
         let mut state = app.cx.pages.0.borrow_mut();
         let room = super::TEXT_MAX.saturating_sub(state.query.chars().count());
         state.query.extend(line.chars().take(room));
-        state.row = 0;
+        (state.row, state.held) = (0, None);
         state.column = 0;
         state.scroll = 0.0;
     }
@@ -1080,6 +1040,7 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         }
     }
     let rows = controls(app, scope);
+    let kept = keep_focus(app, &rows);
     let last = |row: usize| rows.get(row).map_or(0, |r| r.len().saturating_sub(1));
     let (row, column) = {
         let state = app.cx.pages.0.borrow();
@@ -1095,7 +1056,8 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         WinitKey::Named(NamedKey::ArrowRight) => to.1 = (column + 1).min(last(row)),
         WinitKey::Named(NamedKey::ArrowLeft) => to.1 = column.saturating_sub(1),
         WinitKey::Named(NamedKey::Enter | NamedKey::Space) => {
-            let cmd = rows.get(row).and_then(|r| r.get(column));
+            // What had the keyboard is gone: its neighbour is not acted on in its place.
+            let cmd = rows.get(row).filter(|_| kept).and_then(|r| r.get(column));
             if let Some(cmd) = cmd.map(|c| c.cmd.clone()) {
                 let area = app.cx.pages.0.borrow().area;
                 run(app, cmd, area);
@@ -1105,7 +1067,7 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
             {
                 let mut state = app.cx.pages.0.borrow_mut();
                 state.query.pop();
-                state.row = 0;
+                (state.row, state.held) = (0, None);
                 state.column = 0;
             }
             redraw(app);
@@ -1125,6 +1087,9 @@ fn key_in(app: &mut App, scope: &Scope, key: &WinitKey) -> bool {
         let mut state = app.cx.pages.0.borrow_mut();
         (state.row, state.column) = to;
         state.ring = true;
+    }
+    if !matches!(key, WinitKey::Named(NamedKey::Enter | NamedKey::Space)) {
+        hold(app, &rows);
     }
     if to.0 != row {
         reveal(app, scope);
@@ -1192,6 +1157,7 @@ fn click_in(app: &mut App, scope: &Scope, point: [f32; 2]) -> bool {
                     state.column = i;
                     state.ring = false;
                 }
+                hold(app, &focusable(&lines));
                 run(app, control.cmd.clone(), *rect);
                 redraw(app);
                 return true;
@@ -1244,7 +1210,7 @@ fn open_popup(app: &mut App, title: &str, items: Vec<(String, Cmd)>, from: UiRec
 }
 
 fn host_items(app: &App, make: impl Fn(String) -> Cmd) -> Vec<(String, Cmd)> {
-    data(app)
+    current(app)
         .hosts
         .iter()
         .map(|h| (h.label.clone(), make(h.id.clone())))
@@ -1252,7 +1218,7 @@ fn host_items(app: &App, make: impl Fn(String) -> Cmd) -> Vec<(String, Cmd)> {
 }
 
 fn label_of(app: &App, host: &str) -> String {
-    data(app)
+    current(app)
         .hosts
         .iter()
         .find(|h| h.id == host)

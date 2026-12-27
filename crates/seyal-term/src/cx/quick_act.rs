@@ -144,7 +144,13 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
         }
         Target::Kube { context, namespace } => {
             let mut params = json!({"context": context});
-            if let Some(namespace) = namespace {
+            // The context's own namespace is not sent back to it: Core takes an override only
+            // for a context that names its cluster and user.
+            let known = app.scopes.contexts.iter().flatten();
+            let own = known.into_iter().find(|c| c.name == *context);
+            if let Some(namespace) = namespace
+                && own.is_none_or(|own| own.namespace != *namespace)
+            {
                 params["namespace"] = json!(namespace);
             }
             // Without `tab` the pane opens beside the focused one.

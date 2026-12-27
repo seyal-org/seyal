@@ -922,6 +922,7 @@ impl App {
         let scene_interruption = self.draw_workspace_banner(&mut chrome, &geometry, colors, banner);
         self.draw_restore_strips(&mut chrome, &geometry, colors);
         self.recovery_refresh();
+        self.cx_reads();
         popover::draw_pane_close(self, &mut chrome, &geometry);
         panels::draw_popups(
             &mut chrome,
