@@ -25,6 +25,15 @@ impl Reach {
     }
 }
 
+/// An ssh destination a grant names, as the service says it.
+struct Destination {
+    to: String,
+    /// The saved hosts it is.
+    host_ids: Vec<String>,
+    /// It is protected now, whether or not it is one of them.
+    protected: bool,
+}
+
 /// One live grant.
 #[derive(Default)]
 struct Grant {
@@ -37,8 +46,8 @@ struct Grant {
     host_can: Vec<String>,
     kube_can: Vec<String>,
     destination_can: Vec<String>,
-    /// The entries of its host list that are ssh destinations, each with the saved hosts it is.
-    destinations: Vec<(String, Vec<String>)>,
+    /// The entries of its host list that are ssh destinations.
+    destinations: Vec<Destination>,
     protected: bool,
     /// The service says it may not reach protected targets.
     unprotected: bool,
@@ -117,7 +126,11 @@ fn from_remote(grant: &Value) -> Grant {
         .flatten()
         .filter_map(|d| {
             let to = d["to"].as_str()?.to_owned();
-            Some((to, strings(&d["host_ids"]).unwrap_or_default()))
+            Some(Destination {
+                to,
+                host_ids: strings(&d["host_ids"]).unwrap_or_default(),
+                protected: d["protected"] == true,
+            })
         })
         .collect();
     Grant {
@@ -287,9 +300,25 @@ const EVERY: On = On {
     by_destination: true,
 };
 
-/// What refuses or is unknown on protected targets: whether the row stands for protected hosts
-/// and contexts, `None` where that is not read yet.
-type Guarded = (Option<bool>, Option<bool>);
+/// Whether a row stands for protected targets, of each kind; `None` where that is not read yet.
+#[derive(Clone, Copy)]
+struct Guarded {
+    /// Saved hosts, reached by their id.
+    hosts: Option<bool>,
+    destinations: Option<bool>,
+    contexts: Option<bool>,
+}
+
+impl Guarded {
+    /// A row on hosts.
+    fn hosts(hosts: Option<bool>, destinations: Option<bool>) -> Self {
+        Self {
+            hosts,
+            destinations,
+            contexts: Some(false),
+        }
+    }
+}
 
 fn holds(held: &[String], word: &str) -> bool {
     held.iter().any(|h| h == word)
@@ -309,7 +338,7 @@ impl Grant {
         let by_destination = self
             .destinations
             .iter()
-            .any(|(_, ids)| ids.iter().any(|n| n == id));
+            .any(|d| d.host_ids.iter().any(|n| n == id));
         (by_id || by_destination).then_some(On {
             by_id,
             by_destination,
@@ -371,34 +400,40 @@ impl Grant {
     }
 
     /// What Core refuses this grant on protected targets, of what its row names: commands and
-    /// uploads on a protected host, everything on the pods of a protected context. Opening
-    /// panes, forwards and downloads are not refused. While the labels are not read, only that
-    /// is said.
+    /// uploads on a protected host or destination, everything on the pods of a protected
+    /// context. Opening panes, forwards and downloads are not refused. While the labels are not
+    /// read, only that is said.
     fn refused(&self, hosts: Option<On>, contexts: bool, guarded: Guarded) -> Option<String> {
         if !self.unprotected {
             return None;
         }
+        // For one thing to do: by id and as a destination, each with what is known there.
         let does = |host: &str, to: &str| {
-            hosts.is_some_and(|on| {
-                on.by_id && holds(&self.host_can, host)
-                    || on.by_destination && holds(&self.destination_can, to)
-            })
+            let by_id = hosts.is_some_and(|on| on.by_id && holds(&self.host_can, host));
+            let by_to =
+                hosts.is_some_and(|on| on.by_destination && holds(&self.destination_can, to));
+            [(by_id, guarded.hosts), (by_to, guarded.destinations)]
         };
         let pods = contexts && self.kube_can.iter().any(|w| w != "open_pane");
         let named = [
-            ("commands", does("exec", "exec"), guarded.0),
-            ("uploads", does("copy", "files"), guarded.0),
-            ("pods", pods, guarded.1),
+            ("commands", does("exec", "exec")),
+            ("uploads", does("copy", "files")),
+            ("pods", [(pods, guarded.contexts), (false, None)]),
         ];
-        if named
-            .iter()
-            .any(|(_, held, known)| *held && known.is_none())
-        {
+        let unread = |sides: &[(bool, Option<bool>); 2]| {
+            sides.iter().any(|(held, known)| *held && known.is_none())
+        };
+        if named.iter().any(|(_, sides)| unread(sides)) {
             return Some("Protected limits not read".to_owned());
         }
         let refused: Vec<&str> = named
-            .into_iter()
-            .filter_map(|(what, held, known)| (held && known == Some(true)).then_some(what))
+            .iter()
+            .filter(|(_, sides)| {
+                sides
+                    .iter()
+                    .any(|(held, known)| *held && *known == Some(true))
+            })
+            .map(|(what, _)| *what)
             .collect();
         let what = match refused.as_slice() {
             [] => return None,
@@ -406,6 +441,11 @@ impl Grant {
             [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
         };
         Some(format!("{what} not on Protected"))
+    }
+
+    /// Whether any of the destinations it names that `which` picks is protected.
+    fn protected_among(&self, which: impl Fn(&Destination) -> bool) -> bool {
+        self.destinations.iter().any(|d| d.protected && which(d))
     }
 
     /// `Can …`, or `May …`, then what else is true of the grant.
@@ -433,17 +473,22 @@ impl Grant {
         &self,
         (on, user, this): (On, &str, &str),
         also: Option<&str>,
-        guarded: Option<bool>,
+        guarded: Guarded,
         now: u64,
     ) -> Row {
         let words = format!("{} {}", self.can(), self.on_hosts(on, user, this));
-        let refused = self.refused(Some(on), false, (guarded, Some(false)));
+        let refused = self.refused(Some(on), false, guarded);
         self.row(&words, also, refused, now)
     }
 
     fn context_row(&self, guarded: Option<bool>, now: u64) -> Row {
         let words = format!("{} {}", self.can(), self.on_contexts());
-        let refused = self.refused(None, true, (Some(false), guarded));
+        let known = Guarded {
+            hosts: Some(false),
+            destinations: Some(false),
+            contexts: guarded,
+        };
+        let refused = self.refused(None, true, known);
         self.row(&words, None, refused, now)
     }
 }
@@ -476,7 +521,11 @@ pub(super) fn host_rows(
         .filter_map(|g| {
             let on = g.on(host_id)?;
             let every = (g.hosts == Reach::All).then_some("every host");
-            Some(g.host_row((on, user, "this host"), every, Some(guarded), now))
+            // A grant for every host has no destinations of its own: the host's label holds.
+            let to = every.is_some() && guarded
+                || g.protected_among(|d| d.host_ids.iter().any(|id| id == host_id));
+            let known = Guarded::hosts(Some(guarded), Some(to));
+            Some(g.host_row((on, user, "this host"), every, known, now))
         })
         .collect()
 }
@@ -522,7 +571,12 @@ pub(super) fn page_groups(
             g.can(),
             g.on_contexts()
         );
-        let refused = g.refused(Some(EVERY), true, (on, on));
+        let known = Guarded {
+            hosts: on,
+            destinations: on,
+            contexts: on,
+        };
+        let refused = g.refused(Some(EVERY), true, known);
         g.row(&words, None, refused, now)
     });
     group(
@@ -530,7 +584,8 @@ pub(super) fn page_groups(
         "Every host and context".into(),
         both.collect(),
     );
-    let rows = everywhere(true, false).map(|g| g.host_row((EVERY, "", "hosts"), None, on, now));
+    let rows = everywhere(true, false)
+        .map(|g| g.host_row((EVERY, "", "hosts"), None, Guarded::hosts(on, on), now));
     group("every-host".into(), "Every host".into(), rows.collect());
     let rows = everywhere(false, true).map(|g| g.context_row(on, now));
     group(
@@ -545,7 +600,9 @@ pub(super) fn page_groups(
             .filter_map(|g| {
                 let on = g.on(host.id)?;
                 let how = (on, host.user, "this host");
-                Some(g.host_row(how, None, Some(host.protected), now))
+                let to = g.protected_among(|d| d.host_ids.iter().any(|id| id == host.id));
+                let known = Guarded::hosts(Some(host.protected), Some(to));
+                Some(g.host_row(how, None, known, now))
             });
         // Two hosts may be called alike: then the address tells them apart.
         let twice = hosts.iter().filter(|h| h.label == host.label).count() > 1;
@@ -580,8 +637,8 @@ pub(super) fn page_groups(
                 .hosts
                 .named()
                 .iter()
-                .filter(|n| match g.destinations.iter().find(|(to, _)| to == *n) {
-                    Some((_, ids)) => destinations && !ids.iter().any(saved),
+                .filter(|n| match g.destinations.iter().find(|d| d.to == **n) {
+                    Some(d) => destinations && !d.host_ids.iter().any(saved),
                     None => !destinations && !saved(n),
                 })
                 .collect();
@@ -590,9 +647,10 @@ pub(super) fn page_groups(
                 by_id: !destinations,
                 by_destination: destinations,
             };
-            // Nothing is known of the label of a host that is not listed, and a destination
-            // that is no saved host has none.
-            Some(g.host_row((on, "", "hosts"), Some(&names), Some(false), now))
+            // Nothing is known of the label of a host that is not listed.
+            let to = g.protected_among(|d| named.iter().any(|n| **n == d.to));
+            let known = Guarded::hosts(Some(false), Some(to));
+            Some(g.host_row((on, "", "hosts"), Some(&names), known, now))
         });
         rows.collect::<Vec<Row>>()
     };

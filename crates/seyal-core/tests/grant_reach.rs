@@ -617,3 +617,56 @@ fn the_words_for_protected_targets_are_what_is_refused_there() {
     ));
     assert!(runs("remote.read_file", json!({"host": to, "path": "/t"})));
 }
+
+/// A destination says whether it is protected now, and is exactly then refused commands and
+/// writing: whoever the user, however the machine is written, though it is not that saved host.
+#[test]
+fn a_destination_says_whether_it_is_protected() {
+    let world = World::new();
+    let protected = [
+        "other@three.example",
+        "three.example",
+        "OPS@THREE.example.",
+        "ops@three.example",
+    ];
+    let open = ["ops@one.example", "other@db.example"];
+    let all: Vec<&str> = protected.iter().chain(&open).copied().collect();
+    let (id, secret) = world.fx.issue("to", json!({"hosts": all}));
+    let flags = || -> Vec<(String, bool)> {
+        let remote = world.fx.listed(&id)["remote"].clone();
+        let destinations = remote["destinations"].as_array().expect("listed").clone();
+        destinations
+            .iter()
+            .map(|d| {
+                let to = d["to"].as_str().expect("to").to_owned();
+                (to, d["protected"].as_bool().expect("protected"))
+            })
+            .collect()
+    };
+    let said = flags();
+    assert_eq!(said.len(), all.len(), "{said:?}");
+    for (to, flag) in said {
+        assert_eq!(flag, protected.contains(&to.as_str()), "{to}");
+        let mut c = Client::connect(&world.fx.sock).expect("connect");
+        c.call("core.auth", json!({"token": secret})).expect("auth");
+        let commands = world.does(&secret, "destination: run commands", &to);
+        let write = json!({"host": to, "path": "/t", "text": "x"});
+        let writes = world.lets(&mut c, "remote.write_file", write);
+        let read = world.lets(
+            &mut c,
+            "remote.read_file",
+            json!({"host": to, "path": "/t"}),
+        );
+        assert_eq!((commands, writes, read), (!flag, !flag, true), "{to}");
+    }
+    // The switch off: nothing is protected, and it says so.
+    world
+        .fx
+        .rt
+        .call(
+            "settings.set",
+            json!({"key": "connections.protection", "value": false}),
+        )
+        .expect("switched");
+    assert!(flags().iter().all(|(_, flag)| !flag), "{:?}", flags());
+}

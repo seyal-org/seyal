@@ -204,21 +204,44 @@ fn a_grant_for_an_ssh_destination_is_under_the_host_it_is() {
     assert!(says(&tab(&mut app, "h1", Tab::Agents), &no_agent_here()));
     assert_eq!(agents::count_for(&tokens, "h2"), 1);
     assert_eq!(agents::count_for(&tokens, "h1"), 0);
-    // The host's protected label applies to the destination too.
-    let mut app = guarded(
-        json!([{"token_id": "p", "label": "bot-p", "active": true, "protected": false,
-            "hosts": ["ops@db.example"],
-            "remote": {"hosts": "listed", "kube_contexts": "none", "host_can": [],
-                "kube_can": [], "destination_can": ["exec", "files"],
-                "destinations": [{"to": "ops@db.example", "host_ids": ["h1"]}]}}]),
-        true,
-    );
-    let all = words(&page(&mut app, Page::Agents));
-    assert!(
-        all.iter()
-            .any(|w| w.ends_with("commands and uploads not on Protected")),
-        "{all:?}"
-    );
+}
+
+/// The words for protected targets follow what the service says of each destination, under a
+/// saved host and in the group of the others, on the page and on the tab.
+#[test]
+fn a_protected_destination_says_what_is_not_allowed_there() {
+    let to = |id: &str, to: &str, under: &[&str], protected: bool| {
+        let mut grant = grant(id, "listed", "none", json!({"hosts": [to]}));
+        grant["protected"] = json!(false);
+        grant["remote"]["host_can"] = json!([]);
+        grant["remote"]["destination_can"] = json!(["exec", "files"]);
+        grant["remote"]["destinations"] =
+            json!([{"to": to, "host_ids": under, "protected": protected}]);
+        grant
+    };
+    // h1 is protected, h2 is not: what the destination says counts, not the heading.
+    let tokens = json!([
+        to("other", "other@db.example", &[], true),
+        to("plain", "ops@build.example", &[], false),
+        to("under", "ops@web.example", &["h2"], true),
+        to("free", "ops@db.example", &["h1"], false),
+    ]);
+    let mut app = guarded(tokens, true);
+    let ends = " \u{b7} commands and uploads not on Protected";
+    for lines in [
+        shown(&page(&mut app, Page::Agents)),
+        shown(&tab(&mut app, "h2", Tab::Agents)),
+    ] {
+        for line in lines.iter().filter(|w| w.starts_with("bot-")) {
+            let protected = line.starts_with("bot-other,") || line.starts_with("bot-under,");
+            assert_eq!(line.contains(ends), protected, "{line}");
+            assert_eq!(line.contains("Protected"), protected, "{line}");
+        }
+        assert!(
+            lines.iter().any(|w| w.starts_with("bot-under,")),
+            "{lines:?}"
+        );
+    }
 }
 
 #[test]

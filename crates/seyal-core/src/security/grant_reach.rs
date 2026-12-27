@@ -120,8 +120,8 @@ fn host_id_shaped(entry: &str) -> bool {
 /// The `remote` field of `grant`'s view. `hosts` and `kube_contexts` are whether it reaches `all`,
 /// the `listed` ones or `none`, if only to look; `host_can`, `kube_can` and `destination_can` are
 /// what it can do there; `destinations` are the entries of its host list that are ssh destinations, each with the
-/// saved hosts it is.
-pub(crate) fn of(grant: &Grant, saved: &[Profile]) -> Value {
+/// saved hosts it is and whether it is protected now (`protected`, the gate's own question).
+pub(crate) fn of(grant: &Grant, saved: &[Profile], protected: impl Fn(&str) -> bool) -> Value {
     let view = grant.view();
     let mut caller = Caller::full();
     // An ended grant authenticates no one, so it reaches nothing.
@@ -179,7 +179,7 @@ pub(crate) fn of(grant: &Grant, saved: &[Profile]) -> Value {
                 .filter(|p| names_destination(to, p))
                 .map(|p| p.id.as_str())
                 .collect();
-            json!({"to": to, "host_ids": ids})
+            json!({"to": to, "host_ids": ids, "protected": protected(to)})
         })
         .collect();
     json!({"hosts": word(host_all, host_some),
@@ -234,7 +234,7 @@ mod tests {
             for (word, actions) in table {
                 for action in *actions {
                     let held = grant(|g| g.actions = Some(vec![(*action).into()]));
-                    let said = of(&held, &[profile("h1")]);
+                    let said = of(&held, &[profile("h1")], |_| false);
                     // A handler rule or a composed step the list does not name refuses these.
                     let refused =
                         *action == "remote.open_session" || table == KUBE && *action != "kube.pods";
@@ -282,15 +282,15 @@ mod tests {
             .expect("issued");
         let held = tokens.items.pop().expect("there");
         assert!(matches!(held.origin, Some(Origin::Pane(_))));
-        assert_eq!(of(&held, &[]), none());
+        assert_eq!(of(&held, &[], |_| false), none());
         // Unlimited, but issued under another revision of the rules.
         let mut old = grant(|_| {});
-        assert_ne!(of(&old, &[])["hosts"], "none");
+        assert_ne!(of(&old, &[], |_| false)["hosts"], "none");
         old.policy_revision = Some(crate::policy::POLICY_REVISION - 1);
-        assert_eq!(of(&old, &[]), none());
+        assert_eq!(of(&old, &[], |_| false), none());
         old.policy_revision = None;
         old.expires = 0;
-        assert_eq!(of(&old, &[]), none());
+        assert_eq!(of(&old, &[], |_| false), none());
     }
 
     #[test]
@@ -310,10 +310,10 @@ mod tests {
             );
         });
         assert_eq!(
-            of(&held, &saved)["destinations"],
-            json!([{"to": "ops@ONE.example.", "host_ids": ["h1"]},
-                {"to": "OPS@one.example", "host_ids": []},
-                {"to": "ops@db.example", "host_ids": []}])
+            of(&held, &saved, |to| to == "ops@db.example")["destinations"],
+            json!([{"to": "ops@ONE.example.", "host_ids": ["h1"], "protected": false},
+                {"to": "OPS@one.example", "host_ids": [], "protected": false},
+                {"to": "ops@db.example", "host_ids": [], "protected": true}])
         );
     }
 }
