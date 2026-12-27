@@ -230,7 +230,7 @@ fn discard(app: &mut App) {
 
 /// Asks Core what the address says.
 fn read(app: &mut App) {
-    let text = app.cx.sheets.add.draft.address.trim().to_owned();
+    let text = crate::app::form::trim_spaces(&app.cx.sheets.add.draft.address).to_owned();
     if super::super::over(&text) {
         app.cx.sheets.add.read = Some(Err(super::super::TOO_LONG.to_owned()));
         return;
@@ -311,7 +311,9 @@ fn params(add: &State) -> Option<Value> {
         return None;
     }
     let read = found(add)?;
-    let text = |ctl: Ctl| Some(value(add, ctl).trim().to_owned()).filter(|v| !v.is_empty());
+    let text = |ctl: Ctl| {
+        Some(crate::app::form::trim_spaces(&value(add, ctl)).to_owned()).filter(|v| !v.is_empty())
+    };
     let mut params = json!({"label": text(Ctl::Name)?, "host": read.host});
     if let Some(user) = text(Ctl::User) {
         params["user"] = json!(user);
@@ -376,7 +378,7 @@ fn add_tag(app: &mut App) {
     if rule(add, Ctl::Tags).is_some() {
         return;
     }
-    let tag = add.draft.tag.trim().to_owned();
+    let tag = crate::app::form::trim_spaces(&add.draft.tag).to_owned();
     if !tag.is_empty()
         && !add
             .draft

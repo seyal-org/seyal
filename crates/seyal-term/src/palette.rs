@@ -6,7 +6,7 @@ pub(super) fn normalize(text: &str) -> String {
     text.to_lowercase()
         .replace("...", "\u{2026}")
         .trim_end_matches(|c: char| {
-            c.is_whitespace() || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?')
+            c == ' ' || matches!(c, '\u{2026}' | '.' | ',' | ':' | ';' | '!' | '?')
         })
         .to_owned()
 }

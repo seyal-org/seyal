@@ -72,19 +72,22 @@ impl App {
         self.palette_latest.store(seq, Ordering::Release);
         // Only commands the catalogue has an entry for are listed. With nothing typed the list
         // is the primary ones; a search also finds the rest, ranked after them.
-        let visibility = if self.query.trim().is_empty() {
+        let visibility = if form::trim_spaces(&self.query).is_empty() {
             json!(["primary"])
         } else {
             json!(["primary", "advanced"])
         };
-        let browsing = self.query.trim().is_empty() && offset == 0;
+        let browsing = form::trim_spaces(&self.query).is_empty() && offset == 0;
         // A favorite that is not a primary command is not in the first page: with nothing typed,
         // the worker asks for the other catalogue rows too when a favorite is missing.
         let favorites_request = browsing.then(|| {
             json!({"query": "", "visibility": ["advanced"], "catalogued": true,
                 "context": self.palette_scope(), "limit": SEARCH_LIMIT, "brief": true})
         });
-        let asked: String = self.query.trim().chars().take(SEARCH_QUERY_CHARS).collect();
+        let asked: String = form::trim_spaces(&self.query)
+            .chars()
+            .take(SEARCH_QUERY_CHARS)
+            .collect();
         let request = json!({"query": asked, "visibility": visibility,
             "catalogued": true, "context": self.palette_scope(), "limit": SEARCH_LIMIT,
             "offset": offset, "brief": true});
@@ -201,7 +204,7 @@ impl App {
         if self.pick.is_some() || self.scopes.pilled() {
             return;
         }
-        let query = self.query.trim().to_owned();
+        let query = form::trim_spaces(&self.query).to_owned();
         let mac = cfg!(target_os = "macos");
         if let Some(agents) = reply["agents"].as_array() {
             self.palette_agents = agents.clone();
@@ -318,13 +321,13 @@ impl App {
         if let Some(at) = reselect {
             self.selected = at;
         } else if !keep {
-            self.selected = palette_rows::first_selectable(&rows);
+            self.selected = palette_rows::default_for(&rows, &self.query);
         }
-        // Nothing is picked for a search cut short, nor for one that cleaning would change.
+        // Nothing is picked for a search cut short, nor for one that only looks like another.
         if [&self.scopes.unselected, &self.scopes.untold]
             .iter()
             .any(|query| query.as_deref() == Some(self.query.as_str()))
-            || crate::app::text_safe::needs_clean(&self.query)
+            || !form::may_choose(&self.query)
         {
             self.selected = rows.len();
         }
@@ -996,7 +999,12 @@ impl App {
     pub(super) fn push_palette_query(&mut self, text: &str) {
         let line = match form::field_line(text) {
             Ok(line) => line,
-            Err(why) => return self.failed("Not pasted", why),
+            Err(why) => {
+                // Lines that would run are spoken of as commands.
+                let runs = |l: &str| self.scopes_runs(&format!("{}{l}", self.query));
+                let command = why == form::PASTE_LINE && text.lines().any(|l| runs(l.trim_start()));
+                return self.failed("Not pasted", if command { form::PASTE_ONE } else { why });
+            }
         };
         let runs = |line: &str| self.scopes_runs(&format!("{}{line}", self.query));
         if runs(&line) {
@@ -1041,7 +1049,7 @@ impl App {
             return;
         }
         if self.chord_held() {
-            // A shortcut is never text; V pastes the first line into the search.
+            // A shortcut is never text; V pastes one line into the search.
             if matches!(key, WinitKey::Character(c) if c.eq_ignore_ascii_case("v"))
                 && let Some(text) = self.clipboard_text()
             {

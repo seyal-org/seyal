@@ -711,7 +711,7 @@ fn page_items(sheet: &SettingsSheet, sections: &[Section]) -> Vec<Item> {
     if !sheet.query.is_empty() {
         let mut items = vec![Item::Card("Results".to_owned())];
         // A moved command whose name holds the query leads; the others follow the settings.
-        let q = sheet.query.trim().to_lowercase();
+        let q = crate::app::form::trim_spaces(&sheet.query).to_lowercase();
         let named = |f: &&Found| f.title.to_lowercase().contains(&q);
         items.extend(sheet.found.iter().filter(named).cloned().map(Item::Found));
         items.extend(

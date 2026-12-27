@@ -329,7 +329,7 @@ pub(super) fn seek(app: &mut App, decision: &Decision, contexts: bool) {
 
 /// Core's reading of the field, once it has read this text.
 fn reading(app: &App) -> Option<&Read> {
-    let text = flow::field(app).trim();
+    let text = crate::app::form::trim_spaces(flow::field(app));
     (app.cx.quick.read_for.as_deref() == Some(text)).then_some(&app.cx.quick.read)
 }
 
@@ -500,7 +500,7 @@ fn check_connected(app: &mut App) {
 /// Reads what is typed as an address. Core runs nothing and reads no file for it, so it is
 /// asked at once: an answer is always for the text it was asked about.
 fn read_address(app: &mut App) {
-    let text = flow::field(app).trim().to_owned();
+    let text = crate::app::form::trim_spaces(flow::field(app)).to_owned();
     app.cx.quick.read = Read::Nothing;
     app.cx.quick.read_for = None;
     app.cx.quick.read_due = None;
@@ -534,13 +534,13 @@ fn read_address(app: &mut App) {
 /// Remembers a Return that found nothing to act on because something is still to be read.
 fn hold_return(app: &mut App, how: How) {
     if app.cx.quick.read_due.is_some() || waiting(app) {
-        let text = flow::field(app).trim().to_owned();
+        let text = crate::app::form::trim_spaces(flow::field(app)).to_owned();
         app.cx.quick.return_for = Some((text, how));
     }
 }
 
 fn press_held_return(app: &mut App) {
-    let text = flow::field(app).trim().to_owned();
+    let text = crate::app::form::trim_spaces(flow::field(app)).to_owned();
     if app.cx.quick.read_due.is_some() || waiting(app) {
         return;
     }
@@ -721,7 +721,7 @@ fn config_for_typing(app: &mut App) {
     let state = &app.cx.quick;
     if state.opening
         || state.data.hosts.is_empty()
-        || flow::field(app).trim().is_empty()
+        || crate::app::form::trim_spaces(flow::field(app)).is_empty()
         || state
             .config_at
             .is_some_and(|at| at.elapsed() < CONFIG_FRESH)

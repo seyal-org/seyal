@@ -234,6 +234,17 @@ fn parse_one(row: &Value) -> Option<Host> {
 }
 
 impl Host {
+    /// The words a search reads.
+    pub(in crate::app) fn words(&self) -> Vec<&str> {
+        let mut words = vec![self.label.as_str(), self.address.as_str()];
+        words.extend(self.group.as_deref());
+        words.extend(self.tags.iter().map(String::as_str));
+        if let Some(env) = &self.env {
+            words.extend([env.name.as_str(), env.display.as_str()]);
+        }
+        words
+    }
+
     /// Everything that says which way this host goes and what protects it, but not its name.
     pub(in crate::app) fn way(&self) -> impl PartialEq + '_ {
         let protection = self.env.as_ref();
@@ -383,7 +394,7 @@ pub(in crate::app) fn another_user(text: &str, user: Option<&str>) -> bool {
 pub(in crate::app) fn same_host(a: &str, b: &str) -> bool {
     let a = a.trim_end_matches('.');
     let b = b.trim_end_matches('.');
-    a == b || a.contains(['.', ':']) && a.to_lowercase() == b.to_lowercase()
+    a == b || a.contains(['.', ':']) && a.eq_ignore_ascii_case(b)
 }
 
 /// `[user@]host[:port]` against the same: the user and the port exactly, the host as
@@ -414,7 +425,10 @@ fn compare(a: &str, b: &str, host: fn(&str, &str) -> bool) -> bool {
 pub(in crate::app) fn matches_fields(fields: &[&str], query: &str) -> Option<u8> {
     let fields: Vec<String> = fields.iter().map(|f| f.to_lowercase()).collect();
     let mut rank = 0;
-    for word in palette::normalize(query.trim()).split_whitespace() {
+    for word in palette::normalize(crate::app::form::trim_spaces(query))
+        .split(' ')
+        .filter(|word| !word.is_empty())
+    {
         let starts = fields.iter().any(|field| starts_word(field, word));
         if !starts {
             if !fields.iter().any(|f| f.contains(word)) {
@@ -437,7 +451,7 @@ pub(in crate::app) const SCATTERED: u8 = 6;
 /// [`INITIALS`] and [`SCATTERED`]. Every word of the query must match somewhere; the rank is
 /// the worst word's.
 pub(in crate::app) fn matches(host: &Host, query: &str) -> Option<u8> {
-    let query = palette::normalize(query.trim());
+    let query = palette::normalize(crate::app::form::trim_spaces(query));
     let name = host.label.to_lowercase();
     if name.starts_with(&query) {
         return Some(0);
@@ -451,7 +465,8 @@ pub(in crate::app) fn matches(host: &Host, query: &str) -> Option<u8> {
     let mut others = whole.clone();
     others.push(host.address.to_lowercase());
     let mut rank = 0;
-    for word in query.split_whitespace() {
+    // Only a plain space parts words: any other space belongs to the word it is in.
+    for word in query.split(' ').filter(|word| !word.is_empty()) {
         let tier = if name.starts_with(word) {
             0
         } else if whole.iter().any(|field| field == word) {

@@ -775,7 +775,7 @@ impl Model {
                 }));
             }
             items.push(Item::BindingFilter);
-            let q = data.filter.trim().to_lowercase();
+            let q = crate::app::form::trim_spaces(data.filter).to_lowercase();
             let mut shown = 0;
             for b in data.bindings {
                 if q.is_empty()

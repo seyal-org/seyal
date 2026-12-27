@@ -1042,10 +1042,14 @@ pub(super) fn text(app: &mut App, page: Page, line: &str) -> bool {
         return false;
     }
     show(app, &scope);
+    let held = app.cx.pages.0.borrow().query.chars().count();
+    if held + line.chars().count() > super::TEXT_MAX {
+        app.failed("Not added", super::NOT_ADDED);
+        return true;
+    }
     {
         let mut state = app.cx.pages.0.borrow_mut();
-        let room = super::TEXT_MAX.saturating_sub(state.query.chars().count());
-        state.query.extend(line.chars().take(room));
+        state.query.push_str(line);
         (state.row, state.held) = (0, None);
         state.column = 0;
         state.scroll = 0.0;

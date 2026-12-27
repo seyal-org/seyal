@@ -318,14 +318,23 @@ fn selected(app: &App) -> Option<Context> {
         .find_map(|name| shown.iter().find(|c| c.name == *name))
         .or_else(|| {
             asked.iter().find_map(|name| {
-                let lower = name.to_lowercase();
-                let mut close = shown.iter().filter(|c| c.name.to_lowercase() == lower);
+                let lower = name.to_ascii_lowercase();
+                let mut close = shown
+                    .iter()
+                    .filter(|c| c.name.to_ascii_lowercase() == lower);
                 close.next().filter(|_| close.next().is_none())
             })
         });
+    // One listed only through a letter that looks like another is not chosen for the search.
+    let query = app.cx_view_query();
+    let own = |c: &&Context| {
+        let words = [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()];
+        let words: Vec<&str> = words.into_iter().flatten().map(String::as_str).collect();
+        !crate::app::form::only_looks_alike(&words, query)
+    };
     found
-        .or_else(|| shown.iter().find(|c| c.current))
-        .or_else(|| shown.first())
+        .or_else(|| shown.iter().filter(own).find(|c| c.current))
+        .or_else(|| shown.iter().find(own))
         .cloned()
 }
 

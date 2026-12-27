@@ -324,7 +324,10 @@ fn values_of(form: &Form) -> Map<String, Value> {
     for field in &form.fields {
         if matches!(field.key.as_str(), "label" | "target_host") && values.contains_key(&field.key)
         {
-            values.insert(field.key.clone(), json!(field.text.trim()));
+            values.insert(
+                field.key.clone(),
+                json!(crate::app::form::trim_spaces(&field.text)),
+            );
         }
     }
     values

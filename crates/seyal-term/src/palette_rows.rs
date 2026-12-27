@@ -477,6 +477,28 @@ pub(super) fn step_selection(rows: &[Value], from: usize, step: isize) -> usize 
     }
 }
 
+/// The row to select by itself for `query`: the first selectable one that is not matched only
+/// through a letter that looks like another; past the last row when there is none.
+pub(super) fn default_for(rows: &[Value], query: &str) -> usize {
+    if crate::app::form::trim_spaces(query).is_empty() {
+        return first_selectable(rows);
+    }
+    let alike = |row: &Value| {
+        let fields: Vec<&str> = ["title", "name", "description", "keywords"]
+            .iter()
+            .filter_map(|key| row[*key].as_str())
+            .collect();
+        crate::app::form::only_looks_alike(&fields, query)
+    };
+    let selectable = |row: &Value| row["available"] != false;
+    if !rows.iter().any(|row| selectable(row) && alike(row)) {
+        return first_selectable(rows);
+    }
+    rows.iter()
+        .position(|row| selectable(row) && !alike(row))
+        .unwrap_or(rows.len())
+}
+
 /// The first selectable row.
 pub(super) fn first_selectable(rows: &[Value]) -> usize {
     rows.iter()

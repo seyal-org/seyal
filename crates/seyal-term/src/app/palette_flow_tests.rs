@@ -623,7 +623,7 @@ fn cmd_v_pastes_one_clean_line_into_the_focused_field_or_nothing() {
     press(&mut app, ch("v"), chord_mods());
     let field = &app.form.as_ref().unwrap().fields[0];
     assert_eq!(field.text, "", "never the first of several lines");
-    assert_eq!(field.error.as_deref(), Some(form::PASTE_ONE));
+    assert_eq!(field.error.as_deref(), Some(form::PASTE_LINE));
     app.fake_clipboard = Some("first line\u{202e}\n".into());
     press(&mut app, ch("v"), chord_mods());
     let field = &app.form.as_ref().unwrap().fields[0];

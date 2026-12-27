@@ -660,3 +660,88 @@ fn an_entry_stays_remembered_when_saving_lost_something_of_it() {
     assert!(!entry(json!({"other_options": true})).all_kept_by(&row));
     assert!(!entry(json!({"replay": false})).all_kept_by(&row));
 }
+
+/// Only the text itself, or a difference of plain upper and lower case, picks a host by itself.
+#[test]
+fn a_text_that_only_looks_like_a_name_picks_nothing() {
+    let list = [
+        host("h1", "kiosk", json!({"host": "kiosk.example"})),
+        host("h2", "\u{c4}rger", json!({"host": "a.example"})),
+    ];
+    for text in [
+        "kiosk\u{3000}",
+        "\u{3000}kiosk",
+        "kiosk\u{a0}",
+        "kiosk\u{2003}",
+        "\u{212a}iosk",
+        "ki\u{3000}osk",
+        "kiosk\u{3000}example",
+    ] {
+        for pill in [false, true] {
+            let mut app = typed_into(hosts(&list), pill, text);
+            answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+            answer(
+                &mut app,
+                "kube.contexts",
+                json!({"contexts": [], "recent": []}),
+            );
+            // At most what is typed is offered to run as it is; never another name.
+            let default = default_of(&app);
+            assert!(
+                default.is_none() || default == Some(Target::Connect(text.to_owned())),
+                "{text:?} {pill}: {default:?}"
+            );
+            enter(&mut app, ModifiersState::empty());
+            let ran = format!("{:?}", acts(&app));
+            assert!(!ran.contains("host_id"), "{text:?}: {ran}");
+        }
+    }
+    // Plain spaces and plain case are still the name.
+    for text in ["kiosk ", " KIOSK"] {
+        let mut app = typed_into(hosts(&list), false, text);
+        answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+        answer(
+            &mut app,
+            "kube.contexts",
+            json!({"contexts": [], "recent": []}),
+        );
+        assert_eq!(
+            default_of(&app),
+            Some(Target::Host("h1".into())),
+            "{text:?}"
+        );
+    }
+}
+
+#[test]
+fn a_host_is_listed_whatever_the_case_and_a_look_alike_is_never_chosen_for_it() {
+    let list = [
+        host("h1", "\u{c4}rger", json!({"host": "a.example"})),
+        host(
+            "h2",
+            "\u{41c}\u{43e}\u{441}\u{43a}\u{432}\u{430}",
+            json!({"host": "b.example"}),
+        ),
+        host("h3", "\u{212a}iosk", json!({"host": "c.example"})),
+    ];
+    for (typed, id) in [
+        ("\u{e4}rger", "h1"),
+        ("\u{43c}\u{43e}\u{441}\u{43a}\u{432}\u{430}", "h2"),
+        ("kiosk", "h3"),
+    ] {
+        for pill in [false, true] {
+            let mut app = typed_into(hosts(&list), pill, typed);
+            answer(&mut app, IMPORT_DRY_RUN, json!({"candidates": []}));
+            answer(
+                &mut app,
+                "kube.contexts",
+                json!({"contexts": [], "recent": []}),
+            );
+            let target = Target::Host(id.into());
+            let listed = rows::rows(&items(&app)).any(|(_, r)| r.target == target);
+            assert!(listed, "{typed} {pill}");
+            let chosen = default_of(&app) == Some(target);
+            assert_eq!(chosen, id != "h3", "{typed} {pill}");
+        }
+    }
+}

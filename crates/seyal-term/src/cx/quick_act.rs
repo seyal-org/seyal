@@ -200,7 +200,7 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
 /// the page that reads that same file opens with it ticked. An ssh command without `-F` uses the
 /// default file, whatever another file calls the word.
 fn save_host(app: &mut App, text: &str) {
-    let word = text.trim();
+    let word = crate::app::form::trim_spaces(text);
     let config = &app.cx.quick.data.config;
     let from = config
         .iter()

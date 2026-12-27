@@ -807,6 +807,7 @@ impl App {
             return;
         }
         if self.overlay == Overlay::Workspaces {
+            let asked = self.query.clone();
             let count = self.workspace_row_count();
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
@@ -845,11 +846,13 @@ impl App {
                 }
                 _ => {}
             }
+            self.select_listed(&asked);
             self.force_dirty = true;
             self.sync();
             return;
         }
         if self.overlay == Overlay::Sessions {
+            let asked = self.query.clone();
             let tabs = filtered_session_tabs(self);
             match key {
                 WinitKey::Named(NamedKey::Escape) => self.set_overlay(Overlay::None),
@@ -892,6 +895,7 @@ impl App {
                 }
                 _ => {}
             }
+            self.select_listed(&asked);
             self.force_dirty = true;
             self.sync();
             return;
@@ -1312,11 +1316,13 @@ impl App {
             self.force_dirty = true;
             self.sync();
         } else if matches!(self.overlay, Overlay::Sessions | Overlay::Workspaces) {
+            let asked = self.query.clone();
             if let Some(line) = self.field_text(&t) {
                 self.query.push_str(&line);
                 self.selected = 0;
                 self.overflow_first = 0;
             }
+            self.select_listed(&asked);
             self.force_dirty = true;
             self.sync();
         } else if !self.copy_mode

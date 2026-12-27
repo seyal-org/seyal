@@ -77,10 +77,20 @@ pub(super) enum Target {
     New,
 }
 
+/// The row of `len` that `selected` is on. Just past the last one is none of them: nothing was
+/// chosen for what is typed. Further, the list got shorter under the person.
+fn held(selected: usize, len: usize) -> usize {
+    if selected == len {
+        len
+    } else {
+        selected.min(len.saturating_sub(1))
+    }
+}
+
 /// The keyboard-selectable rows in order: the matching workspaces, then "Create" for a query
 /// that names no workspace exactly.
 pub(super) fn rows(app: &App, colors: ChromeColors) -> Vec<(Target, Option<Entry>)> {
-    let query = app.query.trim();
+    let query = crate::app::form::trim_spaces(&app.query);
     let lower = query.to_lowercase();
     let all = entries(app, colors);
     let exact = all.iter().any(|e| e.name.to_lowercase() == lower);
@@ -268,7 +278,7 @@ impl Dropdown {
         let fixed =
             PAD * 2.0 + kit::FIELD_HEIGHT + 8.0 + kit::CAPTION_HEIGHT + kit::RULE_HEIGHT + ROW;
         let room = ((height - y - 8.0 - fixed) / ROW).floor().max(1.0) as usize;
-        let selected = app.selected.min(all.len().saturating_sub(1));
+        let selected = held(app.selected, all.len());
         let first = selected.saturating_sub(room.saturating_sub(1));
         let shown: Vec<_> = all.into_iter().skip(first).take(room).collect();
         let mut top = y + PAD;
@@ -349,7 +359,7 @@ pub(super) fn draw(app: &App, scene: &mut UiScene, width: f32, height: f32) {
         colors,
     );
     let all = rows(app, colors);
-    let selected = app.selected.min(all.len().saturating_sub(1));
+    let selected = held(app.selected, all.len());
     let pointer = app.logical_pointer();
     // The lens is on one row: the footer row under the pointer, else the selected workspace row.
     let on_footer = d
@@ -480,7 +490,7 @@ impl App {
     pub(super) fn selected_workspace_target(&self) -> Option<Target> {
         let colors = self.chrome_colors();
         let all = rows(self, colors);
-        all.get(self.selected.min(all.len().saturating_sub(1)))
+        all.get(held(self.selected, all.len()))
             .map(|(t, _)| t.clone())
     }
 

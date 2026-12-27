@@ -704,6 +704,30 @@ impl App {
         self.settings_set(&key, json!(value));
     }
 
+    /// An option listed only through a letter that looks like another is not highlighted for
+    /// what was typed.
+    fn settings_select_listed(&mut self) {
+        let Some(sheet) = self.settings_sheet.as_ref() else {
+            return;
+        };
+        let Some(Popup::Select { key, filter, .. }) = &sheet.popup else {
+            return;
+        };
+        let Some(setting) = sheet.model.get(key) else {
+            return;
+        };
+        let options = super::filtered_options(sheet, setting, filter);
+        let first = options
+            .iter()
+            .position(|(_, label)| !crate::app::form::only_looks_alike(&[label], filter));
+        let at = first.unwrap_or(options.len());
+        if let Some(Popup::Select { highlight, .. }) =
+            self.settings_sheet.as_mut().and_then(|s| s.popup.as_mut())
+        {
+            *highlight = at;
+        }
+    }
+
     /// Typed text goes to the search field, the open text field or the colour field.
     pub(in crate::app) fn settings_text(&mut self, text: &str) {
         if self.settings_sheet.is_none() {
@@ -719,35 +743,42 @@ impl App {
         if clean.is_empty() {
             return;
         }
+        // Return picks or saves what these hold: all of the text goes in, or none.
         if let Some(Popup::Color { hex, .. }) = &mut sheet.popup {
-            // Add the '#', then cut to seven characters on a character boundary.
+            // Add the '#'; a colour is seven characters.
             let mut next = format!("{hex}{clean}");
             if !next.starts_with('#') {
                 next.insert(0, '#');
             }
-            *hex = take_room(&next, 7);
+            if next.len() > 7 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            *hex = next;
         } else if let Some(Popup::Select {
             filter, highlight, ..
         }) = &mut sheet.popup
         {
-            filter.push_str(&take_room(&clean, 60usize.saturating_sub(filter.len())));
+            if filter.len() + clean.len() > 60 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            filter.push_str(&clean);
             *highlight = 0;
+            self.settings_select_listed();
         } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
-            sheet.binding_filter.push_str(&take_room(
-                &clean,
-                60usize.saturating_sub(sheet.binding_filter.len()),
-            ));
+            if sheet.binding_filter.len() + clean.len() > 60 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            sheet.binding_filter.push_str(&clean);
         } else if let Some((_, buffer)) = &mut sheet.editing {
-            // Return saves it: all of the text goes in, or none.
             if buffer.len() + clean.len() > 1024 {
                 return self.failed("Not added", crate::app::form::TOO_LONG_PASTE);
             }
             buffer.push_str(&clean);
         } else if sheet.popup.is_none() && sheet.focus == Target::Search {
-            sheet.query.push_str(&take_room(
-                &clean,
-                120usize.saturating_sub(sheet.query.len()),
-            ));
+            if sheet.query.len() + clean.len() > 120 {
+                return self.failed("Not added", crate::app::cx::NOT_ADDED);
+            }
+            sheet.query.push_str(&clean);
             sheet.scroll = 0;
             sheet.scroll_px = 0.0;
             self.settings_search();
@@ -905,6 +936,7 @@ impl App {
                 {
                     filter.pop();
                     *highlight = 0;
+                    self.settings_select_listed();
                 } else if sheet.popup.is_none() && sheet.focus == Target::BindingFilter {
                     sheet.binding_filter.pop();
                     sheet.scroll = 0;

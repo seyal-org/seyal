@@ -468,7 +468,7 @@ pub(super) fn filtered_options(
     s: &Setting,
     filter: &str,
 ) -> Vec<(Value, String)> {
-    let q = filter.trim().to_lowercase();
+    let q = crate::app::form::trim_spaces(filter).to_lowercase();
     sheet
         .select_options(s)
         .into_iter()
@@ -1165,15 +1165,6 @@ impl App {
     fn settings_edit_settled(&mut self) -> bool {
         self.settings_commit_edit() == Commit::Applied
     }
-}
-
-/// The longest prefix of `text` that fits in `room` bytes, cut on a character boundary.
-fn take_room(text: &str, room: usize) -> String {
-    let mut end = text.len().min(room);
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    text[..end].to_owned()
 }
 
 /// A plain-words problem with a program or path setting that Core cannot check: the file must

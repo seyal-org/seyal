@@ -209,7 +209,7 @@ pub(super) struct Show {
 
 /// `text` as the one line a field takes, else why it is not taken.
 fn exact_line(text: &str) -> Result<String, &'static str> {
-    let line = super::form::field_line(text)?;
+    let line = super::form::connection_line(text)?;
     if line.len() > HOLD_MAX {
         return Err(NOT_ADDED);
     }
@@ -690,7 +690,7 @@ impl App {
         if self.chip_menu_open() {
             return;
         }
-        let line = match super::form::field_line(text) {
+        let line = match super::form::connection_line(text) {
             Ok(line) => line,
             Err(why) => {
                 match self.overlay {

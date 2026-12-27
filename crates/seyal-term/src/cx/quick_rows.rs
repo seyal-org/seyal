@@ -337,7 +337,14 @@ pub(in crate::app) fn build(
     now: u64,
 ) -> Vec<Item> {
     if let Some(only) = data.only {
-        let mut out = scoped::build(data, only, query.trim(), read, panes, now);
+        let mut out = scoped::build(
+            data,
+            only,
+            crate::app::form::trim_spaces(query),
+            read,
+            panes,
+            now,
+        );
         // Hosts that could not be read are not hosts that do not exist.
         if let Some(why) = &data.unread {
             out.retain(|item| !matches!(item, Item::Message(_)));
@@ -345,7 +352,7 @@ pub(in crate::app) fn build(
         }
         return out;
     }
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let searching = !query.is_empty();
     let shown = hosts::search(&data.hosts, query);
     let mut listed: Vec<&str> = Vec::new();
@@ -665,7 +672,7 @@ pub(in crate::app) fn lead_with(
     decision: &Decision,
     query: &str,
 ) {
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let best = match decision {
         Decision::Pick { target, .. }
         | Decision::AsTyped(Some(target))
@@ -700,7 +707,7 @@ pub(in crate::app) fn default_row(
     query: &str,
     read: Option<&Read>,
 ) -> Option<usize> {
-    let query = query.trim();
+    let query = crate::app::form::trim_spaces(query);
     let as_typed = || {
         rows(list)
             .find(|(_, r)| matches!(r.target, Target::Connect(_)))
@@ -713,6 +720,15 @@ pub(in crate::app) fn default_row(
         }
         Decision::Wait(_) | Decision::Nothing => None,
         Decision::Search => rows(list)
+            // A row found only through a letter that looks like another is not chosen for it.
+            .filter(|(_, r)| {
+                let words = match &r.target {
+                    Target::Host(id) => data.hosts.iter().find(|h| h.id == *id).map(Host::words),
+                    _ => None,
+                };
+                let words = words.unwrap_or_else(|| vec![r.title.as_str()]);
+                !crate::app::form::only_looks_alike(&words, query)
+            })
             .find(|(_, r)| !matches!(&r.target, Target::Fill { text, .. } if text == query))
             .map(|(line, _)| line),
     }
