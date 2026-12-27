@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::remote::profile::{Profile, valid_user};
 use crate::remote::ssh_text::{
-    Destination, keyword, login, plain_name as plain, scan, split_target,
+    Destination, keyword, login, scan, split_target, written_name as plain,
 };
 use crate::sync::LockExt;
 
@@ -50,6 +50,7 @@ pub(super) fn parse(argv: &[String]) -> Option<Destination> {
 
 /// Whether `p` may be what `host` means, ignoring case: how rows are found, and what protects.
 fn names(p: &Profile, host: &str) -> bool {
+    let host = host.trim_end_matches('.');
     p.ssh_alias
         .as_deref()
         .is_some_and(|alias| alias.eq_ignore_ascii_case(host))
@@ -60,9 +61,11 @@ fn names(p: &Profile, host: &str) -> bool {
 /// one, keep their case; a dotted name or an address is DNS, which ignores it.
 fn names_exactly(p: &Profile, host: &str) -> bool {
     let saved = p.host.trim_end_matches('.');
+    // The root dot says nothing about which machine a DNS name is.
+    let name = host.trim_end_matches('.');
     p.ssh_alias.as_deref() == Some(host)
-        || saved == host
-        || host.contains(['.', ':']) && saved.eq_ignore_ascii_case(host)
+        || saved == name
+        || host.contains(['.', ':']) && saved.eq_ignore_ascii_case(name)
 }
 
 /// Saved for the same account and port as typed, where both say.
@@ -126,15 +129,6 @@ impl crate::runtime::Runtime {
                     || p.ssh_alias.as_deref() == Some(host)
                     || p.host == host)
         })
-    }
-
-    /// Whether a saved host is this destination as written.
-    pub(super) fn saved_exactly(&self, d: &Destination) -> bool {
-        let hosts = self.rx().hosts.locked();
-        hosts
-            .profiles
-            .iter()
-            .any(|p| same_login(p, d) && names_exactly(p, &d.host))
     }
 
     /// The protected label of any saved host on the machine a typed destination names. Another
@@ -278,10 +272,11 @@ mod tests {
             &["ssh", "-o", "ServerAliveInterval 30", "prod"][..],
             &["ssh", "-i", "/Users/a/my keys", "prod"],
             &["ssh", "-o", "ProxyCommand=nc %h %p", "prod"],
-            &["ssh", "prod."],
         ] {
             assert_eq!(argv(a).unwrap().host, "prod", "{a:?}");
         }
+        // The root dot is part of the name as written.
+        assert_eq!(argv(&["ssh", "prod."]).unwrap().host, "prod.");
         for a in [
             &["ssh", "-o", "HostName=db.example", "jump"][..],
             &["ssh", "-oHostName db.example.", "jump"],
@@ -289,7 +284,10 @@ mod tests {
         ] {
             let d = argv(a).unwrap();
             assert_eq!(
-                (d.host.as_str(), d.hostname.as_deref()),
+                (
+                    d.host.as_str(),
+                    d.hostname.as_deref().map(|h| h.trim_end_matches('.'))
+                ),
                 ("jump", Some("db.example")),
                 "{a:?}"
             );
@@ -473,5 +471,38 @@ mod tests {
                 "{line}"
             );
         }
+    }
+
+    #[test]
+    fn a_root_dot_does_not_lift_protection_or_hide_the_saved_host() {
+        let rt = crate::runtime::Runtime::new();
+        saved(&rt, "p", "db.example", None);
+        let id = saved(&rt, "q", "10.0.0.9", Some("prod-db"));
+        rt.call("host.edit", json!({"host_id": id, "environment": "prod"}))
+            .unwrap();
+        let p = rt.rx().hosts.locked().profiles[0].id.clone();
+        rt.call("host.edit", json!({"host_id": p, "environment": "prod"}))
+            .unwrap();
+        for line in [
+            "ssh db.example.",
+            "ssh DB.example.",
+            "ssh prod-db.",
+            "ssh -o HostName=db.example. jump",
+        ] {
+            let d = words(line);
+            assert_eq!(
+                rt.protected_destination(&d).as_deref(),
+                Some("prod"),
+                "{line}"
+            );
+        }
+        assert_eq!(
+            rt.typed_destination(&words("ssh db.example."))["saved_label"],
+            "p"
+        );
+        assert_eq!(
+            rt.typed_destination(&words("ssh db.example."))["destination"],
+            "db.example."
+        );
     }
 }

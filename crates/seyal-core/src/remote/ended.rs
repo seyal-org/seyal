@@ -109,6 +109,23 @@ fn reason(lines: &[&str]) -> Reason {
     Reason::Unknown
 }
 
+/// The part of `text` (logical lines) after the last line that is `separator`; all of it when
+/// there is none, or the line has scrolled out of what was read.
+fn current_attempt<'a>(text: &'a str, separator: Option<&str>) -> &'a str {
+    let Some(separator) = separator else {
+        return text;
+    };
+    let mut after = 0;
+    let mut end = 0;
+    for line in text.split_inclusive('\n') {
+        end += line.len();
+        if line.trim_end() == separator {
+            after = end;
+        }
+    }
+    &text[after..]
+}
+
 /// The last non-empty lines of the screen, cut and without control characters.
 fn last_lines(text: &str) -> Vec<String> {
     let mut lines: Vec<String> = text
@@ -243,7 +260,15 @@ impl Runtime {
                 .flatten()
                 .map(|(text, _)| text)
                 .unwrap_or_default();
-            let lines = last_lines(&text);
+            // What an earlier attempt printed, shown again above the line, says nothing
+            // about this one.
+            let line = self
+                .st
+                .meta
+                .locked()
+                .get(id)
+                .and_then(|m| m.reconnect_line.clone());
+            let lines = last_lines(current_attempt(&text, line.as_deref()));
             let why = reason(&lines.iter().map(String::as_str).collect::<Vec<_>>());
             // Asked before any lock is taken.
             let at = crate::runtime::local_time();

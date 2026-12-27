@@ -174,6 +174,12 @@ pub(crate) fn plain_name(host: &str) -> Option<String> {
     ok.then(|| host.to_owned())
 }
 
+/// `host` as written, root dot and all, when it is a plain name or address: what is kept, shown
+/// and run. [`plain_name`] is for comparing.
+pub(crate) fn written_name(host: &str) -> Option<String> {
+    plain_name(host).map(|_| host.to_owned())
+}
+
 /// A destination word taken apart: `[user@]host`, or `ssh://[user@]host[:port][/]`.
 pub(crate) struct Target<'a> {
     pub uri: bool,
@@ -216,6 +222,15 @@ pub(crate) fn split_target(word: &str) -> Option<Target<'_>> {
         junk,
     })
 }
+
+/// A character that cannot be seen or that reorders what is around it: controls, zero-width and
+/// bidirectional formats, line separators. A name or address holding one is refused whole.
+pub(crate) fn is_hidden(c: char) -> bool {
+    c.is_control() || crate::redact::is_invisible(c)
+}
+
+/// What the person reads when a saved field holds such a character; it repeats nothing.
+pub(crate) const HIDDEN: &str = "That text holds characters that cannot be seen. Type it again.";
 
 /// Why a typed line is not one ssh call. Carries nothing that was typed.
 #[derive(Debug, PartialEq, Eq)]
@@ -448,13 +463,16 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
     if text.len() > MAX_TEXT {
         return Err(Refusal::Invalid);
     }
-    let text = text.trim();
+    // Only ordinary space and line ends around the text are dropped before it is looked at;
+    // a line end inside it is refused by the splitting.
+    let text = text.trim_matches([' ', '\t', '\r', '\n']);
     if text
         .chars()
-        .any(|c| !matches!(c, '\n' | '\r') && crate::activity::is_unsafe_char(c))
+        .any(|c| !matches!(c, '\n' | '\r') && is_hidden(c))
     {
         return Err(Refusal::Invalid);
     }
+    let text = text.trim();
     let mut words = split(text)?;
     if words.len() > MAX_WORDS {
         return Err(Refusal::Invalid);

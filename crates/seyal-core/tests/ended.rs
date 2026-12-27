@@ -37,8 +37,10 @@ if [ "$1" = -G ]; then
   else
     echo "userknownhostsfile ~/.ssh/kh_$dest ~/.ssh/known_hosts2"
   fi
+  echo "stricthostkeychecking $(cat "$D/strict-$dest" 2>/dev/null || echo ask)"
   exit 0
 fi
+case " $* " in *" -O check "*) [ -f "$D/master-$dest" ] && exit 0; exit 255 ;; esac
 [ -f "$D/$dest" ] && . "$D/$dest"
 exec sleep 120
 "#;
@@ -852,4 +854,139 @@ fn known_hosts_path_is_never_cut_at_a_space() {
     assert_eq!(e.code, "unavailable", "{}", e.message);
     assert!(!e.message.contains("/nowhere"), "{}", e.message);
     assert_eq!(ask("none.example", "none").unwrap_err().code, "not_found");
+}
+
+#[test]
+fn a_row_says_its_ssh_has_exited_whatever_the_status() {
+    let (r, _d) = runtime("row-exited");
+    for (dest, status) in [("gone0.example", 0), ("gone130.example", 130)] {
+        script(dest, &format!("sleep 0.3; exit {status}\n"));
+        let host = add(&r, dest);
+        let (pane, session) = open(&r, &host);
+        assert_eq!(row(&r, &pane)["exited"], false, "{dest}");
+        settled(&r, &session);
+        assert_eq!(row(&r, &pane)["exited"], true, "{dest}");
+    }
+    script("typedgone.example", "exit 0\n");
+    let at = anchor(&r);
+    let v = ok(
+        &r,
+        "remote.open_typed",
+        json!({"text": "ops@typedgone.example", "pane": at, "placement": "split"}),
+    );
+    settled(&r, v["session"].as_str().unwrap());
+    assert_eq!(row(&r, v["pane"].as_str().unwrap())["exited"], true);
+    assert!(row(&r, &at).get("exited").is_none(), "a local shell pane");
+}
+
+#[test]
+fn host_check_says_what_was_reused_and_what_ssh_verified() {
+    let (r, _d) = runtime("check-verified");
+    let probe = "printf 'Linux x86_64\\n@\\n\\n@\\n'\nexit 0\n";
+    let check = |dest: &str| {
+        script(dest, probe);
+        let host = add(&r, dest);
+        ok(&r, "host.check", json!({"host_id": host, "force": true}))
+    };
+    let fresh = check("fresh.example");
+    assert_eq!(fresh["reused"], false, "{fresh}");
+    assert_eq!(
+        fresh["verified"],
+        json!({"host_key": true, "authentication": true})
+    );
+    assert_eq!(fresh["host_key_policy"], "ask");
+    std::fs::write(stub_dir().join("strict-lax.example"), "false").unwrap();
+    let lax = check("lax.example");
+    assert_eq!(
+        lax["verified"],
+        json!({"host_key": false, "authentication": true}),
+        "{lax}"
+    );
+    std::fs::write(stub_dir().join("master-shared.example"), "").unwrap();
+    let shared = check("shared.example");
+    assert_eq!(shared["reused"], true, "{shared}");
+    assert_eq!(
+        shared["verified"],
+        json!({"host_key": false, "authentication": false})
+    );
+    for c in shared["checks"].as_array().unwrap().iter().take(3) {
+        assert!(
+            c["detail"].as_str().unwrap().contains("already open"),
+            "{c}"
+        );
+    }
+}
+
+#[test]
+fn only_the_current_attempts_output_says_why_it_ended() {
+    let (r, _d) = runtime("current-attempt");
+    let refused = "ops@h: Permission denied (publickey).";
+    let gone = "ssh: Could not resolve hostname: Name or service not known";
+    for (dest, cols) in [("wide-attempt.example", 80), ("narrow-attempt.example", 12)] {
+        script(dest, &format!("sleep 1; {}", ends(&[refused], 255)));
+        let host = add(&r, dest);
+        let (pane, session) = open(&r, &host);
+        ok(
+            &r,
+            "session.resize",
+            json!({"session": session, "cols": cols, "rows": 20}),
+        );
+        let why = |pane: &str| row(&r, pane)["ended"]["reason"].clone();
+        until("first end", || why(&pane) == "sign_in_refused");
+        // A failure nothing is known about says nothing, not what the last one said.
+        for (lines, want) in [
+            ("something odd happened", "unknown"),
+            (gone, "name_not_found"),
+            ("something else again", "unknown"),
+        ] {
+            script(dest, &ends(&[lines], 255));
+            let out = ok(&r, "remote.reopen_session", json!({"pane": pane}));
+            let session = out["session"].as_str().unwrap().to_string();
+            settled(&r, &session);
+            until("ended again", || !why(&pane).is_null());
+            assert_eq!(why(&pane), want, "{dest} {lines}");
+        }
+    }
+}
+
+/// Runs again as a child with its own zone and a `date` that must not be asked: the time on a
+/// card is that of the person's zone, read in this process.
+#[test]
+fn the_time_on_a_card_is_the_persons_zone_without_running_a_program() {
+    const NAME: &str = "the_time_on_a_card_is_the_persons_zone_without_running_a_program";
+    if std::env::var_os("SEYAL_ZONE_CHILD").is_none() {
+        let bin = common::root().join("zone-bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let date = bin.join("date");
+        std::fs::write(&date, "#!/bin/sh\necho 99:99\n").unwrap();
+        std::fs::set_permissions(&date, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([NAME, "--exact", "--nocapture"])
+            .env("SEYAL_ZONE_CHILD", "1")
+            // POSIX writes the offset west of Greenwich: this is UTC+05:45.
+            .env("TZ", "XYZ-05:45")
+            .env("PATH", format!("{}:{path}", bin.display()))
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    let minute = || {
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let m = secs / 60 + 5 * 60 + 45;
+        format!("{:02}:{:02}", m / 60 % 24, m % 60)
+    };
+    let (r, _d) = runtime("zone");
+    script("zone.example", &ends(&[], 255));
+    let host = add(&r, "zone.example");
+    let before = minute();
+    let (pane, session) = open(&r, &host);
+    settled(&r, &session);
+    let at = row(&r, &pane)["ended"]["at"].as_str().unwrap().to_owned();
+    assert!(at == before || at == minute(), "{at} is not {before}");
 }

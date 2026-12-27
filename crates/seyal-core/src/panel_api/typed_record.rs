@@ -73,7 +73,7 @@ fn fields(argv: &[String], home: Option<&std::path::Path>) -> Option<Fields> {
             }
             'H' => {
                 if route.hostname.is_none() {
-                    route.hostname = Some(ssh_text::plain_name(value)?);
+                    route.hostname = Some(ssh_text::written_name(value)?);
                 }
             }
             'i' | 'I' => match identity {
@@ -110,7 +110,7 @@ fn fields(argv: &[String], home: Option<&std::path::Path>) -> Option<Fields> {
         Some(p) => Some(p.parse().ok()?),
         None => None,
     };
-    route.host = ssh_text::plain_name(target.host)?;
+    route.host = ssh_text::written_name(target.host)?;
     route.valid().then_some(Fields {
         route,
         other,
@@ -223,10 +223,40 @@ impl crate::runtime::Runtime {
             }
         }
         // A saved host is never listed twice.
-        if self.saved_exactly(&route.destination()) {
+        if self.saved_goes_the_same_way(&route, other, replay) {
             return;
         }
         self.rx().typed.locked().note(route, other, replay, now);
+    }
+
+    /// Whether opening a saved host goes exactly the way this command went, so that listing the
+    /// command too would add nothing: the same host, user, port, jump host and key as written
+    /// (no config file or `HostName`), or the plain alias of a host imported from the config
+    /// ssh reads by itself, with nothing else said.
+    fn saved_goes_the_same_way(&self, route: &Route, other: bool, replay: bool) -> bool {
+        let hosts = self.rx().hosts.locked();
+        let said_more = route.user.is_some()
+            || route.port.is_some()
+            || route.jump.is_some()
+            || route.identity_file.is_some()
+            || route.config_file.is_some()
+            || route.hostname.is_some();
+        hosts.profiles.iter().any(|p| match &p.ssh_alias {
+            Some(alias) => {
+                let by_itself = p
+                    .source
+                    .as_deref()
+                    .is_none_or(crate::remote::ssh_config::is_default_config);
+                *alias == route.host && by_itself && !said_more && !other
+            }
+            None => {
+                replay
+                    && route.config_file.is_none()
+                    && route.hostname.is_none()
+                    && (&route.host, &route.user, route.port) == (&p.host, &p.user, p.port)
+                    && (&route.jump, &route.identity_file) == (&p.proxy_jump, &p.identity_file)
+            }
+        })
     }
 
     /// For a typed `ssh` in a pane: the remembered entry that opens exactly its route, whether

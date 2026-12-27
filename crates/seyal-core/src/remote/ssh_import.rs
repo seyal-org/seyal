@@ -32,6 +32,13 @@ struct ImportArgs {
     confirm: bool,
     /// Every imported host gets this group.
     group: Option<String>,
+    /// A dry run in pages of short rows: alias, status and where it goes.
+    #[serde(default)]
+    compact: bool,
+    /// With `compact`: the `next` of the page before.
+    after: Option<usize>,
+    /// With `compact`: the most rows in this page.
+    limit: Option<usize>,
 }
 
 #[derive(serde::Deserialize)]
@@ -40,6 +47,15 @@ struct ExportArgs {
     host_ids: Option<Vec<String>>,
     path: Option<String>,
 }
+
+/// A compact page's rows, and the time its `ssh -G` runs may take, before it ends early.
+const PAGE_BYTES: usize = 40 * 1024;
+const PAGE_ROWS: usize = 256;
+const PAGE_TIME: Duration = Duration::from_secs(20);
+/// The longest values a compact row passes on; a longer one makes the row unusable. An alias
+/// is never longer than the listing allows (`valid_alias`).
+const MAX_HOSTNAME: usize = 253;
+const MAX_LOGIN: usize = 512;
 
 /// An alias, what ssh says about it, and what importing it would do.
 struct Candidate {
@@ -53,6 +69,35 @@ struct Candidate {
 }
 
 impl Candidate {
+    /// The short row of a compact page. A value over its limit is not passed on: the row says
+    /// so and is `skipped`.
+    fn compact(&self) -> Value {
+        let over = self.effective.as_ref().and_then(|e| {
+            [
+                ("host name", e.hostname.len() > MAX_HOSTNAME),
+                ("user name", e.user.len() > MAX_LOGIN),
+                (
+                    "jump host",
+                    e.proxy_jump.as_ref().is_some_and(|j| j.len() > MAX_LOGIN),
+                ),
+            ]
+            .into_iter()
+            .find_map(|(what, long)| long.then(|| format!("its {what} is too long")))
+        });
+        if let Some(why) = over {
+            return json!({"alias": self.alias, "status": "skipped", "reason": why});
+        }
+        let mut v = json!({"alias": self.alias, "status": self.status});
+        match &self.effective {
+            Some(e) => {
+                v["effective"] = json!({"hostname": e.hostname, "user": e.user, "port": e.port,
+                    "proxy_jump": e.proxy_jump});
+            }
+            None => v["reason"] = json!(self.reason),
+        }
+        v
+    }
+
     fn view(&self) -> Value {
         let mut v = json!({"alias": self.alias, "file": self.file, "status": self.status});
         if let Some(e) = &self.effective {
@@ -236,6 +281,12 @@ impl Runtime {
                 "confirm needs select: the aliases to import",
             ));
         }
+        if a.compact && a.confirm || !a.compact && (a.after.is_some() || a.limit.is_some()) {
+            return Err(err(
+                "invalid_params",
+                "compact is a dry run; after and limit page a compact one",
+            ));
+        }
         // A dry run saves nothing, so it has no use for the group.
         let group = a.group.as_deref().filter(|_| a.confirm).map(str::trim);
         if group.is_some_and(|g| !super::profile::valid_group(g)) {
@@ -256,9 +307,21 @@ impl Runtime {
                 format!("the ssh program cannot report settings: {}", e.0),
             )
         })?;
+        // A compact page asks ssh about its own aliases only.
+        let after = a.after.unwrap_or(0).min(listing.aliases.len());
+        let rows = match (a.compact, a.limit) {
+            (false, _) => usize::MAX,
+            (true, limit) => limit.unwrap_or(100).clamp(1, PAGE_ROWS),
+        };
+        let started = Instant::now();
+        let mut page = Vec::new();
+        let mut bytes = 0;
         let end = Instant::now() + G_BUDGET;
         let mut cands = Vec::new();
-        for al in &listing.aliases {
+        for al in listing.aliases.iter().skip(after).take(rows) {
+            if a.compact && !page.is_empty() && started.elapsed() >= PAGE_TIME {
+                break;
+            }
             let mut c = Candidate {
                 alias: al.name.clone(),
                 file: al.file.clone(),
@@ -300,7 +363,27 @@ impl Runtime {
                     c.effective = Some(e);
                 }
             }
+            if a.compact {
+                let saved = self.rx().hosts.locked().profiles.clone();
+                classify(&mut c, &saved, &defaults.user);
+                let row = c.compact();
+                bytes += row.to_string().len() + 1;
+                if bytes > PAGE_BYTES && !page.is_empty() {
+                    break;
+                }
+                page.push(row);
+                continue;
+            }
             cands.push(c);
+        }
+        if a.compact {
+            let next = after + page.len();
+            return Ok(json!({
+                "path": path_s, "dry_run": true, "candidates": page,
+                "next": (next < listing.aliases.len()).then_some(next),
+                "total": listing.aliases.len(), "skipped_patterns": listing.skipped.len(),
+                "match_blocks": listing.match_blocks, "problems": listing.problems.len(),
+            }));
         }
         let saved = self.rx().hosts.locked().profiles.clone();
         for c in &mut cands {

@@ -336,6 +336,13 @@ impl Runtime {
             if let Some(ended) = self.ended_of(sid) {
                 row["ended"] = ended;
             }
+            // A pane on a host (saved, or opened by address): whether its ssh has exited, with
+            // any status. `ended` says why only when a saved host's ssh failed.
+            if row.get("host").is_some()
+                && let Some(session) = &session
+            {
+                row["exited"] = json!(session.exit_recorded());
+            }
             let (mut inspected, mut at_prompt, mut exited) = (false, false, false);
             let mut typed = None;
             let (mut marks, mut phase, mut exit_code) = (0, None, None);

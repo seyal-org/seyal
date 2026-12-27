@@ -14,6 +14,8 @@ use crate::runtime::{CallResult, Runtime, err, need};
 use crate::sync::LockExt;
 
 pub const MAX_RULES: usize = 16;
+/// The most rules `forward.rule_list` returns for every host at once: what fits its reply.
+const MAX_ALL_RULES: usize = 400;
 
 /// Why a rule or a host's rule list is not valid (shown to the caller as `invalid_params`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -200,11 +202,25 @@ impl Runtime {
     pub(crate) fn forward_rules_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "forward.rule_list" => {
-                let prof = self.host(need(&p, "host_id")?)?;
+                // Without a host, every host's: a caller limited to some hosts is refused at
+                // the gate unless it names one.
+                let hosts = match p["host_id"].as_str() {
+                    Some(id) => vec![self.host(id)?],
+                    None => self.rx().hosts.locked().profiles.clone(),
+                };
+                let count: usize = hosts.iter().map(|h| h.forward_rules.len()).sum();
+                if count > MAX_ALL_RULES {
+                    return Err(err(
+                        "too_large",
+                        format!(
+                            "{count} rules are too many for one reply: ask one host_id at a time"
+                        ),
+                    ));
+                }
                 Ok(json!(
-                    prof.forward_rules
+                    hosts
                         .iter()
-                        .map(|r| self.rule_view(&prof.id, r))
+                        .flat_map(|h| h.forward_rules.iter().map(|r| self.rule_view(&h.id, r)))
                         .collect::<Vec<_>>()
                 ))
             }

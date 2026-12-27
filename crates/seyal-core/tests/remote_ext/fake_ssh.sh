@@ -40,7 +40,8 @@ wait_release() {
 }
 if [ -n "$op" ]; then
   case "$op" in
-    check) [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
+    check) case "$host" in probe.*) wait_release;; esac
+      [ -e "$ctl" ] && exit 0; echo "Control socket connect($ctl): No such file or directory" >&2; exit 255;;
     exit) rm -f "$ctl"; exit 0;;
     forward) [ -e "$ctl" ] || exit 255
       case "$host" in fwd.*) wait_release;; esac

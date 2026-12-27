@@ -43,12 +43,10 @@ impl ListFile {
             name,
             key,
             version,
-            frozen: None,
+            // Frozen before it is read: a successor's file is never touched.
+            frozen: handed_off.map(str::to_owned),
         };
         let items = file.read();
-        if let Some(why) = handed_off {
-            file.freeze(why);
-        }
         (file, items)
     }
 
@@ -79,7 +77,7 @@ impl ListFile {
         match value.get_mut(self.key).map(Value::take) {
             Some(Value::Array(items)) if current => items,
             _ => {
-                if crate::private::set_aside(path, "corrupt").is_err() {
+                if self.frozen.is_none() && crate::private::set_aside(path, "corrupt").is_err() {
                     self.frozen = Some(format!("{name} is unreadable and could not be set aside"));
                 }
                 Vec::new()
