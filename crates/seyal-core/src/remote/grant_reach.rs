@@ -7,7 +7,7 @@
 use serde_json::{Value, json};
 
 use crate::access::{Caller, target_params};
-use crate::panel_api::typed_ssh::names;
+use crate::remote::machine::names;
 use crate::remote::{opens_saved_host, profile::Profile, valid_host};
 use crate::security::token::Grant;
 
