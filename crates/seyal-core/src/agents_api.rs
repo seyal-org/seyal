@@ -11,8 +11,8 @@ use serde_json::{Value, json};
 
 use crate::{
     agent::{
-        Agent, ApprovalGuard, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State, TurnRecord,
-        lifecycle, resolve_at, settle_idle, valid_name, wait_for, WAIT_GRACE,
+        Agent, ApprovalGuard, Lifetime, Limits, Report, ReportDetails, ReportedWork, Source, State,
+        TurnRecord, WAIT_GRACE, lifecycle, resolve_at, settle_idle, valid_name, wait_for,
     },
     engine::api::{Key, KeyPress, Mods},
     runtime::{CallResult, Runtime, err, params, screen_text},
@@ -412,7 +412,7 @@ impl Runtime {
                 generation: ag.submission_generation,
                 hint: ag.report.clone(),
                 correlated: ag.submission_report.clone(),
-            approval_guard: ag.approval_guard,
+                approval_guard: ag.approval_guard,
                 awaiting_reported_idle: ag.awaiting_reported_idle,
                 reported_work: ag.reported_work,
                 turn: ag.turn_record.clone(),
@@ -629,9 +629,7 @@ impl Runtime {
                 now,
             )
         });
-        if approval_answered
-            && session.matches_screen(snap.generation, snap.exited)
-        {
+        if approval_answered && session.matches_screen(snap.generation, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
         }
@@ -673,28 +671,27 @@ impl Runtime {
             ag.observed_work_ended = None;
             now
         };
-        let turn_finished = if ag.approval_guard.is_some()
-            || (generation != 0 && ag.completion_emitted)
-        {
-            false
-        } else if correlated_terminal {
-            matches!(action_state, State::Idle | State::Done | State::Failed)
-        } else if generation == 0 {
-            // The output that drew the idle prompt ended the work, even when the first idle
-            // sample comes much later.
-            turn_ended(
-                ag.last_state,
-                action_state,
-                action_source,
-                work_ended.saturating_duration_since(ag.state_since),
-            )
-        } else {
-            // A submitted turn reads observed idle only after fresh evidence and a settled
-            // prompt; it finishes once any reader recognised work or a question for it, the
-            // same record the prompt waiter reads, whatever the settle window showed.
-            (action_state, action_source) == (State::Idle, Source::Observed)
-                && ag.turn_record.activity()
-        };
+        let turn_finished =
+            if ag.approval_guard.is_some() || (generation != 0 && ag.completion_emitted) {
+                false
+            } else if correlated_terminal {
+                matches!(action_state, State::Idle | State::Done | State::Failed)
+            } else if generation == 0 {
+                // The output that drew the idle prompt ended the work, even when the first idle
+                // sample comes much later.
+                turn_ended(
+                    ag.last_state,
+                    action_state,
+                    action_source,
+                    work_ended.saturating_duration_since(ag.state_since),
+                )
+            } else {
+                // A submitted turn reads observed idle only after fresh evidence and a settled
+                // prompt; it finishes once any reader recognised work or a question for it, the
+                // same record the prompt waiter reads, whatever the settle window showed.
+                (action_state, action_source) == (State::Idle, Source::Observed)
+                    && ag.turn_record.activity()
+            };
         ag.completion_emitted |= turn_finished && generation != 0;
         let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {
             session: sid.clone(),

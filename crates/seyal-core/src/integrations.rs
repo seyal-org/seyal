@@ -221,13 +221,18 @@ pub fn ensure_registered_from_projection(
     launch: Vec<String>,
     command_path: &str,
 ) -> Result<Vec<(String, Outcome)>, String> {
-    if !projection.get("version").is_some_and(serde_json::Value::is_number)
-        || !projection.get("kinds").is_some_and(serde_json::Value::is_object)
+    if !projection
+        .get("version")
+        .is_some_and(serde_json::Value::is_number)
+        || !projection
+            .get("kinds")
+            .is_some_and(serde_json::Value::is_object)
     {
         return Err("active agent registration manifest is unavailable or invalid".into());
     }
-    let manifest: Manifest = serde_json::from_value(projection.clone())
-        .map_err(|error| format!("active agent registration manifest is unavailable or invalid: {error}"))?;
+    let manifest: Manifest = serde_json::from_value(projection.clone()).map_err(|error| {
+        format!("active agent registration manifest is unavailable or invalid: {error}")
+    })?;
     manifest
         .validate()
         .map_err(|error| format!("active agent registration manifest is invalid: {error}"))?;

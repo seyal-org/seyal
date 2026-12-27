@@ -388,15 +388,21 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
         a["state"], a["wait"]
     );
     assert_eq!(a["state"], "unknown", "the stand-in has no approval UI");
-    rt.call("agent.report", json!({"agent":"gate","state":"idle","seq":2}))
-        .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"gate","state":"idle","seq":2}),
+    )
+    .unwrap();
     let after_unrelated = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
     assert_eq!(
         after_unrelated["submission_settled"], false,
         "an unrelated idle report cannot settle work behind the approval guard: {after_unrelated}"
     );
     let prompt = with_caller(Some(mcp()), || {
-        rt.call("agent.prompt", json!({"agent":"gate","text":"F_D3B_PROMPT"}))
+        rt.call(
+            "agent.prompt",
+            json!({"agent":"gate","text":"F_D3B_PROMPT"}),
+        )
     });
     assert_eq!(prompt.unwrap_err().code, "blocked");
     let interrupt = with_caller(Some(mcp()), || {
@@ -414,7 +420,10 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
     );
     assert!(p.kept_out(), "{:?}, reached: {}", p.routes, p.reached);
     let text = screen(&rt, &sid);
-    assert!(!text.contains("F_D3B_PROMPT"), "prompt reached pane: {text}");
+    assert!(
+        !text.contains("F_D3B_PROMPT"),
+        "prompt reached pane: {text}"
+    );
     assert!(!text.contains("^["), "interrupt reached pane: {text}");
 
     // Qualified same-occupant work after the grace clears the sticky fact. The person stands in
@@ -461,8 +470,10 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
     })
     .unwrap();
     assert_eq!(prompted["sent"], true, "{prompted}");
-    assert!(screen_until(&rt, &sid, |t| t.contains("F_D3B_AFTER_CLEAR_PROMPT"))
-        .contains("F_D3B_AFTER_CLEAR_PROMPT"));
+    assert!(
+        screen_until(&rt, &sid, |t| t.contains("F_D3B_AFTER_CLEAR_PROMPT"))
+            .contains("F_D3B_AFTER_CLEAR_PROMPT")
+    );
     let marker = "F_D3B_AFTER_ANSWER";
     with_caller(Some(prompt_caller), || {
         rt.call("session.send_text", json!({"session":sid,"text":marker}))
