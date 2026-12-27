@@ -1359,11 +1359,6 @@ pub(super) fn key(app: &mut App, _page: Page, key: &WinitKey) -> bool {
     true
 }
 
-/// Whether the namespace field is being typed into.
-pub(super) fn takes_text(app: &App) -> bool {
-    app.cx.view.page == Page::Kubernetes && app.cx.kube.0.borrow().focus == Focus::Namespace
-}
-
 /// Typed or pasted text, for the namespace field. False leaves it to the header's search.
 pub(super) fn text(app: &mut App, line: &str) -> bool {
     if app.cx.kube.0.borrow().focus != Focus::Namespace {

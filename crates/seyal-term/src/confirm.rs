@@ -224,17 +224,16 @@ impl Confirm {
     }
 
     /// Adds text to the typed word (typing or paste): one line, no control characters.
-    pub(crate) fn type_text(&mut self, text: &str) {
+    /// The word is taken as it is or not at all, since a match runs the action; the error says
+    /// why nothing was added.
+    pub(crate) fn type_text(&mut self, text: &str) -> Result<(), &'static str> {
+        let line = super::form::field_line(text)?;
         if let Some(t) = self.rich.as_mut().and_then(|r| r.typed.as_mut()) {
             let room = 64usize.saturating_sub(t.input.chars().count());
-            t.input.extend(
-                super::confirm_generic::clean(text)
-                    .chars()
-                    .filter(|c| !c.is_whitespace() || *c == ' ')
-                    .take(room),
-            );
+            t.input.extend(line.chars().take(room));
         }
         self.follow_typed();
+        Ok(())
     }
 
     /// The button is the default as soon as the word matches (Tab or Esc still reach Cancel);
@@ -250,7 +249,8 @@ impl Confirm {
         if self.rich.as_ref().is_some_and(|r| r.typed.is_some()) {
             match key {
                 WinitKey::Character(s) => {
-                    self.type_text(s);
+                    // A key's own text; one that cannot be shown adds nothing.
+                    let _ = self.type_text(s);
                     return Outcome::Pending;
                 }
                 // Enter does nothing until the word matches (Esc and Tab still reach Cancel).

@@ -320,9 +320,11 @@ impl App {
         } else if !keep {
             self.selected = palette_rows::first_selectable(&rows);
         }
+        // Nothing is picked for a search cut short, nor for one that cleaning would change.
         if [&self.scopes.unselected, &self.scopes.untold]
             .iter()
             .any(|query| query.as_deref() == Some(self.query.as_str()))
+            || crate::app::text_safe::needs_clean(&self.query)
         {
             self.selected = rows.len();
         }
@@ -967,6 +969,17 @@ impl App {
         self.form_outcome(outcome);
     }
 
+    /// Text for a filter or a name box: given back to add as it is, or refused whole with why.
+    pub(super) fn field_text(&mut self, text: &str) -> Option<String> {
+        match form::field_line(text) {
+            Ok(line) => Some(line),
+            Err(why) => {
+                self.failed("Not added", why);
+                None
+            }
+        }
+    }
+
     /// Text from an input method goes to the focused field.
     pub(super) fn form_text(&mut self, text: &str) {
         let outcome = self
@@ -976,28 +989,16 @@ impl App {
         self.form_outcome(outcome);
     }
 
-    /// Puts typed or pasted text in the search. A line that can be run (under a pill, or an ssh
-    /// command line) stays whole, or is refused rather than cut. Anything else only searches,
-    /// and is cut so a huge paste cannot become a huge search.
+    /// Puts typed or pasted text in the search, as it is or not at all ([`form::field_line`]).
+    /// A line that can be run (under a pill, or an ssh command line) stays whole, or is refused
+    /// rather than cut. Anything else only searches, and is cut so a huge paste cannot become a
+    /// huge search; nothing is then selected.
     pub(super) fn push_palette_query(&mut self, text: &str) {
-        let most = crate::app::cx::HOLD_MAX + 1;
-        let one = form::one_line(text);
-        let line = form::clean_line(one.as_deref().unwrap_or(text), most);
+        let line = match form::field_line(text) {
+            Ok(line) => line,
+            Err(why) => return self.failed("Not pasted", why),
+        };
         let runs = |line: &str| self.scopes_runs(&format!("{}{line}", self.query));
-        // A line that runs is taken as it is or not at all; only a search is cleaned.
-        let whole = one.as_deref().unwrap_or(text);
-        let unfit = crate::app::text_safe::needs_clean(whole);
-        if unfit
-            && runs(&crate::app::text_safe::clean(
-                whole.lines().next().unwrap_or(""),
-            ))
-        {
-            return self.failed("Not pasted", form::UNSHOWN_TEXT);
-        }
-        // A plain search may keep the first line of several; a line that runs may not.
-        if one.is_none() && text.lines().any(|l| runs(l.trim_start())) {
-            return self.failed("Not pasted", form::PASTE_ONE);
-        }
         if runs(&line) {
             if self.query.len() + line.len() > crate::app::cx::HOLD_MAX {
                 return self.failed("Not pasted", crate::app::cx::NOT_ADDED);

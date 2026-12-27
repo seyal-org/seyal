@@ -1143,15 +1143,6 @@ pub(super) fn import_alias(app: &mut App, alias: &str, file: &str) {
     app.ssh_import_only(alias);
 }
 
-/// Whether typed text would go to the search, which runs and saves nothing.
-pub(super) fn takes_search(app: &App) -> bool {
-    app.cx.view.menu.is_none()
-        && !cards::takes_text(app)
-        && !panel::takes_text(app)
-        && !kube_page::takes_text(app)
-        && app.cx.view.page.search_words().is_some()
-}
-
 pub(super) fn text(app: &mut App, line: &str) {
     if app.cx.view.menu.is_none() && (cards::text(app, line) || panel::text(app, line)) {
         return;

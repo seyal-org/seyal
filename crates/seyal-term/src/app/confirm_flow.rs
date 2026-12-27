@@ -302,8 +302,10 @@ impl App {
         if let Ok(text) = crate::clipboard::RealClipboard.get_text()
             && let Some(card) = self.confirm.as_mut()
         {
-            // One bounded line: the first, cut before any control or bidi character reaches it.
-            card.type_text(text.lines().next().unwrap_or(""));
+            // One bounded line, taken as it is or not at all.
+            if let Err(why) = card.type_text(&text) {
+                self.failed("Not pasted", why);
+            }
             self.force_dirty = true;
         }
     }

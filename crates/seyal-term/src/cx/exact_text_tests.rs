@@ -86,17 +86,35 @@ fn a_prefill_is_taken_whole_or_not_at_all() {
 }
 
 #[test]
-fn the_palette_refuses_a_line_that_would_run_and_cleans_a_search() {
+fn the_palette_refuses_a_line_that_would_run_and_a_search_alike() {
     let mut app = opened_with(stub());
     app.cx_close();
     app.set_overlay(Overlay::Palette);
-    for text in ["ssh db\u{202e}.example", "ssh\tdb.example"] {
+    for text in ["ssh db\u{202e}.example", "ssh\tdb.example", "spl\u{7}it"] {
         app.query.clear();
         app.push_palette_query(text);
         assert_eq!(app.query, "", "{text:?}");
     }
-    app.push_palette_query("spl\u{7}it");
-    assert_eq!(app.query, "split");
+}
+
+/// Even a line that got into a field some other way picks no host by itself.
+#[test]
+fn a_line_that_would_change_when_cleaned_has_no_default_row() {
+    use crate::app::cx::hosts::hosts_from;
+    use crate::app::cx::quick::{Decision, Held, Unread, decide};
+    let hosts = hosts_from(&json!([{"host_id": "h1", "label": "db", "host": "db.example"}]));
+    let held = Held {
+        hosts: &hosts,
+        typed: &[],
+        config: &[],
+        picks_config: true,
+        kube: &[],
+        barred: Vec::new(),
+        unread: Unread::default(),
+    };
+    for text in ["d\u{200b}b", "db\u{202e}", "db\t", "db\nx"] {
+        assert_eq!(decide(&held, text, None), Decision::Nothing, "{text:?}");
+    }
 }
 
 #[test]
