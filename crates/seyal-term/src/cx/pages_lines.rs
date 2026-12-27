@@ -253,43 +253,54 @@ fn activity_lines(app: &App, only: Option<&str>) -> Vec<Line> {
     lines
 }
 
+fn agent_line(at: &str, row: agents::Row) -> Line {
+    let spoken = format!("{STOP}: {}", row.label);
+    let cmd = Cmd::Stop {
+        token: row.token_id,
+        label: row.label.clone(),
+        at: at.to_owned(),
+    };
+    Line::new(Body::Agent {
+        label: row.label,
+        detail: row.detail,
+    })
+    .with(Control::new(cmd, STOP, Look::Danger).said(spoken))
+}
+
 fn agent_lines(data: &Data, only: Option<&str>) -> Vec<Line> {
     let now = now_ms() / 1000;
     let mut lines = Vec::new();
-    for host in data
-        .hosts
-        .iter()
-        .filter(|h| only.is_none_or(|id| h.id == id))
-    {
-        let rows = agents::access_rows(&data.grants, &host.id, &host.user, now);
-        if rows.is_empty() {
-            continue;
+    match only {
+        Some(id) => {
+            let user = data.hosts.iter().find(|h| h.id == id);
+            let user = user.map_or("", |h| h.user.as_str());
+            let rows = agents::host_rows(&data.grants, id, user, now);
+            lines.extend(rows.into_iter().map(|row| agent_line(id, row)));
         }
-        if only.is_none() {
-            lines.push(Line::new(Body::Group(host.label.clone())));
-        }
-        for (token, label, detail) in rows {
-            let spoken = format!("{STOP}: {label}");
-            let cmd = Cmd::Stop {
-                token,
-                label: label.clone(),
-            };
-            lines.push(
-                Line::new(Body::Agent { label, detail })
-                    .with(Control::new(cmd, STOP, Look::Danger).said(spoken)),
-            );
+        None => {
+            let hosts: Vec<(&str, &str, &str)> = data
+                .hosts
+                .iter()
+                .map(|h| (h.id.as_str(), h.label.as_str(), h.user.as_str()))
+                .collect();
+            let unread = data.hosts_problem.is_some();
+            for group in agents::page_groups(&data.grants, &hosts, unread, now) {
+                lines.push(Line::new(Body::Group(group.title)));
+                let key = group.key;
+                lines.extend(group.rows.into_iter().map(|row| agent_line(&key, row)));
+            }
         }
     }
     let none = lines.is_empty();
     if let Some(why) = data.grants_problem.as_ref().or(data.hosts_problem.as_ref()) {
         lines.insert(0, Line::new(Body::Problem(why.clone())));
     }
-    // Only a list that was read can say that nobody has access.
-    if none && data.grants_known && (!data.hosts.is_empty() || data.hosts_problem.is_none()) {
+    // Only grants read now can say that nobody has access.
+    if none && data.grants_known && data.grants_problem.is_none() {
         let words = if only.is_some() {
             NO_AGENT
         } else {
-            "No agent can reach your hosts."
+            NO_AGENT_ANYWHERE
         };
         lines.push(Line::new(Body::Quiet(words.to_owned())));
     }

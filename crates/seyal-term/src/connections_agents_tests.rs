@@ -4,30 +4,40 @@ use serde_json::json;
 const NOW: u64 = 1_000_000;
 
 fn list() -> Value {
+    let remote = |hosts: &str, families: &[&str]| {
+        json!({"hosts": hosts, "kube_contexts": "none", "host_families": families,
+            "kube_families": [], "host_connects": true})
+    };
+    let all = ["exec", "open_pane", "forward", "copy"];
     json!([
-        {"token_id":"t1","label":"deploy bot","hosts":["h1"],"families":["exec","forward"],
+        {"token_id":"t1","label":"deploy bot","hosts":["h1"],
+         "remote": remote("listed", &["exec","forward"]),
          "expires": NOW + 7300, "revoked": false, "active": true, "protected": true},
-        {"token_id":"t2","label":"reader","hosts":["h1","h2"],"families":null,
+        {"token_id":"t2","label":"reader","hosts":["h1","h2"], "remote": remote("listed", &all),
          "expires": NOW + 90, "revoked": false, "active": true, "protected": false},
-        {"token_id":"t3","label":"revoked","hosts":["h1"],"revoked":true,"active":false,"expires":NOW+9999},
-        {"token_id":"t4","label":"elsewhere","hosts":["h2"],"revoked":false,"active":true,"expires":NOW+9999},
-        {"token_id":"t5","label":"no host limit","hosts":null,"revoked":false,"active":true,"expires":NOW+9999}
+        {"token_id":"t3","label":"revoked","hosts":["h1"],"remote": remote("listed", &all),
+         "revoked":true,"active":false,"expires":NOW+9999},
+        {"token_id":"t4","label":"elsewhere","hosts":["h2"],"remote": remote("listed", &all),
+         "revoked":false,"active":true,"expires":NOW+9999},
+        {"token_id":"t5","label":"no host limit","hosts":null,"remote": remote("all", &all),
+         "revoked":false,"active":true,"expires":NOW+9999}
     ])
 }
 
 #[test]
-fn rows_are_the_active_grants_naming_the_host_with_what_they_may_do_and_for_how_long() {
-    assert_eq!(count_for(&list(), "h1"), 2);
-    assert_eq!(count_for(&list(), "h2"), 2);
-    assert_eq!(count_for(&list(), "h9"), 0);
-    let rows = access_rows(&list(), "h1", "me", NOW);
-    assert_eq!(rows.len(), 2, "{rows:?}");
-    assert_eq!(rows[0].1, "deploy bot");
+fn rows_are_the_live_grants_reaching_the_host_with_what_they_may_do_and_for_how_long() {
+    assert_eq!(count_for(&list(), "h1"), 3);
+    assert_eq!(count_for(&list(), "h2"), 3);
+    assert_eq!(count_for(&list(), "h9"), 1);
+    let rows = host_rows(&list(), "h1", "me", NOW);
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].label, "deploy bot");
     assert_eq!(
-        rows[0].2,
+        rows[0].detail,
         "Can run any command as me, and use forwards \u{b7} allowed on Protected \u{b7} 2 h left"
     );
-    assert!(rows[1].2.ends_with("1 min left"), "{rows:?}");
+    assert!(rows[1].detail.ends_with("1 min left"), "{rows:?}");
+    assert!(rows[2].detail.contains("every host"), "{rows:?}");
 }
 
 #[test]
@@ -39,12 +49,49 @@ fn the_time_left_is_in_words() {
 }
 
 #[test]
-fn grant_text_is_cleaned() {
-    let list = json!([{"token_id":"t1","label":"bad\u{1b}[31m\nname","hosts":["h1"],
-        "families":["ex\u{7}ec"],"expires":NOW+60,"revoked":false,"active":true}]);
-    let rows = access_rows(&list, "h1", "", NOW);
-    assert!(
-        !rows[0].1.contains(['\u{1b}', '\n']) && !rows[0].2.contains('\u{7}'),
-        "{rows:?}"
+fn grant_text_is_cleaned_for_drawing_and_stopped_by_its_exact_id() {
+    let long = "n".repeat(200);
+    let list = json!([{"token_id":"T1 ","label":"bad\u{1b}[31m\nname",
+        "hosts":["h\u{1b}9"], "kube_contexts":[long], "expires":NOW+60,
+        "revoked":false, "active":true}]);
+    let groups = page_groups(&list, &[], false, NOW);
+    assert_eq!(groups.len(), 2);
+    for group in &groups {
+        for row in &group.rows {
+            assert_eq!(row.token_id, "T1 ");
+            assert!(!row.label.contains(['\u{1b}', '\n']), "{row:?}");
+            assert!(!row.detail.contains('\u{1b}'), "{row:?}");
+        }
+        assert!(!group.title.contains('\u{1b}'), "{}", group.title);
+    }
+}
+
+#[test]
+fn names_that_differ_only_in_case_are_different_hosts_and_contexts() {
+    let list = json!([{"token_id":"t1","label":"a","hosts":["H1"],"kube_contexts":["Dev","dev"],
+        "active":true,"remote":{"hosts":"listed","kube_contexts":"listed",
+        "host_families":["exec"],"kube_families":["kube.read"],"host_connects":true}}]);
+    assert_eq!(count_for(&list, "h1"), 0);
+    let groups = page_groups(&list, &[("h1", "web", "")], false, NOW);
+    let titles: Vec<&str> = groups.iter().map(|g| g.title.as_str()).collect();
+    assert_eq!(
+        titles,
+        [
+            "Kubernetes: Dev",
+            "Kubernetes: dev",
+            "Hosts no longer saved"
+        ]
     );
+}
+
+#[test]
+fn hosts_that_could_not_be_read_are_not_called_gone() {
+    let groups = page_groups(&list(), &[], true, NOW);
+    assert!(
+        groups
+            .iter()
+            .any(|g| g.title == "Hosts that could not be read"),
+        "{groups:?}"
+    );
+    assert!(groups.iter().all(|g| g.title != "Hosts no longer saved"));
 }

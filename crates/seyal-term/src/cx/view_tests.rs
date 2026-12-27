@@ -322,9 +322,9 @@ fn rail_counts_come_from_core_and_unknown_is_blank() {
     assert_eq!(count_of(&app, "Kubernetes"), Some(3));
     assert_eq!(count_of(&app, "SSH Keys"), None, "a failure is not 0");
     let grants = json!([
-        {"active": true, "revoked": false, "hosts": ["h1"]},
-        {"active": true, "revoked": true, "hosts": ["h1"]},
-        {"active": true, "revoked": false, "hosts": []},
+        {"token_id": "t1", "active": true, "revoked": false, "hosts": ["h1"]},
+        {"token_id": "t2", "active": true, "revoked": true, "hosts": ["h1"]},
+        {"token_id": "t3", "active": true, "revoked": false, "hosts": []},
     ]);
     let app = opened_with(stub().with("token.list", grants));
     assert_eq!(count_of(&app, "Agent Access"), Some(1));
@@ -1308,4 +1308,32 @@ fn a_held_return_survives_the_config_being_named_again() {
     // The new file names nothing like it, so the saved host is the one.
     app.cx_answered("host.import_ssh_config", &json!({"candidates": []}));
     assert_eq!(sent_named(&app, "remote.open_session").len(), 1);
+}
+
+/// The count beside Agent Access is every grant the page has a row for, whether it names a host,
+/// a context or neither and reaches all.
+#[test]
+fn agent_access_counts_every_grant_that_reaches_a_host_or_a_context() {
+    let grant = |id: &str, hosts: &str, contexts: &str, named: Value| {
+        let mut grant = json!({"token_id": id, "label": id, "active": true,
+            "remote": {"hosts": hosts, "kube_contexts": contexts, "host_families": [],
+                "kube_families": [], "host_connects": false}});
+        for (key, value) in named.as_object().into_iter().flatten() {
+            grant[key] = value.clone();
+        }
+        grant
+    };
+    let tokens = json!([
+        grant("all", "all", "all", json!({})),
+        grant("host", "listed", "none", json!({"hosts": ["h1"]})),
+        grant(
+            "context",
+            "none",
+            "listed",
+            json!({"kube_contexts": ["dev"]})
+        ),
+        grant("panes", "none", "none", json!({"panes": ["p1"]})),
+    ]);
+    let app = opened_with(stub_with(Vec::new()).with("token.list", tokens));
+    assert_eq!(app.cx.view.data.grants, Some(3));
 }

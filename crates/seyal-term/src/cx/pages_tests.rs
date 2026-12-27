@@ -106,7 +106,10 @@ fn rules_two() -> Value {
 fn grants() -> Value {
     let later = now_ms() / 1000 + 48 * 60 + 30;
     json!([{"token_id": "t1", "label": "deploy-bot", "active": true, "hosts": ["h1"],
-        "families": ["exec", "forward"], "protected": true, "expires": later}])
+        "families": ["exec", "forward"], "protected": true, "expires": later,
+        "remote": {"hosts": "listed", "kube_contexts": "none",
+            "host_families": ["exec", "forward"], "kube_families": [],
+            "host_connects": true}}])
 }
 
 fn stub() -> Stub {
@@ -1378,3 +1381,7 @@ fn return_stays_with_the_focused_rule() {
         assert_eq!(asked, want.into_iter().collect::<Vec<_>>(), "{gone} gone");
     }
 }
+
+/// Who can reach hosts and Kubernetes contexts.
+#[path = "pages_agents_tests.rs"]
+mod agents;

@@ -780,7 +780,9 @@ impl Runtime {
             }
             "token.list" => {
                 let mut list: Vec<Value> = self.tokens().items.iter().map(|g| g.view()).collect();
+                // Worked out after the table is released: it asks the gate's own checks.
                 for v in &mut list {
+                    v["remote"] = crate::security::grant_reach::of(v);
                     let id = v["token_id"].as_str().unwrap_or_default();
                     v["ending_on_hosts"] = json!(self.hosts_ending(id));
                 }

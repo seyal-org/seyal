@@ -683,6 +683,11 @@ const CORE_LITERALS: &[(&str, usize, &str)] = &[
     ("src/runtime/sessions.rs", 2, "event payloads"),
     ("src/runtime/specs/tools.rs", 4, "action specs"),
     (
+        "src/security/grant_reach.rs",
+        4,
+        "names the host actions of the connection that belong to no family (calls nothing)",
+    ),
+    (
         "src/untargeted.rs",
         4,
         "untargeted action list (`forward.close` is targeted by its forward's host, HNC-08)",

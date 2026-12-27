@@ -58,6 +58,8 @@ pub(in crate::app) const UPDATING: &str = "Updating\u{2026}";
 pub(in crate::app) const EXPORT: &str = "Copy as JSON Lines";
 pub(in crate::app) const NOTHING_RAN: &str = "Nothing has run on your hosts yet.";
 pub(in crate::app) const NO_AGENT: &str = "No agent can reach this host.";
+pub(in crate::app) const NO_AGENT_ANYWHERE: &str =
+    "No agent can reach your hosts or Kubernetes contexts.";
 pub(in crate::app) const STOP: &str = "Stop Access";
 pub(in crate::app) const CALLERS: [&str; 3] = ["Everyone", "Me", "Agents"];
 
@@ -150,6 +152,8 @@ pub(super) enum Cmd {
     Stop {
         token: String,
         label: String,
+        /// The group of the row: one grant may have rows in several.
+        at: String,
     },
     Search,
     Caller(u8),
@@ -772,7 +776,7 @@ fn about(controls: &[Control]) -> Option<String> {
     menu.or_else(|| match &controls.first()?.cmd {
         Cmd::Close(id) => Some(format!("forward {id}")),
         Cmd::Edit { host, row, .. } => rule("note", host, row),
-        Cmd::Stop { token, .. } => Some(format!("grant {token}")),
+        Cmd::Stop { token, at, .. } => Some(format!("grant {at} {token}")),
         _ => None,
     })
 }
@@ -1400,7 +1404,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
             host_id: host,
             key: Some(key),
         }),
-        Cmd::Stop { token, label } => ask_stop(app, &token, &label),
+        Cmd::Stop { token, label, .. } => ask_stop(app, &token, &label),
         Cmd::Search => {}
         Cmd::Caller(caller) => {
             let mut state = app.cx.pages.0.borrow_mut();

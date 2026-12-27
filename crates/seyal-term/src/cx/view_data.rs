@@ -159,20 +159,15 @@ pub(in crate::app::cx) fn tick(app: &mut App, now: Instant) -> Option<Instant> {
     app.cx.view.retry
 }
 
-/// How many agent grants are live and name at least one host.
+/// How many live agent grants reach a host or a Kubernetes context: those the Agent Access page
+/// has a row for.
 pub(super) fn read_grants(app: &mut App) {
     let reply = match call(app, "token.list", json!({})) {
         Ok(reply) => reply,
         Err(e) => return could_not_read(app, "what agents can reach", &e),
     };
-    app.cx.view.data.grants = reply.as_array().map(|all| {
-        all.iter()
-            .filter(|g| {
-                g["active"] == true
-                    && g["revoked"] != true
-                    && g["hosts"].as_array().is_some_and(|h| !h.is_empty())
-            })
-            .count()
-    });
+    app.cx.view.data.grants = reply
+        .is_array()
+        .then(|| crate::app::connections_agents::count_reaching(&reply));
     app.cx.view.data.tokens = reply;
 }

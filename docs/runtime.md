@@ -216,6 +216,16 @@ Only ssh's own failure counts: exit status 255, or the process ended by a signal
 
 `actions.search {row: "host"}` lists what a saved host's row can do, each entry one typed action with `host_id` as the row's parameter. An action that needs `host_id` is listed as unavailable ("choose a host") where the context names none.
 
+## What a grant reaches
+
+**Not in release 2026.12.16.** `token.list` gives each grant a `remote` field: `{hosts, kube_contexts, host_families, kube_families, host_connects}`.
+
+- `hosts` and `kube_contexts`: `all` (also a host or context the grant does not name), `listed` (only those it names) or `none`.
+- `host_families` and `kube_families`: each action family with at least one action the grant may call on a host or a context (`exec`, `open_pane`, `forward`, `copy`, `kube.read`, `kube.exec`). Empty for a grant that may only look.
+- `host_connects`: it may check, connect or disconnect a host, or close a forward. A grant whose families allow contexts only may still do this on hosts.
+
+It is worked out by the authorization check every call goes through, for the caller the grant makes. A revoked, expired or otherwise unusable grant reaches `none`. Protected targets still need a grant that includes them. Typing into a pane that is already connected to a host is not a host action: the grant's sessions, panes and scopes decide it.
+
 ## Kubernetes contexts
 
 `kube/` (workspace domain, since it places panes) owns `kube.contexts`, `kube.open_pane` and `kube.pane_context` (CONN-008, #453).
