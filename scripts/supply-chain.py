@@ -78,10 +78,13 @@ def check_workflow(name, text):
     publish_lines = range(0)
     deploy_lines = range(0)
     report_lines = range(0)
+    sign_lines = range(0)
     for (job, start), end in zip(jobs.items(), ends):
         block = code[start:end]
         if not any(re.match(r"^    permissions:", l) for l in block):
             bad.append(f"{name}: job '{job}' declares no permissions (least privilege: contents: read)")
+        if name == "release.yml" and job == "sign":
+            sign_lines = range(start, end)
         if name == "release.yml" and job == "publish":
             publish_lines = range(start, end)
         if name == "pages.yml" and job == "deploy":
@@ -117,7 +120,18 @@ def check_workflow(name, text):
             and code[i - 1] == "        with:"
             and re.fullmatch(r"        uses: cloudflare/wrangler-action@[0-9a-f]{40}", code[i - 2])
         )
-        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not (tap_secret or pages_secret):
+        # Only the protected macOS signing step may receive Apple credentials.
+        apple_secret = (
+            name == "release.yml" and i in sign_lines
+            and l in (
+                "          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}",
+                "          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}",
+                "          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}",
+            )
+            and any(code[k] == "      - name: Sign, notarize and verify Seyal"
+                    for k in range(i - 1, max(sign_lines.start - 1, i - 12), -1))
+        )
+        if re.search(r"\bsecrets\b(?!\.GITHUB_TOKEN\b)", l) and not (tap_secret or pages_secret or apple_secret):
             bad.append(f"{name}:{i + 1}: secrets other than GITHUB_TOKEN; this repository's CI needs none: {l.strip()}")
         m = USES.match(lines[i]) if not lines[i].lstrip().startswith("#") else None
         if m and not m.group(1).startswith("./"):

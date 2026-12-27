@@ -146,20 +146,61 @@ jobs:
             python3 -I scripts/homebrew-cask.py "$archive" --channel "$CASK_CHANNEL" > dist/seyal.rb
           fi
 
-      # Beta ships unsigned for early feedback; signing and notarization still gate stable.
+      # Hand the unsigned build to the protected signing job.
       - name: Hand the verified files to the publish job
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: seyal-release
+          name: seyal-unsigned-build
           path: dist/
           if-no-files-found: error
           # An approval can wait up to 30 days; a full re-run replaces the earlier upload.
           retention-days: 30
           overwrite: true
 
+  # Apple credentials are available only to this protected macOS job.
+  sign:
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: macos-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: seyal-unsigned-build
+          path: dist
+
+      - name: Check build archive
+        run: cd dist && shasum -a 256 -c SHA256SUMS
+
+      - name: Sign, notarize and verify Seyal
+        env:
+          APPLE_CERTIFICATE_P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          APPLE_ID: ${{ vars.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          RELEASE_VERSION: ${{ needs.build.outputs.version }}
+          CASK_CHANNEL: ${{ inputs.channel }}
+        run: bash scripts/sign-notarize-macos.sh
+
+      - name: Hand notarized files to the publish job
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: seyal-release
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
   # Holds the write token and the tap token. The `release` environment is where an owner adds required approval.
   publish:
-    needs: build
+    needs: [build, sign]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -307,9 +348,7 @@ jobs:
               cat > "$RUNNER_TEMP/beta-notes.md" <<'NOTES'
           **Early beta for feedback. Apple Silicon only.**
 
-          This build is **not signed with an Apple Developer ID and not notarized**, so Apple has not checked it and macOS blocks it the first time. The checksum only shows that your download matches the file published here.
-
-          If you choose to run it: open Seyal once, then go to System Settings > Privacy & Security and click **Open Anyway** ([Apple's instructions](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac)).
+          This build is signed with Apple Developer ID and notarized by Apple.
 
           Feedback and bugs: https://github.com/seyal-org/seyal/issues
           NOTES
