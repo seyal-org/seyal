@@ -1,4 +1,5 @@
 use super::*;
+use crate::agent::WAIT_GRACE;
 
 #[test]
 fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
