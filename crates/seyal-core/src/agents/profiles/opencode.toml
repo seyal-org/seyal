@@ -1,7 +1,7 @@
 # Built-in profile for the `opencode` kind (ADR-0006). Edit a copy in <config>/agents/opencode.toml to override it.
 
 id = "opencode"
-version = "2026.12.23.1"
+version = "2026.12.28.1"
 engine = 1
 display = "OpenCode"
 
@@ -26,3 +26,14 @@ command = ["opencode"]
 [input]
 marks = ["┃"]
 borders = ["│", "|"]
+
+[input.styled]
+mark = "┃"
+gap = 2
+prefix = 'Ask anything… "'
+suffix = '"'
+build = "Build"
+rule = "╹▀▀▀"
+footer_key = "ctrl+p"
+footer_caption = "commands"
+footer_right = 17

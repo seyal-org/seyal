@@ -1000,6 +1000,7 @@ fn weakened_blocking(before: &Manifest, after: &Manifest) -> Vec<String> {
             let (was, now) = (before.input_for(kind), after.input_for(kind));
             if was.marks.iter().any(|m| !now.marks.contains(m))
                 || was.borders.iter().any(|b| !now.borders.contains(b))
+                || (now.styled.is_some() && now.styled != was.styled)
                 || now
                     .placeholders
                     .iter()
@@ -1479,5 +1480,40 @@ impl Loaded {
 
     pub fn kind(&self, kind: &str) -> Option<&KindManifest> {
         self.manifest.kinds.get(kind)
+    }
+}
+
+#[cfg(test)]
+mod styled_input_review_tests {
+    use super::*;
+
+    #[test]
+    fn adding_or_replacing_a_styled_placeholder_is_reviewed_as_weakening() {
+        let after = Manifest::builtin();
+        let mut before = after.clone();
+        before
+            .kinds
+            .get_mut("opencode")
+            .and_then(|kind| kind.input.as_mut())
+            .expect("bundled input profile")
+            .styled = None;
+        assert!(
+            weakened_blocking(&before, &after)
+                .iter()
+                .any(|kind| kind == "opencode")
+        );
+        let mut replaced = after.clone();
+        replaced
+            .kinds
+            .get_mut("opencode")
+            .and_then(|kind| kind.input.as_mut())
+            .and_then(|input| input.styled.as_mut())
+            .expect("bundled styled input profile")
+            .prefix = "Ask anything".into();
+        assert!(
+            weakened_blocking(&after, &replaced)
+                .iter()
+                .any(|kind| kind == "opencode")
+        );
     }
 }

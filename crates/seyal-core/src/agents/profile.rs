@@ -225,7 +225,25 @@ const TOP: &[(&str, N)] = &[
     ),
     (
         "input",
-        T(&[("marks", Leaf), ("borders", Leaf), ("placeholders", Leaf)]),
+        T(&[
+            ("marks", Leaf),
+            ("borders", Leaf),
+            ("placeholders", Leaf),
+            (
+                "styled",
+                T(&[
+                    ("mark", Leaf),
+                    ("gap", Leaf),
+                    ("prefix", Leaf),
+                    ("suffix", Leaf),
+                    ("build", Leaf),
+                    ("rule", Leaf),
+                    ("footer_key", Leaf),
+                    ("footer_caption", Leaf),
+                    ("footer_right", Leaf),
+                ]),
+            ),
+        ]),
     ),
     (
         "mcp",

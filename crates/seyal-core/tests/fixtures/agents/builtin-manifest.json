@@ -1359,7 +1359,18 @@
    "input": {
     "borders": ["│", "|"],
     "marks": ["┃"],
-    "placeholders": []
+    "placeholders": [],
+    "styled": {
+     "mark": "┃",
+     "gap": 2,
+     "prefix": "Ask anything… \"",
+     "suffix": "\"",
+     "build": "Build",
+     "rule": "╹▀▀▀",
+     "footer_key": "ctrl+p",
+     "footer_caption": "commands",
+     "footer_right": 17
+    }
    },
    "identify": [],
    "mcp_add": [],
