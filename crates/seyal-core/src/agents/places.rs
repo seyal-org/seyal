@@ -705,7 +705,7 @@ mod tests {
             replacement_identity,
             "replaced path retained a stale request cache identity"
         );
-        std::fs::remove_dir_all(path.join(".git")).unwrap();
+        crate::test_support::remove_own(&path.join(".git")).unwrap();
         assert!(
             rt.resolve_checkout_root(&path, &[], &mut PlacesRequestCache::new())
                 .is_none(),

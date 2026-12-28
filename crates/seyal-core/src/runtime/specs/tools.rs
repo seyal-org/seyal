@@ -65,7 +65,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "agent.handover",
-        description: "Hand a task from one agent to another (existing `to`, or `new` agent started like agent.start). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender",
+        description: "Hand over a task from one agent to another (an existing recipient or a new agent in the sender's authorized folders). Sends a scrubbed context pack (notes, explicit files, git state, optional recap; never credentials) as a prompt once the target is idle and nobody is typing there; a delegation records it and the result mails back to the sender. Cross-folder hand-offs use the owner-reviewed New Agent Task flow.",
         scope: "control",
         params: "{from?, to?, new?:{kind?, argv?, name?, placement?, cwd?, worktree?}, task, preview_id?, holder?, access?:read|write, worktree?:boolean, share?:boolean, context?:{notes?, files?:[path], git?:path|true, recap?}, delivery_timeout_secs?}",
     },
