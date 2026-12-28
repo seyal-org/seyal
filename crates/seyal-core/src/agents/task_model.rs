@@ -27,6 +27,8 @@ pub(crate) struct ExpectedSourceIdentity {
     pub session: String,
     pub run_id: String,
     pub submission_generation: u64,
+    pub source_cwd: String,
+    pub source_directory_identity: (u64, u64),
     pub reply_task: Option<String>,
     pub reply_source: String,
     pub reply_digest: Option<String>,
@@ -40,12 +42,14 @@ impl ExpectedSourceIdentity {
         let object = value.as_object().ok_or_else(|| {
             crate::runtime::err("invalid_params", "expected_source_identity must be an object")
         })?;
-        const KEYS: [&str; 8] = [
+        const KEYS: [&str; 10] = [
             "agent",
             "pane",
             "session",
             "run_id",
             "submission_generation",
+            "source_cwd",
+            "source_directory_identity",
             "reply_task",
             "reply_source",
             "reply_digest",
@@ -78,6 +82,16 @@ impl ExpectedSourceIdentity {
                 "expected_source_identity.submission_generation must be an integer",
             )
         })?;
+        let source_cwd = object["source_cwd"]
+            .as_str()
+            .filter(|path| std::path::Path::new(path).is_absolute())
+            .map(str::to_owned)
+            .ok_or_else(|| crate::runtime::err("invalid_params", "expected_source_identity.source_cwd must be an absolute path"))?;
+        let source_directory_identity = object["source_directory_identity"]
+            .as_array()
+            .filter(|identity| identity.len() == 2)
+            .and_then(|identity| Some((identity[0].as_u64()?, identity[1].as_u64()?)))
+            .ok_or_else(|| crate::runtime::err("invalid_params", "expected_source_identity.source_directory_identity must contain device and inode"))?;
         let reply_task = match &object["reply_task"] {
             Value::Null => None,
             Value::String(value) if !value.trim().is_empty() => Some(value.clone()),
@@ -129,6 +143,8 @@ impl ExpectedSourceIdentity {
             session,
             run_id,
             submission_generation,
+            source_cwd,
+            source_directory_identity,
             reply_task,
             reply_source,
             reply_digest,

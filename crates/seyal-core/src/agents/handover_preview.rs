@@ -271,6 +271,8 @@ impl Runtime {
                 "session": preview.session,
                 "run_id": preview.run_id,
                 "submission_generation": preview.submission_generation,
+                "source_cwd": preview.source_cwd,
+                "source_directory_identity": preview.source_identity.map(|(dev, ino)| json!([dev, ino])),
                 "reply_task": preview.source_task,
                 "reply_source": if preview.source_task.is_some() { preview.reply_source.clone() } else { "unavailable".to_owned() },
                 "reply_digest": preview.reply_digest,
@@ -447,12 +449,15 @@ mod tests {
     use crate::agents::{task::TaskExt, team::Task};
     use std::{fs, time::Duration};
 
-    fn source() -> (std::sync::Arc<Runtime>, String, String, String, u64) {
+    fn source() -> (std::sync::Arc<Runtime>, String, String, String, u64, std::path::PathBuf) {
         let rt = Runtime::new();
+        let source_root = crate::test_support::unique_dir("handover-source-cwd");
+        let source_cwd = source_root.join("source");
+        fs::create_dir(&source_cwd).unwrap();
         let started = rt
             .call(
                 "agent.start",
-                json!({"name":"source","kind":"standin","argv":["/bin/sh","-c","printf 'ready\\n'; exec sleep 60"],"placement":"tab"}),
+                json!({"name":"source","kind":"standin","cwd":source_cwd,"argv":["/bin/sh","-c","printf 'ready\\n'; exec sleep 60"],"placement":"tab"}),
             )
             .unwrap();
         let pane = started["pane"].as_str().unwrap().to_owned();
@@ -464,7 +469,7 @@ mod tests {
             .get("source")
             .unwrap()
             .submission_generation;
-        (rt, pane, session, run_id, generation)
+        (rt, pane, session, run_id, generation, source_root)
     }
 
     fn insert_reply(rt: &Runtime, session: &str, run_id: &str, generation: u64, id: &str) {
@@ -508,7 +513,7 @@ mod tests {
 
     #[test]
     fn preview_uses_only_exact_settled_source_and_consumes_exact_confirmation_once() {
-        let (rt, pane, session, run_id, generation) = source();
+        let (rt, pane, session, run_id, generation, source_root) = source();
         insert_reply(&rt, &session, &run_id, generation, "t-preview");
         let preview = rt
             .call(
@@ -562,11 +567,12 @@ mod tests {
         );
         let _ = rt.shutdown(Duration::from_secs(2));
         crate::test_support::remove_own(sandbox).unwrap();
+        crate::test_support::remove_own(source_root).unwrap();
     }
 
     #[test]
     fn preview_refuses_grants_changed_turns_and_replaced_destinations() {
-        let (rt, pane, session, run_id, generation) = source();
+        let (rt, pane, session, run_id, generation, source_root) = source();
         insert_reply(&rt, &session, &run_id, generation, "t-stale");
         let params = json!({"agent":"source","pane":pane,"session":session,"run_id":run_id});
         let mut grant = crate::access::Caller::full();
@@ -614,12 +620,13 @@ mod tests {
         );
         let _ = rt.shutdown(Duration::from_secs(2));
         crate::test_support::remove_own(sandbox).unwrap();
+        crate::test_support::remove_own(source_root).unwrap();
     }
 
     #[test]
     fn task_claim_rechecks_the_consumed_source_occupant_and_reply() {
-        for replace_reply in [false, true] {
-            let (rt, pane, session, run_id, generation) = source();
+        for change in ["run", "reply", "cwd"] {
+            let (rt, pane, session, run_id, generation, source_root) = source();
             insert_reply(&rt, &session, &run_id, generation, "t-preview");
             let preview = rt
                 .call(
@@ -635,8 +642,9 @@ mod tests {
 
             let callback_rt = rt.clone();
             let callback_run = run_id.clone();
+            let callback_source_root = source_root.clone();
             crate::agents::task_limits::set_admission_hook(&rt, move || {
-                if replace_reply {
+                if change == "reply" {
                     insert_reply(
                         &callback_rt,
                         &session,
@@ -644,8 +652,14 @@ mod tests {
                         generation,
                         "t-replacement",
                     );
-                } else if let Some(source) = callback_rt.agents.locked().get_mut("source") {
+                } else if change == "run" {
+                    if let Some(source) = callback_rt.agents.locked().get_mut("source") {
                     source.run.id = "replaced-run-identity".into();
+                    }
+                } else {
+                    let cwd = callback_source_root.join("source");
+                    fs::rename(&cwd, callback_source_root.join("moved-source")).unwrap();
+                    fs::create_dir(cwd).unwrap();
                 }
             });
             let stale = rt
@@ -658,6 +672,7 @@ mod tests {
             );
             let _ = rt.shutdown(Duration::from_secs(2));
             crate::test_support::remove_own(sandbox).unwrap();
+            crate::test_support::remove_own(source_root).unwrap();
         }
     }
 
