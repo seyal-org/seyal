@@ -101,9 +101,9 @@ fn draw_now(
     colors: ChromeColors,
 ) {
     let mut state_parts = vec![
-        (!run.run_state.is_empty()).then(|| plain(&run.run_state, 24)),
-        (!run.disposition.is_empty()).then(|| plain(&run.disposition, 24)),
-        (!run.source.is_empty()).then(|| plain(&run.source, 24)),
+        known(&run.run_state).then(|| plain(&run.run_state, 24)),
+        known(&run.disposition).then(|| plain(&run.disposition, 24)),
+        known(&run.source).then(|| plain(&run.source, 24)),
         (run.pinned_known && run.pinned).then(|| "pinned".into()),
     ]
     .into_iter()
@@ -124,29 +124,35 @@ fn draw_now(
     }
     let mut run_stats = Vec::new();
     if let Some(driver) = &run.driver {
-        run_stats.push(format!("Driver {}", plain(driver, 24)));
+        if !driver.eq_ignore_ascii_case("unknown") {
+            run_stats.push(format!("Driver {}", plain(driver, 24)));
+        }
     }
     if let Some(turns) = run.turns {
-        run_stats.push(format!("{turns} turns"));
+        run_stats.push(format!("{turns} turn{}", if turns == 1 { "" } else { "s" }));
     }
     if let Some(tools) = run.tools {
-        run_stats.push(format!("{tools} tools"));
+        run_stats.push(format!("{tools} tool{}", if tools == 1 { "" } else { "s" }));
     }
     if !run_stats.is_empty() {
         rows.push(run_stats.join(" · "));
     }
-    rows.push(if let Some(parent) = &run.parent_run_id {
-        format!(
+    if let Some(parent) = run
+        .parent_run_id
+        .as_ref()
+        .filter(|parent| !parent.is_empty())
+    {
+        rows.push(format!(
             "Parent {} · root {}",
             parent.chars().take(12).collect::<String>(),
             run.root_run_id.chars().take(12).collect::<String>()
-        )
-    } else {
-        format!(
+        ));
+    } else if !run.root_run_id.is_empty() {
+        rows.push(format!(
             "Root {}",
             run.root_run_id.chars().take(12).collect::<String>()
-        )
-    });
+        ));
+    }
     if run.worktrees_known {
         if run.worktrees == 0 {
             rows.push("Git evidence not recorded".into());
@@ -190,7 +196,7 @@ fn draw_now(
         let status = run
             .tasks
             .iter()
-            .find(|task| !task.status.is_empty())
+            .find(|task| known(&task.status))
             .map(|task| format!(" · recent status {}", plain(&task.status, 20)))
             .unwrap_or_default();
         rows.push(format!(
@@ -361,22 +367,7 @@ fn draw_tasks(
     let mut rows = run
         .tasks
         .iter()
-        .map(|task| {
-            let mut row = format!(
-                "{} · {} · {} · {}",
-                task.id, task.status, task.delivery, task.source
-            );
-            if let Some(child) = &task.child_run_id {
-                row.push_str(&format!(
-                    " · child run {}",
-                    child.chars().take(12).collect::<String>()
-                ));
-            }
-            if let Some(detail) = &task.detail {
-                row.push_str(&format!(" · {detail}"));
-            }
-            row
-        })
+        .map(|task| task_label(task, &run.run_id))
         .collect::<Vec<_>>();
     rows.extend(run.approvals.iter().map(|approval| {
         format!(
@@ -393,6 +384,27 @@ fn draw_tasks(
     } else {
         draw_rows(scene, layout, rows, state.first, state.selected, colors);
     }
+}
+
+fn task_label(task: &RunTask, selected_run_id: &str) -> String {
+    let mut parts = vec![plain(&task.id, 24)];
+    for value in [&task.status, &task.delivery, &task.source] {
+        if known(value) {
+            parts.push(plain(value, 18));
+        }
+    }
+    if let Some(child) = task
+        .child_run_id
+        .as_deref()
+        .filter(|child| !child.is_empty() && *child != selected_run_id)
+    {
+        parts.push(format!("run {}", child.chars().take(8).collect::<String>()));
+    }
+    parts.join(" · ")
+}
+
+fn known(value: &str) -> bool {
+    !value.is_empty() && !value.eq_ignore_ascii_case("unknown")
 }
 
 fn draw_unloaded_changes(
@@ -492,4 +504,35 @@ fn draw_rows(
         colors.surface,
         colors,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn run_task_label_keeps_known_fields_and_omits_its_own_run_lineage() {
+        let task = RunTask {
+            id: "t5".into(),
+            status: "done".into(),
+            delivery: "delivered".into(),
+            source: "hook".into(),
+            child_run_id: Some("run-current".into()),
+            detail: Some("private prompt is excluded".into()),
+        };
+        assert_eq!(
+            task_label(&task, "run-current"),
+            "t5 · done · delivered · hook"
+        );
+        assert_eq!(
+            task_label(
+                &RunTask {
+                    child_run_id: Some("run-other".into()),
+                    ..task
+                },
+                "run-current"
+            ),
+            "t5 · done · delivered · hook · run run-othe"
+        );
+    }
 }
