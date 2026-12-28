@@ -18,7 +18,7 @@ impl Loaded {
         let start = last_content.saturating_sub(199);
         let physical: Vec<String> = screen.rows[start..=last_content]
             .iter()
-            .map(|row| row_text(row).0)
+            .map(row_text)
             .collect();
         let window = physical
             .iter()
@@ -32,12 +32,17 @@ impl Loaded {
         let cursor_status = screen.cursor.and_then(|cursor| {
             let y = cursor.y as usize;
             (y < screen.rows.len() && y != last_content).then(|| {
-                let start = y.saturating_sub(199);
-                let rows = screen.rows[start..=y]
-                    .iter()
-                    .map(|row| row_text(row).0)
-                    .collect::<Vec<_>>();
-                self.detect(kind, &rows.join("\n"))
+                if y >= start && y <= last_content {
+                    let end = y - start + 1;
+                    self.detect(kind, &physical[..end].join("\n"))
+                } else {
+                    let cursor_start = y.saturating_sub(199);
+                    let rows = screen.rows[cursor_start..=y]
+                        .iter()
+                        .map(row_text)
+                        .collect::<Vec<_>>();
+                    self.detect(kind, &rows.join("\n"))
+                }
             })
         });
         if let Some(status) =
@@ -75,14 +80,15 @@ impl Loaded {
         {
             cursor_start -= 1;
         }
-        let logical_line = screen.rows[cursor_start..=y]
-            .iter()
-            .map(|row| row_text(row).0)
-            .collect::<Vec<_>>()
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join("");
+        let logical_line = if cursor_start >= start && y <= last_content {
+            physical[cursor_start - start..=y - start].join("")
+        } else {
+            screen.rows[cursor_start..=y]
+                .iter()
+                .map(row_text)
+                .collect::<Vec<_>>()
+                .join("")
+        };
         let cursor_detection = self.detect(kind, &logical_line);
         let generic_anchor = !rows_below
             && !after_cursor
@@ -123,7 +129,7 @@ impl Loaded {
     }
 }
 
-fn row_text(row: &seyal_protocol::screen::Row) -> (String, usize) {
+fn row_text(row: &seyal_protocol::screen::Row) -> String {
     let mut text = String::new();
     let mut skip_spacer = false;
     for cell in row {
@@ -137,7 +143,7 @@ fn row_text(row: &seyal_protocol::screen::Row) -> (String, usize) {
             &cell.text
         });
     }
-    (text, row.len())
+    text
 }
 
 fn row_has_content(row: &seyal_protocol::screen::Row) -> bool {
