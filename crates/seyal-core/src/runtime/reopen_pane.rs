@@ -337,7 +337,7 @@ mod tests {
                 let argv = [
                     "/bin/sh",
                     "-c",
-                    "printf '%s\\n' \"$1\"; read -r _ || :",
+                    "stty -echo; printf '%s\\n' \"$1\"; read -r _ || :",
                     "reopen",
                     &marker,
                 ]
@@ -444,8 +444,12 @@ mod tests {
 
         #[test]
         fn stay_gone_through_a_second_reconnect() {
-            let mut e = ended("twice", PRINT);
+            let mut e = ended_or_running(
+                "twice",
+                "stty -echo; echo old-marker-line; echo two; read -r _ || :",
+            );
             let first = e.session.clone();
+            e.read_output_then_exit(&first, "two");
             let (shown, text) = e.reopen();
             assert!(shown >= 2 && text.contains("old-marker-line"), "{text}");
             // Cleared after it was already carried into the next session: what that one printed
@@ -891,7 +895,7 @@ mod tests {
             for pattern in ["zebra", "reconnected"] {
                 let mut e = ended_or_running(
                     &format!("pattern-{pattern}"),
-                    "echo keep-zebra-a; read -r _ || :",
+                    "stty -echo; echo keep-zebra-a; read -r _ || :",
                 );
                 e.history_on();
                 let first = e.session.clone();
