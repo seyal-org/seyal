@@ -126,6 +126,10 @@ At `1175295d`, all 65 Linux task checks passed. The child-close and immediate er
 
 At `9bca919d`, the local ACP fixture moved one owner-managed run to a PTY. A live run owned by a pane grant refused takeover before any close or new process. Cold owner recovery passed after explicit worker closure and separately after the granting pane closed. Each case preserved the run ID and recorded the stopped writer before claiming takeover. One prompt reached the adapter and a second takeover was refused.
 
+At `fe25f023`, ten batches of 16 rapid PTY handovers settled with every claim attached to the original turn. At `00f51578`, 16 structured replies with quotes and multibyte text fit in a single `agent.await` response as ordered previews. The owner could still read each full reply. At `ad866847`, all 256 handovers appeared in a 41,365-byte list and each retained claim could be retrieved by ID.
+
+At `5178d116`, the 257th handover evicted an unrelated record while a local owner waited for the oldest and newest selected IDs. An orphaned worker ended the wait early in either task order. Its running sibling remained pending. A separate 125-turn ACP fixture checked the order of every retained completion, the 256-event limit and opt-in text retention before and after restart.
+
 The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
 
 At `23572517`, OpenCode returned both expected markers through the guarded terminal path. Four more checks distinguished the empty composer from typed and pasted drafts, including copies of its displayed hint.
