@@ -75,7 +75,11 @@ impl App {
 
     /// The button focus a fresh card starts on: Don't allow for an approval, Send for a question.
     pub(super) fn default_card_focus(request: &Value) -> Target {
-        match Card::from_request(request).kind {
+        let card = Card::from_request(request);
+        match &card.kind {
+            Kind::AgentPrompt(_) if card.pane().is_some() => Target::OpenPane,
+            Kind::AgentPrompt(_) => Target::NotNow,
+            Kind::Unknown(kind) if kind == "agent_prompt" => Target::NotNow,
             Kind::Approve(_) | Kind::Unknown(_) => Target::Deny,
             _ => Target::Send,
         }
@@ -225,15 +229,23 @@ impl App {
                     self.answer_with(&id, &method, params);
                 }
             }
-            Target::Deny if shown => {
+            Target::Deny if shown && card.deny_offered() => {
                 let (method, params) = card.deny_call();
                 self.answer_with(&id, &method, params);
             }
             Target::OpenPane => {
                 if let Some(pane) = card.pane() {
-                    self.set_aside(&id);
-                    self.action("pane.focus", json!({"pane": pane}));
-                    self.sync();
+                    let focused = match &card.kind {
+                        Kind::AgentPrompt(prompt) => self.action_checked(
+                            "agent.focus",
+                            json!({"agent": prompt.agent, "session": prompt.session, "pane": pane}),
+                        ),
+                        _ => self.action_checked("pane.focus", json!({"pane": pane})),
+                    };
+                    if focused {
+                        self.set_aside(&id);
+                        self.sync();
+                    }
                 }
             }
             Target::NotNow => self.set_aside(&id),
@@ -305,10 +317,14 @@ impl App {
             WinitKey::Named(NamedKey::ArrowRight) if !typing => step(self, true),
             WinitKey::Named(NamedKey::PageDown) => self.scroll_card(laid.panel[3] * 0.6),
             WinitKey::Named(NamedKey::PageUp) => self.scroll_card(-laid.panel[3] * 0.6),
-            WinitKey::Named(NamedKey::ArrowDown) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Named(NamedKey::ArrowDown)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt(_)) =>
+            {
                 self.scroll_card(40.0);
             }
-            WinitKey::Named(NamedKey::ArrowUp) if matches!(card.kind, Kind::Approve(_)) => {
+            WinitKey::Named(NamedKey::ArrowUp)
+                if matches!(card.kind, Kind::Approve(_) | Kind::AgentPrompt(_)) =>
+            {
                 self.scroll_card(-40.0);
             }
             WinitKey::Named(NamedKey::ArrowDown) if !typing => {
@@ -324,6 +340,8 @@ impl App {
             WinitKey::Named(NamedKey::Enter) => {
                 let target = if order.contains(&self.card_focus) {
                     self.card_focus
+                } else if matches!(card.kind, Kind::AgentPrompt(_)) {
+                    card.pane().map_or(Target::NotNow, |_| Target::OpenPane)
                 } else {
                     Target::Deny
                 };
@@ -542,7 +560,8 @@ impl App {
                 json!({
                     "type": "request",
                     "request_id": card.id,
-                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "kind": match card.kind { Kind::Approve(_) => "Approval", Kind::AgentPrompt(_) => "Agent permission prompt", Kind::Unknown(_) => "Request", _ => "Question" },
+                    "can_reject": matches!(&card.kind, Kind::AgentPrompt(prompt) if prompt.can_deny),
                     "headline": card.headline(),
                     "pane": card.pane(),
                     "aside": self.dismissed_approvals.contains(&card.id),

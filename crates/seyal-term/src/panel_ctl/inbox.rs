@@ -233,8 +233,11 @@ impl App {
                 else {
                     return;
                 };
-                let (method, params) =
-                    crate::app::request_card::Card::from_request(&request).deny_call();
+                let card = crate::app::request_card::Card::from_request(&request);
+                if !card.deny_offered() {
+                    return;
+                }
+                let (method, params) = card.deny_call();
                 self.answer_with(&id, &method, params);
                 self.refresh_inbox_after_answer();
                 self.sync();

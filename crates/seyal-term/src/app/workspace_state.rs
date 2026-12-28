@@ -3,22 +3,31 @@ use serde_json::json;
 
 impl App {
     pub(super) fn action(&mut self, n: &str, p: Value) {
-        match self.rt.call(n, p) {
+        let _ = self.action_checked(n, p);
+    }
+
+    /// Runs an action and reports whether Core accepted it. Navigation cards use this to keep a
+    /// pending request available when the exact target has moved or disappeared.
+    pub(super) fn action_checked(&mut self, n: &str, p: Value) -> bool {
+        let succeeded = match self.rt.call(n, p) {
             Ok(v) => {
                 self.result = None;
                 self.after_action(n, &v);
+                true
             }
             Err(e) => {
                 // The window keeps running: the failure is logged and shown as a notice.
                 eprintln!("seyal-term: action {n} failed: {}: {}", e.code, e.message);
                 self.fail(n, &e.code, &e.message);
+                false
             }
-        }
+        };
         self.refresh_layout();
         self.force_dirty = true;
         if let Some(w) = &self.window {
             w.request_redraw();
         }
+        succeeded
     }
     pub(super) fn geometry(&self) -> Geometry {
         Geometry::new(self.viewport_size, self.scale, self.cell)

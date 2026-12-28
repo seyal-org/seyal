@@ -421,6 +421,11 @@ impl Runtime {
     /// Focus exact pane; marking seen is tied to the focus actually succeeding, never to settling.
     fn x_focus(self: &Arc<Self>, p: &Value) -> CallResult {
         let name = req_str(p, "agent")?;
+        for key in ["session", "pane"] {
+            if p.get(key).is_some_and(|value| !value.is_string()) {
+                return Err(err("invalid_params", format!("{key} must be a string")));
+            }
+        }
         let panel = match p["panel"].as_str() {
             None => None,
             Some(v @ ("changes" | "files" | "activity")) => Some(v),
@@ -432,11 +437,28 @@ impl Runtime {
             }
         };
         let (view, sid) = self.x_state(name)?;
+        if let Some(expected) = p["session"].as_str()
+            && expected != sid
+        {
+            return Err(err(
+                "conflict",
+                "the agent session changed; reopen the request",
+            ));
+        }
         let Some(pane) = view["pane"].as_str() else {
+            if p["pane"].as_str().is_some() {
+                return Err(err("conflict", "the agent pane is no longer available"));
+            }
             return Ok(
                 json!({"agent": name, "focused": false, "reason": "no_pane", "marked_seen": false}),
             );
         };
+        if p["pane"].as_str().is_some_and(|expected| expected != pane) {
+            return Err(err(
+                "conflict",
+                "the agent pane changed; reopen the request",
+            ));
+        }
         // The agent was named by an authorized agent.focus; showing its pane is that action. A
         // pane in a tab or workspace that is not showing is revealed, so the jump is seen (#374);
         // one that is showing is only focused, which a repeat does not announce again.

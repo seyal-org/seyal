@@ -25,6 +25,19 @@ fn approval(review: Value) -> Value {
         "expires_in_ms": 90_000, "review": review})
 }
 
+fn agent_prompt(churning: bool, can_deny: bool, prompt: Vec<String>) -> Value {
+    let review = json!({
+        "kind": "agent_prompt", "version": 1, "agent": "worker", "session": "s1",
+        "pane": "p7", "digest": "a".repeat(64), "churning": churning,
+        "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(64),
+        "effect":"input",
+        "can_approve": false, "can_deny": can_deny, "prompt": prompt,
+    });
+    json!({"id":"r-agent", "kind":"approve", "status":"pending", "agent":"worker",
+        "title":"worker is asking", "detail":"untrusted outer detail", "return_pane":"focused-pane",
+        "review":review})
+}
+
 fn laid_for(request: &Value, w: f32, h: f32) -> (Card, layout::Laid) {
     let card = Card::from_request(request);
     let checked = BTreeSet::new();
@@ -242,20 +255,13 @@ fn the_registry_description_is_only_under_the_exact_details() {
     r["summary"] = json!("Close a pane and the program running in it.");
     r["description"] = json!("Close a pane; close_empty_workspace:true also closes the workspace");
     let (_, laid) = laid_for(&approval(r), 1300.0, 820.0);
-    let all = texts(&laid);
-    let exact = all
-        .iter()
-        .position(|t| t.starts_with("Exact details"))
-        .expect("exact details");
+    let all = texts(&laid).join(" ");
+    let exact = all.find("Exact details").expect("exact details");
     let tech = all
-        .iter()
-        .position(|t| t.contains("close_empty_workspace"))
+        .find("close_empty_workspace")
         .expect("the technical text is there");
     assert!(tech > exact, "after the exact-details heading");
-    let plain = all
-        .iter()
-        .position(|t| t.contains("program running in it"))
-        .expect("plain summary");
+    let plain = all.find("program running in it").expect("plain summary");
     assert!(plain < exact);
 }
 
@@ -589,11 +595,11 @@ fn y_and_n_hints_show_only_while_the_card_has_focus() {
             window: (1300.0, 820.0),
         })
     };
-    let on = texts(&lay(true)).join("|");
-    let off = texts(&lay(false)).join("|");
+    let on = texts(&lay(true)).join(" ");
+    let off = texts(&lay(false)).join(" ");
     assert!(on.contains("Allow once  Y") && on.contains("Don't allow  N") && on.contains("2 of 3"));
     assert!(!off.contains("Allow once  Y") && !off.contains("Don't allow  N"));
-    assert!(off.contains("Click this card to take focus"));
+    assert!(off.contains("Click this card to take focus"), "{off}");
 }
 
 #[test]
@@ -720,4 +726,113 @@ fn a_request_that_is_no_longer_pending_has_no_countdown() {
     assert!(card.expires_in_ms.is_none() && !card.shows_countdown());
     let (_, laid) = laid_for(&request, 1300.0, 820.0);
     assert!(!joined(&laid).contains("Expires"));
+}
+
+#[test]
+fn agent_prompt_is_not_a_generic_approval_and_only_shows_safe_navigation_or_deny() {
+    let (card, no_keys) = laid_for(
+        &agent_prompt(false, false, vec!["Continue?".into()]),
+        1300.0,
+        820.0,
+    );
+    assert!(matches!(card.kind, Kind::AgentPrompt(_)));
+    assert_eq!(
+        card.pane().as_deref(),
+        Some("p7"),
+        "never use focused fallback"
+    );
+    assert!(!card.allow_offered() && card.allow_call().is_none());
+    assert!(no_keys.hits.iter().any(|h| h.target == Target::OpenPane));
+    assert!(no_keys.hits.iter().any(|h| h.target == Target::NotNow));
+    assert!(
+        !no_keys
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::Allow | Target::Deny))
+    );
+    assert!(
+        no_keys
+            .controls
+            .iter()
+            .all(|c| c.target != Target::Allow && c.target != Target::Deny)
+    );
+    assert!(joined(&no_keys).contains("answer in that pane"));
+
+    let (_, stable_deny) = laid_for(
+        &agent_prompt(false, true, vec!["Continue?".into()]),
+        1300.0,
+        820.0,
+    );
+    assert!(stable_deny.hits.iter().any(|h| h.target == Target::Deny));
+    assert!(!stable_deny.hits.iter().any(|h| h.target == Target::Allow));
+
+    let (churning, stale) = laid_for(
+        &agent_prompt(true, false, vec!["Old prompt".into()]),
+        1300.0,
+        820.0,
+    );
+    assert_eq!(churning.pane().as_deref(), Some("p7"));
+    assert!(!churning.deny_offered());
+    assert!(joined(&stale).contains("preview is stale"));
+    assert!(stale.hits.iter().any(|h| h.target == Target::OpenPane));
+    assert!(
+        !stale
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::Allow | Target::Deny))
+    );
+
+    let mut bogus = agent_prompt(false, true, vec!["Do it".into()]);
+    bogus["review"]["version"] = json!(2);
+    let (bogus, laid) = laid_for(&bogus, 1300.0, 820.0);
+    assert!(matches!(bogus.kind, Kind::Unknown(ref k) if k == "agent_prompt"));
+    assert_eq!(
+        bogus.pane(),
+        None,
+        "malformed review cannot use return_pane"
+    );
+    assert!(
+        !laid
+            .hits
+            .iter()
+            .any(|h| matches!(h.target, Target::Allow | Target::Deny | Target::OpenPane))
+    );
+
+    let mut legacy = agent_prompt(false, true, vec!["Continue?".into()]);
+    legacy["review"].as_object_mut().unwrap().remove("version");
+    legacy["review"].as_object_mut().unwrap().remove("pane");
+    let legacy = Card::from_request(&legacy);
+    assert!(matches!(legacy.kind, Kind::AgentPrompt(_)));
+    assert_eq!(
+        legacy.pane(),
+        None,
+        "legacy shape cannot trust outer fallback"
+    );
+    assert!(
+        legacy.deny_offered(),
+        "existing stable Core reviews retain their deny key"
+    );
+}
+
+#[test]
+fn only_a_whole_repeated_separator_line_is_compressed_in_the_agent_prompt_preview() {
+    let separator = "╌".repeat(72);
+    let adjacent = format!("{separator} echo retained");
+    let hidden = format!("{separator}\u{200b}");
+    let mixed = format!("{separator}command");
+    let card = Card::from_request(&agent_prompt(
+        false,
+        false,
+        vec![separator, adjacent.clone(), hidden.clone(), mixed.clone()],
+    ));
+    assert_eq!(
+        card.detail,
+        format!("<U+254C> x 72\n{adjacent}\n{hidden}\n{mixed}")
+    );
+    let request = agent_prompt(false, false, vec!["╌".repeat(72), hidden]);
+    let (card, laid) = laid_for(&request, 1300.0, 820.0);
+    let shown = joined(&laid);
+    assert!(shown.contains("<U+254C> x 72"));
+    let complete_accessible_rows = wrap(&card.detail, 1200.0, approval::SIZE).join(" ");
+    assert!(complete_accessible_rows.contains("<U+200B>"));
 }

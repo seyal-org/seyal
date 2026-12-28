@@ -1122,7 +1122,10 @@ impl App {
                 .borrow()
                 .as_ref()
                 .is_some_and(|(d, _)| d == request["id"].as_str().unwrap_or(""));
-            let question = !matches!(card.kind, super::request_card::Kind::Approve(_));
+            let question = !matches!(
+                card.kind,
+                super::request_card::Kind::Approve(_) | super::request_card::Kind::AgentPrompt(_)
+            );
             let _ = drawn;
             (text, laid.controls, question)
         });
