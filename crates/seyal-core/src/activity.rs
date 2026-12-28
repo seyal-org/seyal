@@ -246,7 +246,7 @@ pub(crate) fn redact(args: &str) -> String {
                 continue;
             }
         }
-        out.push(mask_url_password(w));
+        out.push(mask_url_password(&crate::redact::mask_passwords(w)));
     }
     out.join(" ")
 }

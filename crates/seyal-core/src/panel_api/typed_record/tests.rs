@@ -828,3 +828,29 @@ fn a_plain_alias_is_hidden_only_by_an_imported_host_that_adds_nothing_of_its_own
         assert_eq!(hosts(&r).len(), 1, "{field}");
     }
 }
+
+#[test]
+fn uri_user_information_is_read_as_ssh_reads_it() {
+    for line in [
+        &["ssh", "ssh://me%3Ahunter2@h.example"][..],
+        &["ssh", "-J", "ssh://me%3Ahunter2@j.example", "h.example"],
+        &[
+            "ssh",
+            "-oProxyJump=ssh://me%3Ahunter2@j.example",
+            "h.example",
+        ],
+    ] {
+        assert!(fields(&words(line), None).is_none(), "{line:?}");
+    }
+    let line = words(&["ssh", "ssh://o%70s@h.example"]);
+    assert_eq!(
+        fields(&line, None).unwrap().route.user.as_deref(),
+        Some("ops")
+    );
+    let parse = super::super::typed_ssh::parse;
+    assert_eq!(parse(&line).unwrap().user.as_deref(), Some("ops"));
+    for user in ["me%3Ahunter2", "%2Dl", "a%E2%80%8Bb", "a%zz", "a%2Fb"] {
+        let line = words(&["ssh", &format!("ssh://{user}@h.example")]);
+        assert!(parse(&line).is_none(), "{user}");
+    }
+}

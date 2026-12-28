@@ -5,6 +5,7 @@
 //! all, then read as ssh reads it. Nothing is run and no file is read. Every refusal is a fixed
 //! sentence, so nothing typed (a password least of all) is ever repeated.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 /// Options that take no argument.
@@ -123,14 +124,14 @@ pub(crate) fn scan<'a>(words: impl IntoIterator<Item = &'a str>) -> Result<Words
 /// The user and port ssh signs in with: it keeps the first value given for each, in the order
 /// `-l`, `-p`, `-o User`, `-o Port` and the destination stand. The one reading of a running
 /// `ssh`, for the pane's row and for the remembered route. Values are as written, unchecked.
-pub(crate) fn login<'a>(
-    read: &Words<'a>,
-    target: &Target<'a>,
-) -> (Option<&'a str>, Option<&'a str>) {
+pub(crate) fn login<'b>(
+    read: &Words<'b>,
+    target: &'b Target<'_>,
+) -> (Option<&'b str>, Option<&'b str>) {
     let (mut user, mut port) = (None, None);
     for at in 0..=read.options.len() {
         if at == read.before_target {
-            user = user.or(target.user);
+            user = user.or(target.user.as_deref());
             port = port.or(target.port);
         }
         let Some(option) = read.options.get(at) else {
@@ -184,7 +185,7 @@ pub(crate) fn written_name(host: &str) -> Option<String> {
 pub(crate) struct Target<'a> {
     pub uri: bool,
     /// Everything before the last `@`: a `:` in it would be a password.
-    pub user: Option<&'a str>,
+    pub user: Option<Cow<'a, str>>,
     pub host: &'a str,
     pub port: Option<&'a str>,
     /// Text after a bracketed URI host that is not a port.
@@ -201,6 +202,11 @@ pub(crate) fn split_target(word: &str) -> Option<Target<'_>> {
     let (user, mut host) = match rest.rsplit_once('@') {
         Some((user, host)) => (Some(user), host),
         None => (None, rest),
+    };
+    // Every check is made on the name ssh will use.
+    let user = match user {
+        Some(user) if uri.is_some() => Some(Cow::Owned(uri_user(user)?)),
+        user => user.map(Cow::Borrowed),
     };
     let (mut port, mut junk) = (None, false);
     if uri.is_some() {
@@ -221,6 +227,30 @@ pub(crate) fn split_target(word: &str) -> Option<Target<'_>> {
         port,
         junk,
     })
+}
+
+/// The user name of an `ssh://` URI as ssh reads it: what follows a `;` dropped, `%xx` decoded
+/// and `+` a space. `None` where ssh refuses it, and for a name holding what cannot be seen.
+fn uri_user(raw: &str) -> Option<String> {
+    if raw.contains('@') {
+        return None;
+    }
+    let raw = raw.split(';').next().unwrap_or_default();
+    let mut out = Vec::new();
+    let mut bytes = raw.bytes();
+    while let Some(b) = bytes.next() {
+        out.push(match b {
+            b'+' => b' ',
+            b'%' => {
+                let digit = |b: Option<u8>| char::from(b?).to_digit(16);
+                let (high, low) = (digit(bytes.next())?, digit(bytes.next())?);
+                u8::try_from(high * 16 + low).ok().filter(|b| *b != 0)?
+            }
+            b => b,
+        });
+    }
+    let name = String::from_utf8(out).ok()?;
+    (!name.is_empty() && !name.chars().any(is_hidden)).then_some(name)
 }
 
 /// A character that cannot be seen or that reorders what is around it: controls, zero-width and
@@ -416,21 +446,43 @@ fn jump_of(jump: &str) -> Result<String, Refusal> {
 
 /// A hop written as `ssh://[user@]host[:port]` is kept without the scheme: ssh reads both.
 pub(crate) fn plain_jump(jump: &str) -> String {
-    let hops = jump.split(',');
-    let hops: Vec<&str> = hops
-        .map(|hop| hop.strip_prefix("ssh://").unwrap_or(hop))
-        .collect();
+    let hops: Vec<String> = jump.split(',').map(plain_hop).collect();
     hops.join(",")
+}
+
+/// One hop without its scheme; left as written where that would not say the same, so that the
+/// rule of a saved jump refuses it.
+fn plain_hop(hop: &str) -> String {
+    let Some(rest) = hop.strip_prefix("ssh://") else {
+        return hop.to_owned();
+    };
+    let rest = rest.strip_suffix('/').unwrap_or(rest);
+    let Some((raw, at)) = rest.rsplit_once('@') else {
+        return rest.to_owned();
+    };
+    match uri_user(raw) {
+        Some(user) if !user.contains([',', '@']) => format!("{user}@{at}"),
+        _ => hop.to_owned(),
+    }
+}
+
+/// Whether a jump list carries a password, or cannot be read well enough to say it does not.
+pub(crate) fn has_password(hops: &str) -> bool {
+    no_password(hops).is_err()
 }
 
 /// Refuses `user:password@host` in a comma-separated list of hops.
 fn no_password(hops: &str) -> Result<(), Refusal> {
-    let secret = hops.split(',').any(|hop| {
-        let hop = hop.strip_prefix("ssh://").unwrap_or(hop);
-        hop.rsplit_once('@').is_some_and(|(u, _)| u.contains(':'))
-    });
-    if secret {
-        return Err(Refusal::Password);
+    for hop in hops.split(',') {
+        let secret = if hop.starts_with("ssh://") {
+            let read = split_target(hop).ok_or(Refusal::Invalid)?;
+            read.user.is_some_and(|u| u.contains(':'))
+        } else {
+            hop.rsplit_once('@').is_some_and(|(u, _)| u.contains(':'))
+        };
+        if secret {
+            return Err(Refusal::Password);
+        }
     }
     Ok(())
 }
@@ -541,7 +593,7 @@ pub(crate) fn parse(text: &str) -> Result<Address, Refusal> {
     if target.junk {
         return Err(Refusal::Invalid);
     }
-    let target_user = target.user.map(user_of).transpose()?;
+    let target_user = target.user.as_deref().map(user_of).transpose()?;
     if !host_ok(target.host) || loose {
         return Err(Refusal::Invalid);
     }

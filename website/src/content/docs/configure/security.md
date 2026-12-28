@@ -38,18 +38,18 @@ The first table lists each action that can touch a remote machine and exactly wh
 <!-- remote-commands:begin -->
 | Action | On the remote | Command | When |
 |---|---|---|---|
-| `host.connect` | no command | `ssh <base> -O check -- <dest>` | managed profile: is the connection already up |
+| `host.connect` | no command | `ssh -F /dev/null <base> -O check -- <dest>` | managed profile: is the connection already up |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=900 -N -f -- <dest>` | managed profile |
 | `host.connect` | no command | `ssh <user-base> -O check -- <dest>` | unmanaged profile: is your own ssh connection sharing (ControlMaster) already up for it |
 | `host.connect` | no command | `ssh <base> -o ControlMaster=yes -o ControlPersist=5 -N -f -- <dest>, then ssh <base> -O exit -- <dest>` | unmanaged profile otherwise: a sign-in test on a private, temporary control path |
 | `host.connect` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | managed profile: each saved forward rule marked auto_start that is not open yet; the ssh control connection only |
-| `host.status` | no command | `ssh <base> -O check -- <dest>` | managed profile marked connected |
+| `host.status` | no command | `ssh -F /dev/null <base> -O check -- <dest>` | managed profile marked connected |
 | `host.disconnect` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | each open forward; also host.remove, a connection change by host.edit and revoking the grant that owns the connection |
 | `host.disconnect` | no command | `ssh <base> -O exit -- <dest>` | managed profile; also host.remove, a connection change by host.edit, revoking the owning grant and Seyal shutting down |
 | `forward.open` | no command | `ssh -F /dev/null <base> -O forward -L\|-R\|-D <spec> -- <dest>` | also for a saved rule (rule_id); the ssh control connection only |
 | `forward.socket` | no command | `ssh -F /dev/null <base> -O forward -L <local socket>:<remote socket> -- <dest>` |  |
 | `forward.close` | no command | `ssh -F /dev/null <base> -O cancel -L\|-R\|-D <spec> -- <dest>` | also when the grant that opened the forward ends, and at start for forwards a run that crashed left open (through that run's control socket), and after a forward request that timed out |
-| `host.check` | no command | `ssh <base> -O check -- <dest> (unmanaged: <user-base>)` | first: is a shared connection already open, so that the run would check nothing anew |
+| `host.check` | no command | `ssh -F /dev/null <base> -O check -- <dest> (unmanaged: <user-base>)` | first: is a shared connection already open, so that the run would check nothing anew |
 | `host.check` | no command | `ssh -G [-F <file>] [-p <port>] [-i <identity>] [-o IdentitiesOnly=yes] [-J <jump>] -- <dest>` | then: your local StrictHostKeyChecking for the host; connects to nothing |
 | `host.check` | runs this command | `uname -sm 2>/dev/null; echo @; command -v seyalctl 2>/dev/null; echo @; command -v seyald 2>/dev/null` |  |
 | `host.check` | runs this command | `seyalctl core.info '{}'` | only when the probe found seyalctl and seyald |
@@ -106,7 +106,7 @@ The first table lists each action that can touch a remote machine and exactly wh
 | `<dest>` | `[user@]host` of the saved profile, or `<alias>` for a host imported from an ssh config |
 | `<alias>` | a `Host` name from your ssh config |
 | `<your words>` | the words you typed or pasted after `ssh`, in order, with a leading `~/` of a `-F` or `-E` file written out in full |
-| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead) |
+| `<file>` | the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead) |
 | `<host>` | the destination given to the action |
 | `<part>` | the partial upload, `<remote_path>.seyal-part` |
 | `<direct>` | `ssh -a -x -o ForwardX11=no -o ClearAllForwardings=yes -o BatchMode=yes -o ConnectTimeout=<s> -o ServerAliveInterval=15 -- <host>` |

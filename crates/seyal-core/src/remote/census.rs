@@ -69,7 +69,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.connect",
         NoCommand,
-        "ssh <base> -O check -- <dest>",
+        "ssh -F /dev/null <base> -O check -- <dest>",
         "managed profile: is the connection already up",
     ),
     row(
@@ -99,7 +99,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.status",
         NoCommand,
-        "ssh <base> -O check -- <dest>",
+        "ssh -F /dev/null <base> -O check -- <dest>",
         "managed profile marked connected",
     ),
     row(
@@ -135,7 +135,7 @@ pub const REMOTE_COMMANDS: &[RemoteCommand] = &[
     row(
         "host.check",
         NoCommand,
-        "ssh <base> -O check -- <dest> (unmanaged: <user-base>)",
+        "ssh -F /dev/null <base> -O check -- <dest> (unmanaged: <user-base>)",
         "first: is a shared connection already open, so that the run would check nothing anew",
     ),
     row(
@@ -343,7 +343,7 @@ pub const PLACEHOLDERS: &[(&str, &str)] = &[
     ),
     (
         "<file>",
-        "the ssh config an imported host came from, when it is not your default one (the forward rows use `-F /dev/null` instead)",
+        "the ssh config an imported host came from, when it is not your default one (the forward and control-check rows use `-F /dev/null` instead)",
     ),
     ("<host>", "the destination given to the action"),
     ("<part>", "the partial upload, `<remote_path>.seyal-part`"),

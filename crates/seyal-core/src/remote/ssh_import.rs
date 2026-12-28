@@ -40,6 +40,9 @@ struct ImportArgs {
     after: Option<usize>,
     /// With `compact`: the most rows in this page.
     limit: Option<usize>,
+    /// The aliases and what their `Host` blocks say, from the files alone: no process is run.
+    #[serde(default)]
+    names_only: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -57,6 +60,15 @@ const PAGE_TIME: Duration = Duration::from_secs(20);
 /// is never longer than the listing allows (`valid_alias`).
 const MAX_HOSTNAME: usize = 253;
 const MAX_LOGIN: usize = 512;
+
+/// A jump host as a reply shows it: not at all where it carries a password.
+fn shown_jump(jump: &str) -> &str {
+    if super::ssh_text::has_password(jump) {
+        "***"
+    } else {
+        jump
+    }
+}
 
 /// The most characters of why an alias was not imported.
 const MAX_REASON: usize = 150;
@@ -95,7 +107,7 @@ impl Candidate {
         match &self.effective {
             Some(e) => {
                 v["effective"] = json!({"hostname": e.hostname, "user": e.user, "port": e.port,
-                    "proxy_jump": e.proxy_jump});
+                    "proxy_jump": e.proxy_jump.as_deref().map(shown_jump)});
             }
             None => v["reason"] = json!(self.reason),
         }
@@ -106,7 +118,8 @@ impl Candidate {
         let mut v = json!({"alias": self.alias, "file": self.file, "status": self.status});
         if let Some(e) = &self.effective {
             v["effective"] = json!({"hostname": e.hostname, "user": e.user, "port": e.port,
-                "identity_files": e.identity_files, "proxy_jump": e.proxy_jump,
+                "identity_files": e.identity_files,
+                "proxy_jump": e.proxy_jump.as_deref().map(shown_jump),
                 "forward_agent": e.forward_agent, "server_alive_interval": e.server_alive_interval});
         }
         if let Some(id) = &self.host_id {
@@ -211,6 +224,7 @@ fn run_g(argv: &[&str], timeout: Duration) -> Result<String, GFailed> {
     }
     if ran.code != Some(0) {
         let first = ran.out.lines().next().unwrap_or("").trim().to_string();
+        let first = crate::redact::mask_passwords(&first);
         return Err(GFailed(format!("ssh -G failed: {first}")));
     }
     Ok(ran.out)
@@ -285,7 +299,15 @@ impl Runtime {
                 "confirm needs select: the aliases to import",
             ));
         }
-        if a.compact && a.confirm || !a.compact && (a.after.is_some() || a.limit.is_some()) {
+        if a.names_only && (a.confirm || a.compact || a.select.is_some() || a.group.is_some()) {
+            return Err(err(
+                "invalid_params",
+                "names_only reads the files alone: it takes path, after and limit",
+            ));
+        }
+        if a.compact && a.confirm
+            || !(a.compact || a.names_only) && (a.after.is_some() || a.limit.is_some())
+        {
             return Err(err(
                 "invalid_params",
                 "compact is a dry run; after and limit page a compact one",
@@ -327,6 +349,9 @@ impl Runtime {
         // The default config is read by ssh on its own (with the system-wide one); any other file is
         // named with -F, exactly as a launch of the imported host will name it.
         let default = path == ssh_config::default_config_in(&home);
+        if a.names_only {
+            return Ok(self.alias_names(&listing, &path_s, a.after, a.limit));
+        }
         // census: host.import_ssh_config
         let prog = super::ssh::program();
         let defaults = probe(&prog).map_err(|e| {
@@ -485,6 +510,52 @@ impl Runtime {
             "limit": MAX_PROFILES,
             "note": "read with the local ssh -G: no SSH connection is made, but your config's Match exec commands and hostname canonicalization run as they would for ssh",
         }))
+    }
+
+    /// One page of `names_only`.
+    fn alias_names(
+        &self,
+        listing: &ssh_config::Listing,
+        path: &str,
+        after: Option<usize>,
+        limit: Option<usize>,
+    ) -> Value {
+        let total = listing.aliases.len();
+        let after = after.unwrap_or(0).min(total);
+        let saved: std::collections::HashSet<String> = self
+            .rx()
+            .hosts
+            .locked()
+            .profiles
+            .iter()
+            .filter(|x| x.source.as_deref() == Some(path))
+            .filter_map(|x| x.ssh_alias.clone())
+            .collect();
+        let mut page = Vec::new();
+        let mut bytes = 0;
+        let rows = limit.unwrap_or(100).clamp(1, PAGE_ROWS);
+        for al in listing.aliases.iter().skip(after).take(rows) {
+            let status = if saved.contains(&al.name) {
+                "saved"
+            } else {
+                "new"
+            };
+            let written = listing.written.get(&al.name).cloned().unwrap_or_default();
+            let row = json!({"alias": al.name, "file": al.file, "status": status,
+                "written": written});
+            bytes += row.to_string().len() + 1;
+            if bytes > PAGE_BYTES && !page.is_empty() {
+                break;
+            }
+            page.push(row);
+        }
+        let next = after + page.len();
+        json!({
+            "path": path, "dry_run": true, "names_only": true, "candidates": page,
+            "next": (next < total).then_some(next), "total": total,
+            "skipped_patterns": listing.skipped.len(), "match_blocks": listing.match_blocks,
+            "problems": listing.problems.len(),
+        })
     }
 
     pub(crate) fn host_export_ssh_config(&self, p: Value) -> CallResult {

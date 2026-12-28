@@ -466,7 +466,7 @@ fn reap_stale_masters(base: &Path, own: &Path) {
             if sock.extension().is_some_and(|x| x == "sock") {
                 // census: host.disconnect (a master an earlier run left behind)
                 let mut c = crate::childenv::command(ssh::program());
-                c.args(["-o", "BatchMode=yes", "-o"])
+                c.args(["-F", "/dev/null", "-o", "BatchMode=yes", "-o"])
                     .arg(format!("ControlPath={}", sock.display()))
                     .args(["-O", "exit", "--", "seyal-stale-master"]);
                 let _ = crate::remote::run(c, None, Duration::from_secs(5));

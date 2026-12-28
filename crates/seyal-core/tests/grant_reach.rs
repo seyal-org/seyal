@@ -472,6 +472,12 @@ fn oracle_spread(panes: &[String; 2]) -> Vec<(String, Value)> {
         ("both", json!({"hosts": hosts, "kube_contexts": contexts})),
         ("panes only", json!({"panes": pane})),
         ("sessions only", json!({"sessions": ["s1"]})),
+        ("an id never used", json!({"hosts": ["h42"]})),
+        ("a removed id", json!({"hosts": ["h4"]})),
+        (
+            "an id never used, mcp",
+            json!({"profile": "mcp", "scopes": [], "hosts": ["h42"]}),
+        ),
         ("input scope", json!({"scopes": ["input"]})),
         ("task scope", json!({"scopes": ["task"]})),
         ("only protected family", json!({"families": ["protected"]})),
@@ -521,6 +527,11 @@ fn oracle_spread(panes: &[String; 2]) -> Vec<(String, Value)> {
 #[test]
 fn every_phrase_is_what_the_service_lets_the_grant_do() {
     let world = World::new();
+    // `h4` is saved, then removed.
+    let gone = json!({"label": "gone", "host": "gone.example", "managed_control": false});
+    world.fx.rt.call("host.add", gone).unwrap();
+    let gone = json!({"host_id": "h4"});
+    world.fx.rt.call("host.remove", gone).unwrap();
     let mut wrong = Vec::new();
     for (name, extra) in oracle_spread(&world.panes) {
         let (id, secret) = world
@@ -544,8 +555,17 @@ fn every_phrase_is_what_the_service_lets_the_grant_do() {
             .collect();
         let destinations: Vec<String> = named("hosts")
             .into_iter()
-            .filter(|h| h.contains('@'))
+            .filter(|h| h.contains('@') || h.starts_with('h'))
             .collect();
+        // What reaches a destination says which, an id-shaped name as the literal it is.
+        let listed_literal = remote["destinations"].as_array().is_some_and(|all| {
+            all.iter()
+                .any(|d| d["literal"] == true && saved.iter().any(|h| d["to"] == h.as_str()))
+        });
+        let reaches = !remote["destination_can"].as_array().unwrap().is_empty();
+        if !saved.is_empty() && listed_literal != reaches {
+            wrong.push(format!("{name}: literal {listed_literal}: {remote}"));
+        }
         let all = remote["hosts"] == "all";
         let kube_all = remote["kube_contexts"] == "all";
         let kinds: [(&[&str], Vec<String>, bool, &str); 3] = [

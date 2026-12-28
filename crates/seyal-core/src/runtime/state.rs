@@ -276,6 +276,8 @@ pub struct SessMeta {
     /// Opened with `remote.open_typed`: its program is the `ssh` a person asked for, which is
     /// remembered like one typed at a prompt.
     pub typed_open: bool,
+    /// The words that pane's `ssh` was started with, for finding it again (`reuse`).
+    pub ssh_words: Option<Vec<String>>,
 }
 
 /// The opaque origin of a pane's program: the pack that launched it plus that pack's own identity

@@ -3,6 +3,7 @@
 mod auto_restore;
 pub mod conn;
 pub mod handoff;
+mod history_blocks;
 pub(crate) mod lifecycle;
 pub mod live;
 #[cfg(test)]
