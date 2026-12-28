@@ -1,6 +1,12 @@
 //! Immutable candidate verification and dependency evidence gates for orchestration tasks.
 
-use std::{sync::Arc, time::Duration};
+use sha2::{Digest, Sha256};
+use std::{
+    os::unix::fs::{DirBuilderExt, MetadataExt},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::Duration,
+};
 
 use serde_json::{Value, json};
 
@@ -9,7 +15,74 @@ use crate::runtime::{CallResult, Runtime};
 
 static VERIFY_WORKTREE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Directory identities survive edits inside a checkout but not replacement of its
+/// working folder, worktree, Git metadata or linked-worktree common directory.
+pub(super) struct VerificationSource {
+    cwd: PathBuf,
+    root: PathBuf,
+    pub(super) stamp: String,
+}
+
 impl Runtime {
+    pub(super) fn verification_source(&self, path: &str) -> Option<VerificationSource> {
+        let cwd = Path::new(path).canonicalize().ok()?;
+        self.authorize_repo(&cwd).ok()?;
+        let root = crate::vcs::root_of(&cwd).ok()?;
+        self.authorize_repo(&root).ok()?;
+        if !cwd.starts_with(&root) {
+            return None;
+        }
+        let git_path = |arg: &str| {
+            let dir =
+                crate::vcs::git(&root, &["rev-parse", "--path-format=absolute", arg], None).ok()?;
+            PathBuf::from(dir).canonicalize().ok()
+        };
+        let git = git_path("--absolute-git-dir")?;
+        let common = git_path("--git-common-dir")?;
+        let mut hash = Sha256::new();
+        for item in [&cwd, &root, &git, &common] {
+            let meta = item.symlink_metadata().ok()?;
+            if !meta.is_dir() {
+                return None;
+            }
+            hash.update(item.as_os_str().as_encoded_bytes());
+            hash.update([0]);
+            hash.update(meta.dev().to_be_bytes());
+            hash.update(meta.ino().to_be_bytes());
+        }
+        Some(VerificationSource {
+            cwd,
+            root,
+            stamp: format!("{:x}", hash.finalize()),
+        })
+    }
+
+    fn check_verification_source(
+        &self,
+        id: &str,
+        dir: &str,
+        command: &str,
+        caller: &crate::access::Caller,
+    ) -> Option<VerificationSource> {
+        let (expected, grant) = self.x_team(|i| {
+            let e = i.tasks.get(id)?.ext.as_ref()?;
+            Some((e.verify_source.clone()?, e.verify_grant.clone()))
+        })?;
+        if grant.is_some_and(|token| !self.grant_alive(&token)) || self.task_stopped(id) {
+            return None;
+        }
+        crate::access::with_caller(Some(caller.clone()), || {
+            self.gate(
+                caller,
+                "job.start",
+                &json!({"argv":["/bin/sh","-c",command],"cwd":dir}),
+            )
+            .ok()?;
+            self.verification_source(dir)
+                .filter(|s| s.stamp == expected)
+        })
+    }
+
     /// A verification gate accepts only a successful check bound to this exact predecessor
     /// task, worker occupancy, and submission generation, while the source tree still matches.
     pub(super) fn dependency_evidence(&self, id: &str) -> Result<(), String> {
@@ -54,9 +127,11 @@ impl Runtime {
         let Some(cwd) = cwd else {
             return Err(format!("{id} candidate directory is unknown"));
         };
-        let root = crate::vcs::root_of(std::path::Path::new(&cwd))
-            .map_err(|e| format!("{id} candidate root is unavailable: {e}"))?;
-        let current = crate::vcs::snapshot_tree(&root)
+        let source = self
+            .verification_source(&cwd)
+            .filter(|s| verified["checkout_id"].as_str() == Some(s.stamp.as_str()))
+            .ok_or_else(|| format!("{id} verified checkout changed or is no longer authorized"))?;
+        let current = crate::vcs::snapshot_tree(&source.root)
             .map_err(|e| format!("{id} current candidate cannot be inspected: {e}"))?;
         if current != tree {
             return Err(format!("{id} candidate changed after verification"));
@@ -80,13 +155,15 @@ impl Runtime {
             return json!({"passed": null, "ran": false,
                 "reason": "the child's working directory is not known, so nothing was checked"});
         };
-        let path = std::path::Path::new(dir);
-        let root = match crate::vcs::root_of(path) {
-            Ok(root) => root,
-            Err(e) => {
-                return json!({"passed": null, "ran": false, "reason": format!("repository root is unknown: {e}")});
-            }
+        let Some(source) = self.check_verification_source(id, dir, command, caller) else {
+            return json!({"passed":null,"ran":false,
+                "reason":"the original checkout cannot be confirmed or the verification authority changed"});
         };
+        let VerificationSource {
+            cwd: path,
+            root,
+            stamp,
+        } = source;
         let candidate_tree = match crate::vcs::snapshot_tree(&root) {
             Ok(tree) => tree,
             Err(e) => {
@@ -99,14 +176,9 @@ impl Runtime {
             std::process::id(),
             now_ms()
         ));
-        if let Err(e) = std::fs::create_dir(&parent) {
+        if let Err(e) = std::fs::DirBuilder::new().mode(0o700).create(&parent) {
             return json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
                 "reason": format!("could not create private candidate directory: {e}")});
-        }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(&parent, std::fs::Permissions::from_mode(0o700));
         }
         let candidate = parent.join("candidate");
         let candidate_text = candidate.to_string_lossy().into_owned();
@@ -148,6 +220,15 @@ impl Runtime {
                 let end = std::time::Instant::now() + Duration::from_secs(secs);
                 let mut interrupted = false;
                 let run = crate::access::with_caller(Some(caller.clone()), || -> CallResult {
+                    if self
+                        .check_verification_source(id, dir, command, caller)
+                        .is_none()
+                    {
+                        return Err(crate::runtime::err(
+                            "checkout_changed",
+                            "the verification checkout or authority changed before the check",
+                        ));
+                    }
                     let started = self.call(
                         "job.start",
                         json!({"argv": ["/bin/sh", "-c", command], "cwd": cwd_text}),
@@ -178,13 +259,16 @@ impl Runtime {
                     Ok(j) => {
                         let after = crate::vcs::snapshot_tree(&candidate).ok();
                         let changed = after.as_deref() != Some(candidate_tree.as_str());
-                        let tail = j["task_output_tail"].as_str().map(|t| {
-                            let lines: Vec<&str> = t.lines().collect();
-                            bounded(&lines[lines.len().saturating_sub(40)..].join("\n"))
-                        });
+                        let tail =
+                            j["task_output_tail"].as_str().map(|t| {
+                                let lines: Vec<&str> = t.lines().collect();
+                                bounded(&self.scrub_text(
+                                    &lines[lines.len().saturating_sub(40)..].join("\n"),
+                                ))
+                            });
                         json!({"passed": (j["state"] == "succeeded" && !changed).then_some(true)
                                 .or_else(|| (j["state"] != "running" && !changed).then_some(false)),
-                            "exit": j["exit"], "ran": true, "command": bounded(command),
+                            "exit": j["exit"], "ran": true, "command": bounded(&self.scrub_text(command)), "checkout_id":stamp,
                             "timed_out": j["state"] == "running" && !interrupted,
                             "interrupted": interrupted.then_some("the task was cancelled or reached its deadline while the command ran"),
                             "output_tail": tail, "candidate_tree": candidate_tree,
