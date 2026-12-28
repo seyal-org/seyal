@@ -25,7 +25,8 @@ impl Runtime {
     }
 
     pub(crate) fn teamwork_epoch(&self) -> u64 {
-        self.teamwork_epoch.load(std::sync::atomic::Ordering::Acquire)
+        self.teamwork_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// What pack `id` is running now (empty for a pack not moved onto hooks yet).

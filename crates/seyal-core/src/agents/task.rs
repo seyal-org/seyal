@@ -263,12 +263,21 @@ impl Runtime {
                             e.request_id.as_deref() == Some(*request_id)
                                 && e.request_scope.as_deref() == Some(scope.as_str())
                         })
-                        .map(|e| (id.clone(), e.request_fingerprint.clone(), e.admission_pending))
+                        .map(|e| {
+                            (
+                                id.clone(),
+                                e.request_fingerprint.clone(),
+                                e.admission_pending,
+                            )
+                        })
                 })
             });
             if let Some((id, prior_fingerprint, pending)) = prior {
                 if pending {
-                    return Err(err("persistence_unavailable", format!("task {id} admission is still pending durable sync")));
+                    return Err(err(
+                        "persistence_unavailable",
+                        format!("task {id} admission is still pending durable sync"),
+                    ));
                 }
                 if prior_fingerprint.as_deref() != Some(fingerprint.as_str()) {
                     return Err(err(
@@ -294,9 +303,7 @@ impl Runtime {
         let packs_more = shape != Shape::Delegate && ctx["recap"] == true
             || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
             || ctx["files"].as_str().is_some_and(|f| !f.is_empty());
-        if packs_more
-            && !cross_confirmed
-            && !crate::access::current().allows_action("context.pack")
+        if packs_more && !cross_confirmed && !crate::access::current().allows_action("context.pack")
         {
             return Err(err("denied", shape.no_pack_message()));
         }
@@ -714,7 +721,9 @@ impl Runtime {
                 });
                 return Err(err(
                     "persistence_unavailable",
-                    format!("task {id} was not delivered because its complete intent could not be synced: {why}"),
+                    format!(
+                        "task {id} was not delivered because its complete intent could not be synced: {why}"
+                    ),
                 ));
             }
             if !waiting && !no_delivery {
