@@ -2,12 +2,16 @@
 
 use serde_json::{Value, json};
 
+use super::super::reuse;
 use super::draw::Hit;
 use super::rows::{Button, Target};
 use super::{
     App, Overlay, call, current_hosts, flow, focus_pane, read_hosts, read_typed, refused, show,
 };
 use seyal_protocol::ErrorBody;
+
+/// Run by a press alone: for an address as typed, and for an unsaved host.
+const OPEN_TYPED: &str = "remote.open_typed";
 
 /// Which pane a connect asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,10 +38,7 @@ fn placed(app: &App, mut params: Value, how: How) -> Value {
 fn open(app: &mut App, name: &str, params: Value) -> bool {
     match call(app, name, params) {
         Ok(value) => {
-            app.result = None;
-            app.cx_close();
-            app.after_action(name, &value);
-            app.refresh_layout();
+            opened(app, name, &value);
             true
         }
         Err(e) => {
@@ -45,6 +46,14 @@ fn open(app: &mut App, name: &str, params: Value) -> bool {
             false
         }
     }
+}
+
+/// `name` opened or changed a pane: the card closes and the window shows it.
+fn opened(app: &mut App, name: &str, value: &Value) {
+    app.result = None;
+    app.cx_close();
+    app.after_action(name, value);
+    app.refresh_layout();
 }
 
 /// The worker's answer to a Kubernetes pane the card asked for.
@@ -80,9 +89,21 @@ pub(super) fn open_host(app: &mut App, id: &str, how: How) {
     open(app, "remote.open_session", params);
 }
 
-fn open_typed(app: &mut App, params: Value, how: How) {
+/// A remembered host or an alias of the SSH config: a Return goes to the pane that already runs
+/// it, where Core knows one.
+fn open_unsaved(app: &mut App, params: Value, how: How) {
     let params = placed(app, params, how);
-    open(app, "remote.open_typed", params);
+    let name = OPEN_TYPED;
+    let asked = reuse::open_typed(params, how == How::Return, |p| call(app, name, p));
+    match asked {
+        Ok(reuse::Opened::New(value)) => opened(app, name, &value),
+        Ok(reuse::Opened::Existing(panes)) => {
+            if let Some(pane) = recent_pane(app, &panes) {
+                focus_pane(app, &pane);
+            }
+        }
+        Err(e) => refused(app, &e),
+    }
 }
 
 /// `word` as one word of an ssh line, read back exactly.
@@ -139,15 +160,19 @@ pub(super) fn connect(app: &mut App, target: &Target, how: How) {
                 None => open_host(app, id, how),
             }
         }
-        Target::Typed(id) => open_typed(app, json!({"typed_id": id}), how),
-        Target::Connect(text) => open_typed(app, json!({"text": text}), how),
+        Target::Typed(id) => open_unsaved(app, json!({"typed_id": id}), how),
+        // An address run as typed is a connection of its own each time.
+        Target::Connect(text) => {
+            let params = placed(app, json!({"text": text}), how);
+            open(app, OPEN_TYPED, params);
+        }
         // The alias means what it means in the file the row came from.
         Target::Config(alias, file) => {
             let text = match file {
                 Some(file) => format!("ssh -F {} {}", quoted(file), quoted(alias)),
                 None => alias.clone(),
             };
-            open_typed(app, json!({"text": text}), how);
+            open_unsaved(app, json!({"text": text}), how);
         }
         Target::Kube { context, namespace } => {
             let mut params = json!({"context": context});
