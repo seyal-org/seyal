@@ -604,12 +604,18 @@ visibility = "automation"
 row = [{ kind = "agent", rank = 1, title = "Go to Agent", description = "Show the pane where the agent runs." }, { kind = "agent", rank = 2, title = "Show Changes", description = "Open the changed files of the agent's folder.", preset = { panel = "changes" } }]
 
 ["agent.handover"]
-title = "Hand Over to Another Agent…"
-description = "Give a task and notes to another agent."
+title = "Hand Off Work…"
+description = "Give an agent a reviewed task brief in another folder."
 group = "Agents"
 visibility = "advanced"
 form = "ask"
 require = ["to"]
+
+["agent.handover.preview"]
+title = "Preview Hand-off"
+description = "Bind a qualified settled reply and an exact hand-off form to a one-use confirmation."
+group = "Agents"
+visibility = "automation"
 
 ["agent.interrupt"]
 title = "Interrupt Agent"

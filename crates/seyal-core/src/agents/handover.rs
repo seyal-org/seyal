@@ -33,13 +33,37 @@ impl Drop for BareDelivery {
 impl Runtime {
     pub(crate) fn handover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
+            "agent.handover.preview" => self.handover_preview_call(p),
             "agent.handover" => {
-                let from = p["from"]
-                    .as_str()
-                    .map(String::from)
-                    .or_else(|| self.caller_agent().map(|c| c.name))
-                    .unwrap_or_else(|| "client".into());
-                self.with_task_budget("agent.handover", &from, p, || self.x_handover(p))
+                let run = |params: &Value| {
+                    let from = p["from"]
+                        .as_str()
+                        .map(String::from)
+                        .or_else(|| self.caller_agent().map(|c| c.name))
+                        .unwrap_or_else(|| "client".into());
+                    self.with_task_budget("agent.handover", &from, params, || {
+                        self.x_handover(params)
+                    })
+                };
+                if p.get("preview_id").is_some() {
+                    if p["preview_id"].as_str().is_none_or(str::is_empty) {
+                        return Some(Err(crate::runtime::err(
+                            "invalid_params",
+                            "preview_id must be a non-empty string",
+                        )));
+                    }
+                    self.consume_handover_preview(p).and_then(|receipt| {
+                        let mut bound = p.clone();
+                        bound["expected_target_identity"] = json!([
+                            receipt.destination_identity.0,
+                            receipt.destination_identity.1
+                        ]);
+                        bound["expected_source_identity"] = receipt.source_identity;
+                        run(&bound)
+                    })
+                } else {
+                    run(p)
+                }
             }
             "agent.handovers" => self.x_handovers(p),
             "agent.result" => self.x_result(p),
@@ -113,7 +137,9 @@ impl Runtime {
         }
         let mut req = json!({"task": p["task"], "from": from, "context": p["context"],
             "holder": p["holder"], "delivery_timeout_secs": p["delivery_timeout_secs"],
-            "access": p["access"], "share": p["share"], "worktree": p["worktree"]});
+            "access": p["access"], "share": p["share"], "worktree": p["worktree"],
+            "expected_target_identity": p["expected_target_identity"],
+            "expected_source_identity": p["expected_source_identity"]});
         match (p["to"].as_str(), p["new"].is_object()) {
             (Some(to), false) => {
                 if to == from {

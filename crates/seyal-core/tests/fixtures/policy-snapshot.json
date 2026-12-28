@@ -30,6 +30,7 @@
     "agent.grant": "scope=approve effect=authority sens=normal idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "agent.guide": "scope=read effect=observe sens=normal idem=safe cancel=none class=open targets=[] approvable=true schedulable=true family=-",
     "agent.handover": "scope=control effect=execute sens=normal idem=once cancel=deadline class=untargeted targets=[] approvable=true schedulable=true family=-",
+    "agent.handover.preview": "scope=control effect=mutate sens=content idem=once cancel=none class=untargeted targets=[] approvable=false schedulable=false family=-",
     "agent.handovers": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.inbox": "scope=read effect=observe sens=content idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "agent.interrupt": "scope=input effect=input sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
@@ -603,5 +604,5 @@
     "worktree.remove": "scope=control effect=destroy sens=normal idem=once cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-",
     "worktree.repositories": "scope=read effect=observe sens=normal idem=safe cancel=none class=untargeted targets=[] approvable=true schedulable=true family=-"
   },
-  "policy_revision": 27
+  "policy_revision": 28
 }

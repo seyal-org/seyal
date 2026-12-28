@@ -751,6 +751,13 @@ mod tests {
             // every action, plus the curated-only tools (`seyal_run_command`, `seyal_call`)
             ACTIONS.len() + 2
         );
+        assert!(
+            l["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|tool| tool["name"] == "seyal_agent_handover_preview")
+        );
         let r = handle(&json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"agent_list","arguments":{}}}), &mut call).unwrap();
         assert_eq!(r["result"]["isError"], false);
         let r = handle(&json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"session_close","arguments":{"session":"x"}}}), &mut call).unwrap();

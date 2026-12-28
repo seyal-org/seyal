@@ -35,6 +35,7 @@ pub mod discover;
 pub mod dispatch;
 mod drivers;
 mod handover;
+mod handover_preview;
 pub mod identify;
 pub mod integ;
 pub(crate) mod launch;
@@ -96,6 +97,7 @@ pub(crate) const NAMES: &[&str] = &[
     "agent.close",
     "agent.close_impact",
     "agent.handover",
+    "agent.handover.preview",
     "agent.handovers",
     "agent.await",
     "agent.result",

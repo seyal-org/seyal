@@ -25,6 +25,7 @@ pub(super) const EXACT: &[(&str, Owner)] = &[
     ("agent.delegation", Pack("teamwork")),
     ("agent.delegation_result", Pack("teamwork")),
     ("agent.handover", Pack("teamwork")),
+    ("agent.handover.preview", Pack("teamwork")),
     ("agent.handovers", Pack("teamwork")),
     ("agent.result", Pack("teamwork")),
     ("agent.children", Pack("teamwork")),

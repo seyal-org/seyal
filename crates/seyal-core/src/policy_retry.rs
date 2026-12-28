@@ -345,6 +345,7 @@ pub(super) const IDEMPOTENCY: &[(Idempotency, &[&str])] = &[
         Idempotency::Once,
         &[
             "adapter.negotiate",
+            "agent.handover.preview",
             "agent.answer",
             "agent.attach",
             "agent.cancel",
@@ -740,6 +741,7 @@ pub(super) const STOPPED_BY: &[(&str, &[&str])] = &[
 /// Actions with an effect that run to completion once admitted. Observations are not listed: one
 /// without a time limit parameter has nothing to end early.
 pub(super) const RUNS_TO_END: &[&str] = &[
+    "agent.handover.preview",
     "agent.screen_reply_challenge",
     "run.pin",
     "run.prune",

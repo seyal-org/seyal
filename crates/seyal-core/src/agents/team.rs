@@ -236,12 +236,16 @@ pub(crate) struct TeamState {
     pub fan_starts: HashSet<String>,
     /// Folders for which the lead/first-child shared-folder warning was already emitted.
     pub writer_warnings: HashSet<String>,
+    /// Short-lived, one-use person confirmations for cross-folder hand-off previews.
+    pub handover_previews: HashMap<String, super::handover_preview::Preview>,
 }
 
 impl TeamState {
     /// The agent `name` in `session` is gone: its mailbox goes, and the open tasks at either end
     /// of it are marked and named.
     pub(crate) fn agent_closed(&mut self, name: &str, session: &str) -> AgentClosed {
+        self.handover_previews
+            .retain(|_, preview| preview.agent != name || preview.session != session);
         let mut out = AgentClosed::default();
         for (id, t) in self.tasks.iter_mut() {
             let live = LIVE_TASK.contains(&t.status.as_str());

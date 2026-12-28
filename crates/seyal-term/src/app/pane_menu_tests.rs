@@ -208,7 +208,7 @@ fn pane_objective_menu_edits_reads_historical_and_clears_only_its_target() {
 }
 
 #[test]
-fn cross_folder_handoff_prefills_editable_reply_and_reviews_only_selected_content() {
+fn cross_folder_handoff_ignores_unbound_status_text_and_binds_reviewed_content() {
     let (mut app, _) = super::ui_tests::app_with_real_tabs(1);
     let started = app.call("agent.start", json!({"name":"handoff-source","kind":"shell","argv":["/bin/sh","-c","sleep 30"],"placement":"split"}));
     let pane = started["pane"].as_str().unwrap();
@@ -226,7 +226,8 @@ fn cross_folder_handoff_prefills_editable_reply_and_reviews_only_selected_conten
             .find(|field| field.key == "task")
             .unwrap()
             .text,
-        "Please inspect the deployment notes."
+        "",
+        "reported status is not an eligible hand-off reply"
     );
     assert!(matches!(
         form.fields
@@ -236,44 +237,35 @@ fn cross_folder_handoff_prefills_editable_reply_and_reviews_only_selected_conten
             .control,
         form::Control::Folder
     ));
-    let source_cwd = form
-        .preset
-        .get("source_cwd")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_owned();
-    assert!(!source_cwd.is_empty());
+    let target = crate::test_support::unique_dir("handoff-destination");
     form.fields
         .iter_mut()
         .find(|field| field.key == "cwd")
         .unwrap()
-        .text = source_cwd;
-    app.review_handover(&form);
-    assert!(
-        app.confirm.is_none(),
-        "same-folder handoff is refused before review"
-    );
+        .text = target.to_string_lossy().into_owned();
     form.fields
         .iter_mut()
-        .find(|field| field.key == "cwd")
+        .find(|field| field.key == "task")
         .unwrap()
-        .text = "/tmp/review-target".into();
-    form.fields
-        .iter_mut()
-        .find(|field| field.key == "cwd")
-        .unwrap()
-        .text = "/tmp/review-target".into();
+        .text = "Please inspect the selected deployment files.".into();
     form.fields
         .iter_mut()
         .find(|field| field.key == "notes")
         .unwrap()
         .text = "Only this selected note".into();
     app.review_handover(&form);
-    let card = app.confirm.as_ref().expect("explicit review");
+    let card = app.confirm.as_ref().unwrap_or_else(|| {
+        panic!(
+            "explicit review failed: {:?}",
+            app.notices.latest().map(|n| n.text.clone())
+        )
+    });
     assert_eq!(card.action, "agent.handover");
-    assert_eq!(card.params["new"]["cwd"], "/tmp/review-target");
+    assert_eq!(card.params["new"]["cwd"], target.to_string_lossy().as_ref());
+    assert!(card.params["preview_id"].as_str().is_some());
     assert_eq!(card.params["context"]["notes"], "Only this selected note");
     assert_eq!(card.confirm_value, None);
+    crate::test_support::remove_own(target).unwrap();
 }
 
 #[test]
