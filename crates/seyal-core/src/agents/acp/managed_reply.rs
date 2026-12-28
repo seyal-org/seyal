@@ -9,25 +9,38 @@ impl Runtime {
         run_id: &str,
         generation: Option<u64>,
     ) -> Option<(String, u64, bool)> {
-        let agents = self.agents.locked();
-        let agent = agents.values().find(|agent| agent.run.id == run_id)?;
-        let session = agent.session.as_str();
-        let agent_generation = agent.submission_generation;
-        let registry = self.acp.lock().unwrap_or_else(|poison| poison.into_inner());
-        let managed = registry.by_run.get(run_id).filter(|managed| {
-            managed.session == session
-                && managed.generation == agent_generation
-                && generation.is_none_or(|wanted| managed.generation == wanted)
-                && managed.status == super::Status::Settled
-                && managed.stop_reason.as_deref() == Some("end_turn")
-                && !managed.reply.is_empty()
-        })?;
-        Some((
-            managed.reply.clone(),
-            managed.generation,
-            managed.reply_truncated,
-        ))
+        let (reply, generation, truncated) = {
+            let agents = self.agents.locked();
+            let agent = agents.values().find(|agent| agent.run.id == run_id)?;
+            let session = agent.session.as_str();
+            let agent_generation = agent.submission_generation;
+            let registry = self.acp.lock().unwrap_or_else(|poison| poison.into_inner());
+            let managed = registry.by_run.get(run_id).filter(|managed| {
+                managed.session == session
+                    && managed.generation == agent_generation
+                    && generation.is_none_or(|wanted| managed.generation == wanted)
+                    && managed.status == super::Status::Settled
+                    && managed.stop_reason.as_deref() == Some("end_turn")
+                    && !managed.reply.is_empty()
+            })?;
+            (
+                managed.reply.clone(),
+                managed.generation,
+                managed.reply_truncated,
+            )
+        };
+        let (reply, truncated) = scrub_reply(self, &reply, truncated);
+        Some((reply, generation, truncated))
     }
+}
+
+fn scrub_reply(rt: &Runtime, reply: &str, source_truncated: bool) -> (String, bool) {
+    let scrubbed = rt.scrub_text(reply);
+    let truncated = source_truncated || scrubbed.len() > crate::agents_api::REPLY_MAX;
+    (
+        crate::platform::clip(&scrubbed, crate::agents_api::REPLY_MAX),
+        truncated,
+    )
 }
 
 const REPLY_LIMIT: usize = 64 * 1024;
@@ -77,6 +90,23 @@ pub(super) fn append_reply_chunk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn scrub_reply_catches_joined_chunk_literals_and_byte_clamps_unicode() {
+        let rt = Runtime::new();
+        rt.call("privacy.config", json!({"redact":["split-secret"]}))
+            .unwrap();
+        let joined = "before split-".to_owned() + "secret after";
+        let (clean, truncated) = scrub_reply(&rt, &joined, false);
+        assert_eq!(clean, "before *** after");
+        assert!(!truncated);
+
+        let (clean, truncated) = scrub_reply(&rt, &"é".repeat(crate::agents_api::REPLY_MAX), false);
+        assert!(clean.len() <= crate::agents_api::REPLY_MAX);
+        assert!(clean.is_char_boundary(clean.len()));
+        assert!(truncated);
+    }
 
     #[test]
     fn new_message_replaces_reply_and_reused_id_is_rejected() {
