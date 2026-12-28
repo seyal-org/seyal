@@ -16,6 +16,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+mod clearance;
+
+use self::clearance::Clearance;
 use super::history_blocks;
 use super::history_owned::{self, Lines, PRESENTATION};
 use crate::engine::vt::history::{self as cell_history, Span};
@@ -205,7 +208,11 @@ fn history_deleted_through(rt: &Runtime) -> Option<PathBuf> {
 }
 
 fn session_number(session: &str) -> Option<u64> {
-    session.strip_prefix('s')?.parse().ok()
+    let digits = session.strip_prefix('s')?;
+    if digits.starts_with('0') || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
 }
 
 fn deleted_through(rt: &Runtime) -> std::io::Result<u64> {
@@ -233,15 +240,11 @@ struct HistoryWrites {
     handed_off: bool,
     epoch: u64,
     /// Sessions whose history was cleared or deleted, and all up to this number. For its whole
-    /// life such a session is not saved on its own, and a Reconnect carries nothing of it. In
-    /// memory: a pane that can be reconnected never outlives this process.
-    cleared: std::collections::BTreeSet<u64>,
+    /// life such a session is not saved automatically, and a Reconnect carries nothing of it.
+    cleared: Clearance,
     cleared_through: u64,
 }
 
-/// The most cleared sessions remembered one by one; past it, all up to the oldest count as
-/// cleared.
-const MAX_CLEARED: usize = 4096;
 impl HistoryWrites {
     /// Whether the history of `session` was cleared or deleted.
     fn is_gone(&self, session: &str, deleted_through: u64) -> bool {
@@ -249,16 +252,16 @@ impl HistoryWrites {
     }
 
     fn source_gone(&self, source: u64, deleted_through: u64) -> bool {
-        source <= deleted_through.max(self.cleared_through) || self.cleared.contains(&source)
+        source <= deleted_through.max(self.cleared_through) || self.cleared.contains(source)
     }
 
-    fn remember_cleared(&mut self, session: u64) {
-        self.cleared.insert(session);
-        while self.cleared.len() > MAX_CLEARED {
-            if let Some(oldest) = self.cleared.pop_first() {
-                self.cleared_through = self.cleared_through.max(oldest);
-            }
-        }
+    fn remember_cleared(&mut self, session: u64) -> bool {
+        session <= self.cleared_through || self.cleared.insert(session)
+    }
+
+    fn clear_through(&mut self, last: u64) {
+        self.cleared_through = self.cleared_through.max(last);
+        self.cleared.drop_through(self.cleared_through);
     }
 }
 
@@ -298,7 +301,7 @@ impl Runtime {
             .map_err(|e| std::io::Error::other(e.message))?;
         let max_assigned = self.last_assigned_session_id();
         history.epoch = history.epoch.wrapping_add(1);
-        history.cleared_through = history.cleared_through.max(max_assigned);
+        history.clear_through(max_assigned);
         let Some(marker) = history_deleted_through(self) else {
             return Ok(());
         };
@@ -346,27 +349,59 @@ fn masked(line: &str, literals: &[String]) -> String {
 struct Handed {
     cleared: std::collections::BTreeSet<u64>,
     cleared_through: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    cleared_ranges: Option<Vec<[u64; 2]>>,
     /// By session, read one at a time: one that cannot be read concerns that session only.
     others: std::collections::HashMap<String, Value>,
+}
+
+impl Handed {
+    fn clearance(&self) -> Option<Clearance> {
+        if let Some(ranges) = &self.cleared_ranges {
+            return if self.cleared.is_empty() {
+                Clearance::from_ranges(ranges, self.cleared_through)
+            } else {
+                None
+            };
+        }
+        let mut clearance = Clearance::default();
+        for &id in &self.cleared {
+            if id > self.cleared_through && !clearance.insert(id) {
+                return None;
+            }
+        }
+        Some(clearance)
+    }
 }
 
 /// Clearance does not live in the terminal; it passes separately from the marked replay.
 pub(crate) fn history_to_wire(rt: &Runtime) -> Value {
     let history = rt.history.gate.locked();
+    let (cleared, cleared_ranges) = match history.cleared.ids() {
+        Some(ids) => (ids, None),
+        None => (Default::default(), Some(history.cleared.ranges())),
+    };
     json!(Handed {
-        cleared: history.cleared.clone(),
+        cleared,
         cleared_through: history.cleared_through,
+        cleared_ranges,
         others: Default::default(),
     })
 }
 
 /// Development builds used row positions in place of cell owners. A stored position cannot
 /// distinguish an adopted cell from output that repaints it, so it requires a cold restart.
-pub(super) fn supports_handoff_history(message: &Value) -> bool {
-    message["history"].get("others").is_none_or(|entries| {
-        entries
-            .as_object()
-            .is_some_and(|entries| entries.values().all(empty_legacy_blocks))
+pub(super) fn supports_handoff_history(message: &Value, extended: bool) -> bool {
+    let Some(wire) = message.get("history") else {
+        return !extended;
+    };
+    if wire.get("cleared_ranges").is_some() != extended {
+        return false;
+    }
+    Handed::deserialize(wire).is_ok_and(|handed| {
+        handed.cleared_ranges.is_some() == extended
+            && handed.clearance().is_some()
+            && handed.others.values().all(empty_legacy_blocks)
     })
 }
 
@@ -380,16 +415,18 @@ pub(crate) fn history_from_wire(rt: &Runtime, message: &Value, adopted: &[String
     let Some(wire) = message.get("history") else {
         return;
     };
-    let handed = Handed::deserialize(wire).ok();
+    let handed = Handed::deserialize(wire)
+        .ok()
+        .and_then(|handed| handed.clearance().map(|clearance| (handed, clearance)));
     let mut history = rt.history.gate.locked();
-    if let Some(handed) = &handed {
-        history.cleared.extend(&handed.cleared);
-        history.cleared_through = history.cleared_through.max(handed.cleared_through);
-    }
+    let metadata = handed.map(|(handed, clearance)| {
+        history.cleared = clearance;
+        history.cleared_through = handed.cleared_through;
+        handed.others
+    });
     for id in adopted {
-        let unknown = handed.as_ref().is_none_or(|handed| {
-            handed
-                .others
+        let unknown = metadata.as_ref().is_none_or(|entries| {
+            entries
                 .get(id)
                 .is_some_and(|blocks| !empty_legacy_blocks(blocks))
         });
@@ -992,9 +1029,9 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
             };
             let last = rt.last_assigned_session_id();
             let mut history = rt.history.write()?;
-            history.epoch = history.epoch.wrapping_add(1);
             let deleted = if all {
-                history.cleared_through = history.cleared_through.max(last);
+                history.epoch = history.epoch.wrapping_add(1);
+                history.clear_through(last);
                 rt.st.dir.as_ref().map_or(Ok(0), |dir| {
                     remove_snapshots(&dir.join("more").join("history"))
                 })
@@ -1002,9 +1039,15 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                 let session = named.unwrap_or_default();
                 let file = hist_file(rt, &session)?;
                 // Only an id that was given out is remembered.
-                if let Some(id) = session_number(&session).filter(|&id| id >= 1 && id <= last) {
-                    history.remember_cleared(id);
+                if let Some(id) = session_number(&session).filter(|&id| id <= last)
+                    && !history.remember_cleared(id)
+                {
+                    return Err(err(
+                        "too_large",
+                        "too many separate history clears to track in this service run",
+                    ));
                 }
+                history.epoch = history.epoch.wrapping_add(1);
                 remove_snapshot(&file)
             }
             .map_err(|e| err("io", e.to_string()))?;

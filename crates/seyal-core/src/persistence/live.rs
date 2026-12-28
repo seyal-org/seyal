@@ -35,8 +35,10 @@ use crate::{
 };
 
 const SCHEMA: &str = "seyal.handoff.live/1";
-// A predecessor with marked cells needs a successor that can keep their owners.
+// Marked cells or history clears need a successor that understands history ownership.
 const HISTORY_SCHEMA: &str = "seyal.handoff.live/2";
+// A long run of exact history clears may require the compressed range format.
+const CLEARANCE_SCHEMA: &str = "seyal.handoff.live/3";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);
@@ -345,18 +347,12 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     if crate::peer::peer_uid_of(&conn) != Some(crate::platform::sys::uid()) {
         return Err(abort(&mut child, "handoff peer is another user".into()));
     }
-    let schema = if sessions
-        .iter()
-        .any(|session| session["history_replay"].is_string())
-    {
-        HISTORY_SCHEMA
-    } else {
-        SCHEMA
-    };
+    let history = super::restore::history_to_wire(rt);
+    let schema = handoff_schema(&sessions, &history);
     let body = serde_json::to_vec(
         &json!({"schema": schema, "daemon": {"version": env!("CARGO_PKG_VERSION"),
         "protocol": crate::proto::VERSION, "pid": std::process::id()}, "sessions": sessions,
-        "history": crate::persistence::restore::history_to_wire(rt)}),
+        "history": history}),
     )
     .map_err(|e| bad(e.to_string()))?;
     let go: Result<(), String> = (|| {
@@ -421,12 +417,31 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     )
 }
 
-/// A successor only takes over from a predecessor speaking the same wire protocol; anything
+fn handoff_schema(sessions: &[Value], history: &Value) -> &'static str {
+    if history.get("cleared_ranges").is_some() {
+        CLEARANCE_SCHEMA
+    } else if history["cleared_through"].as_u64().is_some_and(|id| id > 0)
+        || history["cleared"]
+            .as_array()
+            .is_some_and(|ids| !ids.is_empty())
+        || sessions
+            .iter()
+            .any(|session| session["history_replay"].is_string())
+    {
+        HISTORY_SCHEMA
+    } else {
+        SCHEMA
+    }
+}
+
+/// A successor only takes over from a predecessor speaking a supported wire protocol; anything
 /// else is refused so the predecessor keeps serving (and a cold restart stays the fallback).
 pub fn check_compat(msg: &Value) -> Result<(), String> {
-    if msg["schema"] != SCHEMA && msg["schema"] != HISTORY_SCHEMA {
-        return Err(format!("unsupported handoff schema {}", msg["schema"]));
-    }
+    let extended = match msg["schema"].as_str() {
+        Some(SCHEMA | HISTORY_SCHEMA) => false,
+        Some(CLEARANCE_SCHEMA) => true,
+        _ => return Err(format!("unsupported handoff schema {}", msg["schema"])),
+    };
     let theirs = msg["daemon"]["protocol"].as_u64();
     if theirs != Some(u64::from(crate::proto::VERSION)) {
         return Err(format!(
@@ -434,7 +449,7 @@ pub fn check_compat(msg: &Value) -> Result<(), String> {
             crate::proto::VERSION
         ));
     }
-    if !super::restore::supports_handoff_history(msg) {
+    if !super::restore::supports_handoff_history(msg, extended) {
         return Err("this history format needs a cold restart".into());
     }
     Ok(())
@@ -609,6 +624,43 @@ impl Runtime {
 #[cfg(test)]
 mod endpoint_tests {
     use super::*;
+
+    #[test]
+    fn history_clears_require_a_compatible_successor_even_without_marked_cells() {
+        let empty = json!({"cleared": [], "cleared_through": 0, "others": {}});
+        let named = json!({"cleared": [2], "cleared_through": 0, "others": {}});
+        let all = json!({"cleared": [], "cleared_through": 2, "others": {}});
+        let extended = json!({"cleared": [], "cleared_through": 0,
+            "cleared_ranges": [[2, 4098]], "others": {}});
+
+        assert_eq!(handoff_schema(&[], &empty), SCHEMA);
+        assert_eq!(handoff_schema(&[], &named), HISTORY_SCHEMA);
+        assert_eq!(handoff_schema(&[], &all), HISTORY_SCHEMA);
+        assert_eq!(handoff_schema(&[], &extended), CLEARANCE_SCHEMA);
+        assert_eq!(
+            handoff_schema(&[json!({"history_replay": ""})], &empty),
+            HISTORY_SCHEMA
+        );
+
+        for history in [empty, named, all, extended.clone()] {
+            let schema = handoff_schema(&[], &history);
+            check_compat(&json!({"schema": schema, "daemon": {"protocol": crate::proto::VERSION}, "history": history})).unwrap();
+        }
+        for (schema, history) in [
+            (HISTORY_SCHEMA, extended),
+            (
+                CLEARANCE_SCHEMA,
+                json!({"cleared": [], "cleared_through": 0, "others": {}}),
+            ),
+            (
+                CLEARANCE_SCHEMA,
+                json!({"cleared": [], "cleared_through": 0,
+                "cleared_ranges": [[2, 4098], [4098, 4099]], "others": {}}),
+            ),
+        ] {
+            assert!(check_compat(&json!({"schema": schema, "daemon": {"protocol": crate::proto::VERSION}, "history": history})).is_err());
+        }
+    }
 
     fn meta(endpoint: Value, host: Option<&str>) -> SessMeta {
         let mut s = json!({"session": "s1", "endpoint": endpoint});

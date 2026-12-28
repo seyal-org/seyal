@@ -5,6 +5,61 @@ const OLD: &[u8] = br#"{"schema":1,"lines":["predecessor"]}"#;
 const NEW: &[u8] = br#"{"schema":1,"lines":["successor"]}"#;
 
 #[test]
+fn a_full_clearance_table_preserves_the_snapshot_when_a_new_range_is_refused() {
+    let state = crate::test_support::unique_dir("history-clear-limit").join("layout.json");
+    let rt = Runtime::try_with_state(Some(state)).unwrap();
+    for _ in 0..8195 {
+        rt.reserve_session_id().expect("fixture session id");
+    }
+    let clear = |n| {
+        rt.call(
+            "history.clear",
+            json!({"session": format!("s{n}"), "confirm": "clear"}),
+        )
+    };
+    for n in (2..=8192).step_by(2) {
+        assert_eq!(clear(n).unwrap()["deleted"], 0);
+    }
+    let separate = hist_file(&rt, "s8193").unwrap();
+    std::fs::create_dir_all(separate.parent().unwrap()).unwrap();
+    std::fs::write(&separate, NEW).unwrap();
+
+    let isolated = hist_file(&rt, "s8195").unwrap();
+    std::fs::write(&isolated, NEW).unwrap();
+    let epoch = rt.history.gate.locked().epoch;
+    assert_eq!(clear(8195).unwrap_err().code, "too_large");
+    assert_eq!(rt.history.gate.locked().epoch, epoch);
+    assert_eq!(std::fs::read(&isolated).unwrap(), NEW);
+    assert!(!rt.history.gate.locked().source_gone(8195, 0));
+
+    let already = hist_file(&rt, "s2").unwrap();
+    std::fs::write(&already, NEW).unwrap();
+    assert_eq!(clear(2).unwrap()["deleted"], 1);
+    assert_eq!(clear(8193).unwrap()["deleted"], 1);
+    assert_eq!(clear(3).unwrap()["deleted"], 0);
+    assert_eq!(clear(8195).unwrap()["deleted"], 1);
+    let history = rt.history.gate.locked();
+    assert!(!history.source_gone(1, 0));
+    assert!(history.source_gone(2, 0));
+    assert!(history.source_gone(8193, 0));
+    assert!(!history.source_gone(8194, 0));
+}
+
+#[test]
+fn a_noncanonical_history_filename_cannot_clear_the_canonical_session() {
+    let state = crate::test_support::unique_dir("history-clear-canonical").join("layout.json");
+    let rt = Runtime::try_with_state(Some(state)).unwrap();
+    let id = rt.reserve_session_id().expect("fixture session id");
+    let alternate = format!("s0{}", id.strip_prefix('s').unwrap());
+    rt.call(
+        "history.clear",
+        json!({"session": alternate, "confirm": "clear"}),
+    )
+    .unwrap();
+    assert!(!rt.history.gate.locked().is_gone(&id, 0));
+}
+
+#[test]
 fn history_clear_reports_disk_failures_and_can_be_retried() {
     let state = crate::test_support::unique_dir("history-clear-io").join("layout.json");
     let rt = Runtime::try_with_state(Some(state)).unwrap();

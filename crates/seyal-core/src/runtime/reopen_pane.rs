@@ -1151,6 +1151,26 @@ mod tests {
             assert_eq!(e.r.history.cleared_len(), 1);
         }
 
+        #[test]
+        fn clearing_many_newer_sessions_preserves_an_older_panes_history() {
+            let mut e = ended("many-named-clears", "echo original-pane-output");
+            e.history_on();
+            assert!(
+                e.r.call("history.get", json!({"session": e.session}))
+                    .is_err()
+            );
+            for _ in 0..4_097 {
+                let id = e.r.reserve_session_id().expect("fixture session id");
+                e.clear(&id);
+            }
+
+            e.hand_off(|history| history);
+            crate::persistence::restore::save_all(&e.r);
+            assert!(e.saved_of(&e.session).contains("original-pane-output"));
+            let (shown, text) = e.reopen();
+            assert!(shown > 0 && text.contains("original-pane-output"));
+        }
+
         /// M3: what a live handoff passes on is enough, and no more than the screens.
         #[test]
         fn a_successor_process_holds_the_same_lines_back() {
