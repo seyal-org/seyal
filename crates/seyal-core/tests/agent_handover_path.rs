@@ -253,7 +253,7 @@ fn the_inferred_result_prefers_the_hook_reply_and_never_reads_a_later_turn() {
     let t2 = ok(
         &r,
         "agent.task",
-        json!({"from": "boss", "to": "worker", "task": "second job"}),
+        json!({"from": "boss", "to": "worker", "task": "second job", "share": true}),
     );
     delivered(&r, &t2["task"]);
     let v = ok(&r, "agent.get", json!({"agent": "worker"}));
