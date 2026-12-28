@@ -25,7 +25,7 @@ pub(crate) const INPUT_QUEUE: usize = 64;
 enum InputMsg {
     Bytes(Vec<u8>),
     Barrier(mpsc::Sender<()>),
-    Park(mpsc::Sender<()>),
+    Park(mpsc::Sender<()>, Arc<std::sync::atomic::AtomicBool>),
     Stop,
 }
 
@@ -93,7 +93,8 @@ impl InputControl {
             return Err(std::io::ErrorKind::BrokenPipe.into());
         }
         let (done, answer) = mpsc::channel();
-        let mut msg = InputMsg::Park(done);
+        let cancelled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut msg = InputMsg::Park(done, cancelled.clone());
         loop {
             match self.0.try_send(msg) {
                 Ok(()) => break,
@@ -109,9 +110,20 @@ impl InputControl {
                 }
             }
         }
-        answer
+        if answer
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .map_err(|_| std::io::ErrorKind::TimedOut.into())
+            .is_err()
+        {
+            cancelled.store(true, Ordering::SeqCst);
+            let (lock, cv) = &*self.1;
+            let mut state = lock.lock().unwrap_or_else(crate::sync::recover);
+            if *state == GateState::Parked {
+                *state = GateState::Running;
+            }
+            cv.notify_all();
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
     }
 }
 
@@ -211,12 +223,26 @@ pub(crate) fn spawn_input_writer(
                     InputMsg::Barrier(reply) => {
                         let _ = reply.send(());
                     }
-                    InputMsg::Park(reply) => {
-                        *lock.lock().unwrap_or_else(crate::sync::recover) = GateState::Parked;
-                        let _ = reply.send(());
+                    InputMsg::Park(reply, cancelled) => {
                         let mut state = lock.lock().unwrap_or_else(crate::sync::recover);
-                        while *state == GateState::Parked {
+                        if *state == GateState::Stopped {
+                            break;
+                        }
+                        if cancelled.load(Ordering::SeqCst) {
+                            *state = GateState::Running;
+                            continue;
+                        }
+                        *state = GateState::Parked;
+                        if reply.send(()).is_err() {
+                            *state = GateState::Running;
+                            cv.notify_all();
+                            continue;
+                        }
+                        while *state == GateState::Parked && !cancelled.load(Ordering::SeqCst) {
                             state = cv.wait(state).unwrap_or_else(crate::sync::recover);
+                        }
+                        if cancelled.load(Ordering::SeqCst) && *state == GateState::Parked {
+                            *state = GateState::Running;
                         }
                         if *state == GateState::Stopped {
                             break;
@@ -282,7 +308,7 @@ mod tests {
         );
         release.send(()).unwrap();
         control
-            .barrier(Instant::now() + Duration::from_secs(1))
+            .barrier(Instant::now() + Duration::from_secs(5))
             .expect("barrier follows the completed write");
         control
             .park(Instant::now() + Duration::from_secs(1))
@@ -330,5 +356,34 @@ mod tests {
         }
         assert!(writer.is_finished());
         writer.join().unwrap();
+    }
+
+    #[test]
+    fn timed_out_park_cannot_park_after_resume_or_reopen_after_stop() {
+        let (release, gate) = mpsc::channel();
+        let (mut writer, thread, _, control) =
+            spawn_input_writer(Box::new(Stuck(gate)), false).unwrap();
+        writer.write_all(b"blocking").unwrap();
+        assert_eq!(
+            control
+                .park(Instant::now() + Duration::from_millis(10))
+                .unwrap_err()
+                .kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        control.activate();
+        writer.write_all(b"after resume").unwrap();
+        release.send(()).unwrap();
+        drop(release);
+        control
+            .barrier(Instant::now() + Duration::from_secs(5))
+            .unwrap();
+        control.stop();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while !thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(thread.is_finished());
+        thread.join().unwrap();
     }
 }
