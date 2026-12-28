@@ -833,6 +833,23 @@ pub(crate) fn next_submission_generation() -> Option<u64> {
         .map(|n| n + 1)
 }
 
+/// Raise this process's generation source past a live-handoff receipt. The generation on the
+/// restored agent remains unchanged so its current submission identity is still exact.
+pub(crate) fn observe_submission_generation(high_water: u64) -> Result<(), ()> {
+    use std::sync::atomic::Ordering::Relaxed;
+    if high_water == u64::MAX {
+        return Err(());
+    }
+    SUBMISSION_GENERATION.fetch_max(high_water, Relaxed);
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) fn submission_generation_high_water() -> u64 {
+    use std::sync::atomic::Ordering::Relaxed;
+    SUBMISSION_GENERATION.load(Relaxed)
+}
+
 impl Agent {
     pub(crate) fn retain_ambiguous_approval(&mut self) {
         if self.approval_guard.is_some_and(|guard| guard.ambiguous) {

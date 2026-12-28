@@ -1,0 +1,516 @@
+//! Private agent identity and report receipt carried with a live PTY handoff.
+//!
+//! Only an explicitly launched, persistent agent on a stable observed idle screen may cross this
+//! boundary. The PTY handoff owns the session descriptor; this module binds the agent record to
+//! that exact accepted session and preserves the report channel's sequence/cursor.
+
+use std::{collections::HashSet, sync::Arc, time::Instant};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    agent::{Agent, Lifetime, State},
+    proto::ErrorBody,
+    runtime::{Runtime, err},
+    sync::LockExt,
+};
+
+/// Version is carried by the enclosing live-handoff schema. This value travels only over its
+/// owner-only local socket; `agent_token` is the agent report credential, never a pane grant.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LiveAgentAdoption {
+    agents: Vec<AdoptedAgent>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct AdoptedAgent {
+    name: String,
+    kind: String,
+    session: String,
+    pane: Option<String>,
+    parent: Option<String>,
+    role: Option<String>,
+    lifetime: Lifetime,
+    child_pid: u32,
+    agent_token: String,
+    submission_generation: u64,
+    submission_seq: u64,
+    report_seq: u64,
+    report_append_seq: u64,
+    report_offset: u64,
+    report_file_epoch: u64,
+    report_file_disabled: bool,
+    report_done: bool,
+    control_seq: u64,
+    turn: Option<String>,
+}
+
+/// Snapshot agent identities only for the exact sessions the predecessor is offering. A session
+/// that does not contain a known agent is ordinary terminal state and is omitted. An agent that
+/// is present but cannot be proven safe makes the handoff fail closed.
+pub(crate) fn snapshot_for_sessions(
+    rt: &Arc<Runtime>,
+    offered_sessions: &[String],
+) -> Result<LiveAgentAdoption, ErrorBody> {
+    let offered: HashSet<&str> = offered_sessions.iter().map(String::as_str).collect();
+    if offered.len() != offered_sessions.len() || offered.iter().any(|id| id.is_empty()) {
+        return Err(err("handoff_failed", "invalid offered session identities"));
+    }
+
+    let candidates = {
+        let agents = rt.agents.locked();
+        let inner = rt.ext.inner.locked();
+        let mut candidates = Vec::new();
+        for agent in agents.values().filter(|agent| offered.contains(agent.session.as_str())) {
+            if agent.discovered_pgid.is_some() || agent.lifetime != Lifetime::Persistent {
+                return Err(err(
+                    "handoff_failed",
+                    "a discovered or non-persistent agent cannot be adopted",
+                ));
+            }
+            let per = inner
+                .per
+                .get(&agent.name)
+                .filter(|per| per.session == agent.session)
+                .ok_or_else(|| err("handoff_failed", "agent report identity is unavailable"))?;
+            if per.holder.is_some()
+                || per.token.len() != 32
+                || !per.token.bytes().all(|b| b.is_ascii_hexdigit())
+                || per.child_pid.is_none()
+                || per.report_path.is_none()
+                || per.control_path.is_none()
+            {
+                return Err(err(
+                    "handoff_failed",
+                    "agent report identity is held or incomplete",
+                ));
+            }
+            candidates.push((
+                agent.name.clone(),
+                agent.kind.clone(),
+                agent.session.clone(),
+                agent.pane.clone(),
+                agent.parent.clone(),
+                agent.role.clone(),
+                agent.lifetime,
+                agent.submission_generation,
+                agent.submission_seq,
+                per.child_pid.expect("checked above"),
+                per.token.clone(),
+                per.report_seq,
+                per.report_append_seq,
+                per.report_offset,
+                per.report_file_epoch,
+                per.report_file_disabled,
+                per.report_done,
+                per.control_seq,
+                per.turn.clone(),
+            ));
+        }
+        candidates
+    };
+
+    let mut records = Vec::with_capacity(candidates.len());
+    for (
+        name,
+        kind,
+        session,
+        pane,
+        parent,
+        role,
+        lifetime,
+        submission_generation,
+        submission_seq,
+        child_pid,
+        agent_token,
+        report_seq,
+        report_append_seq,
+        report_offset,
+        report_file_epoch,
+        report_file_disabled,
+        report_done,
+        control_seq,
+        turn,
+    ) in candidates
+    {
+        let live = rt
+            .get(&session)
+            .map_err(|_| err("handoff_failed", "agent session is unavailable"))?;
+        let (process_pid, _) = live.pids();
+        if live.has_exited() || process_pid != Some(child_pid) {
+            return Err(err(
+                "handoff_failed",
+                "agent process identity is no longer the launched process",
+            ));
+        }
+        let view = rt
+            .clone()
+            .x_view(&name)
+            .map_err(|_| err("handoff_failed", "agent state could not be verified"))?;
+        if view["session"].as_str() != Some(&session)
+            || view["kind"].as_str() != Some(&kind)
+            || view["pane"].as_str() != pane.as_deref()
+            || view["state"] != "idle"
+            || view["source"] != "observed"
+            || view["lifecycle_state"] != "idle"
+            || view["lifecycle_source"] != "observed"
+            || view["process"]["exited"] != false
+            || view["approval_pending"] != false
+            || view["person_draft"] != false
+        {
+            return Err(err(
+                "handoff_failed",
+                "agent is not at a verified, unblocked idle prompt",
+            ));
+        }
+        // The screen sample is taken without either identity lock. Confirm that its occupant and
+        // report high-water still match the receipt we captured before sampling.
+        let unchanged = {
+            let agents = rt.agents.locked();
+            let inner = rt.ext.inner.locked();
+            agents.get(&name).is_some_and(|agent| {
+                agent.session == session
+                    && agent.kind == kind
+                    && agent.pane == pane
+                    && agent.parent == parent
+                    && agent.role == role
+                    && agent.lifetime == lifetime
+                    && agent.discovered_pgid.is_none()
+                    && agent.submission_generation == submission_generation
+                    && agent.submission_seq == submission_seq
+            }) && inner.per.get(&name).is_some_and(|per| {
+                per.session == session
+                    && per.holder.is_none()
+                    && per.child_pid == Some(child_pid)
+                    && per.token == agent_token
+                    && per.report_seq == report_seq
+                    && per.report_append_seq == report_append_seq
+                    && per.report_offset == report_offset
+                    && per.report_file_epoch == report_file_epoch
+                    && per.report_file_disabled == report_file_disabled
+                    && per.report_done == report_done
+                    && per.control_seq == control_seq
+                    && per.turn == turn
+            })
+        };
+        if !unchanged {
+            return Err(err(
+                "handoff_failed",
+                "agent identity changed while its idle screen was checked",
+            ));
+        }
+        records.push(AdoptedAgent {
+            name,
+            kind,
+            session,
+            pane,
+            parent,
+            role,
+            lifetime,
+            child_pid,
+            agent_token,
+            submission_generation,
+            submission_seq,
+            report_seq,
+            report_append_seq,
+            report_offset,
+            report_file_epoch,
+            report_file_disabled,
+            report_done,
+            control_seq,
+            turn,
+        });
+    }
+    Ok(LiveAgentAdoption { agents: records })
+}
+
+/// Restore the receipt only after the PTY receiver confirms these exact sessions were accepted.
+/// Validation finishes before the first record is inserted, so a malformed handoff cannot leave
+/// a partial agent table behind.
+pub(crate) fn restore_for_accepted_sessions(
+    rt: &Runtime,
+    adoption: LiveAgentAdoption,
+    accepted_sessions: &[String],
+) -> Result<(), ErrorBody> {
+    let accepted: HashSet<&str> = accepted_sessions.iter().map(String::as_str).collect();
+    if accepted.len() != accepted_sessions.len() {
+        return Err(err("handoff_failed", "duplicate accepted session identities"));
+    }
+    let mut names = HashSet::new();
+    let mut sessions = HashSet::new();
+    let mut restored = Vec::with_capacity(adoption.agents.len());
+    for record in adoption.agents {
+        if !names.insert(record.name.clone())
+            || !sessions.insert(record.session.clone())
+            || !accepted.contains(record.session.as_str())
+            || !crate::agent::valid_name(&record.name)
+            || record.kind.trim().is_empty()
+            || record.lifetime != Lifetime::Persistent
+            || record.child_pid <= 1
+            || record.submission_generation == u64::MAX
+            || record.agent_token.len() != 32
+            || !record.agent_token.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return Err(err("handoff_failed", "agent adoption receipt is invalid"));
+        }
+        let session = rt
+            .get(&record.session)
+            .map_err(|_| err("handoff_failed", "accepted agent session is missing"))?;
+        let (pid, _) = session.pids();
+        if session.has_exited() || pid != Some(record.child_pid) {
+            return Err(err(
+                "handoff_failed",
+                "accepted agent session no longer matches its launched process",
+            ));
+        }
+        let report_dir = rt
+            .st
+            .dir
+            .as_deref()
+            .map(|dir| dir.join(super::REPORT_DIR))
+            .ok_or_else(|| err("handoff_failed", "agent report directory is unavailable"))?;
+        if !crate::platform::private_dir_ok(&report_dir) {
+            return Err(err("handoff_failed", "agent report directory is not private"));
+        }
+        let prefix = format!("{}-{}", record.name, &record.agent_token[..8]);
+        restored.push((record, report_dir.join(format!("{prefix}.rep")), report_dir.join(format!("{prefix}.ctl"))));
+    }
+
+    let now = Instant::now();
+    let max_generation = restored
+        .iter()
+        .map(|(record, _, _)| record.submission_generation)
+        .max()
+        .unwrap_or(0);
+    crate::agent::observe_submission_generation(max_generation)
+        .map_err(|_| err("handoff_failed", "agent submission generation is exhausted"))?;
+
+    let mut agents = rt.agents.locked();
+    let mut inner = rt.ext.inner.locked();
+    if restored.iter().any(|(record, _, _)| {
+        agents.contains_key(&record.name) || inner.per.contains_key(&record.name)
+    }) {
+        return Err(err("handoff_failed", "agent name became occupied during adoption"));
+    }
+    for (record, report_path, control_path) in restored {
+        let name = record.name.clone();
+        let session = record.session.clone();
+        agents.insert(
+            name.clone(),
+            Agent {
+                name: record.name,
+                kind: record.kind,
+                pane: record.pane,
+                session: session.clone(),
+                discovered_pgid: None,
+                parent: record.parent,
+                role: record.role,
+                lifetime: record.lifetime,
+                report: None,
+                approval_guard: None,
+                submission_generation: record.submission_generation,
+                report_generation: record.submission_generation,
+                submission_report: None,
+                submission_seq: record.submission_seq,
+                awaiting_reported_idle: false,
+                reported_work: None,
+                completion_emitted: false,
+                turn_record: Default::default(),
+                conversation: Default::default(),
+                provider_session: None,
+                transcript: None,
+                created: now,
+                state_since: now,
+                observed_work_ended: None,
+                last_state: State::Idle,
+                last_display_state: State::Idle,
+                last_wait: None,
+                wait_since: now,
+            },
+        );
+        let per = inner
+            .per
+            .entry(name)
+            .or_insert_with(|| super::Per::new(&session));
+        *per = super::Per::new(&session);
+        per.child_pid = Some(record.child_pid);
+        per.token = record.agent_token;
+        per.report_path = Some(report_path);
+        per.control_path = Some(control_path);
+        per.report_seq = record.report_seq;
+        per.report_append_seq = record.report_append_seq;
+        per.report_offset = record.report_offset;
+        per.report_file_epoch = record.report_file_epoch;
+        per.report_file_disabled = record.report_file_disabled;
+        per.report_done = record.report_done;
+        per.control_seq = record.control_seq;
+        per.turn = record.turn;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::{
+        os::{unix::fs::PermissionsExt, unix::process::CommandExt},
+        path::PathBuf,
+        process::{Child, Command},
+        thread,
+        time::Duration,
+    };
+
+    struct TestDir(PathBuf);
+
+    impl TestDir {
+        fn new() -> Self {
+            static NEXT: std::sync::atomic::AtomicU64 =
+                std::sync::atomic::AtomicU64::new(0);
+            let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "seyal-agent-adoption-{}-{id}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&path).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            Self(path)
+        }
+    }
+
+    impl Drop for TestDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn until<T>(mut f: impl FnMut() -> Option<T>) -> T {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if let Some(value) = f() {
+                return value;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+        panic!("timed out waiting for agent screen");
+    }
+
+    fn worker() -> Child {
+        Command::new("sleep")
+            .arg("60")
+            .process_group(0)
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn snapshot_carries_only_an_explicit_worker_at_observed_idle() {
+        let rt = Runtime::new();
+        let started = rt
+            .call(
+                "agent.start",
+                json!({
+                    "name":"adopted", "kind":"generic",
+                    "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"]
+                }),
+            )
+            .unwrap();
+        let session = started["session"].as_str().unwrap().to_owned();
+        until(|| {
+            let view = rt.call("agent.get", json!({"agent":"adopted"})).ok()?;
+            (view["state"] == "idle" && view["source"] == "observed").then_some(())
+        });
+
+        let receipt = snapshot_for_sessions(&rt, std::slice::from_ref(&session)).unwrap();
+        assert_eq!(receipt.agents.len(), 1);
+        assert_eq!(receipt.agents[0].name, "adopted");
+        assert_eq!(receipt.agents[0].session, session);
+        assert!(receipt.agents[0].child_pid > 1);
+        assert_eq!(receipt.agents[0].lifetime, Lifetime::Persistent);
+        let encoded = serde_json::to_value(&receipt).unwrap();
+        assert!(encoded["agents"][0]["agent_token"].as_str().is_some());
+        let decoded: LiveAgentAdoption = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded.agents.len(), 1);
+    }
+
+    #[test]
+    fn restore_requires_the_exact_accepted_live_process_and_advances_generation_floor() {
+        let root = TestDir::new();
+        let report_dir = root.0.join(super::super::REPORT_DIR);
+        std::fs::create_dir(&report_dir).unwrap();
+        std::fs::set_permissions(&report_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let rt = Runtime::with_state(Some(root.0.join("layout.json")));
+        let mut child = worker();
+        let pid = child.id();
+        let (peer, _keep_peer) = std::os::unix::net::UnixStream::pair().unwrap();
+        rt.adopt_session(
+            "adopt-session",
+            peer.into(),
+            i32::try_from(pid).unwrap(),
+            80,
+            24,
+            b"",
+            false,
+            crate::runtime::state::SessMeta::default(),
+        )
+        .unwrap();
+        let receipt = LiveAgentAdoption {
+            agents: vec![AdoptedAgent {
+                name: "adopted".into(),
+                kind: "generic".into(),
+                session: "adopt-session".into(),
+                pane: None,
+                parent: None,
+                role: None,
+                lifetime: Lifetime::Persistent,
+                child_pid: pid,
+                agent_token: "a".repeat(32),
+                submission_generation: 810,
+                submission_seq: 4,
+                report_seq: 12,
+                report_append_seq: 19,
+                report_offset: 207,
+                report_file_epoch: 2,
+                report_file_disabled: false,
+                report_done: false,
+                control_seq: 3,
+                turn: Some("turn-a".into()),
+            }],
+        };
+        let wrong_sessions = vec!["some-other-session".to_string()];
+        assert!(restore_for_accepted_sessions(&rt, receipt.clone(), &wrong_sessions).is_err());
+        assert!(rt.agents.locked().is_empty());
+        restore_for_accepted_sessions(&rt, receipt, &["adopt-session".into()]).unwrap();
+        let agents = rt.agents.locked();
+        let agent = agents.get("adopted").unwrap();
+        assert_eq!(agent.session, "adopt-session");
+        assert_eq!(agent.submission_generation, 810);
+        assert_eq!(agent.submission_seq, 4);
+        drop(agents);
+        let next = crate::agent::next_submission_generation().unwrap();
+        assert!(next > 810);
+        assert!(crate::agent::submission_generation_high_water() >= next);
+        let old_stamp = crate::agent::Submission {
+            session: "adopt-session".into(),
+            generation: 810,
+        };
+        let mut agents = rt.agents.locked();
+        let agent = agents.get_mut("adopted").unwrap();
+        assert!(agent.matches_submission(&old_stamp));
+        agent.submission_generation = next;
+        assert!(!agent.matches_submission(&old_stamp));
+        drop(agents);
+        let inner = rt.ext.inner.locked();
+        let per = inner.per.get("adopted").unwrap();
+        assert_eq!(per.report_seq, 12);
+        assert_eq!(per.report_append_seq, 19);
+        assert_eq!(per.report_offset, 207);
+        assert_eq!(per.report_file_epoch, 2);
+        assert_eq!(per.control_seq, 3);
+        drop(inner);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
