@@ -621,6 +621,7 @@ fn a_pane_that_leaves_the_scope_ends_its_open_segment_as_unknown_once() {
 fn agent_named(name: &str, pane: &str, session: &str) -> crate::agent::Agent {
     let now = std::time::Instant::now();
     crate::agent::Agent {
+        run: crate::agents::runs::Identity::observed(),
         name: name.into(),
         kind: "test".into(),
         pane: Some(pane.into()),

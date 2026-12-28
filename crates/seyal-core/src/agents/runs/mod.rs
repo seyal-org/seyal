@@ -1,0 +1,66 @@
+//! A Core run is one occupancy. Names, foreground groups and provider handles may all be reused.
+//! Only Core creates this identity. Supplying it to a report narrows its target, never its checks.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Identity {
+    pub id: String,
+    pub parent: Option<String>,
+    pub root: String,
+}
+
+pub(crate) fn valid_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+}
+
+impl Identity {
+    pub(crate) fn new(id: String, parent: Option<&Self>) -> Self {
+        Self {
+            parent: parent.map(|p| p.id.clone()),
+            root: parent.map_or_else(|| id.clone(), |p| p.root.clone()),
+            id,
+        }
+    }
+
+    /// An observed or pane-reported occupancy may already be live when randomness fails.
+    /// Still protect its approvals. This fallback is an identifier, never an access token.
+    pub(crate) fn observed() -> Self {
+        let id = crate::private::random_hex(16).unwrap_or_else(|_| {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static NEXT: AtomicU64 = AtomicU64::new(0);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos();
+            let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
+            super::sha_hex(&[&format!("{}-{now}-{nonce}", std::process::id())])[..32].to_owned()
+        });
+        Self::new(id, None)
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        valid_id(&self.id)
+            && valid_id(&self.root)
+            && match &self.parent {
+                None => self.root == self.id,
+                Some(parent) => valid_id(parent) && *parent != self.id && self.root != self.id,
+            }
+    }
+}
+
+/// Only the scoped Core launch environment supplies this id, never a field from an action.
+pub(crate) fn launching_id() -> Result<String, crate::proto::ErrorBody> {
+    if let Some((_, id)) = super::spawn_env()
+        .into_iter()
+        .find(|(key, _)| key == "SEYAL_RUN")
+    {
+        return Ok(id);
+    }
+    crate::private::random_hex(16)
+        .map_err(|_| crate::runtime::err("internal", "cannot reserve a run identity"))
+}

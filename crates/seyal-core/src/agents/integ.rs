@@ -1141,6 +1141,7 @@ mod occupant_tests {
     fn record(name: &str, session: &str) -> crate::agent::Agent {
         let now = std::time::Instant::now();
         crate::agent::Agent {
+            run: crate::agents::runs::Identity::observed(),
             name: name.into(),
             kind: "x".into(),
             pane: None,
