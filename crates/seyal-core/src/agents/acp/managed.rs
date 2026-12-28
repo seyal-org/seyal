@@ -24,12 +24,14 @@ impl Status {
         match self { Self::Starting=>"starting",Self::Idle=>"idle",Self::Working=>"working",Self::Blocked=>"blocked",Self::Settled=>"settled",Self::CancelRequested=>"cancel_requested",Self::Cancelled=>"cancelled",Self::Refused=>"refused",Self::AdapterError=>"adapter_error",Self::Closed=>"closed" }
     }
     fn terminal(self) -> bool { matches!(self,Self::Settled|Self::Cancelled|Self::Refused|Self::AdapterError|Self::Closed) }
-    fn projected(self, stop_reason: Option<&str>) -> &'static str {
+    fn submission_settled(self) -> bool { matches!(self,Self::Settled|Self::Cancelled|Self::Refused) }
+    fn can_prompt(self) -> bool { matches!(self,Self::Idle|Self::Settled|Self::Cancelled|Self::Refused) }
+    fn projected(self) -> &'static str {
         match self {
             Self::Starting | Self::Working | Self::CancelRequested => "working",
             Self::Idle => "idle",
             Self::Blocked => "blocked",
-            Self::Settled => if stop_reason == Some("end_turn") { "idle" } else { "failed" },
+            Self::Settled => "idle",
             Self::Cancelled => "idle",
             Self::Refused | Self::AdapterError => "failed",
             Self::Closed => "unknown",
@@ -68,6 +70,9 @@ struct StartAcp {
 }
 #[derive(Deserialize)]
 struct PromptAcp { agent: String, text: String }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeAcp { run_id: String, agent: Option<String>, #[serde(default)] takeover: bool }
 
 impl Runtime {
     pub(crate) fn start_acp(self: &Arc<Self>, p: Value) -> CallResult {
@@ -133,12 +138,14 @@ impl Runtime {
         if registry.by_run.contains_key(&run.id) {
             drop(registry); drop(agents); let _=driver.stop_and_confirm(); return Err(err("conflict","ACP run id collision"));
         }
+        self.register_run(&record, "acp");
         agents.insert(a.name.clone(),record);
         registry.by_run.insert(run.id.clone(),managed);
         drop(registry); drop(agents);
         self.x_per(&a.name,&session,|per| per.token=token);
         self.emit("agent.started",json!({"agent":a.name,"session":session,"run_id":run.id,"driver":"acp","pane":null,"protocol_version":1,"capabilities":{"resume":caps.resume,"load":caps.load_session,"close":caps.close}}));
         self.note_owned("agent",&a.name,Some(session.clone()));
+        self.bind_acp_home(&run.id, &cwd);
         Ok(json!({"agent":a.name,"kind":a.kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"pane":null,"state":"idle"}))
     }
 
@@ -157,12 +164,12 @@ impl Runtime {
         let registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());
         let managed=registry.by_run.get(&run.id).filter(|m|m.session==session).ok_or_else(||err("agent_replaced","ACP run changed"))?;
         let exited=!managed.driver.process_is_running().map_err(driver_error)?;
-        let state=if exited && !managed.status.terminal(){"unknown"}else{managed.status.projected(managed.stop_reason.as_deref())};
+        let state=if exited && !managed.status.terminal(){"unknown"}else{managed.status.projected()};
         let mut view=json!({"agent":name,"kind":kind,"driver":"acp","run_id":run.id,"parent_run_id":parent,"root_run_id":root,
             "session":session,"state":state,"lifecycle_state":state,"lifecycle_source":"acp","source":"acp",
-            "submission":{"session":session,"generation":managed.generation},"submission_settled":managed.status.terminal(),
+            "submission":{"session":session,"generation":managed.generation},"submission_settled":managed.status.submission_settled(),
             "process":{"pid":managed.driver.process_id(),"exited":exited},"updated_ms":managed.updated_ms,"events":managed.events});
-        if managed.status.terminal() { view["reply"]=json!({"text":managed.reply,"source":"acp"}); }
+        if managed.status.submission_settled() { view["reply"]=json!({"text":managed.reply,"source":"acp"}); }
         if let Some(reason)=&managed.stop_reason { view["stop_reason"]=json!(reason); }
         Ok(view)
     }
@@ -180,7 +187,7 @@ impl Runtime {
         let (driver,binding,generation)= {
             let mut registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());
             let m=registry.by_run.get_mut(&run.id).filter(|m|m.session==session).ok_or_else(||err("unsupported_driver","agent is not running under ACP"))?;
-            if m.status!=Status::Idle && m.status!=Status::Settled { return Err(err("busy","ACP run is not idle")); }
+            if !m.status.can_prompt() { return Err(err("busy","ACP run is not idle")); }
             let generation=next_submission_generation().ok_or_else(||err("limit","submission generation exhausted"))?;
             m.generation=generation;m.status=Status::Working;m.reply.clear();m.stop_reason=None;m.updated_ms=crate::agents::now_ms();
             (m.driver.clone(),Binding{run_id:run.id.clone(),connection_id:m.connection_id.clone(),session:m.session.clone(),provider_session:m.provider_session.clone(),generation},generation)
@@ -190,20 +197,78 @@ impl Runtime {
             let agent=agents.get_mut(&a.agent).filter(|agent|agent.run==run && agent.session==session).ok_or_else(||err("agent_replaced","ACP run changed before prompt"))?;
             agent.submission_generation=generation;agent.report_generation=generation;agent.submission_report=None;agent.submission_seq=0;agent.completion_emitted=false;agent.turn_record=TurnRecord::default();
         }
-        let result=driver.prompt(&binding,&a.text,|event| self.acp_event(&a.agent,&binding,event));
-        match result {
-            Ok(turn)=>{
-                let mut registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());
-                let m=registry.by_run.get_mut(&run.id).filter(|m|m.connection_id==binding.connection_id && m.generation==generation).ok_or_else(||err("agent_replaced","ACP run changed before terminal response"))?;
-                m.stop_reason=Some(turn.stop_reason.clone());m.status=match turn.stop_reason.as_str(){"cancelled"=>Status::Cancelled,"refusal"=>Status::Refused,_=>Status::Settled};m.updated_ms=crate::agents::now_ms();
-                Ok(json!({"sent":true,"submission":{"session":session,"generation":generation}}))
+        self.record_acp_prompt(&run.id, generation, &a.text);
+        let runtime = self.clone();
+        let name = a.agent.clone();
+        let run_id = run.id.clone();
+        let event_binding = binding.clone();
+        let worker_driver = driver.clone();
+        let (admitted_tx, admitted_rx) = std::sync::mpsc::sync_channel(1);
+        std::thread::Builder::new()
+            .name(format!("seyal-acp-{}", &run_id[..8]))
+            .spawn(move || {
+                let mut admitted_tx = Some(admitted_tx);
+                let result = worker_driver.prompt_with_admission(
+                    &event_binding,
+                    &a.text,
+                    || {
+                        if let Some(tx) = admitted_tx.take() {
+                            let _ = tx.send(true);
+                        }
+                    },
+                    |event| runtime.acp_event(&name, &event_binding, event),
+                );
+                if let Some(tx) = admitted_tx.take() {
+                    let _ = tx.send(false);
+                }
+                match result {
+                    Ok(turn) => {
+                        let (reason, reply) = {
+                            let mut registry = runtime.acp.lock().unwrap_or_else(|p| p.into_inner());
+                            let Some(m) = registry.by_run.get_mut(&run_id).filter(|m| {
+                                m.connection_id == event_binding.connection_id
+                                    && m.generation == generation
+                            }) else { return; };
+                            m.stop_reason = Some(turn.stop_reason.clone());
+                            m.status = match turn.stop_reason.as_str() {
+                                "cancelled" => Status::Cancelled,
+                                "refusal" => Status::Refused,
+                                _ => Status::Settled,
+                            };
+                            m.updated_ms = crate::agents::now_ms();
+                            (turn.stop_reason, m.reply.clone())
+                        };
+                        runtime.record_acp_stop(&run_id, generation, &reason, &reply);
+                    }
+                    Err(_) => {
+                        runtime.mark_error(&run_id, generation);
+                        if worker_driver.stop_and_confirm().is_ok() { runtime.confirm_stopped(&run_id); }
+                        runtime.record_acp_stop(&run_id, generation, "adapter_error", "");
+                    }
+                }
+            })
+            .map_err(|e| {
+                self.mark_error(&run.id, generation);
+                if driver.stop_and_confirm().is_ok() { self.confirm_stopped(&run.id); }
+                self.record_acp_stop(&run.id, generation, "adapter_error", "");
+                err("adapter_error", format!("could not schedule ACP prompt: {e}"))
+            })?;
+        match admitted_rx.recv_timeout(std::time::Duration::from_secs(30)) {
+            Ok(true) => {}
+            Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.mark_error(&run.id, generation);
+                if driver.stop_and_confirm().is_ok() { self.confirm_stopped(&run.id); }
+                self.record_acp_stop(&run.id, generation, "adapter_error", "");
+                return Err(err("adapter_error", "ACP prompt could not be dispatched"));
             }
-            Err(error)=>{
-                self.mark_error(&run.id,generation);
-                let _=driver.stop_and_confirm();
-                Err(driver_error(error))
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                self.mark_error(&run.id, generation);
+                if driver.stop_and_confirm().is_ok() { self.confirm_stopped(&run.id); }
+                self.record_acp_stop(&run.id, generation, "adapter_error", "");
+                return Err(err("adapter_timeout", "ACP prompt dispatch timed out"));
             }
         }
+        Ok(json!({"sent":true,"submission":{"session":session,"generation":generation}}))
     }
 
     fn acp_event(self: &Arc<Self>, name: &str, binding: &Binding, event: Event) -> Result<Option<PermissionDecision>, PermissionError> {
@@ -215,12 +280,14 @@ impl Runtime {
                     if m.status==Status::CancelRequested { return Ok(None); }
                     m.status=Status::Blocked;m.updated_ms=crate::agents::now_ms();
                 }
+                self.record_acp_update(&binding.run_id, binding.generation, &json!({"type":"permission_requested"}));
                 let answer=self.request_acp_permission(&request);
                 let mut registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());
                 if let Some(m)=registry.by_run.get_mut(&binding.run_id).filter(|m|m.connection_id==binding.connection_id && m.generation==binding.generation) {
                     if m.status==Status::Blocked { m.status=Status::Working; }
                     m.updated_ms=crate::agents::now_ms();
                 }
+                self.record_acp_update(&binding.run_id, binding.generation, &json!({"type":"permission_resolved"}));
                 answer
             },
             Event::Update{binding:got,update}=>{
@@ -238,6 +305,7 @@ impl Runtime {
                 if m.events.len()==EVENT_LIMIT { m.events.pop_front(); }
                 m.events.push_back(label.clone());m.updated_ms=crate::agents::now_ms();
                 drop(registry);
+                self.record_acp_update(&binding.run_id, binding.generation, &label);
                 self.emit("agent.acp_event",json!({"agent":name,"run_id":binding.run_id,"connection_id":binding.connection_id,"session":binding.session,"generation":binding.generation,"event":label}));
                 Ok(None)
             }
@@ -266,9 +334,87 @@ impl Runtime {
         let (driver,provider)={let registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());let m=registry.by_run.get(&run).filter(|m|m.session==session).ok_or_else(||err("unsupported_driver","agent is not an ACP run"))?;if !m.status.terminal() && m.status!=Status::Idle{return Err(err("busy","cannot close an active ACP prompt"));}(m.driver.clone(),m.provider_session.clone())};
         match driver.close(&provider){Ok(())=>{},Err(Error::Unsupported(_))=>{},Err(e)=>return Err(driver_error(e))}
         driver.stop_and_confirm().map_err(driver_error)?;
+        self.confirm_stopped(&run);
         {let mut registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());registry.by_run.remove(&run);}
         self.agent_session_ended(&session);
         Ok(json!({"closed":true,"run_id":run,"session":session}))
+    }
+
+    /// Claims one stopped ACP run. A native resume requires `session/resume`; load is deliberately
+    /// refused here because this slice has no full, deduplicated provider replay log.
+    pub(crate) fn resume_acp(self: &Arc<Self>, p: &Value) -> CallResult {
+        let args: ResumeAcp = params(p.clone())?;
+        if !crate::agents::runs::valid_id(&args.run_id) { return Err(err("invalid_params", "run_id must be a Core run id")); }
+        if args.agent.as_deref().is_some_and(|name| !crate::agent::valid_name(name)) { return Err(err("invalid_params", "agent name is invalid")); }
+        let previous = self.claim_resume(&args.run_id)?;
+        let prior_run = previous["run_id"].as_str().ok_or_else(|| err("invalid_state", "saved run id is missing"))?;
+        let prior_root = previous["root_run_id"].as_str().ok_or_else(|| err("invalid_state", "saved root run id is missing"))?;
+        let old_name = previous["agent"].as_str().ok_or_else(|| err("invalid_state", "saved agent name is missing"))?;
+        let name = args.agent.as_deref().unwrap_or(old_name);
+        if !crate::agent::valid_name(name) { return Err(err("invalid_params", "agent name is invalid")); }
+        let kind = previous["kind"].as_str().ok_or_else(|| err("invalid_state", "saved kind is missing"))?;
+        let cwd_text = previous["home"]["path"].as_str().ok_or_else(|| err("invalid_state", "saved working directory is missing"))?;
+        let cwd = Path::new(cwd_text);
+        if !cwd.is_absolute() || !cwd.is_dir() || std::fs::canonicalize(cwd).ok().as_deref() != Some(cwd) {
+            return Err(err("conflict", "the original working directory changed"));
+        }
+        let provider_session = previous["provider_session"].as_str().filter(|s| !s.is_empty() && s.len() <= 1024)
+            .ok_or_else(|| err("invalid_state", "saved provider session is missing or invalid"))?;
+        let profile = self.ext.inner.locked().manifest.active.manifest.kinds.get(kind)
+            .and_then(|kind|kind.profile.as_ref()).and_then(|meta|meta.acp.clone())
+            .ok_or_else(||err("unsupported_driver",format!("kind {kind} has no ACP profile")))?;
+        profile.validate().map_err(|e|err("invalid_profile",e.to_string()))?;
+        if args.takeover {
+            let template = profile.takeover.as_ref().ok_or_else(||err("unsupported_capability","profile has no qualified takeover command"))?;
+            let mut argv = template.iter().map(|part|part.replace("{session}",provider_session)).collect::<Vec<_>>();
+            validate_resolved_argv(&argv)?;
+            argv[0] = self.resolve_program(&argv[0])?;
+            return Ok(json!({"takeover":true,"driver":"pty","argv":argv,"cwd":cwd_text,"agent":name,"kind":kind,
+                "prior_run_id":prior_run,"parent_run_id":prior_run,"root_run_id":prior_root}));
+        }
+        {
+            let agents = self.agents.locked();
+            if agents.contains_key(name) { return Err(err("conflict",format!("agent {name} already exists"))); }
+        }
+        let run_id = crate::private::random_hex(16).map_err(|_|err("internal","cannot reserve a resumed run identity"))?;
+        let run = Identity { id:run_id.clone(), parent:Some(prior_run.to_owned()), root:prior_root.to_owned() };
+        if !run.valid() { return Err(err("invalid_state","saved run lineage is invalid")); }
+        let session = format!("acp-{}",crate::private::random_hex(16).map_err(|_|err("internal","cannot reserve an ACP session identity"))?);
+        let connection_id = crate::private::random_hex(16).map_err(|_|err("internal","cannot reserve an ACP connection identity"))?;
+        let token = crate::agents::random_token().map_err(|_|err("internal","cannot reserve a pane-less agent token"))?;
+        let mut launch = profile.clone();
+        launch.command[0] = self.resolve_program(&launch.command[0])?;
+        let mut env = HashMap::new();
+        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path")) { env.insert("PATH".into(),path); }
+        if let Some(home) = std::env::var_os("HOME") { env.insert("HOME".into(),home.to_string_lossy().into_owned()); }
+        env.insert("SEYAL_RUN".into(),run_id.clone());env.insert("SEYAL_AGENT_NAME".into(),name.into());env.insert("SEYAL_AGENT_KIND".into(),kind.into());env.insert("SEYAL_AGENT_TOKEN".into(),token.clone());env.insert("SEYAL_AGENT_PROTOCOL".into(),"1".into());
+        let driver=Arc::new(Driver::spawn(&launch,cwd_text,&env).map_err(driver_error)?);
+        let caps=match driver.initialize(){Ok(c)=>c,Err(e)=>{if driver.stop_and_confirm().is_ok(){self.confirm_stopped(prior_run);}return Err(driver_error(e));}};
+        if !caps.resume { let _=driver.stop_and_confirm();return Err(if caps.load_session {err("unsupported_capability","session/load requires a retained deduplicated replay log")} else {err("unsupported_capability","adapter did not advertise session/resume")}); }
+        if let Err(error)=driver.resume(provider_session,cwd_text) {
+            if driver.stop_and_confirm().is_ok(){self.confirm_stopped(prior_run);}
+            return Err(driver_error(error));
+        }
+        let now=Instant::now();
+        let record=Agent{run:run.clone(),name:name.into(),kind:kind.into(),pane:None,session:session.clone(),discovered_pgid:None,
+            parent:Some(old_name.into()),role:None,lifetime:Lifetime::default(),report:None,approval_guard:None,submission_generation:0,
+            report_generation:0,submission_report:None,submission_seq:0,awaiting_reported_idle:false,reported_work:None,completion_emitted:false,
+            turn_record:TurnRecord::default(),conversation:Default::default(),provider_session:Some(provider_session.into()),transcript:None,
+            created:now,state_since:now,observed_work_ended:None,last_state:State::Idle,last_display_state:State::Idle,last_wait:None,wait_since:now};
+        let managed=Managed{name:name.into(),kind:kind.into(),run:run.clone(),session:session.clone(),connection_id:connection_id.clone(),
+            provider_session:provider_session.into(),cancel:driver.cancel_handle(),driver:driver.clone(),generation:0,status:Status::Idle,
+            stop_reason:None,reply:String::new(),events:VecDeque::new(),updated_ms:crate::agents::now_ms()};
+        let mut agents=self.agents.locked();
+        if agents.contains_key(name) { drop(agents);let _=driver.stop_and_confirm();return Err(err("conflict","agent name became occupied during resume")); }
+        let mut registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());
+        if registry.by_run.contains_key(&run.id) { drop(registry);drop(agents);let _=driver.stop_and_confirm();return Err(err("conflict","resumed run id collision")); }
+        self.register_run(&record,"acp");
+        agents.insert(name.into(),record);
+        registry.by_run.insert(run.id.clone(),managed);
+        drop(registry);drop(agents);
+        self.x_per(name,&session,|per|per.token=token);
+        self.bind_acp_home(&run.id,cwd);
+        Ok(json!({"agent":name,"kind":kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"pane":null,"state":"idle","resumed_from":prior_run,"replay":"none"}))
     }
 
     fn mark_error(&self, run_id:&str, generation:u64) {
@@ -276,11 +422,16 @@ impl Runtime {
         if let Some(m)=registry.by_run.get_mut(run_id).filter(|m|m.generation==generation){m.status=Status::AdapterError;m.updated_ms=crate::agents::now_ms();}
     }
     pub(crate) fn shutdown_acp(&self) {
-        let drivers={let registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());registry.by_run.values().map(|m|m.driver.clone()).collect::<Vec<_>>()};
-        for driver in drivers { let _=driver.stop_and_confirm(); }
+        let drivers={let registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());registry.by_run.values().map(|m|(m.run.id.clone(),m.driver.clone())).collect::<Vec<_>>()};
+        for (run,driver) in drivers { if driver.stop_and_confirm().is_ok(){self.confirm_stopped(&run);} }
     }
     pub(crate) fn has_live_acp(&self)->bool {
         let registry=self.acp.lock().unwrap_or_else(|p|p.into_inner());registry.by_run.values().any(|m|m.driver.process_is_running().unwrap_or(false))
+    }
+
+    fn confirm_stopped(&self, run_id: &str) {
+        self.confirm_acp_stopped(run_id);
+        self.flush_run(run_id);
     }
 }
 
@@ -317,4 +468,14 @@ fn append_bounded(into:&mut String,text:&str,max:usize) {
         if into.len().saturating_add(ch.len_utf8())>max { break; }
         into.push(ch);
     }
+}
+
+fn validate_resolved_argv(argv: &[String]) -> Result<(), crate::proto::ErrorBody> {
+    let bytes = argv.iter().map(String::len).sum::<usize>();
+    if argv.is_empty() || argv.len() > 128 || bytes > 16 * 1024
+        || argv.iter().any(|part|part.is_empty() || part.len() > 4096 || part.contains('\0'))
+    {
+        return Err(err("invalid_profile", "resolved ACP takeover command exceeds its argv limits"));
+    }
+    Ok(())
 }
