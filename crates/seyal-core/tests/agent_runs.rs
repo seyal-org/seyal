@@ -54,6 +54,18 @@ fn large_export_pages_are_snapshot_bound_and_stale_after_run_changes() {
     );
     call(
         &rt,
+        "privacy.config",
+        json!({"redact":["export-cursor-sentinel"]}),
+    );
+    let redaction_changed = rt
+        .call(
+            "run.export",
+            json!({"run_id":id,"limit":1,"cursor":second["next"]}),
+        )
+        .unwrap_err();
+    assert_eq!(redaction_changed.code, "stale");
+    call(
+        &rt,
         "agent.close",
         json!({"agent":"paged-child","confirm":true}),
     );
