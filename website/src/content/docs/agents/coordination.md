@@ -151,6 +151,15 @@ seyal --ctl run.scan '{"run_id":"<run-id>"}'
 seyal --ctl run.changes '{"run_id":"<run-id>","worktree":0}'
 ```
 
+In the desktop **Activity** panel, open any live or retained run to see its identity, source,
+lineage, task status and retained timeline in the existing **Changes** panel. This works for
+ACP and runs without Git evidence too. Press **T** to view the timeline and **Page Down** for
+older events; if the bounded run history has a gap, the panel says so. Press **R** to request
+Git evidence for the selected worktree. For a live run, this explicitly scans first. Use the
+left and right arrows to choose another recorded worktree. Ended runs are read-only. Any text
+shown in the timeline comes only from text Core retained under its configured privacy policy;
+the panel does not reopen a transcript.
+
 A scan refreshes the live run’s checkout snapshots. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
 
 The results include file counts, commits and a bounded diff. Check `truncated`, `git_error` and the final snapshot flag. Review is possible after a branch moves or a linked worktree disappears while the common Git object directory survives. The timeline records pushes visible in the local remote-tracking reflog. For a detected history rewrite the previous commit gets a private ref. A direct URL push, an API update or an expired reflog may leave no evidence.

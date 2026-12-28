@@ -1037,7 +1037,7 @@ fn replacing_a_child_name_does_not_transfer_a_handover() {
         .call(
             "agent.handover",
             json!({
-                "to":"recipient","task":"private handover","delivery_timeout_secs":5
+                "to":"recipient","task":"private handover","delivery_timeout_secs":5,"access":"read"
             }),
         )
         .unwrap();

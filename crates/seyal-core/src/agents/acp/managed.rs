@@ -968,16 +968,7 @@ impl Runtime {
         }
         if live_driver.is_none() {
             self.claim_takeover(run_id, &provider_session)?;
-            let started = self.ext_start_made_with_run(
-                json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
-                Some(&identity),
-            )?;
-            let new_session = started["session"]
-                .as_str()
-                .ok_or_else(|| err("invalid_state", "PTY continuation did not attach"))?;
-            return Ok(
-                json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"continuity_confirmed":false}),
-            );
+            return self.start_takeover_pty(&name, &session, &kind, &cwd, argv, &identity);
         }
         let (driver, provider) =
             live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
@@ -999,16 +990,72 @@ impl Runtime {
         self.agents.locked().remove(&name);
         self.x_forget(&name, &session);
         self.claim_takeover(run_id, &provider)?;
+        self.start_takeover_pty(&name, &session, &kind, &cwd, argv, &identity)
+    }
+
+    fn start_takeover_pty(
+        self: &Arc<Self>,
+        name: &str,
+        previous_session: &str,
+        kind: &str,
+        cwd: &str,
+        argv: Vec<String>,
+        identity: &Identity,
+    ) -> CallResult {
+        let run_id = identity.id.as_str();
         let started = self.ext_start_made_with_run(
             json!({"name":name,"kind":kind,"cwd":cwd,"argv":argv}),
-            Some(&identity),
-        )?;
-        let new_session = started["session"]
-            .as_str()
-            .ok_or_else(|| err("invalid_state", "PTY continuation did not return a session"))?;
-        Ok(
-            json!({"agent":name,"run_id":run_id,"session":new_session,"pane":started["pane"],"driver":"pty","attached":true,"continuity_confirmed":false}),
-        )
+            Some(identity),
+        );
+        let started = match started {
+            Ok(started) => started,
+            Err(error) => {
+                return self.takeover_start_failed(name, run_id, previous_session, error);
+            }
+        };
+        let Some(session) = started["session"].as_str() else {
+            return self.takeover_start_failed(
+                name,
+                run_id,
+                previous_session,
+                err(
+                    "invalid_state",
+                    "PTY continuation returned no session identity",
+                ),
+            );
+        };
+        Ok(takeover_receipt(
+            name,
+            run_id,
+            session,
+            started["pane"].as_str(),
+            true,
+        ))
+    }
+
+    fn takeover_start_failed(
+        &self,
+        name: &str,
+        run_id: &str,
+        previous_session: &str,
+        error: crate::proto::ErrorBody,
+    ) -> CallResult {
+        let attached = self.agents.locked().get(name).and_then(|agent| {
+            (agent.run.id == run_id && agent.session != previous_session)
+                .then(|| (agent.session.clone(), agent.pane.clone()))
+        });
+        if let Some((session, pane)) = attached {
+            let durable = self.acp_takeover_receipt_persisted(run_id, &session);
+            return Ok(takeover_receipt(
+                name,
+                run_id,
+                &session,
+                pane.as_deref(),
+                durable,
+            ));
+        }
+        self.finish_failed_acp_takeover(run_id)?;
+        Err(error)
     }
 
     /// Claims one stopped ACP run. A native resume requires `session/resume`; load is deliberately
@@ -1108,6 +1155,7 @@ impl Runtime {
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut launch = profile.clone();
         launch.command[0] = self.resolve_program(&launch.command[0])?;
+        let initial_git = self.prepare_run_git(&json!({"cwd":cwd_text}));
         let mut env = HashMap::new();
         if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
         {
@@ -1215,14 +1263,15 @@ impl Runtime {
             return Err(err("conflict", "resumed run id collision"));
         }
         self.register_run(&record, "acp");
+        self.install_run_git(&run.id, initial_git);
         agents.insert(name.into(), record);
         registry.by_run.insert(run.id.clone(), managed);
         drop(registry);
         drop(agents);
         self.x_per(name, &session, |per| per.token = token);
         self.note_owned("agent", name, Some(session.clone()));
-        self.emit("agent.resumed", json!({"agent":name,"kind":kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"resumed_from":prior_run,"replay":"none"}));
         self.bind_acp_home(&run.id, cwd);
+        self.emit("agent.resumed", json!({"agent":name,"kind":kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"resumed_from":prior_run,"replay":"none"}));
         Ok(
             json!({"agent":name,"kind":kind,"driver":"acp","session":session,"run_id":run.id,"parent_run_id":run.parent,"root_run_id":run.root,"pane":null,"state":"idle","resumed_from":prior_run,"replay":"none"}),
         )
@@ -1303,6 +1352,19 @@ impl Runtime {
         self.confirm_acp_stopped(run_id);
         self.flush_run(run_id);
     }
+}
+
+fn takeover_receipt(
+    name: &str,
+    run_id: &str,
+    session: &str,
+    pane: Option<&str>,
+    durable: bool,
+) -> Value {
+    json!({"agent":name,"run_id":run_id,"session":session,"pane":pane,
+        "driver":"pty","attached":true,"continuity_confirmed":false,
+        "receipt_state":if durable { "attached" } else { "uncertain" },
+        "reason":if durable { Value::Null } else { json!("attachment_persistence_unconfirmed") }})
 }
 
 fn safe_provider_session(session: &str) -> bool {
@@ -1400,7 +1462,7 @@ fn validate_resolved_argv(argv: &[String]) -> Result<(), crate::proto::ErrorBody
 
 #[cfg(test)]
 mod takeover_tests {
-    use super::safe_provider_session;
+    use super::{safe_provider_session, takeover_receipt};
 
     #[test]
     fn provider_session_is_a_single_safe_literal_operand() {
@@ -1409,5 +1471,15 @@ mod takeover_tests {
         assert!(!safe_provider_session("--resume"));
         assert!(!safe_provider_session(" provider"));
         assert!(!safe_provider_session("provider\n--other"));
+    }
+
+    #[test]
+    fn uncertain_takeover_receipt_keeps_concrete_pty_identity() {
+        let receipt = takeover_receipt("worker", "run-id", "pty-session", Some("pane-7"), false);
+        assert_eq!(receipt["attached"], true);
+        assert_eq!(receipt["receipt_state"], "uncertain");
+        assert_eq!(receipt["session"], "pty-session");
+        assert_eq!(receipt["pane"], "pane-7");
+        assert_eq!(receipt["continuity_confirmed"], false);
     }
 }
