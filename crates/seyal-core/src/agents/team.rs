@@ -288,6 +288,17 @@ impl TeamWaitSignal {
 }
 
 impl TeamState {
+    pub(crate) fn mail_facts(&self, name: &str) -> Option<MailFacts> {
+        self.mail_summary.get(name).map(|summary| MailFacts {
+            unread_count: summary.unread_count,
+            unwoken_count: summary.unwoken.len(),
+            last_unwoken_reason: summary
+                .unwoken
+                .last_key_value()
+                .map(|(_, reason)| reason.clone()),
+        })
+    }
+
     /// The agent `name` in `session` is gone: its mailbox goes, and the open tasks at either end
     /// of it are marked and named.
     pub(crate) fn agent_closed(&mut self, name: &str, session: &str) -> AgentClosed {

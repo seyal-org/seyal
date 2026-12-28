@@ -42,6 +42,7 @@ use crate::{
     access::Caller,
     proto::Event,
     runtime::{CallResult, Runtime, err, state::PaneOrigin},
+    sync::LockExt,
 };
 
 /// What a pack's stores say about themselves, for `core.health`: lock poisoned, frozen (with
@@ -183,6 +184,11 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     /// `ext.inner`). Asked of every pack, on or off.
     fn agent_facts(&self, _name: &str, _session: &str, _slots: Option<&Slots>) -> AgentFacts {
         AgentFacts::default()
+    }
+    /// Exact-session mail summary for agent list/get. This must stay independent of broader pack
+    /// facts so these views do not scan task state for each listed agent.
+    fn mail_facts(&self, _name: &str) -> Option<MailFacts> {
+        None
     }
     /// The directory to snapshot as the agent these slots belong to ends a turn. Asked of every
     /// pack, on or off, with `ext.inner` held: the turn is counted in the same step.
@@ -506,6 +512,19 @@ impl PackRegistry {
             all.current_task = all.current_task.or(one.current_task);
         }
         all
+    }
+
+    pub(crate) fn mail_facts(&self, rt: &Runtime, name: &str, session: &str) -> Option<MailFacts> {
+        let agents = rt.agents.locked();
+        if agents
+            .get(name)
+            .is_none_or(|agent| agent.session != session)
+        {
+            return None;
+        }
+        self.all.iter().find_map(|hook| {
+            crate::runtime::state::contain(rt, hook.id(), || hook.mail_facts(name)).flatten()
+        })
     }
 
     pub(crate) fn checkpoint_dir(&self, rt: &Runtime, slots: &Slots) -> Option<PathBuf> {
