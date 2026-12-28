@@ -236,6 +236,11 @@ impl App {
         cursor: Option<u64>,
         operation: RunIoOperation,
     ) -> bool {
+        let is_update = operation == RunIoOperation::Update;
+        if is_update && self.panels.run_update_inflight {
+            self.panels.run_update_pending = true;
+            return true;
+        }
         if self.panels.run_io_tickets.len() >= 4 {
             return false;
         }
@@ -253,6 +258,9 @@ impl App {
             operation,
         };
         self.panels.run_io_tickets.insert(ticket.id);
+        if is_update {
+            self.panels.run_update_inflight = true;
+        }
         if let Some(proxy) = self.proxy.clone() {
             let rt = self.rt.clone();
             std::thread::spawn(move || {
@@ -267,7 +275,11 @@ impl App {
     }
 
     pub(in crate::app) fn run_io_finished(&mut self, reply: RunIoReply) {
+        let is_update = reply.ticket.operation == RunIoOperation::Update;
         self.panels.run_io_tickets.remove(&reply.ticket.id);
+        if is_update {
+            self.panels.run_update_inflight = false;
+        }
         let active_run = if reply.ticket.activity_view {
             self.panels.mode == RightMode::Activity
                 && self
@@ -298,6 +310,7 @@ impl App {
         }
         match reply.ticket.operation {
             RunIoOperation::Open { .. } => self.open_run_changes_finished(reply.result),
+            RunIoOperation::Update => self.refresh_live_run_finished(reply.result),
             RunIoOperation::Timeline { after } => {
                 if reply.ticket.cursor == Some(after)
                     && let Some(run) = self.panels.run_evidence.as_mut()
@@ -452,7 +465,103 @@ impl App {
                 }
             }
         }
+        if is_update
+            && std::mem::take(&mut self.panels.run_update_pending)
+            && let Some(run) = self.panels.run_evidence.as_ref()
+        {
+            let (run_id, path) = (run.run_id.clone(), run.path.clone());
+            let _ = self.start_run_io(&run_id, &path, None, RunIoOperation::Update);
+        }
         self.force_dirty = true;
+    }
+
+    fn refresh_live_run_finished(&mut self, result: Value) {
+        let row = &result["run"];
+        if row.get("error").is_some() {
+            if let Some(run) = self.panels.run_evidence.as_mut() {
+                run.timeline_error = Some("Live run update unavailable; retry by reopening".into());
+            }
+            return;
+        }
+        let Some(run) = self.panels.run_evidence.as_mut() else {
+            return;
+        };
+        if row["run_id"] != run.run_id || row["agent"] != run.agent {
+            return;
+        }
+        let before = (
+            run.run_state.clone(),
+            run.disposition.clone(),
+            run.task_count,
+            run.turns,
+            run.tools,
+            run.wait.clone(),
+            run.stalled,
+        );
+        run.run_state = row["state"].as_str().unwrap_or("").to_owned();
+        run.source = row["source"].as_str().unwrap_or("").to_owned();
+        run.disposition = row["disposition"].as_str().unwrap_or("").to_owned();
+        run.stale = row["disposition"] == "live";
+        run.pinned = row["pinned"] == true;
+        run.pinned_known = row.get("pinned").is_some();
+        run.turns = row["turns"].as_u64();
+        run.tools = row["tools"].as_u64();
+        run.task_count = row["task_count"].as_u64().map(|n| n as usize);
+        run.repo_count = row["repo_count"].as_u64().map(|n| n as usize);
+        run.state_since_ms = row["state_since_ms"].as_u64();
+        run.stalled = row["stalled"].as_bool();
+        run.last_activity_ms = row["last_activity_ms"].as_u64();
+        run.wait = row["wait"].as_str().unwrap_or("").to_owned();
+        run.attention = row["needs_attention"]["kind"].as_str().map(str::to_owned);
+        if let Some(tasks) = row["tasks"].as_object() {
+            let (visible, included, omitted) = visible_task_entries(tasks);
+            run.tasks = visible
+                .iter()
+                .map(|(id, task)| RunTask {
+                    id: super::panels::plain(id, 96),
+                    status: super::panels::plain(task["status"].as_str().unwrap_or("unknown"), 32),
+                    delivery: super::panels::plain(
+                        task["delivery"].as_str().unwrap_or("unknown"),
+                        32,
+                    ),
+                    source: super::panels::plain(task["source"].as_str().unwrap_or("unknown"), 32),
+                    child_run_id: task["child_run_id"].as_str().map(str::to_owned),
+                    detail: task["detail"]
+                        .as_str()
+                        .map(|text| super::panels::plain(text, 120)),
+                })
+                .collect();
+            run.tasks_truncated = visible.len() < tasks.len();
+            run.unresolved_tasks_included = included;
+            run.unresolved_tasks_omitted = omitted;
+            run.task_count = Some(tasks.len());
+        }
+        let after = (
+            run.run_state.clone(),
+            run.disposition.clone(),
+            run.task_count,
+            run.turns,
+            run.tools,
+            run.wait.clone(),
+            run.stalled,
+        );
+        if before != after {
+            self.force_dirty = true;
+        }
+    }
+
+    pub(in crate::app) fn run_updated_event(&mut self, run_id: &str) {
+        let Some(run) = self.panels.run_evidence.as_ref() else {
+            return;
+        };
+        if run.run_id != run_id || run.disposition != "live" {
+            return;
+        }
+        if self.panels.run_io_tickets.len() >= 4 {
+            return;
+        }
+        let path = run.path.clone();
+        let _ = self.start_run_io(run_id, &path, None, RunIoOperation::Update);
     }
 
     fn append_timeline_page(run: &mut RunEvidence, result: &Value, after: u64) {
