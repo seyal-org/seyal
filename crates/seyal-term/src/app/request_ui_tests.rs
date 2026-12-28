@@ -490,14 +490,20 @@ fn a_schedule_allow_goes_through_schedule_approve() {
         "the scheduled action review is readable and allowed"
     );
     let before = app.call("schedule.list", json!({}));
-    assert!(before.to_string().contains("nightly"));
+    fn nightly(rows: &Value) -> Option<&Value> {
+        rows.as_array()?.iter().find(|row| row["name"] == "nightly")
+    }
+    assert_eq!(
+        nightly(&before).and_then(|row| row["approved"].as_bool()),
+        Some(false)
+    );
     ch(&mut app, "y");
     // `schedule.approve` answers the request itself, bound to the digest.
     assert_eq!(status(&app, &id), "answered");
-    let after = app.call("schedule.list", json!({})).to_string();
-    assert!(
-        after.contains("\"approved\":true") || after.contains("approved"),
-        "{after}"
+    let after = app.call("schedule.list", json!({}));
+    assert_eq!(
+        nightly(&after).and_then(|row| row["approved"].as_bool()),
+        Some(true)
     );
 }
 
