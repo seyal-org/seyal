@@ -323,17 +323,15 @@ impl Runtime {
             ag.turn_record.note_result_activity();
         }
         drop(agents);
-        if first {
-            if let Err(error) = self.persist_task_checked(id) {
-                return Ok(json!({
-                    "task": id,
-                    "delivered": Value::Null,
-                    "accepted": true,
-                    "source": "claimed",
-                    "persisted": false,
-                    "notification": {"outcome":"not_attempted", "reason":"result_persistence_uncertain", "detail":error.to_string()}
-                }));
-            }
+        if first && let Err(error) = self.persist_task_checked(id) {
+            return Ok(json!({
+                "task": id,
+                "delivered": Value::Null,
+                "accepted": true,
+                "source": "claimed",
+                "persisted": false,
+                "notification": {"outcome":"not_attempted", "reason":"result_persistence_uncertain", "detail":error.to_string()}
+            }));
         }
         if !first {
             self.x_team(|i| {
