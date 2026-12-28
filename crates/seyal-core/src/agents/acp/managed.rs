@@ -410,7 +410,7 @@ impl Runtime {
             "session":session,"state":state,"lifecycle_state":state,"lifecycle_source":"acp","source":"acp",
             "submission":{"session":session,"generation":managed.generation},"submission_settled":managed.status.submission_settled(),
             "process":{"pid":managed.driver.process_id(),"exited":exited},"updated_ms":managed.updated_ms,"events":managed.events});
-        if managed.status.submission_settled() {
+        if managed.status.submission_settled() && managed.status != Status::PromptFailed {
             view["reply"] = json!({"text":managed.reply,"source":"acp"});
         }
         if let Some(reason) = &managed.stop_reason {
@@ -599,6 +599,8 @@ impl Runtime {
                                 runtime.acp.lock().unwrap_or_else(|p| p.into_inner());
                             let Some(m) = registry.by_run.get_mut(&run_id).filter(|m| {
                                 m.connection_id == event_binding.connection_id
+                                    && m.session == event_binding.session
+                                    && m.provider_session == event_binding.provider_session
                                     && m.generation == generation
                             }) else {
                                 return;
@@ -623,6 +625,22 @@ impl Runtime {
                             },
                             None,
                         );
+                    }
+                    Err(Error::PromptFailed) => {
+                        if runtime.settle_prompt_failed(&event_binding) {
+                            runtime.record_acp_stop(&run_id, generation, "prompt_error", "");
+                            let stopped = worker_driver.stop_and_confirm().is_ok();
+                            if stopped {
+                                runtime.confirm_stopped(&run_id);
+                            }
+                            runtime.set_agent_state_if(
+                                &worker_name,
+                                &event_binding,
+                                Status::PromptFailed,
+                                State::Failed,
+                                Some(crate::agent::WaitKind::Error),
+                            );
+                        }
                     }
                     Err(_) => {
                         let first = runtime.mark_error(&run_id, generation);
@@ -804,10 +822,12 @@ impl Runtime {
             }
             (m.driver.clone(), m.provider_session.clone())
         };
-        match driver.close(&provider) {
-            Ok(()) => {}
-            Err(Error::Unsupported(_)) => {}
-            Err(e) => return Err(driver_error(e)),
+        if driver.process_is_running().map_err(driver_error)? {
+            match driver.close(&provider) {
+                Ok(()) | Err(Error::Unsupported(_)) => {}
+                Err(_) if !driver.process_is_running().unwrap_or(true) => {}
+                Err(error) => return Err(driver_error(error)),
+            }
         }
         driver.stop_and_confirm().map_err(driver_error)?;
         self.confirm_stopped(&run);
@@ -945,9 +965,6 @@ impl Runtime {
                     && m.generation == saved_generation
             })
             .map(|m| m.control.clone());
-        let _control = control
-            .as_ref()
-            .map(|c| c.lock().unwrap_or_else(|p| p.into_inner()));
         let live_driver = managed_takeover::claim_live_source(
             self,
             run_id,
@@ -964,6 +981,11 @@ impl Runtime {
                 self, &name, &session, &kind, &cwd, argv, &identity,
             );
         }
+        // Publish TakingOver before waiting on any provider-control mutex. Revocation can then
+        // interrupt a stalled session/close without waiting behind this lock.
+        let _control = control
+            .as_ref()
+            .map(|c| c.lock().unwrap_or_else(|p| p.into_inner()));
         let (driver, provider, connection_id) =
             live_driver.ok_or_else(|| err("conflict", "ACP source changed"))?;
         // A rejected, timed out or unsupported close is not a stop proof. Still kill and confirm
@@ -1265,7 +1287,7 @@ impl Runtime {
             .get_mut(run_id)
             .filter(|m| m.generation == generation)
         {
-            if m.status == Status::AdapterError {
+            if m.status.terminal() {
                 return false;
             }
             m.status = Status::AdapterError;
@@ -1274,6 +1296,27 @@ impl Runtime {
         } else {
             false
         }
+    }
+
+    fn settle_prompt_failed(&self, binding: &Binding) -> bool {
+        let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+        let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
+            managed.connection_id == binding.connection_id
+                && managed.session == binding.session
+                && managed.provider_session == binding.provider_session
+                && managed.generation == binding.generation
+                && !managed.status.terminal()
+        }) else {
+            return false;
+        };
+        managed.status = Status::PromptFailed;
+        managed.stop_reason = Some("prompt_error".into());
+        managed.reply.clear();
+        managed.reply_truncated = false;
+        managed.reply_message_id = None;
+        managed.seen_reply_message_ids.clear();
+        managed.updated_ms = crate::agents::now_ms();
+        true
     }
 
     fn set_agent_state(
@@ -1381,6 +1424,7 @@ impl Runtime {
 fn driver_error(error: Error) -> crate::proto::ErrorBody {
     let (code, detail) = match &error {
         Error::Unsupported(detail) => ("unsupported_capability", detail.as_str()),
+        Error::PromptFailed => ("adapter_error", "ACP prompt failed"),
         Error::Exited => (
             "adapter_error",
             "ACP adapter exited before completing the operation",
@@ -1437,3 +1481,7 @@ fn bounded_event(event: Value) -> Value {
         event
     }
 }
+
+#[cfg(test)]
+#[path = "managed_tests.rs"]
+mod tests;

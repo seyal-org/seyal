@@ -14,18 +14,26 @@ pub(crate) enum Status {
     Cancelled,
     Refused,
     AdapterError,
+    PromptFailed,
 }
 
 impl Status {
     pub(crate) fn terminal(self) -> bool {
         matches!(
             self,
-            Self::Settled | Self::Cancelled | Self::Refused | Self::AdapterError
+            Self::Settled
+                | Self::Cancelled
+                | Self::Refused
+                | Self::AdapterError
+                | Self::PromptFailed
         )
     }
 
     pub(crate) fn submission_settled(self) -> bool {
-        matches!(self, Self::Settled | Self::Cancelled | Self::Refused)
+        matches!(
+            self,
+            Self::Settled | Self::Cancelled | Self::Refused | Self::PromptFailed
+        )
     }
 
     pub(crate) fn can_prompt(self) -> bool {
@@ -40,7 +48,8 @@ impl Status {
             Self::Working | Self::CancelRequested | Self::TakingOver => "working",
             Self::Idle | Self::Settled | Self::Cancelled => "idle",
             Self::Blocked => "blocked",
-            Self::Refused | Self::AdapterError => "failed",
+            Self::Refused | Self::PromptFailed => "failed",
+            Self::AdapterError => "unknown",
         }
     }
 }
@@ -59,6 +68,7 @@ impl Runtime {
         if !registry.by_run.get(&binding.run_id).is_some_and(|managed| {
             managed.connection_id == binding.connection_id
                 && managed.session == binding.session
+                && managed.provider_session == binding.provider_session
                 && managed.generation == binding.generation
                 && managed.status == expected
         }) {

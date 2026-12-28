@@ -165,6 +165,6 @@ mod tests {
         );
 
         crate::platform::sys::signal(descendant, rustix::process::Signal::KILL).unwrap();
-        let _ = std::fs::remove_dir_all(dir);
+        let _ = crate::test_support::remove_own(&dir);
     }
 }

@@ -254,6 +254,108 @@ fn structured_worker_uses_task_identity_and_a_bounded_untrusted_reply() {
 }
 
 #[test]
+fn correlated_prompt_error_settles_failed_without_reply_or_stopping_writer() {
+    let (rt, dir) = fixture();
+    let admitted = call(
+        &rt,
+        "agent.task",
+        json!({
+            "new":{"name":"structured","kind":"fixture","cwd":dir,"driver":"acp"},
+            "task":"provider-error-fixture",
+            "request_id":"prompt-error-task",
+            "reply":"turn"
+        }),
+    );
+    let failed = call(
+        &rt,
+        "agent.wait",
+        json!({"agents":["structured"],"until":["failed"],"timeout_ms":5000}),
+    );
+    assert_eq!(failed["satisfied"], true, "{failed}");
+    let view = call(&rt, "agent.get", json!({"agent":"structured"}));
+    assert_eq!(view["state"], "failed", "{view}");
+    assert_eq!(view["lifecycle_state"], "failed", "{view}");
+    assert_eq!(view["submission_settled"], true, "{view}");
+    assert_eq!(view["stop_reason"], "prompt_error", "{view}");
+    assert_eq!(
+        view["process"]["exited"], true,
+        "bounded teardown should stop the failed writer"
+    );
+    assert!(view.get("reply").is_none(), "partial reply leaked: {view}");
+    assert!(
+        !view.to_string().contains("provider diagnostic secret"),
+        "provider error content leaked: {view}"
+    );
+
+    let awaited = call(
+        &rt,
+        "agent.await",
+        json!({"tasks":[admitted["task"]],"timeout_ms":5000}),
+    );
+    assert_eq!(awaited["done"][0]["status"], "failed", "{awaited}");
+    assert!(
+        awaited["done"][0].get("result").is_none_or(Value::is_null),
+        "{awaited}"
+    );
+
+    assert!(
+        rt.call("run.resume", json!({"run_id":view["run_id"]}))
+            .is_err()
+    );
+    let timeline = call(&rt, "run.timeline", json!({"run_id":view["run_id"]}));
+    assert!(
+        timeline["items"]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| {
+                item["kind"] == "turn_ended"
+                    && item["data"]["stop_reason"] == "prompt_error"
+                    && item["data"]["state"] == "failed"
+                    && item["data"]["settled"] == true
+            })),
+        "{timeline}"
+    );
+    assert!(
+        timeline["items"]
+            .as_array()
+            .is_some_and(|items| { items.iter().any(|item| item["kind"] == "writer_stopped") }),
+        "failed-turn settlement must be followed by independent stop confirmation: {timeline}"
+    );
+    assert!(!timeline.to_string().contains("provider diagnostic secret"));
+    close(&rt);
+}
+
+#[test]
+fn wrong_id_and_malformed_prompt_errors_remain_unknown_and_unsettled() {
+    for prompt in ["provider-wrong-error-id", "provider-malformed-error"] {
+        let (rt, dir) = fixture();
+        start(&rt, &dir);
+        submit(&rt, prompt);
+        let end = Instant::now() + Duration::from_secs(3);
+        let view = loop {
+            let view = call(&rt, "agent.get", json!({"agent":"structured"}));
+            if view["process"]["exited"] == true {
+                break view;
+            }
+            assert!(
+                Instant::now() < end,
+                "adapter did not exit after {prompt}: {view}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        };
+        assert_eq!(view["lifecycle_state"], "unknown", "{prompt}: {view}");
+        assert_eq!(view["submission_settled"], false, "{prompt}: {view}");
+        assert!(view.get("reply").is_none(), "{prompt}: {view}");
+        let wait = call(
+            &rt,
+            "agent.wait",
+            json!({"agents":["structured"],"until":["failed"],"timeout_ms":100}),
+        );
+        assert_eq!(wait["satisfied"], false, "{prompt}: {wait}");
+        close(&rt);
+    }
+}
+
+#[test]
 fn cancelling_while_acp_start_is_blocked_never_resurrects_or_delivers_the_task() {
     let dir = common::unique_dir("acp-task-cancel-race");
     let adapter = dir.join("adapter.sh");
@@ -633,9 +735,19 @@ fn revoking_pane_authority_during_acp_initialize_stops_the_unpublished_child() {
             }),
         )
     });
-    deadline("ACP adapter entering initialize", || {
-        dir.join("initialize-received").is_file()
-    });
+    let initialize = dir.join("initialize-received");
+    let initialize_end = Instant::now() + Duration::from_secs(5);
+    while !initialize.is_file() {
+        if task.is_finished() {
+            let response = task.join().expect("pane task worker panicked");
+            panic!("pane agent.task returned before initialize barrier: {response:?}");
+        }
+        assert!(
+            Instant::now() < initialize_end,
+            "ACP adapter did not enter initialize"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let token_id = auth_rx
         .recv_timeout(Duration::from_secs(5))
         .expect("pane auth did not complete");
