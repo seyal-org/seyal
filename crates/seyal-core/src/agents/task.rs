@@ -42,6 +42,7 @@ pub(super) const TASK_WAIT_SECS: u64 = 600;
 /// How long a cancel request may stay unconfirmed before the task reads `cancelled` unconfirmed.
 const CANCEL_CONFIRM_MS: u64 = 15_000;
 pub(super) const MAX_TASK_FILE: u64 = 1 << 20;
+
 /// Who awaits what, for the deadlock refusal. Approval grants, routes and decisions (AGT-069)
 /// are core's (`Inner.approvals`), not here.
 #[derive(Default)]
@@ -548,6 +549,8 @@ impl Runtime {
             let deadline_ms = p["deadline_secs"]
                 .as_u64()
                 .map(|s| now_ms() + s.clamp(1, 24 * 3600) * 1000);
+            let verify_source = cwd.as_deref().filter(|_| verify.is_some())
+                .and_then(|d| self.verification_source(d)).map(|s| s.stamp);
             // The cycle check and the record of what this task waits on are one step.
             let cycle = self.x_team(|i| {
                 if !after.is_empty()
@@ -589,6 +592,7 @@ impl Runtime {
                     e.deadline_ms = deadline_ms;
                     e.verify = verify.clone();
                     e.verify_required = verify.is_some();
+                    e.verify_source = verify_source;
                     e.verify_grant = verify.as_ref().and(Self::grant_token());
                     e.verify_caller = verify.as_ref().map(|_| crate::access::current());
                     e.delivery_secs = secs;
@@ -1296,7 +1300,12 @@ impl Runtime {
                 .map(|(v, _)| json!({"state": v["lifecycle_state"], "source": v["lifecycle_source"], "activity": v["activity"]}))
         };
         let changes = ext.cwd.as_deref().and_then(|d| {
-            super::git_out(std::path::Path::new(d), &["status", "--porcelain"])
+            let path = self.authorize_repo(std::path::Path::new(d)).ok()?;
+            if let Some(expected) = &ext.verify_source
+                && self.verification_source(d)?.stamp != *expected {
+                return None;
+            }
+            super::git_out(&path, &["status", "--porcelain"])
                 .ok()
                 .map(|s| json!({"files": s.lines().count()}))
         });

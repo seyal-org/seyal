@@ -28,6 +28,159 @@ fn directory(path: &Path) -> Option<(u64, u64)> {
 }
 
 impl Runtime {
+    pub(crate) fn preflight_takeover(&self, id: &str, provider_session: &str) -> CallResult {
+        self.validate_takeover(id, provider_session, false)
+            .map(|row| row.view(0))
+    }
+
+    fn validate_takeover(
+        &self,
+        id: &str,
+        provider_session: &str,
+        stopped: bool,
+    ) -> Result<super::record::Record, crate::proto::ErrorBody> {
+        self.require_run_owner()?;
+        let snapshot = self.run_record(id)?;
+        let Some(session) = snapshot.acp.as_ref() else {
+            return Err(err(
+                "unsupported_capability",
+                "run has no recoverable ACP binding",
+            ));
+        };
+        if snapshot.driver != "acp"
+            || session.claimed
+            || !matches!(
+                snapshot.disposition,
+                Disposition::Live | Disposition::Closed
+            )
+            || snapshot.provider_session.as_deref() != Some(provider_session)
+        {
+            return Err(err(
+                "conflict",
+                "saved ACP identity or provider session changed",
+            ));
+        }
+        if stopped && !session.stopped {
+            return Err(err("conflict", "ACP process group stop is not confirmed"));
+        }
+        if snapshot.submission_generation.unwrap_or(0) > 0 && !snapshot.submission_settled {
+            return Err(err(
+                "conflict",
+                "takeover requires the last submission to be settled",
+            ));
+        }
+        if !snapshot.persistent || snapshot.dirty || snapshot.problem.is_some() {
+            return Err(err(
+                "conflict",
+                "takeover requires this exact saved, settled ACP session and a clean durable run",
+            ));
+        }
+        if self.state_lock_status() != "held" || !self.run_setting("runs.enabled") {
+            return Err(err(
+                "persistence_unavailable",
+                "takeover requires exclusive durable state",
+            ));
+        }
+        if self.x_inner(|i| i.manifest.active.sha256.clone()) != snapshot.profile_sha256 {
+            return Err(err(
+                "conflict",
+                "the active profile revision changed since the run",
+            ));
+        }
+        let path = Path::new(snapshot.home["path"].as_str().unwrap_or_default());
+        if directory(path) != Some(session.dir) {
+            return Err(err("conflict", "the original working directory changed"));
+        }
+        self.authorize_repo(path)?;
+        Ok(snapshot)
+    }
+
+    pub(crate) fn claim_takeover(&self, id: &str, provider_session: &str) -> CallResult {
+        let snapshot = self.validate_takeover(id, provider_session, true)?;
+        {
+            let mut book = self.runs.locked();
+            let row = book
+                .rows
+                .get_mut(id)
+                .filter(|r| !r.pruning && r.revision == snapshot.revision)
+                .ok_or_else(|| err("conflict", "the takeover candidate changed"))?;
+            let session = row
+                .acp
+                .as_mut()
+                .filter(|s| s.stopped && !s.claimed)
+                .ok_or_else(|| err("conflict", "the ACP stop claim changed"))?;
+            session.claimed = true;
+            row.disposition = Disposition::Closed;
+            row.ended_ms = Some(now_ms());
+            row.git_final = false;
+            row.adapter_health = Some("takeover_claimed".into());
+            row.append(
+                Source::Seyal,
+                "takeover_claimed",
+                json!({"provider_session":"verified"}),
+            );
+        }
+        self.flush_run(id);
+        let claimed = self.run_record(id)?;
+        if claimed.dirty || claimed.problem.is_some() || self.state_lock_status() != "held" {
+            return Err(err(
+                "persistence_unavailable",
+                "could not persist the one-use takeover claim",
+            ));
+        }
+        Ok(snapshot.view(0))
+    }
+
+    pub(crate) fn complete_acp_takeover(
+        &self,
+        id: &str,
+        session: &str,
+        pane: Option<&str>,
+    ) -> CallResult {
+        {
+            let mut book = self.runs.locked();
+            let row = book
+                .rows
+                .get_mut(id)
+                .ok_or_else(|| err("conflict", "takeover run disappeared after PTY attach"))?;
+            if row.driver != "acp"
+                || row.disposition != Disposition::Closed
+                || !row.acp.as_ref().is_some_and(|s| s.claimed && s.stopped)
+            {
+                return Err(err("conflict", "takeover run changed after PTY attach"));
+            }
+            row.driver = "pty".into();
+            row.session = session.into();
+            row.pane = pane.map(str::to_owned);
+            row.disposition = Disposition::Live;
+            row.ended_ms = None;
+            row.state = State::Unknown;
+            row.source = Source::Seyal;
+            row.state_since_ms = now_ms();
+            row.last_activity_ms = row.state_since_ms;
+            row.adapter_health = Some("takeover_attached".into());
+            row.append(
+                Source::Seyal,
+                "driver_changed",
+                json!({"from":"acp","to":"pty","session":session,"confirmed":false}),
+            );
+        }
+        self.flush_run(id);
+        let row = self.run_record(id)?;
+        if row.driver != "pty"
+            || row.session != session
+            || row.dirty
+            || row.problem.is_some()
+            || self.state_lock_status() != "held"
+        {
+            return Err(err(
+                "persistence_unavailable",
+                "could not persist the attached PTY continuation",
+            ));
+        }
+        Ok(row.view(0))
+    }
+
     pub(crate) fn bind_acp_home(&self, id: &str, cwd: &Path) {
         let Some(dir) = directory(cwd) else { return };
         let Some(path) = cwd.to_str().filter(|p| self.scrub_text(p) == *p) else {

@@ -523,7 +523,9 @@ impl Runtime {
                     (
                         t.created_ms,
                         json!({"task": id, "from": t.parent, "to": t.child, "summary": t.summary,
-                            "status": t.status, "delivery": t.delivery, "depth": t.depth,
+                            "status": if t.result.is_some() && matches!(t.status.as_str(), "running" | "done") { "result_ready" } else { &t.status },
+                            "result_pending_settlement":t.result.is_some() && t.status != "done",
+                            "delivery": t.delivery, "depth": t.depth,
                             "timed_out": t.delivery == "timed_out",
                             "needs_attention": t.ext.as_ref().and_then(|e| e.attention.as_ref()).map(|a| json!({"kind": a.kind, "reason": a.reason, "since_ms": a.since_ms})),
                             "inferred": t.ext.as_ref().and_then(|e| e.inferred.as_ref()).filter(|_| t.result.is_none())

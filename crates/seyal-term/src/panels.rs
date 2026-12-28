@@ -409,18 +409,15 @@ impl PaneRow {
                     .task_status
                     .as_ref()
                     .map_or_else(String::new, |status| format!(" · {status}"));
-                let link = agent
+                let sender = agent
                     .task_parent
                     .as_ref()
-                    .map(|parent| format!(" · follows task {parent}"))
-                    .or_else(|| {
-                        agent
-                            .task_thread
-                            .as_ref()
-                            .map(|thread| format!(" · thread {thread}"))
-                    })
-                    .unwrap_or_default();
-                format!("Task {id}{state}{link}")
+                    .map_or_else(String::new, |parent| format!(" · from {parent}"));
+                let thread = agent
+                    .task_thread
+                    .as_ref()
+                    .map_or_else(String::new, |thread| format!(" · follows task {thread}"));
+                format!("Task {id}{state}{sender}{thread}")
             })
         });
         let run = self.agent.as_ref().and_then(|agent| {
@@ -632,6 +629,11 @@ pub(super) struct RunEvidence {
     pub initial: String,
     pub end: String,
     pub commits: Vec<String>,
+    /// Bounded, source-labelled Core timeline summaries for the selected run.
+    pub timeline: Vec<String>,
+    pub timeline_next: u64,
+    pub timeline_more: bool,
+    pub timeline_view: bool,
     pub earlier_changes: Option<String>,
     pub exclusive_writer_verified: bool,
     pub stale: bool,
@@ -1341,6 +1343,16 @@ impl PanelsState {
 
     /// How many lines the Changes list has.
     pub(crate) fn changes_rows(&self) -> usize {
+        if self
+            .run_evidence
+            .as_ref()
+            .is_some_and(|run| run.timeline_view)
+        {
+            return self
+                .run_evidence
+                .as_ref()
+                .map_or(0, |run| run.timeline.len());
+        }
         self.agent_changes
             .as_ref()
             .map_or(self.changes.files.len(), AgentChanges::row_count)
@@ -1425,6 +1437,33 @@ pub(super) fn accessible_panels(
     ids.clear_activity();
     let mut out = Vec::new();
     if right {
+        if let Some(run) = state.run_evidence.as_ref().filter(|run| run.timeline_view) {
+            out.push(AccessiblePanel {
+                id: A11Y_RIGHT,
+                label: format!(
+                    "Run timeline for {}. Press T to return to changes{}",
+                    run.run_id,
+                    if run.timeline_more {
+                        ". Page Down loads older events"
+                    } else {
+                        ""
+                    }
+                ),
+                rows: run
+                    .timeline
+                    .iter()
+                    .enumerate()
+                    .map(|(i, event)| {
+                        (
+                            A11Y_RIGHT + 1 + i as u64,
+                            event.clone(),
+                            i == state.selected,
+                        )
+                    })
+                    .collect(),
+            });
+            return out;
+        }
         let (label, rows) = match state.mode {
             RightMode::Changes => (
                 "Changed files",

@@ -81,6 +81,41 @@ fn row<'a>(v: &'a Value, list: &str, task: &str) -> Option<&'a Value> {
 }
 
 #[test]
+fn a_handover_claim_stays_provisional_until_its_own_worker_turn_ends() {
+    let r = Runtime::new();
+    worker(&r, "lead", "echo \"got: $l\"");
+    let token = worker(&r, "early", "echo \"got: $l\"");
+    let task = hand(&r, "early", "submit findings");
+    let stamp = ok(&r, "agent.get", json!({"agent":"early"}))["submission"].clone();
+    common::report_ok(
+        &r,
+        json!({"agent":"early","state":"working","submission":stamp,"seq":1}),
+    );
+    ok(
+        &r,
+        "agent.result",
+        json!({"task":task,"result":"provisional","token": token}),
+    );
+    let pending = ok(&r, "agent.await", json!({"tasks":[task],"timeout_ms":500}));
+    assert_eq!(
+        pending["pending"][0]["result_pending_settlement"], true,
+        "{pending}"
+    );
+    assert!(pending["pending"][0]["result"].is_null());
+    assert_eq!(pending["done"], json!([]));
+    common::report_ok(
+        &r,
+        json!({"agent":"early","state":"idle","submission":stamp,"seq":2}),
+    );
+    let finished = ok(&r, "agent.await", json!({"tasks":[task],"timeout_ms":5000}));
+    assert_eq!(
+        finished["done"][0]["result"]["text"], "provisional",
+        "{finished}"
+    );
+    assert_eq!(finished["done"][0]["status"], "done");
+}
+
+#[test]
 fn concurrent_tasks_are_correlated_and_a_result_belongs_to_its_own_task() {
     let r = Runtime::new();
     worker(&r, "lead", "echo \"got: $l\"");

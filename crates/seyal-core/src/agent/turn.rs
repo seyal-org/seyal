@@ -13,7 +13,6 @@ pub(crate) struct Sample {
 
 pub(crate) struct Decision {
     pub settled: bool,
-    pub observed_end: bool,
 }
 
 impl TurnRecord {
@@ -22,17 +21,19 @@ impl TurnRecord {
         let busy = matches!(state, State::Working | State::Blocked)
             && (source == Source::Reported
                 || matches!(sample.observed, State::Working | State::Blocked));
-        self.observe_acceptance(busy, sample.live, sample.fresh_stamp);
+        let terminal = matches!(state, State::Idle | State::Done | State::Failed);
+        self.observe_acceptance(
+            busy,
+            sample.live && terminal && !sample.blocked,
+            sample.fresh_stamp,
+        );
         let observed_end = (state, source) == (State::Idle, Source::Observed) && self.activity();
         let settled = sample.generation != 0
             && sample.live
-            && !busy
+            && terminal
             && !sample.blocked
             && (self.settled() || observed_end);
-        Decision {
-            settled,
-            observed_end,
-        }
+        Decision { settled }
     }
 }
 
@@ -49,6 +50,16 @@ mod tests {
             lifecycle: (state, Source::Observed),
             fresh_stamp: false,
         }
+    }
+
+    #[test]
+    fn an_unknown_screen_does_not_publish_a_pending_or_previous_end() {
+        let mut turn = TurnRecord::default();
+        turn.note_stamped(State::Done);
+        assert!(!turn.reduce(sample(State::Unknown)).settled);
+        assert!(turn.reduce(sample(State::Idle)).settled);
+        assert!(!turn.reduce(sample(State::Unknown)).settled);
+        assert!(!turn.reduce(sample(State::Blocked)).settled);
     }
 
     #[test]
@@ -78,7 +89,7 @@ mod tests {
         assert!(!turn.reduce(sample(State::Idle)).settled);
         turn.note_stamped(State::Working);
         let ready = turn.reduce(sample(State::Idle));
-        assert!(ready.observed_end && ready.settled);
+        assert!(ready.settled);
         assert!(
             !turn
                 .reduce(Sample {

@@ -26,6 +26,8 @@ pub(crate) struct TaskExt {
     pub verify_grant: Option<String>,
     /// In-memory authority for the caller-chosen verification command; never persisted.
     pub verify_caller: Option<crate::access::Caller>,
+    /// Physical checkout bound before the worker can receive this turn.
+    pub verify_source: Option<String>,
     pub verified: Option<Value>,
     pub text: String,
     pub delivery_secs: u64,

@@ -353,7 +353,7 @@ pub(in crate::app) fn act_items(agents: usize, background: usize, runs: usize) -
         items.extend((agents..agents + background).map(ActItem::Row));
     }
     if runs > 0 {
-        items.push(ActItem::Caption("Recent runs"));
+        items.push(ActItem::Caption("Recent runs · E exports"));
         items.extend((agents + background..agents + background + runs).map(ActItem::Row));
     }
     items
@@ -765,15 +765,115 @@ fn draw_changes(
                 _ => "",
             });
         let id = run.run_id.chars().take(12).collect::<String>();
+        let timeline = run.timeline.last().map_or_else(
+            || "no timeline events".to_owned(),
+            |event| format!("latest: {}", plain(event, 96)),
+        );
+        let worktree = if run.worktrees > 1 {
+            format!(
+                "worktree {}/{} · ←/→ to switch",
+                run.worktree + 1,
+                run.worktrees
+            )
+        } else {
+            format!("worktree {}", run.worktree + 1)
+        };
         format!(
-            "Run {id} · worktree {} · {} · writer not verified{stale}{earlier}",
-            run.worktree + 1,
-            run.link_kind
+            "Run {id} · {worktree} · {} · writer not verified · {timeline}{stale}{earlier}",
+            run.link_kind,
         )
     });
     let branch = run_note
         .as_deref()
         .or_else(|| state.focused_row().and_then(|r| r.branch.as_deref()));
+    if let Some(run) = state.run_evidence.as_ref().filter(|run| run.timeline_view) {
+        let run_id = run.run_id.chars().take(12).collect::<String>();
+        let timeline_hint = format!(
+            "Run {run_id} · T changes{}",
+            if run.timeline_more {
+                " · PageDown more"
+            } else {
+                ""
+            }
+        );
+        kit::section_header(
+            scene,
+            [
+                layout.title[0] - 4.0,
+                layout.title[1],
+                layout.title[2] + 8.0,
+                layout.title[3],
+            ],
+            "Run timeline",
+            Some(run.timeline.len()),
+            Some(&timeline_hint),
+            kit::HeaderStyle::Group,
+            colors,
+        );
+        if run.timeline.is_empty() {
+            empty(
+                scene,
+                layout,
+                "No timeline events",
+                "Core retained no events for this run.",
+                colors,
+            );
+            return;
+        }
+        let keyed = state.focus == Some(PanelFocus::Right) && state.keyboard_focus;
+        let shown = run
+            .timeline
+            .len()
+            .saturating_sub(state.first)
+            .min(layout.list_rows());
+        let mut ring = None;
+        for (index, event) in run
+            .timeline
+            .iter()
+            .enumerate()
+            .skip(state.first)
+            .take(layout.list_rows())
+        {
+            let rect = [
+                layout.list[0],
+                layout.list[1] + (index - state.first) as f32 * LIST_ROW,
+                layout.list[2],
+                LIST_ROW,
+            ];
+            let selected = keyed && index == state.selected;
+            if selected || contains(rect, pointer) {
+                row_wash(scene, rect, colors);
+            }
+            text(
+                scene,
+                [rect[0] + 8.0, rect[1], rect[2] - 16.0, rect[3]],
+                event,
+                11.5,
+                colors.text,
+                TextStyle {
+                    medium: selected,
+                    middle: true,
+                    ..TextStyle::default()
+                },
+            );
+            if selected {
+                ring = Some(rect);
+            }
+        }
+        if let Some(rect) = ring {
+            kit::row_focus_ring(scene, rect, colors);
+        }
+        kit::scroll_affordance(
+            scene,
+            layout.list,
+            state.first,
+            shown,
+            run.timeline.len(),
+            colors.surface,
+            colors,
+        );
+        return;
+    }
     kit::section_header(
         scene,
         [

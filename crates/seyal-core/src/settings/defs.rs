@@ -379,7 +379,7 @@ pub const DEFS: &[Def] = &[
         key: "agents.cross_workspace",
         kind: Kind::Bool,
         default: || json!(true),
-        description: "Allow task hand-offs to an explicit working folder outside the sender's recorded run folders; agent-initiated hand-offs still need a person's exact-request approval",
+        description: "Allow task hand-offs outside the sender's recorded folders. A person must approve each agent-initiated request for another folder",
     },
     Def {
         key: "agents.max_parallel_turns",
@@ -822,7 +822,7 @@ pub const DEFS: &[Def] = &[
         key: "runs.max_bytes",
         kind: Kind::Int(65536, 1073741824),
         default: || json!(33554432),
-        description: "Retain at most this many bytes of unpinned run records when pruning. Git object sizes are separate.",
+        description: "Limit retained run metadata to this many bytes when pruning. Live and pinned runs count but stay protected. Git object sizes are separate.",
     },
     Def {
         key: "runs.quiet_secs",

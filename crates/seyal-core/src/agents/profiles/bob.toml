@@ -1,14 +1,76 @@
 # Built-in profile for the `bob` kind (ADR-0006). Edit a copy in <config>/agents/bob.toml to override it.
 
 id = "bob"
-version = "2026.12.23.1"
+version = "2026.12.28.1"
 engine = 1
-display = "Bob"
+display = "IBM Bob Shell"
 
 order = 9
 
 [detect]
+process_names = ["bob"]
 
 [launch]
-command = ["bob"]
+command = ["bob", "chat"]
+resume = ["bob", "chat", "--resume", "{session}"]
 hide_presets = true
+
+[drivers.acp]
+command = ["bob", "acp"]
+
+[integration]
+mechanism = "json-hooks"
+events = [
+  { event = "SessionStart", report = "session" },
+  { event = "UserPromptSubmit", report = "working" },
+  { event = "PreToolUse", report = "tool_start" },
+  { event = "PostToolUse", report = "tool_end" },
+  { event = "PreCompact", report = "compaction" },
+  { event = "PostCompact", report = "compaction" },
+  { event = "Stop", report = "turn_end" },
+  { event = "SessionEnd", report = "session_end" },
+]
+fields = { session = ["session_id"], cwd = ["cwd"], reply = ["last_assistant_message"], tool = ["tool_name"], tool_id = ["tool_use_id"], file = ["tool_input.path"], prompt = ["prompt"] }
+
+[integration.hooks]
+settings = [".bob", "settings", "settings.json"]
+
+[[integration.hooks.events]]
+event = "SessionStart"
+report = "working"
+
+[[integration.hooks.events]]
+event = "UserPromptSubmit"
+report = "working"
+
+[[integration.hooks.events]]
+event = "PreToolUse"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostToolUse"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PreCompact"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "PostCompact"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "Stop"
+report = "hook"
+
+[[integration.hooks.events]]
+event = "SessionEnd"
+report = "idle"
+
+[[integration.hooks.rules]]
+event = "PostToolUse"
+out = { state = "working" }
+
+[[integration.hooks.rules]]
+event = "Stop"
+out = { state = "idle", reply = "last_assistant_message" }

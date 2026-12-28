@@ -115,8 +115,9 @@ fn flat(m: &Manifest) -> Value {
     v
 }
 
-/// The registry built from the bundled TOML equals the manifest Seyal shipped before profiles
-/// existed, kind by kind and field by field (the golden file was recorded from that manifest).
+/// Bundled profiles retain the recorded manifest fields, plus the explicit Bob additions in the
+/// fixture. The fixture was refreshed from `flat(&profile::bundled())`; only Bob was intentionally
+/// changed for this qualification.
 #[test]
 fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     let golden: Value =
@@ -133,6 +134,84 @@ fn bundled_profiles_equal_the_recorded_builtin_manifest() {
     assert_eq!(got["wrappers"], golden["wrappers"]);
     assert_eq!(got["version"], golden["version"]);
     assert!(got["kinds"][GENERIC]["rules"].as_array().unwrap().len() > 40);
+}
+
+#[test]
+fn bob_profile_contains_only_documented_launch_acp_and_hook_facts() {
+    let manifest = profile::bundled();
+    let bob = manifest.kinds.get("bob").expect("bundled Bob profile");
+    assert_eq!(bob.process_names, ["bob"]);
+    assert!(bob.identify.is_empty(), "no recorded screen fixture");
+    assert!(bob.rules.is_empty(), "no recorded TUI state fixture");
+    assert!(manifest.interpreters.contains(&"node".to_string()));
+    assert_eq!(bob.command, ["bob", "chat"]);
+    // The profile parser keeps `{session}` as the final runtime argument, so the manifest stores
+    // the argv prefix and appends the provider task ID when it launches.
+    assert_eq!(bob.resume, ["bob", "chat", "--resume"]);
+    assert!(bob.hide_presets);
+    assert!(bob.permissions.is_empty(), "never select Bob permissions");
+
+    let profile = bob.profile.as_ref().expect("profile provenance");
+    let acp = profile.acp.as_ref().expect("documented ACP command");
+    assert_eq!(acp.command, ["bob", "acp"]);
+    assert!(
+        acp.takeover.is_none(),
+        "ACP task identity is not correlated"
+    );
+    assert!(acp.permissions.is_empty(), "do not set ACP permissions");
+
+    let integration = profile
+        .integration
+        .as_ref()
+        .expect("documented hook mappings");
+    let documented_events: Vec<_> = integration["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| (e["event"].as_str().unwrap(), e["report"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        documented_events,
+        [
+            ("SessionStart", "session"),
+            ("UserPromptSubmit", "working"),
+            ("PreToolUse", "tool_start"),
+            ("PostToolUse", "tool_end"),
+            ("PreCompact", "compaction"),
+            ("PostCompact", "compaction"),
+            ("Stop", "turn_end"),
+            ("SessionEnd", "session_end"),
+        ]
+    );
+    assert_eq!(integration["fields"]["file"], json!(["tool_input.path"]));
+    assert_eq!(
+        integration["fields"]["reply"],
+        json!(["last_assistant_message"])
+    );
+
+    let hooks = bob.hooks.as_ref().expect("global lifecycle hooks");
+    assert_eq!(hooks.settings, [".bob", "settings", "settings.json"]);
+    let events: Vec<_> = hooks
+        .events
+        .iter()
+        .map(|e| (e.event.as_str(), e.report.as_str()))
+        .collect();
+    assert_eq!(
+        events,
+        [
+            ("SessionStart", "working"),
+            ("UserPromptSubmit", "working"),
+            ("PreToolUse", "hook"),
+            ("PostToolUse", "hook"),
+            ("PreCompact", "hook"),
+            ("PostCompact", "hook"),
+            ("Stop", "hook"),
+            ("SessionEnd", "idle"),
+        ]
+    );
+    assert_eq!(hooks.rules.len(), 2);
+    assert_eq!(hooks.rules[0].event, "PostToolUse");
+    assert_eq!(hooks.rules[1].event, "Stop");
 }
 
 // ------------------------------------------------------------------ schema errors

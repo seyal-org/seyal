@@ -233,7 +233,7 @@ pub(super) const SPECS: &[ActionSpec] = &[
     },
     ActionSpec {
         name: "pane.objective.get",
-        description: "Read the explicitly retained private objective for one pane; the text is not included in layout.get or templates",
+        description: "Read the pinned objective for one pane or, for a local person, its current assignment label. Layout and templates omit both",
         scope: "read",
         params: "{pane}",
     },

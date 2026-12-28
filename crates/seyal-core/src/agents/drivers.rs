@@ -78,6 +78,21 @@ impl Runtime {
         {
             return fallback("the requested placement requires a pane");
         }
+        if [
+            "model",
+            "effort",
+            "permission",
+            "mode",
+            "workspace",
+            "from",
+            "host",
+            "worktree",
+        ]
+        .iter()
+        .any(|key| !params[*key].is_null())
+        {
+            return fallback("this structured profile does not accept launch overrides");
+        }
         if Self::grant_token().is_some() {
             return fallback("this grant cannot launch a structured driver");
         }
@@ -103,7 +118,12 @@ impl Runtime {
             .ok_or_else(|| err("invalid_params", "structured launches require cwd"))?;
         self.authorize_repo(Path::new(dir))?;
         let initial = self.prepare_run_git(&p);
-        let mut started = self.start_acp(p.clone())?;
+        let start_params = json!({
+            "name":p["name"], "kind":p["kind"], "cwd":p["cwd"],
+            "parent":p["parent"], "role":p["role"],
+            "lifetime":p["lifetime"].as_str().unwrap_or("persistent")
+        });
+        let mut started = self.start_acp(start_params)?;
         let name = started["agent"].as_str().unwrap_or_default().to_string();
         let session = started["session"].as_str().unwrap_or_default().to_string();
         let id = started["run_id"].as_str().unwrap_or_default().to_string();
@@ -271,7 +291,7 @@ impl Runtime {
         {
             return Err(err("blocked", "this approval requires a person"));
         }
-        let mut sent = self.cancel_acp(name, Some(&sid))?;
+        let mut sent = self.cancel_acp_turn(name, Some(&sid), generation)?;
         let end = Instant::now()
             + Duration::from_millis(p["wait_ms"].as_u64().unwrap_or(1500).min(15000));
         let mut confirmed = false;

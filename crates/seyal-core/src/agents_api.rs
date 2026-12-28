@@ -585,11 +585,6 @@ impl Runtime {
                 .is_some_and(|r| r.is_fresh(now, lim)),
         });
         let submission_settled = decision.settled;
-        let observed_turn_settled = decision.observed_end;
-        let correlated_terminal = ag
-            .submission_report
-            .as_ref()
-            .is_some_and(|r| matches!(r.state, State::Idle | State::Done | State::Failed));
         let idle_prompt = live && raw_observed == State::Idle;
         let settling = idle_prompt
             && observed == State::Unknown
@@ -608,8 +603,6 @@ impl Runtime {
         let turn_finished =
             if ag.approval_guard.is_some() || (generation != 0 && ag.completion_emitted) {
                 false
-            } else if correlated_terminal {
-                matches!(action_state, State::Idle | State::Done | State::Failed)
             } else if generation == 0 {
                 // The output that drew the idle prompt ended the work, even when the first idle
                 // sample comes much later.
@@ -620,10 +613,8 @@ impl Runtime {
                     work_ended.saturating_duration_since(ag.state_since),
                 )
             } else {
-                // A submitted turn reads observed idle only after fresh evidence and a settled
-                // prompt; it finishes once any reader recognised work or a question for it, the
-                // same record the prompt waiter reads, whatever the settle window showed.
-                observed_turn_settled
+                // Events, prompt waiters and task verification must agree on this sample.
+                submission_settled
             };
         ag.completion_emitted |= turn_finished && generation != 0;
         let submission = (turn_finished && generation != 0).then(|| crate::agent::Submission {

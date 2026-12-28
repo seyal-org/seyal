@@ -198,7 +198,10 @@ impl Runtime {
         let (parent, child, parent_session, child_session, mut status, result, depth, created) = t;
         let child_state = self.x_state_in_session(&child, Some(&child_session)).ok();
         let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
-        if status == "running"
+        let pending_settlement = result.is_some() && status != "done";
+        if result.is_some() && matches!(status.as_str(), "running" | "done") {
+            status = "result_ready".into();
+        } else if status == "running"
             && child_state
                 .as_ref()
                 .is_some_and(|(v, _)| crate::agents::ended(v))
@@ -220,7 +223,7 @@ impl Runtime {
             json!({"task": id, "parent": parent, "child": child, "depth": depth, "status": status, "age_ms": now_ms().saturating_sub(created),
             "child_state": child_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
             "parent_state": parent_state.as_ref().map(|(v, _)| json!({"state": v["state"], "source": v["source"]})),
-            "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
+            "result_pending_settlement":pending_settlement, "result": result.map(|(r, at)| json!({"text": r, "source": "claimed", "verified_sender": true, "untrusted": true, "at_ms": at})),
             "observed_evidence": {"screen_tail": evidence, "source": "observed"},
             "note": "the child finishing never marks the parent or the objective done"}),
         )
@@ -276,7 +279,7 @@ impl Runtime {
         let first = self.x_team(|i| match i.tasks.get_mut(id) {
             Some(t)
                 if t.result.is_none()
-                    && t.kind == "task"
+                    && !(t.kind == "delegate" && t.delivery == "none")
                     && (task_submission.is_none() || t.delivery != "delivered") =>
             {
                 ignored_reason = "not_delivered";
@@ -288,13 +291,16 @@ impl Runtime {
                     && !matches!(
                         t.status.as_str(),
                         "cancel_requested" | "closed" | "parent_closed"
-                    )
-                    && (t.kind != "task"
-                        || (task_submission.is_some() && t.delivery == "delivered")) =>
+                    ) =>
             {
                 t.result = Some((text.clone(), now_ms()));
-                if t.status == "running" {
-                    t.status = "result_ready".into();
+                // A delegation without a prompt has no turn to settle. Every submitted
+                // turn stays live until the same driver's settlement is observed.
+                if t.kind == "delegate" && t.delivery == "none" {
+                    t.status = "done".into();
+                    if let Some(e) = t.ext.as_mut() {
+                        e.finished = true;
+                    }
                 }
                 true
             }

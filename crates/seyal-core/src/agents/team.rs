@@ -243,8 +243,9 @@ impl TeamState {
         }
     }
 
-    /// What core shows about the agent `name` in `session`.
-    pub(crate) fn facts(&self, name: &str, session: &str, slots: Option<&Slots>) -> AgentFacts {
+    /// Only one live assignment can supply a label. A queued follow-up must not
+    /// replace an active task, and an uncertain delivery must not guess ownership.
+    pub(crate) fn current_assignment(&self, name: &str, session: &str) -> Option<(&String, &Task)> {
         let mut active = self.tasks.iter().filter(|(_, task)| {
             task.child == name
                 && task.child_session == session
@@ -254,26 +255,35 @@ impl TeamState {
                     .as_ref()
                     .is_some_and(|e| !e.finished && e.inferred.is_none())
         });
-        // Neither an arbitrary hash-map entry nor the first queued follow-up establishes focus.
-        let current_task = active.next().and_then(|(id, task)| {
-            if active.next().is_some() {
-                return None;
-            }
-            let ext = task.ext.as_ref()?;
-            Some(CurrentTask {
-                id: id.clone(),
-                run_id: ext.run_id.clone()?,
-                submission_generation: ext.submission,
-                parent: task.parent.clone(),
-                thread: ext.thread.clone(),
-                status: task.status.clone(),
-                delivery: task.delivery.clone(),
-                needs_attention: ext
-                    .attention
-                    .as_ref()
-                    .map(|a| json!({"kind":a.kind, "since_ms":a.since_ms})),
-            })
-        });
+        let first = active.next()?;
+        (active.next().is_none()
+            && !matches!(
+                first.1.status.as_str(),
+                "uncertain" | "suspended" | "cancel_requested"
+            ))
+        .then_some(first)
+    }
+
+    /// What core shows about the agent `name` in `session`.
+    pub(crate) fn facts(&self, name: &str, session: &str, slots: Option<&Slots>) -> AgentFacts {
+        let current_task = self
+            .current_assignment(name, session)
+            .and_then(|(id, task)| {
+                let ext = task.ext.as_ref()?;
+                Some(CurrentTask {
+                    id: id.clone(),
+                    run_id: ext.run_id.clone()?,
+                    submission_generation: ext.submission,
+                    parent: task.parent.clone(),
+                    thread: ext.thread.clone(),
+                    status: task.status.clone(),
+                    delivery: task.delivery.clone(),
+                    needs_attention: ext
+                        .attention
+                        .as_ref()
+                        .map(|a| json!({"kind":a.kind, "since_ms":a.since_ms})),
+                })
+            });
         AgentFacts {
             current_task,
             unread_mail: self

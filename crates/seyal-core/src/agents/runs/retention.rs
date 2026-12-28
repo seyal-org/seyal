@@ -90,7 +90,7 @@ impl Runtime {
         }
         self.flush_runs();
         let limits = self.retention_limits();
-        let (ids, digest, bytes) = {
+        let (ids, digest, bytes, protected, remaining) = {
             let mut book = self.runs.locked();
             if let Some(id) = &a.run_id
                 && !book.rows.contains_key(id)
@@ -104,7 +104,16 @@ impl Runtime {
                 .collect::<Vec<_>>();
             rows.sort_unstable_by_key(|r| (std::cmp::Reverse(r.ended_ms), &r.run_id));
             let mut ids = Vec::new();
-            let mut total = 0;
+            // Limits apply to the complete archive. Protected rows consume capacity
+            // but can never be selected, even if they alone exceed both limits.
+            let protected_count = book.rows.len() - rows.len();
+            let protected_bytes = book
+                .rows
+                .values()
+                .filter(|r| r.is_live() || r.pinned)
+                .map(encoded_size)
+                .sum::<usize>();
+            let mut total = protected_bytes;
             let mut bytes = 0;
             let mut hash = Sha256::new();
             hash.update(b"seyal-run-prune-v1");
@@ -126,7 +135,7 @@ impl Runtime {
                     row.run_id == *id
                 } else {
                     a.all.unwrap_or(false)
-                        || index >= limits.count
+                        || protected_count + index >= limits.count
                         || total > limits.bytes
                         || now.saturating_sub(row.ended_ms.unwrap_or(now)) > limits.age_ms
                 };
@@ -167,7 +176,15 @@ impl Runtime {
                     }
                 }
             }
-            (ids, digest, bytes)
+            let records_left = book.rows.len() - ids.len();
+            let bytes_left = total - bytes;
+            (
+                ids,
+                digest,
+                bytes,
+                json!({"records":protected_count,"bytes":protected_bytes}),
+                (records_left, bytes_left),
+            )
         };
         if a.digest.is_some() {
             let result = ids.iter().try_for_each(|id| self.erase_run(id));
@@ -182,6 +199,8 @@ impl Runtime {
         }
         Ok(
             json!({"run_ids":ids,"digest":digest,"applied":a.digest.is_some(),"bytes":bytes,
+            "protected":protected, "remaining":{"records":remaining.0,"bytes":remaining.1},
+            "over_limit_after":remaining.0>limits.count || remaining.1>limits.bytes,
             "keeps":"live and pinned runs, all worktrees and all branches"}),
         )
     }

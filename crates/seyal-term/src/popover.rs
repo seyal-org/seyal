@@ -789,7 +789,9 @@ fn draw_legacy(app: &App, scene: &mut UiScene, width: f32, height: f32, colors: 
                         Some(field(item, "objective_match", ""))
                             .filter(|text| !text.is_empty())
                             .map(|text| {
-                                let label = if item["objective_historical"] == true {
+                                let label = if item["objective_source"] == "assignment" {
+                                    "Assignment"
+                                } else if item["objective_historical"] == true {
                                     "Historical objective"
                                 } else {
                                     "Objective"

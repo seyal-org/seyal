@@ -75,7 +75,10 @@ impl Profile {
                 .iter()
                 .map(|s| s.matches("{session}").count())
                 .sum::<usize>();
-            if count != 1 {
+            if count != 1
+                || argv.first().is_some_and(|s| s.contains("{session}"))
+                || !argv.iter().any(|s| s == "{session}")
+            {
                 return Err(ProfileValidationError::Takeover);
             }
         }
@@ -252,6 +255,8 @@ impl Driver {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let mut child = cmd.spawn().map_err(|e| Error::Io(e.to_string()))?;
         let stdin = child
             .stdin
@@ -307,20 +312,39 @@ impl Driver {
             .map(|status| status.is_none())
             .map_err(|e| Error::Io(e.to_string()))
     }
-    /// Kills and waits for this owned process, confirming that it no longer holds the session.
+    /// Kills and waits for this owned process group. An already-reaped leader makes its numeric
+    /// process-group id unsafe to signal because the id may have been reused.
     pub(crate) fn stop_and_confirm(&self) -> Result<(), Error> {
         let mut child = self
             .transport
             .child
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let pgid = i32::try_from(child.id())
+            .map_err(|_| Error::Protocol("ACP process id is out of range".into()))?;
         if child
             .try_wait()
             .map_err(|e| Error::Io(e.to_string()))?
-            .is_none()
+            .is_some()
         {
-            child.kill().map_err(|e| Error::Io(e.to_string()))?;
-            child.wait().map_err(|e| Error::Io(e.to_string()))?;
+            return if crate::platform::sys::group_exists(pgid) {
+                Err(Error::Exited)
+            } else {
+                Ok(())
+            };
+        }
+        if let Err(error) = crate::platform::sys::signal_group(pgid, rustix::process::Signal::KILL)
+            && crate::platform::sys::group_exists(pgid)
+        {
+            return Err(Error::Io(error.to_string()));
+        }
+        child.wait().map_err(|e| Error::Io(e.to_string()))?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while crate::platform::sys::group_exists(pgid) {
+            if std::time::Instant::now() >= deadline {
+                return Err(Error::TimedOut);
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
         }
         Ok(())
     }
@@ -937,6 +961,17 @@ mod tests {
             permissions: vec![],
         };
         assert!(bad.validate().is_err());
+        for takeover in [
+            vec!["/bin/sh".into(), "-c".into(), "resume {session}".into()],
+            vec!["{session}".into(), "--resume".into()],
+            vec!["agent".into(), "--resume={session}".into()],
+        ] {
+            let unsafe_profile = Profile {
+                takeover: Some(takeover),
+                ..good.clone()
+            };
+            assert!(unsafe_profile.validate().is_err());
+        }
     }
     #[test]
     fn permission_decisions_bind_all_identity_and_exact_option_id() {
@@ -1059,6 +1094,18 @@ mod tests {
         ));
         assert!(!d.process_is_running().unwrap());
     }
+    #[test]
+    fn an_already_exited_group_is_confirmed_without_signalling_its_numeric_id() {
+        let d = fixture("exit 0");
+        for _ in 0..100 {
+            if !d.process_is_running().unwrap() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(!d.process_is_running().unwrap());
+        assert!(d.stop_and_confirm().is_ok());
+    }
 
     fn fixture(script: &str) -> Driver {
         let profile = Profile {
@@ -1072,16 +1119,16 @@ mod tests {
     const INIT: &str = "read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentCapabilities\":{}}}'; read line; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{\"sessionId\":\"fixture-session\"}}';";
     #[test]
     fn initialization_advertises_no_client_capabilities() {
-        let d = fixture(&format!(
-            "read line; case $line in *'\"clientCapabilities\":{{}}'*) ;; *) exit 7 ;; esac; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{}}}}}}'"
-        ));
+        let d = fixture(
+            r#"read line; case $line in *'"clientCapabilities":{}'*) ;; *) exit 7 ;; esac; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{}}}'"#,
+        );
         assert!(!d.initialize().unwrap().close);
     }
     #[test]
     fn resume_is_capability_gated_and_does_not_replay_pre_response_updates() {
-        let d = fixture(&format!(
-            "read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"protocolVersion\":1,\"agentCapabilities\":{{\"sessionCapabilities\":{{\"resume\":{{}}}}}}}}}}'; read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"provider-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"historical\"}}}}}}}}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{{}}}}'; read line; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{{\"sessionId\":\"provider-session\",\"update\":{{\"sessionUpdate\":\"agent_message_chunk\",\"content\":{{\"type\":\"text\",\"text\":\"current\"}}}}}}}}'; printf '%s\\n' '{{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{{\"stopReason\":\"end_turn\"}}}}'"
-        ));
+        let d = fixture(
+            r#"read line; printf '%s\n' '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}'; read line; printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"provider-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"historical"}}}}'; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":{}}'; read line; printf '%s\n' '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"provider-session","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"current"}}}}'; printf '%s\n' '{"jsonrpc":"2.0","id":3,"result":{"stopReason":"end_turn"}}'"#,
+        );
         let caps = d.initialize().unwrap();
         assert!(caps.resume);
         d.resume("provider-session", "/").unwrap();
