@@ -562,8 +562,9 @@ impl PackRegistry {
         })
     }
 
-    pub(crate) fn handoff_blockers(&self, rt: &Runtime) -> Vec<String> {
-        self.on(rt).flat_map(|h| h.handoff_blockers()).collect()
+    pub(crate) fn handoff_blockers(&self, _rt: &Runtime) -> Vec<String> {
+        // Switching a pack off can leave work or unread evidence in its existing tables.
+        self.all.iter().flat_map(|h| h.handoff_blockers()).collect()
     }
 
     pub(crate) fn action_scope(

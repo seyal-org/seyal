@@ -226,6 +226,14 @@ impl Runtime {
             let mut waiting = false;
             loop {
                 let Some(rt) = weak.upgrade() else { return };
+                let Ok(admission) = life.admit() else {
+                    drop(rt);
+                    if !life.sleep(Duration::from_millis(250)) {
+                        return;
+                    }
+                    continue;
+                };
+                let scope = admission.enter();
                 if !still_wanted(&rt) {
                     return;
                 }
@@ -358,6 +366,8 @@ impl Runtime {
                     );
                     return;
                 }
+                drop(scope);
+                drop(admission);
                 drop(rt);
                 if !life.sleep(Duration::from_millis(250)) {
                     return;
