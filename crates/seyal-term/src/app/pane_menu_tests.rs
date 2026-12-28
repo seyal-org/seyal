@@ -306,7 +306,9 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         "-qm",
         "initial",
     ]);
-    let work = repo.parent().unwrap().join("term-run-worktree");
+    git(&["worktree", "list"]);
+    std::fs::write(repo.join(".git/info/exclude"), "/worktrees/\n").unwrap();
+    let work = repo.join("worktrees/one");
     let out = Command::new("git")
         .args([
             "worktree",
@@ -324,7 +326,7 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         "{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    let work2 = repo.parent().unwrap().join("term-run-worktree-two");
+    let work2 = repo.join("worktrees/two");
     let out = Command::new("git")
         .args([
             "worktree",
@@ -358,7 +360,9 @@ fn live_run_changes_scans_and_opens_the_existing_changes_surface() {
         "settings.set",
         json!({"key":"runs.git_evidence","value":true}),
     );
-    let started = app.call("agent.start", json!({"name":"run-changes-ui","kind":"generic","argv":["/bin/sh","-c",format!("cd {} && sleep 30", work2.display())],"placement":"split","cwd":work}));
+    // The launch grant must cover both checkouts before the process changes directory.
+    app.call("files.roots", json!({"set":[repo]}));
+    let started = app.call("agent.start", json!({"name":"run-changes-ui","kind":"generic","argv":["/bin/sh","-c","cd \"$1\" && exec sleep 30","sh",work2],"placement":"split","cwd":work}));
     assert!(started.get("error").is_none(), "{started}");
     std::thread::sleep(Duration::from_millis(100));
     app.call("agent.get", json!({"agent":"run-changes-ui"}));
