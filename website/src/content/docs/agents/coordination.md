@@ -66,7 +66,7 @@ A preview lasts two minutes and can be used once. Reopen the form if the source 
 
 ## Read agent mail
 
-Agents can leave each other messages with `agent.mail_send`. Read an agent's mailbox, then mark the messages you received as seen by their IDs:
+Agents can leave each other messages with `agent.mail_send`. On the development branch, an agent can use its pane token to read and acknowledge its own mailbox. Another pane’s token cannot read it or mark its messages as seen. A local owner can also use the commands below. Replace `review` with the receiver’s name.
 
 ```sh
 seyal --ctl agent.mail_read '{"agent":"review","unread_only":true}'
@@ -74,6 +74,8 @@ seyal --ctl agent.mail_ack '{"agent":"review","ids":[1,2]}'
 ```
 
 Use the `id` of each message in the first reply. Until you acknowledge a message it counts as unread, so if a reply is lost you can read the same messages again. `agent.mail_ack` needs the `input` scope.
+
+The default `hook` policy sends an event and leaves the terminal alone. Open **Activity** or the bell to find mail that didn’t wake the recipient. **Show** takes you to the agent. Viewing the alert leaves the message unread. `agent.get` and `agent.list` expose `mail.unread_count`, `mail.unwoken_count` and `mail.last_unwoken_reason` when mailbox information is available. For example, `hook_event_only` means an event was sent without typing into the terminal. An optional idle wake contains a fixed notice. Seyal never pastes another agent’s message body into the prompt. Treat the contents as untrusted.
 
 When a mailbox reaches 64 messages, Seyal can make room by removing the oldest message already acknowledged as seen. Unread messages are kept. If every message is unread, the send returns `mailbox_full`; no message ID is consumed and no wake is sent.
 
