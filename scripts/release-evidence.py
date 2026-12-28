@@ -18,7 +18,9 @@ import uuid
 
 RECEIPT = "RELEASE-VERIFICATION.json"
 BUILD = "release-build-info.json"
-SCHEMA = "seyal.release-verification/1"
+SBOM = "SBOM.cdx.json"
+NOTICES = "THIRD_PARTY_NOTICES.txt"
+SCHEMA = "seyal.release-verification/2"
 
 
 def sha256(path):
@@ -46,6 +48,7 @@ def context():
         "run_id": os.environ["GITHUB_RUN_ID"],
         "repository": os.environ["GITHUB_REPOSITORY"],
         "workflow_ref": os.environ["GITHUB_WORKFLOW_REF"],
+        "cargo_lock_sha256": sha256(Path(__file__).resolve().parent.parent / "Cargo.lock"),
     }
 
 
@@ -86,6 +89,27 @@ def archive_path(directory, release):
     return directory / f"Seyal-{tag[1:]}-darwin-arm64.app.zip"
 
 
+def sbom_files(directory, expected):
+    sbom = json.loads((directory / SBOM).read_text())
+    require(sbom["bomFormat"] == "CycloneDX" and sbom["specVersion"] == "1.5",
+            "expected CycloneDX 1.5 SBOM")
+    metadata = sbom["metadata"]
+    require(metadata["component"]["name"] == "Seyal" and
+            metadata["component"]["version"] == expected["tag"][1:],
+            "SBOM product/version mismatch")
+    properties = {p["name"]: p["value"] for p in metadata["properties"]}
+    require(properties["target"] == "aarch64-apple-darwin" and
+            properties["source-commit"] == expected["commit"],
+            "SBOM target/source mismatch")
+    require(properties["cargo-lock-sha256"] == expected["cargo_lock_sha256"],
+            "SBOM lock digest does not match release checkout")
+    names = {item["name"] for item in sbom["components"]}
+    require({"seyal-core", "seyal-client", "wgpu", "winit", "ghostty"} <= names,
+            "desktop dependency inventory incomplete")
+    require((directory / NOTICES).stat().st_size > 0, "missing third-party notices")
+    return {name: sha256(directory / name) for name in (SBOM, NOTICES)}
+
+
 def record(directory, notary_result, expected, team):
     build = read_build(directory, expected)
     result = json.loads(notary_result.read_text())
@@ -94,7 +118,7 @@ def record(directory, notary_result, expected, team):
     require(re.fullmatch(r"[A-Z0-9]{10}", team) is not None,
             "invalid expected Apple team")
     archive = archive_path(directory, expected)
-    json_write(directory / RECEIPT, {
+    receipt = {
         "schema": SCHEMA,
         "release": expected,
         "artifact": {"name": archive.name, "sha256": sha256(archive)},
@@ -103,7 +127,10 @@ def record(directory, notary_result, expected, team):
         "apple": {"team_id": team, "submission_id": submission, "status": "Accepted"},
         "checks": {"deep_strict_signature": True, "stapled_ticket": True,
                    "gatekeeper_notarized_developer_id": True},
-    })
+    }
+    if expected["channel"] != "alpha":
+        receipt["dependency_inventory"] = sbom_files(directory, expected)
+    json_write(directory / RECEIPT, receipt)
 
 
 def verify(directory, expected, *, existing=False):
@@ -134,12 +161,15 @@ def verify(directory, expected, *, existing=False):
     require(all(isinstance(receipt["tools"].get(k), str) and receipt["tools"][k]
                 for k in ("rustc", "cargo", "xcode", "sdk")),
             "missing build tool versions")
+    if expected["channel"] != "alpha":
+        require(receipt.get("dependency_inventory") == sbom_files(directory, expected),
+                "SBOM/notices digest mismatch")
     return receipt
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("build", "record", "verify"))
+    parser.add_argument("operation", choices=("build", "record", "verify", "inventory"))
     parser.add_argument("directory", type=Path)
     parser.add_argument("--notary-result", type=Path)
     parser.add_argument("--existing", action="store_true")
@@ -148,6 +178,8 @@ def main():
         expected = context()
         if args.operation == "build":
             record_build(args.directory, expected)
+        elif args.operation == "inventory":
+            sbom_files(args.directory, expected)
         elif args.operation == "record":
             record(args.directory, args.notary_result, expected, os.environ["APPLE_TEAM_ID"])
             verify(args.directory, expected)

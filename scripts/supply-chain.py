@@ -80,6 +80,15 @@ def check_workflow(name, text):
     report_lines = range(0)
     sign_lines = range(0)
     test_sign_lines = range(0)
+    attest_lines = range(0)
+    trigger_keys = []
+    if "on:" in code:
+        for line in code[code.index("on:") + 1:]:
+            if line.strip() and indent(line) == 0:
+                break
+            if line.strip() and indent(line) == 2:
+                trigger_keys.append(line)
+    manual_only = trigger_keys == ["  workflow_dispatch:"]
     # This test shares protected signing credentials, but only on a manual
     # default-branch run. Never extend the allowance to PR or schedule triggers.
     test_manual = False
@@ -111,6 +120,17 @@ def check_workflow(name, text):
             and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && needs.sign-test.result == 'success'" in block
         ):
             publish_lines = range(start, end)
+        # Artifact attestations use short-lived GitHub OIDC only in a dedicated
+        # manual default-branch Ubuntu job, with no Apple or publish credentials.
+        release_attest = (name == "release.yml" and job == "attest"
+                          and "    needs: build" in block
+                          and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && inputs.channel != 'alpha'" in block)
+        fixture_attest = (name == "release-attestation-test.yml" and job == "attest-test"
+                          and "    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)" in block)
+        if (manual_only and (release_attest or fixture_attest)
+            and "    runs-on: ubuntu-latest" in block
+            and "      contents: read" in block):
+            attest_lines = range(start, end)
         if name == "pages.yml" and job == "deploy":
             deploy_lines = range(start, end)
         if name == "ci-macos.yml" and job == "report":
@@ -126,6 +146,10 @@ def check_workflow(name, text):
                 if code[k].strip() and indent(code[k]) <= len(pm.group(1)):
                     break
                 if k in publish_lines and len(pm.group(1)) == 4 and code[k] == "      contents: write":
+                    continue
+                if k in attest_lines and len(pm.group(1)) == 4 and code[k] in (
+                    "      attestations: write", "      id-token: write"
+                ):
                     continue
                 # The issue about failing macOS tests on main needs this one scope, only in ci-macos.yml's report job.
                 if k in report_lines and len(pm.group(1)) == 4 and code[k] == "      issues: write":
@@ -598,6 +622,34 @@ jobs:
          lambda t: t.replace("contents: read", "contents: write"), "only read or none"),
     ]:
         expect(label, check_workflow(name, mutate(signing_test_wf)), needle, results)
+    attest_fixture = """name: release proof
+on:
+  workflow_dispatch:
+jobs:
+  attest-test:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - run: echo fixture
+"""
+    results.append(("isolated manual attestation fixture passes",
+                    check_workflow("release-attestation-test.yml", attest_fixture) == [], ""))
+    for label, name, candidate in [
+        ("attestation outside approved workflow rejected", "ci.yml", attest_fixture),
+        ("attestation with push trigger rejected", "release-attestation-test.yml",
+         attest_fixture.replace("  workflow_dispatch:", "  workflow_dispatch:\n  push:")),
+        ("attestation without default branch guard rejected", "release-attestation-test.yml",
+         attest_fixture.replace("    if: github.ref", "    # if: github.ref")),
+        ("attestation with macOS runner rejected", "release-attestation-test.yml",
+         attest_fixture.replace("ubuntu-latest", "macos-15")),
+        ("attestation cannot access publication scope", "release-attestation-test.yml",
+         attest_fixture.replace("contents: read", "contents: write")),
+    ]:
+        expect(label, check_workflow(name, candidate), "only read or none", results)
     # unsafe boundary
     with tempfile.TemporaryDirectory() as t:
         t = pathlib.Path(t)
