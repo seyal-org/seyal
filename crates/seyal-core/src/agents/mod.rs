@@ -239,13 +239,6 @@ pub(crate) struct Meta {
     pub expires: Option<Instant>,
 }
 
-#[derive(Clone)]
-pub(crate) struct InitialPromptReceipt {
-    pub run_id: String,
-    pub status: String,
-    pub reason: String,
-}
-
 /// Per-agent extension state. Tied to one session: when a different session occupies the same
 /// agent name, this is dropped (names and labels expire with their occupant).
 pub(crate) struct Per {
@@ -279,7 +272,6 @@ pub(crate) struct Per {
     pub unread_by: Option<(String, u64)>,
     pub snoozed_until: Option<u64>,
     pub stopped_since: Option<u64>,
-    pub initial_prompt: Option<InitialPromptReceipt>,
     /// Where the agent works: its fixed home and the repositories its process entered.
     pub places: places::Places,
     /// What packs keep about this agent: theirs to read, not core's. Same lock, same lifetime.
@@ -319,7 +311,6 @@ impl Per {
             unread_by: None,
             snoozed_until: None,
             stopped_since: None,
-            initial_prompt: None,
             places: places::Places::default(),
             slots: Default::default(),
         }
