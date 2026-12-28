@@ -369,6 +369,20 @@ const TOOLS: &[Tool] = &[
         },
     },
     Tool {
+        name: "seyal_agent_guide",
+        how: How::Direct("agent.guide"),
+        description: "Read the generic orchestration guide; workers:true returns a bounded worker capability projection to the person or an eligible live lead.",
+        schema: || {
+            obj(
+                json!({
+                    "kind": s("Owner-only kind for placement and MCP previews."),
+                    "workers": b("Return enabled kinds and static PTY/ACP availability; cannot be combined with kind."),
+                }),
+                &[],
+            )
+        },
+    },
+    Tool {
         name: "seyal_agent_task_cancel",
         how: How::Direct("agent.task_cancel"),
         description: "Stop a task and what its agent started, children first. The answer says requested or confirmed for each.",

@@ -710,6 +710,30 @@ fn worker_guide_is_bounded_private_and_requires_a_live_teamwork_lead() {
     })
     .unwrap();
     assert_eq!(projection["workers"], owner["workers"]);
+    assert!(
+        seyal_core::access::with_caller(Some(caller.clone()), || {
+            rt.call("agent.guide", json!({}))
+        })
+        .unwrap()["text"]
+            .is_string()
+    );
+    assert_eq!(
+        seyal_core::access::with_caller(Some(caller.clone()), || {
+            rt.call("agent.guide", json!({"kind":"codex"}))
+        })
+        .unwrap_err()
+        .code,
+        "denied"
+    );
+    for invalid in [
+        json!({"workers":"true"}),
+        json!({"workers":true,"kind":"codex"}),
+    ] {
+        assert_eq!(
+            rt.call("agent.guide", invalid).unwrap_err().code,
+            "invalid_params"
+        );
+    }
 
     ok(
         &rt,

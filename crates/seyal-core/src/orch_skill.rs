@@ -263,13 +263,29 @@ impl Runtime {
     /// `agent.guide`: the orchestration guide, and for a `kind` exactly where and how it would be
     /// placed and registered. Reads and previews only; `skill.install` applies it.
     pub(crate) fn agent_guide(self: &Arc<Self>, p: &Value) -> CallResult {
+        if p.get("workers").is_some() && !p["workers"].is_boolean() {
+            return Err(err("invalid_params", "workers must be a boolean"));
+        }
         if p["workers"] == true {
+            if p.get("kind").is_some() {
+                return Err(err(
+                    "invalid_params",
+                    "workers cannot be combined with kind",
+                ));
+            }
             return self.guide_workers();
         }
-        if !crate::access::acts_for_person(&crate::access::current()) {
+        let owner = crate::access::acts_for_person(&crate::access::current());
+        if p.get("kind").is_some() && !owner {
             return Err(err(
                 "denied",
-                "the full orchestration guide is available to the person; eligible leads can request workers:true",
+                "kind placement and MCP previews are owner-only",
+            ));
+        }
+        if !owner && self.caller_agent().is_none() {
+            return Err(err(
+                "denied",
+                "the generic orchestration guide is available to the person or a live lead",
             ));
         }
         let mut out = json!({"version": env!("CARGO_PKG_VERSION"), "text": guide(),
@@ -359,13 +375,14 @@ impl Runtime {
                     .as_ref()
                     .is_some_and(|profile| profile.acp.is_some());
                 json!({"kind":id,"enabled":true,"installed":installed,
+                    "available":{"pty":installed,"acp":installed && acp_declared},
                     "configured":{"pty":true,"acp":acp_declared},
                     "negotiated":{"pty":null,"acp":null},"qualified":false})
             })
             .collect::<Vec<_>>();
         Ok(
             json!({"version":env!("CARGO_PKG_VERSION"),"workers":workers,
-            "qualification":"configured and installed only; runtime negotiation and live qualification are separate"}),
+            "qualification":"installed reflects PTY launch availability; available is a static per-driver check; runtime negotiation and live qualification are separate"}),
         )
     }
 

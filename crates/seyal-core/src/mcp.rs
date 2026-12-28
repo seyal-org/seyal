@@ -562,6 +562,11 @@ pub fn handle(
         "tools/list" => {
             let profile = profile(call);
             let mut tools = crate::mcp_tools::curated_list();
+            let hide_presets = crate::access::ambient().is_some_and(|caller| caller.restricted())
+                && call("agent.presets", json!({})).is_err();
+            if hide_presets {
+                tools.retain(|tool| tool["name"] != "seyal_agent_presets");
+            }
             if profile.full {
                 // Every other action, under its generated name; curated definitions win.
                 let curated: std::collections::HashSet<String> = tools
@@ -571,7 +576,10 @@ pub fn handle(
                 tools.extend(
                     ACTIONS
                         .iter()
-                        .filter(|a| !curated.contains(&tool_name(a.name)))
+                        .filter(|a| {
+                            !curated.contains(&tool_name(a.name))
+                                && !(hide_presets && a.name == "agent.presets")
+                        })
                         .map(|a| {
                             json!({
                                 "name": tool_name(a.name),
@@ -813,6 +821,52 @@ mod plugin_tests {
         // `tools/list` asks `packs.list` to hide the tools of a switched-off pack; the only other
         // call is the plugin tool itself.
         assert_eq!(seen, ["packs.list", "plugin.my-tool.do_it"]);
+    }
+}
+
+#[cfg(test)]
+mod worker_guide_tests {
+    use super::*;
+
+    #[test]
+    fn pane_token_sees_guide_schema_but_not_denied_presets_in_curated_or_full_lists() {
+        for profile in ["curated", "full"] {
+            let caller = crate::access::Caller {
+                sessions: Some(vec!["s1".into()]),
+                panes: Some(vec!["p1".into()]),
+                ..crate::access::Caller::full()
+            };
+            let mut call = |action: &str, _params: Value| -> Result<Value, String> {
+                match action {
+                    "settings.get" => Ok(json!({"value": profile})),
+                    "actions.list" | "packs.list" => Ok(json!([])),
+                    "agent.presets" => Err("denied: owner-only".into()),
+                    _ => Ok(json!({})),
+                }
+            };
+            let response = crate::access::with_caller(Some(caller), || {
+                handle(
+                    &json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+                    &mut call,
+                )
+                .unwrap()
+            });
+            let tools = response["result"]["tools"].as_array().unwrap();
+            let guide = tools
+                .iter()
+                .find(|tool| tool["name"] == "seyal_agent_guide");
+            assert!(guide.is_some(), "{profile} list hid agent.guide");
+            assert!(
+                !tools
+                    .iter()
+                    .any(|tool| tool["name"] == "seyal_agent_presets"),
+                "{profile} list exposed denied agent.presets"
+            );
+            assert_eq!(
+                guide.unwrap()["inputSchema"]["properties"]["workers"]["type"],
+                "boolean"
+            );
+        }
     }
 }
 
