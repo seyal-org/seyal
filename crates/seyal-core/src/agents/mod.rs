@@ -56,6 +56,7 @@ mod task_borrowed;
 mod task_budget;
 mod task_cancel;
 mod task_limits;
+mod task_await;
 mod task_model;
 mod task_ready;
 mod task_receipt;
@@ -848,6 +849,7 @@ impl Runtime {
                 self.poll_reports();
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
+                let mut places_cache = places::PlacesRequestCache::new();
                 return Ok(json!(
                     names
                         .iter()
@@ -856,7 +858,11 @@ impl Runtime {
                             if let Some(name) = v["agent"].as_str()
                                 && let Some(session) = v["session"].as_str()
                             {
-                                let places = self.scoped_agent_places(name, session);
+                                let places = self.scoped_agent_places_cached(
+                                    name,
+                                    session,
+                                    &mut places_cache,
+                                );
                                 v["home"] = places["home"].clone();
                                 v["repos"] = places["repos"].clone();
                                 v["repos_more"] = places["repos_more"].clone();
@@ -928,6 +934,7 @@ impl Runtime {
     fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
         let (driver, decision) = self.choose_driver(&p, &p["driver"])?;
         self.start_defaults(&mut p)?;
+        launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
         if driver == drivers::Driver::Acp {
             return self.launch_structured(p);
         }
@@ -969,24 +976,30 @@ impl Runtime {
         // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
         // reports it; a resume request that cannot be resolved fails here, before anything runs.
         let kind_name = p["kind"].as_str().unwrap_or("").to_string();
-        let screen_reply_profile = if explicit.is_none() {
-            self.x_inner(|i| {
-                i.manifest
-                    .active
-                    .kind(&kind_name)
-                    .and_then(crate::agents::screen_reply::profile_fingerprint)
-            })
-        } else {
-            None
-        };
+        let active_profile = self.x_inner(|i| i.manifest.active.clone());
         let resume = p["resume"].as_str().map(String::from);
         if !p["resume"].is_null() && resume.is_none() {
             return Err(err("invalid_params", "resume must be a string"));
         }
-        let launch_override = launch::take_resolved();
+        let launch_override = launch::take_resolved(
+            self,
+            &name,
+            &kind_name,
+            explicit.as_deref(),
+            &active_profile.sha256,
+        )?;
+        let screen_reply_profile = if explicit.is_none() {
+            active_profile
+                .kind(&kind_name)
+                .and_then(crate::agents::screen_reply::profile_fingerprint)
+        } else {
+            None
+        };
         let launch = match launch_override
             .map(Ok)
-            .unwrap_or_else(|| self.launch_for(&kind_name, explicit.as_deref(), resume.as_deref()))
+            .unwrap_or_else(|| {
+                active_profile.resolve_launch(&kind_name, explicit.as_deref(), resume.as_deref())
+            })
         {
             Ok(mut launch) => {
                 launch.argv[0] = self.resolve_program(&launch.argv[0], launch.origin)?;

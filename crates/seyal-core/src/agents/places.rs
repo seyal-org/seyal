@@ -23,12 +23,14 @@ pub(crate) struct Home {
 }
 
 #[derive(Clone, Debug)]
-struct RepoCache {
+pub(crate) struct RepoCache {
     directory: String,
     directory_identity: (u64, u64),
     root: String,
     root_identity: (u64, u64),
 }
+
+pub(crate) type PlacesRequestCache = std::collections::HashMap<String, RepoCache>;
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Places {
@@ -170,6 +172,41 @@ impl Runtime {
         Some(entry.root.clone())
     }
 
+    fn resolve_checkout_root(
+        &self,
+        path: &Path,
+        cache: &[RepoCache],
+        request_cache: &mut PlacesRequestCache,
+    ) -> Option<String> {
+        let key = path.to_str()?.to_owned();
+        let found = self
+            .cached_checkout_root(path, cache)
+            .or_else(|| {
+                request_cache
+                    .get(&key)
+                    .and_then(|entry| self.cached_checkout_root(path, std::slice::from_ref(entry)))
+            })
+            .or_else(|| self.authorized_checkout_root(path));
+        let root = found?;
+        let (Some(directory_identity), Some(root_identity)) = (
+            super::task_scope::physical_identity(&key),
+            super::task_scope::physical_identity(&root),
+        ) else {
+            request_cache.remove(&key);
+            return Some(root);
+        };
+        request_cache.insert(
+            key.clone(),
+            RepoCache {
+                directory: key,
+                directory_identity,
+                root: root.clone(),
+                root_identity,
+            },
+        );
+        Some(root)
+    }
+
     fn cache_checkout_root(&self, name: &str, session: &str, directory: &str, root: &str) {
         let (Some(directory_identity), Some(root_identity)) = (
             super::task_scope::physical_identity(directory),
@@ -222,6 +259,15 @@ impl Runtime {
     /// Projects locations only after checking the current caller's repository scope. Saved
     /// observations are display hints and never grant access to a repository.
     pub(crate) fn scoped_agent_places(&self, name: &str, session: &str) -> Value {
+        self.scoped_agent_places_cached(name, session, &mut PlacesRequestCache::new())
+    }
+
+    pub(crate) fn scoped_agent_places_cached(
+        &self,
+        name: &str,
+        session: &str,
+        request_cache: &mut PlacesRequestCache,
+    ) -> Value {
         let Some((mut home, known, observed, cache, stored_more)) = self.x_inner(|inner| {
             inner
                 .per
@@ -244,8 +290,7 @@ impl Runtime {
                 home = None;
             } else {
                 saved.repo = saved.repo.as_deref().and_then(|repo| {
-                    self.cached_checkout_root(Path::new(repo), &cache)
-                        .or_else(|| self.authorized_checkout_root(Path::new(repo)))
+                    self.resolve_checkout_root(Path::new(repo), &cache, request_cache)
                 });
             }
         }
@@ -255,18 +300,14 @@ impl Runtime {
             candidates.push(repo);
         }
         for repo in known {
-            if let Some(root) = self
-                .cached_checkout_root(Path::new(&repo), &cache)
-                .or_else(|| self.authorized_checkout_root(Path::new(&repo)))
+            if let Some(root) = self.resolve_checkout_root(Path::new(&repo), &cache, request_cache)
                 && !candidates.contains(&root)
             {
                 candidates.push(root);
             }
         }
         for dir in observed {
-            if let Some(root) = self
-                .cached_checkout_root(Path::new(&dir), &cache)
-                .or_else(|| self.authorized_checkout_root(Path::new(&dir)))
+            if let Some(root) = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache)
             {
                 if !candidates.contains(&root) {
                     candidates.push(root.clone());
@@ -278,9 +319,7 @@ impl Runtime {
         // occupancy and repository authorization checks. It is never read from screen text.
         let current_cwd = self.current_verified_dir(name, session);
         if let Some(dir) = current_cwd {
-            let root = self
-                .cached_checkout_root(Path::new(&dir), &cache)
-                .or_else(|| self.authorized_checkout_root(Path::new(&dir)));
+            let root = self.resolve_checkout_root(Path::new(&dir), &cache, request_cache);
             let still_current = self.current_verified_dir(name, session).as_deref() == Some(&dir);
             if still_current && let Some(root) = root {
                 if !candidates.contains(&root) {
@@ -549,5 +588,39 @@ mod tests {
         );
         let _ = crate::test_support::remove_own(&allowed);
         let _ = crate::test_support::remove_own(&foreign);
+    }
+
+    #[test]
+    fn one_list_projection_reuses_checkout_walks_but_rechecks_replaced_paths() {
+        let path = scoped_repo("request-cache");
+        let rt = Runtime::new();
+        let mut request_cache = PlacesRequestCache::new();
+        let key = path.display().to_string();
+        let first = rt
+            .resolve_checkout_root(&path, &[], &mut request_cache)
+            .unwrap();
+        let first_identity = request_cache[&key].directory_identity;
+        let second = rt
+            .resolve_checkout_root(&path, &[], &mut request_cache)
+            .unwrap();
+        assert_eq!(first, second);
+        assert_eq!(request_cache.len(), 1, "same path was duplicated");
+        assert_eq!(request_cache[&key].directory_identity, first_identity);
+
+        crate::test_support::remove_own(&path).unwrap();
+        std::fs::create_dir_all(path.join(".git")).unwrap();
+        let replacement_identity =
+            super::super::task_scope::physical_identity(&key).unwrap();
+        assert_ne!(replacement_identity, first_identity);
+        let replaced = rt
+            .resolve_checkout_root(&path, &[], &mut request_cache)
+            .unwrap();
+        assert_eq!(replaced, key);
+        assert_eq!(
+            request_cache[&key].directory_identity,
+            replacement_identity,
+            "replaced path retained a stale request cache identity"
+        );
+        crate::test_support::remove_own(&path).unwrap();
     }
 }

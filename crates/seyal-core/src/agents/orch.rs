@@ -194,6 +194,8 @@ impl Runtime {
                         t.child.clone(),
                         t.parent_session.clone(),
                         t.child_session.clone(),
+                        t.ext.as_ref().and_then(|e| e.run_id.clone()),
+                        t.ext.as_ref().and_then(|e| e.submission),
                         t.status.clone(),
                         t.result.clone(),
                         t.depth,
@@ -202,13 +204,31 @@ impl Runtime {
                 })
             })
             .ok_or_else(|| err("not_found", format!("no task {id}")))?;
-        let (parent, child, parent_session, child_session, mut status, result, depth, created) = t;
+        let (
+            parent,
+            child,
+            parent_session,
+            child_session,
+            task_run,
+            task_submission,
+            mut status,
+            result,
+            depth,
+            created,
+        ) = t;
         let child_state = self.x_state_in_session(&child, Some(&child_session)).ok();
         let parent_state = self.x_state_in_session(&parent, Some(&parent_session)).ok();
+        let exact_child = self.agents.locked().get(&child).is_some_and(|agent| {
+            agent.session == child_session
+                && task_run.as_ref().is_none_or(|run| &agent.run.id == run)
+                && task_submission.is_none_or(|generation| agent.submission_generation == generation)
+        });
         let pending_settlement = result.is_some() && status != "done";
         if result.is_some() && matches!(status.as_str(), "running" | "done") {
             status = "result_ready".into();
-        } else if status == "running"
+        } else if result.is_none()
+            && exact_child
+            && matches!(status.as_str(), "running" | "orphaned")
             && child_state
                 .as_ref()
                 .is_some_and(|(v, _)| crate::agents::ended(v))

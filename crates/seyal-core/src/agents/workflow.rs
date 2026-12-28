@@ -858,6 +858,8 @@ impl Runtime {
         let created_ms = now_ms();
         let mut attempts = vec![];
         for (i, s) in specs.iter().enumerate() {
+            let active_profile = self.x_inner(|inner| inner.manifest.active.clone());
+            let command_path = self.setting_str("agents.command_path");
             let kind = s["kind"]
                 .as_str()
                 .ok_or_else(|| err("invalid_params", "attempt kind required"))?;
@@ -875,14 +877,15 @@ impl Runtime {
                         format!("attempt {i}: give argv or preset options, not both"),
                     ));
                 }
-                let (a, o) = self.preset_argv(kind, s)?;
+                let (a, o) = self.preset_argv_from(&active_profile, kind, s)?;
                 options = o;
                 super::launch::Resolved {
                     argv: a,
                     origin: super::launch::Origin::Kind,
                 }
             } else {
-                self.launch_for(kind, explicit.as_deref(), None)
+                active_profile
+                    .resolve_launch(kind, explicit.as_deref(), None)
                     .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?
             };
             // Resolve now so a missing program or unknown kind fails before any worktree exists.
@@ -890,8 +893,7 @@ impl Runtime {
                 .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
             let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
-                .then(|| self.x_inner(|inner| inner.manifest.active.sha256.clone()));
-            let command_path = self.setting_str("agents.command_path");
+                .then(|| active_profile.sha256.clone());
             attempts.push((
                 i,
                 kind.to_string(),
@@ -1288,8 +1290,18 @@ impl Runtime {
         if launch.origin == super::launch::Origin::Explicit {
             start["argv"] = json!(launch.argv.clone());
         }
+        let explicit_argv = (launch.origin == super::launch::Origin::Explicit)
+            .then(|| launch.argv.clone());
         let started = crate::access::with_caller(Some(caller.clone()), || {
-            super::launch::with_resolved(launch, || self.call_implied("agent.start", start))
+            super::launch::with_resolved(
+                self,
+                Some(&name),
+                &kind,
+                explicit_argv.as_deref(),
+                profile_sha.clone(),
+                launch,
+                || self.call_implied("agent.start", start),
+            )
         })
         .map_err(|e| {
             let possibly_started = !matches!(

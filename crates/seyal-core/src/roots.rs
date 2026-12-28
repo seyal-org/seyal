@@ -23,11 +23,17 @@ thread_local! {
     static TASK_APPROVED_REPO: RefCell<Option<(PathBuf, u64, u64)>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn with_task_approved_repo<T>(path: &Path, f: impl FnOnce() -> T) -> Option<T> {
+pub(crate) fn with_task_approved_repo<T>(
+    path: &Path,
+    expected_identity: Option<(u64, u64)>,
+    f: impl FnOnce() -> T,
+) -> Option<T> {
     use std::os::unix::fs::MetadataExt;
     let canonical = path.canonicalize().ok()?;
     let metadata = std::fs::symlink_metadata(&canonical).ok()?;
-    if !metadata.is_dir() {
+    if !metadata.is_dir()
+        || expected_identity.is_some_and(|expected| expected != (metadata.dev(), metadata.ino()))
+    {
         return None;
     }
     let prior = TASK_APPROVED_REPO.with(|slot| {
@@ -908,7 +914,10 @@ mod fs_confinement_tests {
         let sibling = base.join("sibling");
         fs::create_dir_all(&approved).unwrap();
         fs::create_dir_all(&sibling).unwrap();
-        assert!(with_task_approved_repo(&approved, || {
+        use std::os::unix::fs::MetadataExt;
+        let original = fs::symlink_metadata(&approved).unwrap();
+        let original_identity = (original.dev(), original.ino());
+        assert!(with_task_approved_repo(&approved, None, || {
             assert!(task_approved_repo(&approved.canonicalize().unwrap()));
             assert!(!task_approved_repo(&sibling.canonicalize().unwrap()));
             let old = base.join("old-approved");
@@ -918,6 +927,7 @@ mod fs_confinement_tests {
         })
         .is_some());
         assert!(!task_approved_repo(&approved.canonicalize().unwrap()));
+        assert!(with_task_approved_repo(&approved, Some(original_identity), || ()).is_none());
         crate::test_support::remove_own(&base).unwrap();
     }
 }
