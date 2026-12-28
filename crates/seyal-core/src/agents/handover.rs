@@ -307,6 +307,12 @@ impl Runtime {
                 if let Some(t) = &task {
                     rt.x_team(|i| {
                         let Some(x) = i.tasks.get_mut(t) else { return };
+                        if x.ext
+                            .as_ref()
+                            .is_some_and(|ext| ext.close_pending.is_some())
+                        {
+                            return;
+                        }
                         if super::task::is_terminal(&x.status) {
                             return;
                         }
@@ -334,6 +340,10 @@ impl Runtime {
                     i.tasks.get(t).is_some_and(|x| {
                         matches!(x.status.as_str(), "queued" | "running")
                             && (x.status != "running" || x.delivery == "delivering")
+                            && !x
+                                .ext
+                                .as_ref()
+                                .is_some_and(|ext| ext.close_pending.is_some())
                             && !x
                                 .ext
                                 .as_ref()
@@ -396,6 +406,10 @@ impl Runtime {
                         if let Some(x) = i.tasks.get_mut(t)
                             && x.status == "running"
                             && x.delivery == "delivering"
+                            && !x
+                                .ext
+                                .as_ref()
+                                .is_some_and(|ext| ext.close_pending.is_some())
                         {
                             x.status = "queued".into();
                             x.delivery = "queued".into();

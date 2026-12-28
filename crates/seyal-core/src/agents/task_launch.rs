@@ -84,6 +84,7 @@ impl Runtime {
         self.discard_task_screen_reply(id);
         let changed = self.x_team(|i| {
             let Some(t) = i.tasks.get_mut(id) else { return false };
+            if t.ext.as_ref().is_some_and(|e| e.close_pending.is_some()) { return false; }
             if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") {
                 return false;
             }
@@ -114,6 +115,7 @@ impl Runtime {
         self.discard_task_screen_reply(id);
         let changed = self.x_team(|i| {
             let Some(t) = i.tasks.get_mut(id) else { return false };
+            if t.ext.as_ref().is_some_and(|e| e.close_pending.is_some()) { return false; }
             if t.status != "running" || t.delivery != "delivering" {
                 return false;
             }

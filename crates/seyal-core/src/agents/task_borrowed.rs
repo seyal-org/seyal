@@ -21,7 +21,7 @@ fn borrowed(kind: &str) -> bool {
 impl Runtime {
     /// The status an await and a task row show for `id`.
     pub(super) fn shown_status(self: &Arc<Self>, id: &str) -> Option<String> {
-        let (kind, status, delivery, session, child) = self.x_team(|i| {
+        let (kind, status, delivery, session, child, close_pending) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 (
                     t.kind,
@@ -29,9 +29,13 @@ impl Runtime {
                     t.delivery.clone(),
                     t.child_session.clone(),
                     t.child.clone(),
+                    t.ext.as_ref().is_some_and(|e| e.close_pending.is_some()),
                 )
             })
         })?;
+        if close_pending {
+            return Some(status);
+        }
         if super::task::is_terminal(&status) {
             return Some(status);
         }
