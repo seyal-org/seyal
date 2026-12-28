@@ -123,10 +123,10 @@ fn draw_now(
         rows.push("Stalled · no recent progress recorded".into());
     }
     let mut run_stats = Vec::new();
-    if let Some(driver) = &run.driver {
-        if !driver.eq_ignore_ascii_case("unknown") {
-            run_stats.push(format!("Driver {}", plain(driver, 24)));
-        }
+    if let Some(driver) = &run.driver
+        && !driver.eq_ignore_ascii_case("unknown")
+    {
+        run_stats.push(format!("Driver {}", plain(driver, 24)));
     }
     if let Some(turns) = run.turns {
         run_stats.push(format!("{turns} turn{}", if turns == 1 { "" } else { "s" }));
