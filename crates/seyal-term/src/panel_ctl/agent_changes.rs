@@ -375,9 +375,11 @@ impl App {
         let current_task = if live {
             let agent = run["agent"].as_str().unwrap_or("");
             let view = self.call("agent.get", json!({"agent":agent}));
-            (view["run_id"] == run_id && view["current_task"]["run_id"] == run_id)
-                .then(|| view["current_task"].clone())
-                .unwrap_or(Value::Null)
+            if view["run_id"] == run_id && view["current_task"]["run_id"] == run_id {
+                view["current_task"].clone()
+            } else {
+                Value::Null
+            }
         } else {
             Value::Null
         };
