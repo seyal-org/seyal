@@ -37,6 +37,25 @@ const LIVE_TASK: &[&str] = &[
     "suspended",
 ];
 
+fn queue_close_intent(pending: &mut Option<Value>, intent: Value) -> bool {
+    let Some(existing) = pending.as_mut() else {
+        *pending = Some(intent);
+        return true;
+    };
+    if existing == &intent {
+        return false;
+    }
+    if let Some(items) = existing.as_array_mut() {
+        if items.contains(&intent) {
+            return false;
+        }
+        items.push(intent);
+    } else {
+        *existing = json!([existing.clone(), intent]);
+    }
+    true
+}
+
 pub(crate) struct Queued {
     pub id: u64,
     /// The grant it was queued under, checked again at delivery.
@@ -336,11 +355,10 @@ impl TeamState {
             }
             if t.child_session == session {
                 if let Some(e) = t.ext.as_mut() {
-                    if e.close_pending
-                        .as_ref()
-                        .is_none_or(|p| p["session"] == session && p["role"] == "child")
-                    {
-                        e.close_pending = Some(json!({"role":"child","session":session}));
+                    if queue_close_intent(
+                        &mut e.close_pending,
+                        json!({"role":"child","session":session}),
+                    ) {
                         out.persist_tasks.push(id.clone());
                     }
                 } else if live {
@@ -355,11 +373,10 @@ impl TeamState {
             } else if t.parent_session == session && (live || super::task_table::writer_held(id, t))
             {
                 if let Some(e) = t.ext.as_mut() {
-                    if e.close_pending
-                        .as_ref()
-                        .is_none_or(|p| p["session"] == session && p["role"] == "parent")
-                    {
-                        e.close_pending = Some(json!({"role":"parent","session":session}));
+                    if queue_close_intent(
+                        &mut e.close_pending,
+                        json!({"role":"parent","session":session}),
+                    ) {
                         out.persist_tasks.push(id.clone());
                     }
                 } else {
