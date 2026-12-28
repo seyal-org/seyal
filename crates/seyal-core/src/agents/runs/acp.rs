@@ -427,6 +427,12 @@ impl Runtime {
     pub(crate) fn confirm_acp_stopped(&self, id: &str) {
         self.update_run(id, |row| {
             if let Some(session) = &mut row.acp {
+                // Stop confirmation is a receipt for this exact provider session. Repeated
+                // close/cleanup paths must not append another receipt; a resumed provider gets
+                // its own run row with `stopped == false` and can be confirmed independently.
+                if session.stopped {
+                    return;
+                }
                 session.stopped = true;
                 row.adapter_health = Some("stopped".into());
                 row.append(Source::Seyal, "writer_stopped", json!({}));

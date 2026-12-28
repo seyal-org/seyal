@@ -144,6 +144,16 @@ fn count(dir: &Path, action: &str) -> usize {
         .filter(|s| *s == action)
         .count()
 }
+fn writer_stops(rt: &Arc<Runtime>, run_id: &Value) -> usize {
+    call(rt, "run.timeline", json!({"run_id":run_id}))["items"]
+        .as_array()
+        .map_or(0, |items| {
+            items
+                .iter()
+                .filter(|event| event["kind"] == "writer_stopped")
+                .count()
+        })
+}
 fn deadline(what: &str, mut done: impl FnMut() -> bool) {
     let end = Instant::now() + Duration::from_secs(8);
     while !done() {
@@ -321,7 +331,10 @@ fn correlated_prompt_error_settles_failed_without_reply_or_stopping_writer() {
         "failed-turn settlement must be followed by independent stop confirmation: {timeline}"
     );
     assert!(!timeline.to_string().contains("provider diagnostic secret"));
+    let stop_count = writer_stops(&rt, &view["run_id"]);
+    assert_eq!(stop_count, 1);
     close(&rt);
+    assert_eq!(writer_stops(&rt, &view["run_id"]), stop_count);
 }
 
 #[test]
@@ -999,6 +1012,10 @@ fn cancel_write_failure_forces_a_confirmed_exact_stop() {
             .any(|event| event["kind"] == "writer_stopped")
     );
     assert!(!timeline.to_string().contains("diagnostic-secret"));
+    let stop_count = writer_stops(&rt, &started["run_id"]);
+    assert_eq!(stop_count, 1);
+    close(&rt);
+    assert_eq!(writer_stops(&rt, &started["run_id"]), stop_count);
 }
 
 #[test]
