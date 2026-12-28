@@ -170,7 +170,10 @@ impl Runtime {
     /// task state, approvals, or completion.
     pub(crate) fn x_screen_reply_challenge(self: &Arc<Self>, p: Value) -> CallResult {
         if self.pack_state("teamwork") == crate::packs::PackState::Off {
-            return Err(err("unavailable", "cooperative reply evidence is unavailable"));
+            return Err(err(
+                "unavailable",
+                "cooperative reply evidence is unavailable",
+            ));
         }
         let peer = crate::runtime::state::socket_peer().ok_or_else(|| {
             err(
@@ -196,38 +199,81 @@ impl Runtime {
             .locked()
             .values()
             .filter(|a| a.pane.is_some() && a.submission_generation > 0)
-            .map(|a| (a.name.clone(), a.run.id.clone(), a.session.clone(), a.kind.clone(), a.submission_generation))
+            .map(|a| {
+                (
+                    a.name.clone(),
+                    a.run.id.clone(),
+                    a.session.clone(),
+                    a.kind.clone(),
+                    a.submission_generation,
+                )
+            })
             .collect();
         let mut qualified = Vec::new();
         for candidate in occupants {
-            let Some(session_obj) = self.sessions.locked().get(&candidate.2).cloned() else { continue };
-            if session_obj.pids().0 != Some(peer.pid) { continue; }
-            let kind = self.ext.inner.lock().unwrap_or_else(|p| p.into_inner()).manifest.active.manifest.kinds.get(&candidate.3).cloned();
+            let Some(session_obj) = self.sessions.locked().get(&candidate.2).cloned() else {
+                continue;
+            };
+            if session_obj.pids().0 != Some(peer.pid) {
+                continue;
+            }
+            let kind = self
+                .ext
+                .inner
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .manifest
+                .active
+                .manifest
+                .kinds
+                .get(&candidate.3)
+                .cloned();
             let Some(kind) = kind else { continue };
-            let Some(revision) = profile_fingerprint(&kind) else { continue };
-            let saved = self.x_per_of(&candidate.0, &candidate.2, |per| {
-                per.slots
-                    .get::<super::team::TeamSlot>()
-                    .is_some_and(|slot| {
-                        slot.screen_reply_profile.as_deref() == Some(&revision)
-                            && slot.screen_reply_peer.is_some_and(|saved| {
-                                saved.pid == peer.pid && saved.start == peer.start
-                            })
-                    })
-            }).unwrap_or(false);
+            let Some(revision) = profile_fingerprint(&kind) else {
+                continue;
+            };
+            let saved = self
+                .x_per_of(&candidate.0, &candidate.2, |per| {
+                    per.slots
+                        .get::<super::team::TeamSlot>()
+                        .is_some_and(|slot| {
+                            slot.screen_reply_profile.as_deref() == Some(&revision)
+                                && slot.screen_reply_peer.is_some_and(|saved| {
+                                    saved.pid == peer.pid && saved.start == peer.start
+                                })
+                        })
+                })
+                .unwrap_or(false);
             if saved {
                 qualified.push((candidate, session_obj, kind, revision));
             }
         }
         if qualified.len() != 1 {
-            return Err(err("denied", "socket peer is not one uniquely qualified live wrapper"));
+            return Err(err(
+                "denied",
+                "socket peer is not one uniquely qualified live wrapper",
+            ));
         }
-        let ((registered_agent, registered_run, registered_session, _registered_kind, generation), session_obj, _kind_profile, profile_revision) = qualified.remove(0);
-        let agent_name = p["agent"].as_str().ok_or_else(|| err("invalid_params", "agent is required"))?;
-        let run_id = p["run_id"].as_str().ok_or_else(|| err("invalid_params", "run_id is required"))?;
-        let task_id = p["task"].as_str().ok_or_else(|| err("invalid_params", "task is required"))?;
+        let (
+            (registered_agent, registered_run, registered_session, _registered_kind, generation),
+            session_obj,
+            _kind_profile,
+            profile_revision,
+        ) = qualified.remove(0);
+        let agent_name = p["agent"]
+            .as_str()
+            .ok_or_else(|| err("invalid_params", "agent is required"))?;
+        let run_id = p["run_id"]
+            .as_str()
+            .ok_or_else(|| err("invalid_params", "run_id is required"))?;
+        let task_id = p["task"]
+            .as_str()
+            .ok_or_else(|| err("invalid_params", "task is required"))?;
         if agent_name != registered_agent || run_id != registered_run || generation == 0 {
-            return Err(err("stale_submission", "requested run does not match the authenticated wrapper"));
+            return Err(err(
+                "stale_submission",
+                "requested run does not match the authenticated wrapper",
+            ));
         }
         let session = registered_session.as_str();
         if self
@@ -336,9 +382,7 @@ impl Runtime {
                     "a challenge is already active for this turn",
                 ));
             }
-            registry
-                .issued
-                .insert(session.to_owned(), generation);
+            registry.issued.insert(session.to_owned(), generation);
             registry
                 .by_session
                 .insert(session.to_owned(), pending.clone());
@@ -415,31 +459,28 @@ impl Runtime {
             state.scrub();
             return None;
         }
-        let current = self
-            .agents
-            .locked()
-            .get(agent)
-            .map(|a| {
-                (
-                    a.run.id.clone(),
-                    a.session.clone(),
-                    a.kind.clone(),
-                    a.submission_generation,
-                    a.pane.is_some(),
-                )
-            })?;
-        let launch_peer = self.x_per_of(agent, session, |per| {
-            per.slots
-                .get::<super::team::TeamSlot>()
-                .and_then(|slot| slot.screen_reply_peer)
-        }).flatten();
+        let current = self.agents.locked().get(agent).map(|a| {
+            (
+                a.run.id.clone(),
+                a.session.clone(),
+                a.kind.clone(),
+                a.submission_generation,
+                a.pane.is_some(),
+            )
+        })?;
+        let launch_peer = self
+            .x_per_of(agent, session, |per| {
+                per.slots
+                    .get::<super::team::TeamSlot>()
+                    .and_then(|slot| slot.screen_reply_peer)
+            })
+            .flatten();
         if current.0 != run_id
             || current.1 != session
             || current.3 != generation
             || !current.4
-            || launch_peer.is_none_or(|saved| {
-                saved.pid != state.peer.pid || saved.start != state.peer.start
-            })
+            || launch_peer
+                .is_none_or(|saved| saved.pid != state.peer.pid || saved.start != state.peer.start)
         {
             return None;
         }
@@ -515,7 +556,9 @@ impl Runtime {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let expired = registry.by_session.get(session).is_some_and(|pending| {
-            let mut state = pending.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut state = pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if state.generation == generation && state.deadline <= Instant::now() {
                 state.scrub();
                 true

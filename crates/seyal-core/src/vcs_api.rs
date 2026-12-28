@@ -72,7 +72,10 @@ fn need<'a>(v: &'a Option<String>, what: &str) -> Result<&'a str, crate::proto::
 
 fn require_optional_string(p: &Value, key: &str) -> Result<(), crate::proto::ErrorBody> {
     if p.get(key).is_some_and(|value| !value.is_string()) {
-        return Err(err("invalid_params", format!("{key} must be a string when present")));
+        return Err(err(
+            "invalid_params",
+            format!("{key} must be a string when present"),
+        ));
     }
     Ok(())
 }
@@ -163,13 +166,13 @@ mod checkpoint_run_tests {
         }
         let original = rt
             .call("agent.get", json!({"agent":"first"}))
-            .expect("first agent") ["run_id"]
+            .expect("first agent")["run_id"]
             .as_str()
             .expect("Core run id")
             .to_owned();
         let current = rt
             .call("agent.get", json!({"agent":"replacement"}))
-            .expect("replacement agent") ["run_id"]
+            .expect("replacement agent")["run_id"]
             .as_str()
             .expect("Core run id")
             .to_owned();

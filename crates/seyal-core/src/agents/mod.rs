@@ -1040,9 +1040,10 @@ impl Runtime {
         // The agent's own PATH is the user's, not the app's short one.
         if let Some(path) = crate::agent_path::child_path_for(
             &self.setting_str("agents.command_path"),
-            launch.as_ref().is_some_and(|launch| launch.origin != launch::Origin::Explicit),
-        )
-        {
+            launch
+                .as_ref()
+                .is_some_and(|launch| launch.origin != launch::Origin::Explicit),
+        ) {
             env.push(("PATH".to_string(), path));
         }
         let initial = stable_identity
