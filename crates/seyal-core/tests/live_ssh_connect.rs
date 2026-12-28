@@ -244,19 +244,24 @@ impl Sshd {
             .unwrap_or_default()
     }
 
+    fn drop_connection(&self) {
+        let sessions = self.sessions();
+        let [connection] = sessions.as_slice() else {
+            panic!("expected one connection in the private fixture: {sessions:?}");
+        };
+        // Snapshot the tree before its children can be reparented. The connection worker can
+        // keep its socket open after the listener's direct child has been killed.
+        for pid in process_tree(*connection) {
+            kill(pid);
+        }
+    }
+
     fn stop(&mut self) {
         let Some(mut child) = self.child.take() else {
             return;
         };
-        let mut all = vec![child.id()];
-        let mut at = 0;
-        while at < all.len() {
-            let next = children_of(all[at]);
-            all.extend(next);
-            at += 1;
-        }
-        for pid in &all[1..] {
-            kill(*pid);
+        for pid in process_tree(child.id()).into_iter().skip(1) {
+            kill(pid);
         }
         let _ = child.kill();
         let _ = child.wait();
@@ -275,6 +280,16 @@ impl Sshd {
             thread::sleep(Duration::from_millis(100));
         }
     }
+}
+
+fn process_tree(root: u32) -> Vec<u32> {
+    let mut pids = vec![root];
+    let mut at = 0;
+    while at < pids.len() {
+        pids.extend(children_of(pids[at]));
+        at += 1;
+    }
+    pids
 }
 
 fn children_of(parent: u32) -> Vec<u32> {
@@ -786,9 +801,7 @@ fn a_killed_server_session_is_dropped() {
     let from = anchor(&r);
     let (pane, session) = open_saved(&r, &host, &from);
     wait_text(&r, &session, &s.prompt);
-    let serving = s.sessions();
-    assert_eq!(serving.len(), 1, "{serving:?}");
-    kill(serving[0]);
+    s.drop_connection();
     assert_eq!(ended_reason(&r, &host, &pane, &session), "dropped");
 }
 
@@ -868,7 +881,7 @@ fn reopen_session_reconnects_in_the_same_pane_and_keeps_the_old_output() {
     wait_text(&r, &session, &s.prompt);
     type_line(&r, &session, "echo before-$((6*7))");
     wait_text(&r, &session, "before-42");
-    kill(s.sessions()[0]);
+    s.drop_connection();
     assert_eq!(ended_reason(&r, &host, &pane, &session), "dropped");
     let again = ok(&r, "remote.reopen_session", json!({"pane": pane}));
     assert_eq!(again["pane"], pane.as_str(), "{again}");
