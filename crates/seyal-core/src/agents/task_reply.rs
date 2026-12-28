@@ -8,7 +8,6 @@ use serde_json::{Value, json};
 use crate::{
     access::{self, Caller, acts_for_person},
     runtime::{CallResult, Runtime, err, params},
-    sync::LockExt,
 };
 
 struct TaskReplyRecord {
@@ -21,7 +20,7 @@ struct TaskReplyRecord {
 }
 
 const DENIED: &str = "reply is unavailable to this caller";
-const TASK_REPLY_LIMIT_CHARS: usize = 16 * 1024;
+const TASK_REPLY_LIMIT_BYTES: usize = 16 * 1024;
 
 impl Runtime {
     pub(crate) fn x_agent_reply(self: &Arc<Self>, p: &Value) -> CallResult {
@@ -65,16 +64,6 @@ impl Runtime {
         let shown = self
             .shown_status(id)
             .unwrap_or_else(|| snapshot.status.clone());
-        let provenance = if self
-            .agents
-            .locked()
-            .values()
-            .any(|agent| agent.session == snapshot.parent_session)
-        {
-            "live"
-        } else {
-            "retained"
-        };
         if shown == "done"
             && snapshot.result.is_some()
             && snapshot.source.as_deref() == Some("acp")
@@ -97,11 +86,11 @@ impl Runtime {
                 json!({"task":id,"run_id":snapshot.run_id,"generation":snapshot.generation}),
                 snapshot.source.as_deref(),
                 snapshot.generation,
-                provenance,
+                "retained",
             ));
         };
         let source = snapshot.source;
-        let availability = if text.chars().count() >= TASK_REPLY_LIMIT_CHARS {
+        let availability = if text.len() >= TASK_REPLY_LIMIT_BYTES {
             "truncated"
         } else {
             // Task storage contains the bounded, redacted result but does not persist whether its
@@ -111,7 +100,7 @@ impl Runtime {
         Ok(
             json!({"task":id,"run_id":snapshot.run_id,"generation":snapshot.generation,
             "text":text,"source":source,"untrusted":true,"availability":availability,
-            "provenance":provenance}),
+            "provenance":"retained"}),
         )
     }
 
@@ -160,10 +149,12 @@ mod tests {
     use crate::agents::{task_model::TaskExt, team::Task};
 
     fn seed_task(rt: &Arc<Runtime>, status: &str, result: Option<&str>) {
-        let mut ext = TaskExt::default();
-        ext.run_id = Some("11111111111111111111111111111111".into());
-        ext.submission = Some(7);
-        ext.source = "acp".into();
+        let ext = TaskExt {
+            run_id: Some("11111111111111111111111111111111".into()),
+            submission: Some(7),
+            source: "acp".into(),
+            ..TaskExt::default()
+        };
         rt.x_team(|team| {
             team.tasks.insert(
                 "t1".into(),

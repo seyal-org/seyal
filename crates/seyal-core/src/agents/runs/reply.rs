@@ -1,6 +1,9 @@
 //! Bounded exact settled reply selection from one retained run snapshot.
 
-use super::{actions::require_id, record::Source};
+use super::{
+    actions::require_id,
+    record::{Event, Source},
+};
 use crate::{
     proto::ErrorBody,
     runtime::{CallResult, Runtime, err, params},
@@ -63,13 +66,13 @@ impl Runtime {
     ) -> Result<RetainedReply, ErrorBody> {
         require_id(run_id)?;
         let snapshot = self.run_record(run_id)?;
-        let settled = snapshot
+        let terminal = snapshot
             .events
             .iter()
-            .filter(|event| event.kind == "turn_ended" && event.data["settled"] == true)
+            .filter(|event| event.kind == "turn_ended")
             .filter_map(|event| event.data["generation"].as_u64())
             .collect::<Vec<_>>();
-        let generation = requested.or_else(|| settled.iter().copied().max());
+        let generation = requested.or_else(|| terminal.iter().copied().max());
         let Some(generation) = generation else {
             return Ok(RetainedReply {
                 generation: None,
@@ -78,7 +81,10 @@ impl Runtime {
                 source: None,
             });
         };
-        let turn_settled = settled.contains(&generation);
+        let turn_settled = snapshot
+            .events
+            .iter()
+            .any(|event| qualified_turn(event, generation));
         let reply = snapshot.events.iter().rev().find(|event| {
             event.kind == "reply" && event.data["generation"].as_u64() == Some(generation)
         });
@@ -107,6 +113,18 @@ impl Runtime {
     }
 }
 
+fn qualified_turn(event: &Event, generation: u64) -> bool {
+    event.kind == "turn_ended"
+        && event.data["generation"].as_u64() == Some(generation)
+        && event.data["settled"] != false
+        && event.data["state"]
+            .as_str()
+            .is_none_or(|state| matches!(state, "idle" | "done"))
+        && event.data["stop_reason"]
+            .as_str()
+            .is_none_or(|reason| reason == "end_turn")
+}
+
 fn unavailable(run_id: &str, source: Option<&str>, generation: Option<u64>) -> serde_json::Value {
     json!({"run_id":run_id,"generation":generation,"text":null,"source":source,
         "untrusted":true,"availability":"unavailable","provenance":"retained"})
@@ -127,5 +145,24 @@ mod tests {
             )
             .unwrap_err();
         assert_eq!(err.code, "invalid_params");
+    }
+
+    #[test]
+    fn retained_turn_qualification_rejects_cancelled_and_unsuccessful_acp_turns() {
+        let event = |generation, settled, state, reason| Event {
+            run_id: "11111111111111111111111111111111".into(),
+            seq: 1,
+            at_ms: 1,
+            source: Source::Reported,
+            kind: "turn_ended".into(),
+            data: json!({"generation":generation,"settled":settled,"state":state,"stop_reason":reason}),
+        };
+        assert!(qualified_turn(&event(7, true, "idle", "end_turn"), 7));
+        assert!(!qualified_turn(&event(7, true, "idle", "cancelled"), 7));
+        assert!(!qualified_turn(
+            &event(7, false, "unknown", "adapter_error"),
+            7
+        ));
+        assert!(!qualified_turn(&event(8, true, "idle", "end_turn"), 7));
     }
 }
