@@ -679,6 +679,62 @@ fn unreadable_report_file_preserves_a_known_backlog_until_recovery() {
 }
 
 #[test]
+fn concurrent_waiters_observe_a_report_appended_mid_wait_without_pty_output() {
+    use std::io::Write;
+
+    let rt = Runtime::new();
+    let started = rt
+        .call(
+            "agent.start",
+            json!({
+                "name":"wait-report-live", "kind":"generic",
+                "argv":["/bin/sh", "-c", "stty -echo; printf '> '; sleep 60"],
+            }),
+        )
+        .unwrap();
+    let sid = started["session"].as_str().unwrap();
+    let (path, token) = rt.x_inner(|inner| {
+        let per = &inner.per["wait-report-live"];
+        (per.report_path.clone().unwrap(), per.token.clone())
+    });
+
+    let waiters = (0..3)
+        .map(|_| {
+            let rt = rt.clone();
+            std::thread::spawn(move || {
+                rt.call(
+                    "agent.wait",
+                    json!({
+                        "agents":["wait-report-live"], "until":["blocked"],
+                        "timeout_ms":4000,
+                    }),
+                )
+            })
+        })
+        .collect::<Vec<_>>();
+    std::thread::sleep(Duration::from_millis(350));
+    let mut report = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .unwrap();
+    writeln!(
+        report,
+        "{}",
+        json!({"token":token,"seq":1,"state":"blocked","wait":{"kind":"approval"}})
+    )
+    .unwrap();
+
+    for waiter in waiters {
+        let result = waiter.join().unwrap().unwrap();
+        assert_eq!(result["satisfied"], true, "{result}");
+        assert_eq!(result["agents"][0]["state"], "blocked", "{result}");
+        assert_eq!(result["agents"][0]["source"], "reported", "{result}");
+    }
+    assert_eq!(rt.x_session("wait-report-live").unwrap(), sid);
+}
+
+#[test]
 fn a_prompt_wait_counts_work_that_only_another_reader_sampled() {
     let rt = Runtime::new();
     rt.call("settings.set", json!({"key":"agent.settle_ms","value":300}))
