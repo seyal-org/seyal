@@ -87,17 +87,17 @@ impl Loaded {
         let profile = self.manifest.input_for(kind);
         let composer_empty =
             cursor_line(screen, &profile).is_some_and(|(draft, _)| draft == Draft::Absent);
-        let composer_rule = cursor_detection.rule.as_ref().is_some_and(|rule| {
+        let composer_rule = detected.rule.as_ref().is_some_and(|rule| {
             rule.state == "idle"
                 && !rule.contains.is_empty()
                 && rule.last_line.is_empty()
-                && rule
-                    .contains
-                    .iter()
-                    .any(|s| logical_line.to_lowercase().contains(&s.to_lowercase()))
+                && rule.contains.iter().any(|s| {
+                    logical_line.to_lowercase().contains(&s.to_lowercase())
+                        || cursor_prefix.to_lowercase().contains(&s.to_lowercase())
+                })
         });
         if composer_empty && composer_rule {
-            return cursor_detection;
+            return detected;
         }
         unknown()
     }
