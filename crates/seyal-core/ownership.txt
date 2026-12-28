@@ -73,6 +73,7 @@ runtime/sessions.rs workspace
 runtime/sessions_tests.rs workspace
 runtime/hints.rs workspace
 # agents: agent lifecycle, activity, orchestration, dispatch
+agent_wait.rs kernel
 agent.rs agents
 agent agents
 agents_api.rs agents

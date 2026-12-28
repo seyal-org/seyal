@@ -324,6 +324,7 @@ pub(super) fn run(
             s.exited = s.eof && s.exit.is_some();
             drop(s);
             shared.1.notify_all();
+            wake();
         } else if !dirty && processed_screen_updates != 0 {
             // A no-op request may finish without a frame. Retire it without
             // replacing the viewport baseline.

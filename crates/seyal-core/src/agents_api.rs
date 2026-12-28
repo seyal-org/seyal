@@ -125,8 +125,8 @@ type ReportIdentity = (Instant, u64, bool);
 mod blocked_input;
 mod prompt;
 mod start;
-mod wait;
 mod state_evidence;
+mod wait;
 pub(crate) use prompt::SubmissionText;
 use state_evidence::{
     AgentReports, ApprovalAnswerEvidence, approval_answered_on_screen,
@@ -1081,6 +1081,7 @@ impl Runtime {
             self.emit("agent.state", event);
         }
         self.publish_team_wait();
+        self.agent_wait.publish();
         if correlated {
             let _ = self.agent_state(&report_agent, Some(&sid));
         }

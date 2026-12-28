@@ -55,7 +55,7 @@ impl Runtime {
         loop {
             // Taken before the states are read, so a change while they are computed
             // wakes the next wait at once instead of after the tick.
-            let observed_team = self.team_wait_generation();
+            let observed = self.agent_wait.generation();
             let mut states = vec![];
             let mut any_matched = false;
             let mut all_matched = true;
@@ -268,7 +268,8 @@ impl Runtime {
                 );
             }
             first = false;
-            self.wait_team_change(observed_team, left.min(Duration::from_millis(100)));
+            self.agent_wait
+                .wait(observed, left.min(Duration::from_millis(100)));
         }
     }
 }
