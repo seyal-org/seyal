@@ -27,8 +27,9 @@ pub const MAX_MESSAGE: usize = 32 << 20;
 /// page can make a `Runtime.evaluate` result nest far deeper. Kept below serde_json's own default
 /// recursion limit of 128, so a merely-deep message is caught here as a bounded-depth error on the
 /// one call it answers, rather than tripping the parser and being read as a malformed frame — which
-/// would close the whole connection (BRW). 127 is the exact boundary below serde's 128: a reply
-/// nested 1..=127 deep still parses, so none is rejected needlessly.
+/// would close the whole connection (BRW). 127 is one below serde's limit of 128: a reply nested
+/// 1..=127 deep still parses; a depth of exactly 128 is conservatively rejected here too, which
+/// guarantees nothing that reaches serde can trip its recursion limit.
 pub const MAX_DEPTH: usize = 127;
 
 /// Called on the reader thread for each event: `(method, session id, params)`. It must not wait

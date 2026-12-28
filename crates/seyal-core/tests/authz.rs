@@ -393,7 +393,10 @@ fn a_helper_cannot_call_a_privileged_child_with_the_embedders_authority() {
             } else if p.extension().is_some_and(|x| x == "rs") {
                 let t = std::fs::read_to_string(&p).unwrap();
                 let rel = p.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-                if t.contains("as_embedding(") || t.contains("with_caller(None") {
+                if t.contains("as_embedding(")
+                    || t.contains("as_embedding_keeping_grant(")
+                    || t.contains("with_caller(None")
+                {
                     widen.push(rel.clone());
                 }
                 if t.contains("Trust::Embedded") || t.contains("Caller::embedded") {
