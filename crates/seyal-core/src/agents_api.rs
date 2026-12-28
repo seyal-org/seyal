@@ -570,14 +570,16 @@ impl Runtime {
         // occupant's live screen gives the existing post-grace working evidence, or the agent
         // process has returned to its shell. Check the screen once more before storing the clear.
         let approval_answered = approval_guard.is_some_and(|guard| {
-            approval_answered_on_screen(
-                guard,
-                shell_back,
-                live_observed,
-                snap.generation,
-                snap.output_at,
-                now,
-            )
+            !guard.ambiguous && {
+                approval_answered_on_screen(
+                    guard,
+                    shell_back,
+                    live_observed,
+                    snap.generation,
+                    snap.output_at,
+                    now,
+                )
+            }
         });
         if approval_answered && session.matches_screen(snap.generation, snap.exited) {
             ag.approval_guard = None;
@@ -888,13 +890,6 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
-        if x.discovered_pgid.is_some_and(|pgid| {
-            self.get(&x.session)
-                .ok()
-                .is_none_or(|session| session.pids().1 != Some(pgid))
-        }) {
-            return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));
-        }
         let correlated = submission.is_some();
         if let Some(submission) = &submission
             && !x.matches_submission(submission)
@@ -984,6 +979,26 @@ impl Runtime {
             })
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        let foreground_changed = x.discovered_pgid.is_some_and(|pgid| {
+            session_handle
+                .as_deref()
+                .is_none_or(|session| session.pids().1 != Some(pgid))
+        });
+        if foreground_changed {
+            // Keep only a sticky veto; never attribute this hook to the discovered process.
+            let ambiguous_approval = pane_occupant
+                && submission.is_none()
+                && a.agent_token.is_none()
+                && a.state == State::Blocked
+                && wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval)
+                && (own_pane || via == "control");
+            if ambiguous_approval {
+                x.retain_ambiguous_approval();
+            }
+            return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));
         }
         // Only the unscoped control action can supply the identity. A pane report
         // forwards state and can name a file but cannot choose the provider session.

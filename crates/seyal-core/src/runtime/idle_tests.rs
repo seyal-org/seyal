@@ -232,7 +232,7 @@ fn a_detected_agent_that_exits_leaves_no_mail_for_the_next_one_of_its_name() {
 }
 
 #[test]
-fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() {
+fn a_changed_recognized_foreground_keeps_ambiguous_approval_until_teardown() {
     let rt = Runtime::new();
     rt.call(
         "settings.set",
@@ -261,15 +261,9 @@ fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() 
         first.to_string_lossy().into_owned(),
     ];
     argv.extend(link_target().1.into_iter().map(str::to_owned));
-    let sid = rt
-        .call(
-            "session.create",
-            json!({"argv": argv, "cols": 80, "rows": 24}),
-        )
-        .expect("session")["session"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let pane = rt.call("pane.new", json!({"argv": argv})).expect("pane");
+    let sid = pane["session"].as_str().unwrap().to_owned();
+    let pane_id = pane["pane"].as_str().unwrap().to_owned();
     wait_until("the first program is observed", || {
         sweep(&rt);
         rt.observed_agents.locked().contains_key(&sid)
@@ -304,6 +298,27 @@ fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() 
         rt.agents.locked().contains_key(&old_name),
         "the suspended observed process still owns its identity"
     );
+    let ambiguous = rt
+        .call(
+            "pane.report",
+            json!({"pane": pane_id, "state": "blocked", "wait": {"kind": "approval"}}),
+        )
+        .expect("approval from a changed foreground is held as ambiguous");
+    assert_eq!(ambiguous["applied"], false);
+    assert!(
+        rt.agents.locked()[&old_name]
+            .approval_guard
+            .is_some_and(|guard| guard.ambiguous)
+    );
+    let no_clear = rt
+        .call("pane.report", json!({"pane": pane_id, "state": "working"}))
+        .expect("ordinary replacement report remains untrusted");
+    assert_eq!(no_clear["applied"], false);
+    assert!(
+        rt.agents.locked()[&old_name]
+            .approval_guard
+            .is_some_and(|guard| guard.ambiguous)
+    );
     crate::platform::sys::signal_group(old_pid, Signal::KILL).expect("end the suspended program");
     wait_until("the suspended process is gone", || {
         !crate::platform::sys::exists(old_pid)
@@ -311,22 +326,13 @@ fn a_new_recognized_foreground_retires_the_old_observation_before_replacement() 
 
     sweep(&rt);
     assert!(
-        !rt.agents
-            .locked()
-            .values()
-            .any(|agent| agent.session == sid),
-        "the old occupant must be retired before eta is published"
+        rt.agents.locked()[&old_name]
+            .approval_guard
+            .is_some_and(|guard| guard.ambiguous)
     );
-    assert!(!rt.observed_agents.locked().contains_key(&sid));
-    assert!(
-        !rt.agents.locked().contains_key(&old_name),
-        "the prior alias must be cleaned up"
-    );
-
-    sweep(&rt);
-    let next_name = rt.observed_agents.locked()[&sid].clone();
-    assert!(next_name.starts_with("eta-"), "{next_name}");
-    assert_eq!(rt.agents.locked().get(&next_name).unwrap().session, sid);
+    assert_eq!(rt.observed_agents.locked().get(&sid), Some(&old_name));
+    // The ambiguity remains sticky while the pane is alive, even after the old PID exits.
+    // The exact-pane fixture below covers explicit teardown of this retained state.
     let _ = rt.shutdown(Duration::from_secs(5));
     let _ = crate::test_support::remove_own(&dir);
 }
@@ -416,12 +422,7 @@ fn an_observed_process_exit_keeps_its_guard_and_rejects_reports_from_the_replace
     });
     let observed_name = rt.observed_agents.locked()[&sid].clone();
     let observed_pid = i32::from_str_radix(observed_name.rsplit_once('-').unwrap().1, 16).unwrap();
-    rt.call(
-        "pane.report",
-        json!({"pane": pane_id, "state": "blocked", "wait": {"kind": "approval"}}),
-    )
-    .expect("attach an approval while the discovered process still owns the foreground");
-    assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
+    assert!(rt.agents.locked()[&observed_name].approval_guard.is_none());
     crate::platform::sys::signal_group(observed_pid, Signal::KILL).expect("end the agent process");
     wait_until("the shell remains after the agent process exits", || {
         rt.get(&sid)
@@ -429,20 +430,77 @@ fn an_observed_process_exit_keeps_its_guard_and_rejects_reports_from_the_replace
             .is_some_and(|session| session.pids().1 != Some(observed_pid))
             && !crate::platform::sys::exists(observed_pid)
     });
+    let stale = rt
+        .call(
+            "pane.report",
+            json!({
+                "pane": pane_id,
+                "state": "blocked",
+                "wait": {"kind": "approval"},
+                "submission": {"session": sid, "generation": 1}
+            }),
+        )
+        .expect("a stale submission cannot create an ambiguous veto");
+    assert_eq!(stale["reason"], "stale submission");
+    assert!(rt.agents.locked()[&observed_name].approval_guard.is_none());
     let rejected = rt
-        .call("pane.report", json!({"pane": pane_id, "state": "working"}))
-        .expect("a replacement process cannot report for the old observed agent");
+        .call(
+            "pane.report",
+            json!({
+                "pane": pane_id,
+                "state": "blocked",
+                "wait": {"kind": "approval"}
+            }),
+        )
+        .expect("a scoped replacement approval only installs an ambiguous veto");
     assert_eq!(rejected["applied"], false);
     assert_eq!(rejected["reason"], "discovered foreground changed");
+    {
+        let agents = rt.agents.locked();
+        let observed = &agents[&observed_name];
+        let guard = observed
+            .approval_guard
+            .expect("ambiguous approval is retained");
+        assert!(guard.ambiguous);
+        assert!(observed.report.is_none());
+        assert!(observed.provider_session.is_none());
+        assert_eq!(observed.submission_generation, 0);
+    }
+    let marker = "replacement-foreground-marker";
+    rt.get(&sid)
+        .unwrap()
+        .write_raw(format!("{marker}\n").into_bytes());
+    wait_until("replacement foreground text is visible in the PTY", || {
+        rt.get(&sid).ok().is_some_and(|session| {
+            crate::runtime::screen_text(&session.snapshot().screen).contains(marker)
+        })
+    });
 
     sweep(&rt);
     assert_eq!(rt.observed_agents.locked().get(&sid), Some(&observed_name));
-    assert!(rt.agents.locked()[&observed_name].approval_guard.is_some());
+    assert!(
+        rt.agents.locked()[&observed_name]
+            .approval_guard
+            .is_some_and(|guard| guard.ambiguous)
+    );
+    let ordinary = rt
+        .call("pane.report", json!({"pane": pane_id, "state": "idle"}))
+        .expect("a later report from the mismatched foreground stays rejected");
+    assert_eq!(ordinary["applied"], false);
+    assert!(
+        rt.agents.locked()[&observed_name]
+            .approval_guard
+            .is_some_and(|guard| guard.ambiguous)
+    );
     let readiness = rt
         .call("agent.get", json!({"agent": observed_name}))
         .expect("the observed record stays visible as unknown");
     assert_eq!(readiness["state"], "unknown");
     assert_eq!(readiness["approval_pending"], true);
+    assert_eq!(readiness["text"], "");
+    assert_eq!(readiness["text_withheld"], "foreground_changed");
+    assert!(!readiness["text"].as_str().unwrap().contains(marker));
+    assert_eq!(readiness["process"]["exited"], false);
     assert!(
         rt.call("agent.list", json!({}))
             .expect("the unknown observed record remains listed")
