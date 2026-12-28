@@ -249,6 +249,22 @@ fn an_unbound_hook_reply_is_not_inferred_as_a_task_reply() {
     // A generic hook reply is not tied to a provider session/turn key.
     assert_eq!(row["inferred"]["source"], "unavailable", "{row}");
     assert_eq!(row["inferred"]["text"], "");
+    // Another prompt typed afterwards starts a new turn: it is not this task's answer.
+    let t2 = ok(
+        &r,
+        "agent.task",
+        json!({"from": "boss", "to": "worker", "task": "second job", "share": true}),
+    );
+    delivered(&r, &t2["task"]);
+    let v = ok(&r, "agent.get", json!({"agent": "worker"}));
+    assert!(v["submission"]["generation"].as_u64().unwrap() > 1, "{v}");
+    let again = ok(
+        &r,
+        "agent.await",
+        json!({"tasks": [t["task"]], "timeout_ms": 100}),
+    );
+    let still = &again["done"][0];
+    assert_eq!(still["inferred"], row["inferred"], "{again}");
 }
 
 #[test]
