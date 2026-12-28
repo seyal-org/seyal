@@ -468,18 +468,6 @@ impl TeamState {
                 .mail_summary
                 .get(name)
                 .map_or(0, |summary| summary.unread_count),
-            mail: Some(
-                self.mail_summary
-                    .get(name)
-                    .map_or_else(MailFacts::default, |summary| MailFacts {
-                        unread_count: summary.unread_count,
-                        unwoken_count: summary.unwoken.len(),
-                        last_unwoken_reason: summary
-                            .unwoken
-                            .last_key_value()
-                            .map(|(_, reason)| reason.clone()),
-                    }),
-            ),
             queued_replies: slots
                 .and_then(|s| s.get::<TeamSlot>())
                 .map_or(0, TeamSlot::waiting),

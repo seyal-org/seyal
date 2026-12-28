@@ -47,8 +47,7 @@ fn agent_mail_summary_contains_only_counts_and_wake_reason() {
             unwoken: [(1, "hook_event_only".into())].into_iter().collect(),
         },
     );
-    let facts = team.facts("copilot", "session", None);
-    let mail = facts.mail.unwrap();
+    let mail = team.mail_facts("copilot").unwrap();
     assert_eq!(mail.unread_count, 2);
     assert_eq!(mail.unwoken_count, 1);
     assert_eq!(mail.last_unwoken_reason.as_deref(), Some("hook_event_only"));
