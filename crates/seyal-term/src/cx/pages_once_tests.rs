@@ -68,3 +68,24 @@ fn submit(app: &mut App, form: crate::app::form::Form) {
     app.form = Some(form.clone());
     app.forward_form_run(form);
 }
+
+/// Cancel, then the same switch on again at once: what the first attempt still says is not about
+/// the second.
+#[test]
+fn the_first_attempts_cancel_does_not_clear_the_second() {
+    let mut app = two_down();
+    turn_on(&mut app, "h2", "r2");
+    let cancelled = json!({"error": {"code": "cancelled", "message": "the connect was cancelled"}});
+    let first = connect_reply(&app, "h2", cancelled);
+    crate::app::cx::quick::cancel_connect(&mut app, "h2");
+    turn_on(&mut app, "h2", "r2");
+    app.cx_event(&json!({"kind": "host.state",
+        "data": {"host_id": "h2", "state": "disconnected", "cancelled": true}}));
+    app.cx_answered("host.connect", &first);
+    assert!(app.conn.connecting.contains("h2"));
+    assert_eq!(app.cx.pages.0.borrow().pending.len(), 1);
+    now_up(&app, "h2");
+    let reply = connect_reply(&app, "h2", json!({"state": "connected"}));
+    app.cx_answered("host.connect", &reply);
+    assert_eq!(launched(&app).last().unwrap().0, "forward.open");
+}
