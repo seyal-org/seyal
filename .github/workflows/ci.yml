@@ -135,7 +135,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
       - run: npx playwright install --with-deps chromium
       # The suite also serves the two analytics variants (console, plausible); the default build comes last and stays in out/.
       - run: npm run e2e:variants
@@ -182,7 +182,7 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
+          key: playwright-browsers-${{ runner.os }}-${{ hashFiles('website/package-lock.json') }}
       - run: npx playwright install --with-deps chromium webkit firefox
       - run: npm run build
       - run: npm run lhci -- --json lighthouse-report.json
