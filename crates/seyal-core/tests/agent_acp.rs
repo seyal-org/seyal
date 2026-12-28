@@ -2,7 +2,7 @@
 //! The fixture has no provider accounts, external network calls or shared configuration.
 mod common;
 use serde_json::{Value, json};
-use seyal_core::runtime::Runtime;
+use seyal_core::{client::Client, runtime::Runtime, server};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -235,6 +235,73 @@ fn structured_worker_uses_task_identity_and_a_bounded_untrusted_reply() {
     assert_eq!(task["result"]["text"], "verified fixture");
     assert_eq!(count(&dir, "prompt"), 1);
     close(&rt);
+}
+
+#[test]
+fn exact_pane_token_can_deliver_one_task_to_a_qualified_acp_child() {
+    let (rt, dir) = fixture();
+    let parent = call(
+        &rt,
+        "agent.start",
+        json!({
+            "name":"pane_parent",
+            "kind":"fixture",
+            "cwd":dir,
+            "argv":["/bin/sh","-c","printf 'TOK=%s\\n' \"$SEYAL_PANE_TOKEN\"; sleep 60"],
+            "placement":"tab",
+            "focus":false
+        }),
+    );
+    let session = parent["session"].as_str().expect("pane session");
+    let end = Instant::now() + Duration::from_secs(10);
+    let token = loop {
+        let view = call(&rt, "session.read", json!({"session":session}));
+        if let Some(token) = view["text"]
+            .as_str()
+            .and_then(|text| text.split("TOK=").nth(1))
+            .and_then(|text| text.split_whitespace().next())
+            .filter(|token| token.starts_with("syt_"))
+        {
+            break token.to_owned();
+        }
+        assert!(Instant::now() < end, "pane token did not appear: {view}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let socket = dir.join("pane-task.sock");
+    let (server_rt, server_socket) = (rt.clone(), socket.clone());
+    std::thread::spawn(move || server::serve_with(server_rt, &server_socket, &[]).unwrap());
+    common::wait_ready(&socket);
+    let mut pane = Client::connect(&socket).unwrap();
+    pane.call("core.auth", json!({"token":token})).unwrap();
+
+    let task = pane
+        .call(
+            "agent.task",
+            json!({
+                "from":"pane_parent",
+                "new":{"name":"pane_acp_child","kind":"fixture","cwd":dir,"driver":"acp"},
+                "task":"inspect fixture",
+                "request_id":"pane-acp-task-one",
+                "reply":"turn"
+            }),
+        )
+        .unwrap_or_else(|error| panic!("pane agent.task failed: {error}"));
+    assert_eq!(task["driver"], "acp", "{task}");
+    let child = call(&rt, "agent.get", json!({"agent":"pane_acp_child"}));
+    assert_eq!(child["driver"], "acp", "{child}");
+    assert_eq!(child["parent_run_id"], parent["run_id"], "{child}");
+    let awaited = pane
+        .call(
+            "agent.await",
+            json!({"tasks":[task["task"]],"timeout_ms":8000}),
+        )
+        .unwrap_or_else(|error| panic!("pane agent.await failed: {error}"));
+    assert_eq!(awaited["done"][0]["status"], "done", "{awaited}");
+    assert_eq!(awaited["done"][0]["result"]["source"], "acp", "{awaited}");
+    assert_eq!(count(&dir, "prompt"), 1);
+    close_named(&rt, "pane_acp_child");
+    close_named(&rt, "pane_parent");
+    rt.shutdown(Duration::from_secs(2));
 }
 
 #[test]

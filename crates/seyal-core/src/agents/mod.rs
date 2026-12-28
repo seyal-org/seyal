@@ -946,7 +946,7 @@ impl Runtime {
     }
 
     fn ext_start(self: &Arc<Self>, mut p: Value) -> CallResult {
-        let (driver, decision) = self.choose_driver(&p, &p["driver"])?;
+        let (driver, decision) = self.choose_driver(&p, &p["driver"], None)?;
         self.start_defaults(&mut p)?;
         launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
         if driver == drivers::Driver::Acp {
@@ -965,6 +965,20 @@ impl Runtime {
             let _ = self.call("worktree.remove", json!({"repo": repo, "name": name}));
         }
         started
+    }
+
+    pub(super) fn ext_start_pane_acp_task(
+        self: &Arc<Self>,
+        mut p: Value,
+        permit: acp::managed::PaneTaskGrant,
+    ) -> CallResult {
+        let (driver, _) = self.choose_driver(&p, &p["driver"], Some(&permit))?;
+        if driver != drivers::Driver::Acp {
+            return Err(err("unsupported_driver", "pane task grant requires ACP"));
+        }
+        self.start_defaults(&mut p)?;
+        launch::bind_name(self, p["name"].as_str().unwrap_or_default())?;
+        self.launch_structured_task(p, Some(permit))
     }
 
     fn ext_start_made(self: &Arc<Self>, p: Value) -> CallResult {
@@ -1272,7 +1286,7 @@ impl Runtime {
         let sid = self.x_session(&name)?;
         self.check_agent_session(&name, &sid, expected)?;
         if self.is_acp(&name) {
-            return self.structured_prompt(p, &sid, grant);
+            return self.structured_prompt(p, &sid, grant, managed_task_id);
         }
         let turn_before = self.x_inner(|inner| {
             inner

@@ -28,6 +28,21 @@ use managed_reply::append_reply_chunk;
 const EVENT_LIMIT: usize = 128;
 const REPLY_LIMIT: usize = 64 * 1024;
 
+/// Private one-task authority carried from the exact pane token admission into an ACP child.
+/// It is never serialized and is revalidated against the token table and parent occupancy.
+#[derive(Clone)]
+pub(crate) struct PaneTaskGrant {
+    pub(crate) token_id: String,
+    pub(crate) pane: String,
+    pub(crate) session: String,
+    pub(crate) parent: String,
+    pub(crate) parent_run: String,
+    pub(crate) kind: String,
+    pub(crate) cwd: String,
+    pub(crate) child_name: Option<String>,
+    pub(crate) task_id: Option<String>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
     Idle,
@@ -73,6 +88,7 @@ pub(crate) struct Managed {
     pub(crate) run: Identity,
     pub(crate) session: String,
     pub(crate) connection_id: String,
+    pane_task: Option<PaneTaskGrant>,
     provider_session: String,
     driver: Arc<Driver>,
     cancel: CancelHandle,
@@ -124,6 +140,14 @@ struct TakeoverAcp {
 
 impl Runtime {
     pub(crate) fn start_acp(self: &Arc<Self>, p: Value) -> CallResult {
+        self.start_acp_with_pane_task(p, None)
+    }
+
+    pub(crate) fn start_acp_with_pane_task(
+        self: &Arc<Self>,
+        p: Value,
+        pane_task: Option<PaneTaskGrant>,
+    ) -> CallResult {
         self.grant_work_admit()?;
         let a: StartAcp = params(p)?;
         if !crate::agent::valid_name(&a.name) {
@@ -146,6 +170,11 @@ impl Runtime {
             .map_err(|_| err("stale", "authorized ACP cwd changed before launch"))?;
         if authorized_cwd != cwd {
             return Err(err("stale", "authorized ACP cwd changed before launch"));
+        }
+        if let Some(permit) = pane_task.as_ref()
+            && !self.pane_task_grant_active(permit, &a, &cwd)
+        {
+            return Err(err("denied", "pane task grant expired before ACP launch"));
         }
         let parent_run = {
             let agents = self.agents.locked();
@@ -238,6 +267,12 @@ impl Runtime {
             let _ = driver.stop_and_confirm();
             return Err(err("adapter_error", "ACP session id exceeded its bound"));
         }
+        if let Some(permit) = pane_task.as_ref()
+            && !self.pane_task_grant_active(permit, &a, &cwd)
+        {
+            let _ = driver.stop_and_confirm();
+            return Err(err("denied", "pane task grant expired during ACP startup"));
+        }
         let now = Instant::now();
         let record = Agent {
             run: run.clone(),
@@ -275,6 +310,7 @@ impl Runtime {
             run: run.clone(),
             session: session.clone(),
             connection_id: connection_id.clone(),
+            pane_task: pane_task.clone(),
             provider_session,
             cancel: driver.cancel_handle(),
             control: Arc::new(std::sync::Mutex::new(())),
@@ -328,6 +364,50 @@ impl Runtime {
         )
     }
 
+    fn pane_task_grant_active(&self, permit: &PaneTaskGrant, a: &StartAcp, cwd: &Path) -> bool {
+        if permit.task_id.as_deref().is_none_or(str::is_empty)
+            || permit.parent != a.parent.as_deref().unwrap_or("")
+            || permit.kind != a.kind
+            || permit.cwd != cwd.to_string_lossy()
+            || permit
+                .child_name
+                .as_deref()
+                .is_some_and(|name| name != a.name)
+            || !self.grant_alive(&permit.token_id)
+        {
+            return false;
+        }
+        let agents = self.agents.locked();
+        let Some(parent) = agents.get(&permit.parent) else {
+            return false;
+        };
+        if parent.session != permit.session
+            || parent.run.id != permit.parent_run
+            || parent.pane.as_deref() != Some(permit.pane.as_str())
+        {
+            return false;
+        }
+        let tokens = self.tokens();
+        let Some(token) = tokens.items.iter().find(|item| item.id == permit.token_id) else {
+            return false;
+        };
+        let exact_one = |actual: Option<&[String]>, expected: &str| {
+            actual.is_some_and(|items| items.len() == 1 && items[0] == expected)
+        };
+        token.kind == "agent"
+            && token.subject == format!("{}{}", crate::pane_env::SUBJECT, permit.session)
+            && token.origin == Some(crate::security::token::Origin::Pane(permit.session.clone()))
+            && exact_one(token.sessions.as_deref(), &permit.session)
+            && exact_one(token.panes.as_deref(), &permit.pane)
+            && token.scopes.len() == 3
+            && ["read", "input", crate::access::SPAWN_SCOPE]
+                .iter()
+                .all(|scope| token.scopes.iter().any(|actual| actual == scope))
+            && token.actions.is_none()
+            && token.profile.is_none()
+            && token.authenticatable(crate::security::token::now())
+    }
+
     pub(crate) fn is_acp(&self, name: &str) -> bool {
         let Some(run) = self.agents.locked().get(name).map(|a| a.run.id.clone()) else {
             return false;
@@ -351,7 +431,7 @@ impl Runtime {
             (
                 agent.run.clone(),
                 agent.session.clone(),
-                agent.parent.clone(),
+                agent.run.parent.clone(),
                 agent.run.root.clone(),
                 agent.kind.clone(),
             )
@@ -395,18 +475,13 @@ impl Runtime {
         p: Value,
         expected: Option<&str>,
         grant: Option<&str>,
+        task_id: Option<&str>,
     ) -> CallResult {
         let a: PromptAcp = params(p)?;
         if a.text.is_empty() || a.text.len() > 256 * 1024 {
             return Err(err("invalid_params", "text must be 1..=262144 bytes"));
         }
-        if grant.is_some() {
-            return Err(err(
-                "unsupported",
-                "ACP permission grants are not qualified; person decisions only",
-            ));
-        }
-        let (run, session) = {
+        let (run, session, kind, parent, pane) = {
             let agents = self.agents.locked();
             let agent = agents
                 .get(&a.agent)
@@ -414,8 +489,47 @@ impl Runtime {
             if expected.is_some_and(|s| s != agent.session) {
                 return Err(err("agent_replaced", "agent session changed"));
             }
-            (agent.run.clone(), agent.session.clone())
+            (
+                agent.run.clone(),
+                agent.session.clone(),
+                agent.kind.clone(),
+                agent.parent.clone(),
+                agent.pane.clone(),
+            )
         };
+        let pane_task = {
+            let registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
+            registry
+                .by_run
+                .get(&run.id)
+                .filter(|m| m.session == session)
+                .and_then(|m| m.pane_task.clone())
+        };
+        if grant.is_some() {
+            let Some(permit) = pane_task.as_ref().filter(|permit| {
+                Some(permit.token_id.as_str()) == grant
+                    && permit.task_id.as_deref() == task_id
+                    && permit.parent.as_str() == parent.as_deref().unwrap_or("")
+            }) else {
+                return Err(err(
+                    "unsupported",
+                    "ACP permission grants are not qualified for this task",
+                ));
+            };
+            let launch = StartAcp {
+                name: a.agent.clone(),
+                kind,
+                cwd: permit.cwd.clone(),
+                parent: Some(permit.parent.clone()),
+                role: None,
+                lifetime: Lifetime::default(),
+            };
+            if pane.as_deref().is_some()
+                || !self.pane_task_grant_active(permit, &launch, Path::new(&permit.cwd))
+            {
+                return Err(err("denied", "pane task grant is no longer active"));
+            }
+        }
         let control = self
             .acp
             .lock()
@@ -482,17 +596,30 @@ impl Runtime {
         let run_id = run.id.clone();
         let event_binding = binding.clone();
         let worker_driver = driver.clone();
+        let event_pane_task = pane_task.clone();
         let (admitted_tx, admitted_rx) = std::sync::mpsc::sync_channel(1);
         std::thread::Builder::new()
             .name(format!("seyal-acp-{}", &run_id[..8]))
             .spawn(move || {
                 let mut admitted_tx = Some(admitted_tx);
-                let result = worker_driver.prompt_with_admission(
+                let result = worker_driver.prompt_with_admission_guarded(
                     &event_binding,
                     &a.text,
                     || {
                         if let Some(tx) = admitted_tx.take() {
                             let _ = tx.send(true);
+                        }
+                    },
+                    |send| {
+                        if let Some(permit) = event_pane_task.as_ref() {
+                            if !runtime.grant_alive(&permit.token_id) {
+                                return Err(Error::Permission(PermissionError::RunEnded));
+                            }
+                            runtime
+                                .while_granted(Some(&permit.token_id), || send())
+                                .ok_or(Error::Permission(PermissionError::RunEnded))?
+                        } else {
+                            send()
                         }
                     },
                     |event| runtime.acp_event(&worker_name, &event_binding, event),
@@ -1266,6 +1393,7 @@ impl Runtime {
             run: run.clone(),
             session: session.clone(),
             connection_id: connection_id.clone(),
+            pane_task: None,
             provider_session: provider_session.into(),
             cancel: driver.cancel_handle(),
             control: Arc::new(std::sync::Mutex::new(())),

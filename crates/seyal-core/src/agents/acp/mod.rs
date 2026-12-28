@@ -508,16 +508,33 @@ impl Driver {
         self.prompt_with_admission(binding, text, || {}, on_event)
     }
 
+    #[cfg(test)]
     pub(crate) fn prompt_with_admission<F, A>(
         &self,
         binding: &Binding,
         text: &str,
         on_admitted: A,
+        on_event: F,
+    ) -> Result<TurnResult, Error>
+    where
+        F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
+        A: FnOnce(),
+    {
+        self.prompt_with_admission_guarded(binding, text, on_admitted, |send| send(), on_event)
+    }
+
+    pub(crate) fn prompt_with_admission_guarded<F, A, G>(
+        &self,
+        binding: &Binding,
+        text: &str,
+        on_admitted: A,
+        with_send_authority: G,
         mut on_event: F,
     ) -> Result<TurnResult, Error>
     where
         F: FnMut(Event) -> Result<Option<PermissionDecision>, PermissionError>,
         A: FnOnce(),
+        G: FnOnce(&mut dyn FnMut() -> Result<u64, Error>) -> Result<u64, Error>,
     {
         let _operation = self
             .transport
@@ -528,10 +545,9 @@ impl Driver {
         if session.is_empty() || session.len() > 1024 || text.len() > 256 * 1024 {
             return Err(Error::Protocol("invalid session or prompt size".into()));
         }
-        let id = self.request(
-            "session/prompt",
-            json!({"sessionId":session,"prompt":[{"type":"text","text":text}]}),
-        )?;
+        let request_params = json!({"sessionId":session,"prompt":[{"type":"text","text":text}]});
+        let mut send = || self.request("session/prompt", request_params.clone());
+        let id = with_send_authority(&mut send)?;
         on_admitted();
         let mut turn_messages = 0usize;
         let mut turn_bytes = 0usize;
