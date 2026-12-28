@@ -38,6 +38,8 @@ For example, send these arguments from the lead. Replace the lead name, worker k
 
 Keep the returned task ID. Use `agent.await` for settlement and [read the exact result](#read-an-agents-reply) with `agent.reply`. If the response is lost, repeat the same arguments and request ID from the same lead. An explicit ACP request never falls back to typing into a terminal.
 
+Give `agent.task` exactly one target. Use `to` for an existing agent, `new` to launch a worker or `thread` for the worker on a previous task. Choose a nonblank `request_id` of up to 128 bytes with no control characters. Send timeouts as nonnegative integers, `wake` and `context.recap` as booleans and `after` and `context.results` as arrays of up to 16 task IDs each. If Seyal returns `invalid_params`, correct the arguments before retrying.
+
 During startup, cancellation can arrive while the adapter is connecting. A `cancelled` task with delivery `not_sent` has no prompt to retry automatically. Wait for cleanup to finish before reusing the checkout. If the stop is uncertain, inspect the original worker first.
 
 If a lead or worker closes before the result arrives, the task can become `orphaned`. Closing a terminal alone cannot prove that every process stopped writing. Seyal keeps an uncertain writer’s checkout reserved across restarts and refuses to erase the task. Inspect the checkout before continuing. Use a separate worktree for independent work. A confirmed adapter stop can release the reservation without changing an earlier failure or turning it into a success.
@@ -266,7 +268,7 @@ In **Activity**, open a live or retained run. Check the agent name and short run
 | **E** | Copy a complete Markdown export of this run to the clipboard. If the panel reaches its page limit, use `run.export` to retrieve the pages. |
 | **Delete** | Preview removal of this run’s retained evidence. Review the run ID before confirming. |
 
-An expanded receipt shows the task ID, delivery status, reply source and verification outcome. It also shows the submission number and worker run ID when available and relevant. `verified unknown` means the receipt has no recorded pass or failure. Check the selected task ID after a refresh. If that task leaves the list, select another row before pressing **Enter**.
+An expanded receipt shows the task ID, delivery status, reply source and verification outcome. It also shows the submission number and worker run ID when available and relevant. `verified unknown` means the receipt has no recorded pass or failure. When a new receipt arrives, the selection follows the same task ID. Arrow keys move the highlight. Press **Enter** to open the highlighted receipt or collapse it if it’s already open. If the selected task leaves the list, choose another row before pressing **Enter**.
 
 The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
 
