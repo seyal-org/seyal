@@ -63,13 +63,52 @@ pub(in crate::app) fn accessible_panels(
             let (label, rows) = match run.view {
                 RunView::Now => (
                     format!(
-                        "Current run {}. {} {}. Root {}. {} turns and {} tools. Press T for timeline, C for changes, K for tasks.",
+                        "Current run {} · {}. {}. Root {}. {} Press T for timeline, C for changes, K for tasks.",
+                        run.agent,
                         run.run_id,
-                        run.run_state,
-                        run.disposition,
+                        [
+                            (!run.run_state.is_empty()).then_some(run.run_state.as_str()),
+                            (!run.disposition.is_empty()).then_some(run.disposition.as_str()),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · "),
                         run.root_run_id,
-                        run.turns,
-                        run.tools
+                        [
+                            run.driver.as_ref().map(|driver| format!("Driver {driver}")),
+                            run.turns.map(|turns| format!("{turns} turns")),
+                            run.tools.map(|tools| format!("{tools} tools")),
+                            run.task_count.map(|count| format!("{count} task receipts")),
+                            run.repo_count.map(|count| format!("{count} repositories")),
+                            run.known_files
+                                .first()
+                                .map(|path| format!("Known file {path}")),
+                            run.home_path
+                                .as_ref()
+                                .map(|path| format!("Run home {path}")),
+                            run.worktrees_known.then(|| {
+                                if run.worktrees == 0 {
+                                    "Git evidence not recorded".to_owned()
+                                } else {
+                                    format!(
+                                        "Focused worktree {} of {} · Git evidence recorded{}",
+                                        run.worktree + 1,
+                                        run.worktrees,
+                                        if run.link_kind.is_empty() {
+                                            String::new()
+                                        } else {
+                                            format!(" · link {}", run.link_kind)
+                                        }
+                                    )
+                                }
+                            }),
+                            (run.stalled == Some(true)).then(|| "stalled".into()),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .collect::<Vec<_>>()
+                        .join(" · ")
                     ),
                     vec![(
                         A11Y_RIGHT + 1,
@@ -101,8 +140,32 @@ pub(in crate::app) fn accessible_panels(
                 ),
                 RunView::Tasks => (
                     format!(
-                        "Tasks and pending approvals for run {}. Enter opens the exact task record or reviews the exact pending request.",
-                        run.run_id
+                        "Tasks and pending approvals for run {}. Enter opens the exact task record or reviews the exact pending request.{}",
+                        run.run_id,
+                        if run.tasks_truncated {
+                            if run.unresolved_tasks_included > 0 {
+                                format!(
+                                    " Showing the newest 8 plus {} unresolved task receipts{}.",
+                                    run.unresolved_tasks_included,
+                                    if run.unresolved_tasks_omitted > 0 {
+                                        format!(
+                                            "; {} older unresolved task receipts are hidden",
+                                            run.unresolved_tasks_omitted
+                                        )
+                                    } else {
+                                        String::new()
+                                    }
+                                )
+                            } else {
+                                format!(
+                                    " Showing the newest {} of {} task receipts.",
+                                    run.tasks.len(),
+                                    run.task_count.unwrap_or(run.tasks.len())
+                                )
+                            }
+                        } else {
+                            String::new()
+                        }
                     ),
                     run.tasks
                         .iter()

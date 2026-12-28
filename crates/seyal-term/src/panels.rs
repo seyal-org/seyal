@@ -651,8 +651,11 @@ pub(super) struct RunEvidence {
     pub pane: Option<String>,
     pub worktree: usize,
     pub worktrees: usize,
+    pub worktrees_known: bool,
     pub path: String,
+    pub home_path: Option<String>,
     pub link_kind: String,
+    pub driver: Option<String>,
     pub base: String,
     pub head: String,
     pub initial: String,
@@ -673,9 +676,13 @@ pub(super) struct RunEvidence {
     pub source: String,
     pub disposition: String,
     pub pinned: bool,
+    pub pinned_known: bool,
     pub parent_run_id: Option<String>,
     pub root_run_id: String,
     pub tasks: Vec<RunTask>,
+    pub tasks_truncated: bool,
+    pub unresolved_tasks_included: usize,
+    pub unresolved_tasks_omitted: usize,
     pub approvals: Vec<RunApproval>,
     pub approvals_error: Option<String>,
     pub subagents: Vec<String>,
@@ -683,8 +690,13 @@ pub(super) struct RunEvidence {
     pub reported_plan: Option<String>,
     pub usage: Option<String>,
     pub adapter_health: Option<String>,
-    pub turns: u64,
-    pub tools: u64,
+    pub turns: Option<u64>,
+    pub tools: Option<u64>,
+    pub task_count: Option<usize>,
+    pub repo_count: Option<usize>,
+    pub known_files: Vec<String>,
+    pub state_since_ms: Option<u64>,
+    pub stalled: Option<bool>,
     pub last_activity_ms: Option<u64>,
     pub ended_ms: Option<u64>,
     pub attention: Option<String>,
@@ -695,13 +707,23 @@ pub(super) struct RunEvidence {
 
 impl RunEvidence {
     pub fn now_rows(&self) -> usize {
-        5 + self.subagents.len().max(1)
+        3 + self.subagents.len().max(1)
+            + usize::from(self.driver.is_some() || self.turns.is_some() || self.tools.is_some())
+            + usize::from(self.worktrees_known)
+            + usize::from(self.worktrees_known && self.worktrees > 0)
+            + usize::from(self.home_path.is_some())
+            + usize::from(self.state_since_ms.is_some())
+            + usize::from(self.last_activity_ms.is_some())
+            + usize::from(self.stalled == Some(true))
             + usize::from(self.reported_activity.is_some())
             + usize::from(!self.wait.is_empty())
             + usize::from(self.attention.is_some())
             + usize::from(self.adapter_health.is_some())
             + usize::from(self.reported_plan.is_some())
             + usize::from(self.usage.is_some())
+            + usize::from(self.task_count.is_some())
+            + usize::from(self.repo_count.is_some())
+            + usize::from(!self.known_files.is_empty())
             + self.approvals.len()
     }
 }
