@@ -19,6 +19,7 @@ impl Runtime {
     pub fn shutdown(&self, bound: Duration) -> ShutdownReport {
         self.life.run_shutdown(bound, |life, budget| {
             let mut report = ShutdownReport::default();
+            self.agent_wait.publish_all();
             // Wake every waiter that sleeps on a runtime condition.
             // Each notify is made with the waiters' mutex held: a waiter that checked
             // `stopping()` under the lock is then either already waiting (and is woken) or has

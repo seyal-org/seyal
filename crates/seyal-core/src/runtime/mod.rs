@@ -210,7 +210,7 @@ pub struct Runtime {
     pub(crate) pane_report_after_identity: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     pub(crate) session_wake: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// Core-owned signal for state waiters; does not depend on the Teamwork pack.
-    pub(crate) agent_wait: Arc<crate::agent_wait::AgentWaitSignal>,
+    pub(crate) agent_wait: Arc<crate::agent_wait::AgentWaitRegistry>,
     pub(crate) screens: crate::screen_sync::ScreenSync,
     /// Packs moved onto hooks (`packs::hooks`).
     pub(crate) packs: crate::packs::hooks::PackRegistry,
@@ -629,7 +629,7 @@ impl Runtime {
             #[cfg(test)]
             pane_report_after_identity: Mutex::new(None),
             session_wake: Mutex::new(None),
-            agent_wait: Arc::new(crate::agent_wait::AgentWaitSignal::default()),
+            agent_wait: Arc::new(crate::agent_wait::AgentWaitRegistry::default()),
             screens: Default::default(),
             packs: crate::packs::hooks::builtin(state_dir.as_deref(), data_dir.clone(), pack_files),
             device_policy,

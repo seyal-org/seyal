@@ -964,6 +964,7 @@ impl Runtime {
             ));
         }
         let sid = x.session.clone();
+        let run_id = x.run.id.clone();
         // Resolve the session handle before acquiring the model lock. Other
         // runtime operations take the sessions lock before the model lock.
         let session_handle = self.get(&sid).ok();
@@ -1081,7 +1082,11 @@ impl Runtime {
             self.emit("agent.state", event);
         }
         self.publish_team_wait();
-        self.agent_wait.publish();
+        self.agent_wait
+            .publish_target(&crate::agent_wait::WaitTarget {
+                session: sid.clone(),
+                run_id,
+            });
         if correlated {
             let _ = self.agent_state(&report_agent, Some(&sid));
         }

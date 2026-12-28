@@ -1,9 +1,9 @@
 //! A small, hermetic form of the #134 scale check: many agents each have a caller waiting for
 //! them, and one completion must reach its own waiter promptly while the runtime stays
-//! responsive. The full gate (100–300 sessions, real harnesses) is run separately.
+//! responsive. The full gate (100–300 synthetic stand-ins) is run separately; it does not qualify a provider.
 //!
 //! `scale_gate_*` is the opt-in `#[ignore]` form at N agents (`SEYAL_SCALE_AGENTS`, default 100):
-//! synthetic stand-in agents, a liveness and latency smoke gate, not a benchmark and not real-provider
+//! synthetic stand-in agents, a liveness and latency smoke gate, not a benchmark or real-provider
 //! qualification (docs/performance.md, "Agent scale gate").
 mod common;
 #[path = "agent_scale_smoke/resources.rs"]
@@ -104,7 +104,8 @@ fn twenty_waiters_each_return_on_their_own_completion_and_the_runtime_stays_resp
 /// appears, and every waiter returns on the observed idle (the settle window set short).
 #[test]
 fn observed_only_agents_complete_without_any_report() {
-    let n = if std::env::var_os("SEYAL_SCALE_AGENTS").is_some() {
+    let wide = std::env::var("SEYAL_SCALE_MODE").as_deref() == Ok("300-no-tab");
+    let n = if wide || std::env::var_os("SEYAL_SCALE_AGENTS").is_some() {
         gate_agents()
     } else {
         5
@@ -112,6 +113,13 @@ fn observed_only_agents_complete_without_any_report() {
     let dir = std::env::temp_dir().join(format!("syobs-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let r = Runtime::new();
+    if wide {
+        ok(
+            &r,
+            "settings.set",
+            json!({"key":"core.max_sessions","value":320}),
+        );
+    }
     ok(
         &r,
         "settings.set",
