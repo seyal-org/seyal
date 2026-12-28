@@ -564,9 +564,9 @@ pub fn fire_subs(rt: &Arc<Runtime>, now: u64, wait: bool) -> Vec<Value> {
             e.seq > s.after_seq
                 && !e.kind.starts_with("script.")
                 && s.kinds.iter().any(|k| matches_kind(k, &e.kind))
-                && s.creator
-                    .as_ref()
-                    .is_none_or(|c| crate::events::poll::visible_to(c, &e.data))
+                && s.creator.as_ref().map_or(e.kind != "run.updated", |c| {
+                    crate::events::poll::event_visible_to(c, e)
+                })
         });
         let Some(e) = hit else {
             let seq = events

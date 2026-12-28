@@ -178,6 +178,9 @@ pub struct Runtime {
     /// later lose their claim. Explicitly unclaimed embedders remain in-memory task runtimes.
     pub(crate) task_store_required: bool,
     pub(crate) teamwork_epoch: std::sync::atomic::AtomicU64,
+    /// Monotonic wake-only generation for Core run projection changes. Run events are materialized
+    /// by the owner event poller after the run and agent domain locks have been released.
+    pub(crate) run_update_epoch: std::sync::atomic::AtomicU64,
     pub(crate) history: crate::persistence::restore::History,
     /// The layout id mark already on disk (written before any id under it is issued).
     layout_mark: std::sync::atomic::AtomicU64,
@@ -606,6 +609,7 @@ impl Runtime {
             state_lock: Mutex::new(claim),
             task_store_required,
             teamwork_epoch: std::sync::atomic::AtomicU64::new(0),
+            run_update_epoch: std::sync::atomic::AtomicU64::new(0),
             history: Default::default(),
             layout_mark: std::sync::atomic::AtomicU64::new(layout_mark),
             mark_w: layout_ids::mark_writer(),
@@ -1134,6 +1138,30 @@ impl Runtime {
         l.events.iter().filter(|e| e.seq > after).cloned().collect()
     }
 
+    /// Event window that also wakes when a run projection changes. The wake generation is sampled
+    /// by the owner poller before draining pending run ids, closing the drain-to-wait race.
+    pub(crate) fn event_window_with_run_wake(
+        &self,
+        after: u64,
+        timeout: Duration,
+        observed_run_epoch: u64,
+    ) -> (Vec<Event>, u64, u64) {
+        let l = lifecycle::wait_timeout_while(&self.log, &self.log_cv, timeout, |l| {
+            l.seq == after
+                && self
+                    .run_update_epoch
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == observed_run_epoch
+                && !self.life.stopping()
+        });
+        let oldest = l.events.front().map_or(l.seq + 1, |e| e.seq);
+        (
+            l.events.iter().filter(|e| e.seq > after).cloned().collect(),
+            oldest,
+            l.seq,
+        )
+    }
+
     /// Like `events_after`, plus the oldest retained seq and the newest, read together.
     pub(crate) fn event_window(&self, after: u64, timeout: Duration) -> (Vec<Event>, u64, u64) {
         // A cursor ahead of the service (`seq < after`) has nothing to wait for: the gap is
@@ -1151,6 +1179,11 @@ impl Runtime {
 
     pub fn last_seq(&self) -> u64 {
         self.log.locked().seq
+    }
+
+    pub(crate) fn signal_run_event_waiters(&self) {
+        let _log = self.log.locked();
+        self.log_cv.notify_all();
     }
 
     /// Saves the layout when a shell has moved to another directory since it was last saved, so

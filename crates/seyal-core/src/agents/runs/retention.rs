@@ -44,7 +44,7 @@ impl Runtime {
     pub(super) fn pin_run(&self, p: &Value) -> CallResult {
         let a: Pin = params(p.clone())?;
         require_id(&a.run_id)?;
-        {
+        let changed = {
             let mut book = self.runs.locked();
             let row = book
                 .rows
@@ -66,7 +66,13 @@ impl Runtime {
                     "pin",
                     json!({"pinned":a.pinned}),
                 );
+                true
+            } else {
+                false
             }
+        };
+        if changed {
+            self.queue_run_update(&a.run_id);
         }
         self.flush_run(&a.run_id);
         let row = self.run_record(&a.run_id)?;
@@ -203,6 +209,10 @@ impl Runtime {
             }
             result?;
             book.capacity_reached = false;
+            drop(book);
+            for id in &ids {
+                self.queue_run_update(id);
+            }
         }
         Ok(
             json!({"run_ids":ids,"digest":digest,"applied":a.digest.is_some(),"bytes":bytes,

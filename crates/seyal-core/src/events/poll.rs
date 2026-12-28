@@ -40,6 +40,16 @@ pub fn visible_to(caller: &Caller, data: &Value) -> bool {
     named
 }
 
+fn run_update_owner(caller: &Caller) -> bool {
+    crate::access::acts_for_person(caller)
+        && crate::access::acts_for_person(&crate::access::current())
+        && crate::access::ambient().is_none_or(|ambient| crate::access::acts_for_person(&ambient))
+}
+
+pub(crate) fn event_visible_to(caller: &Caller, event: &seyal_protocol::Event) -> bool {
+    (event.kind != "run.updated" || run_update_owner(caller)) && visible_to(caller, &event.data)
+}
+
 /// One poll's batch within its budgets: at most `limit` (default and ceiling
 /// `MAX_EVENTS_PER_POLL`) events and `EVENT_BATCH_BYTES` serialized, always at least the first
 /// event (an event's own data is capped when it is emitted). The consumer's cursor then simply
@@ -83,7 +93,23 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
         .unwrap_or(0)
         .min(60_000);
     let boot = p.get("boot").and_then(Value::as_str);
-    let (events, oldest, last) = rt.event_window(after, Duration::from_millis(ms));
+    let run_owner = run_update_owner(caller);
+    let run_epoch = run_owner.then(|| {
+        rt.run_update_epoch
+            .load(std::sync::atomic::Ordering::Acquire)
+    });
+    if run_owner {
+        rt.publish_pending_run_updates();
+    }
+    let (mut events, mut oldest, mut last) = if let Some(epoch) = run_epoch {
+        rt.event_window_with_run_wake(after, Duration::from_millis(ms), epoch)
+    } else {
+        rt.event_window(after, Duration::from_millis(ms))
+    };
+    if run_owner {
+        rt.publish_pending_run_updates();
+        (events, oldest, last) = rt.event_window(after, Duration::ZERO);
+    }
     let reason = GapReason::detect(boot, &rt.st.boot, after, oldest, last);
     let filtered = caller.restricted();
     let poll = match reason {
@@ -91,7 +117,7 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
         None => {
             let visible = events
                 .into_iter()
-                .filter(|e| visible_to(caller, &e.data))
+                .filter(|e| event_visible_to(caller, e))
                 .collect();
             let events = bound_batch(visible, p.get("limit").and_then(Value::as_u64));
             EventPoll::events(events, last, &rt.st.boot, filtered)
@@ -102,3 +128,68 @@ pub fn poll_as(rt: &Arc<Runtime>, p: &Value, caller: &Caller) -> CallResult {
 
 // The consumer side lives in the contract crate so every client shares one cursor.
 pub use seyal_protocol::{Applied, Cursor};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn run_updates_are_owner_only_and_coalesced_per_poll_cycle() {
+        let rt = Arc::new(Runtime::new());
+        rt.queue_run_update("run-a");
+        rt.queue_run_update("run-a");
+        rt.queue_run_update("run-b");
+
+        let mut restricted = Caller::full();
+        restricted.scopes.clear();
+        let hidden = poll_as(&rt, &json!({"after":0}), &restricted).unwrap();
+        assert!(hidden["events"].as_array().unwrap().is_empty());
+        let ambient_hidden = crate::access::with_caller(Some(restricted.clone()), || {
+            poll_as(&rt, &json!({"after":0}), &Caller::full()).unwrap()
+        });
+        assert!(ambient_hidden["events"].as_array().unwrap().is_empty());
+
+        let owner = poll_as(&rt, &json!({"after":0}), &Caller::full()).unwrap();
+        let events = owner["events"].as_array().unwrap();
+        assert_eq!(events.len(), 2, "{owner}");
+        assert!(events.iter().all(|event| event["kind"] == "run.updated"));
+        assert_eq!(events[0]["data"], json!({"run_id":"run-a"}));
+        assert_eq!(events[1]["data"], json!({"run_id":"run-b"}));
+
+        let denied = poll_as(&rt, &json!({"after":0}), &restricted).unwrap();
+        assert!(denied["events"].as_array().unwrap().is_empty());
+
+        rt.queue_run_update("run-call");
+        let call = rt.call("events.poll", json!({"after":0})).unwrap();
+        assert!(
+            call.as_array().unwrap().iter().any(|event| {
+                event["kind"] == "run.updated" && event["data"] == json!({"run_id":"run-call"})
+            }),
+            "{call}"
+        );
+    }
+
+    #[test]
+    fn run_update_wakes_a_waiting_owner_poll() {
+        let rt = Arc::new(Runtime::new());
+        let observed_epoch = rt
+            .run_update_epoch
+            .load(std::sync::atomic::Ordering::Acquire);
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let waiting = Arc::clone(&rt);
+        let thread_barrier = Arc::clone(&barrier);
+        let poll = std::thread::spawn(move || {
+            thread_barrier.wait();
+            let _ = waiting.event_window_with_run_wake(0, Duration::from_secs(5), observed_epoch);
+            waiting.publish_pending_run_updates();
+            waiting.event_window(0, Duration::ZERO).0
+        });
+        barrier.wait();
+        rt.queue_run_update("run-wake");
+        let value = poll.join().unwrap();
+        assert_eq!(value.len(), 1, "{value:?}");
+        assert_eq!(value[0].kind, "run.updated");
+        assert_eq!(value[0].data, json!({"run_id":"run-wake"}));
+    }
+}

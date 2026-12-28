@@ -19,6 +19,8 @@ pub(super) const MAX_FILE_BYTES: usize = 512 << 10;
 #[derive(Default)]
 pub(crate) struct Book {
     pub(super) rows: BTreeMap<String, Record>,
+    /// Run ids whose bounded projection changed since the last owner event cycle.
+    pub(super) pending_updates: std::collections::BTreeSet<String>,
     /// Core-issued, scoped to the launch guard. Never copied from extra_env or a report.
     pub(super) starting: BTreeMap<String, String>,
     pub(super) scanner: std::sync::Weak<()>,
