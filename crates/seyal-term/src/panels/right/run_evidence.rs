@@ -68,7 +68,9 @@ fn draw_run_context(
     run: &RunEvidence,
     colors: ChromeColors,
 ) {
-    let height = context_height(run);
+    let context_width = (layout.list[2] - 16.0).max(0.0);
+    let notes = context_notes(run, context_width);
+    let height = context_height(run, context_width);
     let top = layout.list[1] - height;
     let agent = if run.agent.is_empty() {
         "Run".into()
@@ -113,7 +115,6 @@ fn draw_run_context(
             ..TextStyle::default()
         },
     );
-    let notes = context_notes(run);
     for (index, note) in notes.iter().enumerate() {
         text(
             scene,
@@ -135,13 +136,16 @@ fn draw_run_context(
 }
 
 const CONTEXT_LINE_HEIGHT: f32 = 15.0;
+const CONTEXT_GAP: f32 = 4.0;
 
-pub(super) fn context_height(run: &RunEvidence) -> f32 {
-    2.0 * CONTEXT_LINE_HEIGHT + context_notes(run).len() as f32 * CONTEXT_LINE_HEIGHT
+pub(super) fn context_height(run: &RunEvidence, width: f32) -> f32 {
+    2.0 * CONTEXT_LINE_HEIGHT
+        + context_notes(run, width).len() as f32 * CONTEXT_LINE_HEIGHT
+        + CONTEXT_GAP
 }
 
-fn context_notes(run: &RunEvidence) -> Vec<String> {
-    match run.view {
+fn context_notes(run: &RunEvidence, width: f32) -> Vec<String> {
+    let mut notes = match run.view {
         RunView::Timeline => {
             let mut notes = Vec::new();
             if run.timeline_error.is_some() {
@@ -180,7 +184,21 @@ fn context_notes(run: &RunEvidence) -> Vec<String> {
             notes
         }
         _ => Vec::new(),
+    };
+    if run.view == RunView::Tasks
+        && let Some(task) = run
+            .expanded_task_id
+            .as_ref()
+            .and_then(|id| run.tasks.iter().find(|task| &task.id == id))
+    {
+        notes.extend(kit::wrap_lines(
+            &task.display_label(&run.run_id, true),
+            width,
+            10.5,
+            16,
+        ));
     }
+    notes
 }
 
 fn draw_reply(
@@ -471,7 +489,7 @@ fn draw_tasks(
     let mut rows = run
         .tasks
         .iter()
-        .map(|task| task_label(task, &run.run_id))
+        .map(|task| task.display_label(&run.run_id, false))
         .collect::<Vec<_>>();
     rows.extend(run.approvals.iter().map(|approval| {
         format!(
@@ -488,27 +506,6 @@ fn draw_tasks(
     } else {
         draw_rows(scene, layout, rows, state.first, state.selected, colors);
     }
-}
-
-fn task_label(task: &RunTask, selected_run_id: &str) -> String {
-    let mut parts = vec![plain(&task.id, 24)];
-    for value in [&task.status, &task.delivery, &task.source] {
-        if known(value) {
-            parts.push(if value.eq_ignore_ascii_case("unavailable") {
-                "reply unavailable".into()
-            } else {
-                plain(value, 18)
-            });
-        }
-    }
-    if let Some(child) = task
-        .child_run_id
-        .as_deref()
-        .filter(|child| !child.is_empty() && *child != selected_run_id)
-    {
-        parts.push(format!("run {}", child.chars().take(8).collect::<String>()));
-    }
-    parts.join(" · ")
 }
 
 fn known(value: &str) -> bool {
@@ -606,28 +603,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn run_task_label_keeps_known_fields_and_omits_its_own_run_lineage() {
+    fn run_task_projection_contains_receipt_metadata_without_prompt_text() {
         let task = RunTask {
             id: "t5".into(),
+            kind: "delegate".into(),
             status: "done".into(),
             delivery: "delivered".into(),
             source: "hook".into(),
-            child_run_id: Some("run-current".into()),
-            detail: Some("private prompt is excluded".into()),
+            inferred_source: Some("screen".into()),
+            run_id: Some("run-current".into()),
+            verified: Some(false),
+            submission_generation: Some(4),
+            thread: Some("thread-1".into()),
         };
         assert_eq!(
-            task_label(&task, "run-current"),
-            "t5 · done · delivered · hook"
+            task.display_label("run-current", true),
+            "t5 · delegate · done · delivered · hook · verified false · inferred source screen · submission generation 4 · thread thread-1"
         );
         assert_eq!(
-            task_label(
-                &RunTask {
-                    child_run_id: Some("run-other".into()),
-                    ..task
-                },
-                "run-current"
-            ),
-            "t5 · done · delivered · hook · run run-othe"
+            RunTask {
+                run_id: Some("run-other".into()),
+                ..task
+            }
+            .display_label("run-current", false),
+            "t5 · delegate · done · delivered · hook · worker run run-other"
         );
     }
 }

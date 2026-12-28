@@ -11,7 +11,6 @@ pub(in crate::app) enum RunIoOperation {
     Refresh { worktree: usize },
     Changes { worktree: usize },
     Pin { pinned: bool },
-    Task { task_id: String },
     Approval { request_id: String },
     Export,
     PrunePreview,
@@ -130,7 +129,6 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
             "run.pin",
             json!({"run_id":run_id,"pinned":pinned}),
         ),
-        RunIoOperation::Task { task_id } => call(&mut conn, "task.get", json!({"id":task_id})),
         RunIoOperation::Approval { request_id: _ } => call(
             &mut conn,
             "request.list",

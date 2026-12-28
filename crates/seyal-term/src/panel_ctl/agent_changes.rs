@@ -4,7 +4,7 @@
 use super::*;
 use crate::app::confirm::{Confirm, Rich};
 use crate::app::panels::{
-    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTask, RunView,
+    AgentChanges, ChangedFile, Changes, RunApproval, RunEvidence, RunTargetKey, RunView,
 };
 
 fn value_summary(value: &Value, max: usize) -> Option<String> {
@@ -104,6 +104,18 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_mut() else {
             return;
         };
+        if view == RunView::Tasks && !run.selection_disarmed {
+            if let Some(index) = run
+                .selected_target
+                .as_ref()
+                .and_then(|target| run.target_index(target))
+            {
+                self.panels.selected = index;
+            } else if run.selected_target.is_none() {
+                self.panels.selected = 0;
+                run.selected_target = run.target_key_at(0);
+            }
+        }
         if view != RunView::Reply {
             run.reply_loading = false;
         }
@@ -148,20 +160,20 @@ impl App {
         let Some(task) = current.tasks.get(self.panels.selected) else {
             return;
         };
-        let run_id = current.run_id.clone();
-        let path = current.path.clone();
-        let task_id = task.id.clone();
-        if let Some(task) = self
+        if current.selection_disarmed
+            || current.selected_target.as_ref() != Some(&RunTargetKey::Task(task.id.clone()))
+        {
+            return;
+        }
+        let selected = task.id.clone();
+        let expanded = self
             .panels
             .run_evidence
-            .as_mut()
-            .and_then(|run| run.tasks.get_mut(self.panels.selected))
-        {
-            task.detail = Some("Loading the exact task record…".into());
-        }
-        self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
-        if !self.start_run_io(&run_id, &path, None, RunIoOperation::Task { task_id }) {
-            self.failed("Task details are busy", "Try again shortly");
+            .as_ref()
+            .and_then(|run| run.expanded_task_id.as_ref())
+            != Some(&selected);
+        if let Some(run) = self.panels.run_evidence.as_mut() {
+            run.expanded_task_id = expanded.then_some(selected);
         }
         self.force_dirty = true;
     }
@@ -170,19 +182,19 @@ impl App {
         let Some(run) = self.panels.run_evidence.as_ref() else {
             return;
         };
-        if self.panels.selected < run.tasks.len() {
+        if run.selection_disarmed || run.target_key_at(self.panels.selected) != run.selected_target
+        {
+            return;
+        }
+        if matches!(run.selected_target, Some(RunTargetKey::Task(_))) {
             self.inspect_selected_run_task();
             return;
         }
-        let Some(approval) = run
-            .approvals
-            .get(self.panels.selected.saturating_sub(run.tasks.len()))
-        else {
+        let Some(RunTargetKey::Approval(request_id)) = run.selected_target.clone() else {
             return;
         };
         let run_id = run.run_id.clone();
         let path = run.path.clone();
-        let request_id = approval.id.clone();
         self.panels.run_view_generation = self.panels.run_view_generation.wrapping_add(1);
         if !self.start_run_io(
             &run_id,
@@ -191,6 +203,18 @@ impl App {
             RunIoOperation::Approval { request_id },
         ) {
             self.failed("Approval details are busy", "Try again shortly");
+        }
+    }
+
+    pub(in crate::app) fn remember_selected_run_target(&mut self) {
+        if let Some(run) = self
+            .panels
+            .run_evidence
+            .as_mut()
+            .filter(|run| run.view == RunView::Tasks)
+        {
+            run.selected_target = run.target_key_at(self.panels.selected);
+            run.selection_disarmed = false;
         }
     }
 
@@ -344,48 +368,6 @@ impl App {
                     }
                 }
             }
-            RunIoOperation::Task { task_id } => {
-                let detail = if reply.result.get("error").is_some() {
-                    format!(
-                        "Task details unavailable: {}",
-                        super::panels::plain(
-                            reply.result["message"]
-                                .as_str()
-                                .unwrap_or("service did not return task details"),
-                            120
-                        )
-                    )
-                } else if reply.result["id"].as_str() == Some(task_id.as_str()) {
-                    format!(
-                        "{} · {} · {}{}",
-                        super::panels::plain(reply.result["title"].as_str().unwrap_or("Task"), 96),
-                        super::panels::plain(
-                            reply.result["stage"].as_str().unwrap_or("unknown"),
-                            24
-                        ),
-                        if reply.result["blocked"].as_bool() == Some(true) {
-                            "blocked"
-                        } else {
-                            "available"
-                        },
-                        reply.result["work"]
-                            .as_str()
-                            .map(|work| format!(" · {}", super::panels::plain(work, 48)))
-                            .unwrap_or_default()
-                    )
-                } else {
-                    "Task details unavailable: service returned a different task".into()
-                };
-                if let Some(task) = self
-                    .panels
-                    .run_evidence
-                    .as_mut()
-                    .filter(|run| run.run_id == reply.ticket.run_id)
-                    .and_then(|run| run.tasks.iter_mut().find(|task| task.id == task_id))
-                {
-                    task.detail = Some(detail);
-                }
-            }
             RunIoOperation::Approval { request_id } => {
                 if reply.result.get("error").is_some() {
                     self.failed(
@@ -438,6 +420,10 @@ impl App {
                 }
             }
             RunIoOperation::Export => {
+                if reply.result.get("error").is_some() {
+                    self.note_action_result("run.export", &reply.result);
+                    return;
+                }
                 if reply.result["run_id"] != reply.ticket.run_id {
                     self.failed(
                         "Run export unavailable",
@@ -546,6 +532,8 @@ impl App {
             return;
         }
         let before = run.clone();
+        let selected_target = run.selected_target.clone();
+        let expanded_task_id = run.expanded_task_id.clone();
         run.run_state = row["state"].as_str().unwrap_or("").to_owned();
         run.source = row["source"].as_str().unwrap_or("").to_owned();
         run.disposition = row["disposition"].as_str().unwrap_or("").to_owned();
@@ -593,29 +581,43 @@ impl App {
             .or_else(|| result["requests"]["error"]["message"].as_str())
             .map(|message| super::panels::plain(message, 120));
         if let Some(tasks) = row["tasks"].as_object() {
-            let (visible, included, omitted) = super::run_tasks::visible_task_entries(tasks);
-            run.tasks = visible
-                .iter()
-                .map(|(id, task)| RunTask {
-                    id: super::panels::plain(id, 96),
-                    status: super::panels::plain(task["status"].as_str().unwrap_or("unknown"), 32),
-                    delivery: super::panels::plain(
-                        task["delivery"].as_str().unwrap_or("unknown"),
-                        32,
-                    ),
-                    source: super::panels::plain(task["source"].as_str().unwrap_or("unknown"), 32),
-                    child_run_id: task["child_run_id"].as_str().map(str::to_owned),
-                    detail: task["detail"]
-                        .as_str()
-                        .map(|text| super::panels::plain(text, 120)),
-                })
-                .collect();
-            run.tasks_truncated = visible.len() < tasks.len();
+            let (parsed, included, omitted) = super::run_tasks::parse_run_tasks(tasks);
+            run.tasks_truncated = parsed.len() < tasks.len();
+            run.tasks = parsed;
             run.unresolved_tasks_included = included;
             run.unresolved_tasks_omitted = omitted;
             run.task_count = Some(tasks.len());
         }
-        if before != *run {
+        run.expanded_task_id =
+            expanded_task_id.filter(|id| run.tasks.iter().any(|task| &task.id == id));
+        let selected_index = selected_target
+            .as_ref()
+            .and_then(|target| run.target_index(target));
+        run.selected_target = selected_index.and_then(|_| selected_target.clone());
+        let selection_was_lost = selected_target.is_some() && selected_index.is_none();
+        if selected_index.is_some() {
+            run.selection_disarmed = false;
+        } else if selection_was_lost {
+            run.selection_disarmed = true;
+        }
+        let target_count = run.tasks.len() + run.approvals.len();
+        let task_view = run.view == RunView::Tasks;
+        let changed = before != *run;
+        if task_view && let Some(index) = selected_index {
+            self.panels.selected = index;
+            self.panels.first = super::panels::keep_visible(
+                self.panels.first,
+                index,
+                self.geometry()
+                    .right_panel
+                    .map(|rect| super::panels::panel_layout(rect, &self.panels).list_rows())
+                    .unwrap_or(1),
+                target_count,
+            );
+        } else if task_view && selection_was_lost {
+            self.panels.selected = self.panels.selected.min(target_count.saturating_sub(1));
+        }
+        if changed || selection_was_lost {
             self.force_dirty = true;
         }
     }
@@ -815,7 +817,7 @@ impl App {
             self.panels.run_evidence = None;
             return;
         }
-        let selected_target = self
+        let previous_selection = self
             .panels
             .run_evidence
             .as_ref()
@@ -823,15 +825,17 @@ impl App {
                 previous.run_id == run["run_id"].as_str().unwrap_or("")
                     && previous.view == RunView::Tasks
             })
-            .and_then(|previous| {
-                if let Some(task) = previous.tasks.get(self.panels.selected) {
-                    Some((false, task.id.clone()))
-                } else {
-                    previous
-                        .approvals
-                        .get(self.panels.selected.saturating_sub(previous.tasks.len()))
-                        .map(|approval| (true, approval.id.clone()))
-                }
+            .map(|previous| {
+                let target = previous.selected_target.clone().or_else(|| {
+                    (!previous.selection_disarmed)
+                        .then(|| previous.target_key_at(self.panels.selected))
+                        .flatten()
+                });
+                (
+                    target,
+                    previous.selection_disarmed,
+                    previous.expanded_task_id.clone(),
+                )
             });
         let timeline = &result["timeline"];
         let prompt_excerpts = retained_prompt_excerpts(
@@ -901,9 +905,14 @@ impl App {
             .map(|count| count as usize)
             .or_else(|| tasks.map(serde_json::Map::len));
         let (visible_tasks, unresolved_tasks_included, unresolved_tasks_omitted) = tasks
-            .map(super::run_tasks::visible_task_entries)
+            .map(super::run_tasks::parse_run_tasks)
             .unwrap_or_default();
         let tasks_truncated = tasks.is_some_and(|tasks| visible_tasks.len() < tasks.len());
+        let expanded_task_id = previous_selection
+            .as_ref()
+            .and_then(|(_, _, expanded)| expanded.as_ref())
+            .filter(|id| visible_tasks.iter().any(|task| &task.id == *id))
+            .cloned();
         let repo_count = run["repos"].as_array().map(Vec::len);
         let home_path = run["home"]["path"]
             .as_str()
@@ -1021,32 +1030,10 @@ impl App {
                 .as_str()
                 .unwrap_or(run["run_id"].as_str().unwrap_or(""))
                 .to_owned(),
-            tasks: tasks
-                .map(|_| {
-                    visible_tasks
-                        .iter()
-                        .map(|(id, task)| RunTask {
-                            id: super::panels::plain(id, 96),
-                            status: super::panels::plain(
-                                task["status"].as_str().unwrap_or("unknown"),
-                                24,
-                            ),
-                            delivery: super::panels::plain(
-                                task["delivery"].as_str().unwrap_or("unknown"),
-                                24,
-                            ),
-                            source: super::panels::plain(
-                                task["source"].as_str().unwrap_or("unknown"),
-                                24,
-                            ),
-                            child_run_id: task["run_id"]
-                                .as_str()
-                                .map(|id| super::panels::plain(id, 96)),
-                            detail: None,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            tasks: visible_tasks,
+            expanded_task_id,
+            selected_target: None,
+            selection_disarmed: false,
             tasks_truncated,
             unresolved_tasks_included,
             unresolved_tasks_omitted,
@@ -1096,20 +1083,27 @@ impl App {
             git_error: None,
             git_loaded: false,
         });
-        self.panels.selected = selected_target
-            .and_then(|(approval, id)| {
-                let run = self.panels.run_evidence.as_ref()?;
-                if approval {
-                    run.approvals
-                        .iter()
-                        .position(|approval| approval.id == id)
-                        .map(|index| run.tasks.len() + index)
-                } else {
-                    run.tasks.iter().position(|task| task.id == id)
-                }
-            })
-            .unwrap_or(0);
-        self.panels.first = self.panels.first.min(self.panels.selected);
+        let selected_target = previous_selection
+            .as_ref()
+            .and_then(|(target, _, _)| target.as_ref());
+        let selected_index = selected_target
+            .and_then(|target| self.panels.run_evidence.as_ref()?.target_index(target));
+        let selection_was_lost = selected_target.is_some() && selected_index.is_none();
+        let previously_disarmed = previous_selection
+            .as_ref()
+            .is_some_and(|(_, disarmed, _)| *disarmed);
+        self.panels.selected = 0;
+        if let Some(run) = self.panels.run_evidence.as_mut() {
+            run.selection_disarmed = selection_was_lost || previously_disarmed;
+            run.selected_target = if run.selection_disarmed {
+                None
+            } else if let Some(target) = selected_target {
+                Some(target.clone())
+            } else {
+                run.target_key_at(0)
+            };
+        }
+        self.panels.first = 0;
         self.panels.diff_first = 0;
     }
 
