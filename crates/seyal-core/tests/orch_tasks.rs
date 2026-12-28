@@ -408,7 +408,11 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     let t_ok = ok(
         &rt,
         "agent.task",
-        mk("vok", &clean, json!({"command": "basename \"$PWD\""})),
+        mk(
+            "vok",
+            &clean,
+            json!({"command": "basename \"$PWD\"; (echo denied > \"$PWD/blocked.txt\") 2>/dev/null || echo write-blocked; sh -c 'echo descendant > \"$PWD/child.txt\"' 2>/dev/null || echo child-blocked; printf allowed > \"$TMPDIR/verify-scratch\""}),
+        ),
     )["task"]
         .as_str()
         .unwrap()
@@ -429,24 +433,35 @@ fn verify_is_bound_to_the_childs_tree_and_close_when_clean_keeps_a_dirty_child()
     report(&rt, &sock, "vbad", &t_bad, "fine");
     let ok_r = await_rt(&rt, &t_ok, 15000);
     assert_eq!(ok_r["status"], "done", "{ok_r}");
-    assert_eq!(ok_r["verify"]["passed"], true, "{ok_r}");
-    assert_eq!(ok_r["verified"], true);
+    if ok_r["verify"]["isolation"]["enforced"] == true {
+        assert_eq!(ok_r["verify"]["passed"], true, "{ok_r}");
+        assert_eq!(ok_r["verified"], true);
+    } else {
+        assert_eq!(ok_r["verify"]["passed"], Value::Null, "{ok_r}");
+        assert_eq!(ok_r["verify"]["ran"], false, "{ok_r}");
+        assert_eq!(ok_r["verified"], false);
+    }
     assert_eq!(ok_r["verify"]["task"], t_ok);
     assert!(ok_r["verify"]["candidate_tree"].as_str().is_some());
-    assert!(
-        ok_r["verify"]["output_tail"]
-            .as_str()
-            .unwrap()
-            .contains("candidate"),
-        "{ok_r}"
-    );
+    if ok_r["verify"]["isolation"]["enforced"] == true {
+        let output = ok_r["verify"]["output_tail"].as_str().unwrap();
+        assert!(output.contains("candidate"), "{ok_r}");
+        assert!(output.contains("write-blocked"), "{ok_r}");
+        assert!(output.contains("child-blocked"), "{ok_r}");
+        assert!(!clean.join("blocked.txt").exists());
+        assert!(!clean.join("child.txt").exists());
+    }
     let bad = await_rt(&rt, &t_bad, 15000);
     assert_eq!(
         bad["status"], "done",
         "a failed check keeps the task done: {bad}"
     );
-    assert_eq!(bad["verify"]["passed"], false, "{bad}");
-    assert_eq!(bad["verify"]["exit"], 3);
+    if bad["verify"]["isolation"]["enforced"] == true {
+        assert_eq!(bad["verify"]["passed"], false, "{bad}");
+        assert_eq!(bad["verify"]["exit"], 3);
+    } else {
+        assert_eq!(bad["verify"]["passed"], Value::Null, "{bad}");
+    }
     assert_eq!(bad["verified"], false);
     // Closing: the clean child goes away, the one with an uncommitted file stays and says why.
     until("clean child closed", || {
@@ -500,6 +515,29 @@ fn a_verified_dependency_is_not_released_after_its_candidate_changes() {
     });
     report(&rt, &sock, "gate-worker", &predecessor, "candidate ready");
     let finished = await_rt(&rt, &predecessor, 15000);
+    if finished["verify"]["passed"].is_null() {
+        assert_eq!(
+            finished["verify"]["isolation"]["enforced"], false,
+            "{finished}"
+        );
+        let successor = ok(
+            &rt,
+            "agent.task",
+            json!({
+                "from":"gate-boss", "new":tab_child("gate-next"), "task":"use checked result",
+                "after":[predecessor], "context":{"results":[predecessor]}
+            }),
+        )["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            await_rt(&rt, &successor, 15000)["status"],
+            "dependency_failed"
+        );
+        assert!(!screen(&rt, "gate-next").contains("use checked result"));
+        return;
+    }
     assert_eq!(finished["verify"]["passed"], true, "{finished}");
     std::fs::write(dir.join("late-change.txt"), "changed after verification").unwrap();
 
@@ -552,6 +590,26 @@ fn a_verified_dependency_changed_while_queued_refuses_the_claim_without_requeuei
     });
     report(&rt, &sock, "gate-first", &predecessor, "done");
     let first = await_rt(&rt, &predecessor, 15_000);
+    if first["verify"]["passed"].is_null() {
+        assert_eq!(first["verify"]["isolation"]["enforced"], false, "{first}");
+        let successor = ok(
+            &rt,
+            "agent.task",
+            json!({
+                "from":"gate-lead", "new":tab_child("gate-second"), "task":"never-send-this",
+                "after":[predecessor], "context":{"results":[predecessor]}
+            }),
+        )["task"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(
+            await_rt(&rt, &successor, 15000)["status"],
+            "dependency_failed"
+        );
+        assert!(!screen(&rt, "gate-second").contains("never-send-this"));
+        return;
+    }
     assert_eq!(first["verify"]["passed"], true, "{first}");
 
     // Only the test controls the readiness transition. Put the readiness file outside
