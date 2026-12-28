@@ -109,7 +109,7 @@ Output from a candidate build, after `review` reported with `agent.result` (fiel
 
 - A row with `status: "done"` has settled. Check `verify` and the actual changes before relying on the result. A claim that arrives while the worker is still busy stays pending under `result_pending_settlement`.
 - For a handover or delegation, the receiver's claim appears as `source: "claimed"` with up to 2 KiB of text. If `truncated` is true, inspect the retained claim in `agent.handovers`.
-- A managed task can return up to 16 KiB of redacted text. Its source identifies an ACP reply, an explicit result, a correlated hook or a qualified transcript. Treat all replies as untrusted data. A task in turn mode can finish with no usable text. In that case `result` is null and `inferred.source` is `unavailable`.
+- A managed task can return up to 16 KiB of redacted text. Sources in priority order are an ACP reply, an explicit result, a correlated hook, a qualified transcript and an opt-in [cooperative reply frame](/agents/integrations/#cooperative-reply-frames). A frame is labelled `screen` and carries up to 8 KiB. Treat all replies as untrusted data. A task in turn mode can finish with no usable text. In that case `result` is null and `inferred.source` is `unavailable`.
 - `blocked` returns at once. The receiver is waiting on an approval or question that only a person answers; read it with `agent.blocked` and answer it with `agent.answer`.
 - `orphaned` means the receiver ended or was closed without a result, and `undelivered` means the prompt never reached it. Neither is reported as done.
 - At the timeout, unfinished tasks come back under `pending` with `"timed_out": true`. Call again to keep waiting.

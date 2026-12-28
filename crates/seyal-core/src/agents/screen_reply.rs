@@ -151,7 +151,9 @@ impl Pending {
 #[derive(Default)]
 pub(crate) struct Registry {
     by_session: HashMap<String, Arc<Mutex<Pending>>>,
-    issued: HashMap<String, (u64, Instant)>,
+    // A session's highest issued turn survives payload expiry. Expiration scrubs the pending
+    // challenge, but never makes the same generation eligible for a second nonce.
+    issued: HashMap<String, u64>,
 }
 
 pub(crate) fn profile_fingerprint(kind: &super::manifest::KindManifest) -> Option<String> {
@@ -167,15 +169,12 @@ impl Runtime {
     /// A wrapper-only challenge. The action is useful as evidence only and has no authority over
     /// task state, approvals, or completion.
     pub(crate) fn x_screen_reply_challenge(self: &Arc<Self>, p: Value) -> CallResult {
-        let agent_name = p["agent"]
-            .as_str()
-            .ok_or_else(|| err("invalid", "agent is required"))?;
-        let run_id = p["run_id"]
-            .as_str()
-            .ok_or_else(|| err("invalid", "run_id is required"))?;
-        let task_id = p["task"]
-            .as_str()
-            .ok_or_else(|| err("invalid", "task is required"))?;
+        if self.pack_state("teamwork") == crate::packs::PackState::Off {
+            return Err(err(
+                "unavailable",
+                "cooperative reply evidence is unavailable",
+            ));
+        }
         let peer = crate::runtime::state::socket_peer().ok_or_else(|| {
             err(
                 "denied",
@@ -195,53 +194,94 @@ impl Runtime {
         if crate::platform::process::start_identity(peer.pid) != Some(peer.start) {
             return Err(err("denied", "socket peer process identity is stale"));
         }
-        let agent = self
+        let occupants: Vec<_> = self
             .agents
             .locked()
-            .get(agent_name)
+            .values()
+            .filter(|a| a.pane.is_some() && a.submission_generation > 0)
             .map(|a| {
                 (
+                    a.name.clone(),
                     a.run.id.clone(),
                     a.session.clone(),
                     a.kind.clone(),
-                    a.pane.clone(),
                     a.submission_generation,
                 )
             })
-            .ok_or_else(|| err("not_found", "agent not found"))?;
-        if agent.0 != run_id || agent.3.is_none() || agent.4 == 0 {
+            .collect();
+        let mut qualified = Vec::new();
+        for candidate in occupants {
+            let Some(session_obj) = self.sessions.locked().get(&candidate.2).cloned() else {
+                continue;
+            };
+            if session_obj.pids().0 != Some(peer.pid) {
+                continue;
+            }
+            let kind = self
+                .ext
+                .inner
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .manifest
+                .active
+                .manifest
+                .kinds
+                .get(&candidate.3)
+                .cloned();
+            let Some(kind) = kind else { continue };
+            let Some(revision) = profile_fingerprint(&kind) else {
+                continue;
+            };
+            let saved = self
+                .x_per_of(&candidate.0, &candidate.2, |per| {
+                    per.slots
+                        .get::<super::team::TeamSlot>()
+                        .is_some_and(|slot| {
+                            slot.screen_reply_profile.as_deref() == Some(&revision)
+                                && slot.screen_reply_peer.is_some_and(|saved| {
+                                    saved.pid == peer.pid && saved.start == peer.start
+                                })
+                        })
+                })
+                .unwrap_or(false);
+            if saved {
+                qualified.push((candidate, session_obj, kind, revision));
+            }
+        }
+        if qualified.len() != 1 {
             return Err(err(
-                "stale_submission",
-                "agent identity does not match the active run",
+                "denied",
+                "socket peer is not one uniquely qualified live wrapper",
             ));
         }
-        let session = agent.1.as_str();
-        let generation = agent.4;
-        let kind_profile = self
-            .ext
-            .inner
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .manifest
-            .active
-            .manifest
-            .kinds
-            .get(&agent.2)
-            .cloned()
-            .ok_or_else(|| {
-                err(
-                    "unsupported",
-                    "this agent kind has no cooperative reply declaration",
-                )
-            })?;
-        let profile_revision = profile_fingerprint(&kind_profile).ok_or_else(|| {
-            err(
-                "unsupported",
-                "this agent kind has no cooperative reply declaration",
-            )
-        })?;
+        let (
+            (registered_agent, registered_run, registered_session, _registered_kind, generation),
+            session_obj,
+            _kind_profile,
+            profile_revision,
+        ) = qualified.remove(0);
+        let agent_name = p["agent"]
+            .as_str()
+            .ok_or_else(|| err("invalid_params", "agent is required"))?;
+        let run_id = p["run_id"]
+            .as_str()
+            .ok_or_else(|| err("invalid_params", "run_id is required"))?;
+        let task_id = p["task"]
+            .as_str()
+            .ok_or_else(|| err("invalid_params", "task is required"))?;
+        if agent_name != registered_agent || run_id != registered_run || generation == 0 {
+            return Err(err(
+                "stale_submission",
+                "requested run does not match the authenticated wrapper",
+            ));
+        }
+        let session = registered_session.as_str();
         if self
-            .x_per_of(agent_name, session, |per| per.screen_reply_profile.clone())
+            .x_per_of(agent_name, session, |per| {
+                per.slots
+                    .get::<super::team::TeamSlot>()
+                    .and_then(|slot| slot.screen_reply_profile.clone())
+            })
             .flatten()
             .as_deref()
             != Some(&profile_revision)
@@ -249,18 +289,6 @@ impl Runtime {
             return Err(err(
                 "unsupported",
                 "the running process was not launched under this cooperative profile",
-            ));
-        }
-        let session_obj = self
-            .sessions
-            .locked()
-            .get(session)
-            .cloned()
-            .ok_or_else(|| err("not_found", "agent session is unavailable"))?;
-        if session_obj.pids().0 != Some(peer.pid) {
-            return Err(err(
-                "denied",
-                "socket peer is not the directly launched agent process",
             ));
         }
         let bound_task = self.x_team(|team| {
@@ -301,7 +329,19 @@ impl Runtime {
             )
         })?;
         let screen_epoch = session_obj.screen_reply_epoch();
-        let initial_epoch = screen_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let submitted_epoch = self.x_per_of(agent_name, session, |per| {
+            per.slots
+                .get::<super::team::TeamSlot>()
+                .and_then(|slot| slot.screen_reply_submit.clone())
+        });
+        let Some((submitted_task, initial_epoch)) = submitted_epoch.flatten() else {
+            return Err(err("stale_submission", "the guarded input epoch is missing"));
+        };
+        if submitted_task != task_id
+            || screen_epoch.load(std::sync::atomic::Ordering::Relaxed) != initial_epoch
+        {
+            return Err(err("stale_submission", "input changed after task admission"));
+        }
         let pending = Arc::new(Mutex::new(Pending {
             task_id: task_id.clone(),
             task_run_id,
@@ -323,15 +363,25 @@ impl Runtime {
                 .screen_replies
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            let now = Instant::now();
-            registry.issued.retain(|_, (_, expires)| *expires > now);
+            let expired = registry.by_session.get(session).is_some_and(|old| {
+                let mut old = old.lock().unwrap_or_else(|p| p.into_inner());
+                if old.deadline <= Instant::now() {
+                    old.scrub();
+                    true
+                } else {
+                    false
+                }
+            });
+            if expired {
+                registry.by_session.remove(session);
+            }
             if registry
                 .issued
                 .get(session)
-                .is_some_and(|(issued, _)| *issued >= generation)
+                .is_some_and(|issued| *issued >= generation)
             {
                 return Err(err(
-                    "already_exists",
+                    "conflict",
                     "this submission has already used a challenge",
                 ));
             }
@@ -340,13 +390,11 @@ impl Runtime {
                 old.deadline > Instant::now() && old.generation == generation
             }) {
                 return Err(err(
-                    "already_exists",
+                    "conflict",
                     "a challenge is already active for this turn",
                 ));
             }
-            registry
-                .issued
-                .insert(session.to_owned(), (generation, now + CHALLENGE_TTL));
+            registry.issued.insert(session.to_owned(), generation);
             registry
                 .by_session
                 .insert(session.to_owned(), pending.clone());
@@ -409,7 +457,7 @@ impl Runtime {
             }
             pending
         };
-        let state = pending.lock().unwrap_or_else(|p| p.into_inner());
+        let mut state = pending.lock().unwrap_or_else(|p| p.into_inner());
         if state.agent != agent
             || state.run_id != run_id
             || state.session != session
@@ -417,16 +465,39 @@ impl Runtime {
             || state.task_id != task_id
             || state.task_run_id != run_id
             || state.deadline <= Instant::now()
+            || state.peer.pid == std::process::id()
             || crate::platform::process::start_identity(state.peer.pid) != Some(state.peer.start)
+        {
+            state.scrub();
+            return None;
+        }
+        let current = self.agents.locked().get(agent).map(|a| {
+            (
+                a.run.id.clone(),
+                a.session.clone(),
+                a.kind.clone(),
+                a.submission_generation,
+                a.pane.is_some(),
+            )
+        })?;
+        let launch_peer = self
+            .x_per_of(agent, session, |per| {
+                per.slots
+                    .get::<super::team::TeamSlot>()
+                    .and_then(|slot| slot.screen_reply_peer)
+            })
+            .flatten();
+        if current.0 != run_id
+            || current.1 != session
+            || current.3 != generation
+            || !current.4
+            || launch_peer
+                .is_none_or(|saved| saved.pid != state.peer.pid || saved.start != state.peer.start)
         {
             return None;
         }
-        let current = self
-            .agents
-            .locked()
-            .get(agent)
-            .map(|a| (a.run.id.clone(), a.session.clone(), a.kind.clone()))?;
-        if current.0 != run_id || current.1 != session {
+        let session_obj = self.sessions.locked().get(session).cloned()?;
+        if session_obj.pids().0 != Some(state.peer.pid) {
             return None;
         }
         let kind_profile = self
@@ -474,11 +545,41 @@ impl Runtime {
                 pending.lock().unwrap_or_else(|p| p.into_inner()).generation == expected
             })
         });
+        if generation.is_none() {
+            registry.issued.remove(session);
+        }
         if exact {
-            registry.by_session.remove(session);
-            if generation.is_none() {
-                registry.issued.remove(session);
+            if let Some(pending) = registry.by_session.remove(session) {
+                pending
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .scrub();
             }
+            if let Some(session_obj) = self.sessions.locked().get(session).cloned() {
+                session_obj.set_screen_reply_tap(None);
+            }
+        }
+    }
+
+    /// Removes expired frame payload while retaining the per-session one-use generation marker.
+    pub(crate) fn expire_screen_reply(&self, session: &str, generation: u64) {
+        let mut registry = self
+            .screen_replies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let expired = registry.by_session.get(session).is_some_and(|pending| {
+            let mut state = pending
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if state.generation == generation && state.deadline <= Instant::now() {
+                state.scrub();
+                true
+            } else {
+                false
+            }
+        });
+        if expired {
+            registry.by_session.remove(session);
             if let Some(session_obj) = self.sessions.locked().get(session).cloned() {
                 session_obj.set_screen_reply_tap(None);
             }
@@ -557,12 +658,67 @@ mod tests {
     #[test]
     fn challenge_refuses_callers_without_kernel_peer_identity() {
         let rt = crate::runtime::Runtime::new();
+        let teamwork_off = rt.pack_state("teamwork") == crate::packs::PackState::Off;
         let result = crate::runtime::state::with_socket_peer(None, || {
             rt.x_screen_reply_challenge(serde_json::json!({
                 "agent":"worker", "run_id":"run-1", "task":"task-1"
             }))
         });
-        assert_eq!(result.unwrap_err().code, "denied");
+        assert_eq!(
+            result.unwrap_err().code,
+            if teamwork_off { "unavailable" } else { "denied" }
+        );
+    }
+
+    #[test]
+    fn unscoped_discard_releases_tombstone_even_after_payload_was_consumed() {
+        let rt = crate::runtime::Runtime::new();
+        rt.screen_replies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .issued
+            .insert("closed-session".into(), 7);
+        rt.discard_screen_reply("closed-session", None);
+        assert!(
+            !rt.screen_replies
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .issued
+                .contains_key("closed-session")
+        );
+    }
+
+    #[test]
+    fn expiry_scrubs_pending_payload_without_a_followup_input() {
+        let rt = crate::runtime::Runtime::new();
+        let epoch = Arc::new(std::sync::atomic::AtomicU64::new(4));
+        let pending = Arc::new(Mutex::new(Pending {
+            task_id: "task-1".into(),
+            task_run_id: "run-1".into(),
+            agent: "worker".into(),
+            run_id: "run-1".into(),
+            session: "closed-session".into(),
+            generation: 7,
+            profile_revision: "profile".into(),
+            peer: crate::runtime::state::SocketPeer { pid: 1, start: (1, 1) },
+            nonce: N.into(),
+            deadline: Instant::now() - std::time::Duration::from_secs(1),
+            screen_epoch: epoch,
+            initial_epoch: 4,
+            parser: Parser::new(),
+            reply: Some("private reply".into()),
+        }));
+        let mut registry = rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner());
+        registry.issued.insert("closed-session".into(), 7);
+        registry.by_session.insert("closed-session".into(), pending.clone());
+        drop(registry);
+
+        rt.expire_screen_reply("closed-session", 7);
+
+        let pending = pending.lock().unwrap_or_else(|p| p.into_inner());
+        assert!(pending.nonce.is_empty());
+        assert!(pending.reply.is_none());
+        assert!(rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner()).issued.contains_key("closed-session"));
     }
 
     #[test]

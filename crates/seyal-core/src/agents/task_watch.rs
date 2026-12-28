@@ -251,7 +251,7 @@ impl Runtime {
         }
         let generation = ext.submission?;
         if view["submission_settled"] != true
-            || !super::ready(view)
+            || !matches!(view["lifecycle_state"].as_str(), Some("idle" | "done"))
             || view["submission"]["generation"].as_u64() != Some(generation)
             || self.x_team(|i| i.tasks.get(id).is_none_or(|t| t.result.is_some()))
         {
@@ -372,6 +372,53 @@ impl Runtime {
             return (text, "screen");
         }
         (String::new(), "unavailable")
+    }
+
+    /// Claims the inferred reply only while the exact occupant and task turn remain current.
+    /// Agent lock then Teamwork lock matches explicit result admission in `orch.rs`.
+    pub(super) fn claim_inferred_result(
+        &self,
+        id: &str,
+        child: &str,
+        session: &str,
+        ext: &TaskExt,
+        view: &Value,
+        found: &Inferred,
+    ) -> bool {
+        let agents = self.agents.locked();
+        let live = agents.get(child).is_some_and(|agent| {
+            agent.session == session
+                && ext.run_id.as_deref() == Some(agent.run.id.as_str())
+                && ext.submission == Some(agent.submission_generation)
+        });
+        if !live {
+            return false;
+        }
+        let claimed = self.x_team(|state| {
+            let Some(task) = state.tasks.get_mut(id) else { return false };
+            if task.child != child
+                || task.child_session != session
+                || task.result.is_some()
+                || !matches!(task.status.as_str(), "running" | "queued")
+            {
+                return false;
+            }
+            let Some(current) = task.ext.as_ref() else { return false };
+            if current.run_id != ext.run_id
+                || current.submission != ext.submission
+                || view["run_id"].as_str() != ext.run_id.as_deref()
+                || view["submission"]["generation"].as_u64() != ext.submission
+            {
+                return false;
+            }
+            if found.source != "unavailable" {
+                task.result = Some((bounded(&found.text), now_ms()));
+            }
+            task.ext.as_mut().unwrap().inference_claimed = true;
+            true
+        });
+        drop(agents);
+        claimed
     }
 }
 

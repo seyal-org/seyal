@@ -289,9 +289,7 @@ impl Runtime {
     fn optional_run_id(p: &Value) -> Result<Option<String>, crate::proto::ErrorBody> {
         match p.get("run_id") {
             None => Ok(None),
-            Some(Value::String(id)) if crate::agents::runs::valid_id(id) => {
-                Ok(Some(id.clone()))
-            }
+            Some(Value::String(id)) if crate::agents::runs::valid_id(id) => Ok(Some(id.clone())),
             Some(Value::String(_)) => Err(err("invalid_params", "run_id must be a Core run id")),
             Some(_) => Err(err("invalid_params", "run_id must be a string")),
         }

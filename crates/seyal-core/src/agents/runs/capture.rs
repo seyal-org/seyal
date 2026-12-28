@@ -456,7 +456,12 @@ mod tests {
         let mut tasks = BTreeMap::new();
         let mut truncated = false;
         for n in 1..=112 {
-            retain_task(&mut tasks, &mut truncated, &format!("t{n}"), json!({"status":"done"}));
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                &format!("t{n}"),
+                json!({"status":"done"}),
+            );
         }
         assert_eq!(tasks.len(), 64);
         for n in 49..=112 {
@@ -471,9 +476,19 @@ mod tests {
         let mut tasks = BTreeMap::new();
         let mut truncated = false;
         for n in 49..=112 {
-            retain_task(&mut tasks, &mut truncated, &format!("t{n}"), json!({"status":"done"}));
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                &format!("t{n}"),
+                json!({"status":"done"}),
+            );
         }
-        retain_task(&mut tasks, &mut truncated, "t5", json!({"status":"running"}));
+        retain_task(
+            &mut tasks,
+            &mut truncated,
+            "t5",
+            json!({"status":"running"}),
+        );
         assert_eq!(tasks.len(), 64);
         assert!(!tasks.contains_key("t5"));
         assert!(tasks.contains_key("t112"));
@@ -485,9 +500,19 @@ mod tests {
         let mut tasks = BTreeMap::new();
         let mut truncated = false;
         for n in 1..=64 {
-            retain_task(&mut tasks, &mut truncated, &format!("t{n}"), json!({"status": if n == 1 { "running" } else { "done" }}));
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                &format!("t{n}"),
+                json!({"status": if n == 1 { "running" } else { "done" }}),
+            );
         }
-        retain_task(&mut tasks, &mut truncated, "t65", json!({"status":"running"}));
+        retain_task(
+            &mut tasks,
+            &mut truncated,
+            "t65",
+            json!({"status":"running"}),
+        );
         assert!(tasks.contains_key("t1"));
         assert!(!tasks.contains_key("t2"));
         assert!(tasks.contains_key("t65"));
@@ -501,9 +526,19 @@ mod tests {
             let mut truncated = false;
             for n in 1..=64 {
                 let state = if n == 2 { status } else { "running" };
-                retain_task(&mut tasks, &mut truncated, &format!("t{n}"), json!({"status":state}));
+                retain_task(
+                    &mut tasks,
+                    &mut truncated,
+                    &format!("t{n}"),
+                    json!({"status":state}),
+                );
             }
-            retain_task(&mut tasks, &mut truncated, "t65", json!({"status":"running"}));
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                "t65",
+                json!({"status":"running"}),
+            );
             assert!(tasks.contains_key("t1"), "{status}");
             assert!(!tasks.contains_key("t2"), "{status}");
             assert!(tasks.contains_key("t65"), "{status}");

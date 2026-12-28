@@ -49,6 +49,12 @@ pub(crate) struct Queued {
 
 /// What the pack keeps about one agent. Gone with the agent's record.
 pub(crate) struct TeamSlot {
+    /// Full launch-time manifest snapshot hash. This pack-owned evidence cannot be enabled later
+    /// by reloading a profile onto an already running process.
+    pub screen_reply_profile: Option<String>,
+    /// Exact direct child identity observed at launch, never a client-supplied PID.
+    pub screen_reply_peer: Option<ScreenReplyPeer>,
+    pub screen_reply_submit: Option<(String, u64)>,
     pub children_settled_emitted: bool,
     pub queue: VecDeque<Queued>,
     pub next_queue: u64,
@@ -59,9 +65,18 @@ pub(crate) struct TeamSlot {
     pub grants: HashSet<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScreenReplyPeer {
+    pub pid: u32,
+    pub start: (u64, u64),
+}
+
 impl Default for TeamSlot {
     fn default() -> TeamSlot {
         TeamSlot {
+            screen_reply_profile: None,
+            screen_reply_peer: None,
+            screen_reply_submit: None,
             children_settled_emitted: false,
             queue: VecDeque::new(),
             next_queue: 0,

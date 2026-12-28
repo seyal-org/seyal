@@ -154,6 +154,8 @@ fn overlays_change_what_the_window_draws_and_escape_restores_it() {
 #[test]
 fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
     let dir = common::unique_dir("flow-five-worktrees");
+    let tasks_capture = dir.join("tasks.png");
+    let now_capture = dir.join("now.png");
     let repo = dir.join("repo");
     std::fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "--quiet", "--initial-branch=main"]);
@@ -164,55 +166,67 @@ fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
     git(&repo, &["add", "seed.txt"]);
     git(&repo, &["commit", "--quiet", "-m", "base"]);
 
-    let mut worktrees = vec![repo.clone()];
-    for index in 1..5 {
-        let worktree = dir.join(format!("worktree-{index}"));
-        let branch = format!("fixture-{index}");
-        let output = Command::new("git")
-            .arg("-C")
-            .arg(&repo)
-            .args(["worktree", "add", "--quiet", "-b", &branch])
-            .arg(&worktree)
-            .arg("HEAD")
-            .env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", "/dev/null")
-            .stdin(Stdio::null())
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "git worktree add failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        worktrees.push(worktree);
-    }
-
-    let mut steps = vec![json!({
-        "action":"files.roots",
-        "params":{"set":worktrees.iter().map(|path| path.to_string_lossy()).collect::<Vec<_>>()}
-    })];
-    for (index, worktree) in worktrees.iter().enumerate() {
-        let name = format!("fixture-worker-{index}");
-        let marker = worktree.join(format!("worker-{index}.txt"));
-        steps.push(json!({
+    let workers = ["billing", "schema", "docs", "import", "release"];
+    let placements = ["tab", "split", "tab", "split", "tab"];
+    let ready = "stty -echo; printf 'standin-ready\\r\\n> '; while IFS= read -r line; do case \"$line\" in *\"write-$1\"*) printf 'Updating %s\\r\\n' \"$1\"; printf '%s\\n' \"$PWD\" | tr '[:lower:]' '[:upper:]' > \"$2\"; sleep 1.25; printf 'computed-%s\\r\\nstandin-ready\\r\\n> ' \"$1\" ;; esac; done";
+    let mut steps = vec![
+        json!({
             "action":"agent.start",
-            "params":{
-                "name":name,
-                "kind":"custom",
-                "cwd":worktree,
-                "argv":["/bin/sh","-c","printf '%s-ready\\n' \"$1\"; printf '%s\\n' \"$1\" > \"$2\"; exec sleep 60","fixture",name,marker],
-                "placement":if index < 2 { "split" } else { "tab" },
-                "focus":false
-            }
+            "params":{"name":"fixture-lead","kind":"standin","cwd":repo,
+                "argv":["/bin/sh","-c","printf 'standin-ready\\n> '; while IFS= read -r line; do printf '> '; done"],
+                "placement":"tab","focus":false}
+        }),
+        json!({
+            "action":"agent.start",
+            "params":{"name":"fixture-aux","kind":"standin","cwd":repo,
+                "argv":["/bin/sh","-c","printf 'standin-ready\\n> '; while IFS= read -r line; do printf '> '; done"],
+                "placement":"tab","focus":false}
+        }),
+        json!({"wait_ms":250}),
+    ];
+    for (index, name) in workers.iter().enumerate() {
+        let mut params = json!({
+            "name":name,
+            "kind":"standin",
+            "worktree":{"repo":repo,"name":name},
+            "argv":["/bin/sh","-c",ready,"standin",name,format!("worker-{index}.txt")],
+            "placement":placements[index],
+            "focus":false
+        });
+        if index == 1 {
+            params["from"] = json!("billing");
+            params["dir"] = json!("right");
+        } else if index == 3 {
+            params["from"] = json!("docs");
+            params["dir"] = json!("right");
+        }
+        steps.push(json!({"action":"agent.start","params":params}));
+    }
+    steps.push(json!({"wait_ms":2600}));
+    for index in 0..5 {
+        steps.push(json!({
+            "action":"agent.task",
+            "params":{"from":if index < 3 { "fixture-lead" } else { "fixture-aux" },"to":workers[index],
+                "task":format!("write-{}", workers[index]),"wake":false,"reply":"turn"}
         }));
-        steps.push(json!({"wait_ms":100}));
+        steps.push(json!({"wait_ms":720}));
+    }
+    steps.push(json!({"wait_ms":3600}));
+    for index in 0..5 {
+        let name = workers[index];
+        steps.push(json!({"action":"agent.focus","params":{"agent":name,"panel":"changes"}}));
+        steps.push(json!({"assert_agent_focused":name}));
+        steps.push(
+            json!({"assert_pane_text":{"pane":"focused","contains":format!("computed-{name}")}}),
+        );
     }
 
+    for index in 0..5 {
+        let name = workers[index];
+        steps.push(json!({"action":"agent.focus","params":{"agent":name,"panel":"changes"}}));
+        steps.push(json!({"assert_agent_focused":name}));
+    }
     steps.extend([
-        json!({"action":"agent.focus","params":{"agent":"fixture-worker-4","panel":"changes"}}),
-        json!({"assert_agent_focused":"fixture-worker-4"}),
-        json!({"action":"agent.focus","params":{"agent":"fixture-worker-1","panel":"changes"}}),
-        json!({"assert_agent_focused":"fixture-worker-1"}),
         json!({"key":"Activity"}),
         json!({"wait_ms":350}),
         json!({"key":"End"}),
@@ -223,30 +237,47 @@ fn five_workers_write_in_separate_worktrees_across_tabs_and_return_to_shell() {
         json!({"assert_run_view":"timeline"}),
         json!({"key":"K"}),
         json!({"assert_run_view":"tasks"}),
+        json!({"snapshot":tasks_capture}),
         json!({"key":"C"}),
         json!({"assert_run_view":"changes"}),
         json!({"key":"N"}),
         json!({"assert_run_view":"now"}),
-        json!({"action":"agent.focus","params":{"agent":"fixture-worker-4","panel":"changes"}}),
-        json!({"assert_agent_focused":"fixture-worker-4"}),
+        json!({"snapshot":now_capture}),
+        json!({"action":"agent.focus","params":{"agent":"release","panel":"changes"}}),
+        json!({"assert_agent_focused":"release"}),
+        json!({"action":"tab.select","params":{"index":0}}),
         json!({"action":"pane.focus","params":{"pane":"initial"}}),
         json!({"action":"session.type_text","params":{"session":"focused","text":"printf 'ordinary-shell-usable\\n'\n"}}),
         json!({"assert_pane_text":{"pane":"focused","contains":"ordinary-shell-usable"}}),
+    ]);
+    steps.extend([
+        json!({"action":"tab.select","params":{"last":true}}),
+        json!({"action":"tab.select","params":{"index":0}}),
+        json!({"action":"session.type_text","params":{"session":"focused","text":"printf 'ordinary-shell-tab-returned\\n'\n"}}),
+        json!({"assert_pane_text":{"pane":"focused","contains":"ordinary-shell-tab-returned"}}),
     ]);
 
     let Some(_output_dir) = run_in(dir.clone(), "flow-five-worktrees", steps) else {
         return;
     };
-    for (index, worktree) in worktrees.iter().enumerate() {
+    let evidence =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/qualification/ui-five-workers");
+    std::fs::create_dir_all(&evidence).unwrap();
+    std::fs::copy(&tasks_capture, evidence.join("tasks.png")).unwrap();
+    std::fs::copy(&now_capture, evidence.join("now.png")).unwrap();
+    for (index, name) in workers.iter().enumerate() {
+        let worktree = repo.join("worktrees").join(name);
         let marker = worktree.join(format!("worker-{index}.txt"));
+        let expected = format!("{}\n", worktree.to_string_lossy().to_uppercase());
         assert_eq!(
             std::fs::read_to_string(&marker).unwrap_or_else(|error| {
                 panic!("worker {index} did not write {}: {error}", marker.display())
             }),
-            format!("fixture-worker-{index}\n")
+            expected,
+            "worker {index} must compute its marker from its actual working directory"
         );
         assert!(
-            !repo.join(format!("worker-{index}.txt")).exists() || worktree == &repo,
+            !repo.join(format!("worker-{index}.txt")).exists(),
             "worker {index} wrote in the base checkout instead of its own worktree"
         );
     }

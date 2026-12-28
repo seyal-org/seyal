@@ -114,9 +114,11 @@ At `b725e342`, ordinary tab and pane selection visited all five task checkouts a
 
 At `8696f50c`, the local Git probe created two independent worker checkouts. Checkpoint and ship preview rejected the sibling’s run ID and the wrong checkout. A checkpoint, commit and push to a private disposable bare repository appeared on the right run and survived restart. Both actions rejected the closed run. JSON and Markdown exports each traversed eight pages and rejected a changed format, tree selection or out-of-range cursor. A subsequent probe found that a non-string ship preview run ID and a conflicting checkpoint agent could still be accepted.
 
-The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. Fourteen scenes exceeded the older reference tolerance on both revisions. The normal suite stops at the first discrepancy in each of three groups.
+At `03a572e5`, malformed run IDs and a different agent’s identity were refused before a checkpoint, even with `force`. A second probe linked a descendant’s authorized checkout, excluded an unauthorized third repository and preserved the separate diffs across restart. Pinning invalidated the prior cleanup plan. Fresh cleanup removed private refs in both repositories and preserved the branches and dirty files.
 
-Bob Shell and a third authenticated provider were unavailable. No provider installation, account or subscription was provisioned. The 300-session target exceeds the current cap. Keep the provider-specific, capacity and visual acceptance items open until directly verified. Raw session and screenshot evidence stays local.
+The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
+
+Bob Shell and a third authenticated provider were unavailable. No provider installation, account or subscription was provisioned. The 300-session test passed for PTYs without tabs under an isolated setting. The visible-tab variant reached the separate terminal token limit. Keep the provider-specific, capacity and visual acceptance items open until directly verified. Raw session and screenshot evidence stays local.
 
 ## 7. Reproducible acceptance matrix
 

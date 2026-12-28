@@ -876,6 +876,7 @@ impl Runtime {
     }
 
     pub(super) fn suspend_task(&self, id: &str) {
+        self.discard_task_screen_reply(id);
         let changed = self.x_team(|i| {
             let Some(t) = i.tasks.get_mut(id) else { return false };
             if is_terminal(&t.status) || matches!(t.status.as_str(), "closed" | "parent_closed") { return false; }
@@ -903,6 +904,7 @@ impl Runtime {
 
     /// The handover worker calls this only at its guarded pre-send boundary.
     pub(super) fn suspend_task_not_sent(&self, id: &str) {
+        self.discard_task_screen_reply(id);
         let changed = self.x_team(|i| {
             let Some(t) = i.tasks.get_mut(id) else { return false };
             if t.status != "running" || t.delivery != "delivering" {
@@ -948,6 +950,7 @@ impl Runtime {
             .x_team(|i| i.tasks.get(id).map(|t| t.kind))
             .is_some_and(|k| k != "task")
         {
+            self.discard_task_screen_reply(id);
             return self.tick_borrowed(id);
         }
         let Some((status, delivery, child, child_session, ext, result)) = self.x_team(|i| {
@@ -964,8 +967,14 @@ impl Runtime {
         }) else {
             return true;
         };
+        if let Some(generation) = ext.submission {
+            self.expire_screen_reply(&child_session, generation);
+        }
         // A result can precede the terminal response. Losing its writer is not settlement.
         if matches!(status.as_str(), "closed" | "parent_closed") {
+            if let Some(generation) = ext.submission {
+                self.discard_screen_reply(&child_session, Some(generation));
+            }
             self.x_team(|i| {
                 if let Some(t) = i.tasks.get_mut(id) {
                     t.status = "orphaned".into();
@@ -1139,6 +1148,32 @@ impl Runtime {
         if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status) {
             return false;
         }
+        // A settled `done` turn ends before the normal idle inference path below. Consume only
+        // bounded evidence after that independent stamp; with no reply available, preserve the
+        // settled execution and report the reply as unavailable.
+        if ext.reply == "turn"
+            && view["submission_settled"] == true
+            && view["lifecycle_state"] == "done"
+            && let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
+        {
+            if !self.claim_inferred_result(id, &child, &child_session, &ext, &view, &found) {
+                return false;
+            }
+            if found.source == "unavailable" {
+                self.complete(id, "done", "unavailable");
+            } else {
+                self.complete(id, "done", found.source);
+            }
+            return false;
+        }
+        if ext.reply == "turn"
+            && view["lifecycle_state"] == "done"
+            && view["submission_settled"] == true
+            && let Some(generation) = ext.submission
+            && self.hook_join_wait(&child, &child_session, generation)
+        {
+            return false;
+        }
         if super::ended(&view) {
             self.set_status(
                 id,
@@ -1161,15 +1196,12 @@ impl Runtime {
         if let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
             && ext.reply == "turn"
         {
+            if !self.claim_inferred_result(id, &child, &child_session, &ext, &view, &found) {
+                return false;
+            }
             if found.source == "unavailable" {
-                // The execution settled, but Core has no turn-bounded reply to return.
                 self.complete(id, "done", "unavailable");
             } else {
-                self.x_team(|i| {
-                    if let Some(t) = i.tasks.get_mut(id) {
-                        t.result = Some((bounded(&found.text), now_ms()));
-                    }
-                });
                 self.complete(id, "done", found.source);
             }
         }
@@ -1212,7 +1244,17 @@ impl Runtime {
 
     /// Settles a completed child through the verification module's deadline and cancellation gate.
     pub(super) fn complete(self: &Arc<Self>, id: &str, status: &str, source: &str) {
+        self.discard_task_screen_reply(id);
         self.complete_task(id, status, source);
+    }
+
+    fn discard_task_screen_reply(&self, id: &str) {
+        let pending = self.x_team(|i| i.tasks.get(id).and_then(|t| {
+            t.ext.as_ref().and_then(|e| e.submission.map(|g| (t.child_session.clone(), g)))
+        }));
+        if let Some((session, generation)) = pending {
+            self.discard_screen_reply(&session, Some(generation));
+        }
     }
 
     /// True when the task was cancelled or ended, or its deadline has passed.
@@ -1232,6 +1274,7 @@ impl Runtime {
     /// Closing steps once a task has ended: the optional clean close, the wake notice and the
     /// event. Runs once. Returns true when the driver may stop.
     fn finish_task(self: &Arc<Self>, id: &str) -> bool {
+        self.discard_task_screen_reply(id);
         let Some(snapshot) = self.x_team(|i| {
             i.tasks.get_mut(id).map(|t| {
                 let e = t.ext.get_or_insert_with(Default::default);

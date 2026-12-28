@@ -217,7 +217,7 @@ impl Runtime {
             ));
         }
         let initial_generation = evidence.generation;
-        let (submission, ()) = loop {
+        let (submission, input_epoch) = loop {
             if s.snapshot().screen.scroll.offset != 0 {
                 return Err(err(
                     "not_ready",
@@ -241,7 +241,7 @@ impl Runtime {
                         )));
                     }
                     self.while_granted(grant, || {
-                        s.try_submit_prompt(a.text.clone(), evidence.screen_generation, !force)
+                        s.try_submit_prompt_with_epoch(a.text.clone(), evidence.screen_generation, !force)
                     })
                     .unwrap_or_else(|| Err(err(
                         "denied",
@@ -283,6 +283,11 @@ impl Runtime {
                 result => break result?,
             }
         };
+        if let Some(task_id) = managed_task_id {
+            self.x_per(&a.agent, &sid, |per| {
+                per.team().screen_reply_submit = Some((task_id.to_owned(), input_epoch));
+            });
+        }
         if !a.wait {
             return Ok(json!({"sent": true, "submission": submission}));
         }

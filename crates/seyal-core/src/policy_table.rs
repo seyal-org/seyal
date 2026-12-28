@@ -754,6 +754,7 @@ pub(super) const SENSITIVITY: &[(Sensitivity, &[&str])] = &[
         Sensitivity::Secret,
         &[
             "approval.request",
+            "agent.screen_reply_challenge",
             "connection.list",
             "core.auth",
             "privacy.export",
