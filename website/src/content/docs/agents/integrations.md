@@ -153,6 +153,8 @@ Select `driver: "acp"` for a structured run. Terminal launch remains the default
 - `seyal --ctl run.resume '{"run_id":"<run-id>"}'` resumes a stopped conversation through a compatible adapter. A successful resume creates a new run with `resumed_from` pointing to the earlier run. It sends no old prompt.
 - `seyal --ctl run.takeover '{"run_id":"<run-id>"}'` opens a terminal for the same run between turns. It needs a tested `takeover` command in the profile’s `[drivers.acp]` section. Supply the provider session ID as a single `{session}` argument. Seyal checks that the previous adapter stopped before it starts the terminal.
 
+For `run.resume`, the adapter must advertise ACP `session/resume`. Support for `session/load` alone is insufficient. Seyal records a one-use claim before starting the adapter to prevent a second writer. A launch or negotiation failure after that point can consume the continuation even if the provider received no prompt.
+
 A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.
 
 A worker started with a pane’s grant cannot switch to a terminal while that grant owns the live adapter. Wait for the current turn to end and close the worker first. Once the stop is confirmed, the local owner can take over a compatible saved session. The terminal keeps the run ID and gets a new session under the owner’s control. Revoking the original pane’s grant leaves that terminal running.

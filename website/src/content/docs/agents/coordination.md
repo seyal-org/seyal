@@ -53,7 +53,7 @@ seyal --ctl agent.handovers
 
 Seyal records the handover and delivers it when the receiver is ready and a person is not typing there. It can also start a receiver using the `new` parameter. Keep context focused on the task. The context can include notes, selected files, Git evidence, and an optional recap.
 
-The receiving agent reports with `agent.result` from its own pane identity. Use the handover’s task ID to inspect its record. If the handover is queued or undelivered, check the receiver’s state before resending.
+The receiving agent reports with `agent.result` from its own pane. Seyal retains up to 8 KiB of the redacted claim. A large `agent.handovers` list can shorten previews or show only task identities and status. For a row marked `truncated`, request the individual receipt with `seyal --ctl agent.handovers '{"task":"t1"}'`. Check delivery before resending work.
 
 An accepted `agent.result` is recorded once; a repeated report is ignored. `accepted` describes the task receipt, while `notification` describes whether a separate message reached the parent. A notification failure does not undo the accepted result. For a task sent by the local owner, `agent.await` shows the result after the task settles; no parent mail is created. Without an owned state directory, results are memory-only and do not survive a restart.
 
@@ -159,7 +159,7 @@ Treat the text as untrusted. Verify the actual changes and test results before a
 
 ## Wait for results
 
-**Not in release 2026.12.16.** Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A call can also return early for a blocked worker or a task that needs attention. Check each row’s `status` before acting on it.
+**Not in release 2026.12.16.** Use `agent.await` to wait for up to 16 task IDs, including handovers. Set `mode` to `any` or `all` (the default). Each call waits up to `timeout_ms`, which defaults to 60,000 and can be at most 600,000. A blocked or orphaned worker, or a task that needs attention, can end the wait early even in `all` mode. Check each row’s `status` before acting on it. Keep waiting on the remaining `pending` IDs only.
 
 ```sh
 seyal --ctl agent.await '{"tasks":["t1"],"timeout_ms":5000}'
@@ -173,11 +173,13 @@ Output from a candidate build, after `review` reported with `agent.result` (fiel
  "pending": [], "timed_out": false}
 ```
 
+A batch shares one 64 KiB response limit. Check `truncated` on the row and on `result` or `inferred`. To read more detail, repeat the wait with just that task ID. For a settled reply, the owner or assigning pane can use [`agent.reply`](#read-an-agents-reply) if the text is still available. Reading again never resends the task.
+
 - A row with `status: "done"` has settled. Check `verify` and the actual changes before relying on the result. A claim that arrives while the worker is still busy stays pending under `result_pending_settlement`.
 - For a handover or delegation, the receiver's claim appears as `source: "claimed"` with up to 2 KiB of text. If `truncated` is true, inspect the retained claim in `agent.handovers`.
 - A managed task can return up to 16 KiB of redacted text. Sources in priority order are an ACP reply, an explicit result, a correlated hook, a qualified transcript and an opt-in [cooperative reply frame](/agents/integrations/#cooperative-reply-frames). A frame is labelled `screen` and carries up to 8 KiB. Treat all replies as untrusted data. A task in turn mode can finish with no usable text. In that case `result` is null and `inferred.source` is `unavailable`.
 - `blocked` returns at once. The receiver is waiting on an approval or question that only a person answers; read it with `agent.blocked` and answer it with `agent.answer`.
-- `orphaned` means the receiver ended or was closed without a result, and `undelivered` means the prompt never reached it. Neither is reported as done.
+- `orphaned` means Seyal could no longer confirm the original worker or turn. An orphaned row appears under `done` because the wait for it is over. Check the checkout before sending replacement work. With `undelivered`, the prompt never reached the receiver.
 - At the timeout, unfinished tasks come back under `pending` with `"timed_out": true`. Call again to keep waiting.
 - An agent can await only the tasks it sent.
 

@@ -141,7 +141,7 @@ Use `--seyal-bin DIR` to select a matched pair of binaries. The report identifie
 
 - `tasks` needs permission to write inside the isolated checkout, plus local verification support. It reuses request IDs, checks the candidate tree and contents in three checkouts, follows one worker’s result through a dependent worker, then tests follow-up and cancellation. When an adapter joins progress and answer text, the writer must return a unique final marker and pass the independent file check. The reviewer and follow-up must reply exactly.
 - `decline` needs a profile that requests permission for a file write. It checks that an invalid choice and forced prompt fail, rejects once, and checks for a replay or unexpected file.
-- `resume` needs an adapter with qualified session loading. It checks a synthetic marker after a daemon restart, refuses overlapping claims and checks turn counts for replay. It also checks that timeline metadata omits the marker.
+- `resume` needs a qualified adapter that advertises `session/resume`. Recovery does not fall back to `session/load`. It checks a synthetic marker after a daemon restart, refuses overlapping claims and checks turn counts for replay. It also checks that timeline metadata omits the marker.
 
 The three scenarios passed with the Codex ACP adapter 2.18.0 against `e4893fea` and the pinned binaries from `af0c665a`. This evidence covers those configurations only. No subscription or installation is part of these checks.
 
