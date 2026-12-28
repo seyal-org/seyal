@@ -742,9 +742,7 @@ impl Runtime {
             ..
         } = self.sample_agent_state(name, expected)?;
         // Whether a person has an unsent draft: automated text waits while one is there.
-        let person_draft = with_text
-            .then(|| self.draft_present(name, &sid, false).ok())
-            .flatten();
+        let person_draft = self.draft_present(name, &sid, false).ok();
         let a = self.agents.locked();
         let ag = a
             .get(name)
@@ -1111,11 +1109,53 @@ impl Runtime {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();
                 names.sort();
+                let mut places_cache = crate::agents::places::PlacesRequestCache::new();
+                let rows = names
+                    .iter()
+                    .filter_map(|name| {
+                        self.agent_json_with_current_dir(name, false, None)
+                            .ok()
+                            .map(|(mut view, current_dir)| {
+                                if let Some(session) = view["session"].as_str() {
+                                    let places = self.scoped_agent_places_cached_at(
+                                        name,
+                                        session,
+                                        &mut places_cache,
+                                        current_dir.as_deref(),
+                                    );
+                                    view["home"] = places["home"].clone();
+                                    view["repos"] = places["repos"].clone();
+                                    view["repos_more"] = places["repos_more"].clone();
+                                }
+                                view
+                            })
+                    })
+                    .collect::<Vec<_>>();
+                let current_sessions: std::collections::HashMap<String, String> = self
+                    .agents
+                    .locked()
+                    .iter()
+                    .map(|(name, agent)| (name.clone(), agent.session.clone()))
+                    .collect();
+                let mut rows: Vec<Value> = rows
+                    .into_iter()
+                    .filter(|view| {
+                        view["agent"].as_str().zip(view["session"].as_str()).is_some_and(
+                            |(name, session)| {
+                                current_sessions.get(name).is_some_and(|current| current == session)
+                            },
+                        )
+                    })
+                    .collect();
+                if !places_cache.still_current() {
+                    for view in &mut rows {
+                        view["home"] = Value::Null;
+                        view["repos"] = json!([]);
+                        view["repos_more"] = json!(0);
+                    }
+                }
                 crate::paging::listing(
-                    names
-                        .iter()
-                        .filter_map(|n| self.agent_json(n, false, None).ok())
-                        .collect(),
+                    rows,
                     page,
                 )
             }
