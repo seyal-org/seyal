@@ -400,7 +400,7 @@ fn a_late_pod_reply_is_never_shown_as_another_requests() {
     load(&mut app);
     let first = waiting(&app).expect("asked");
     // Closed and opened again, on another context.
-    closed(&mut app);
+    reset(&mut app);
     let mut stub = Stub::default();
     stub.replies.insert(
         "connections.environments".to_owned(),
@@ -432,24 +432,137 @@ fn contexts_that_differ_only_in_case_are_each_selectable() {
         assert_eq!(selected(&app).expect("selected").name, name);
     }
     // A name `connections.show` passes may differ in case when only one context matches.
-    for (asked, want) in [("solo", "Solo"), ("prod", "prod"), ("PROD", "Prod")] {
+    for (asked, want) in [
+        ("solo", Some("Solo")),
+        ("prod", Some("prod")),
+        ("PROD", None),
+        ("gone", None),
+    ] {
         let mut app = app_with(json!({"contexts": [
             {"name": "Other", "cluster": "o", "current": true},
             {"name": "Prod", "cluster": "a"}, {"name": "prod", "cluster": "b"},
             {"name": "Solo", "cluster": "c"}]}));
-        app.cx.request = Some(crate::app::cx::Show {
-            view: crate::app::cx::View::Manage,
-            host_id: None,
-            page: Some("kubernetes".into()),
-            tab: None,
-            group: None,
-            new_host: false,
-            refused: None,
-            text: Some(asked.to_owned()),
-        });
-        let want = if asked == "PROD" { "Other" } else { want };
-        assert_eq!(selected(&app).expect("selected").name, want, "{asked}");
+        let mut show = super::super::view::tests::manage();
+        show.page = Some("kubernetes".into());
+        show.text = Some(asked.to_owned());
+        app.cx.request = Some(show);
+        assert_eq!(
+            selected(&app).as_ref().map(|c| c.name.as_str()),
+            want,
+            "{asked}"
+        );
+        if want.is_none() {
+            assert!(!said(&app).contains(&OPEN_SHELL.to_owned()));
+            press(&mut app, NamedKey::Enter);
+            assert!(launched(&app).is_empty());
+            app.cx.view.query = "Solo".into();
+            assert_eq!(
+                selected(&app).unwrap().name,
+                "Solo",
+                "a new search can choose"
+            );
+            app.cx.view.query.clear();
+            press(&mut app, NamedKey::ArrowDown);
+            assert_eq!(
+                selected(&app).unwrap().name,
+                "Other",
+                "a row choice can choose"
+            );
+        }
     }
+}
+
+fn manage_contexts_reply(app: &mut App, index: usize, mut value: Value) {
+    let asked = &app.cx.view.stub.as_ref().unwrap().context_requests[index];
+    super::super::requests::attach(&mut value, asked);
+    assert!(app.cx_answered("kube.contexts", &value));
+}
+
+fn show_manage_contexts(app: &mut App) {
+    app.cx_event(&json!({"kind": "connections.show", "data": {
+        "view": "manage", "page": "kubernetes"
+    }}));
+    assert_eq!(app.overlay, Overlay::ConnectionsView);
+}
+
+fn opened_manage_contexts() -> App {
+    use super::super::view::tests::{app_at, manage, stub_with};
+    let mut show = manage();
+    show.page = Some("kubernetes".into());
+    let mut app = app_at(1488, stub_with(Vec::new()), show);
+    app.cx.kube.0.borrow_mut().stub = Some(Stub::default());
+    manage_contexts_reply(&mut app, 0, contexts());
+    app.cx.kube.0.borrow_mut().area = AREA;
+    app
+}
+
+#[test]
+fn showing_manage_again_takes_old_context_actions_away_even_if_the_read_fails() {
+    let mut app = opened_manage_contexts();
+    pick_context(&mut app, "staging-eu");
+    assert!(said(&app).contains(&OPEN_SHELL.to_owned()));
+    show_manage_contexts(&mut app);
+    assert!(said(&app).contains(&READING.to_owned()));
+    assert!(selected(&app).is_none());
+    assert!(!said(&app).contains(&OPEN_SHELL.to_owned()));
+    press(&mut app, NamedKey::Enter);
+    assert!(launched(&app).is_empty());
+
+    manage_contexts_reply(
+        &mut app,
+        1,
+        json!({"error": {
+            "code": "unavailable", "message": "kubectl could not start (os error 2)"
+        }}),
+    );
+    let words = said(&app);
+    assert!(words.iter().any(|word| word.starts_with(NO_KUBECTL)));
+    assert!(selected(&app).is_none());
+    assert!(!words.contains(&OPEN_SHELL.to_owned()));
+    press(&mut app, NamedKey::Enter);
+    assert!(launched(&app).is_empty());
+}
+
+#[test]
+fn showing_manage_again_takes_old_pod_reads_and_selection_away() {
+    let mut app = opened_manage_contexts();
+    pick_context(&mut app, "staging-eu");
+    load(&mut app);
+    let asked = app.cx.kube.0.borrow().loading.as_ref().unwrap().2;
+    show_manage_contexts(&mut app);
+    assert!(app.cx.kube.0.borrow().loading.is_none());
+
+    manage_contexts_reply(&mut app, 1, contexts());
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
+    pick_context(&mut app, "staging-eu");
+    let mut reply = pods_reply();
+    let tag = super::super::requests::tag("pods", asked);
+    super::super::requests::attach(&mut reply, &tag);
+    assert!(app.cx_answered("kube.pods", &reply));
+    assert!(!said(&app).iter().any(|word| word.contains("api-x7k2p")));
+    assert!(places(&app, AREA).pods.is_empty());
+    assert!(places(&app, AREA).buttons.is_empty());
+    assert!(said(&app).contains(&SHOW_PODS.to_owned()));
+}
+
+#[test]
+fn opening_a_host_group_does_not_choose_a_context_when_entering_the_kubernetes_page() {
+    use super::super::view::{
+        Hit,
+        tests::{app_at, click_on, manage, stub_with},
+    };
+    let mut show = manage();
+    show.group = Some("staging-eu".into());
+    let mut app = app_at(1488, stub_with(Vec::new()), show);
+    manage_contexts_reply(&mut app, 0, contexts());
+
+    click_on(
+        &mut app,
+        &Hit::Rail(Page::Kubernetes),
+        ModifiersState::empty(),
+    );
+    assert_eq!(app.cx.view.page, Page::Kubernetes);
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
 }
 
 /// A context Core cannot use as written is listed with why, and is never chosen, opened or read.

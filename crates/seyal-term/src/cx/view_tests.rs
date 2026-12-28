@@ -23,7 +23,7 @@ pub(in crate::app::cx) struct Stub {
     pub(in crate::app::cx) sent: Vec<(String, Value)>,
     /// Slow reads asked of the window's worker; their replies are injected by a test.
     pub(in crate::app::cx) launched: Vec<(String, Value)>,
-    pub(super) context_requests: Vec<Value>,
+    pub(in crate::app::cx) context_requests: Vec<Value>,
 }
 
 impl Stub {

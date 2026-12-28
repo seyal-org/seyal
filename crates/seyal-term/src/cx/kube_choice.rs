@@ -43,48 +43,47 @@ pub(super) fn own_namespace(context: &Context) -> &str {
         .unwrap_or("default")
 }
 
-/// The context the panel is about: the one chosen; under a search, the first match, which is an
-/// exact name where there is one; else the one `connections.show` named, the current one, the
-/// first.
+/// A chosen or requested context owns the detail, even when it cannot be used. A search or an
+/// ordinary opening can choose a default before a row has been picked.
 pub(super) fn selected(app: &App) -> Option<Context> {
-    if chosen_is_gone(&app.cx.kube.0.borrow()) {
+    let state = app.cx.kube.0.borrow();
+    if chosen_is_gone(&state) {
         return None;
     }
-    // An unusable context is listed and nothing more.
-    let shown: Vec<Context> = shown(app)
-        .into_iter()
-        .filter(|c| c.unusable.is_none())
-        .collect();
-    let kept = app.cx.kube.0.borrow().selected.clone();
-    let searched = !crate::app::form::trim_spaces(app.cx_view_query()).is_empty();
-    let asked = app
+    let kept = state.selected.clone();
+    drop(state);
+    let shown = shown(app);
+    let mut usable = shown.iter().filter(|context| context.unusable.is_none());
+    if let Some(context) = kept
+        .as_deref()
+        .and_then(|name| usable.clone().find(|context| context.name == name))
+    {
+        return Some(context.clone());
+    }
+    if !crate::app::form::trim_spaces(app.cx_view_query()).is_empty() {
+        return usable.next().cloned();
+    }
+    if let Some(name) = app
         .cx
         .request
         .as_ref()
-        .filter(|_| !searched)
-        .into_iter()
-        .flat_map(|r| [r.group.as_deref(), r.text.as_deref()])
-        .flatten()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    // The very name; else one `connections.show` passed that only one context's name equals but
-    // for upper and lower case.
-    let found = kept
-        .iter()
-        .chain(&asked)
-        .find_map(|name| shown.iter().find(|c| c.name == *name))
-        .or_else(|| {
-            asked.iter().find_map(|name| {
-                let lower = name.to_ascii_lowercase();
-                let mut close = shown
-                    .iter()
-                    .filter(|c| c.name.to_ascii_lowercase() == lower);
-                close.next().filter(|_| close.next().is_none())
-            })
+        .filter(|request| request.page.as_deref() == Some("kubernetes"))
+        .and_then(|request| request.text.as_deref())
+    {
+        let exact = shown.iter().find(|context| context.name == name);
+        let matched = exact.or_else(|| {
+            let mut close = shown
+                .iter()
+                .filter(|context| context.name.eq_ignore_ascii_case(name));
+            close.next().filter(|_| close.next().is_none())
         });
-    found
-        .or_else(|| shown.first().filter(|_| searched))
-        .or_else(|| shown.iter().find(|c| c.current))
-        .or_else(|| shown.first())
+        return matched
+            .filter(|context| context.unusable.is_none())
+            .cloned();
+    }
+    usable
+        .clone()
+        .find(|context| context.current)
+        .or_else(|| usable.next())
         .cloned()
 }

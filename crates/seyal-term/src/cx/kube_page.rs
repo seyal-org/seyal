@@ -161,7 +161,7 @@ fn launch_asked(app: &mut App, name: &str, params: Value, asked: Value) {
     app.launch_asked(name.to_owned(), params, asked);
 }
 
-pub(super) fn closed(app: &mut App) {
+pub(super) fn reset(app: &mut App) {
     let mut state = app.cx.kube.0.borrow_mut();
     let fresh = Inner {
         #[cfg(test)]

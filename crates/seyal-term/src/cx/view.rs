@@ -376,6 +376,8 @@ pub(super) fn opened(app: &mut App) {
     for id in super::connected(&app.cx.view.data.hosts) {
         launch(app, super::STATUS, json!({"host_id": id}));
     }
+    // An in-place Manage request keeps the overlay open, but needs a fresh kubeconfig.
+    kube_page::reset(app);
     let n = super::requests::next();
     app.cx.view.awaiting_contexts = Some(n);
     launch_asked(

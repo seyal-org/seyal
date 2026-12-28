@@ -622,7 +622,7 @@ impl App {
         self.cx.request = None;
         self.preedit.clear();
         pages::closed(self);
-        kube_page::closed(self);
+        kube_page::reset(self);
     }
 
     /// A key while one of these is up: the toggles first, everything else to the open one. No
