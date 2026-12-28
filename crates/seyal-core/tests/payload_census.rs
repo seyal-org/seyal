@@ -834,6 +834,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         ],
     ),
     ("agents/drivers.rs", &["agent.prompt", "agent.cancel"]),
+    // Only the cfg(test) fan race gate waits here. Its channels never hold an action caller.
+    ("agents/team.rs", &[]),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet
