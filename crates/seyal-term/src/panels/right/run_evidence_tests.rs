@@ -31,7 +31,7 @@ fn timeline_context_and_critical_notes_have_reserved_nonselectable_geometry() {
             ..Default::default()
         });
         let layout = panel_layout(rect, &state);
-        let context_top = layout.list[1] - 75.0;
+        let context_top = layout.list[1] - context_height(state.run_evidence.as_ref().unwrap());
         assert!(layout.title[1] + layout.title[3] <= context_top + 0.01);
         assert_eq!(
             right_hit(&layout, [layout.list[0] + 4.0, context_top + 4.0], true),
@@ -69,7 +69,7 @@ fn task_view_keeps_omission_and_approval_failures_visible_beside_rows() {
             id: "t9".into(),
             status: "running".into(),
             delivery: "delivered".into(),
-            source: "result".into(),
+            source: "unavailable".into(),
             ..Default::default()
         }],
         task_count: Some(42),
@@ -91,7 +91,7 @@ fn task_view_keeps_omission_and_approval_failures_visible_beside_rows() {
         "Tasks",
         "lead · run-01234567",
         "Showing 1 of 42 task receipts",
-        "t9 · running · delivered · result",
+        "t9 · running · delivered · reply unavailable",
     ] {
         assert!(text.contains(&expected), "missing {expected:?}: {text:?}");
     }
@@ -101,4 +101,65 @@ fn task_view_keeps_omission_and_approval_failures_visible_beside_rows() {
             "missing {expected:?}: {text:?}"
         );
     }
+}
+
+#[test]
+fn short_context_only_reserves_lines_it_draws_and_shortens_no_git_copy() {
+    let mut state = PanelsState::new();
+    state.run_evidence = Some(RunEvidence {
+        view: RunView::Now,
+        run_id: "run-0123456789abcdef".into(),
+        agent: "lead".into(),
+        worktrees_known: true,
+        repo_count: Some(1),
+        ..Default::default()
+    });
+    let run = state.run_evidence.as_ref().unwrap();
+    assert_eq!(context_height(run), 30.0);
+    let layout = panel_layout([0.0, 0.0, 320.0, 560.0], &state);
+    let context_top = layout.list[1] - context_height(run);
+    assert_eq!(layout.list[1] - context_top, 30.0);
+    let mut scene = UiScene::default();
+    draw_right(
+        &mut scene,
+        [0.0, 0.0, 320.0, 560.0],
+        &state,
+        [0.0, 0.0],
+        colors(),
+    );
+    let text = texts(&scene);
+    assert_eq!(
+        text.iter().filter(|line| line.contains("K tasks")).count(),
+        1
+    );
+    assert!(
+        text.iter()
+            .any(|line| line.contains("T timeline · C changes · V reply"))
+    );
+    assert!(text.iter().any(|line| line.contains("No Git snapshot")));
+    assert!(
+        text.iter()
+            .any(|line| line.contains("1 repo location recorded"))
+    );
+
+    let mut state = PanelsState::new();
+    state.run_evidence = Some(RunEvidence {
+        view: RunView::Changes,
+        worktrees_known: true,
+        ..Default::default()
+    });
+    let mut scene = UiScene::default();
+    draw_right(
+        &mut scene,
+        [0.0, 0.0, 320.0, 560.0],
+        &state,
+        [0.0, 0.0],
+        colors(),
+    );
+    let text = texts(&scene);
+    assert!(
+        text.iter()
+            .any(|line| { line.contains("History remains.") }),
+        "{text:?}"
+    );
 }

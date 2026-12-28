@@ -153,8 +153,13 @@ pub(in crate::app) fn right_layout(rect: Rect, mode: RightMode, wanted: usize) -
 /// Activity surface even when the user's underlying panel mode is Changes.
 pub(in crate::app) fn panel_layout(rect: Rect, state: &PanelsState) -> RightLayout {
     let mut layout = right_layout(rect, state.content_mode(), state.list_len());
-    if state.run_evidence.is_some() && layout.mode == RightMode::Activity {
-        let reserve = kit::GROUP_HEIGHT - PAD + 75.0;
+    if let Some(run) = state
+        .run_evidence
+        .as_ref()
+        .filter(|_| layout.mode == RightMode::Activity)
+    {
+        let context_height = run_evidence::context_height(run);
+        let reserve = kit::GROUP_HEIGHT - PAD + context_height;
         layout.title = [
             layout.list[0],
             layout.list[1] - PAD,

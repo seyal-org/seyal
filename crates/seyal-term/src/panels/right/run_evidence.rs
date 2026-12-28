@@ -21,18 +21,18 @@ pub(super) fn draw(
         RunView::Changes => "Changes".into(),
         RunView::Tasks => "Tasks".into(),
     };
-    let hint: String = match run.view {
-        RunView::Now => "T timeline · K tasks".into(),
-        RunView::Reply => "V now".into(),
+    let hint: Option<&str> = match run.view {
+        RunView::Now => Some("K tasks"),
+        RunView::Reply => Some("N now"),
         RunView::Timeline => {
             if run.timeline_more {
-                "PgDn more".into()
+                Some("PgDn more")
             } else {
-                "T changes".into()
+                Some("T changes")
             }
         }
-        RunView::Changes => "R refresh".into(),
-        RunView::Tasks => "Enter · K review".into(),
+        RunView::Changes => Some("R refresh"),
+        RunView::Tasks => Some("Enter inspect"),
     };
     kit::section_header(
         scene,
@@ -48,7 +48,7 @@ pub(super) fn draw(
             RunView::Tasks => Some(run.task_count.unwrap_or(run.tasks.len()) + run.approvals.len()),
             _ => None,
         },
-        Some(&hint),
+        hint,
         kit::HeaderStyle::Group,
         colors,
     );
@@ -68,7 +68,8 @@ fn draw_run_context(
     run: &RunEvidence,
     colors: ChromeColors,
 ) {
-    let top = layout.list[1] - 75.0;
+    let height = context_height(run);
+    let top = layout.list[1] - height;
     let agent = if run.agent.is_empty() {
         "Run".into()
     } else {
@@ -80,7 +81,7 @@ fn draw_run_context(
     );
     text(
         scene,
-        [layout.list[0] + 2.0, top, layout.list[2] - 4.0, 15.0],
+        [layout.list[0] + 8.0, top, layout.list[2] - 16.0, 15.0],
         &identity,
         11.0,
         colors.muted,
@@ -90,15 +91,20 @@ fn draw_run_context(
         },
     );
     let keys = match run.view {
-        RunView::Now => "T timeline · K tasks",
-        RunView::Timeline => "T changes · V reply",
-        RunView::Tasks => "Enter task · K approval",
-        RunView::Changes => "R refresh",
-        RunView::Reply => "V now",
+        RunView::Now => "T timeline · C changes · V reply",
+        RunView::Timeline => "N now · K tasks · V reply",
+        RunView::Tasks => "N now · T timeline · C changes · V reply",
+        RunView::Changes => "N now · T timeline · K tasks · V reply",
+        RunView::Reply => "T timeline · C changes · K tasks",
     };
     text(
         scene,
-        [layout.list[0] + 2.0, top + 15.0, layout.list[2] - 4.0, 15.0],
+        [
+            layout.list[0] + 8.0,
+            top + 15.0,
+            layout.list[2] - 16.0,
+            15.0,
+        ],
         keys,
         10.5,
         colors.muted,
@@ -107,7 +113,35 @@ fn draw_run_context(
             ..TextStyle::default()
         },
     );
-    let notes = match run.view {
+    let notes = context_notes(run);
+    for (index, note) in notes.iter().enumerate() {
+        text(
+            scene,
+            [
+                layout.list[0] + 8.0,
+                top + 30.0 + index as f32 * CONTEXT_LINE_HEIGHT,
+                layout.list[2] - 16.0,
+                CONTEXT_LINE_HEIGHT,
+            ],
+            note,
+            10.5,
+            colors.muted,
+            TextStyle {
+                middle: true,
+                ..TextStyle::default()
+            },
+        );
+    }
+}
+
+const CONTEXT_LINE_HEIGHT: f32 = 15.0;
+
+pub(super) fn context_height(run: &RunEvidence) -> f32 {
+    2.0 * CONTEXT_LINE_HEIGHT + context_notes(run).len() as f32 * CONTEXT_LINE_HEIGHT
+}
+
+fn context_notes(run: &RunEvidence) -> Vec<String> {
+    match run.view {
         RunView::Timeline => {
             let mut notes = Vec::new();
             if run.timeline_error.is_some() {
@@ -146,24 +180,6 @@ fn draw_run_context(
             notes
         }
         _ => Vec::new(),
-    };
-    for (index, note) in notes.iter().take(3).enumerate() {
-        text(
-            scene,
-            [
-                layout.list[0] + 2.0,
-                top + 30.0 + index as f32 * 15.0,
-                layout.list[2] - 4.0,
-                15.0,
-            ],
-            note,
-            10.5,
-            colors.muted,
-            TextStyle {
-                middle: true,
-                ..TextStyle::default()
-            },
-        );
     }
 }
 
@@ -246,7 +262,7 @@ fn draw_now(
     }
     if run.worktrees_known {
         if run.worktrees == 0 {
-            rows.push("No Git repository recorded for this run".into());
+            rows.push("No Git snapshot recorded".into());
         } else {
             let path = std::path::Path::new(&run.path)
                 .file_name()
@@ -278,7 +294,7 @@ fn draw_now(
     }
     if let Some(count) = run.repo_count {
         rows.push(format!(
-            "{} repo{} recorded",
+            "{} repo location{} recorded",
             count,
             if count == 1 { "" } else { "s" }
         ));
@@ -478,7 +494,11 @@ fn task_label(task: &RunTask, selected_run_id: &str) -> String {
     let mut parts = vec![plain(&task.id, 24)];
     for value in [&task.status, &task.delivery, &task.source] {
         if known(value) {
-            parts.push(plain(value, 18));
+            parts.push(if value.eq_ignore_ascii_case("unavailable") {
+                "reply unavailable".into()
+            } else {
+                plain(value, 18)
+            });
         }
     }
     if let Some(child) = task
@@ -515,20 +535,7 @@ fn draw_unloaded_changes(
     } else if let Some(error) = &run.git_error {
         error.clone()
     } else if run.worktrees_known && run.worktrees == 0 {
-        if let Some(home) = &run.home_path {
-            format!(
-                "Core recorded a working location at {} but has no Git evidence for this run. History and tasks remain available.",
-                plain(
-                    std::path::Path::new(home)
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or(home),
-                    48
-                )
-            )
-        } else {
-            "Core has no Git evidence for this run. History and tasks remain available.".into()
-        }
+        "History remains.".into()
     } else if !run.worktrees_known {
         "Core did not return Git evidence metadata. History and tasks remain available.".into()
     } else {
