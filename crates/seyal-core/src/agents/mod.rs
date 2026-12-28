@@ -32,6 +32,7 @@ pub mod dispatch;
 mod handover;
 pub mod identify;
 pub mod integ;
+pub(crate) mod live_adoption;
 pub(crate) mod launch;
 pub(crate) mod lifecycle;
 pub mod manifest;
