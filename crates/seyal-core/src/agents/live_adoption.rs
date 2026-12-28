@@ -59,11 +59,15 @@ pub(crate) fn snapshot_for_sessions(
         return Err(err("handoff_failed", "invalid offered session identities"));
     }
 
+    let report_dir = rt.st.dir.as_deref().map(|dir| dir.join(super::REPORT_DIR));
     let candidates = {
         let agents = rt.agents.locked();
         let inner = rt.ext.inner.locked();
         let mut candidates = Vec::new();
-        for agent in agents.values().filter(|agent| offered.contains(agent.session.as_str())) {
+        for agent in agents
+            .values()
+            .filter(|agent| offered.contains(agent.session.as_str()))
+        {
             if agent.discovered_pgid.is_some() || agent.lifetime != Lifetime::Persistent {
                 return Err(err(
                     "handoff_failed",
@@ -76,6 +80,7 @@ pub(crate) fn snapshot_for_sessions(
                 .filter(|per| per.session == agent.session)
                 .ok_or_else(|| err("handoff_failed", "agent report identity is unavailable"))?;
             if per.holder.is_some()
+                || per.private
                 || per.token.len() != 32
                 || !per.token.bytes().all(|b| b.is_ascii_hexdigit())
                 || per.report_path.is_none()
@@ -83,7 +88,19 @@ pub(crate) fn snapshot_for_sessions(
             {
                 return Err(err(
                     "handoff_failed",
-                    "agent report identity is held or incomplete",
+                    "agent report identity is private, held or incomplete",
+                ));
+            }
+            let directory = report_dir
+                .as_ref()
+                .ok_or_else(|| err("handoff_failed", "agent report directory is unavailable"))?;
+            let prefix = format!("{}-{}", agent.name, &per.token[..8]);
+            if per.report_path.as_ref() != Some(&directory.join(format!("{prefix}.rep")))
+                || per.control_path.as_ref() != Some(&directory.join(format!("{prefix}.ctl")))
+            {
+                return Err(err(
+                    "handoff_failed",
+                    "agent report channel cannot be re-created safely",
                 ));
             }
             let child_pid = per
@@ -186,6 +203,7 @@ pub(crate) fn snapshot_for_sessions(
             }) && inner.per.get(&name).is_some_and(|per| {
                 per.session == session
                     && per.holder.is_none()
+                    && !per.private
                     && per.child_pid == Some(child_pid)
                     && per.token == agent_token
                     && per.report_seq == report_seq
@@ -239,7 +257,10 @@ pub(crate) fn restore_for_accepted_sessions(
 ) -> Result<(), ErrorBody> {
     let accepted: HashSet<&str> = accepted_sessions.iter().map(String::as_str).collect();
     if accepted.len() != accepted_sessions.len() {
-        return Err(err("handoff_failed", "duplicate accepted session identities"));
+        return Err(err(
+            "handoff_failed",
+            "duplicate accepted session identities",
+        ));
     }
     let mut names = HashSet::new();
     let mut sessions = HashSet::new();
@@ -275,10 +296,17 @@ pub(crate) fn restore_for_accepted_sessions(
             .map(|dir| dir.join(super::REPORT_DIR))
             .ok_or_else(|| err("handoff_failed", "agent report directory is unavailable"))?;
         if !crate::platform::private_dir_ok(&report_dir) {
-            return Err(err("handoff_failed", "agent report directory is not private"));
+            return Err(err(
+                "handoff_failed",
+                "agent report directory is not private",
+            ));
         }
         let prefix = format!("{}-{}", record.name, &record.agent_token[..8]);
-        restored.push((record, report_dir.join(format!("{prefix}.rep")), report_dir.join(format!("{prefix}.ctl"))));
+        restored.push((
+            record,
+            report_dir.join(format!("{prefix}.rep")),
+            report_dir.join(format!("{prefix}.ctl")),
+        ));
     }
 
     let now = Instant::now();
@@ -295,7 +323,10 @@ pub(crate) fn restore_for_accepted_sessions(
     if restored.iter().any(|(record, _, _)| {
         agents.contains_key(&record.name) || inner.per.contains_key(&record.name)
     }) {
-        return Err(err("handoff_failed", "agent name became occupied during adoption"));
+        return Err(err(
+            "handoff_failed",
+            "agent name became occupied during adoption",
+        ));
     }
     for (record, report_path, control_path) in restored {
         let name = record.name.clone();
@@ -413,13 +444,10 @@ mod tests {
 
     impl TestDir {
         fn new() -> Self {
-            static NEXT: std::sync::atomic::AtomicU64 =
-                std::sync::atomic::AtomicU64::new(0);
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
             let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "seyal-agent-adoption-{}-{id}",
-                std::process::id()
-            ));
+            let path = std::env::temp_dir()
+                .join(format!("seyal-agent-adoption-{}-{id}", std::process::id()));
             std::fs::create_dir(&path).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
             Self(path)
@@ -483,7 +511,8 @@ mod tests {
 
     #[test]
     fn snapshot_carries_only_an_explicit_worker_at_observed_idle() {
-        let rt = Runtime::new();
+        let root = TestDir::new();
+        let rt = Runtime::with_state(Some(root.0.join("layout.json")));
         let started = rt
             .call(
                 "agent.start",
@@ -509,6 +538,12 @@ mod tests {
         assert!(encoded["agents"][0]["agent_token"].as_str().is_some());
         let decoded: LiveAgentAdoption = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded.agents.len(), 1);
+        rt.x_per("adopted", &session, |per| per.private = true);
+        assert!(snapshot_for_sessions(&rt, std::slice::from_ref(&session)).is_err());
+        rt.x_per("adopted", &session, |per| per.private = false);
+        rt.call("agent.rename", json!({"agent":"adopted", "to":"renamed"}))
+            .unwrap();
+        assert!(snapshot_for_sessions(&rt, std::slice::from_ref(&session)).is_err());
     }
 
     #[test]

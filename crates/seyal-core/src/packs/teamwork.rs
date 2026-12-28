@@ -277,6 +277,7 @@ impl PackHooks for TeamworkPack {
         });
         let unread = state.mail.values().flatten().any(|mail| !mail.seen);
         if unfinished
+            || state.bare_deliveries != 0
             || live_fan
             || unread
             || self.pump.load(Ordering::Acquire)

@@ -157,6 +157,8 @@ pub(crate) struct TeamState {
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
     pub next_task: u64,
+    /// Startup prompts and notices queued outside a managed task.
+    pub bare_deliveries: usize,
     pub orch: task::OrchState,
     pub fans: HashMap<String, Fan>,
     /// IDs being admitted by `fan.start`, before worktree creation begins.

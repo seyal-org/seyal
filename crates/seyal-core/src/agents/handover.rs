@@ -20,6 +20,16 @@ use super::{
 };
 use crate::runtime::{CallResult, Runtime, err};
 
+struct BareDelivery(std::sync::Weak<Runtime>);
+
+impl Drop for BareDelivery {
+    fn drop(&mut self) {
+        if let Some(rt) = self.0.upgrade() {
+            rt.x_team(|state| state.bare_deliveries -= 1);
+        }
+    }
+}
+
 impl Runtime {
     pub(crate) fn handover_call(self: &Arc<Self>, m: &str, p: &Value) -> Option<CallResult> {
         Some(match m {
@@ -159,9 +169,14 @@ impl Runtime {
         secs: u64,
     ) {
         let weak = Arc::downgrade(self);
+        let bare_delivery = task.is_none().then(|| {
+            self.x_team(|state| state.bare_deliveries += 1);
+            BareDelivery(weak.clone())
+        });
         let grant = Self::grant_token();
         let (agent, session, text) = (agent.to_string(), session.to_string(), text.to_string());
         self.life.spawn("seyal-handover", move |life| {
+            let _bare_delivery = bare_delivery;
             let end = std::time::Instant::now() + Duration::from_secs(secs);
             // A task that is cancelled, past its deadline or otherwise ended is never delivered:
             // the status is read and claimed under one lock, right before the text is written.
