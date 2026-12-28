@@ -14,13 +14,20 @@ use super::{
 use crate::{runs_io, runtime::Runtime};
 
 fn record_holds_writer(record: &Value) -> bool {
+    if record["close_pending"].is_object() {
+        return true;
+    }
     let release_matches = record["writer_release"]["confirmed"] == true
         && record["writer_release"]["session"] == record["child_session"]
         && record["writer_release"]["run_id"] == record["run_id"]
         && record["writer_release"]["submission"] == record["submission"];
-    if release_matches { return false; }
-    if matches!(record["status"].as_str(), Some("done" | "dependency_failed"))
-        && record["admission_pending"] != true
+    if release_matches {
+        return false;
+    }
+    if matches!(
+        record["status"].as_str(),
+        Some("done" | "dependency_failed")
+    ) && record["admission_pending"] != true
         && record["delivery"] != "uncertain"
         && record["launch_claimed"] != true
     {
@@ -49,7 +56,9 @@ fn record_holds_writer(record: &Value) -> bool {
 fn apply_writer_release(record: &mut Value, release: &WriterRelease) -> bool {
     match release {
         WriterRelease::CancelledLaunch => {
-            if record["status"] != "cancelled" || record["launch_claimed"] != true { return false; }
+            if record["status"] != "cancelled" || record["launch_claimed"] != true {
+                return false;
+            }
             record["delivery"] = json!("not_sent");
             record["admission_pending"] = json!(false);
             record["writer_held"] = json!(false);
@@ -57,14 +66,53 @@ fn apply_writer_release(record: &mut Value, release: &WriterRelease) -> bool {
             record["cancel"]["why"] = json!("launch cleanup was confirmed");
             true
         }
-        WriterRelease::ConfirmedProviderStop { session, run_id, submission } => {
-            if record["child_session"] != *session || record["run_id"] != *run_id
-                || record["submission"] != *submission || record["admission_pending"] == true
+        WriterRelease::ConfirmedProviderStop {
+            session,
+            run_id,
+            submission,
+        } => {
+            if record["child_session"] != *session
+                || record["run_id"] != *run_id
+                || record["submission"] != *submission
+                || record["admission_pending"] == true
                 || record["launch_claimed"] == true
-            { return false; }
-            let receipt = json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission});
+            {
+                return false;
+            }
+            let receipt =
+                json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission});
             record["writer_held"] = json!(false);
             record["writer_release"] = receipt;
+            true
+        }
+        WriterRelease::AgentClosed { role, session } => {
+            if record["close_pending"]["session"] != *session
+                || record["close_pending"]["role"] != *role
+                || !matches!(role.as_str(), "child" | "parent")
+            {
+                return false;
+            }
+            let child = role == "child";
+            let closed_session = if child {
+                &record["child_session"]
+            } else {
+                &record["parent_session"]
+            };
+            if closed_session != session {
+                return false;
+            }
+            if record["status"] == "suspended" {
+                record["status"] = json!("orphaned");
+            } else if !is_terminal(record["status"].as_str().unwrap_or("")) {
+                record["status"] = json!(if child { "orphaned" } else { "parent_closed" });
+            }
+            let no_effect = matches!(record["delivery"].as_str(), Some("queued" | "waiting"));
+            if no_effect {
+                record["delivery"] = json!(if child { "agent_gone" } else { "refused" });
+                record["writer_held"] = json!(false);
+            }
+            record["close_pending"] = Value::Null;
+            record["close_receipt"] = json!({"role":role,"session":session,"run_id":record["run_id"],"submission":record["submission"],"no_effect":no_effect});
             true
         }
     }
@@ -90,7 +138,15 @@ pub(crate) enum TaskStoreOperation {
 
 enum WriterRelease {
     CancelledLaunch,
-    ConfirmedProviderStop { session: String, run_id: String, submission: u64 },
+    ConfirmedProviderStop {
+        session: String,
+        run_id: String,
+        submission: u64,
+    },
+    AgentClosed {
+        role: String,
+        session: String,
+    },
 }
 
 #[derive(Debug)]
@@ -567,6 +623,8 @@ impl Runtime {
                 "writer_held": super::task_table::writer_held(id, t),
                 "launch_claimed": e.launch_claimed,
                 "writer_release": e.writer_release,
+                "close_pending": e.close_pending,
+                "close_receipt": e.close_receipt,
                 "admission_pending": e.admission_pending,
                 "cancel": e.cancel,
                 "root": e.root, "kind": t.kind, "run_id": e.run_id,
@@ -611,14 +669,44 @@ impl Runtime {
         submission: u64,
     ) -> bool {
         self.pack_state("teamwork") == crate::packs::PackState::On
-            && self.persist_task_projection_checked(
-                id,
-                Some(WriterRelease::ConfirmedProviderStop {
-                    session: session.into(),
-                    run_id: run_id.into(),
-                    submission,
-                }),
-            ).is_ok()
+            && self
+                .persist_task_projection_checked(
+                    id,
+                    Some(WriterRelease::ConfirmedProviderStop {
+                        session: session.into(),
+                        run_id: run_id.into(),
+                        submission,
+                    }),
+                )
+                .is_ok()
+    }
+
+    pub(crate) fn finalize_agent_closed_task(&self, id: &str, session: &str) -> bool {
+        let role = self.x_team(|team| {
+            let pending = team.tasks.get(id)?.ext.as_ref()?.close_pending.as_ref()?;
+            if pending["session"] != session {
+                return None;
+            }
+            pending["role"].as_str().map(str::to_owned)
+        });
+        let Some(role) = role else { return false };
+        self.persist_task_projection_checked(
+            id,
+            Some(WriterRelease::AgentClosed {
+                role,
+                session: session.to_owned(),
+            }),
+        )
+        .is_ok()
+    }
+
+    pub(crate) fn finalize_pending_task_close(&self, id: &str) -> bool {
+        let session = self.x_team(|team| {
+            team.tasks.get(id)?.ext.as_ref()?.close_pending.as_ref()?["session"]
+                .as_str()
+                .map(str::to_owned)
+        });
+        session.is_some_and(|session| self.finalize_agent_closed_task(id, &session))
     }
 
     fn persist_task_projection_checked(
@@ -632,7 +720,9 @@ impl Runtime {
                 self.run_task_receipt(&record);
                 self.mark_request_reserved(&record);
             }
-            if let Some(release) = writer_release.as_ref() { self.commit_writer_release_in_memory(id, release); }
+            if let Some(release) = writer_release.as_ref() {
+                self.commit_writer_release_in_memory(id, release);
+            }
             return Ok(());
         }
         // Only the runtime that owns the state directory writes to it.
@@ -644,7 +734,9 @@ impl Runtime {
                 self.run_task_receipt(&record);
                 self.mark_request_reserved(&record);
             }
-            if let Some(release) = writer_release.as_ref() { self.commit_writer_release_in_memory(id, release); }
+            if let Some(release) = writer_release.as_ref() {
+                self.commit_writer_release_in_memory(id, release);
+            }
             return Ok(());
         };
         if self.x_team(|i| !i.tasks.get(id).is_some_and(|t| t.ext.is_some())) {
@@ -689,7 +781,10 @@ impl Runtime {
             };
             if let Some(release) = writer_release.as_ref() {
                 if !apply_writer_release(&mut record, release) {
-                    return Err(TaskStoreError::new(TaskStoreOperation::Inspect, Some("writer release identity changed".into())));
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::Inspect,
+                        Some("writer release identity changed".into()),
+                    ));
                 }
             }
             if let Some(object) = record.as_object_mut() {
@@ -790,6 +885,24 @@ impl Runtime {
                     {
                         ext.writer_held = Some(false);
                         ext.writer_release = Some(json!({"confirmed":true,"session":session,"run_id":run_id,"submission":submission}));
+                    }
+                    WriterRelease::AgentClosed { role, session }
+                        if ext.close_pending.as_ref().is_some_and(|pending| pending["role"] == *role && pending["session"] == *session) =>
+                    {
+                        let child = role == "child";
+                        if task.status == "suspended" {
+                            task.status = "orphaned".into();
+                        } else if !is_terminal(&task.status) {
+                            task.status = if child { "orphaned" } else { "parent_closed" }.into();
+                        }
+                        let no_effect = matches!(task.delivery.as_str(), "queued" | "waiting");
+                        if no_effect {
+                            task.delivery = if child { "agent_gone" } else { "refused" }.into();
+                            ext.writer_held = Some(false);
+                        }
+                        ext.finished = true;
+                        ext.close_pending = None;
+                        ext.close_receipt = Some(json!({"role":role,"session":session,"run_id":ext.run_id,"submission":ext.submission,"no_effect":no_effect}));
                     }
                     _ => {}
                 }
@@ -921,8 +1034,9 @@ impl Runtime {
                     Err(_) => continue,
                 };
                 i.next_task = i.next_task.max(n);
+                let close_pending = r["close_pending"].as_object().is_some();
                 let was = r["status"].as_str().unwrap_or("orphaned");
-                let status = if is_terminal(was) { was } else { "orphaned" };
+                let status = if close_pending || is_terminal(was) { was } else { "orphaned" };
                 let mut ext = TaskExt {
                     after: r["after"].as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect()).unwrap_or_default(),
                     thread: r["thread"].as_str().map(String::from),
@@ -934,6 +1048,8 @@ impl Runtime {
                     access_read: r["access_read"] == true,
                     writer_held: Some(record_holds_writer(r)),
                     writer_release: r["writer_release"].as_object().map(|_| r["writer_release"].clone()),
+                    close_pending: close_pending.then(|| r["close_pending"].clone()),
+                    close_receipt: r["close_receipt"].as_object().map(|_| r["close_receipt"].clone()),
                     admission_pending: r["admission_pending"] == true,
                     cancel: r["cancel"].as_object().map(|_| r["cancel"].clone()),
                     root: r["root"].as_str().unwrap_or("").into(),
@@ -957,20 +1073,42 @@ impl Runtime {
                     Task {
                         parent: r["parent"].as_str().unwrap_or("").into(),
                         child: r["child"].as_str().unwrap_or("").into(),
-                        parent_session: String::new(),
+                        parent_session: if close_pending {
+                            r["parent_session"].as_str().unwrap_or("").into()
+                        } else {
+                            String::new()
+                        },
                         child_session: r["child_session"].as_str().unwrap_or("").into(),
                         depth: r["depth"].as_u64().unwrap_or(1) as usize,
                         status: status.into(),
                         result: r["result"]["text"].as_str().map(|t| (t.to_string(), r["result"]["at_ms"].as_u64().unwrap_or(0))),
                         created_ms: r["created_ms"].as_u64().unwrap_or(0),
                         summary: r["summary"].as_str().unwrap_or("").into(),
-                        delivery: "restored".into(),
+                        delivery: if close_pending {
+                            r["delivery"].as_str().unwrap_or("uncertain").into()
+                        } else {
+                            "restored".into()
+                        },
                         kind: super::task_shape::Shape::from_label(r["kind"].as_str().unwrap_or("task")),
                         ext: Some(Box::new(ext)),
                     },
                 );
             }
         });
+        let pending_closes = self.x_team(|team| {
+            team.tasks
+                .iter()
+                .filter(|(_, task)| {
+                    task.ext
+                        .as_ref()
+                        .is_some_and(|ext| ext.close_pending.is_some())
+                })
+                .map(|(id, _)| id.clone())
+                .collect::<Vec<_>>()
+        });
+        for id in pending_closes {
+            let _ = self.finalize_pending_task_close(&id);
+        }
         for id in revived {
             self.persist_task(&id);
         }
@@ -978,559 +1116,5 @@ impl Runtime {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compaction_keeps_every_unfinished_record_and_the_newest_finished_within_a_bound() {
-        let dir = std::env::temp_dir().join(format!("tasks-compact-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let file = dir.join("tasks.jsonl");
-        let big = "x".repeat(8000);
-        let mut body = String::new();
-        for n in 1..=300u32 {
-            let status = if n == 3 || n == 7 { "running" } else { "done" };
-            body.push_str(&format!(
-                "{}\n",
-                json!({"id": format!("t{n}"), "status": status, "result": {"text": big, "at_ms": 1}})
-            ));
-        }
-        // An older record of the same task is superseded, not kept.
-        body.push_str(&format!(
-            "{}\n",
-            json!({"id": "t3", "status": "running", "summary": "newer"})
-        ));
-        body.push_str(&format!(
-            "{}\n",
-            json!({"id":"t301", "status":"cancelled", "delivery":"delivered", "writer_held":true, "cancel":{"confirmed":false}, "result":{"text":big,"at_ms":1}})
-        ));
-        body.push_str(&format!(
-            "{}\n",
-            json!({"id":"t302", "status":"cancelled", "delivery":"delivered", "result":{"text":big,"at_ms":1}})
-        ));
-        std::fs::write(&file, body).unwrap();
-        Runtime::compact_tasks(&file).unwrap();
-        let kept = Runtime::read_task_records(&file);
-        let ids: Vec<&str> = kept.iter().filter_map(|r| r["id"].as_str()).collect();
-        assert!(
-            ids.contains(&"t3") && ids.contains(&"t7"),
-            "unfinished records are never dropped: {ids:?}"
-        );
-        assert!(ids.contains(&"t300"), "the newest finished is kept");
-        assert!(
-            ids.contains(&"t301"),
-            "an unresolved terminal writer is kept"
-        );
-        assert!(
-            ids.contains(&"t302"),
-            "legacy terminal writer state is unknown and kept"
-        );
-        assert!(!ids.contains(&"t1"), "the oldest finished went");
-        assert!(std::fs::metadata(&file).unwrap().len() <= MAX_TASK_FILE / 2 + 16 * 1024);
-        assert_eq!(kept.iter().filter(|r| r["id"] == "t3").count(), 1);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    fn put_task(rt: &Arc<Runtime>, id: &str, status: &str) {
-        rt.x_team(|i| {
-            if let Some(number) = id
-                .strip_prefix('t')
-                .and_then(|digits| digits.parse::<u64>().ok())
-            {
-                i.next_task = i.next_task.max(number);
-            }
-            i.tasks.insert(
-                id.into(),
-                Task {
-                    parent: "boss".into(),
-                    child: "w".into(),
-                    parent_session: String::new(),
-                    child_session: String::new(),
-                    depth: 1,
-                    status: status.into(),
-                    result: None,
-                    created_ms: 1,
-                    summary: id.into(),
-                    delivery: "queued".into(),
-                    kind: "task",
-                    ext: Some(Box::default()),
-                },
-            );
-        });
-    }
-
-    #[test]
-    fn a_runtime_that_lost_the_directory_in_a_handoff_never_writes_tasks_and_a_retake_catches_up() {
-        let dir = crate::test_support::unique_dir("tasks-lost");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        let file = dir.join("runs").join("tasks.jsonl");
-        put_task(&rt, "t1", "running");
-        rt.persist_task("t1");
-        let first = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(first.lines().count(), 2);
-        let rows = first
-            .lines()
-            .map(|line| serde_json::from_str::<Value>(line).unwrap())
-            .collect::<Vec<_>>();
-        assert_eq!(rows.iter().filter(|row| row["id"] == "t1").count(), 1);
-        assert_eq!(
-            rows.iter()
-                .find(|row| row["kind"] == "task_sequence")
-                .unwrap()["high_water"],
-            1
-        );
-        // A handoff starts, a successor takes the directory and writes its own record.
-        rt.release_state_lock();
-        let claim = crate::statelock::acquire(&dir).unwrap();
-        std::fs::write(&file, "{\"id\":\"t9\",\"status\":\"running\"}\n").unwrap();
-        let theirs = std::fs::read_to_string(&file).unwrap();
-        rt.retake_state_lock();
-        assert!(!rt.owns_state_dir(), "the lost directory is not ours");
-        put_task(&rt, "t2", "running");
-        rt.persist_task("t1");
-        rt.persist_task("t2");
-        assert_eq!(
-            std::fs::read_to_string(&file).unwrap(),
-            theirs,
-            "the successor's file is untouched"
-        );
-        // Free again: the retake writes what changed meanwhile.
-        drop(claim);
-        rt.retake_state_lock();
-        assert!(rt.owns_state_dir());
-        let ids: Vec<String> = Runtime::read_task_records(&file)
-            .iter()
-            .filter_map(|r| r["id"].as_str().map(String::from))
-            .collect();
-        assert!(
-            ids.contains(&"t1".into()) && ids.contains(&"t2".into()),
-            "{ids:?}"
-        );
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn restart_preserves_unconfirmed_writer_hold_and_cancel_receipt() {
-        let dir = crate::test_support::unique_dir("tasks-writer-restore");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        put_task(&rt, "t1", "cancelled");
-        rt.x_team(|i| {
-            let task = i.tasks.get_mut("t1").unwrap();
-            task.delivery = "delivered".into();
-            task.child_session = "historical-session".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.writer_held = Some(true);
-            ext.cancel = Some(json!({"confirmed":false,"submission":4}));
-            ext.run_id = Some("0123456789abcdef0123456789abcdef".into());
-            ext.submission = Some(4);
-            ext.directory_identity = Some((12, 34));
-            ext.folder_identity = Some((12, 56));
-        });
-        rt.persist_task("t1");
-        drop(rt);
-
-        let restored = Runtime::try_with_state(Some(state.clone())).unwrap();
-        restored.restore_tasks();
-        restored.x_team(|i| {
-            let task = &i.tasks["t1"];
-            let ext = task.ext.as_ref().unwrap();
-            assert!(super::super::task_table::writer_held("t1", task));
-            assert_eq!(ext.cancel.as_ref().unwrap()["confirmed"], false);
-            assert_eq!(
-                ext.run_id.as_deref(),
-                Some("0123456789abcdef0123456789abcdef")
-            );
-            assert_eq!(ext.submission, Some(4));
-            assert_eq!(task.child_session, "historical-session");
-            assert_eq!(ext.directory_identity, Some((12, 34)));
-            assert_eq!(ext.folder_identity, Some((12, 56)));
-            assert!(ext.finished, "restore may finish notification work only");
-        });
-        drop(restored);
-
-        let stopped = Runtime::try_with_state(Some(state.clone())).unwrap();
-        stopped.restore_tasks();
-        stopped.x_team(|i| i.agent_cancelled("historical-session", "t1", true));
-        stopped.persist_task("t1");
-        drop(stopped);
-
-        let settled = Runtime::try_with_state(Some(state)).unwrap();
-        settled.restore_tasks();
-        settled.x_team(|i| {
-            let task = &i.tasks["t1"];
-            assert!(!super::super::task_table::writer_held("t1", task));
-            let receipt = &task.ext.as_ref().unwrap().cancel;
-            assert_eq!(receipt.as_ref().unwrap()["confirmed"], true);
-            assert_eq!(receipt.as_ref().unwrap()["session"], "historical-session");
-        });
-        drop(settled);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn confirmed_launch_cleanup_projects_writer_release_before_clearing_the_fence() {
-        let dir = crate::test_support::unique_dir("tasks-launch-release");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        put_task(&rt, "t1", "cancelled");
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.delivery = "uncertain".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.launch_claimed = true;
-            ext.admission_pending = true;
-            ext.writer_held = Some(true);
-            ext.cancel = Some(json!({"confirmed":false}));
-        });
-        assert!(rt.persist_cancelled_launch_release("t1").is_ok());
-        rt.x_team(|team| {
-            let task = &team.tasks["t1"];
-            let ext = task.ext.as_ref().unwrap();
-            assert_eq!(task.delivery, "not_sent");
-            assert!(!ext.launch_claimed);
-            assert!(!ext.admission_pending);
-            assert_eq!(ext.writer_held, Some(false));
-            assert_eq!(ext.cancel.as_ref().unwrap()["confirmed"], true);
-        });
-        let file = rt.tasks_file().unwrap();
-        let record = Runtime::read_task_records(&file)
-            .into_iter()
-            .find(|record| record["id"] == "t1")
-            .unwrap();
-        assert_eq!(record["writer_held"], false);
-        assert!(record.get("launch_claimed").is_none());
-        drop(rt);
-
-        let restored = Runtime::try_with_state(Some(state)).unwrap();
-        restored.restore_tasks();
-        restored.x_team(|team| {
-            let task = &team.tasks["t1"];
-            assert!(!super::super::task_table::writer_held("t1", task));
-        });
-        drop(restored);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn failed_launch_release_persistence_keeps_the_in_memory_writer_fence() {
-        let dir = crate::test_support::unique_dir("tasks-launch-release-fail");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state)).unwrap();
-        put_task(&rt, "t1", "cancelled");
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.delivery = "uncertain".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.launch_claimed = true;
-            ext.admission_pending = true;
-            ext.writer_held = Some(true);
-            ext.cancel = Some(json!({"confirmed":false}));
-        });
-        let file = rt.tasks_file().unwrap();
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let target = dir.join("target.jsonl");
-        std::fs::write(&target, "").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, &file).unwrap();
-        assert!(rt.persist_cancelled_launch_release("t1").is_err());
-        rt.x_team(|team| {
-            let task = &team.tasks["t1"];
-            let ext = task.ext.as_ref().unwrap();
-            assert!(ext.launch_claimed);
-            assert!(ext.admission_pending);
-            assert_eq!(ext.writer_held, Some(true));
-            assert!(super::super::task_table::writer_held("t1", task));
-            assert_eq!(ext.cancel.as_ref().unwrap()["confirmed"], false);
-        });
-        drop(rt);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn terminal_done_records_normalize_stale_legacy_writer_bits_only_without_pending_admission() {
-        let done = json!({"id":"t1","status":"done","delivery":"delivered","writer_held":true,"admission_pending":false});
-        let failed = json!({"id":"t2","status":"dependency_failed","delivery":"not_sent","writer_held":true,"admission_pending":false});
-        let pending = json!({"id":"t3","status":"done","delivery":"delivered","writer_held":true,"admission_pending":true});
-        let uncertain = json!({"id":"t4","status":"done","delivery":"uncertain","writer_held":true,"admission_pending":false});
-        assert!(!record_holds_writer(&done));
-        assert!(!record_holds_writer(&failed));
-        assert!(record_holds_writer(&pending));
-        assert!(record_holds_writer(&uncertain));
-    }
-
-    #[test]
-    fn ordinary_done_snapshot_uses_live_writer_rule_in_journal_and_restore() {
-        let dir = crate::test_support::unique_dir("tasks-done-writer");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        put_task(&rt, "t1", "done");
-        rt.x_team(|team| team.tasks.get_mut("t1").unwrap().ext.as_mut().unwrap().writer_held = Some(true));
-        assert!(!rt.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
-        rt.persist_task("t1");
-        let row = Runtime::read_task_records(&rt.tasks_file().unwrap())
-            .into_iter().find(|row| row["id"] == "t1").unwrap();
-        assert_eq!(row["writer_held"], false);
-        drop(rt);
-
-        let restored = Runtime::try_with_state(Some(state)).unwrap();
-        restored.restore_tasks();
-        assert!(!restored.x_team(|team| super::super::task_table::writer_held("t1", &team.tasks["t1"])));
-        drop(restored);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn exact_provider_stop_releases_failed_writer_without_rewriting_its_status() {
-        let dir = crate::test_support::unique_dir("tasks-provider-stop");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        put_task(&rt, "t1", "failed");
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.child_session = "session-1".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.run_id = Some("run-1".into());
-            ext.submission = Some(9);
-            ext.writer_held = Some(true);
-        });
-        rt.persist_task("t1");
-        assert!(!rt.release_task_writer_after_provider_stop("t1", "session-old", "run-1", 9));
-        assert!(rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
-        rt.x_team(|team| {
-            let task = &team.tasks["t1"];
-            let ext = task.ext.as_ref().unwrap();
-            assert_eq!(task.status, "failed");
-            assert_eq!(ext.writer_held, Some(false));
-            assert_eq!(ext.writer_release.as_ref().unwrap()["session"], "session-1");
-            assert!(!super::super::task_table::writer_held("t1", task));
-        });
-        drop(rt);
-        let restored = Runtime::try_with_state(Some(state)).unwrap();
-        restored.restore_tasks();
-        restored.x_team(|team| {
-            let task = &team.tasks["t1"];
-            assert_eq!(task.status, "failed");
-            assert!(!super::super::task_table::writer_held("t1", task));
-        });
-        drop(restored);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn failed_exact_provider_stop_persistence_keeps_failed_writer_held() {
-        let dir = crate::test_support::unique_dir("tasks-provider-stop-fail");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state)).unwrap();
-        put_task(&rt, "t1", "failed");
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.child_session = "session-1".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.run_id = Some("run-1".into());
-            ext.submission = Some(9);
-            ext.writer_held = Some(true);
-        });
-        let file = rt.tasks_file().unwrap();
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        let target = dir.join("target.jsonl");
-        std::fs::write(&target, "").unwrap();
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&target, &file).unwrap();
-        assert!(!rt.release_task_writer_after_provider_stop("t1", "session-1", "run-1", 9));
-        rt.x_team(|team| {
-            let task = &team.tasks["t1"];
-            assert_eq!(task.status, "failed");
-            assert_eq!(task.ext.as_ref().unwrap().writer_release, None);
-            assert!(super::super::task_table::writer_held("t1", task));
-        });
-        drop(rt);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn exact_child_close_persists_terminal_writer_settlement() {
-        let dir = crate::test_support::unique_dir("tasks-terminal-close");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        put_task(&rt, "t1", "cancelled");
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.delivery = "delivered".into();
-            task.child = "reused-worker".into();
-            task.child_session = "old-session".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.writer_held = Some(true);
-            ext.run_id = Some("0123456789abcdef0123456789abcdef".into());
-            ext.cancel = Some(json!({"confirmed":false,"submission":7}));
-        });
-        rt.persist_task("t1");
-        let ended = rt.x_team(|team| team.agent_closed("reused-worker", "old-session"));
-        assert!(ended.persist_tasks.iter().any(|id| id == "t1"));
-        for id in &ended.persist_tasks {
-            rt.persist_task(id);
-        }
-        drop(rt);
-
-        let restored = Runtime::try_with_state(Some(state)).unwrap();
-        restored.restore_tasks();
-        restored.x_team(|team| {
-            let task = &team.tasks["t1"];
-            assert!(!super::super::task_table::writer_held("t1", task));
-            assert_eq!(
-                task.ext.as_ref().unwrap().cancel.as_ref().unwrap()["confirmed"],
-                true
-            );
-            assert_eq!(task.child_session, "old-session");
-        });
-        drop(restored);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn request_tombstones_outlive_over_a_thousand_compacted_task_bodies() {
-        let dir = crate::test_support::unique_dir("request-tombstones");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        let file = dir.join("runs/tasks.jsonl");
-        let scope = format!("v2:{}", "a".repeat(64));
-        let fingerprint = "b".repeat(64);
-        let mut rows = String::new();
-        for n in 1..=1200 {
-            let record = json!({
-                "id":format!("t{n}"),
-                "status":"done",
-                "delivery":"delivered",
-                "request_id":format!("request-{n:04}"),
-                "request_scope":scope,
-                "request_fingerprint":fingerprint,
-                "summary":format!("task body {n}")
-            });
-            rows.push_str(&format!("{record}\n"));
-            rows.push_str(&format!(
-                "{}\n",
-                Runtime::task_request_tombstone(&record).unwrap()
-            ));
-        }
-        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
-        std::fs::write(&file, rows).unwrap();
-        Runtime::compact_tasks(&file).unwrap();
-        let compacted = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(Runtime::request_tombstones(&file).unwrap().len(), 1200);
-        assert!(!compacted.contains("request-0001"));
-        let _ = rt.shutdown(std::time::Duration::from_secs(2));
-        drop(rt);
-
-        let restarted = Runtime::try_with_state(Some(state)).unwrap();
-        restarted.restore_tasks();
-        restarted.x_team(|team| {
-            assert_eq!(team.request_receipts.len(), 1200);
-            let key = task_request_key(&scope, "request-0001");
-            assert_eq!(team.request_receipts[&key].task_id, "t1");
-            assert_eq!(team.request_receipts[&key].outcome, "reserved");
-            assert_eq!(team.tasks.len(), 128);
-        });
-        drop(restarted);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn privacy_erase_rewrites_task_journal_to_opaque_receipts() {
-        let dir = crate::test_support::unique_dir("task-erase");
-        let state = dir.join("state.json");
-        let rt = Runtime::try_with_state(Some(state.clone())).unwrap();
-        put_task(&rt, "t1", "done");
-        let key = "a".repeat(64);
-        rt.x_team(|team| {
-            let task = team.tasks.get_mut("t1").unwrap();
-            task.summary = "private task body".into();
-            let ext = task.ext.as_mut().unwrap();
-            ext.request_id = Some("private request key".into());
-            ext.request_scope = Some(format!("v2:{}", "b".repeat(64)));
-            ext.request_fingerprint = Some("c".repeat(64));
-            team.request_receipts.insert(
-                key.clone(),
-                RequestReceipt {
-                    fingerprint: "c".repeat(64),
-                    task_id: "t1".into(),
-                    outcome: "reserved".into(),
-                    erased: false,
-                },
-            );
-        });
-        rt.persist_task("t1");
-        rt.erase_task_bodies_preserving_requests().unwrap();
-        let file = dir.join("runs/tasks.jsonl");
-        let saved = std::fs::read_to_string(&file).unwrap();
-        assert!(saved.contains("\"erased\":true"));
-        assert!(!saved.contains("private task body"));
-        assert!(!saved.contains("private request key"));
-        drop(rt);
-        let restored = Runtime::try_with_state(Some(state)).unwrap();
-        restored.restore_tasks();
-        restored.x_team(|team| {
-            let receipt = team.request_receipts.get(&key).unwrap();
-            assert!(receipt.erased);
-            assert_eq!(receipt.task_id, "t1");
-            assert!(!team.tasks.contains_key("t1"));
-        });
-        drop(restored);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn damaged_task_journal_marks_request_store_untrusted() {
-        let dir = crate::test_support::unique_dir("task-journal-damaged");
-        let state = dir.join("state.json");
-        let tasks = dir.join("runs/tasks.jsonl");
-        std::fs::create_dir_all(tasks.parent().unwrap()).unwrap();
-        std::fs::write(&tasks, "{torn tail\n").unwrap();
-        let rt = Runtime::try_with_state(Some(state)).unwrap();
-        rt.restore_tasks();
-        assert!(rt.x_team(|team| team.request_store_untrusted));
-        drop(rt);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-
-    #[test]
-    fn malformed_or_exhausted_task_sequence_fails_closed_after_restart() {
-        for (name, record) in [
-            (
-                "malformed",
-                r#"{"kind":"task_sequence","high_water":"four"}"#,
-            ),
-            (
-                "exhausted",
-                r#"{"kind":"task_sequence","high_water":18446744073709551615}"#,
-            ),
-        ] {
-            let dir = crate::test_support::unique_dir(&format!("task-sequence-{name}"));
-            let state = dir.join("state.json");
-            std::fs::create_dir_all(dir.join("runs")).unwrap();
-            std::fs::write(dir.join("runs/tasks.jsonl"), format!("{record}\n")).unwrap();
-            let rt = Runtime::try_with_state(Some(state)).unwrap();
-            rt.restore_tasks();
-            rt.x_team(|team| {
-                assert!(team.task_sequence_untrusted);
-                assert_eq!(team.next_task, 0);
-            });
-            drop(rt);
-            let _ = crate::test_support::remove_own(&dir);
-        }
-    }
-
-    #[test]
-    fn explicitly_unclaimed_with_state_keeps_task_receipts_in_memory_only() {
-        let dir = crate::test_support::unique_dir("tasks-unclaimed-state");
-        let state = dir.join("state.json");
-        let rt = Runtime::with_state(Some(state));
-        put_task(&rt, "t1", "queued");
-        assert!(!rt.task_store_required);
-        rt.persist_task_checked("t1").unwrap();
-        rt.run_task_receipt(&rt.task_record("t1").unwrap());
-        assert!(!dir.join("runs/tasks.jsonl").exists());
-        drop(rt);
-        let _ = crate::test_support::remove_own(&dir);
-    }
-}
+#[path = "task_store/tests.rs"]
+mod tests;

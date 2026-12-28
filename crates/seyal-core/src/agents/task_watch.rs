@@ -110,6 +110,9 @@ impl Runtime {
         }) else {
             return true;
         };
+        if ext.close_pending.is_some() {
+            return self.finalize_pending_task_close(id);
+        }
         if super::task::is_terminal(&status)
             || matches!(status.as_str(), "closed" | "parent_closed")
         {

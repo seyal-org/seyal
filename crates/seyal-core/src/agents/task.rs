@@ -1022,6 +1022,14 @@ impl Runtime {
 
     /// One look at a task. Returns true when the task has ended and its closing steps are done.
     pub(super) fn tick_task(self: &Arc<Self>, id: &str, results: &[String]) -> bool {
+        if self.x_team(|team| {
+            team.tasks
+                .get(id)
+                .and_then(|t| t.ext.as_ref())
+                .is_some_and(|e| e.close_pending.is_some())
+        }) {
+            return self.finalize_pending_task_close(id);
+        }
         if self.pack_state("teamwork") == crate::packs::PackState::Off {
             self.suspend_task(id);
             return true;
