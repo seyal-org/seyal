@@ -1340,6 +1340,73 @@ fn mail_full_evicts_only_the_first_acknowledged_message() {
 }
 
 #[test]
+fn unread_full_parent_mailbox_does_not_reject_an_accepted_result() {
+    let r = rt();
+    start(&r, "full-boss", "fake", "sleep 60");
+    for n in 0..64 {
+        ok(
+            &r,
+            "agent.mail_send",
+            json!({"to":"full-boss","body":format!("unread-{n}")}),
+        );
+    }
+    let created = ok(
+        &r,
+        "agent.delegate",
+        json!({"parent":"full-boss","name":"full-child","kind":"fake","access":"read",
+            "argv":["sh","-c","echo TOK=$SEYAL_AGENT_TOKEN; printf '> '; while IFS= read -r line; do printf '> '; done"],
+            "prompt":"return a result"}),
+    );
+    let task = created["task"].as_str().unwrap().to_owned();
+    let token = until("full-child token", 30, || {
+        screen(&r, "full-child")
+            .split("TOK=")
+            .nth(1)
+            .and_then(|text| text.split_whitespace().next())
+            .map(String::from)
+    });
+    until("full-child task delivery", 30, || {
+        screen(&r, "full-child")
+            .contains("return a result")
+            .then_some(())
+    });
+    let receipt = ok(
+        &r,
+        "agent.delegation_result",
+        json!({"task":task,"token":token,"result":"accepted despite full mail"}),
+    );
+    assert_eq!(receipt["accepted"], true);
+    assert_eq!(receipt["notification"]["outcome"], "unavailable");
+    assert_eq!(receipt["notification"]["reason"], "mailbox_full");
+    let page = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent":"full-boss","unread_only":true,"limit":32}),
+    );
+    let ids = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|message| message["id"].clone())
+        .collect::<Vec<_>>();
+    assert_eq!(ids.len(), 32);
+    ok(&r, "agent.mail_ack", json!({"agent":"full-boss","ids":ids}));
+    let remaining = ok(
+        &r,
+        "agent.mail_read",
+        json!({"agent":"full-boss","unread_only":true,"limit":32}),
+    );
+    assert_eq!(remaining["messages"].as_array().unwrap().len(), 32);
+    assert!(
+        remaining["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|message| message["body"].as_str().unwrap().starts_with("unread-"))
+    );
+}
+
+#[test]
 fn local_owner_delegation_result_is_receipt_only_and_awaitable() {
     let r = rt();
     let created = ok(
@@ -1377,6 +1444,8 @@ fn local_owner_delegation_result_is_receipt_only_and_awaitable() {
         json!({"task":task,"token":token,"result":"owner result"}),
     );
     assert_eq!(accepted["accepted"], true);
+    assert_eq!(accepted["persisted"], false);
+    assert_eq!(accepted["persistence"], "memory_only");
     assert_eq!(
         accepted["notification"]["reason"],
         "local_owner_uses_agent_await"

@@ -349,8 +349,10 @@ impl Runtime {
                 json!({"task": id, "delivered": Value::Null, "accepted": false, "reason": ignored_reason, "source": "claimed", "notification":{"outcome":"not_attempted","reason":"duplicate_result"}}),
             );
         }
+        let durable = self.task_store_required && self.owns_state_dir() && self.tasks_file().is_some();
         if parent == "client" && parent_session.is_empty() {
-            return Ok(json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":true,
+            return Ok(json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
                 "notification":{"outcome":"not_attempted","reason":"local_owner_uses_agent_await"}}));
         }
         let parent_outcome = {
@@ -362,7 +364,8 @@ impl Runtime {
             }
         };
         if let Some(reason) = parent_outcome {
-            return Ok(json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":true,
+            return Ok(json!({"task":id,"delivered":Value::Null,"accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
                 "notification":{"outcome":"unavailable","reason":reason}}));
         }
         // Return through authorized mail: the child must be allowed to write to its parent.
@@ -377,9 +380,11 @@ impl Runtime {
             body: &text,
         });
         match mail {
-            Ok(mail) => Ok(json!({"task": id, "delivered": mail, "accepted":true,"source":"claimed","persisted":true,
+            Ok(mail) => Ok(json!({"task": id, "delivered": mail, "accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
                 "notification":{"outcome":"sent"}})),
-            Err(error) => Ok(json!({"task": id, "delivered": Value::Null, "accepted":true,"source":"claimed","persisted":true,
+            Err(error) => Ok(json!({"task": id, "delivered": Value::Null, "accepted":true,"source":"claimed","persisted":durable,
+                "persistence":if durable {"durable"} else {"memory_only"},
                 "notification":{"outcome":"unavailable","reason":error.code,"detail":error.message}})),
         }
     }

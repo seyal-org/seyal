@@ -35,7 +35,7 @@ fn record_holds_writer(record: &Value) -> bool {
 }
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum TaskStoreOperation {
+pub(crate) enum TaskStoreOperation {
     NotOwner,
     OwnershipChanged,
     CreateDirectory,
@@ -53,7 +53,7 @@ pub(super) enum TaskStoreOperation {
 }
 
 #[derive(Debug)]
-pub(super) struct TaskStoreError {
+pub(crate) struct TaskStoreError {
     pub operation: TaskStoreOperation,
     pub detail: Option<String>,
 }
@@ -78,12 +78,12 @@ impl std::fmt::Display for TaskStoreError {
 }
 
 impl Runtime {
-    pub(crate) fn erase_task_bodies_preserving_requests(&self) -> Result<(), String> {
+    pub(crate) fn erase_task_bodies_preserving_requests(&self) -> Result<(), TaskStoreError> {
         if !self.task_store_required {
-            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None).to_string());
+            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None));
         }
         if !self.owns_state_dir() {
-            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None).to_string());
+            return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None));
         }
         let Some(file) = self.tasks_file() else {
             return Ok(());
@@ -98,7 +98,7 @@ impl Runtime {
             let staged = self
                 .x_team(|team| {
                     if team.task_erase_in_progress {
-                        return Err("another task erasure is already in progress".to_owned());
+                        return Err(TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some("another task erasure is already in progress".into())));
                     }
                     if team.tasks.iter().any(|(id, task)| {
                         !is_terminal(&task.status)
@@ -107,16 +107,10 @@ impl Runtime {
                                 ext.admission_pending || super::task_table::writer_held(id, task)
                             })
                     }) {
-                        return Err(
-                            "active or unresolved Teamwork tasks must settle before erasure"
-                                .to_owned(),
-                        );
+                        return Err(TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some("active or unresolved Teamwork tasks must settle before erasure".into())));
                     }
                     let mut receipts = team.request_receipts.clone();
-                    for row in Self::request_tombstones(&file)
-                        .map_err(|detail| detail)?
-                        .into_values()
-                    {
+                    for row in Self::request_tombstones(&file)?.into_values() {
                         if let Some((key, receipt)) = Self::receipt_from_record(&row) {
                             receipts.entry(key).or_insert(receipt);
                         }
@@ -125,14 +119,12 @@ impl Runtime {
                         receipt.erased = true;
                     }
                     if receipts.len() > MAX_REQUEST_RECEIPTS {
-                        return Err("task request receipt capacity exceeded".into());
+                        return Err(TaskStoreError::new(TaskStoreOperation::OversizedStore, Some("task request receipt capacity exceeded".into())));
                     }
                     team.task_erase_in_progress = true;
                     Ok(receipts)
                 })
-                .map_err(|detail| {
-                    TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some(detail))
-                })?;
+                ?;
             let receipts = staged;
             let body = receipts
                 .iter()
@@ -211,7 +203,6 @@ impl Runtime {
             });
             Ok(())
         })
-        .map_err(|e| e.to_string())
     }
 
     fn task_request_tombstone(record: &Value) -> Option<Value> {
@@ -238,20 +229,20 @@ impl Runtime {
     fn insert_tombstone(
         receipts: &mut std::collections::BTreeMap<String, Value>,
         row: Value,
-    ) -> Result<(), String> {
+    ) -> Result<(), TaskStoreError> {
         let Some(key) = row["key"].as_str() else {
-            return Err("request receipt has no key".into());
+            return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("request receipt has no key".into())));
         };
         if let Some(previous) = receipts.get(key)
             && (previous["fingerprint"] != row["fingerprint"]
                 || previous["task_id"] != row["task_id"])
         {
-            return Err("request receipt key has conflicting durable identities".into());
+            return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("request receipt key has conflicting durable identities".into())));
         }
         receipts.insert(key.to_owned(), row.clone());
         if let Some(legacy_key) = row["legacy_key"].as_str().map(str::to_owned) {
             if legacy_key.len() != 64 || !legacy_key.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err("legacy request receipt key is malformed".into());
+                return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("legacy request receipt key is malformed".into())));
             }
             let mut alias = row;
             alias["key"] = json!(&legacy_key);
@@ -261,35 +252,35 @@ impl Runtime {
                 && (previous["fingerprint"] != alias["fingerprint"]
                     || previous["task_id"] != alias["task_id"])
             {
-                return Err("legacy request receipt key has conflicting durable identities".into());
+                return Err(TaskStoreError::new(TaskStoreOperation::Read, Some("legacy request receipt key has conflicting durable identities".into())));
             }
             receipts.insert(legacy_key, alias);
         }
         if receipts.len() > MAX_REQUEST_RECEIPTS {
-            return Err("task request receipt capacity exceeded".into());
+            return Err(TaskStoreError::new(TaskStoreOperation::OversizedStore, Some("task request receipt capacity exceeded".into())));
         }
         Ok(())
     }
 
     fn request_tombstones(
         file: &std::path::Path,
-    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+    ) -> Result<std::collections::BTreeMap<String, Value>, TaskStoreError> {
         let bytes = match crate::private::read_bounded(file, MAX_TASK_FILE.saturating_mul(16)) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(Default::default());
             }
-            Err(error) => return Err(format!("could not read bounded task journal: {error}")),
+            Err(error) => return Err(TaskStoreError::new(TaskStoreOperation::Read, Some(format!("could not read bounded task journal: {error}")))),
         };
         let text =
-            String::from_utf8(bytes).map_err(|_| "task journal is not valid UTF-8".to_owned())?;
+            String::from_utf8(bytes).map_err(|_| TaskStoreError::new(TaskStoreOperation::Read, Some("task journal is not valid UTF-8".into())))?;
         let mut receipts = std::collections::BTreeMap::new();
         for (index, line) in text.lines().enumerate() {
             if line.trim().is_empty() {
                 continue;
             }
             let row = serde_json::from_str::<Value>(line).map_err(|error| {
-                format!("task journal line {} is malformed: {error}", index + 1)
+                TaskStoreError::new(TaskStoreOperation::Read, Some(format!("task journal line {} is malformed: {error}", index + 1)))
             })?;
             if row["kind"] == "request_tombstone" {
                 if row["key"].as_str().is_none_or(|key| {
@@ -302,19 +293,11 @@ impl Runtime {
                         .is_none_or(|id| id.len() < 2 || !id.starts_with('t'))
                     || row["outcome"].as_str().is_none()
                 {
-                    return Err(format!(
-                        "task journal line {} has an invalid request receipt",
-                        index + 1
-                    ));
+                    return Err(TaskStoreError::new(TaskStoreOperation::Read, Some(format!("task journal line {} has an invalid request receipt", index + 1))));
                 }
                 Self::insert_tombstone(&mut receipts, row)?;
             } else if row["request_id"].is_string() {
-                let tombstone = Self::task_request_tombstone(&row).ok_or_else(|| {
-                    format!(
-                        "task journal line {} has incomplete replay metadata",
-                        index + 1
-                    )
-                })?;
+                let tombstone = Self::task_request_tombstone(&row).ok_or_else(|| TaskStoreError::new(TaskStoreOperation::Read, Some(format!("task journal line {} has incomplete replay metadata", index + 1))))?;
                 Self::insert_tombstone(&mut receipts, tombstone)?;
             }
         }
@@ -380,7 +363,7 @@ impl Runtime {
         })
     }
 
-    fn tasks_file(&self) -> Option<std::path::PathBuf> {
+    pub(super) fn tasks_file(&self) -> Option<std::path::PathBuf> {
         self.st
             .dir
             .as_ref()
@@ -557,7 +540,8 @@ impl Runtime {
     /// ended ones while the file stays under half of what triggers a compaction.
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
         let records = Self::read_task_records(file);
-        let tombstones = Self::request_tombstones(file).map_err(std::io::Error::other)?;
+        let tombstones = Self::request_tombstones(file)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
         if tombstones.len() > MAX_REQUEST_RECEIPTS {
             return Err(std::io::Error::other(
                 "task request receipt capacity exceeded",
