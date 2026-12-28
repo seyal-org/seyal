@@ -838,3 +838,20 @@ fn the_context_in_the_panel_stays_when_the_default_changes() {
     take_contexts(&app, &list);
     assert_eq!(selected(&app).unwrap().name, "dev-local");
 }
+
+#[test]
+fn open_shell_is_asked_once_until_it_is_answered() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    for _ in 0..4 {
+        press(&mut app, NamedKey::Enter);
+    }
+    assert_eq!(launched(&app).len(), 1, "{:?}", launched(&app));
+    let target = launched(&app)[0].1.to_string();
+    let mut reply = json!({});
+    let asked = json!({"once": format!("kube.open_pane {target}")});
+    crate::app::cx::requests::attach(&mut reply, &asked);
+    app.cx_answered("kube.open_pane", &reply);
+    press(&mut app, NamedKey::Enter);
+    assert_eq!(launched(&app).len(), 2);
+}

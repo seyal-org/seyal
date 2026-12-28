@@ -466,6 +466,7 @@ pub(super) fn core_event(app: &mut App, event: &Value) {
 /// A connect to `host` was cancelled: it is no longer running, and nothing follows it.
 pub(super) fn forget_connect(app: &mut App, host: &str) {
     app.conn.connecting.remove(host);
+    release(app, "host.connect", host);
     {
         let mut state = app.cx.pages.0.borrow_mut();
         state.pending.retain(|(h, _)| h != host);
@@ -528,6 +529,7 @@ fn connected(app: &mut App, value: &Value) {
     };
     for host in &hosts {
         app.conn.connecting.remove(host);
+        release(app, "host.connect", host);
     }
     changed(app);
     if value.get("error").is_some() || pending.is_empty() {
@@ -552,11 +554,7 @@ fn connected(app: &mut App, value: &Value) {
             });
             wait.rules.push(rule);
         } else if !open {
-            launch(
-                app,
-                "forward.open",
-                json!({"host_id": host, "rule_id": rule}),
-            );
+            open_forward(app, &host, &rule);
         }
     }
 }
@@ -573,11 +571,7 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
         .iter()
         .any(|h| h.id == host && h.connected)
     {
-        launch(
-            app,
-            "forward.open",
-            json!({"host_id": host, "rule_id": rule}),
-        );
+        open_forward(app, host, rule);
     } else {
         {
             let mut state = app.cx.pages.0.borrow_mut();
@@ -597,19 +591,53 @@ pub(super) fn turn_on(app: &mut App, host: &str, rule: &str) {
         } else {
             json!({"host_id": host})
         };
-        app.conn.connecting.insert(host.to_owned());
         let n = super::requests::next();
-        app.cx
-            .pages
-            .0
-            .borrow_mut()
-            .attempts
-            .insert(host.to_owned(), n);
         let mut asked = super::requests::tag("connect", n);
         asked["host"] = json!(host);
-        launch_asked(app, "host.connect", params, asked);
+        // A sign-in that is out serves this rule too.
+        if let Some(asked) = app.cx.once.begin("host.connect", host, asked) {
+            app.conn.connecting.insert(host.to_owned());
+            app.cx
+                .pages
+                .0
+                .borrow_mut()
+                .attempts
+                .insert(host.to_owned(), n);
+            launch_asked(app, "host.connect", params, asked);
+        }
     }
     app.force_dirty = true;
+}
+
+/// `action` on `target` may be asked again: it was answered, or cancelled.
+fn release(app: &mut App, action: &str, target: &str) {
+    app.cx
+        .once
+        .end(&json!({"once": format!("{action} {target}")}));
+}
+
+/// Asks for `action` on `target` unless that is out already.
+pub(super) fn launch_once(app: &mut App, action: &str, target: &str, params: Value) {
+    if let Some(asked) = app.cx.once.begin(action, target, Value::Null) {
+        launch_asked(app, action, params, asked);
+    }
+}
+
+pub(super) fn open_forward(app: &mut App, host: &str, rule: &str) {
+    // A rule's id is its host's own.
+    let target = format!("{host} {rule}");
+    let params = json!({"host_id": host, "rule_id": rule});
+    launch_once(app, "forward.open", &target, params);
+}
+
+/// Closes the forward `id`: the same target as its switch opens.
+fn close_forward(app: &mut App, id: &str) {
+    let of = current(app).forwards.iter().find_map(|(host, rows)| {
+        let row = rows.iter().find(|r| r.forward_id.as_deref() == Some(id))?;
+        Some(format!("{host} {}", row.rule_id.as_deref()?))
+    });
+    let target = of.unwrap_or_else(|| id.to_owned());
+    launch_once(app, "forward.close", &target, json!({"forward_id": id}));
 }
 
 /// A read that failed is due again: the next look makes it.
@@ -1394,7 +1422,7 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
     app.cx.pages.0.borrow_mut().error = None;
     match cmd {
         Cmd::Open { host, rule } => turn_on(app, &host, &rule),
-        Cmd::Close(id) => launch(app, "forward.close", json!({"forward_id": id})),
+        Cmd::Close(id) => close_forward(app, &id),
         Cmd::ForwardMenu { host, row } => {
             let edit = Cmd::Edit {
                 host: host.clone(),
@@ -1440,9 +1468,10 @@ fn run(app: &mut App, cmd: Cmd, from: UiRect) {
                 );
             }
         }
-        Cmd::RemoveRule { host, rule } => launch(
+        Cmd::RemoveRule { host, rule } => launch_once(
             app,
             "forward.rule_remove",
+            &format!("{host} {rule}"),
             json!({"host_id": host, "rule_id": rule}),
         ),
         Cmd::Browser(port) => {

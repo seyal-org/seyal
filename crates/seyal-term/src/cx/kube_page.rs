@@ -1036,7 +1036,14 @@ fn open_shell(app: &mut App, split: bool) {
     } else {
         params["tab"] = json!(true);
     }
-    launch(app, "kube.open_pane", params);
+    launch_once(app, "kube.open_pane", params);
+}
+
+/// Asks for `action` unless the very same is out already.
+fn launch_once(app: &mut App, action: &str, params: Value) {
+    if let Some(asked) = app.cx.once.begin(action, &params.to_string(), Value::Null) {
+        launch_asked(app, action, params, asked);
+    }
 }
 
 /// One read of the selected namespace's pods, unless one is on its way.
@@ -1101,7 +1108,7 @@ fn run(app: &mut App, act: Act, split: bool) {
     if let Some((name, params)) = pods::pane_call(&shown, &named, act, !split) {
         // The new pane would be hidden under the view.
         app.cx_close();
-        launch(app, name, params);
+        launch_once(app, name, params);
     }
 }
 

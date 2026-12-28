@@ -115,6 +115,8 @@ pub(super) fn owns(panel: u64) -> bool {
 #[derive(Default)]
 pub(super) struct State {
     pub quick: quick::State,
+    /// The launches not answered yet: one per action and target (`rules`).
+    pub once: crate::app::rules::Once,
     /// The connects launched, so that a disconnect also stops one still queued.
     pub connects: queued::Connects,
     pub view: view::State,
@@ -839,6 +841,7 @@ impl App {
 
     /// An action launched by these parts answered. True when it was theirs alone.
     pub(super) fn cx_answered(&mut self, name: &str, value: &Value) -> bool {
+        self.cx.once.end(requests::asked(value));
         // A connect the person cancelled is not a failure: nothing is shown for it. What went
         // with its launch says which one it was.
         if name == "host.connect" && value["error"]["code"] == "cancelled" {

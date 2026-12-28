@@ -902,6 +902,10 @@ fn a_switch_in_a_host_tab_is_reached_by_tab_and_toggled_by_key() {
     );
     view_key(&mut app, NamedKey::Enter);
     assert_eq!(opened_rules(&app), 1, "{:?}", launched(&app));
+    // Answered, the switch may be pressed again.
+    let mut reply = json!({});
+    crate::app::cx::requests::attach(&mut reply, &json!({"once": "forward.open h1 r2"}));
+    app.cx_answered("forward.open", &reply);
     view_key(&mut app, NamedKey::Space);
     assert_eq!(opened_rules(&app), 2);
     // Tab goes on to the row's menu, the footer button, and out of the tab.
@@ -1496,3 +1500,7 @@ mod popup;
 #[path = "pages_wheel_probe.rs"]
 mod probe;
 pub(super) use probe::wheel_probe;
+
+/// Pages of the Forwards switch: one press, one request.
+#[path = "pages_once_tests.rs"]
+mod once;

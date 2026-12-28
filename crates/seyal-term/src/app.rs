@@ -237,6 +237,8 @@ mod row_actions_flow;
 #[cfg(test)]
 #[path = "app/row_actions_tests.rs"]
 mod row_actions_tests;
+#[path = "app/rules.rs"]
+mod rules;
 #[path = "scene.rs"]
 mod scene;
 #[path = "service.rs"]
