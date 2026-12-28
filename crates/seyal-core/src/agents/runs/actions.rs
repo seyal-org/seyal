@@ -11,7 +11,7 @@ use crate::{
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeSet, fmt::Write};
 
@@ -24,6 +24,15 @@ struct List {
     disposition: Option<Disposition>,
     offset: Option<usize>,
     limit: Option<usize>,
+    cursor: Option<ListCursor>,
+    as_of: Option<ListCursor>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+struct ListCursor {
+    started_ms: u64,
+    run_id: String,
 }
 
 #[derive(Deserialize)]
@@ -40,6 +49,10 @@ struct Export {
     run_id: String,
     tree: Option<bool>,
     format: Option<String>,
+}
+
+fn run_key(row: &Record) -> (u64, &str) {
+    (row.started_ms, &row.run_id)
 }
 
 pub(super) fn require_id(id: &str) -> Result<(), ErrorBody> {
@@ -128,14 +141,33 @@ impl Runtime {
                 let args: Timeline = params(p.clone())?;
                 let row = self.run_record(&args.run_id)?;
                 let after = args.after.unwrap_or(0);
-                let mut events = row.events.iter().filter(|e| e.seq > after);
-                let items = events
-                    .by_ref()
-                    .take(args.limit.unwrap_or(50).clamp(1, 128))
-                    .collect::<Vec<_>>();
+                let first_retained_seq = row
+                    .events
+                    .front()
+                    .map(|event| event.seq)
+                    .unwrap_or_else(|| row.dropped_events.saturating_add(1));
+                let mut events = row.events.iter().filter(|event| event.seq > after);
+                let mut items = Vec::new();
+                let mut bytes = 0usize;
+                for event in events.by_ref().take(args.limit.unwrap_or(50).clamp(1, 128)) {
+                    let size = encoded_size(event);
+                    if !items.is_empty() && bytes.saturating_add(size) > PAGE_BYTES {
+                        break;
+                    }
+                    items.push(event);
+                    bytes = bytes.saturating_add(size);
+                    if bytes >= PAGE_BYTES {
+                        break;
+                    }
+                }
                 let next = items.last().map_or(after, |e| e.seq);
-                Ok(self.redact_value(&json!({"run_id":args.run_id,"items":items,"more":events.next().is_some(),
-                    "next":next,"dropped_events":row.dropped_events,"gap":after<row.dropped_events})))
+                let more = row.events.iter().any(|event| event.seq > next);
+                Ok(
+                    self.redact_value(&json!({"run_id":args.run_id,"items":items,"more":more,
+                    "next":next,"first_retained_seq":first_retained_seq,
+                    "dropped_events":row.dropped_events,
+                    "gap":after.saturating_add(1)<first_retained_seq})),
+                )
             }
             "run.export" => self.export_runs(params(p.clone())?, quiet),
             "run.pin" => self.pin_run(p),
@@ -148,6 +180,24 @@ impl Runtime {
         if let Some(root) = &args.root_run_id {
             require_id(root)?;
         }
+        for cursor in [args.cursor.as_ref(), args.as_of.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            require_id(&cursor.run_id)?;
+        }
+        if args.cursor.is_some() && args.as_of.is_none() {
+            return Err(err(
+                "invalid_params",
+                "cursor requires its original as_of value",
+            ));
+        }
+        if args.offset.is_some() && (args.cursor.is_some() || args.as_of.is_some()) {
+            return Err(err(
+                "invalid_params",
+                "offset cannot be combined with cursor paging",
+            ));
+        }
         let offset = args.offset.unwrap_or(0);
         let book = self.runs.locked();
         let mut rows = book
@@ -158,26 +208,62 @@ impl Runtime {
                     .as_ref()
                     .is_none_or(|root| root == &r.root_run_id)
                     && args.disposition.is_none_or(|d| d == r.disposition)
+                    && args
+                        .as_of
+                        .as_ref()
+                        .is_none_or(|key| run_key(r) <= (key.started_ms, key.run_id.as_str()))
+                    && args
+                        .cursor
+                        .as_ref()
+                        .is_none_or(|key| run_key(r) < (key.started_ms, key.run_id.as_str()))
             })
             .collect::<Vec<_>>();
-        rows.sort_unstable_by_key(|r| (std::cmp::Reverse(r.started_ms), &r.run_id));
+        rows.sort_unstable_by(|a, b| run_key(b).cmp(&run_key(a)));
         let total = rows.len();
+        let as_of = args.as_of.clone().or_else(|| {
+            rows.first().map(|r| ListCursor {
+                started_ms: r.started_ms,
+                run_id: r.run_id.clone(),
+            })
+        });
         let mut items = Vec::new();
-        let mut bytes = 0;
+        let mut bytes = 0usize;
         for row in rows
             .into_iter()
             .skip(offset)
             .take(args.limit.unwrap_or(50).clamp(1, 128))
         {
             let item = row.summary(quiet);
-            bytes += encoded_size(&item);
-            if bytes > PAGE_BYTES {
+            let item_size = encoded_size(&item);
+            if !items.is_empty() && bytes.saturating_add(item_size) > PAGE_BYTES {
                 break;
             }
+            bytes = bytes.saturating_add(item_size);
             items.push(item);
         }
         let next = offset.saturating_add(items.len());
-        let result = json!({"items":items,"more":next<total,"offset":offset,"next":next,"total":total,
+        let next_cursor = items.last().map(|item| ListCursor {
+            started_ms: item["started_ms"].as_u64().unwrap_or_default(),
+            run_id: item["run_id"].as_str().unwrap_or_default().to_owned(),
+        });
+        let more = if args.cursor.is_some() || args.as_of.is_some() {
+            next_cursor.as_ref().is_some_and(|last| {
+                book.rows.values().any(|row| {
+                    args.root_run_id
+                        .as_ref()
+                        .is_none_or(|root| root == &row.root_run_id)
+                        && args.disposition.is_none_or(|d| d == row.disposition)
+                        && as_of
+                            .as_ref()
+                            .is_none_or(|key| run_key(row) <= (key.started_ms, key.run_id.as_str()))
+                        && run_key(row) < (last.started_ms, last.run_id.as_str())
+                })
+            })
+        } else {
+            next < total
+        };
+        let result = json!({"items":items,"more":more,"offset":offset,"next":next,"total":total,
+            "cursor":next_cursor,"as_of":as_of,
             "unreadable":book.unreadable,"capacity_reached":book.capacity_reached});
         drop(book);
         Ok(self.redact_value(&result))
