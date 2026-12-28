@@ -27,13 +27,40 @@ const VERIFY_MAX_PATH_BYTES: usize = 1 << 20;
 const VERIFY_GIT_OUTPUT: usize = 4 << 20;
 const VERIFY_GIT_CONFIG_RESERVE: Duration = Duration::from_secs(20);
 
+#[derive(Debug)]
+enum VerificationError {
+    Candidate(&'static str),
+    Git(String),
+}
+
+impl std::fmt::Display for VerificationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Candidate(message) => f.write_str(message),
+            Self::Git(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<&'static str> for VerificationError {
+    fn from(message: &'static str) -> Self {
+        Self::Candidate(message)
+    }
+}
+
+impl From<String> for VerificationError {
+    fn from(message: String) -> Self {
+        Self::Git(message)
+    }
+}
+
 fn verify_git(
     root: &Path,
     args: &[&str],
     index: Option<&Path>,
     deadline: Instant,
     cap: usize,
-) -> Result<String, String> {
+) -> Result<String, VerificationError> {
     let remaining = deadline
         .saturating_duration_since(Instant::now())
         .saturating_sub(VERIFY_GIT_CONFIG_RESERVE);
@@ -60,15 +87,15 @@ fn verify_git(
     if output.success() {
         Ok(output.stdout_text().trim_end().to_owned())
     } else {
-        Err(crate::redact::sanitize_text(
+        Err(VerificationError::Git(crate::redact::sanitize_text(
             output.stderr_text().trim(),
             1200,
             true,
-        ))
+        )))
     }
 }
 
-fn checked_candidate_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
+fn checked_candidate_path(root: &Path, raw: &str) -> Result<PathBuf, VerificationError> {
     let path = Path::new(raw);
     if raw.is_empty()
         || raw.len() > VERIFY_MAX_PATH_BYTES
@@ -85,7 +112,7 @@ fn checked_candidate_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
 fn count_candidate_nodes(
     raw: &str,
     nodes: &mut std::collections::HashSet<String>,
-) -> Result<(), String> {
+) -> Result<(), VerificationError> {
     let parts = raw.split('/').collect::<Vec<_>>();
     for end in 1..parts.len() {
         nodes.insert(format!("{}/", parts[..end].join("/")));
@@ -99,7 +126,10 @@ fn count_candidate_nodes(
 
 /// Bound the exact tracked and non-ignored paths before Git snapshots or checks out any files.
 /// Returns the index records used to seed the private candidate index and the paths to stage.
-fn preflight_candidate(root: &Path, deadline: Instant) -> Result<(String, Vec<String>), String> {
+fn preflight_candidate(
+    root: &Path,
+    deadline: Instant,
+) -> Result<(String, Vec<String>), VerificationError> {
     let index = verify_git(
         root,
         &["ls-files", "--stage", "-z"],
@@ -205,7 +235,7 @@ fn snapshot_candidate(
     index_records: &str,
     paths: &[String],
     deadline: Instant,
-) -> Result<String, String> {
+) -> Result<String, VerificationError> {
     use std::os::unix::fs::DirBuilderExt;
     static INDEX_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let id = INDEX_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -701,7 +731,7 @@ impl Runtime {
             Ok(preflight) => preflight,
             Err(reason) => {
                 let _ = std::fs::remove_dir_all(&parent);
-                return json!({"passed":null,"ran":false,"reason":reason,
+                return json!({"passed":null,"ran":false,"reason":reason.to_string(),
                     "isolation":{"mechanism":"sandbox-exec","enforced":true,"scope":"candidate rejected before materialization"}});
             }
         };
@@ -787,7 +817,9 @@ impl Runtime {
                 preparation_deadline,
                 8192,
             );
-            if actual.as_deref() != Ok(candidate_tree.as_str())
+            if !actual
+                .as_deref()
+                .is_ok_and(|tree| tree == candidate_tree.as_str())
                 || !raw_tree_matches(&root, &candidate, &candidate_tree, preparation_deadline)
             {
                 json!({"passed": null, "ran": false, "candidate_tree": candidate_tree,
@@ -984,7 +1016,12 @@ mod materialization_tests {
         }
         crate::vcs::git(&root, &["add", "-A"], None).unwrap();
         let checked = preflight_candidate(&root, Instant::now() + VERIFY_PREPARATION_BUDGET);
-        assert!(checked.unwrap_err().contains("file or path budget"));
+        assert!(
+            checked
+                .unwrap_err()
+                .to_string()
+                .contains("file or path budget")
+        );
         assert!(
             !root.join(".git/worktrees").exists(),
             "preflight must reject before adding a worktree"
@@ -1001,6 +1038,7 @@ mod materialization_tests {
         assert!(
             preflight_candidate(&linked, Instant::now() + VERIFY_PREPARATION_BUDGET)
                 .unwrap_err()
+                .to_string()
                 .contains("symlink")
         );
 
@@ -1017,6 +1055,7 @@ mod materialization_tests {
         assert!(
             preflight_candidate(&filtered, Instant::now() + VERIFY_PREPARATION_BUDGET)
                 .unwrap_err()
+                .to_string()
                 .contains("content filter")
         );
     }
