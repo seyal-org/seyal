@@ -1172,7 +1172,7 @@ impl Runtime {
                         let cached = signature.and_then(|sig| {
                             sampled
                                 .get(name)
-                                .filter(|(old, _, _, at)| *old == sig && at.elapsed() < Duration::from_millis(200))
+                                .filter(|(old, _, _, until)| *old == sig && Instant::now() < *until)
                                 .map(|(_, state, source, _)| (*state, *source))
                         });
                         let (st, src) = if let Some(cached) = cached {
@@ -1219,7 +1219,17 @@ impl Runtime {
                                         && !view.reports_pending
                                         && let Some(sig) = after_view
                                     {
-                                        sampled.insert(name.clone(), (sig, st, src, Instant::now()));
+                                        let mut deadline = Instant::now() + Duration::from_secs(86_400);
+                                        if self.x_per_of(name, sid, |per| per.report_path.is_some()).unwrap_or(false) {
+                                            deadline = deadline.min(Instant::now() + Duration::from_millis(200));
+                                        }
+                                        if let Some(report_deadline) = view.evidence.idle_report_deadline {
+                                            deadline = deadline.min(report_deadline);
+                                        }
+                                        if let Some((at, _, _)) = view.evidence.correlated {
+                                            deadline = deadline.min(at + self.report_limits().ttl);
+                                        }
+                                        sampled.insert(name.clone(), (sig, st, src, deadline));
                                     }
                                     (st, src)
                                 }
