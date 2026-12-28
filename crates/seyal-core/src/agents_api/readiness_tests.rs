@@ -11,6 +11,7 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         screen: Some(7),
         generation: 2,
         recognized: true,
+        ambiguous: false,
     };
     let evidence =
         |observed, generation, output_at, screen, confirmed_idle| ApprovalAnswerEvidence {
@@ -110,6 +111,7 @@ fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() 
         screen: Some(7),
         generation: 2,
         recognized: true,
+        ambiguous: false,
     };
     let terminal = Report {
         state: State::Idle,
@@ -254,6 +256,44 @@ fn active_approval_guard_blocks_a_fresh_input_submission_before_send() {
         .unwrap_err();
     assert_eq!(denied.code, "blocked");
     assert!(!called.get(), "blocked input reached its send closure");
+}
+
+#[test]
+fn ambiguous_approval_veto_is_not_replaced_by_a_later_approval_report() {
+    let rt = Runtime::new();
+    rt.call(
+        "agent.start",
+        json!({"name":"sticky","kind":"generic","argv":["/bin/sh","-c","sleep 60"]}),
+    )
+    .unwrap();
+    let at = Instant::now();
+    rt.agents.locked().get_mut("sticky").unwrap().approval_guard = Some(ApprovalGuard {
+        report_id: 11,
+        at,
+        screen_gen: 10,
+        screen: None,
+        generation: 0,
+        recognized: false,
+        ambiguous: true,
+    });
+    rt.call(
+        "agent.report",
+        json!({"agent":"sticky","state":"blocked","wait":{"kind":"approval"}}),
+    )
+    .unwrap();
+    assert_eq!(
+        rt.agents.locked()["sticky"].approval_guard,
+        Some(ApprovalGuard {
+            report_id: 11,
+            at,
+            screen_gen: 10,
+            screen: None,
+            generation: 0,
+            recognized: false,
+            ambiguous: true,
+        })
+    );
+    let _ = rt.shutdown(Duration::from_secs(5));
 }
 
 #[test]

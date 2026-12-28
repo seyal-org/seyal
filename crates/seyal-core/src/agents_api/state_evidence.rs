@@ -284,7 +284,7 @@ impl Runtime {
                 .map(|(view, _)| view)
         }) {
             Err(ref e) if crate::agents::transient_state_error(e) => {
-                self.pending_agent_view(name, &sid, with_text)
+                self.pending_agent_view(name, &sid, with_text, e.code == "foreground_changed")
             }
             result => result,
         }
@@ -309,8 +309,10 @@ impl Runtime {
         name: &str,
         sid: &str,
         with_text: bool,
+        foreground_was_changed: bool,
     ) -> crate::runtime::CallResult {
         let snap = self.get(sid)?.snapshot();
+        let foreground = self.get(sid)?.pids().1;
         let agents = self.agents.locked();
         let agent = agents
             .get(name)
@@ -324,6 +326,11 @@ impl Runtime {
         view["submission_settled"] = json!(false);
         view["sample_pending"] = json!(true);
         view["process"] = json!({"exited": snap.exited});
+        let foreground_changed = foreground_was_changed
+            || agent
+                .discovered_pgid
+                .is_some_and(|pgid| foreground != Some(pgid));
+        view["approval_pending"] = json!(agent.approval_guard.is_some());
         view["submission"] =
             json!(
                 (agent.submission_generation != 0).then(|| crate::agent::Submission {
@@ -331,7 +338,10 @@ impl Runtime {
                     generation: agent.submission_generation,
                 })
             );
-        if with_text {
+        if with_text && foreground_changed {
+            view["text"] = json!("");
+            view["text_withheld"] = json!("foreground_changed");
+        } else if with_text {
             view["text"] = json!(screen_text(&snap.screen));
         }
         Ok(view)

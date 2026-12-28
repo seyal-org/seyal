@@ -255,6 +255,9 @@ pub(crate) struct ApprovalGuard {
     pub screen: Option<u64>,
     pub generation: u64,
     pub recognized: bool,
+    /// A scoped hook approval arrived after the discovered foreground changed, so its
+    /// evidence cannot be attributed to either process. Keep automation blocked until teardown.
+    pub ambiguous: bool,
 }
 
 /// A fresh report id. Starts at the wall clock in milliseconds when the daemon starts, so an id
@@ -831,6 +834,21 @@ pub(crate) fn next_submission_generation() -> Option<u64> {
 }
 
 impl Agent {
+    pub(crate) fn retain_ambiguous_approval(&mut self) {
+        if self.approval_guard.is_some_and(|guard| guard.ambiguous) {
+            return;
+        }
+        self.approval_guard = Some(ApprovalGuard {
+            report_id: next_report_id(),
+            at: Instant::now(),
+            screen_gen: 0,
+            screen: None,
+            generation: self.submission_generation,
+            recognized: false,
+            ambiguous: true,
+        });
+    }
+
     /// Store an accepted report for lifecycle projection.
     pub(crate) fn record_report(
         &mut self,
@@ -853,6 +871,7 @@ impl Agent {
                 .wait
                 .as_ref()
                 .is_some_and(|wait| wait.kind == WaitKind::Approval)
+            && !self.approval_guard.is_some_and(|guard| guard.ambiguous)
         {
             self.approval_guard = Some(ApprovalGuard {
                 report_id: report.id,
@@ -861,6 +880,7 @@ impl Agent {
                 screen: approval_screen,
                 generation: self.submission_generation,
                 recognized: false,
+                ambiguous: false,
             });
         }
         if report.state == State::Working {

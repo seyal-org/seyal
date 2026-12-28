@@ -485,6 +485,7 @@ impl Runtime {
             && snap.screen.scroll.offset == 0
             && session.matches_screen(snap.generation, snap.exited)
             && let Some(mut guard) = approval_guard
+            && !guard.ambiguous
         {
             guard.screen = live_screen_fingerprint(&snap.screen);
             guard.screen_gen = snap.generation;
@@ -516,32 +517,35 @@ impl Runtime {
             evidence.correlated = Some(report_identity(report));
         }
         // Release only on qualified same-occupant output or confirmed shell return.
-        let approval_answered = approval_guard.is_some_and(|guard| {
-            let confirmed_idle = approval_terminal_matches_guard(
-                guard,
-                generation,
-                submission_report.as_ref(),
-                now,
-                lim,
-            );
-            let changed_after_baseline = guard.screen.is_some_and(|screen| {
-                !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
-            });
-            approval_answered_on_screen(
-                guard,
-                ApprovalAnswerEvidence {
-                    shell_back,
-                    observed: live_observed,
-                    submission_generation: generation,
-                    screen_generation: snap.generation,
-                    output_at: snap.output_at,
-                    screen: live_screen_fingerprint(&snap.screen),
-                    changed_after_baseline,
-                    confirmed_idle,
-                    now,
-                },
-            )
-        });
+        let approval_answered =
+            approval_guard
+                .filter(|guard| !guard.ambiguous)
+                .is_some_and(|guard| {
+                    let confirmed_idle = approval_terminal_matches_guard(
+                        guard,
+                        generation,
+                        submission_report.as_ref(),
+                        now,
+                        lim,
+                    );
+                    let changed_after_baseline = guard.screen.is_some_and(|screen| {
+                        !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
+                    });
+                    approval_answered_on_screen(
+                        guard,
+                        ApprovalAnswerEvidence {
+                            shell_back,
+                            observed: live_observed,
+                            submission_generation: generation,
+                            screen_generation: snap.generation,
+                            output_at: snap.output_at,
+                            screen: live_screen_fingerprint(&snap.screen),
+                            changed_after_baseline,
+                            confirmed_idle,
+                            now,
+                        },
+                    )
+                });
         if approval_answered && session.matches_screen(snap.generation, snap.exited) {
             ag.approval_guard = None;
             evidence.approval_guard = None;
@@ -851,13 +855,6 @@ impl Runtime {
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
         }
-        if x.discovered_pgid.is_some_and(|pgid| {
-            self.get(&x.session)
-                .ok()
-                .is_none_or(|session| session.pids().1 != Some(pgid))
-        }) {
-            return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));
-        }
         let correlated = submission.is_some();
         if let Some(submission) = &submission
             && !x.matches_submission(submission)
@@ -947,6 +944,26 @@ impl Runtime {
             })
         {
             return Ok(json!({"applied": false, "reason": "pane occupant changed"}));
+        }
+        let foreground_changed = x.discovered_pgid.is_some_and(|pgid| {
+            session_handle
+                .as_deref()
+                .is_none_or(|session| session.pids().1 != Some(pgid))
+        });
+        if foreground_changed {
+            // Keep only a sticky veto; never attribute this hook to the discovered process.
+            let ambiguous_approval = pane_occupant
+                && submission.is_none()
+                && a.agent_token.is_none()
+                && a.state == State::Blocked
+                && wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval)
+                && (own_pane || via == "control");
+            if ambiguous_approval {
+                x.retain_ambiguous_approval();
+            }
+            return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));
         }
         // Only the unscoped control action can supply the identity. A pane report
         // forwards state and can name a file but cannot choose the provider session.
