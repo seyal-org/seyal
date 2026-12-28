@@ -168,18 +168,17 @@ impl Runtime {
                     error
                 })?);
             }
-            if row["kind"] == "request_tombstone" {
-                if let Some(id) = row["task_id"].as_str() {
-                    high_water =
-                        high_water.max(Self::task_id_number(id).map_err(|mut error| {
-                            error.detail = Some(format!(
-                                "task journal line {}: {}",
-                                index + 1,
-                                error.detail.unwrap_or_default()
-                            ));
-                            error
-                        })?);
-                }
+            if row["kind"] == "request_tombstone"
+                && let Some(id) = row["task_id"].as_str()
+            {
+                high_water = high_water.max(Self::task_id_number(id).map_err(|mut error| {
+                    error.detail = Some(format!(
+                        "task journal line {}: {}",
+                        index + 1,
+                        error.detail.unwrap_or_default()
+                    ));
+                    error
+                })?);
             }
         }
         Ok(high_water)
