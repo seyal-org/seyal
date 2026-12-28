@@ -884,3 +884,14 @@ fn an_accessible_activity_process_opens_its_pane_after_reordering() {
     assert!(app.activate_accessible_activity(id));
     assert_eq!(app.focused, pane);
 }
+
+#[test]
+fn run_prune_uses_the_exact_preview_digest_only_after_a_second_confirmation() {
+    let card = super::agent_changes::run_prune_confirmation("run-1", "sha256:preview", 2);
+    assert_eq!(card.action, "run.prune");
+    assert_eq!(card.params["digest"], "sha256:preview");
+    assert_eq!(card.params["run_id"], "run-1");
+    assert_eq!(card.label, "Prune");
+    assert_eq!(card.confirm_value, None);
+    assert_eq!(card.rich.as_ref().unwrap().typed, None);
+}

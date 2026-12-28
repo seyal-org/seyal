@@ -620,6 +620,23 @@ pub(super) fn evidence_text(source: &str) -> &'static str {
 
 // ---------------------------------------------------------------- changes
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct RunEvidence {
+    pub run_id: String,
+    pub worktree: usize,
+    pub worktrees: usize,
+    pub path: String,
+    pub link_kind: String,
+    pub base: String,
+    pub head: String,
+    pub initial: String,
+    pub end: String,
+    pub commits: Vec<String>,
+    pub earlier_changes: Option<String>,
+    pub exclusive_writer_verified: bool,
+    pub stale: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum DiffKind {
     Add,
@@ -1064,6 +1081,8 @@ pub(super) struct PanelsState {
     /// Changes of one agent's repositories, while the person asked for an agent's (else the
     /// focused pane's `changes` show).
     pub agent_changes: Option<AgentChanges>,
+    /// Evidence from a retained orchestration run, shown in the existing Changes panel.
+    pub run_evidence: Option<RunEvidence>,
     pub selected: usize,
     pub first: usize,
     pub diff_first: usize,
@@ -1130,6 +1149,7 @@ impl PanelsState {
             sidebar_first: 0,
             changes: Changes::default(),
             agent_changes: None,
+            run_evidence: None,
             selected: 0,
             first: 0,
             diff_first: 0,

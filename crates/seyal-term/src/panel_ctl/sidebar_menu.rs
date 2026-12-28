@@ -481,29 +481,7 @@ impl App {
     fn open_selected_activity(&mut self) {
         let selected = self.panels.act_rows().get(self.panels.act_sel).cloned();
         if let Some(run_id) = selected.as_ref().and_then(|row| row.run_id.as_deref()) {
-            let run = self.call("run.get", json!({"run_id":run_id}));
-            let timeline = self.call("run.timeline", json!({"run_id":run_id,"limit":4}));
-            let events = timeline["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|event| {
-                    let kind = event["kind"].as_str()?;
-                    let source = event["source"].as_str().unwrap_or("unknown");
-                    Some(format!("{kind} ({source})"))
-                })
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let state = run["state"].as_str().unwrap_or("unknown");
-            let evidence = run["source"].as_str().unwrap_or("unverified");
-            self.confirm(format!(
-                "Run {run_id}: {state} · {evidence} · {}",
-                if events.is_empty() {
-                    "No timeline events"
-                } else {
-                    &events
-                }
-            ));
+            self.open_run_changes(run_id);
             return;
         }
         let place = selected.and_then(|row| row.place);
@@ -634,6 +612,16 @@ impl App {
         let mut used = true;
         let mut delta = 0i64;
         match named {
+            NamedKey::Space
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Activity =>
+            {
+                self.toggle_selected_run_pin();
+            }
+            NamedKey::Delete
+                if focus == PanelFocus::Right && self.panels.mode == RightMode::Activity =>
+            {
+                self.preview_selected_run_prune();
+            }
             NamedKey::ContextMenu | NamedKey::F10
                 if focus == PanelFocus::Sidebar
                     && (*named == NamedKey::ContextMenu || self.modifiers.shift_key()) =>
