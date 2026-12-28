@@ -301,3 +301,155 @@ fn cancel_requested_cannot_be_reopened_by_a_late_provider_result() {
             .contains_key(&binding.run_id)
     );
 }
+
+#[test]
+fn terminal_acp_receipt_serializes_next_prompt_admission() {
+    let runtime = Arc::new(Runtime::new());
+    let profile = super::super::Profile {
+        command: vec!["/bin/sh".into(), "-c".into(), "sleep 60".into()],
+        ..Default::default()
+    };
+    let driver = Arc::new(Driver::spawn(&profile, "/", &HashMap::new(), &[]).unwrap());
+    let binding = Binding {
+        run_id: "c4b7c8d9e0f112233445566778899abc".into(),
+        connection_id: "connection-settlement".into(),
+        session: "acp-settlement".into(),
+        provider_session: "provider-settlement".into(),
+        generation: 1,
+    };
+    let agent = crate::agent::Agent {
+        run: Identity::new(binding.run_id.clone(), None),
+        name: "settlement-test".into(),
+        kind: "fixture".into(),
+        pane: None,
+        session: binding.session.clone(),
+        discovered_pgid: None,
+        parent: None,
+        role: None,
+        lifetime: Default::default(),
+        report: None,
+        approval_guard: None,
+        submission_generation: binding.generation,
+        report_generation: 0,
+        submission_report: None,
+        submission_seq: 0,
+        awaiting_reported_idle: false,
+        reported_work: None,
+        completion_emitted: false,
+        turn_record: Default::default(),
+        conversation: Default::default(),
+        provider_session: Some(binding.provider_session.clone()),
+        transcript: None,
+        created: std::time::Instant::now(),
+        state_since: std::time::Instant::now(),
+        observed_work_ended: None,
+        last_state: crate::agent::State::Working,
+        last_display_state: crate::agent::State::Working,
+        last_wait: None,
+        wait_since: std::time::Instant::now(),
+    };
+    runtime.register_run(&agent, "acp");
+    runtime.record_acp_prompt(&binding.run_id, 1, "first");
+    let control = Arc::new(std::sync::Mutex::new(()));
+    runtime.acp.lock().unwrap().by_run.insert(
+        binding.run_id.clone(),
+        Managed {
+            name: agent.name.clone(),
+            run: agent.run.clone(),
+            session: binding.session.clone(),
+            connection_id: binding.connection_id.clone(),
+            pane_task: None,
+            provider_session: binding.provider_session.clone(),
+            cancel: driver.cancel_handle(),
+            control: control.clone(),
+            driver,
+            generation: 1,
+            status: Status::Working,
+            stop_reason: None,
+            reply: "first reply".into(),
+            reply_truncated: false,
+            reply_message_id: Some("first-message".into()),
+            seen_reply_message_ids: HashSet::from(["first-message".into()]),
+            events: VecDeque::new(),
+            updated_ms: 0,
+        },
+    );
+    runtime.agents.locked().insert(agent.name.clone(), agent);
+
+    let held = control.lock().unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
+    let settle_runtime = Arc::clone(&runtime);
+    let settle_binding = binding.clone();
+    let settle = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        settle_runtime.publish_acp_turn(
+            "settlement-test",
+            &settle_binding,
+            &super::super::TurnResult {
+                stop_reason: "end_turn".into(),
+            },
+        )
+    });
+    started_rx.recv().unwrap();
+    let prompt_runtime = Arc::clone(&runtime);
+    let prompt_control = Arc::clone(&control);
+    let prompt_binding = binding.clone();
+    let (prompt_started_tx, prompt_started_rx) = std::sync::mpsc::sync_channel(1);
+    let prompt = std::thread::spawn(move || {
+        prompt_started_tx.send(()).unwrap();
+        let _control = prompt_control.lock().unwrap();
+        let mut registry = prompt_runtime.acp.lock().unwrap();
+        let managed = registry.by_run.get_mut(&prompt_binding.run_id).unwrap();
+        if !managed.status.can_prompt() {
+            return false;
+        }
+        managed.generation = 2;
+        managed.status = Status::Working;
+        managed.reply.clear();
+        drop(registry);
+        prompt_runtime.record_acp_prompt(&prompt_binding.run_id, 2, "second");
+        true
+    });
+    prompt_started_rx.recv().unwrap();
+    assert_eq!(
+        runtime.acp.lock().unwrap().by_run[&binding.run_id].status,
+        Status::Working
+    );
+    drop(held);
+    assert!(matches!(
+        settle.join().unwrap(),
+        managed_events::TurnCompletion::Published
+    ));
+    let claimed_during_release = prompt.join().unwrap();
+
+    // This mirrors prompt_acp's control-gated state transition. A premature second turn sees
+    // Working and is refused; after the receipt is complete, the next attempt may start.
+    let claim_next = || {
+        let _control = control.lock().unwrap();
+        let mut registry = runtime.acp.lock().unwrap();
+        let managed = registry.by_run.get_mut(&binding.run_id).unwrap();
+        if !managed.status.can_prompt() {
+            return false;
+        }
+        managed.generation = 2;
+        managed.status = Status::Working;
+        managed.reply.clear();
+        drop(registry);
+        runtime.record_acp_prompt(&binding.run_id, 2, "second");
+        true
+    };
+    assert!(claimed_during_release || claim_next());
+    let timeline = runtime
+        .call("run.timeline", serde_json::json!({"run_id":binding.run_id}))
+        .unwrap();
+    let items = timeline["items"].as_array().unwrap();
+    let ended = items
+        .iter()
+        .position(|event| event["kind"] == "turn_ended" && event["data"]["generation"] == 1)
+        .unwrap();
+    let next_prompt = items
+        .iter()
+        .position(|event| event["kind"] == "prompt" && event["data"]["generation"] == 2)
+        .unwrap();
+    assert!(ended < next_prompt, "{timeline}");
+}
