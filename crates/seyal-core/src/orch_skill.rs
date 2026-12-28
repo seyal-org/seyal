@@ -42,7 +42,10 @@ fn target(home: &Path, profile: &Instructions) -> PathBuf {
     p
 }
 
-fn resolved_target(home: &Path, profile: &Instructions) -> Result<PathBuf, crate::proto::ErrorBody> {
+fn resolved_target(
+    home: &Path,
+    profile: &Instructions,
+) -> Result<PathBuf, crate::proto::ErrorBody> {
     let home = std::fs::canonicalize(home)
         .map_err(|error| err("io", format!("{}: {error}", home.display())))?;
     let raw = target(&home, profile);
@@ -56,15 +59,20 @@ fn resolved_target(home: &Path, profile: &Instructions) -> Result<PathBuf, crate
     loop {
         match std::fs::metadata(ancestor) {
             Ok(meta) if meta.is_dir() => break,
-            Ok(_) => return Err(err("refused", "the instructions target parent is not a directory")),
+            Ok(_) => {
+                return Err(err(
+                    "refused",
+                    "the instructions target parent is not a directory",
+                ));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                let component = ancestor
-                    .file_name()
-                    .ok_or_else(|| err("refused", "the instructions target has no existing parent"))?;
+                let component = ancestor.file_name().ok_or_else(|| {
+                    err("refused", "the instructions target has no existing parent")
+                })?;
                 missing.push(component.to_owned());
-                ancestor = ancestor
-                    .parent()
-                    .ok_or_else(|| err("refused", "the instructions target has no existing parent"))?;
+                ancestor = ancestor.parent().ok_or_else(|| {
+                    err("refused", "the instructions target has no existing parent")
+                })?;
             }
             Err(error) => return Err(err("io", format!("{}: {error}", ancestor.display()))),
         }
@@ -144,14 +152,30 @@ fn placed(
     let begins = line_start(BEGIN);
     let ends = line_start(END);
     if begin_count == 0 && end_count == 0 {
-        let separator = if existing.ends_with('\n') { "\n" } else { "\n\n" };
+        let separator = if existing.ends_with('\n') {
+            "\n"
+        } else {
+            "\n\n"
+        };
         return Ok((format!("{existing}{separator}{block}\n"), "append"));
     }
-    if begin_count != 1 || end_count != 1 || begins.len() != 1 || ends.len() != 1 || begins[0] >= ends[0] {
+    if begin_count != 1
+        || end_count != 1
+        || begins.len() != 1
+        || ends.len() != 1
+        || begins[0] >= ends[0]
+    {
         return Err(Refusal::DamagedManagedBlock);
     }
     let after_end = ends[0] + END.len();
-    Ok((format!("{}{block}{}", &existing[..begins[0]], &existing[after_end..]), "update"))
+    Ok((
+        format!(
+            "{}{block}{}",
+            &existing[..begins[0]],
+            &existing[after_end..]
+        ),
+        "update",
+    ))
 }
 
 fn generated_skill_marker(text: &str) -> bool {
@@ -361,11 +385,7 @@ impl Runtime {
         }
     }
 
-    fn mcp_binding_state(
-        &self,
-        kind: &str,
-        manifest: &crate::agents::manifest::Manifest,
-    ) -> Value {
+    fn mcp_binding_state(&self, kind: &str, manifest: &crate::agents::manifest::Manifest) -> Value {
         let command_path = self.setting_str("agents.command_path");
         let launch = mcp_launch();
         let (outcome, command) = crate::integrations::register_in_on_path(
@@ -375,7 +395,10 @@ impl Runtime {
             launch.clone(),
             &command_path,
         );
-        let declared = manifest.kinds.get(kind).and_then(|entry| entry.command.first());
+        let declared = manifest
+            .kinds
+            .get(kind)
+            .and_then(|entry| entry.command.first());
         let resolved_program = declared
             .and_then(|program| crate::agent_path::find(program, &command_path))
             .map(|path| path.to_string_lossy().into_owned());
@@ -604,7 +627,11 @@ mod placement_tests {
     use super::*;
 
     fn managed() -> Instructions {
-        Instructions { mode: "managed_block".into(), path: vec!["AGENTS.md".into()], verified: true }
+        Instructions {
+            mode: "managed_block".into(),
+            path: vec!["AGENTS.md".into()],
+            verified: true,
+        }
     }
 
     #[test]
@@ -615,7 +642,10 @@ mod placement_tests {
         let (updated, action) = placed(&profile, Some(&original)).unwrap();
         assert_eq!(action, "update");
         assert!(updated.starts_with("# User heading\n\n"));
-        assert!(updated.ends_with("\n\n# User footer \n"), "unmanaged trailing bytes are preserved");
+        assert!(
+            updated.ends_with("\n\n# User footer \n"),
+            "unmanaged trailing bytes are preserved"
+        );
         assert_eq!(placed(&profile, Some(&updated)).unwrap().0, updated);
     }
 
@@ -628,15 +658,26 @@ mod placement_tests {
             "<!-- seyal-orchestration:begin -->\n<!-- seyal-orchestration:begin -->\n<!-- seyal-orchestration:end -->\n",
             "user <!-- seyal-orchestration:begin --> text\n",
         ] {
-            assert!(matches!(placed(&profile, Some(text)), Err(Refusal::DamagedManagedBlock)), "{text:?}");
+            assert!(
+                matches!(
+                    placed(&profile, Some(text)),
+                    Err(Refusal::DamagedManagedBlock)
+                ),
+                "{text:?}"
+            );
         }
     }
 
     #[test]
     fn a_generated_skill_marker_only_owns_the_expected_frontmatter_position() {
         assert!(generated_skill_marker(&skill_body()));
-        assert!(!generated_skill_marker("# user text\n<!-- seyal-skill:generated -->\n"));
-        assert!(!generated_skill_marker(&format!("{}\n<!-- seyal-skill:generated -->\n", skill_body())));
+        assert!(!generated_skill_marker(
+            "# user text\n<!-- seyal-skill:generated -->\n"
+        ));
+        assert!(!generated_skill_marker(&format!(
+            "{}\n<!-- seyal-skill:generated -->\n",
+            skill_body()
+        )));
     }
 
     #[test]
@@ -654,24 +695,100 @@ mod placement_tests {
         let state = json!({"command":["agent","--mcp"],"resolved_program":"/bin/agent"});
         let effective_kind = json!({"manifest_version":1,"kind":{"command":["example-tool"]}});
         let base = binding_digest(&plan, "example-kind", &effective_kind, true, &state, true);
-        assert_ne!(base, binding_digest(&plan, "example-kind", &effective_kind, false, &Value::Null, false));
-        assert_ne!(base, binding_digest(&plan, "other-kind", &effective_kind, true, &state, true));
-        assert_ne!(base, binding_digest(&plan, "example-kind", &effective_kind, true, &state, false));
-        assert_ne!(base, binding_digest(&plan, "example-kind", &effective_kind, true, &json!({"command":["changed"]}), true));
+        assert_ne!(
+            base,
+            binding_digest(
+                &plan,
+                "example-kind",
+                &effective_kind,
+                false,
+                &Value::Null,
+                false
+            )
+        );
+        assert_ne!(
+            base,
+            binding_digest(&plan, "other-kind", &effective_kind, true, &state, true)
+        );
+        assert_ne!(
+            base,
+            binding_digest(&plan, "example-kind", &effective_kind, true, &state, false)
+        );
+        assert_ne!(
+            base,
+            binding_digest(
+                &plan,
+                "example-kind",
+                &effective_kind,
+                true,
+                &json!({"command":["changed"]}),
+                true
+            )
+        );
         let changed_effective_kind = json!({"manifest_version":1,"kind":{"command":["changed"]}});
-        assert_ne!(base, binding_digest(&plan, "example-kind", &changed_effective_kind, true, &state, true));
+        assert_ne!(
+            base,
+            binding_digest(
+                &plan,
+                "example-kind",
+                &changed_effective_kind,
+                true,
+                &state,
+                true
+            )
+        );
         let mut changed_profile = plan.clone();
         changed_profile.profile.path.push("different".into());
-        assert_ne!(base, binding_digest(&changed_profile, "example-kind", &effective_kind, true, &state, true));
+        assert_ne!(
+            base,
+            binding_digest(
+                &changed_profile,
+                "example-kind",
+                &effective_kind,
+                true,
+                &state,
+                true
+            )
+        );
         let mut changed_content = plan.clone();
         changed_content.text.push_str(" with new bytes");
-        assert_ne!(base, binding_digest(&changed_content, "example-kind", &effective_kind, true, &state, true));
+        assert_ne!(
+            base,
+            binding_digest(
+                &changed_content,
+                "example-kind",
+                &effective_kind,
+                true,
+                &state,
+                true
+            )
+        );
         let mut changed_preimage = plan.clone();
         changed_preimage.before = "changed file".into();
-        assert_ne!(base, binding_digest(&changed_preimage, "example-kind", &effective_kind, true, &state, true));
+        assert_ne!(
+            base,
+            binding_digest(
+                &changed_preimage,
+                "example-kind",
+                &effective_kind,
+                true,
+                &state,
+                true
+            )
+        );
         let mut changed = plan;
         changed.file = PathBuf::from("/home/person/other/AGENTS.md");
-        assert_ne!(base, binding_digest(&changed, "example-kind", &effective_kind, true, &state, true));
+        assert_ne!(
+            base,
+            binding_digest(
+                &changed,
+                "example-kind",
+                &effective_kind,
+                true,
+                &state,
+                true
+            )
+        );
     }
 
     #[test]
