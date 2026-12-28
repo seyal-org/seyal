@@ -19,14 +19,6 @@ use crate::{
 };
 use regex::Regex;
 
-fn screen_draft_present(draft: crate::agents::manifest::Draft, input: &str, unsent: bool) -> bool {
-    match draft {
-        crate::agents::manifest::Draft::Present => true,
-        crate::agents::manifest::Draft::Absent => unsent && !input.trim().is_empty(),
-        crate::agents::manifest::Draft::Unknown => unsent,
-    }
-}
-
 /// A report older than this no longer overrides what the screen shows.
 /// How long a report keeps deciding the state. `SEYAL_AGENT_REPORT_TTL_SECS` (1..=3600) changes it
 /// for the process, read once.
@@ -225,7 +217,7 @@ impl Runtime {
     ) -> Result<bool, crate::proto::ErrorBody> {
         use crate::agents::manifest::Draft;
         let (draft, input, unsent) = self.input_draft(name, session)?;
-        let present = screen_draft_present(draft, &input, unsent);
+        let present = blocked_input::screen_draft_present(draft, &input, unsent);
         // Only an empty input line settles the keys suggested; a read leaves a non-empty
         // placeholder's known unsent text alone if the cursor moved back to its start.
         if heal && draft == Draft::Absent && !present {
@@ -248,11 +240,20 @@ impl Runtime {
             .map(|a| a.kind.clone())
             .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
         let screen = self.get(session)?.snapshot().screen;
-        Ok(self.x_inner(|i| {
+        let line = self.x_inner(|i| {
             crate::agents::manifest::cursor_line(
                 &screen,
                 &i.manifest.active.manifest.input_for(&kind),
             )
+        });
+        let unsent = self.get(session)?.person_unsent();
+        Ok(line.map(|(draft, text)| {
+            let draft = if blocked_input::screen_draft_present(draft, &text, unsent) {
+                crate::agents::manifest::Draft::Present
+            } else {
+                draft
+            };
+            (draft, text)
         }))
     }
 

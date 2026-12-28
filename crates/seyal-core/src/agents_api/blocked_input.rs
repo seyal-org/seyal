@@ -9,6 +9,18 @@
 use super::*;
 use crate::access::{Caller, Trust};
 
+pub(super) fn screen_draft_present(
+    draft: crate::agents::manifest::Draft,
+    input: &str,
+    unsent: bool,
+) -> bool {
+    match draft {
+        crate::agents::manifest::Draft::Present => true,
+        crate::agents::manifest::Draft::Absent => unsent && !input.trim().is_empty(),
+        crate::agents::manifest::Draft::Unknown => unsent,
+    }
+}
+
 impl Runtime {
     /// Refuses `method` when `caller` is a managed caller and an agent in a session the call types
     /// into is blocked on approval. Holds no lock across the state sample.
