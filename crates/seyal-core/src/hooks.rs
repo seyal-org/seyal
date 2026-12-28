@@ -278,7 +278,8 @@ fn command(agent: &str, event: &str, what: &str) -> String {
 
 mod commit_settings;
 pub(crate) use commit_settings::{
-    SettingsIdentity, commit_locked_settings, commit_locked_settings_with,
+    SettingsIdentity, SettingsPrior, commit_locked_settings, commit_locked_settings_with,
+    verify_settings,
 };
 
 /// Open without following a final symlink or blocking on a special file. Bound the read
@@ -1349,6 +1350,43 @@ mod settings_transaction_tests {
                 assert!(!directory.join(format!("{name}.seyal.bak")).exists());
             }
         }
+    }
+
+    #[test]
+    fn tracked_commit_refuses_a_byte_identical_replacement_during_preparation() {
+        let root = super::tests::tmp("transaction-identity")
+            .canonicalize()
+            .unwrap();
+        let target = root.join("settings.toml");
+        let original = "value = 1";
+        std::fs::write(&target, original).unwrap();
+        let dir = open_settings_parent(&target, false).unwrap().unwrap();
+        let _lock = lock_settings(&dir).unwrap();
+        let (snapshot, identity) =
+            read_settings_with_identity_at(&dir, Path::new("settings.toml"), MAX_FILE)
+                .unwrap()
+                .unwrap();
+        let error = commit_locked_settings_with(
+            &dir,
+            &target,
+            SettingsPrior {
+                snapshot: Some(&snapshot),
+                identity: Some(identity),
+            },
+            "value = 2",
+            MAX_FILE,
+            ".seyal.bak",
+            |_| {
+                let replacement = root.join("editor-copy.toml");
+                std::fs::write(&replacement, original).unwrap();
+                std::fs::rename(replacement, &target).unwrap();
+                Ok(None)
+            },
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "conflict");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), original);
+        assert!(!root.join("settings.toml.seyal.bak").exists());
     }
 
     #[test]

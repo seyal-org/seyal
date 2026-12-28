@@ -368,7 +368,7 @@ fn toml_install_with(
     finalize: impl FnOnce(Option<(PathBuf, Vec<u8>)>) -> Result<(), crate::proto::ErrorBody>,
 ) -> CallResult {
     use crate::hooks::{
-        HookOwnership, SettingsIdentity, commit_locked_settings_with,
+        HookOwnership, SettingsIdentity, SettingsPrior, commit_locked_settings_with,
         read_settings_with_identity_at,
     };
 
@@ -475,8 +475,15 @@ fn toml_install_with(
     }
     if unchanged {
         if let Some(dir) = parent.as_ref() {
-            ownership.set_notify(existing);
-            HookOwnership::save(ownership.prepare(ownership_state, pp, dir)?)?;
+            finalize_notify(
+                pp,
+                ownership_state,
+                dir,
+                ownership,
+                existing,
+                existing.and(prior_file).map(|identity| (text, identity)),
+                finalize,
+            )?;
         }
     } else {
         let parent = match parent {
@@ -489,12 +496,15 @@ fn toml_install_with(
         } else {
             None
         };
-        // Persist possible snapshots before publishing the prepared file. Both entries
-        // carry the identity of the file we read or prepared and the full content hash.
+        // Bind each staged record to the file that can still be published at the target.
+        let mut published = None;
         commit_locked_settings_with(
             &parent,
             pp,
-            snapshot.as_ref().map(|(settings, _)| settings),
+            SettingsPrior {
+                snapshot: snapshot.as_ref().map(|(settings, _)| settings),
+                identity: prior_file,
+            },
             &new,
             TOML_LIMIT,
             ".seyal.bak",
@@ -504,26 +514,70 @@ fn toml_install_with(
                     ownership.stage_notify(block, text, file);
                 }
                 if let Some(block) = inserted.as_deref() {
-                    ownership.stage_notify(block, &new, SettingsIdentity::of(prepared)?);
+                    let identity = SettingsIdentity::of(prepared)?;
+                    published = Some((new.as_str(), identity));
+                    ownership.stage_notify(block, &new, identity);
                 }
                 ownership.prepare(ownership_state, pp, &parent)
             },
         )?;
-        ownership.set_notify(inserted.as_deref());
-        ownership
-            .prepare(ownership_state, pp, &parent)
-            .and_then(finalize)
-            .map_err(|e| {
-                err(
-                    &e.code,
-                    format!(
-                        "settings were written. Retry to finalize hook ownership: {}",
-                        e.message
-                    ),
-                )
-            })?;
+        finalize_notify(
+            pp,
+            ownership_state,
+            &parent,
+            ownership,
+            inserted.as_deref(),
+            published,
+            finalize,
+        )
+        .map_err(|e| {
+            err(
+                &e.code,
+                format!(
+                    "settings were written. Retry to finalize hook ownership: {}",
+                    e.message
+                ),
+            )
+        })?;
     }
     Ok(json!({"applied": !unchanged, "changes": changes, "idempotent": true}))
+}
+
+fn finalize_notify(
+    target: &Path,
+    state: &Path,
+    dir: &std::fs::File,
+    mut ownership: crate::hooks::HookOwnership,
+    block: Option<&str>,
+    published: Option<(&str, crate::hooks::SettingsIdentity)>,
+    finalize: impl FnOnce(Option<(PathBuf, Vec<u8>)>) -> Result<(), crate::proto::ErrorBody>,
+) -> Result<(), crate::proto::ErrorBody> {
+    use crate::hooks::{HookOwnership, MAX_FILE, verify_settings};
+    ownership.set_notify(block);
+    let Some((ledger, new_record)) = ownership.prepare(state, target, dir)? else {
+        return Ok(());
+    };
+    let check = || {
+        if let Some((text, file)) = published {
+            verify_settings(dir, target, Some(text), Some(file), TOML_LIMIT)?;
+        }
+        Ok(())
+    };
+    let pending = published
+        .map(|_| {
+            crate::private::read_bounded_following(&ledger, MAX_FILE)
+                .map_err(|e| err("io", format!("could not read pending hook ownership: {e}")))
+        })
+        .transpose()?;
+    check()?;
+    finalize(Some((ledger.clone(), new_record)))?;
+    if let Err(error) = check() {
+        if let Some(pending) = pending {
+            HookOwnership::save(Some((ledger, pending)))?;
+        }
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn merge_hooks(
@@ -985,6 +1039,38 @@ mod hook_tests {
         assert_eq!(kept["kept_user_entries"][0]["key"], "notify");
         assert_eq!(std::fs::read_to_string(&target).unwrap(), installed);
         let _ = crate::test_support::remove_own(&root);
+    }
+
+    #[test]
+    fn a_byte_identical_replacement_during_notify_finalization_is_not_claimed() {
+        for retry in [false, true] {
+            let root = crate::test_support::unique_dir("notify-finalization-replace");
+            std::fs::create_dir_all(&root).unwrap();
+            let root = root.canonicalize().unwrap();
+            let target = root.join("config.toml");
+            let ownership = root.join("state");
+            std::fs::write(&target, "model = \"stand-in\"\n").unwrap();
+            if retry {
+                toml_install_with(&target, true, true, "idle", &ownership, |_| {
+                    Err(err("io", "injected interruption"))
+                })
+                .unwrap_err();
+            }
+            let error = toml_install_with(&target, true, true, "idle", &ownership, |record| {
+                let replacement = root.join("editor-copy.toml");
+                std::fs::copy(&target, &replacement).unwrap();
+                std::fs::rename(replacement, &target).unwrap();
+                crate::hooks::HookOwnership::save(record)
+            })
+            .unwrap_err();
+            assert_eq!(error.code, "conflict");
+            let installed = std::fs::read_to_string(&target).unwrap();
+            let kept = toml_install(&target, false, true, "idle", &ownership).unwrap();
+            assert_eq!(kept["applied"], false);
+            assert_eq!(kept["kept_user_entries"][0]["key"], "notify");
+            assert_eq!(std::fs::read_to_string(&target).unwrap(), installed);
+            let _ = crate::test_support::remove_own(&root);
+        }
     }
 
     fn ours(state: &str) -> Value {

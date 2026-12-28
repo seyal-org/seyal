@@ -3,7 +3,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{HookOwnership, MAX_FILE, check_output_size, open_settings_parent, read_settings_at};
+use super::{
+    HookOwnership, MAX_FILE, check_output_size, open_settings_parent, read_settings_at,
+    read_settings_with_identity_at,
+};
 use crate::{proto::ErrorBody, runtime::err};
 
 #[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -31,6 +34,38 @@ impl SettingsIdentity {
     }
 }
 
+pub(crate) struct SettingsPrior<'a> {
+    pub snapshot: Option<&'a (String, u32)>,
+    pub identity: Option<SettingsIdentity>,
+}
+
+/// Reopen the named file, checking both path and contents before changing ownership or bytes.
+pub(crate) fn verify_settings(
+    dir: &std::fs::File,
+    path: &Path,
+    expected: Option<&str>,
+    identity: Option<SettingsIdentity>,
+    limit: u64,
+) -> Result<(), ErrorBody> {
+    let conflict = || err("conflict", "settings changed during the edit");
+    let name = path.file_name().ok_or_else(conflict)?;
+    let current_parent = open_settings_parent(path, false)?.ok_or_else(conflict)?;
+    let metadata = |file: &std::fs::File| file.metadata().map_err(|e| err("io", e.to_string()));
+    let original_dir = metadata(dir)?;
+    let current_dir = metadata(&current_parent)?;
+    if (original_dir.dev(), original_dir.ino()) != (current_dir.dev(), current_dir.ino()) {
+        return Err(conflict());
+    }
+    let current =
+        read_settings_with_identity_at(dir, Path::new(name), limit).map_err(|_| conflict())?;
+    if current.as_ref().map(|((text, _), _)| text.as_str()) != expected
+        || identity.is_some_and(|expected| current.is_none_or(|(_, actual)| actual != expected))
+    {
+        return Err(conflict());
+    }
+    Ok(())
+}
+
 pub(crate) fn commit_locked_settings(
     dir: &std::fs::File,
     path: &Path,
@@ -40,9 +75,11 @@ pub(crate) fn commit_locked_settings(
     suffix: &str,
     ownership: Option<(PathBuf, Vec<u8>)>,
 ) -> Result<bool, ErrorBody> {
-    commit_locked_settings_with(dir, path, snapshot, proposed, limit, suffix, |_| {
-        Ok(ownership)
-    })
+    let prior = SettingsPrior {
+        snapshot,
+        identity: None,
+    };
+    commit_locked_settings_with(dir, path, prior, proposed, limit, suffix, |_| Ok(ownership))
 }
 
 /// Prepare ownership after the replacement file has been written and synced but before
@@ -50,7 +87,7 @@ pub(crate) fn commit_locked_settings(
 pub(crate) fn commit_locked_settings_with(
     dir: &std::fs::File,
     path: &Path,
-    snapshot: Option<&(String, u32)>,
+    prior: SettingsPrior<'_>,
     proposed: &str,
     limit: u64,
     suffix: &str,
@@ -60,10 +97,7 @@ pub(crate) fn commit_locked_settings_with(
         .file_name()
         .ok_or_else(|| err("invalid_params", "missing settings filename"))?;
     check_output_size(proposed, limit)?;
-    let hash = |snapshot: Option<&(String, u32)>| {
-        snapshot.map(|(text, _)| crate::work::sha256_hex(text.as_bytes()))
-    };
-    let expected = hash(snapshot);
+    let SettingsPrior { snapshot, identity } = prior;
     let conflict = || {
         err(
             "conflict",
@@ -71,18 +105,14 @@ pub(crate) fn commit_locked_settings_with(
         )
     };
     let check = || {
-        let current_parent = open_settings_parent(path, false)?.ok_or_else(conflict)?;
-        let metadata = |file: &std::fs::File| file.metadata().map_err(|e| err("io", e.to_string()));
-        let original_dir = metadata(dir)?;
-        let current_dir = metadata(&current_parent)?;
-        if (original_dir.dev(), original_dir.ino()) != (current_dir.dev(), current_dir.ino()) {
-            return Err(conflict());
-        }
-        let current = read_settings_at(dir, Path::new(name), limit).map_err(|_| conflict())?;
-        if hash(current.as_ref()) != expected {
-            return Err(conflict());
-        }
-        Ok(())
+        verify_settings(
+            dir,
+            path,
+            snapshot.map(|(text, _)| text.as_str()),
+            identity,
+            limit,
+        )
+        .map_err(|e| if e.code == "conflict" { conflict() } else { e })
     };
     check()?;
     let mut backup = name.to_owned();
