@@ -222,20 +222,25 @@ impl Runtime {
         status: &str,
         reason: &str,
     ) {
-        let matches_run = self
-            .agents
-            .locked()
-            .get(agent)
-            .is_some_and(|current| current.session == session && current.run.id == run_id);
-        if !matches_run {
+        let agents = self.agents.locked();
+        let Some(current) = agents.get(agent) else {
+            return;
+        };
+        if current.session != session || current.run.id != run_id {
             return;
         }
-        self.x_per(agent, session, |per| {
-            per.initial_prompt = Some(super::InitialPromptReceipt {
-                run_id: run_id.to_string(),
-                status: status.to_string(),
-                reason: reason.to_string(),
-            });
+        let mut inner = self.ext.inner.locked();
+        let per = inner
+            .per
+            .entry(agent.to_string())
+            .or_insert_with(|| super::Per::new(session));
+        if per.session != session {
+            *per = super::Per::new(session);
+        }
+        per.initial_prompt = Some(super::InitialPromptReceipt {
+            run_id: run_id.to_string(),
+            status: status.to_string(),
+            reason: reason.to_string(),
         });
     }
 
