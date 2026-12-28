@@ -16,6 +16,12 @@ impl Runtime {
             ));
         }
         if let Some(cwd) = a.place.cwd.as_deref() {
+            if !std::path::Path::new(cwd).is_absolute() {
+                return Err(err(
+                    "invalid_params",
+                    "cwd must be an existing absolute directory",
+                ));
+            }
             let canonical = std::fs::canonicalize(cwd)
                 .map_err(|_| err("invalid_params", "cwd must be an existing absolute directory"))?;
             if !canonical.is_dir() {

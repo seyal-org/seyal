@@ -1750,27 +1750,6 @@ fn checkpoint_turn_boundary_and_automatic_checkpoints() {
 }
 
 #[test]
-fn checkpoint_rejects_malformed_run_identity_before_path_access() {
-    let r = rt();
-    assert_eq!(
-        code(
-            &r,
-            "checkpoint.create",
-            json!({"path":"/path/that/must/not/be/read", "label":"x", "run_id": 7}),
-        ),
-        "invalid_params"
-    );
-    assert_eq!(
-        code(
-            &r,
-            "checkpoint.create",
-            json!({"path":"/path/that/must/not/be/read", "label":"x", "run_id": null}),
-        ),
-        "invalid_params"
-    );
-}
-
-#[test]
 fn checkpoint_diff_preview_and_verified_restore_with_guards() {
     let r = rt();
     let d = repo("cpr", &[("a.txt", "1\n"), (".gitignore", "cache.tmp\n")]);
@@ -1973,3 +1952,5 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
 
 #[path = "agents_finish/resolver.rs"]
 mod resolver;
+#[path = "agents_finish/run_identity.rs"]
+mod run_identity;

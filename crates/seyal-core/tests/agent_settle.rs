@@ -560,6 +560,7 @@ fn a_resize_that_hides_seen_work_needs_new_output_to_finish_the_turn() {
         .as_str()
         .unwrap()
         .to_owned();
+    let run_id = ok(&r, "agent.get", json!({"agent": "resized"}))["run_id"].clone();
     let session = r.session(&sid).unwrap();
     let cols = until("the terminal to report its size", || {
         let cols = ok(&r, "session.read", json!({"session": sid}))["cols"].as_u64()?;
@@ -611,6 +612,36 @@ fn a_resize_that_hides_seen_work_needs_new_output_to_finish_the_turn() {
     let finished = finished_turns(&r, after);
     assert_eq!(finished.len(), 1, "{finished:?}");
     assert_eq!(finished[0]["data"]["submission"], stamp);
+    // A viewport-only resize after independently observed completion keeps the receipt. A
+    // follow-up still starts a new generation and must show fresh work before it is accepted.
+    session.resize(cols, 20).unwrap();
+    let receipt = ok(&r, "agent.get", json!({"agent": "resized"}));
+    assert!(
+        matches!(
+            receipt["lifecycle_state"].as_str(),
+            Some("idle" | "unknown")
+        ),
+        "{receipt}"
+    );
+    assert_eq!(receipt["submission_settled"], true, "{receipt}");
+    assert_eq!(
+        finished_turns(&r, after).len(),
+        1,
+        "resize emitted another end"
+    );
+    session.resize(cols, 4).unwrap();
+    let follow_up = ok(
+        &r,
+        "agent.prompt",
+        json!({"agent": "resized", "text": "go"}),
+    );
+    assert_ne!(follow_up["submission"]["generation"], stamp["generation"]);
+    session.write_raw(b"work\n".to_vec());
+    let new_work = until("the follow-up work to start fresh", || {
+        let v = ok(&r, "agent.get", json!({"agent": "resized"}));
+        (v["lifecycle_state"] == "working" && v["submission_settled"] == false).then_some(v)
+    });
+    assert_eq!(new_work["run_id"], run_id);
 }
 
 #[test]

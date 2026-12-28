@@ -329,7 +329,19 @@ impl Runtime {
             )
         })?;
         let screen_epoch = session_obj.screen_reply_epoch();
-        let initial_epoch = screen_epoch.load(std::sync::atomic::Ordering::Relaxed);
+        let submitted_epoch = self.x_per_of(agent_name, session, |per| {
+            per.slots
+                .get::<super::team::TeamSlot>()
+                .and_then(|slot| slot.screen_reply_submit.clone())
+        });
+        let Some((submitted_task, initial_epoch)) = submitted_epoch.flatten() else {
+            return Err(err("stale_submission", "the guarded input epoch is missing"));
+        };
+        if submitted_task != task_id
+            || screen_epoch.load(std::sync::atomic::Ordering::Relaxed) != initial_epoch
+        {
+            return Err(err("stale_submission", "input changed after task admission"));
+        }
         let pending = Arc::new(Mutex::new(Pending {
             task_id: task_id.clone(),
             task_run_id,
@@ -646,12 +658,16 @@ mod tests {
     #[test]
     fn challenge_refuses_callers_without_kernel_peer_identity() {
         let rt = crate::runtime::Runtime::new();
+        let teamwork_off = rt.pack_state("teamwork") == crate::packs::PackState::Off;
         let result = crate::runtime::state::with_socket_peer(None, || {
             rt.x_screen_reply_challenge(serde_json::json!({
                 "agent":"worker", "run_id":"run-1", "task":"task-1"
             }))
         });
-        assert_eq!(result.unwrap_err().code, "denied");
+        assert_eq!(
+            result.unwrap_err().code,
+            if teamwork_off { "unavailable" } else { "denied" }
+        );
     }
 
     #[test]
@@ -670,6 +686,39 @@ mod tests {
                 .issued
                 .contains_key("closed-session")
         );
+    }
+
+    #[test]
+    fn expiry_scrubs_pending_payload_without_a_followup_input() {
+        let rt = crate::runtime::Runtime::new();
+        let epoch = Arc::new(std::sync::atomic::AtomicU64::new(4));
+        let pending = Arc::new(Mutex::new(Pending {
+            task_id: "task-1".into(),
+            task_run_id: "run-1".into(),
+            agent: "worker".into(),
+            run_id: "run-1".into(),
+            session: "closed-session".into(),
+            generation: 7,
+            profile_revision: "profile".into(),
+            peer: crate::runtime::state::SocketPeer { pid: 1, start: (1, 1) },
+            nonce: N.into(),
+            deadline: Instant::now() - std::time::Duration::from_secs(1),
+            screen_epoch: epoch,
+            initial_epoch: 4,
+            parser: Parser::new(),
+            reply: Some("private reply".into()),
+        }));
+        let mut registry = rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner());
+        registry.issued.insert("closed-session".into(), 7);
+        registry.by_session.insert("closed-session".into(), pending.clone());
+        drop(registry);
+
+        rt.expire_screen_reply("closed-session", 7);
+
+        let pending = pending.lock().unwrap_or_else(|p| p.into_inner());
+        assert!(pending.nonce.is_empty());
+        assert!(pending.reply.is_none());
+        assert!(rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner()).issued.contains_key("closed-session"));
     }
 
     #[test]

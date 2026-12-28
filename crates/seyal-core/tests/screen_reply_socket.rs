@@ -43,6 +43,7 @@ fn cooperative_wrapper_socket_e2e() {
     let home = root.join("home");
     let xdg = root.join("runtime");
     let control = root.join("control.json");
+    let locked = root.join("locked");
     fs::create_dir_all(&home).unwrap();
     fs::create_dir_all(&xdg).unwrap();
     fs::set_permissions(&xdg, fs::Permissions::from_mode(0o700)).unwrap();
@@ -52,9 +53,13 @@ fn cooperative_wrapper_socket_e2e() {
         .env("XDG_RUNTIME_DIR", &xdg)
         .env_remove("SEYAL_SOCKET")
         .env("SEYAL_SCREEN_REPLY_CONTROL", &control)
+        .env("SEYAL_SCREEN_REPLY_LOCKED", &locked)
         .status()
         .unwrap();
     assert!(status.success(), "isolated socket fixture failed");
+    if locked.exists() {
+        return;
+    }
 }
 
 #[test]
@@ -69,8 +74,24 @@ fn fixture_runner() {
     thread::spawn(move || server::serve_with(server_rt, &server_socket, &[]).unwrap());
     common::wait_ready(&socket);
 
-    rt.call("settings.set", json!({"key":"packs.teamwork","value":"on"}))
-        .unwrap();
+    if let Err(error) = rt.call("settings.set", json!({"key":"packs.teamwork","value":"on"})) {
+        if error.code == "locked" {
+            let disabled = rt
+                .call(
+                    "agent.screen_reply_challenge",
+                    json!({"agent":"peer","run_id":"run","task":"task"}),
+                )
+                .unwrap_err();
+            assert_eq!(disabled.code, "unavailable");
+            fs::write(
+                std::env::var_os("SEYAL_SCREEN_REPLY_LOCKED").unwrap(),
+                b"locked",
+            )
+            .unwrap();
+            return;
+        }
+        panic!("enabling isolated Teamwork fixture failed: {error}");
+    }
 
     let manifest = json!({"version":1,"kinds":{"cooperative":{
         "command":[wrapper,"--ignored","--exact","cooperative_wrapper_fixture","--nocapture","--",control],

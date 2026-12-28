@@ -356,12 +356,12 @@ impl Runtime {
 
     /// The argv and applied options for a preset selection (model, effort, permission), after
     /// checking each against the manifest. Weakening approvals needs `confirm_weaken`.
-    pub(crate) fn preset_argv(
+    pub(crate) fn preset_argv_from(
         self: &Arc<Self>,
+        m: &super::manifest::Loaded,
         kind: &str,
         p: &Value,
     ) -> Result<(Vec<String>, Vec<Value>), crate::proto::ErrorBody> {
-        let m = self.x_inner(|i| i.manifest.active.clone());
         let km = m
             .kind(kind)
             .filter(|k| !k.command.is_empty() && !k.hide_presets)
@@ -429,7 +429,8 @@ impl Runtime {
         if p["host"].as_str().is_some_and(|h| h != "local") {
             return Err(err("unsupported", "only host local is supported"));
         }
-        let (argv, applied) = self.preset_argv(kind, p)?;
+        let active_profile = self.x_inner(|inner| inner.manifest.active.clone());
+        let (argv, applied) = self.preset_argv_from(&active_profile, kind, p)?;
         let mut sp = json!({"kind": kind});
         // Where and how it starts is `agent.start`'s own business; the preset only adds options.
         for k in [
@@ -456,9 +457,17 @@ impl Runtime {
             argv: argv.clone(),
             origin: super::launch::Origin::Kind,
         };
-        let mut r = super::launch::with_resolved(resolved, || {
-            self.call_implied("agent.start", sp)
-        })?;
+        let profile_sha256 = active_profile.sha256.clone();
+        let name = sp["name"].as_str().map(str::to_owned);
+        let mut r = super::launch::with_resolved(
+            self,
+            name.as_deref(),
+            kind,
+            None,
+            Some(profile_sha256),
+            resolved,
+            || self.call_implied("agent.start", sp),
+        )?;
         r["preset"] = json!({"applied": applied, "argv": argv});
         Ok(r)
     }

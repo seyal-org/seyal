@@ -10,6 +10,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use seyal_core::access::{Caller, with_caller};
 use seyal_core::runtime::Runtime;
 
 struct Close(Arc<Runtime>, String);
@@ -85,6 +86,24 @@ fn a_path_in_dir_is_refused_because_dir_is_the_split_direction() {
         e.code, "invalid_params",
         "a bad cwd is refused on the headless path too"
     );
+}
+
+#[test]
+fn relative_cwd_is_refused_before_owner_or_restricted_headless_start() {
+    let rt = Runtime::new();
+    rt.call(
+        "settings.set",
+        json!({"key":"packs.teamwork", "value":"off"}),
+    )
+    .unwrap();
+    let request =
+        json!({"name":"relative", "kind":"standin", "argv":["/bin/sh","-c","sleep 30"], "cwd":"."});
+    let owner = rt.call("agent.start", request.clone()).unwrap_err();
+    assert_eq!(owner.code, "invalid_params", "{owner:?}");
+    let mut restricted = Caller::full();
+    restricted.actions = Some(vec!["agent.start".into()]);
+    let pane = with_caller(Some(restricted), || rt.call("agent.start", request)).unwrap_err();
+    assert_eq!(pane.code, "invalid_params", "{pane:?}");
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {

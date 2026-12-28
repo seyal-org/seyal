@@ -54,6 +54,7 @@ pub(crate) struct TeamSlot {
     pub screen_reply_profile: Option<String>,
     /// Exact direct child identity observed at launch, never a client-supplied PID.
     pub screen_reply_peer: Option<ScreenReplyPeer>,
+    pub screen_reply_submit: Option<(String, u64)>,
     pub children_settled_emitted: bool,
     pub queue: VecDeque<Queued>,
     pub next_queue: u64,
@@ -75,6 +76,7 @@ impl Default for TeamSlot {
         TeamSlot {
             screen_reply_profile: None,
             screen_reply_peer: None,
+            screen_reply_submit: None,
             children_settled_emitted: false,
             queue: VecDeque::new(),
             next_queue: 0,
@@ -139,6 +141,7 @@ pub(crate) struct Attempt {
     pub launch_profile_sha256: Option<String>,
     pub command_path: String,
     pub worktree: std::path::PathBuf,
+    pub worktree_identity: (u64, u64),
     pub branch: String,
     pub baseline: String,
     pub status: String,
