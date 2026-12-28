@@ -27,6 +27,7 @@ pub const ERROR_CODES: &[&str] = &[
     "invalid_profile",
     "partial_effect",
     "persistence_unavailable",
+    "request_capacity",
     "request_conflict",
     "shared_writer",
     "stale_submission",

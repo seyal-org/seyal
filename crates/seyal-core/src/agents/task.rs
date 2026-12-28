@@ -937,6 +937,9 @@ impl Runtime {
         }) else {
             return true;
         };
+        if let Some(generation) = ext.submission {
+            self.expire_screen_reply(&child_session, generation);
+        }
         // A result can precede the terminal response. Losing its writer is not settlement.
         if matches!(status.as_str(), "closed" | "parent_closed") {
             self.x_team(|i| {
@@ -1112,6 +1115,34 @@ impl Runtime {
         if self.resolve_task_turn(id, &ext, &view, result.is_some(), &status) {
             return false;
         }
+        // A settled `done` turn ends before the normal idle inference path below. Consume only
+        // bounded evidence after that independent stamp; with no reply available, preserve the
+        // settled execution and report the reply as unavailable.
+        if ext.reply == "turn"
+            && view["submission_settled"] == true
+            && view["lifecycle_state"] == "done"
+            && let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
+        {
+            if found.source == "unavailable" {
+                self.complete(id, "done", "unavailable");
+            } else {
+                self.x_team(|i| {
+                    if let Some(t) = i.tasks.get_mut(id) {
+                        t.result = Some((bounded(&found.text), now_ms()));
+                    }
+                });
+                self.complete(id, "done", found.source);
+            }
+            return false;
+        }
+        if ext.reply == "turn"
+            && view["lifecycle_state"] == "done"
+            && view["submission_settled"] == true
+            && let Some(generation) = ext.submission
+            && self.hook_join_wait(&child, &child_session, generation)
+        {
+            return false;
+        }
         if super::ended(&view) {
             self.set_status(
                 id,
@@ -1135,7 +1166,6 @@ impl Runtime {
             && ext.reply == "turn"
         {
             if found.source == "unavailable" {
-                // The execution settled, but Core has no turn-bounded reply to return.
                 self.complete(id, "done", "unavailable");
             } else {
                 self.x_team(|i| {

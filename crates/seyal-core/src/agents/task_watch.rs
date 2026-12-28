@@ -251,7 +251,7 @@ impl Runtime {
         }
         let generation = ext.submission?;
         if view["submission_settled"] != true
-            || !super::ready(view)
+            || !matches!(view["lifecycle_state"].as_str(), Some("idle" | "done"))
             || view["submission"]["generation"].as_u64() != Some(generation)
             || self.x_team(|i| i.tasks.get(id).is_none_or(|t| t.result.is_some()))
         {

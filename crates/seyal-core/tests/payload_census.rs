@@ -805,8 +805,6 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     ("agents_api/prompt.rs", &["agent.prompt"]),
     // Test-only file (`#[cfg(test)]` at its declaration): coordinates a PTY tap with the test.
     ("agents_api/readiness_tests.rs", &[]),
-    // Only cfg(test) fan-race checkpoints use blocking barriers.
-    ("agents/workflow.rs", &[]),
     // ACP initialize and session/new negotiate in the launch wait slot. The turn and
     // permission exchange run off the connection thread. Only a waiting prompt may await it.
     (
@@ -834,6 +832,8 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
         ],
     ),
     ("agents/drivers.rs", &["agent.prompt", "agent.cancel"]),
+    // Only the cfg(test) fan race gate waits here. Its channels never hold an action caller.
+    ("agents/team.rs", &[]),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet

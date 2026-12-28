@@ -742,7 +742,8 @@ impl Runtime {
 
     fn x_fan_start(self: &Arc<Self>, p: &Value) -> CallResult {
         let id = req_str(p, "id")?;
-        let repo = std::path::PathBuf::from(req_str(p, "repo")?);
+        let repo = self.authorize_repo(std::path::Path::new(req_str(p, "repo")?))?;
+        let admitted_caller = crate::access::current();
         let prompt = sanitize(req_str(p, "prompt")?, 8192, true);
         if !valid_name(id) || id.len() > 20 {
             return Err(err("invalid_params", "id must match [a-z][a-z0-9_-]{0,19}"));
@@ -815,44 +816,55 @@ impl Runtime {
             let kind = s["kind"]
                 .as_str()
                 .ok_or_else(|| err("invalid_params", "attempt kind required"))?;
-            let mut argv = super::launch::explicit_argv(&s["argv"])?;
+            let explicit = super::launch::explicit_argv(&s["argv"])?;
             // A model, effort or permission mode is validated against the manifest now, so a
             // bad option fails the whole fan before any worktree exists.
             let mut options = vec![];
-            if ["model", "effort", "permission"]
+            let mut resolved = if ["model", "effort", "permission"]
                 .iter()
                 .any(|k| s[k].is_string())
             {
-                if argv.is_some() {
+                if explicit.is_some() {
                     return Err(err(
                         "invalid_params",
                         format!("attempt {i}: give argv or preset options, not both"),
                     ));
                 }
                 let (a, o) = self.preset_argv(kind, s)?;
-                argv = Some(a);
                 options = o;
-            }
+                super::launch::Resolved {
+                    argv: a,
+                    origin: super::launch::Origin::Kind,
+                }
+            } else {
+                self.launch_for(kind, explicit.as_deref(), None)
+                    .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?
+            };
             // Resolve now so a missing program or unknown kind fails before any worktree exists.
-            let mut resolved = self
-                .launch_for(kind, argv.as_deref(), None)
-                .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
             resolved.argv[0] = self
                 .resolve_program(&resolved.argv[0], resolved.origin)
                 .map_err(|e| err(&e.code, format!("attempt {i}: {}", e.message)))?;
-            argv = Some(resolved.argv);
-            attempts.push((i, kind.to_string(), argv, options));
+            let profile_sha = (resolved.origin != super::launch::Origin::Explicit)
+                .then(|| self.x_inner(|inner| inner.manifest.active.sha256.clone()));
+            let command_path = self.setting_str("agents.command_path");
+            attempts.push((i, kind.to_string(), resolved, profile_sha, command_path, options));
         }
         let mut made = vec![];
-        for (i, kind, argv, options) in attempts {
+        for (i, kind, launch, profile_sha, command_path, options) in attempts {
             let nm = format!("{id}-{i}");
             match vcs::worktree_create(&repo, &nm, base) {
-                Ok(w) => made.push(Attempt {
+                Ok(w) => {
+                    let worktree = std::fs::canonicalize(&w.path).map_err(|e| {
+                        err("stale", format!("attempt {i}: created worktree changed: {e}"))
+                    })?;
+                    made.push(Attempt {
                     idx: i,
                     agent: nm,
                     kind,
-                    argv,
-                    worktree: w.path,
+                    launch: Some(launch),
+                    launch_profile_sha256: profile_sha,
+                    command_path,
+                    worktree,
                     branch: w.branch,
                     baseline: w.baseline,
                     status: "pending".into(),
@@ -861,7 +873,8 @@ impl Runtime {
                     error: None,
                     verify: None,
                     options,
-                }),
+                })
+                },
                 Err(e) => {
                     return Err(err(
                         "git_failed",
@@ -880,6 +893,7 @@ impl Runtime {
         start_guard.publish(Fan {
             created_ms: now_ms(),
             prompt,
+            caller: admitted_caller,
             max_parallel,
             attempts: made,
             selected: None,
@@ -1073,46 +1087,68 @@ impl Runtime {
         idx: usize,
         prompt: &str,
     ) -> Result<String, (String, Option<String>)> {
-        let (name, kind, argv, wt) = self
+        let (name, kind, launch, profile_sha, command_path, caller, wt) = self
             .x_team(|i| {
                 i.fans
                     .get(fan)
-                    .and_then(|f| f.attempts.iter().find(|a| a.idx == idx))
-                    .map(|a| {
+                    .and_then(|f| {
+                        f.attempts
+                            .iter()
+                            .find(|a| a.idx == idx)
+                            .and_then(|a| a.launch.clone().map(|launch| {
                         (
                             a.agent.clone(),
                             a.kind.clone(),
-                            a.argv.clone(),
+                            launch,
+                            a.launch_profile_sha256.clone(),
+                            a.command_path.clone(),
+                            f.caller.clone(),
                             a.worktree.clone(),
                         )
+                            }))
                     })
             })
             .ok_or_else(|| ("no attempt".into(), None))?;
-        let inner: Vec<String> = match argv {
-            Some(v) => v,
-            None => {
-                let mut launch = self
-                    .launch_for(&kind, None, None)
-                    .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
-                if launch.origin != super::launch::Origin::Explicit {
-                    launch.argv[0] = self
-                        .resolve_program(&launch.argv[0], launch.origin)
-                        .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
-                }
-                launch.argv
-            }
-        };
-        // The PTY opens in this exact worktree. No shell wrapper can change the arguments
-        // or make the agent appear to have started in the service's directory.
-        let started = self
-            .ext_call(
-                "agent.start",
-                json!({"name": name, "kind": kind, "argv": inner, "cwd":wt}),
-            )
+        if caller
+            .grant()
+            .is_some_and(|grant| !self.grant_alive(grant))
+        {
+            return Err(("the fan's original grant has ended".into(), None));
+        }
+        if let Some(expected) = &profile_sha
+            && (self.x_inner(|inner| inner.manifest.active.sha256.clone()) != expected.as_str()
+                || self.setting_str("agents.command_path") != command_path)
+        {
+            return Err(("the launch profile or command path changed after fan admission".into(), None));
+        }
+        let authorized = crate::access::with_caller(Some(caller.clone()), || {
+            self.authorize_repo(&wt)
+        })
+        .map_err(|e| (format!("{}: {}", e.code, e.message), None))?;
+        let current = std::fs::canonicalize(&wt)
+            .map_err(|e| (format!("stale: fan worktree changed: {e}"), None))?;
+        if current != wt || std::fs::canonicalize(&authorized).ok().as_ref() != Some(&wt) {
+            return Err(("the fan worktree identity changed after admission".into(), None));
+        }
+        if launch.origin != super::launch::Origin::Explicit
+            && self.resolve_program(&launch.argv[0], launch.origin).ok().as_deref()
+                != Some(launch.argv[0].as_str())
+        {
+            return Err(("the resolved launch program changed after admission".into(), None));
+        }
+        // The PTY opens in this exact worktree. Keep the launch provenance and original caller
+        // through the effect so neither a status poller nor argv reserialization can widen it.
+        let mut start = json!({"name": name, "kind": kind, "cwd":wt});
+        if launch.origin == super::launch::Origin::Explicit {
+            start["argv"] = json!(launch.argv.clone());
+        }
+        let started = crate::access::with_caller(Some(caller.clone()), || {
+            super::launch::with_resolved(launch, || self.call_implied("agent.start", start))
+        })
             .map_err(|e| {
                 let possibly_started = !matches!(
                     e.code.as_str(),
-                    "conflict" | "invalid_params" | "not_installed" | "denied"
+                    "conflict" | "invalid_params" | "not_installed" | "denied" | "auth_failed"
                 );
                 (
                     format!("{}: {}", e.code, e.message),
@@ -1136,12 +1172,15 @@ impl Runtime {
                 gate.pause();
             }
         }
-        let prompt_result = self.ext_prompt(
-            json!({"agent": name, "text": prompt, "force": true}),
-            Some(&session),
-            false,
-            Self::grant_token().as_deref(),
-        );
+        let prompt_grant = caller.grant().map(str::to_owned);
+        let prompt_result = crate::access::with_caller(Some(caller), || {
+            self.ext_prompt(
+                json!({"agent": name, "text": prompt, "force": true}),
+                Some(&session),
+                false,
+                prompt_grant.as_deref(),
+            )
+        });
         if let Err(e) = prompt_result {
             return Err((format!("prompt: {}: {}", e.code, e.message), Some(session)));
         }
@@ -1262,12 +1301,15 @@ mod tests {
         Fan {
             created_ms,
             prompt: String::new(),
+            caller: crate::access::Caller::embedded(),
             max_parallel: 1,
             attempts: vec![Attempt {
                 idx: 0,
                 agent: agent.into(),
                 kind: "k".into(),
-                argv: None,
+                launch: None,
+                launch_profile_sha256: None,
+                command_path: String::new(),
                 worktree: Default::default(),
                 branch: String::new(),
                 baseline: String::new(),
@@ -1361,7 +1403,10 @@ mod tests {
         rt.x_team(|i| {
             let mut f = fan(1, "pending", "race-0");
             f.prompt = "start".into();
-            f.attempts[0].argv = Some(vec!["sh".into(), "-c".into(), "sleep 30".into()]);
+            f.attempts[0].launch = Some(super::super::launch::Resolved {
+                argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
+                origin: super::super::launch::Origin::Explicit,
+            });
             f.attempts[0].worktree = std::env::temp_dir();
             f.advance_gate = Some(gate.clone());
             i.fans.insert("race".into(), f);
@@ -1397,7 +1442,10 @@ mod tests {
         rt.x_team(|i| {
             let mut f = fan(1, "pending", "alias-0");
             f.prompt = "fan prompt".into();
-            f.attempts[0].argv = Some(vec!["sh".into(), "-c".into(), "sleep 30".into()]);
+            f.attempts[0].launch = Some(super::super::launch::Resolved {
+                argv: vec!["sh".into(), "-c".into(), "sleep 30".into()],
+                origin: super::super::launch::Origin::Explicit,
+            });
             f.attempts[0].worktree = std::env::temp_dir();
             f.prompt_gate = Some(gate.clone());
             i.fans.insert("alias".into(), f);

@@ -9,6 +9,7 @@
 use super::manifest::Loaded;
 use crate::proto::ErrorBody;
 use crate::runtime::err;
+use std::cell::RefCell;
 
 const MAX_ARGS: usize = 64;
 const MAX_ARG_BYTES: usize = 4096;
@@ -28,6 +29,27 @@ pub enum Origin {
 pub struct Resolved {
     pub argv: Vec<String>,
     pub origin: Origin,
+}
+
+thread_local! {
+    static START_OVERRIDE: RefCell<Option<Resolved>> = const { RefCell::new(None) };
+}
+
+/// Carry an already checked, typed launch through a synchronous composed `agent.start` call.
+pub(crate) fn with_resolved<T>(launch: Resolved, f: impl FnOnce() -> T) -> T {
+    struct Reset(Option<Resolved>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            START_OVERRIDE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = START_OVERRIDE.with(|slot| slot.replace(Some(launch)));
+    let _reset = Reset(previous);
+    f()
+}
+
+pub(crate) fn take_resolved() -> Option<Resolved> {
+    START_OVERRIDE.with(|slot| slot.borrow_mut().take())
 }
 
 /// A conversation id is passed as one argument and must never read as an option.

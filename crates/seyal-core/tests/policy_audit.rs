@@ -339,6 +339,10 @@ const OBSERVE_REVIEWED: Reviewed = &[
 /// agent the caller may already type into) or `task` (the caller's own jobs, schedules and claims).
 const LOW_SCOPE_REVIEWED: Reviewed = &[
     (
+        "input scope: this one-use secret challenge is returned only to the directly launched process proven by the local socket peer and records no public state",
+        &["agent.screen_reply_challenge"],
+    ),
+    (
         "input scope: terminal view, selection, copy mode, buffers and recording of a session the caller may type into; clipboard.write, clipboard.request and pane.multi_copy also write the OS clipboard (policy-gated), the one effect outside the session",
         &[
             "session.select",
@@ -533,6 +537,7 @@ const CREDENTIAL_NOT_SECRET: Reviewed = &[
 /// Rule 6: every action whose result or argument is a credential, exactly.
 const SECRET_ACTIONS: &[&str] = &[
     "approval.request",
+    "agent.screen_reply_challenge",
     "connection.list",
     "core.auth",
     "privacy.export",

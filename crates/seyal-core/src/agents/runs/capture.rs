@@ -9,7 +9,60 @@ use crate::{
     sync::LockExt,
 };
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::Path;
+
+const MAX_TASK_RECEIPTS: usize = 64;
+
+fn task_number(id: &str) -> Option<u64> {
+    id.strip_prefix('t')?.parse().ok()
+}
+
+fn retain_task(tasks: &mut BTreeMap<String, Value>, truncated: &mut bool, id: &str, data: Value) {
+    if tasks.contains_key(id) {
+        tasks.insert(id.to_owned(), data);
+        return;
+    }
+    if tasks.len() >= MAX_TASK_RECEIPTS
+        && let Some(incoming) = task_number(id)
+        && tasks
+            .keys()
+            .filter_map(|key| task_number(key))
+            .min()
+            .is_some_and(|oldest| incoming < oldest)
+    {
+        *truncated = true;
+        return;
+    }
+
+    tasks.insert(id.to_owned(), data);
+    if tasks.len() > MAX_TASK_RECEIPTS {
+        let terminal = tasks
+            .iter()
+            .filter(|(_, data)| {
+                data["status"]
+                    .as_str()
+                    .is_some_and(crate::agents::task::is_terminal)
+            })
+            .map(|(id, _)| id.clone())
+            .collect::<Vec<_>>();
+        let candidates = if terminal.is_empty() {
+            tasks.keys().cloned().collect::<Vec<_>>()
+        } else {
+            terminal
+        };
+        let victim = candidates
+            .iter()
+            .filter_map(|id| task_number(id).map(|n| (n, id.clone())))
+            .min()
+            .map(|(_, id)| id)
+            .or_else(|| candidates.into_iter().min());
+        if let Some(victim) = victim {
+            tasks.remove(&victim);
+        }
+        *truncated = true;
+    }
+}
 
 impl Runtime {
     pub(crate) fn validate_run_checkout(
@@ -386,11 +439,109 @@ impl Runtime {
             if row.pruning || row.tasks.get(id) == Some(&data) {
                 continue;
             }
-            if row.tasks.len() >= 64 && !row.tasks.contains_key(id) {
-                row.tasks.pop_first();
-            }
-            row.tasks.insert(id.to_owned(), data.clone());
+            retain_task(&mut row.tasks, &mut row.tasks_truncated, id, data.clone());
             row.append(Source::Seyal, "task", data.clone());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retain_task;
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn settled_history_keeps_the_newest_numeric_receipts() {
+        let mut tasks = BTreeMap::new();
+        let mut truncated = false;
+        for n in 1..=112 {
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                &format!("t{n}"),
+                json!({"status":"done"}),
+            );
+        }
+        assert_eq!(tasks.len(), 64);
+        for n in 49..=112 {
+            assert!(tasks.contains_key(&format!("t{n}")));
+        }
+        assert!(!tasks.contains_key("t48"));
+        assert!(truncated);
+    }
+
+    #[test]
+    fn a_late_old_receipt_does_not_displace_newer_history() {
+        let mut tasks = BTreeMap::new();
+        let mut truncated = false;
+        for n in 49..=112 {
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                &format!("t{n}"),
+                json!({"status":"done"}),
+            );
+        }
+        retain_task(
+            &mut tasks,
+            &mut truncated,
+            "t5",
+            json!({"status":"running"}),
+        );
+        assert_eq!(tasks.len(), 64);
+        assert!(!tasks.contains_key("t5"));
+        assert!(tasks.contains_key("t112"));
+        assert!(truncated);
+    }
+
+    #[test]
+    fn settled_receipts_are_evicted_before_active_receipts() {
+        let mut tasks = BTreeMap::new();
+        let mut truncated = false;
+        for n in 1..=64 {
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                &format!("t{n}"),
+                json!({"status": if n == 1 { "running" } else { "done" }}),
+            );
+        }
+        retain_task(
+            &mut tasks,
+            &mut truncated,
+            "t65",
+            json!({"status":"running"}),
+        );
+        assert!(tasks.contains_key("t1"));
+        assert!(!tasks.contains_key("t2"));
+        assert!(tasks.contains_key("t65"));
+    }
+
+    #[test]
+    fn unresolved_terminal_receipt_states_are_evicted_before_live_work() {
+        for status in ["undelivered", "dependency_failed", "suspended"] {
+            assert!(crate::agents::task::is_terminal(status));
+            let mut tasks = BTreeMap::new();
+            let mut truncated = false;
+            for n in 1..=64 {
+                let state = if n == 2 { status } else { "running" };
+                retain_task(
+                    &mut tasks,
+                    &mut truncated,
+                    &format!("t{n}"),
+                    json!({"status":state}),
+                );
+            }
+            retain_task(
+                &mut tasks,
+                &mut truncated,
+                "t65",
+                json!({"status":"running"}),
+            );
+            assert!(tasks.contains_key("t1"), "{status}");
+            assert!(!tasks.contains_key("t2"), "{status}");
+            assert!(tasks.contains_key("t65"), "{status}");
         }
     }
 }

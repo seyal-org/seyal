@@ -49,6 +49,11 @@ pub(crate) struct Queued {
 
 /// What the pack keeps about one agent. Gone with the agent's record.
 pub(crate) struct TeamSlot {
+    /// Full launch-time manifest snapshot hash. This pack-owned evidence cannot be enabled later
+    /// by reloading a profile onto an already running process.
+    pub screen_reply_profile: Option<String>,
+    /// Exact direct child identity observed at launch, never a client-supplied PID.
+    pub screen_reply_peer: Option<ScreenReplyPeer>,
     pub children_settled_emitted: bool,
     pub queue: VecDeque<Queued>,
     pub next_queue: u64,
@@ -59,9 +64,17 @@ pub(crate) struct TeamSlot {
     pub grants: HashSet<String>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ScreenReplyPeer {
+    pub pid: u32,
+    pub start: (u64, u64),
+}
+
 impl Default for TeamSlot {
     fn default() -> TeamSlot {
         TeamSlot {
+            screen_reply_profile: None,
+            screen_reply_peer: None,
             children_settled_emitted: false,
             queue: VecDeque::new(),
             next_queue: 0,
@@ -122,7 +135,9 @@ pub(crate) struct Attempt {
     pub idx: usize,
     pub agent: String,
     pub kind: String,
-    pub argv: Option<Vec<String>>,
+    pub launch: Option<super::launch::Resolved>,
+    pub launch_profile_sha256: Option<String>,
+    pub command_path: String,
     pub worktree: std::path::PathBuf,
     pub branch: String,
     pub baseline: String,
@@ -142,6 +157,8 @@ pub(crate) struct Fan {
     /// When it was made: the oldest finished fan is the first to go when the table is full.
     pub created_ms: u64,
     pub prompt: String,
+    /// The admission caller owns deferred launches; a later status poller cannot widen it.
+    pub caller: crate::access::Caller,
     pub max_parallel: usize,
     pub attempts: Vec<Attempt>,
     pub selected: Option<(usize, String, u64)>,

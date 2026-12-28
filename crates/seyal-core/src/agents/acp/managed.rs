@@ -138,6 +138,12 @@ impl Runtime {
         }
         let cwd = std::fs::canonicalize(cwd)
             .map_err(|_| err("invalid_params", "cwd cannot be resolved"))?;
+        let authorized_cwd = self.authorize_repo(&cwd)?;
+        let authorized_cwd = std::fs::canonicalize(authorized_cwd)
+            .map_err(|_| err("stale", "authorized ACP cwd changed before launch"))?;
+        if authorized_cwd != cwd {
+            return Err(err("stale", "authorized ACP cwd changed before launch"));
+        }
         let parent_run = {
             let agents = self.agents.locked();
             if agents.contains_key(&a.name) {
@@ -174,10 +180,8 @@ impl Runtime {
         profile
             .validate()
             .map_err(|e| err("invalid_profile", e.to_string()))?;
-        profile.command[0] = self.resolve_program(
-            &profile.command[0],
-            super::super::launch::Origin::Kind,
-        )?;
+        profile.command[0] =
+            self.resolve_program(&profile.command[0], super::super::launch::Origin::Kind)?;
         let run_id = crate::private::random_hex(16)
             .map_err(|_| err("internal", "cannot reserve a run identity"))?;
         let run = Identity::new(run_id.clone(), parent_run.as_ref());
@@ -191,7 +195,8 @@ impl Runtime {
         let token = crate::agents::random_token()
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut env = HashMap::new();
-        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        if let Some(path) =
+            crate::agent_path::child_path_for(&self.setting_str("agents.command_path"), true)
         {
             env.insert("PATH".into(), path);
         }
@@ -1209,10 +1214,8 @@ impl Runtime {
         let token = crate::agents::random_token()
             .map_err(|_| err("internal", "cannot reserve a pane-less agent token"))?;
         let mut launch = profile.clone();
-        launch.command[0] = self.resolve_program(
-            &launch.command[0],
-            super::super::launch::Origin::Resume,
-        )?;
+        launch.command[0] =
+            self.resolve_program(&launch.command[0], super::super::launch::Origin::Resume)?;
         // Recheck the occupancy immediately before claiming. The durable claim also revalidates
         // the run's stopped/settled state; no adapter process has been started at this point.
         if self.agents.locked().contains_key(name) {
@@ -1235,7 +1238,8 @@ impl Runtime {
         }
         let initial_git = self.prepare_run_git(&json!({"cwd":cwd_text}));
         let mut env = HashMap::new();
-        if let Some(path) = crate::agent_path::child_path(&self.setting_str("agents.command_path"))
+        if let Some(path) =
+            crate::agent_path::child_path_for(&self.setting_str("agents.command_path"), true)
         {
             env.insert("PATH".into(), path);
         }
