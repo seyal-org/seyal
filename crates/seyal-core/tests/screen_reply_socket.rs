@@ -76,6 +76,13 @@ fn fixture_runner() {
 
     if let Err(error) = rt.call("settings.set", json!({"key":"packs.teamwork","value":"on"})) {
         if error.code == "locked" {
+            let disabled = rt
+                .call(
+                    "agent.screen_reply_challenge",
+                    json!({"agent":"peer","run_id":"run","task":"task"}),
+                )
+                .unwrap_err();
+            assert_eq!(disabled.code, "unavailable");
             fs::write(
                 std::env::var_os("SEYAL_SCREEN_REPLY_LOCKED").unwrap(),
                 b"locked",

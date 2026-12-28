@@ -1156,14 +1156,12 @@ impl Runtime {
             && view["lifecycle_state"] == "done"
             && let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
         {
+            if !self.claim_inferred_result(id, &child, &child_session, &ext, &view, &found) {
+                return false;
+            }
             if found.source == "unavailable" {
                 self.complete(id, "done", "unavailable");
             } else {
-                self.x_team(|i| {
-                    if let Some(t) = i.tasks.get_mut(id) {
-                        t.result = Some((bounded(&found.text), now_ms()));
-                    }
-                });
                 self.complete(id, "done", found.source);
             }
             return false;
@@ -1198,14 +1196,12 @@ impl Runtime {
         if let Some(found) = self.note_inferred(id, &child, &child_session, &ext, &view)
             && ext.reply == "turn"
         {
+            if !self.claim_inferred_result(id, &child, &child_session, &ext, &view, &found) {
+                return false;
+            }
             if found.source == "unavailable" {
                 self.complete(id, "done", "unavailable");
             } else {
-                self.x_team(|i| {
-                    if let Some(t) = i.tasks.get_mut(id) {
-                        t.result = Some((bounded(&found.text), now_ms()));
-                    }
-                });
                 self.complete(id, "done", found.source);
             }
         }

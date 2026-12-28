@@ -650,6 +650,9 @@ impl Runtime {
         self.x_team(|i| {
             if let Some(t) = i.tasks.get_mut(id) {
                 let _ = settle_completion(t, status, verified, now_ms());
+                if let Some(ext) = t.ext.as_mut() {
+                    ext.inference_claimed = false;
+                }
             }
         });
         self.persist_task(id);

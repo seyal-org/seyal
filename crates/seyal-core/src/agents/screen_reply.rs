@@ -689,6 +689,39 @@ mod tests {
     }
 
     #[test]
+    fn expiry_scrubs_pending_payload_without_a_followup_input() {
+        let rt = crate::runtime::Runtime::new();
+        let epoch = Arc::new(std::sync::atomic::AtomicU64::new(4));
+        let pending = Arc::new(Mutex::new(Pending {
+            task_id: "task-1".into(),
+            task_run_id: "run-1".into(),
+            agent: "worker".into(),
+            run_id: "run-1".into(),
+            session: "closed-session".into(),
+            generation: 7,
+            profile_revision: "profile".into(),
+            peer: crate::runtime::state::SocketPeer { pid: 1, start: (1, 1) },
+            nonce: N.into(),
+            deadline: Instant::now() - std::time::Duration::from_secs(1),
+            screen_epoch: epoch,
+            initial_epoch: 4,
+            parser: Parser::new(),
+            reply: Some("private reply".into()),
+        }));
+        let mut registry = rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner());
+        registry.issued.insert("closed-session".into(), 7);
+        registry.by_session.insert("closed-session".into(), pending.clone());
+        drop(registry);
+
+        rt.expire_screen_reply("closed-session", 7);
+
+        let pending = pending.lock().unwrap_or_else(|p| p.into_inner());
+        assert!(pending.nonce.is_empty());
+        assert!(pending.reply.is_none());
+        assert!(rt.screen_replies.lock().unwrap_or_else(|p| p.into_inner()).issued.contains_key("closed-session"));
+    }
+
+    #[test]
     fn isolated_fixture_runtime_is_the_first_socket_candidate() {
         let runtime =
             std::env::temp_dir().join(format!("seyal-frame-runtime-{}", std::process::id()));
