@@ -34,6 +34,15 @@ impl Runtime {
             return false;
         };
         let _control = control.lock().unwrap_or_else(|p| p.into_inner());
+        self.publish_prompt_error_locked(name, binding, reason)
+    }
+
+    pub(super) fn publish_prompt_error_locked(
+        &self,
+        name: &str,
+        binding: &Binding,
+        reason: &'static str,
+    ) -> bool {
         let status = if reason == "prompt_error" {
             Status::PromptFailed
         } else {
@@ -49,6 +58,7 @@ impl Runtime {
                     && !matches!(
                         managed.status,
                         Status::CancelRequested
+                            | Status::Stopping
                             | Status::Revoking
                             | Status::TakingOver
                             | Status::StopUnconfirmed
@@ -115,7 +125,7 @@ impl Runtime {
             };
             if matches!(
                 managed.status,
-                Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
+                Status::Stopping | Status::Revoking | Status::TakingOver | Status::StopUnconfirmed
             ) || managed.status.terminal()
             {
                 return TurnCompletion::Ignore;
@@ -181,9 +191,9 @@ impl Runtime {
         let Some(control) = control else {
             return false;
         };
-        if stop_writer && driver.stop_and_confirm().is_err() {
+        {
             let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-            let marked = {
+            let claimed = {
                 let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
                 let Some(managed) = registry.by_run.get_mut(&binding.run_id).filter(|managed| {
                     managed.connection_id == binding.connection_id
@@ -194,34 +204,19 @@ impl Runtime {
                 }) else {
                     return true;
                 };
-                managed.status = Status::StopUnconfirmed;
+                managed.status = Status::Stopping;
                 managed.updated_ms = crate::agents::now_ms();
                 true
             };
-            if marked {
-                self.set_agent_state_if(
-                    name,
-                    binding,
-                    Status::StopUnconfirmed,
-                    State::Unknown,
-                    None,
-                );
+            if !claimed {
+                return true;
             }
-            return true;
         }
+        let stopped = !stop_writer || driver.stop_and_confirm().is_ok();
         let _control = control.lock().unwrap_or_else(|p| p.into_inner());
-        if stop_writer {
-            self.confirm_stopped(&binding.run_id);
-            if let Some(task_id) = task_id {
-                self.release_task_writer_after_provider_stop(
-                    task_id,
-                    &binding.session,
-                    &binding.run_id,
-                    binding.generation,
-                );
-            }
-        }
-        let settled_status = if stop_writer {
+        let settled_status = if !stopped {
+            Status::StopUnconfirmed
+        } else if stop_writer {
             Status::StoppedCancelled
         } else {
             Status::Cancelled
@@ -233,19 +228,44 @@ impl Runtime {
                     && managed.session == binding.session
                     && managed.provider_session == binding.provider_session
                     && managed.generation == binding.generation
-                    && managed.status == Status::CancelRequested
+                    && managed.status == Status::Stopping
             }) else {
                 return true;
             };
+            if stopped {
+                managed.stop_reason = Some("cancelled".into());
+                managed.reply.clear();
+                managed.reply_truncated = false;
+                managed.reply_message_id = None;
+                managed.seen_reply_message_ids.clear();
+            }
             managed.status = settled_status;
-            managed.stop_reason = Some("cancelled".into());
-            managed.reply.clear();
-            managed.reply_truncated = false;
-            managed.reply_message_id = None;
-            managed.seen_reply_message_ids.clear();
             managed.updated_ms = crate::agents::now_ms();
             true
         };
+        if !stopped {
+            if settled {
+                self.set_agent_state_if(
+                    name,
+                    binding,
+                    Status::StopUnconfirmed,
+                    State::Unknown,
+                    None,
+                );
+            }
+            return true;
+        }
+        if stop_writer {
+            self.confirm_stopped(&binding.run_id);
+            if let Some(task_id) = task_id {
+                self.release_task_writer_after_provider_stop(
+                    task_id,
+                    &binding.session,
+                    &binding.run_id,
+                    binding.generation,
+                );
+            }
+        }
         if settled {
             self.record_acp_stop(&binding.run_id, binding.generation, "cancelled", "");
             self.set_agent_state_if(name, binding, settled_status, State::Idle, None);
@@ -275,6 +295,7 @@ impl Runtime {
                     if matches!(
                         m.status,
                         Status::CancelRequested
+                            | Status::Stopping
                             | Status::Revoking
                             | Status::TakingOver
                             | Status::StopUnconfirmed
@@ -506,7 +527,10 @@ impl Runtime {
             if m.status.terminal()
                 || matches!(
                     m.status,
-                    Status::CancelRequested | Status::Revoking | Status::StopUnconfirmed
+                    Status::CancelRequested
+                        | Status::Stopping
+                        | Status::Revoking
+                        | Status::StopUnconfirmed
                 )
             {
                 return false;

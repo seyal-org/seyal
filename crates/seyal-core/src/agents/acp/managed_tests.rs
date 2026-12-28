@@ -351,6 +351,7 @@ fn terminal_acp_receipt_serializes_next_prompt_admission() {
     runtime.register_run(&agent, "acp");
     runtime.record_acp_prompt(&binding.run_id, 1, "first");
     let control = Arc::new(std::sync::Mutex::new(()));
+    let stop_driver = driver.clone();
     runtime.acp.lock().unwrap().by_run.insert(
         binding.run_id.clone(),
         Managed {
@@ -452,4 +453,26 @@ fn terminal_acp_receipt_serializes_next_prompt_admission() {
         .position(|event| event["kind"] == "prompt" && event["data"]["generation"] == 2)
         .unwrap();
     assert!(ended < next_prompt, "{timeline}");
+
+    let next_binding = Binding {
+        generation: 2,
+        ..binding.clone()
+    };
+    let held = control.lock().unwrap();
+    assert!(runtime.publish_prompt_error_locked("settlement-test", &next_binding, "adapter_error"));
+    assert_eq!(
+        runtime.acp.lock().unwrap().by_run[&binding.run_id].status,
+        Status::AdapterError
+    );
+    drop(held);
+    stop_driver.stop_and_confirm().unwrap();
+    runtime.confirm_stopped(&binding.run_id);
+    let timeline = runtime
+        .call("run.timeline", serde_json::json!({"run_id":binding.run_id}))
+        .unwrap();
+    assert!(timeline["items"].as_array().unwrap().iter().any(|event| {
+        event["kind"] == "turn_ended"
+            && event["data"]["generation"] == 2
+            && event["data"]["stop_reason"] == "adapter_error"
+    }));
 }
