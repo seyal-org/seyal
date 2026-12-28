@@ -234,8 +234,176 @@ fn args_of(spec: &ActionSpec) -> std::borrow::Cow<'static, [Arg]> {
 /// Validates a call by action name; unregistered names (plugins, shims) are not checked here.
 pub fn validate_call(name: &str, params: &Value) -> Result<(), String> {
     match crate::runtime::spec_of(name) {
-        Some(spec) => validate(spec, params),
+        Some(spec) => {
+            validate(spec, params)?;
+            validate_orchestration_values(name, params)
+        }
         None => Ok(()),
+    }
+}
+
+/// Strict semantic checks for orchestration inputs run at the registered action boundary,
+/// before pane-spawn admission, approval creation, or task bookkeeping can have effects.
+fn validate_orchestration_values(name: &str, params: &Value) -> Result<(), String> {
+    if !matches!(
+        name,
+        "agent.task" | "agent.handover" | "agent.delegate" | "agent.await" | "agent.task_cancel"
+    ) {
+        return Ok(());
+    }
+    let Some(object) = params.as_object() else {
+        return Ok(());
+    };
+    let string = |key: &str, allow_empty: bool| -> Result<(), String> {
+        if let Some(value) = object.get(key).filter(|v| !v.is_null()) {
+            let Some(value) = value.as_str() else {
+                return Err(format!("{key} must be a string"));
+            };
+            if !allow_empty && value.trim().is_empty() {
+                return Err(format!("{key} must not be blank"));
+            }
+        }
+        Ok(())
+    };
+    for key in ["request_id", "reply", "from", "to", "thread"] {
+        string(key, false)?;
+    }
+    if let Some(id) = object.get("request_id").and_then(Value::as_str)
+        && (id.trim().len() > 128 || id.chars().any(char::is_control))
+    {
+        return Err(
+            "request_id must be at most 128 bytes and contain no control characters".into(),
+        );
+    }
+    for (key, value) in [
+        ("after", object.get("after")),
+        (
+            "context.results",
+            object.get("context").and_then(|v| v.get("results")),
+        ),
+        (
+            "tasks",
+            (name == "agent.await")
+                .then(|| object.get("tasks"))
+                .flatten(),
+        ),
+    ] {
+        let Some(value) = value.filter(|v| !v.is_null()) else {
+            continue;
+        };
+        let Some(ids) = value.as_array() else {
+            return Err(format!("{key} must be an array"));
+        };
+        if ids.len() > 16 {
+            return Err(format!("{key} takes at most 16 task IDs"));
+        }
+        if ids
+            .iter()
+            .any(|id| id.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return Err(format!("every {key} entry must be a non-blank string"));
+        }
+    }
+    for key in [
+        "timeout_ms",
+        "deadline_secs",
+        "delivery_timeout_secs",
+        "wait_ms",
+    ] {
+        if let Some(value) = object.get(key).filter(|v| !v.is_null())
+            && value.as_u64().is_none()
+        {
+            return Err(format!("{key} must be a non-negative integer"));
+        }
+    }
+    if let Some(value) = object.get("wake").filter(|v| !v.is_null())
+        && !value.is_boolean()
+    {
+        return Err("wake must be a boolean".into());
+    }
+    for (key, allowed) in [
+        ("reply", &["auto", "result", "turn"][..]),
+        ("close", &["never", "when_clean"][..]),
+        ("mode", &["any", "all"][..]),
+    ] {
+        if let Some(value) = object.get(key).filter(|v| !v.is_null())
+            && value.as_str().is_none_or(|s| !allowed.contains(&s))
+        {
+            return Err(format!("{key} must be one of {}", allowed.join(", ")));
+        }
+    }
+    if let Some(verify) = object.get("verify").filter(|v| !v.is_null()) {
+        if !verify.is_object() {
+            return Err("verify must be an object".into());
+        }
+        if verify
+            .get("command")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty() || s.len() > 2048)
+        {
+            return Err("verify.command must be a non-blank string up to 2048 bytes".into());
+        }
+        if let Some(timeout) = verify.get("timeout_secs").filter(|v| !v.is_null())
+            && timeout.as_u64().is_none()
+        {
+            return Err("verify.timeout_secs must be a non-negative integer".into());
+        }
+    }
+    if let Some(context) = object.get("context").filter(|v| !v.is_null()) {
+        if !context.is_object() {
+            return Err("context must be an object".into());
+        }
+        if let Some(files) = context.get("files").filter(|v| !v.is_null())
+            && !(files.is_string()
+                || files
+                    .as_array()
+                    .is_some_and(|a| a.iter().all(Value::is_string)))
+        {
+            return Err("context.files must be a string or an array of strings".into());
+        }
+        if let Some(git) = context.get("git").filter(|v| !v.is_null())
+            && !(git.is_boolean() || git.is_string())
+        {
+            return Err("context.git must be a path or boolean".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod orchestration_validation_tests {
+    use super::validate_call;
+    use serde_json::json;
+
+    #[test]
+    fn malformed_orchestration_values_fail_at_action_boundary() {
+        for (action, params) in [
+            ("agent.task", json!({"task":"x","after":["ok",991]})),
+            (
+                "agent.task",
+                json!({"task":"x","context":{"results":[false]}}),
+            ),
+            ("agent.task", json!({"task":"x","request_id":7})),
+            ("agent.task", json!({"task":"x","request_id":"  "})),
+            ("agent.task", json!({"task":"x","deadline_secs":-1})),
+            ("agent.task", json!({"task":"x","wake":"false"})),
+            ("agent.task", json!({"task":"x","reply":77})),
+            ("agent.await", json!({"tasks":["ok",{}]})),
+            ("agent.await", json!({"tasks":["ok"],"timeout_ms":"2"})),
+        ] {
+            assert!(
+                validate_call(action, &params).is_err(),
+                "{action}: {params}"
+            );
+        }
+        assert!(
+            validate_call(
+                "agent.task",
+                &json!({"task":"x","wake":false,"deadline_secs":0})
+            )
+            .is_ok()
+        );
+        assert!(validate_call("agent.await", &json!({"tasks":["x"],"timeout_ms":0})).is_ok());
     }
 }
 
