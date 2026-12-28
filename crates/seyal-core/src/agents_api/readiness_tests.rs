@@ -16,7 +16,8 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
         |observed, generation, output_at, screen, confirmed_idle| ApprovalAnswerEvidence {
             shell_back: false,
             observed,
-            generation,
+            submission_generation: guard.generation,
+            screen_generation: generation,
             output_at,
             screen,
             changed_after_baseline: screen != Some(7),
@@ -82,6 +83,20 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
             Some(8),
             true
         )
+    ));
+    let later_work = evidence(
+        State::Working,
+        11,
+        Some(guard.at + Duration::from_millis(1)),
+        Some(8),
+        false,
+    );
+    assert!(!approval_answered_on_screen(
+        guard,
+        ApprovalAnswerEvidence {
+            submission_generation: guard.generation + 1,
+            ..later_work
+        },
     ));
 }
 

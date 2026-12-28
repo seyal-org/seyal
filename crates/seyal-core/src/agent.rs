@@ -899,6 +899,7 @@ impl Agent {
 
     pub(crate) fn starts_reported_turn(&self, state: State) -> bool {
         state == State::Working
+            && self.approval_guard.is_none()
             && self.submission_report.as_ref().is_some_and(|report| {
                 matches!(report.state, State::Idle | State::Done | State::Failed)
             })

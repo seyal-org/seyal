@@ -402,8 +402,11 @@ fn f_d3_an_old_approval_the_screen_does_not_show_stays_protected() {
         after_unrelated["lifecycle_state"], "blocked",
         "unresolved approval remains actionable after report freshness expires: {after_unrelated}"
     );
-    rt.call("agent.report", json!({"agent":"gate","state":"done","seq":3}))
-        .unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"gate","state":"done","seq":3}),
+    )
+    .unwrap();
     let after_done = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
     assert_eq!(
         after_done["lifecycle_state"], "blocked",
@@ -512,32 +515,51 @@ fn approval_frame_then_answer(scroll_before_hook: bool) {
     )
     .unwrap();
     let sid = rt.x_session("gate").unwrap();
-    let sent = rt.call("agent.prompt", json!({"agent":"gate","text":"work"})).unwrap();
+    let sent = rt
+        .call("agent.prompt", json!({"agent":"gate","text":"work"}))
+        .unwrap();
     screen_until(&rt, &sid, |text| text.trim_end().ends_with('>'));
     if scroll_before_hook {
-        rt.call("session.scroll", json!({"session":sid,"to":"top"})).unwrap();
+        rt.call("session.scroll", json!({"session":sid,"to":"top"}))
+            .unwrap();
         let session = rt.get(&sid).unwrap();
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while session.snapshot().screen.scroll.offset == 0 {
-            assert!(std::time::Instant::now() < deadline, "scroll-to-top was not published");
+            assert!(
+                std::time::Instant::now() < deadline,
+                "scroll-to-top was not published"
+            );
             session.wait_change(session.generation(), std::time::Duration::from_millis(20));
         }
     }
     hook_report(&rt, &sent["submission"], "blocked", Some("approval"));
     agent_until(&rt, |a| a["state"] == "blocked");
     if scroll_before_hook {
-        assert!(rt.agents.locked()["gate"].approval_guard.unwrap().screen.is_none());
+        assert!(
+            rt.agents.locked()["gate"]
+                .approval_guard
+                .unwrap()
+                .screen
+                .is_none()
+        );
     }
     with_caller(Some(Caller::embedded()), || {
         rt.call("session.send_text", json!({"session":sid,"text":"draw\n"}))
     })
     .unwrap();
     if scroll_before_hook {
-        rt.call("session.scroll", json!({"session":sid,"to":"bottom"})).unwrap();
+        rt.call("session.scroll", json!({"session":sid,"to":"bottom"}))
+            .unwrap();
     }
     screen_until(&rt, &sid, |text| text.contains("Allow this?"));
     rt.agent_state("gate", Some(&sid)).unwrap();
-    assert!(rt.agents.locked()["gate"].approval_guard.unwrap().screen.is_some());
+    assert!(
+        rt.agents.locked()["gate"]
+            .approval_guard
+            .unwrap()
+            .screen
+            .is_some()
+    );
     backdate(&rt, 901);
 
     with_caller(Some(Caller::embedded()), || {
@@ -545,10 +567,31 @@ fn approval_frame_then_answer(scroll_before_hook: bool) {
     })
     .unwrap();
     screen_until(&rt, &sid, |text| text.trim() == ">");
-    rt.call("agent.report", json!({"agent":"gate","state":"idle","seq":2,"submission":sent["submission"]})).unwrap();
+    rt.call(
+        "agent.report",
+        json!({"agent":"gate","state":"idle","seq":2,"submission":sent["submission"]}),
+    )
+    .unwrap();
     let agent = agent_until(&rt, |a| a["lifecycle_state"] == "idle");
     assert_eq!(agent["lifecycle_state"], "idle", "{agent}");
     assert!(rt.agents.locked()["gate"].approval_guard.is_none());
+}
+
+#[test]
+fn unstamped_work_cannot_advance_a_submission_held_for_approval() {
+    let rt = Runtime::new();
+    let (_, submission) = hooked(&rt, "approval");
+    rt.call(
+        "agent.report",
+        json!({"agent":"gate","state":"idle","seq":2,"submission":submission}),
+    )
+    .unwrap();
+    rt.call("agent.report", json!({"agent":"gate","state":"working"}))
+        .unwrap();
+
+    let view = rt.call("agent.get", json!({"agent":"gate"})).unwrap();
+    assert_eq!(view["submission"], submission);
+    assert_eq!(view["lifecycle_state"], "blocked");
 }
 
 // ---- Interrupt and cancellation -----------------------------------------------------------

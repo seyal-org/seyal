@@ -532,7 +532,8 @@ impl Runtime {
                 ApprovalAnswerEvidence {
                     shell_back,
                     observed: live_observed,
-                    generation: snap.generation,
+                    submission_generation: generation,
+                    screen_generation: snap.generation,
                     output_at: snap.output_at,
                     screen: live_screen_fingerprint(&snap.screen),
                     changed_after_baseline,

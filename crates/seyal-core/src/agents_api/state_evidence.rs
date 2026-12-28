@@ -80,7 +80,8 @@ pub(super) fn report_in_force(
 pub(super) struct ApprovalAnswerEvidence {
     pub shell_back: bool,
     pub observed: State,
-    pub generation: u64,
+    pub submission_generation: u64,
+    pub screen_generation: u64,
     pub output_at: Option<Instant>,
     pub screen: Option<u64>,
     pub changed_after_baseline: bool,
@@ -110,7 +111,8 @@ pub(super) fn approval_answered_on_screen(
     evidence.shell_back
         || ((evidence.observed == State::Working
             || (evidence.observed == State::Idle && evidence.confirmed_idle && guard.recognized))
-            && evidence.generation > guard.screen_gen
+            && evidence.submission_generation == guard.generation
+            && evidence.screen_generation > guard.screen_gen
             && evidence.output_at.is_some_and(|at| at > guard.at)
             && evidence.changed_after_baseline
             && guard
