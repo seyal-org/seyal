@@ -294,6 +294,46 @@ fn f_a2_a_failed_handoff_leaves_the_old_service_honouring_the_pane_token() {
     stop(&sock);
 }
 
+/// Fresh client requests are refused during tentative successor startup, then admitted again
+/// only after the predecessor has reclaimed its state claim on rollback.
+#[test]
+fn a_delayed_failed_handoff_pauses_other_clients_then_reopens_admission() {
+    let dir = tmp("handoff-admission");
+    let sock = dir.join("core.sock");
+    let mut daemon = start_daemon(&sock);
+    let wrapper = successor_script(&dir, "sleep 1; mkdir \"$3.$$\"", &dir.join("successor.log"));
+    let handoff_sock = sock.clone();
+    let handoff = thread::spawn(move || {
+        let mut c = Client::connect(&handoff_sock).unwrap();
+        c.call("handoff.live", json!({"exe": wrapper}))
+    });
+
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut refused = None;
+    while Instant::now() < end && refused.is_none() {
+        if let Ok(mut c) = Client::connect(&sock)
+            && let Err(e) = c.call("session.list", json!({}))
+            && e.to_string().contains("busy")
+        {
+            refused = Some(e.to_string());
+        }
+        thread::sleep(Duration::from_millis(10));
+    }
+    assert!(
+        refused.is_some(),
+        "a second client was never refused during handoff"
+    );
+    let result = handoff.join().unwrap();
+    assert!(
+        result.is_err(),
+        "the deliberately failed successor should roll back"
+    );
+    let mut after = Client::connect(&sock).unwrap();
+    assert!(after.call("session.list", json!({})).is_ok());
+    stop(&sock);
+    daemon.extra.clear();
+}
+
 /// F-B: bracketed paste is carried across handoff from the same engine snapshot as the screen.
 #[test]
 fn f_b_multi_line_prompts_stay_bracketed_after_a_live_update() {

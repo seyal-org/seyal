@@ -217,6 +217,9 @@ fn check_exe(p: &Path) -> Result<(), ErrorBody> {
 
 /// Old daemon: hand every live session to a freshly started successor.
 pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
+    // Hold the current request as the sole admitted unit while fresh requests are refused. This
+    // keeps the snapshot and state-lock transfer stable without changing shutdown/DRAINING.
+    let mut admission_pause = rt.life.pause_for_handoff(Instant::now() + STEP)?;
     // Keep this decision serialized with saved-host PTY startup through publication. The
     // handoff wire format cannot safely transfer a saved-host process's execution identity or
     // grant ownership to an older successor.
@@ -453,6 +456,7 @@ pub fn start(rt: &Arc<Runtime>, exe: Option<PathBuf>) -> CallResult {
     cleanup();
     // The successor owns the state directory now; this process only exits.
     relock.1 = false;
+    admission_pause.commit();
     let handed: Vec<Value> = sessions
         .iter()
         .map(|s| json!({"session": s["session"], "pid": s["pid"]}))
