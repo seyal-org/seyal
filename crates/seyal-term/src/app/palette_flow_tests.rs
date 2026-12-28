@@ -391,6 +391,34 @@ fn search_for(app: &mut App, query: &str) {
     app.refilter_now();
 }
 
+#[test]
+fn jump_lists_bounded_objective_panes_and_enters_a_unique_match() {
+    let (mut app, tabs) = app_with_real_tabs(1);
+    app.snapshot_mode = true;
+    app.animations = false;
+    app.set_overlay(Overlay::Palette);
+    let pane = super::ui_tests::pane_of_tab(&app, &tabs[0]).expect("tab pane");
+    let objective = "violet projector parser migration";
+    app.call(
+        "pane.objective.set",
+        json!({"pane":pane,"objective":objective}),
+    );
+
+    search_for(&mut app, "violet projector parser migration");
+    let row = app
+        .filtered
+        .iter()
+        .find(|row| row["kind"] == "pane" && row["pane"] == pane)
+        .expect("pane objective appears with command results");
+    assert_eq!(row["objective_match"], objective);
+    assert_eq!(row["section"], "Panes");
+    assert_eq!(app.filtered[app.selected]["pane"], pane);
+
+    app.run_palette_entry(app.selected);
+    assert_eq!(app.focused, pane);
+    assert_eq!(app.overlay, Overlay::None);
+}
+
 fn pane_count(app: &mut App) -> usize {
     app.refresh_layout();
     app.last_layout["model"]["panes"]

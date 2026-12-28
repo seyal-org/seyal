@@ -443,9 +443,9 @@ impl App {
     /// Opens the pane search overlay with an empty query.
     pub(super) fn open_pane_search(&mut self) {
         self.query.clear();
-        self.refresh_search_results();
         self.selected = 0;
         self.set_overlay(Overlay::Search);
+        self.refresh_search_results();
     }
 
     /// Opens the key bindings overlay with the current bindings and their conflicts.

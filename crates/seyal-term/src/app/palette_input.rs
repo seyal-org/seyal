@@ -96,6 +96,7 @@ impl App {
         let proxy = self.proxy.clone();
         self.palette_pending = self.palette_dispatch.as_ref().is_some_and(|queue| {
             queue.submit(move |worker| {
+                std::thread::sleep(Duration::from_millis(75));
                 // A newer keystroke already replaced this one: do not trouble the service.
                 if latest.load(Ordering::Acquire) != seq {
                     return;
@@ -106,7 +107,31 @@ impl App {
                     let favorites = worker
                         .call("settings.get", json!({"key": "palette.favorites"}))
                         .unwrap_or(Value::Null);
-                    let search = worker.call("actions.search", request).unwrap_or(Value::Null);
+                    let search = worker
+                        .call("actions.search", request.clone())
+                        .unwrap_or(Value::Null);
+                    let pane_query = request["query"]
+                        .as_str()
+                        .unwrap_or("")
+                        .chars()
+                        .scan(0usize, |bytes, ch| {
+                            let next = *bytes + ch.len_utf8();
+                            (next <= 128).then(|| {
+                                *bytes = next;
+                                ch
+                            })
+                        })
+                        .collect::<String>();
+                    let panes = if !pane_query.is_empty() {
+                        worker
+                            .call(
+                                "session.search",
+                                json!({"query":pane_query,"limit":8,"metadata_only":true}),
+                            )
+                            .unwrap_or(Value::Null)
+                    } else {
+                        Value::Null
+                    };
                     let wanted = palette_rows::parse_favorites(
                         favorites["value"].as_str().unwrap_or(""),
                     );
@@ -138,6 +163,7 @@ impl App {
                             Value::Null
                         },
                         "search": search,
+                        "panes": panes,
                         "favorites": favorites,
                         "favorite_rows": favorite_rows,
                         "favorite_key": worker
@@ -162,6 +188,19 @@ impl App {
 
     /// Takes in what the worker found. Replies to a search that is no longer the newest are dropped.
     pub(super) fn poll_palette(&mut self) {
+        while let Ok((seq, query, response)) = self.pane_search_rx.try_recv() {
+            if seq == self.pane_search_seq
+                && self.overlay == Overlay::Search
+                && query == self.query.trim()
+            {
+                self.pane_search_pending = false;
+                self.search_results = pane_search_results(response);
+                self.selected = self
+                    .selected
+                    .min(self.search_results.len().saturating_sub(1));
+                self.force_dirty = true;
+            }
+        }
         while let Ok((id, fetched)) = self.prep_rx.try_recv() {
             if self.form_prep.as_ref().is_some_and(|p| p.id == id)
                 && let Some(pending) = self.form_prep.take()
@@ -180,7 +219,9 @@ impl App {
     /// Waits (briefly) for the newest search. For tests and scripted captures, never the window.
     pub(super) fn settle_palette(&mut self) {
         let end = Instant::now() + Duration::from_secs(10);
-        while (self.palette_pending || self.form_prep.is_some()) && Instant::now() < end {
+        while (self.palette_pending || self.form_prep.is_some() || self.pane_search_pending)
+            && Instant::now() < end
+        {
             self.poll_palette();
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -194,7 +235,7 @@ impl App {
 
     fn apply_palette_reply(&mut self, offset: usize, reply: &Value) {
         // A search still in flight when a pick opened must not replace the choices.
-        if self.pick.is_some() {
+        if self.pick.is_some() || self.overlay != Overlay::Palette {
             return;
         }
         let query = self.query.trim().to_owned();
@@ -266,6 +307,34 @@ impl App {
         if !query.is_empty() {
             rows.extend(self.local_palette_rows(&query));
         }
+        let pane_rows: Vec<Value> = if offset == 0 {
+            pane_search_results(reply["panes"].clone())
+                .into_iter()
+                .take(8)
+                .map(|pane| {
+                    let title = pane["title"].as_str().unwrap_or("Pane");
+                    let objective = pane["objective_match"].as_str();
+                    json!({
+                        "kind":"pane", "pane":pane["pane"], "session":pane["session"],
+                        "tab":pane["tab"], "workspace":pane["workspace"],
+                        "key":format!("pane:{}", pane["pane"].as_str().unwrap_or("")),
+                        "title":title, "name":title, "group":"Panes", "section":"Panes",
+                        "description":objective.unwrap_or("Open matching pane"),
+                        "objective_match":objective,
+                        "objective_historical":pane["objective_historical"],
+                        "available":true
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let no_command_matches = rows.is_empty();
+        let unique_objective = (no_command_matches
+            && pane_rows.len() == 1
+            && pane_rows[0]["objective_match"].as_str().is_some())
+        .then(|| palette_rows::key_of(&pane_rows[0]).to_owned());
+        rows.extend(pane_rows);
         // The row named by what was typed comes first; sections follow their best row.
         rows.sort_by_key(|row| super::palette::title_rank(row, &query));
         let (mut rows, empty_state) = palette_rows::arrange(
@@ -281,7 +350,7 @@ impl App {
             let section = row["section"].as_str().unwrap_or("");
             if !matches!(
                 section,
-                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "More"
+                "Favorites" | "Recent" | "Popular" | "Advanced" | "Tabs" | "Panes" | "More"
             ) {
                 row["section"] = json!(palette_rows::ACTION_SECTION);
             }
@@ -316,6 +385,14 @@ impl App {
             self.selected = palette_rows::first_selectable(&rows);
         }
         self.filtered = rows;
+        if let Some(key) = unique_objective
+            && let Some(at) = self
+                .filtered
+                .iter()
+                .position(|row| palette_rows::key_of(row) == key)
+        {
+            self.selected = at;
+        }
         self.force_dirty = true;
     }
 
@@ -457,6 +534,23 @@ impl App {
         let Some(row) = self.filtered.get(index).cloned() else {
             return;
         };
+        if row["kind"] == "pane" {
+            if let Some(workspace) = row["workspace"].as_str() {
+                let _ = self
+                    .rt
+                    .call("workspace.activate", json!({"workspace":workspace}));
+            }
+            if let Some(tab) = row["tab"].as_str() {
+                let _ = self.rt.call("tab.activate", json!({"tab":tab}));
+            }
+            if let Some(pane) = row["pane"].as_str() {
+                let _ = self.rt.call("pane.focus", json!({"pane":pane}));
+                self.focused = pane.to_owned();
+            }
+            self.refresh_layout();
+            self.set_overlay(Overlay::None);
+            return;
+        }
         if row["available"] == false {
             return;
         }
@@ -475,6 +569,7 @@ impl App {
     pub(super) fn open_palette_list(&mut self, prefix: &str) {
         self.query = prefix.to_owned();
         self.pending_action = None;
+        self.set_overlay(Overlay::Palette);
         self.reset_palette_items();
         if !prefix.is_empty() {
             self.filtered.retain(|action| {
@@ -484,7 +579,6 @@ impl App {
             });
         }
         self.selected = 0;
-        self.set_overlay(Overlay::Palette);
         self.force_dirty = true;
     }
 
