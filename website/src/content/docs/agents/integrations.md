@@ -137,4 +137,13 @@ For Claude, the [Claude Agent ACP adapter](https://github.com/agentclientprotoco
 command = ["claude-agent-acp"]
 ```
 
-Select `driver: "acp"` for an ACP run. The regular terminal launch remains the default. These examples do not install an adapter or authenticate it; each adapter uses its own documented authentication flow. If the command is elsewhere on your system, use its absolute executable path or your own wrapper command in the argv array. There is no preferred ACP provider or forced default.
+Select `driver: "acp"` for an ACP run. The regular terminal launch remains the default. These examples do not install an adapter or authenticate it; each adapter uses its own documented authentication flow. If the command is elsewhere on your system, use its absolute executable path or your own wrapper command in the argv array. Seyal checks the adapter’s capabilities when it connects. It does not offer the adapter a client filesystem or terminal. The adapter process and any tools it starts still run with their own local permissions.
+
+### Continue a structured session
+
+**Unreleased.** Use the local owner connection and a run ID from `run.list`. Check `run.get` for the state of the original writer before choosing how to continue.
+
+- `seyal --ctl run.resume '{"run_id":"<run-id>"}'` resumes a stopped conversation through a compatible adapter. A successful resume creates a new run with `resumed_from` pointing to the earlier run. It sends no old prompt.
+- `seyal --ctl run.takeover '{"run_id":"<run-id>"}'` opens a terminal for the same run between turns. It needs a tested `takeover` command in the profile’s `[drivers.acp]` section. Supply the provider session ID as a single `{session}` argument. Seyal checks that the previous adapter stopped before it starts the terminal.
+
+A changed profile or checkout, a consumed continuation or an uncertain stop can prevent recovery. Check the receipt and the new session before issuing more work. A successful terminal launch alone cannot prove that the provider restored its conversation.

@@ -91,7 +91,17 @@ For a structured ACP run with a qualified `takeover` profile command, an owner c
 
 A pane started by an app with a state directory has `seyalctl` on its `PATH` and `$SEYAL_CLI` set to a path that stays valid when the app moves or updates (without a state directory `$SEYAL_CLI` is the program's own path and `PATH` is unchanged). An agent in a pane can start and drive other agents with the pane token alone, for the panes and agents it started. `seyalctl skill --short` prints a short, version-matched guide for it (start, prompt, wait, read, close, errors and scope rules).
 
-To place that guide where an agent reads instructions, run `seyalctl skill.install '{"kind":"claude"}'`. It shows the path, a diff and a digest first; repeat with `"confirm":true` and that digest to write it (a changed file, a symbolic link or an unreadable file is refused; the file's permissions are kept). `"mcp":true` also registers the tool server from the kind's manifest entry. Placements built into Seyal are the profile's declaration, not verified against the real agent (`verified` is false until a manifest says otherwise). A kind's manifest entry says where (`instructions`: a skill folder, or a marked block in a file); a kind without one is not written to. Registration of the MCP server stops with a clear message when the registered program no longer exists.
+**Unreleased.** To install the guide, use the owner connection. Choose an enabled kind with an `instructions` entry. Replace `<kind>` with its identifier and review the proposed file path and diff.
+
+```sh
+seyalctl agent.guide '{"kind":"<kind>"}'
+seyalctl skill.install '{"kind":"<kind>","mcp":false}'
+seyalctl skill.install '{"kind":"<kind>","mcp":false,"confirm":true,"digest":"<digest-from-preview>"}'
+```
+
+For MCP registration, set `mcp` to `true` in both install commands and review the registration command. Registration needs consent. Check its outcome separately from the file write. Changing the destination, file contents or registration choice invalidates the preview. If it is stale, inspect a fresh preview before confirming.
+
+The profile selects a skill folder or a marked block within an instructions file. `verified:false` means the location has not been checked with that agent. Seyal preserves the surrounding instructions and file permissions. It refuses unreadable files, links and ambiguous ownership markers. A profile without an instructions location can still use the guide from the CLI.
 
 ### Approval prompts of the agents it started
 
