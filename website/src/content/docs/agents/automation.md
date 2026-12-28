@@ -46,7 +46,9 @@ Task cancellation and deadlines use the task’s recorded worker session. They l
 
 ## Take over and return control
 
-Use `agent.focus` to bring the agent's pane into view in the desktop window. Use `agent.attach` with a holder name when you want automation input held back while you work directly, then use `agent.release` with the same holder to let it resume. If you want to end the agent, inspect `agent.close_impact` first for the pane and downstream work affected.
+Use `agent.focus` to bring the agent's pane into view in the desktop window. On the development branch, if you're following a saved request, pass both `session` and `pane` from that request with the agent name. Seyal refuses the jump if the agent or pane has changed. Refresh the request before trying again. When calling `pane.focus` or `pane.reveal` directly, use `expected_session` to check the pane still belongs to the session you saw.
+
+Use `agent.attach` with a holder name when you want automation input held back while you work directly, then use `agent.release` with the same holder to let it resume. If you want to end the agent, inspect `agent.close_impact` first for the pane and downstream work affected.
 
 When an approval is unresolved, `agent.close` refuses both detach and confirmed close so the PTY cannot keep running without its input guard. Use an authorized `pane.terminate` to end that pane. The guard remains until the session ends.
 
