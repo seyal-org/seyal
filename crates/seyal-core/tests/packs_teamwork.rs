@@ -86,6 +86,44 @@ fn individual_start_and_first_prompt_work_with_teamwork_off() {
 }
 
 #[test]
+fn core_agent_wait_tracks_reports_with_teamwork_off() {
+    let r = runtime("wait-off");
+    if row(&r)["state"] != "off" && row(&r)["state"] != "locked" {
+        set(&r, "off", false).unwrap();
+    }
+    assert!(matches!(row(&r)["state"].as_str(), Some("off" | "locked")));
+    ok(
+        &r,
+        "agent.start",
+        json!({
+            "name":"wait-off-agent","kind":"standin","prompt":"ready",
+            "argv":["/bin/sh","-c","printf 'ready\\n> '; while IFS= read -r l; do printf '> '; done"]
+        }),
+    );
+    let waiting = Arc::clone(&r);
+    let waiter = std::thread::spawn(move || {
+        waiting.call(
+            "agent.wait",
+            json!({"agents":["wait-off-agent"],"until":["failed"],"timeout_ms":2000}),
+        )
+    });
+    std::thread::sleep(std::time::Duration::from_millis(80));
+    ok(
+        &r,
+        "agent.report",
+        json!({"agent":"wait-off-agent","state":"failed","message":"fixture done"}),
+    );
+    let waited = waiter.join().unwrap().unwrap();
+    assert_eq!(waited["satisfied"], true, "{waited}");
+    assert_eq!(waited["agents"][0]["source"], "reported", "{waited}");
+    ok(
+        &r,
+        "agent.close",
+        json!({"agent":"wait-off-agent","confirm":true}),
+    );
+}
+
+#[test]
 fn with_the_pack_on_tasks_the_ledger_and_mail_policy_work_as_before() {
     let r = runtime("on");
     set(&r, "on", false).unwrap();

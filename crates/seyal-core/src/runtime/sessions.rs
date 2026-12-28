@@ -468,6 +468,7 @@ impl Runtime {
         let session_cap = self.max_sessions();
         let scrollback = self.setting_scrollback();
         let wake = self.session_wake.locked().clone();
+        let agent_wait = Arc::clone(&self.agent_wait);
         let bell = Arc::clone(&self.screens.bell);
         let cursor = self.cursor_default();
         // The shell runs from the fork on: until it is in `sessions` below, a connection from it
@@ -487,6 +488,7 @@ impl Runtime {
             move || {
                 // Runs on the session's engine thread: never with a runtime lock held.
                 crate::lockrank::assert_none_held("a session output callback");
+                agent_wait.publish();
                 bell.ring();
                 if let Some(wake) = &wake {
                     wake();

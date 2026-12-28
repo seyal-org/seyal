@@ -758,6 +758,7 @@ impl Runtime {
                 // The reply follows a write that covers this change (see `store_writer`).
                 self.acknowledge_settings(seq)?;
                 if changed {
+                    self.agent_wait.publish();
                     self.emit(
                         "settings.changed",
                         json!({"key": a.key, "value": a.value, "scope": scope_of(&a.key), "client": a.client}),
@@ -879,6 +880,7 @@ impl Runtime {
                 };
                 self.acknowledge_settings(seq)?;
                 for k in &changed {
+                    self.agent_wait.publish();
                     self.emit(
                         "settings.changed",
                         json!({"key": k, "reset": true, "client": a.client}),
