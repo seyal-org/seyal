@@ -729,6 +729,7 @@ mod tests {
         rt.agents.locked().insert(
             name.to_string(),
             crate::agent::Agent {
+                run: crate::agents::runs::Identity::observed(),
                 name: name.into(),
                 kind: "x".into(),
                 pane: None,

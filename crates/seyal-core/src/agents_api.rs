@@ -91,6 +91,7 @@ pub(crate) const REPLY_MAX: usize = 8192;
 
 #[derive(Deserialize)]
 struct Rep {
+    run_id: Option<String>,
     #[serde(flatten)]
     details: ReportDetails,
     agent: String,
@@ -114,6 +115,7 @@ pub(crate) struct AgentStateView {
     session: String,
     wait: Option<Value>,
     report_ended: bool,
+    reports_pending: bool,
     exited: bool,
     lifecycle: (State, Source),
     rule: Option<String>,
@@ -129,6 +131,7 @@ type ReportIdentity = (Instant, u64, bool);
 
 mod blocked_input;
 mod prompt;
+mod start;
 mod state_evidence;
 pub(crate) use prompt::SubmissionText;
 use state_evidence::{
@@ -292,6 +295,7 @@ impl Runtime {
                 .get(name)
                 .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             AgentReports {
+                occupant: ag.created,
                 session: ag.session.clone(),
                 kind: ag.kind.clone(),
                 generation: ag.submission_generation,
@@ -374,6 +378,7 @@ impl Runtime {
         expected: Option<&str>,
     ) -> Result<AgentStateView, crate::proto::ErrorBody> {
         let AgentReports {
+            occupant,
             session: sid,
             kind,
             generation,
@@ -411,6 +416,7 @@ impl Runtime {
                 .map(|at| (work, at))
         });
         let mut evidence = StateEvidence {
+            occupant,
             generation,
             hint: report.as_ref().map(report_identity),
             correlated: submission_report.as_ref().map(report_identity),
@@ -567,22 +573,19 @@ impl Runtime {
         }
         // A report is settled only when the live sample bears it out.
         let live = snap.screen.scroll.offset == 0;
-        let busy = matches!(action_state, State::Working | State::Blocked)
-            && (action_source == Source::Reported
-                || matches!(live_observed, State::Working | State::Blocked));
-        let report_fresh = ag
-            .submission_report
-            .as_ref()
-            .is_some_and(|r| r.is_fresh(now, lim));
-        ag.turn_record.observe_acceptance(busy, live, report_fresh);
-        let observed_turn_settled = (action_state, action_source)
-            == (State::Idle, Source::Observed)
-            && ag.turn_record.activity();
-        let submission_settled = generation != 0
-            && live
-            && !busy
-            && ag.approval_guard.is_none()
-            && (ag.turn_record.settled() || observed_turn_settled);
+        let decision = ag.turn_record.reduce(crate::agent::turn::Sample {
+            generation,
+            live,
+            blocked: ag.approval_guard.is_some(),
+            observed: live_observed,
+            lifecycle: (action_state, action_source),
+            fresh_stamp: ag
+                .submission_report
+                .as_ref()
+                .is_some_and(|r| r.is_fresh(now, lim)),
+        });
+        let submission_settled = decision.settled;
+        let observed_turn_settled = decision.observed_end;
         let correlated_terminal = ag
             .submission_report
             .as_ref()
@@ -641,11 +644,11 @@ impl Runtime {
             ag.wait_since = now;
         }
         let since = now.saturating_duration_since(ag.wait_since);
+        let run_id = ag.run.id.clone();
         drop(a);
         let wait = wait.map(|w| w.to_json(since.as_millis() as u64));
         if changed || turn_finished {
-            let mut event =
-                json!({"agent": name, "state": st, "wait": wait, "turn_finished": turn_finished});
+            let mut event = json!({"agent": name, "session": sid, "run_id":run_id, "state": st, "wait": wait, "turn_finished": turn_finished});
             if let Some(submission) = submission {
                 event["session"] = json!(sid);
                 event["state"] = json!(action_state);
@@ -660,6 +663,7 @@ impl Runtime {
             session: sid,
             wait,
             report_ended: ended,
+            reports_pending: snap.reports_pending,
             exited: snap.exited,
             lifecycle: (action_state, action_source),
             rule,
@@ -881,6 +885,9 @@ impl Runtime {
                 .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?
         };
         let report_agent = x.name.clone();
+        if a.run_id.as_ref().is_some_and(|id| id != &x.run.id) {
+            return Ok(json!({"applied":false, "reason":"stale run"}));
+        }
         if let Some((pane, session, created, _)) = &occupant
             && (x.pane.as_deref() != Some(pane) || x.session != *session || x.created != *created)
         {
@@ -1074,137 +1081,7 @@ impl Runtime {
 
     pub(crate) fn agent_call(self: &Arc<Self>, method: &str, p: Value) -> CallResult {
         match method {
-            "agent.start" => {
-                self.grant_work_admit()?;
-                let a: Start = params(p)?;
-                if !valid_name(&a.name) {
-                    return Err(err(
-                        "invalid_params",
-                        "name must match [a-z][a-z0-9_-]{0,31}",
-                    ));
-                }
-                if self.agents.locked().contains_key(&a.name) {
-                    return Err(err("conflict", format!("agent {} already exists", a.name)));
-                }
-                // The agent in the caller's own pane may have no record yet: it gets one below,
-                // once something started.
-                let own = self
-                    .caller_agent()
-                    .filter(|c| a.parent.as_ref() == Some(&c.name));
-                if let Some(parent) = &a.parent
-                    && own.is_none()
-                    && !self.agents.locked().contains_key(parent)
-                {
-                    return Err(err("not_found", format!("no parent agent {parent}")));
-                }
-                let argv = self
-                    .launch_for(&a.kind, a.argv.as_deref(), a.resume.as_deref())?
-                    .argv;
-                let placed = self.place_agent(&a.name, &argv, &a.place)?;
-                #[cfg(test)]
-                self.checkpoint_agent_start_after_place(&placed.session);
-                let (sid, pane) = (placed.session, placed.pane);
-                let _starting = self.reserve_agent_start(&sid);
-                let now = Instant::now();
-                // Decide occupancy through publication, following the shared lock order.
-                let mut observed = self.observed_agents.locked();
-                let mut agents = self.agents.locked();
-                if agents
-                    .get(&a.name)
-                    .is_some_and(|existing| existing.session != sid)
-                {
-                    drop(agents);
-                    drop(observed);
-                    match &pane {
-                        Some(p) => {
-                            let _ = self.call_implied(
-                                "pane.terminate",
-                                json!({"pane": p, "confirm": true}),
-                            );
-                        }
-                        None => self.end_session(&sid),
-                    }
-                    return Err(err("conflict", format!("agent {} already exists", a.name)));
-                }
-                // Pane reports can create an unindexed record. Promote any provisional record
-                // for this exact session in place so reports and approval facts stay on the same
-                // occupant. The session reservation prevents a discovery insert racing this.
-                let occupant = agents
-                    .values()
-                    .find(|agent| agent.session == sid)
-                    .map(|agent| agent.name.clone());
-                if let Some(old_name) = &occupant {
-                    if old_name != &a.name {
-                        self.rename_agent_locked(&mut agents, old_name, &a.name)?;
-                    }
-                    let agent = agents
-                        .get_mut(&a.name)
-                        .ok_or_else(|| err("conflict", "the pane occupant changed"))?;
-                    agent.kind = a.kind.clone();
-                    agent.pane = pane.clone();
-                    agent.discovered_pgid = None;
-                    agent.role = a.role.clone();
-                    agent.lifetime = a.lifetime;
-                } else {
-                    agents.insert(
-                        a.name.clone(),
-                        Agent {
-                            name: a.name.clone(),
-                            kind: a.kind,
-                            pane,
-                            session: sid.clone(),
-                            discovered_pgid: None,
-                            parent: None,
-                            role: a.role,
-                            lifetime: a.lifetime,
-                            report: None,
-                            approval_guard: None,
-                            submission_generation: 0,
-                            report_generation: 0,
-                            submission_report: None,
-                            submission_seq: 0,
-                            awaiting_reported_idle: false,
-                            reported_work: None,
-                            completion_emitted: false,
-                            provider_session: None,
-                            transcript: None,
-                            created: now,
-                            state_since: now,
-                            observed_work_ended: None,
-                            last_state: State::Unknown,
-                            last_display_state: State::Unknown,
-                            last_wait: None,
-                            wait_since: now,
-                            turn_record: Default::default(),
-                            conversation: Default::default(),
-                        },
-                    );
-                }
-                let parent = match &own {
-                    Some(caller) => Some(crate::pane_env::add_pane_agent(
-                        &mut agents,
-                        &caller.pane,
-                        &caller.session,
-                    )),
-                    None => a.parent.clone(),
-                };
-                if let Some(agent) = agents.get_mut(&a.name) {
-                    agent.parent = parent;
-                }
-                observed.remove(&sid);
-                drop(agents); // the new name and its Core / pack state become visible together.
-                drop(observed);
-                if let Some(old_name) = occupant.filter(|old| old != &a.name) {
-                    self.emit(
-                        "agent.removed",
-                        json!({"agent": old_name, "replaced_by": a.name}),
-                    );
-                }
-                self.emit("agent.started", json!({"agent": a.name}));
-                let session = self.agents.locked().get(&a.name).map(|x| x.session.clone());
-                self.note_owned("agent", &a.name, session);
-                self.agent_json(&a.name, false, None)
-            }
+            "agent.start" => self.start_agent_pty(p),
             "agent.list" => {
                 let page: crate::paging::Page = params(p.clone())?;
                 let mut names: Vec<String> = self.agents.locked().keys().cloned().collect();

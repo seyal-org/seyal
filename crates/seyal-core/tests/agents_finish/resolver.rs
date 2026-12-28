@@ -1,0 +1,75 @@
+//! One active profile and one executable search order on every launch path.
+use super::*;
+
+#[test]
+fn configured_tool_directory_is_shared_by_launch_preset_fan_and_native_resume() {
+    use std::os::unix::fs::PermissionsExt;
+    let rt = rt();
+    let tools = common::unique_dir("configured-tools");
+    let exe = tools.join("fixture-profile-program");
+    std::fs::write(&exe, "#!/bin/sh\nprintf 'fixture-argv=%s\\n' \"$*\"\nprintf 'fixture-cwd=%s\\n' \"$PWD\"\nprintf '> '\nexec cat\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+    ok(
+        &rt,
+        "settings.set",
+        json!({"key":"agents.command_path","value":tools}),
+    );
+    let manifest = json!({"version":1,"kinds":{"fixture-profile":{
+        "command":["fixture-profile-program","--local"],
+        "resume":["fixture-profile-program","--continue"],
+        "models":["plain"],"model_args":["--model","{}"]
+    }}});
+    ok(
+        &rt,
+        "agent.manifest_load",
+        json!({"json":manifest.to_string()}),
+    );
+    ok(
+        &rt,
+        "agent.start",
+        json!({"name":"direct","kind":"fixture-profile"}),
+    );
+    wait_text(&rt, "direct", "fixture-argv=--local");
+    ok(
+        &rt,
+        "agent.start_preset",
+        json!({"name":"preset","kind":"fixture-profile","model":"plain"}),
+    );
+    wait_text(&rt, "preset", "fixture-argv=--local --model plain");
+    let restored = ok(
+        &rt,
+        "resume.agent",
+        json!({"name":"restored","kind":"fixture-profile","id":"turn-17","trust":true}),
+    );
+    assert_eq!(restored["resumed"], true, "{restored}");
+    wait_text(&rt, "restored", "fixture-argv=--continue turn-17");
+    let folder = repo("resolver", &[("base", "before")]);
+    for malformed in [
+        json!(["fixture-profile-program", false]),
+        json!({"argv":"fixture-profile-program"}),
+    ] {
+        assert_eq!(
+            code(
+                &rt,
+                "fan.start",
+                json!({"id":"badargv","repo":folder,"prompt":"work","attempts":[{"kind":"fixture-profile","argv":malformed}]})
+            ),
+            "invalid_params"
+        );
+        assert!(!folder.join("worktrees/badargv-0").exists());
+    }
+    ok(
+        &rt,
+        "fan.start",
+        json!({"id":"parity","repo":folder,"prompt":"work","attempts":[{"kind":"fixture-profile"}]}),
+    );
+    wait_text(&rt, "parity-0", "fixture-argv=--local");
+    let started = ok(&rt, "agent.get", json!({"agent":"parity-0"}));
+    assert_eq!(
+        started["home"]["path"],
+        json!(folder.join("worktrees/parity-0").canonicalize().unwrap())
+    );
+    for agent in ["parity-0", "restored", "preset", "direct"] {
+        ok(&rt, "agent.close", json!({"agent":agent,"confirm":true}));
+    }
+}

@@ -40,6 +40,18 @@ pub(crate) fn resume_id_ok(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// Parse the whole explicit command. Dropping a malformed argument would silently execute
+/// a different command, and treating malformed input as absent could launch the profile default.
+pub(crate) fn explicit_argv(value: &serde_json::Value) -> Result<Option<Vec<String>>, ErrorBody> {
+    if value.is_null() {
+        return Ok(None);
+    }
+    let args: Vec<String> = serde_json::from_value(value.clone())
+        .map_err(|_| err("invalid_params", "argv must be an array of strings"))?;
+    check_argv(&args)?;
+    Ok(Some(args))
+}
+
 /// Argv bounds shared by every launch path.
 pub(crate) fn check_argv(argv: &[String]) -> Result<(), ErrorBody> {
     if argv.is_empty() {

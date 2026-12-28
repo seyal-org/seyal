@@ -17,6 +17,7 @@ use crate::{
 /// Evidence evaluated by a lifecycle sample and checked again before input is sent.
 #[derive(Clone, Copy)]
 pub(crate) struct StateEvidence {
+    pub(super) occupant: Instant,
     pub(crate) generation: u64,
     pub(crate) hint: Option<ReportIdentity>,
     pub(crate) correlated: Option<ReportIdentity>,
@@ -28,6 +29,9 @@ pub(crate) struct StateEvidence {
 
 impl StateEvidence {
     pub(crate) fn check_agent(self, agent: &Agent) -> Result<(), crate::proto::ErrorBody> {
+        if agent.created != self.occupant {
+            return Err(err("agent_replaced", "another agent occupies this session"));
+        }
         if agent.submission_generation != self.generation {
             return Err(err("turn_replaced", "another prompt was submitted"));
         }
@@ -49,6 +53,7 @@ impl StateEvidence {
 }
 
 pub(super) struct AgentReports {
+    pub(super) occupant: Instant,
     pub(super) session: String,
     pub(super) kind: String,
     pub(super) discovered_pgid: Option<i32>,
@@ -241,31 +246,10 @@ impl Runtime {
             .map(|wait| wait.to_json(0));
         agent.completion_emitted = true;
         Some(json!({
-            "agent": agent.name, "session": agent.session, "state": state, "wait": wait,
+            "agent": agent.name, "session": agent.session, "run_id": agent.run.id, "state": state, "wait": wait,
             "turn_finished": true,
             "submission": {"session": agent.session, "generation": agent.submission_generation},
         }))
-    }
-
-    /// Record fresh work the prompt waiter sampled for the current barrier. Returns the
-    /// barrier now in force and whether the submission has shown activity.
-    pub(super) fn retain_seen_work(
-        &self,
-        name: &str,
-        submission: &crate::agent::Submission,
-        work: ReportedWork,
-        output_at: Instant,
-    ) -> (Option<ReportedWork>, bool) {
-        let mut agents = self.agents.locked();
-        let Some(agent) = agents
-            .get_mut(name)
-            .filter(|agent| agent.matches_submission(submission))
-        else {
-            // The next loop pass sees the new generation and ends the wait.
-            return (Some(work), false);
-        };
-        agent.note_fresh_work(work, output_at);
-        (agent.reported_work, agent.turn_record.activity())
     }
 }
 
@@ -291,10 +275,24 @@ impl Runtime {
     }
 
     pub(crate) fn agent_view_identity(&self, ag: &Agent) -> Value {
-        let mut view = json!({"agent": ag.name, "kind": ag.kind, "session": ag.session, "pane": ag.pane,
+        let mut view = json!({"agent": ag.name, "kind": ag.kind, "run_id": ag.run.id,
+            "root_run_id": ag.run.root, "parent_run_id": ag.run.parent, "driver": "pty", "session": ag.session, "pane": ag.pane,
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+        if crate::access::acts_for_person(&crate::access::current())
+            && self.pack_state("teamwork") == crate::packs::PackState::On
+            && let Some(task) = self
+                .packs
+                .agent_facts(self, &ag.name, &ag.session, None)
+                .current_task
+            && task.run_id == ag.run.id
+            && task
+                .submission_generation
+                .is_none_or(|g| g == ag.submission_generation)
+        {
+            view["current_task"] = json!(task);
+        }
         if let (Some(view), Value::Object(places)) = (
             view.as_object_mut(),
             self.agent_places(&ag.name, &ag.session),

@@ -1949,3 +1949,6 @@ fn fan_holds_a_live_slot_after_an_uncorrelated_done() {
     );
     assert_eq!(status(), "started");
 }
+
+#[path = "agents_finish/resolver.rs"]
+mod resolver;

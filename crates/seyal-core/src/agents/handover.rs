@@ -306,6 +306,19 @@ impl Runtime {
                     if !claim(&rt) {
                         return;
                     }
+                    if let Some(t) = &task
+                        && rt.persist_task_checked(t).is_err()
+                    {
+                        rt.x_team(|i| if let Some(x) = i.tasks.get_mut(t) {
+                            if x.status == "running" && x.delivery == "delivering" {
+                                x.status = "undelivered".into();
+                                x.delivery = "persistence_unavailable".into();
+                                if let Some(ext) = x.ext.as_mut() { ext.delivery_note = Some("persistence_unavailable".into()); }
+                            }
+                        });
+                        rt.persist_task(t);
+                        return;
+                    }
                     match rt.ext_prompt(
                         json!({"agent": agent, "text": text}),
                         Some(&session),
@@ -322,6 +335,15 @@ impl Runtime {
                                         x.ready_evidence = evidence.clone();
                                     }
                                 });
+                                if rt.persist_task_checked(t).is_err() {
+                                    rt.x_team(|i| if let Some(x) = i.tasks.get_mut(t) {
+                                        x.status = "uncertain".into();
+                                        x.delivery = "uncertain".into();
+                                        if let Some(ext) = x.ext.as_mut() { ext.delivery_note = Some("delivery receipt could not be synced".into()); }
+                                    });
+                                    rt.persist_task(t);
+                                    return;
+                                }
                             }
                             mark(&rt, "running", "delivered");
                             rt.emit(

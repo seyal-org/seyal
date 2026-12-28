@@ -267,7 +267,6 @@ impl Runtime {
     ) -> CallResult {
         let sid = submission.session.as_str();
         let s = self.get(sid)?;
-        let kind = self.agent_reports(name, Some(sid))?.kind;
         let submitted_at = Instant::now();
         let end = submitted_at + crate::pool::wait(timeout_ms, 120_000);
         let start_by = end.min(submitted_at + START_WINDOW);
@@ -278,78 +277,57 @@ impl Runtime {
                 Err(ref error) if crate::agents::transient_state_error(error) => true,
                 Err(error) => return Err(error),
             };
-            let AgentReports {
-                generation,
-                hint,
-                correlated: report,
-                approval_guard,
-                discovered_pgid,
-                awaiting_reported_idle,
-                reported_work,
-                turn,
-                ..
-            } = self.agent_reports(name, Some(sid))?;
-            if generation != submission.generation {
-                return Err(err("turn_replaced", "another prompt was submitted"));
-            }
-            let snap = s.snapshot();
-            if discovered_pgid.is_some_and(|pgid| s.pids().1 != Some(pgid)) {
-                return Err(err("foreground_changed", "discovered foreground changed"));
-            }
-            let reports_pending = reports_pending || snap.reports_pending;
-            let text = screen_text(&snap.screen);
-            // A direct PTY echo may itself contain a word from the state detector.
-            let input_echo = turn.is_echo(&text);
-            let observed = if snap.screen.scroll.offset != 0 || input_echo {
-                State::Unknown
-            } else {
-                self.observe_agent_screen(&kind, &text).0
+            let view = match self.agent_state(name, Some(sid)) {
+                Ok(view) => view,
+                Err(error)
+                    if matches!(error.code.as_str(), "screen_changed" | "report_changed")
+                        && Instant::now() < end
+                        && !crate::runtime::lifecycle::cancelled() =>
+                {
+                    s.wait_change(s.generation(), STATE_SAMPLE_RETRY);
+                    continue;
+                }
+                Err(error) => return Err(error),
             };
-            // Work counts once for the submission, whichever reader sampled it.
-            let fresh = reported_work.filter(|_| !input_echo).and_then(|work| {
-                work.fresh_output(observed, &text, &snap)
-                    .map(|at| (work, at))
-            });
-            let (reported_work, activity) = match fresh {
-                Some((work, at)) => self.retain_seen_work(name, submission, work, at),
-                None => (reported_work, turn.activity()),
-            };
+            let (st, src) = view.lifecycle;
             let now = Instant::now();
-            let shell_back = s.shell_at_prompt();
-            let identity = hint.as_ref().map(report_identity);
-            let submission_identity = report.as_ref().map(report_identity);
-            let (report, _) = report_in_force(shell_back, report, observed, snap.generation, now);
-            let (hint, _) = report_in_force(shell_back, hint, observed, snap.generation, now);
-            let limits = self.report_limits();
-            let settled = settle_idle(observed, s.quiet_for(), self.settle_window());
-            let (st, src) = lifecycle(
-                report.as_ref(),
-                hint.as_ref(),
-                (settled, snap.screen.scroll.offset == 0),
-                snap.exited,
-                true,
-                input_echo
-                    || awaiting_reported_idle
-                    || (!shell_back
-                        && reported_work.is_some_and(|work| work.awaits_live_output(&text, &snap))),
-                limits,
-            );
-            started |= snap.exited
-                || activity
-                || (src == Source::Reported
-                    && st != State::Unknown
-                    && report
+            let reports_pending = reports_pending || view.reports_pending;
+            let mut current = false;
+            let mut reply = None;
+            {
+                let agents = self.agents.locked();
+                let agent = agents
+                    .get(name)
+                    .ok_or_else(|| err("not_found", "agent disappeared"))?;
+                if !agent.matches_submission(submission)
+                    || view.evidence.generation != submission.generation
+                {
+                    return Err(err("turn_replaced", "another prompt was submitted"));
+                }
+                if view.evidence.check_agent(agent).is_ok() {
+                    current = true;
+                    started |=
+                        view.exited || agent.turn_record.activity() || view.submission_settled;
+                    reply = agent
+                        .submission_report
                         .as_ref()
-                        .is_some_and(|r| r.state == st && r.is_fresh(now, limits)));
-            let outcome = if snap.exited {
+                        .and_then(|r| r.reply.clone());
+                }
+            }
+            let outcome = if view.exited {
                 Some("exited")
             } else if crate::runtime::lifecycle::cancelled() {
                 Some("cancelled")
-            } else if st == State::Blocked && (!reports_pending || src == Source::Observed) {
+            } else if current
+                && st == State::Blocked
+                && (!reports_pending || src == Source::Observed)
+            {
                 Some("blocked")
             } else if !reports_pending
                 && started
-                && approval_guard.is_none()
+                && current
+                && view.submission_settled
+                && !view.approval_guarded
                 && matches!(st, State::Idle | State::Done | State::Failed)
             {
                 Some("settled_after_activity")
@@ -361,29 +339,10 @@ impl Runtime {
                 None
             };
             if let Some(mut outcome) = outcome {
-                let agents = self.agents.locked();
-                let agent = agents
-                    .get(name)
-                    .ok_or_else(|| err("not_found", "agent disappeared"))?;
-                if !agent.matches_submission(submission) {
-                    return Err(err(
-                        "turn_replaced",
-                        "another prompt was submitted or the agent changed",
-                    ));
-                }
-                if outcome == "settled_after_activity" && agent.approval_guard.is_some() {
-                    if now < end {
-                        continue;
-                    }
-                    outcome = "stalled_working";
-                }
-                let report_outcome = outcome == "settled_after_activity"
-                    || (outcome == "blocked" && src == Source::Reported);
-                if report_outcome
-                    && (agent.report.as_ref().map(report_identity) != identity
-                        || agent.submission_report.as_ref().map(report_identity)
-                            != submission_identity
-                        || !s.matches_screen(snap.generation, snap.exited))
+                // A changed screen invalidates both terminal and blocked decisions. No second
+                // lifecycle calculation is made here. Resample through the same reducer.
+                if matches!(outcome, "settled_after_activity" | "blocked")
+                    && !s.matches_screen(view.evidence.screen_generation, view.exited)
                 {
                     if now < end {
                         continue;
@@ -391,13 +350,13 @@ impl Runtime {
                     outcome = "stalled_working";
                 }
                 let mut done = json!({"sent": true, "submission": submission, "started": started, "state": st, "source": src,
-                    "timed_out": outcome == "stalled_working", "outcome": outcome, "text": text,
+                    "timed_out": outcome == "stalled_working", "outcome": outcome, "text": view.text,
                     "note": "outcome describes observed activity only; it does not say the task succeeded"});
                 // What the agent itself said ended this turn, when the report that ended it
                 // carried it (a claim: it is labelled as reported).
                 if outcome == "settled_after_activity"
                     && src == Source::Reported
-                    && let Some(reply) = report.as_ref().and_then(|r| r.reply.clone())
+                    && let Some(reply) = reply
                 {
                     done["reply"] = json!({"text": reply, "source": "reported"});
                 }
@@ -405,7 +364,7 @@ impl Runtime {
             }
             let deadline = if started { end } else { start_by };
             s.wait_change(
-                snap.generation,
+                view.evidence.screen_generation,
                 deadline
                     .saturating_duration_since(now)
                     .min(Duration::from_millis(100)),

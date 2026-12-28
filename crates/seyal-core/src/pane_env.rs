@@ -101,6 +101,7 @@ pub(crate) fn add_pane_agent(
     agents.insert(
         name.clone(),
         crate::agent::Agent {
+            run: crate::agents::runs::Identity::observed(),
             name: name.clone(),
             kind: "reported".into(),
             pane: Some(pane.to_string()),

@@ -6,7 +6,6 @@
 //! fail-closed: an executable must be allowlisted by a client with `approve`, flags are checked
 //! against that allowlist, records expire, and nothing is taken from terminal output.
 
-use crate::platform::on_path;
 use crate::sync::LockExt;
 use std::{
     path::{Path, PathBuf},
@@ -671,12 +670,8 @@ fn dispatch(rt: &Arc<Runtime>, m: &str, p: Value) -> CallResult {
                     ),
                 ));
             };
-            if !on_path(&argv[0]) {
-                return Err(err(
-                    "not_found",
-                    format!("{} is not installed on this host's PATH", argv[0]),
-                ));
-            }
+            rt.resolve_program(&argv[0])
+                .map_err(|error| err("not_found", error.message))?;
             match rt.call(
                 "agent.start",
                 json!({"name": name, "kind": kind, "resume": id}),

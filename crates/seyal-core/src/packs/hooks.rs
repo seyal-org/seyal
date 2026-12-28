@@ -87,6 +87,19 @@ pub(crate) struct AgentClosed {
     pub as_parent: Vec<Value>,
 }
 
+/// A live assignment tied to one exact worker. No submitted text or results cross this boundary.
+#[derive(serde::Serialize)]
+pub(crate) struct CurrentTask {
+    pub id: String,
+    pub run_id: String,
+    pub submission_generation: Option<u64>,
+    pub parent: String,
+    pub thread: Option<String>,
+    pub status: String,
+    pub delivery: String,
+    pub needs_attention: Option<Value>,
+}
+
 /// What a pack knows about one agent that core's own agent views show.
 #[derive(Default)]
 pub(crate) struct AgentFacts {
@@ -94,6 +107,7 @@ pub(crate) struct AgentFacts {
     pub queued_replies: usize,
     /// Ids of open tasks at either end of which the agent is.
     pub open_tasks: Vec<String>,
+    pub current_task: Option<CurrentTask>,
 }
 
 /// One entry a pack adds to the person's inbox (`inbox.list`).
@@ -470,6 +484,7 @@ impl PackRegistry {
             all.unread_mail += one.unread_mail;
             all.queued_replies += one.queued_replies;
             all.open_tasks.extend(one.open_tasks);
+            all.current_task = all.current_task.or(one.current_task);
         }
         all
     }

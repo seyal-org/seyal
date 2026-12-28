@@ -45,6 +45,7 @@ mod orch;
 pub(crate) mod places;
 pub mod profile;
 mod profile_store;
+pub(crate) mod runs;
 pub(crate) mod ship;
 pub(crate) mod spawn;
 pub(crate) mod task;
@@ -871,11 +872,7 @@ impl Runtime {
             .to_string();
         // Validate the program before anything starts: it must exist and be runnable, and the
         // arguments must be sane. A kind's own command is checked the same way.
-        let explicit: Option<Vec<String>> = p["argv"].as_array().map(|a| {
-            a.iter()
-                .filter_map(|x| x.as_str().map(String::from))
-                .collect()
-        });
+        let explicit = launch::explicit_argv(&p["argv"])?;
         // Resolved once, here, and handed on as the argv to run: what is checked is what starts.
         // A kind that cannot be resolved (no command, no argv) is left to `agent.start`, which
         // reports it; a resume request that cannot be resolved fails here, before anything runs.
@@ -912,7 +909,9 @@ impl Runtime {
         let path = dir.join(format!("{name}-{}.rep", &token[..8]));
         let kind = p["kind"].as_str().unwrap_or("").to_string();
         let control = dir.join(format!("{name}-{}.ctl", &token[..8]));
+        let run_id = runs::launching_id()?;
         let mut env = vec![
+            ("SEYAL_RUN".to_string(), run_id),
             ("SEYAL_AGENT_NAME".to_string(), name.clone()),
             ("SEYAL_AGENT_KIND".to_string(), kind),
             ("SEYAL_AGENT_TOKEN".to_string(), token.clone()),
@@ -954,7 +953,7 @@ impl Runtime {
             self.deliver_when_ready(&name, &sid, &text, None, 120);
             r["prompt"] = json!("queued");
         }
-        r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
+        r["report_channel"] = json!({"protocol": 1, "env": ["SEYAL_RUN", "SEYAL_AGENT_NAME", "SEYAL_AGENT_TOKEN", "SEYAL_AGENT_REPORT", "SEYAL_AGENT_CONTROL"],
             "format": "append one JSON object per line: {token, seq, state, message?, turn?, ack?, submission?, reply?}", "source": "reported"});
         Ok(r)
     }
@@ -962,7 +961,7 @@ impl Runtime {
     /// The program to run for `cmd`, searched on the user's own path (`agent_path`). A name found
     /// on this process's own `PATH` stays as it was given; one found only on the login shell's or
     /// the setting's path is returned as an absolute path, so what starts is what was found.
-    fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
+    pub(crate) fn resolve_program(&self, cmd: &str) -> Result<String, ErrorBody> {
         let setting = self.setting_str("agents.command_path");
         let refuse = |dirs: &[std::path::PathBuf]| {
             err(

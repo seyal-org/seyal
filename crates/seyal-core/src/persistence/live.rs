@@ -32,7 +32,7 @@ use crate::{
     runtime::{CallResult, Runtime, err},
 };
 
-const SCHEMA: &str = "seyal.handoff.live/2";
+const SCHEMA: &str = "seyal.handoff.live/3";
 const MAX_FDS: usize = 200;
 const MAX_MSG: usize = 16 << 20;
 const STEP: Duration = Duration::from_secs(15);

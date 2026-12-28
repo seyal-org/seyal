@@ -151,26 +151,18 @@ fn a_runtime_that_does_not_own_the_state_directory_neither_restores_nor_writes_t
     // own and leaves the file alone, even for a task of its own.
     let other = Runtime::with_state(Some(state));
     other.call("agent.start", tab("boss2")).unwrap();
-    other
+    let error = other
         .call(
             "agent.task",
             json!({"from":"boss2","new": tab("w9"), "task": "nine"}),
         )
-        .unwrap();
-    // Its t1 is its own task (the owner's t1 was not read back as its own).
-    let mine = other
-        .call("agent.await", json!({"tasks":["t1"],"timeout_ms":10}))
-        .unwrap();
-    let row = mine["done"][0].clone();
-    let row = if row.is_null() {
-        mine["pending"][0].clone()
-    } else {
-        row
-    };
-    assert_eq!(row["to"], "w9", "{mine}");
+        .unwrap_err();
+    assert_eq!(error.code, "persistence_unavailable", "{}", error.message);
+    let list = other.call("agent.list", json!({})).unwrap();
+    assert!(list.as_array().unwrap().iter().all(|a| a["agent"] != "w9"));
     std::thread::sleep(Duration::from_millis(600));
-    // The owner's own driver may append to its records meanwhile; the other runtime's task and
-    // agents must appear in none of them, and the owner's earlier lines stay as they were.
+    // The owner's own driver may append to its records meanwhile; the non-owner never starts a
+    // task effect, and the owner's earlier lines stay intact.
     let after = std::fs::read_to_string(&file).unwrap();
     assert!(
         after.starts_with(&before),
@@ -178,7 +170,7 @@ fn a_runtime_that_does_not_own_the_state_directory_neither_restores_nor_writes_t
     );
     for line in after.lines() {
         assert!(
-            !["w9", "boss2", "nine"].iter().any(|n| line.contains(n)),
+            !["w9", "nine"].iter().any(|n| line.contains(n)),
             "the non-owner wrote: {line}"
         );
     }

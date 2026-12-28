@@ -26,6 +26,7 @@ pub(crate) struct LiveAgentAdoption {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct AdoptedAgent {
+    run: super::runs::Identity,
     name: String,
     kind: String,
     session: String,
@@ -107,6 +108,7 @@ pub(crate) fn snapshot_for_sessions(
                 .child_pid
                 .ok_or_else(|| err("handoff_failed", "agent process identity is unavailable"))?;
             candidates.push((
+                agent.run.clone(),
                 agent.name.clone(),
                 agent.kind.clone(),
                 agent.session.clone(),
@@ -133,6 +135,7 @@ pub(crate) fn snapshot_for_sessions(
 
     let mut records = Vec::with_capacity(candidates.len());
     for (
+        run,
         name,
         kind,
         session,
@@ -191,6 +194,7 @@ pub(crate) fn snapshot_for_sessions(
             let inner = rt.ext.inner.locked();
             agents.get(&name).is_some_and(|agent| {
                 agent.session == session
+                    && agent.run == run
                     && agent.kind == kind
                     && agent.pane == pane
                     && agent.parent == parent
@@ -223,6 +227,7 @@ pub(crate) fn snapshot_for_sessions(
             ));
         }
         records.push(AdoptedAgent {
+            run,
             name,
             kind,
             session,
@@ -263,10 +268,13 @@ pub(crate) fn restore_for_accepted_sessions(
         ));
     }
     let mut names = HashSet::new();
+    let mut runs = HashSet::new();
     let mut sessions = HashSet::new();
     let mut restored = Vec::with_capacity(adoption.agents.len());
     for record in adoption.agents {
-        if !names.insert(record.name.clone())
+        if !record.run.valid()
+            || !runs.insert(record.run.id.clone())
+            || !names.insert(record.name.clone())
             || !sessions.insert(record.session.clone())
             || !accepted.contains(record.session.as_str())
             || !crate::agent::valid_name(&record.name)
@@ -334,6 +342,7 @@ pub(crate) fn restore_for_accepted_sessions(
         agents.insert(
             name.clone(),
             Agent {
+                run: record.run,
                 name: record.name,
                 kind: record.kind,
                 pane: record.pane,
@@ -569,6 +578,7 @@ mod tests {
         .unwrap();
         let receipt = LiveAgentAdoption {
             agents: vec![AdoptedAgent {
+                run: super::super::runs::Identity::observed(),
                 name: "adopted".into(),
                 kind: "generic".into(),
                 session: "adopt-session".into(),
@@ -590,6 +600,10 @@ mod tests {
                 turn: Some("turn-a".into()),
             }],
         };
+        let run = receipt.agents[0].run.clone();
+        let mut wrong_id = receipt.clone();
+        wrong_id.agents[0].run.id = "../invalid".into();
+        assert!(restore_for_accepted_sessions(&rt, wrong_id, &["adopt-session".into()]).is_err());
         let wrong_sessions = vec!["some-other-session".to_string()];
         assert!(restore_for_accepted_sessions(&rt, receipt.clone(), &wrong_sessions).is_err());
         let mut replaced_process = receipt.clone();
@@ -602,6 +616,7 @@ mod tests {
         restore_for_accepted_sessions(&rt, receipt, &["adopt-session".into()]).unwrap();
         let agents = rt.agents.locked();
         let agent = agents.get("adopted").unwrap();
+        assert_eq!(agent.run, run);
         assert_eq!(agent.session, "adopt-session");
         assert_eq!(agent.submission_generation, 810);
         assert_eq!(agent.submission_seq, 4);

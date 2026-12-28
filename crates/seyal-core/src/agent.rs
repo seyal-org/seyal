@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod turn;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum State {
@@ -770,6 +772,7 @@ pub(crate) struct ContextUsage {
 }
 
 pub struct Agent {
+    pub(crate) run: crate::agents::runs::Identity,
     pub name: String,
     pub kind: String,
     pub pane: Option<String>,
