@@ -7,7 +7,11 @@ use std::sync::Arc;
 use serde_json::Value;
 
 use super::task_scope::{TaskScope, task_legacy_request_key, task_request_key};
-use super::{now_ms, task::TaskExt, team::Task};
+use super::{
+    now_ms,
+    task::{ExpectedSourceIdentity, TaskExt},
+    team::{Task, TeamState},
+};
 use crate::runtime::{Runtime, err};
 
 type Folder = (String, Option<(u64, u64)>);
@@ -34,7 +38,7 @@ fn run_admission_hook(rt: &Arc<Runtime>) {
 }
 
 #[cfg(test)]
-fn set_admission_hook(rt: &Arc<Runtime>, hook: impl FnOnce() + Send + 'static) {
+pub(super) fn set_admission_hook(rt: &Arc<Runtime>, hook: impl FnOnce() + Send + 'static) {
     if let Ok(mut hooks) = ADMISSION_HOOK
         .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
         .lock()
@@ -46,6 +50,7 @@ fn set_admission_hook(rt: &Arc<Runtime>, hook: impl FnOnce() + Send + 'static) {
 #[derive(Debug)]
 enum PlacementError {
     Resample,
+    StaleSource,
     Message(String),
 }
 
@@ -65,8 +70,71 @@ impl std::fmt::Display for PlacementError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Resample => f.write_str("live agent activity changed during admission"),
+            Self::StaleSource => f.write_str("handover source changed after review"),
             Self::Message(message) => f.write_str(message),
         }
+    }
+}
+
+fn source_identity_matches(
+    expected: &ExpectedSourceIdentity,
+    agents: &std::collections::HashMap<String, crate::agent::Agent>,
+    team: &TeamState,
+) -> bool {
+    let Some(agent) = agents.get(&expected.agent) else {
+        return false;
+    };
+    if agent.pane.as_deref() != Some(expected.pane.as_str())
+        || agent.session != expected.session
+        || agent.run.id != expected.run_id
+        || agent.submission_generation != expected.submission_generation
+    {
+        return false;
+    }
+    let latest = team
+        .tasks
+        .iter()
+        .filter(|(_, task)| {
+            task.child == expected.agent
+                && task.child_session == expected.session
+                && task.status == "done"
+                && task.delivery == "delivered"
+                && task.ext.as_ref().is_some_and(|ext| {
+                    ext.correlate_reply
+                        && ext.run_id.as_deref() == Some(expected.run_id.as_str())
+                        && ext.submission == Some(expected.submission_generation)
+                        && matches!(
+                            ext.source.as_str(),
+                            "acp" | "hook" | "transcript" | "screen" | "result"
+                        )
+                })
+                && task
+                    .result
+                    .as_ref()
+                    .is_some_and(|(text, _)| !text.trim().is_empty())
+        })
+        .max_by_key(|(id, task)| {
+            (
+                task.result.as_ref().map_or(0, |(_, at)| *at),
+                task.created_ms,
+                (*id).clone(),
+            )
+        });
+    match (expected.reply_task.as_deref(), latest) {
+        (None, None) => expected.reply_source == "unavailable" && expected.reply_digest.is_none(),
+        (Some(expected_task), Some((task_id, task))) => {
+            let Some(ext) = task.ext.as_ref() else {
+                return false;
+            };
+            let Some((text, _)) = task.result.as_ref() else {
+                return false;
+            };
+            task_id == expected_task
+                && ext.source == expected.reply_source
+                && expected.reply_digest.as_deref()
+                    == Some(crate::work::sha256_hex(text.as_bytes()).as_str())
+        }
+        _ => false,
     }
 }
 
@@ -171,6 +239,7 @@ impl Runtime {
             request,
             scope,
         } = reservation;
+        let expected_source_identity = ExpectedSourceIdentity::parse(&p["expected_source_identity"])?;
         let max_depth = self.setting_u64("agents.spawn_max_depth", 2) as usize;
         let max_children = self.setting_u64("agents.spawn_max_children", 4) as usize;
         let max_parallel = self.setting_u64("agents.max_parallel_turns", 4) as usize;
@@ -268,6 +337,12 @@ impl Runtime {
          -> Result<(String, bool), PlacementError> {
             let agents = rt.agents.locked();
             rt.x_team(|i| {
+                if expected_source_identity
+                    .as_ref()
+                    .is_some_and(|expected| !source_identity_matches(expected, &agents, i))
+                {
+                    return Err(PlacementError::StaleSource);
+                }
                 if i.task_erase_in_progress {
                     return Err("persistence_unavailable: task history is being erased".into());
                 }
@@ -501,6 +576,10 @@ impl Runtime {
             Err(PlacementError::Resample) => Err(err(
                 "busy",
                 "live agent activity kept changing during task admission; retry this call",
+            )),
+            Err(PlacementError::StaleSource) => Err(err(
+                "stale_preview",
+                "the hand-off source or its reviewed reply changed before admission",
             )),
             Err(PlacementError::Message(why)) if why.starts_with("persistence_unavailable:") => Err(err(
                 "persistence_unavailable",
