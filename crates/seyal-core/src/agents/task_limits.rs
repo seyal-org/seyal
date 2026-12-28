@@ -95,6 +95,14 @@ impl Runtime {
         self: &Arc<Self>,
         reservation: Reservation<'_>,
     ) -> Result<(String, Option<String>, bool), crate::proto::ErrorBody> {
+        self.reserve_task_attempt(reservation, 0)
+    }
+
+    fn reserve_task_attempt(
+        self: &Arc<Self>,
+        reservation: Reservation<'_>,
+        attempt: u8,
+    ) -> Result<(String, Option<String>, bool), crate::proto::ErrorBody> {
         let Reservation {
             from,
             from_session,
@@ -422,6 +430,21 @@ impl Runtime {
                 "persistence_unavailable",
                 why.trim_start_matches("persistence_unavailable: ").to_string(),
             )),
+            Err(why) if why.starts_with("shared_writer: live agent activity changed during admission") => {
+                if attempt < 2 {
+                    return self.reserve_task_attempt(Reservation {
+                        from,
+                        from_session,
+                        enforce,
+                        creates,
+                        depth,
+                        p,
+                        request,
+                        scope,
+                    }, attempt + 1);
+                }
+                Err(err("busy", "live agent activity kept changing during task admission; retry this call"))
+            }
             Err(why) if why.starts_with("shared_writer:") => Err(err("shared_writer", why.trim_start_matches("shared_writer: ").to_string())),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
             Err(why) if why.starts_with("request_capacity:") => Err(err("request_capacity", why.trim_start_matches("request_capacity: ").to_string())),
@@ -585,7 +608,7 @@ mod tests {
                 creates: true,
                 depth: 1,
                 p: &json!({}),
-                request: Some((&request.0, &request.1, &request.2)),
+                request: Some((request.0, request.1, &request.2)),
                 scope: &scope,
             })
         };
@@ -622,7 +645,7 @@ mod tests {
                 creates: true,
                 depth: 1,
                 p: &json!({}),
-                request: Some((&"fresh-key".to_owned(), &request.1, &request.2)),
+                request: Some(("fresh-key", request.1, &request.2)),
                 scope: &scope,
             })
             .unwrap_err();

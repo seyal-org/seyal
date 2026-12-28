@@ -246,7 +246,13 @@ impl Runtime {
             }
             let mut alias = row;
             alias["key"] = json!(&legacy_key);
-            alias.as_object_mut().unwrap().remove("legacy_key");
+            let Some(alias_object) = alias.as_object_mut() else {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("legacy request receipt is not an object".into()),
+                ));
+            };
+            alias_object.remove("legacy_key");
             alias["legacy"] = json!(true);
             if let Some(previous) = receipts.get(&legacy_key)
                 && (previous["fingerprint"] != alias["fingerprint"]
