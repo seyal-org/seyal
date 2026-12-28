@@ -35,19 +35,28 @@ fn toast_text(app: &App) -> String {
 
 #[test]
 fn a_queued_initial_task_prompt_is_shown_as_waiting_not_delivered() {
+    use std::os::unix::fs::PermissionsExt;
     let (mut app, _) = app_with_real_tabs(1);
-    let ctx = app.form_context();
-    app.agent_task_started.push_back(agent_form::start_agent(
-        vec![json!({"kind":"standin","installed":true,"permissions":[],"default_permission":null})],
-        &ctx,
+    let fixture_dir = crate::test_support::unique_dir("initial-prompt-profile");
+    let executable = fixture_dir.join("fixture-agent");
+    std::fs::write(&executable, "#!/bin/sh\nprintf '> '\nexec cat\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o700)).unwrap();
+    app.call(
+        "agent.manifest_load",
+        json!({"json":json!({"version":1,"kinds":{"fixture-agent":{"command":[executable]}}}).to_string()}),
+    );
+    let presets = app.call("agent.presets", json!({}));
+    let form = agent_form::start_agent(
+        presets.as_array().unwrap().clone(),
+        &app.form_context(),
         None,
         "run the requested task",
-    ));
-    let reply = json!({"prompt":"queued", "initial_prompt":{"status":"waiting","reason":"awaiting_readiness"}});
-    assert!(!app.task_answered("agent.start_preset", &reply));
-    app.note_action_result("agent.start_preset", &reply);
+    );
+    app.run_form(form);
     let message = toast_text(&app);
     assert_eq!(message, "Task is waiting for the agent to be ready.");
+    app.call("agent.close", json!({"agent":"fixture-agent"}));
+    crate::test_support::remove_own(&fixture_dir).unwrap();
 }
 
 #[test]
