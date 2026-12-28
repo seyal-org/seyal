@@ -595,7 +595,16 @@ pub(super) fn key(app: &mut App, key: &WinitKey) -> bool {
                 run(app, at);
             }
         }
-        WinitKey::Named(NamedKey::Escape) => close(app),
+        WinitKey::Named(NamedKey::Escape) => {
+            // Esc leaves the field as it was: what was typed to find a host is not kept.
+            if filters(app)
+                && let Some(host) = app.cx.panel.menu.as_ref().map(|m| m.host.clone())
+            {
+                app.cx.panel.drafts.drop(&host, Field::Through);
+                app.cx.panel.caret = 0;
+            }
+            close(app);
+        }
         WinitKey::Named(NamedKey::Backspace) if filters(app) => {
             close(app);
             return super::key(app, key);

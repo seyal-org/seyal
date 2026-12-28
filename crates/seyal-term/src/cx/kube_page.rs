@@ -25,12 +25,15 @@ use crate::app::tokens;
 
 #[path = "kube_a11y.rs"]
 mod a11y;
+#[path = "kube_choice.rs"]
+mod choice;
 #[path = "kube_labels.rs"]
 mod env_labels;
 #[path = "kube_places.rs"]
 mod layout;
 pub(super) use a11y::keys as a11y_keys;
 pub(super) use a11y::{accessible, accessible_click};
+use choice::{chosen_is_gone, named, own_namespace, selected, shown};
 use env_labels::{labels, take_labels};
 pub(super) use env_labels::{refresh, tick};
 use layout::{Places, places};
@@ -190,7 +193,12 @@ fn take_contexts(app: &App, value: &Value) {
         let said = value["error"]["message"].as_str()?;
         Some(panels::plain(said, 200))
     });
+    // What the panel was about stays what it is about, by name.
+    let here = selected(app).map(|c| c.name);
     let mut state = app.cx.kube.0.borrow_mut();
+    if state.selected.is_none() {
+        state.selected = here;
+    }
     // Core's words for a program the system does not have.
     state.missing = value["error"]["code"] == "unavailable"
         && value["error"]["message"]
@@ -203,6 +211,10 @@ fn take_contexts(app: &App, value: &Value) {
     }
     state.contexts = Some(listing.contexts);
     state.omitted = listing.omitted;
+    if chosen_is_gone(&state) {
+        state.focus = Focus::List;
+        state.suggesting = None;
+    }
     state.problem = problem;
     state.recent = recent;
 }
@@ -284,72 +296,6 @@ fn none_title(app: &App) -> &'static str {
 
 fn tag_of<'a>(labels: &'a [(String, EnvTag)], context: &str) -> Option<&'a EnvTag> {
     labels.iter().find(|(c, _)| c == context).map(|(_, t)| t)
-}
-
-/// The contexts the search leaves, in kubeconfig order.
-fn shown(app: &App) -> Vec<Context> {
-    let query = crate::app::form::fold(crate::app::form::trim_spaces(app.cx_view_query()));
-    let state = app.cx.kube.0.borrow();
-    state
-        .contexts
-        .iter()
-        .flatten()
-        .filter(|c| {
-            [Some(&c.name), c.cluster.as_ref(), c.namespace.as_ref()]
-                .into_iter()
-                .flatten()
-                .any(|word| crate::app::form::fold(word).contains(&query))
-        })
-        .cloned()
-        .collect()
-}
-
-/// The namespace a context starts with.
-fn own_namespace(context: &Context) -> &str {
-    context
-        .namespace
-        .as_deref()
-        .filter(|n| pods::namespace_ok(n))
-        .unwrap_or("default")
-}
-
-/// The context the panel is about: the one chosen, else the one `connections.show` named, else
-/// the current one, else the first.
-fn selected(app: &App) -> Option<Context> {
-    // An unusable context is listed and nothing more.
-    let shown: Vec<Context> = shown(app)
-        .into_iter()
-        .filter(|c| c.unusable.is_none())
-        .collect();
-    let kept = app.cx.kube.0.borrow().selected.clone();
-    let asked = app
-        .cx
-        .request
-        .as_ref()
-        .into_iter()
-        .flat_map(|r| [r.group.as_deref(), r.text.as_deref()])
-        .flatten()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    // The very name; else one `connections.show` passed that only one context's name equals but
-    // for upper and lower case.
-    let found = kept
-        .iter()
-        .chain(&asked)
-        .find_map(|name| shown.iter().find(|c| c.name == *name))
-        .or_else(|| {
-            asked.iter().find_map(|name| {
-                let lower = name.to_ascii_lowercase();
-                let mut close = shown
-                    .iter()
-                    .filter(|c| c.name.to_ascii_lowercase() == lower);
-                close.next().filter(|_| close.next().is_none())
-            })
-        });
-    found
-        .or_else(|| shown.iter().find(|c| c.current))
-        .or_else(|| shown.first())
-        .cloned()
 }
 
 /// Whether `context` is the selected one: never an unusable row that only reads like it.
@@ -1006,10 +952,25 @@ fn redraw(app: &mut App) {
     }
 }
 
-/// A search moves the list to its top and lets the first match be chosen.
+/// A search moves the list to its top and lets the first match be chosen; a context it names
+/// is chosen.
 fn follow_search(app: &App) {
     let query = app.cx_view_query().to_owned();
+    if app.cx.kube.0.borrow().query == query {
+        return;
+    }
+    let contexts: Vec<Context> = shown(app)
+        .into_iter()
+        .filter(|c| c.unusable.is_none())
+        .collect();
+    let exact = named(app, &contexts).map(|c| c.name.clone());
+    if let Some(name) = &exact {
+        choose(app, name);
+    }
     let mut state = app.cx.kube.0.borrow_mut();
+    if chosen_is_gone(&state) {
+        state.selected = None;
+    }
     if state.query != query {
         state.query = query;
         state.list_first = 0.0;
@@ -1019,6 +980,14 @@ fn follow_search(app: &App) {
 
 fn choose(app: &App, name: &str) {
     let mut state = app.cx.kube.0.borrow_mut();
+    // An unusable context is listed and nothing more.
+    let usable = state.contexts.iter().flatten();
+    if !usable
+        .filter(|c| c.unusable.is_none())
+        .any(|c| c.name == name)
+    {
+        return;
+    }
     if state.selected.as_deref() != Some(name) {
         state.selected = Some(name.to_owned());
         state.typed = None;
@@ -1154,14 +1123,15 @@ fn move_context(app: &App, down: bool) {
         .into_iter()
         .filter(|c| c.unusable.is_none())
         .collect();
-    let at = selected(app).and_then(|c| contexts.iter().position(|o| o.name == c.name));
-    let Some(at) = at else {
+    if contexts.is_empty() {
         return;
-    };
-    let next = if down {
-        (at + 1).min(contexts.len() - 1)
-    } else {
-        at.saturating_sub(1)
+    }
+    let at = selected(app).and_then(|c| contexts.iter().position(|o| o.name == c.name));
+    // With nothing chosen an arrow chooses.
+    let next = match at {
+        Some(at) if down => (at + 1).min(contexts.len() - 1),
+        Some(at) => at.saturating_sub(1),
+        None => 0,
     };
     choose(app, &contexts[next].name);
     // The list's own place of it, unusable rows included.

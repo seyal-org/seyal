@@ -226,6 +226,11 @@ impl Drafts {
     }
 
     #[cfg(test)]
+    /// Forgets the drafts of `hosts`.
+    pub(in crate::app) fn drop_hosts(&mut self, hosts: &[String]) {
+        self.list.retain(|d| !hosts.contains(&d.host));
+    }
+
     pub(in crate::app) fn len(&self) -> usize {
         self.list.len()
     }

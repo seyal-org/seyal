@@ -792,3 +792,49 @@ pub(super) fn wheel_probe() -> (String, Vec<String>) {
         .map(|(_, p)| p["context"].as_str().unwrap_or("").to_owned());
     (opened.unwrap_or_default(), drawn)
 }
+
+/// `prod-eu` is the default and listed first; `prod` is typed exactly.
+#[test]
+fn a_context_typed_exactly_leads_and_is_the_one_opened() {
+    for default_first in [true, false] {
+        let list = json!({"contexts": [
+            {"name": "prod-eu", "cluster": "a", "namespace": "x", "current": default_first},
+            {"name": "prod", "cluster": "b", "namespace": "y", "current": false}],
+            "omitted": 0, "recent": []});
+        let mut app = app_with(list);
+        // Chosen before the search: the exact name typed is a newer choice.
+        choose(&app, "prod-eu");
+        app.cx.view.query = "prod".into();
+        follow_search(&app);
+        assert_eq!(selected(&app).unwrap().name, "prod", "{default_first}");
+        assert_eq!(shown(&app)[0].name, "prod", "an exact name is listed first");
+        press(&mut app, NamedKey::Enter);
+        assert_eq!(launched(&app)[0].1["context"], "prod");
+    }
+}
+
+#[test]
+fn a_chosen_context_that_is_gone_is_not_replaced() {
+    let mut app = app();
+    pick_context(&mut app, "staging-eu");
+    focus_on(&app, Focus::Namespace);
+    let mut left = contexts();
+    left["contexts"].as_array_mut().unwrap().remove(1);
+    take_contexts(&app, &left);
+    assert_eq!(selected(&app).map(|c| c.name), None);
+    text(&mut app, "web");
+    press(&mut app, NamedKey::Enter);
+    assert!(launched(&app).is_empty(), "{:?}", launched(&app));
+}
+
+#[test]
+fn the_context_in_the_panel_stays_when_the_default_changes() {
+    let mut app = app();
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
+    focus_on(&app, Focus::Namespace);
+    let mut list = contexts();
+    list["contexts"][2]["current"] = json!(false);
+    list["contexts"][0]["current"] = json!(true);
+    take_contexts(&app, &list);
+    assert_eq!(selected(&app).unwrap().name, "dev-local");
+}

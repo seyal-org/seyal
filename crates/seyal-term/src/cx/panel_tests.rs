@@ -1020,3 +1020,6 @@ mod rest;
 /// Pages of the SSH config, key states and the shared tag rule.
 #[path = "r17_tests.rs"]
 mod r17;
+
+#[path = "panel_keep_tests.rs"]
+mod keep;

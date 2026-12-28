@@ -27,8 +27,14 @@ pub(super) fn forget_typed(app: &mut App, added: &str) {
 pub(in super::super) fn host_saved(app: &mut App, id: &str) {
     read_hosts(app);
     forget_typed(app, id);
-    if !app.cx.view.page.lists_hosts() {
+    // What was saved is shown: on this page where it belongs here, else among all hosts.
+    let page = app.cx.view.page.clone();
+    let added = app.cx.view.data.hosts.iter().find(|h| h.id == id);
+    if !page.lists_hosts() || !added.is_some_and(|h| list::on_page(&page, h)) {
         app.cx.view.page = Page::All;
+    }
+    if let Some(group) = added.map(|h| list::group_key(h.group.as_deref())) {
+        app.cx.view.collapsed.remove(&group);
     }
     app.cx.view.query.clear();
     select_host(app, id);

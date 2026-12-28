@@ -8,8 +8,8 @@ use winit::keyboard::{ModifiersState, NamedKey};
 use super::{App, Card, Ctl, Overlay, rect_of};
 use crate::app::cx::Show;
 use crate::app::cx::view::tests::{
-    Stub, app_at, fleet_hosts, host, launched, manage, named, opened_with, sent, sent_named,
-    spoken_rows, stub_with,
+    Stub, app_at, fleet_hosts, host, launched, manage, named, opened_with, press_key, primary_mod,
+    sent, sent_named, spoken_rows, stub_with,
 };
 
 /// The reply Core's own reader gives for `text`.
@@ -1065,4 +1065,63 @@ fn the_wheel_leaves_the_lit_row_of_a_picker_in_sight() {
         picker.sel,
         picker.first
     );
+}
+
+#[test]
+fn a_refused_save_says_why_at_the_field_even_when_it_is_folded_away() {
+    let cases: [(Ctl, &str, &str); 2] = [
+        (Ctl::Port, "70000", "Port must be 1 to 65535."),
+        (Ctl::Name, "", "Name"),
+    ];
+    for (bad, text, why) in cases {
+        for how in ["return", "chord"] {
+            let mut app = typed(stub(), "web.example.com");
+            press(&mut app, Ctl::More);
+            retype(&mut app, bad, text);
+            press(&mut app, Ctl::More);
+            press(&mut app, Ctl::Address);
+            match how {
+                "return" => named(&mut app, NamedKey::Enter),
+                _ => press_key(
+                    &mut app,
+                    primary_mod(),
+                    winit::keyboard::Key::Named(NamedKey::Enter),
+                    None,
+                ),
+            }
+            assert!(acted(&app).is_empty(), "{bad:?} {how}: {:?}", acted(&app));
+            assert_eq!(app.cx.sheets.focus, Some(bad), "{bad:?} {how}");
+            assert!(rect_of(&app, bad).is_some(), "{bad:?} {how}: shown");
+            let said = app.announcement_now();
+            assert!(said.contains(why), "{bad:?} {how}: {said:?}");
+        }
+    }
+}
+
+#[test]
+fn a_saved_host_is_listed_and_chosen_from_every_page() {
+    for page in ["favorites", "open", "recent", "hosts"] {
+        let mut all = fleet_hosts();
+        let stub = stub_with(all.clone())
+            .with("host.add", json!({"host_id": "h9"}))
+            .with("host.read_address", read_by_core("web.example.com"));
+        let show = Show {
+            page: Some(page.into()),
+            new_host: true,
+            ..manage()
+        };
+        let mut app = app_at(1488, stub, show);
+        app.cx_text("web.example.com");
+        all.push(host("h9", "web-new", None, json!({})));
+        let stub = app.cx.view.stub.as_mut().unwrap();
+        stub.replies
+            .insert("host.list".into(), Ok(Value::Array(all)));
+        press(&mut app, Ctl::Save);
+        assert_eq!(app.cx_selected_host().as_deref(), Some("h9"), "{page}");
+        assert!(page_says(&app, "web-new"), "{page}: {:?}", drawn(&app));
+    }
+}
+
+fn page_says(app: &App, word: &str) -> bool {
+    drawn(app).iter().any(|t| t == word)
 }

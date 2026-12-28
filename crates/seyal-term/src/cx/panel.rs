@@ -304,6 +304,20 @@ pub(super) fn closed(app: &mut App) {
     }
 }
 
+/// Drops what belongs to hosts that are gone: a draft, the field being typed in, the menu.
+pub(super) fn forget_gone(app: &mut App, gone: &[String]) {
+    let panel = &mut app.cx.panel;
+    panel.drafts.drop_hosts(gone);
+    if panel.active.as_ref().is_some_and(|(h, _)| gone.contains(h)) {
+        panel.active = None;
+        panel.stop = Stop::None;
+    }
+    if panel.shown.as_ref().is_some_and(|h| gone.contains(h)) {
+        panel.stop = Stop::None;
+        panel.menu = None;
+    }
+}
+
 /// Saves what is typed in `field`, or says why not and keeps it.
 fn commit(app: &mut App, host: &str, field: Field) {
     let Some(draft) = app.cx.panel.drafts.get(host, field) else {
