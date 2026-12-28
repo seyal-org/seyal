@@ -521,7 +521,9 @@ impl Runtime {
                 "directory_identity": e.directory_identity.map(|(dev, ino)| json!([dev, ino])),
                 "folder_identity": e.folder_identity.map(|(dev, ino)| json!([dev, ino])),
                 "access_read": e.access_read,
-                "writer_held": super::task_table::writer_held(id, t),
+                // Explicit release is serialized while launch_claimed still fences competing
+                // admissions in memory; only the caller may clear that volatile fence on sync.
+                "writer_held": e.writer_held.unwrap_or_else(|| super::task_table::writer_held(id, t)),
                 "admission_pending": e.admission_pending,
                 "cancel": e.cancel,
                 "root": e.root, "kind": t.kind, "run_id": e.run_id,

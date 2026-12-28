@@ -56,19 +56,36 @@ impl Runtime {
                     task.delivery.clone(),
                     ext.admission_pending,
                     ext.writer_held,
+                    ext.cancel.clone(),
                 )
             })?;
             task.delivery = "not_sent".into();
             if let Some(ext) = task.ext.as_mut() {
                 ext.admission_pending = false;
                 ext.writer_held = Some(false);
+                if let Some(cancel) = ext.cancel.as_mut() {
+                    cancel["confirmed"] = serde_json::Value::Bool(true);
+                    cancel["why"] = serde_json::Value::String("launch cleanup was confirmed".into());
+                }
             }
             Some(prior)
         });
-        let Some((delivery, admission_pending, writer_held)) = prior else {
+        let Some((delivery, admission_pending, writer_held, cancel)) = prior else {
             return false;
         };
         if self.persist_task_checked(id).is_ok() {
+            self.x_team(|team| {
+                if let Some(task) = team
+                    .tasks
+                    .get_mut(id)
+                    .filter(|task| task.status == "cancelled")
+                    && let Some(ext) = task.ext.as_mut()
+                    && ext.writer_held == Some(false)
+                {
+                    // The release is now durable; retiring the volatile fence publishes it.
+                    ext.launch_claimed = false;
+                }
+            });
             return true;
         }
         self.x_team(|team| {
@@ -83,6 +100,8 @@ impl Runtime {
                 task.delivery = delivery;
                 ext.admission_pending = admission_pending;
                 ext.writer_held = writer_held;
+                ext.launch_claimed = true;
+                ext.cancel = cancel;
             }
         });
         false

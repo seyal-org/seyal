@@ -307,6 +307,18 @@ takeover=["/bin/sh","{}","{{session}}"]
     // child launch can return, which lets this test cancel at the exact adapter barrier.
     let canceled = call(&rt, "agent.task_cancel", json!({"task":"t1"}));
     assert_eq!(canceled["status"], "cancelled", "{canceled}");
+    assert_eq!(canceled["confirmed"], false, "{canceled}");
+    assert_eq!(canceled["cleanup_pending"], true, "{canceled}");
+    let mut competing = request.clone();
+    competing["new"]["name"] = json!("cancel-race-competitor");
+    competing["request_id"] = json!("competing-write");
+    let blocked = rt.call("agent.task", competing.clone()).unwrap_err();
+    assert_eq!(blocked.code, "shared_writer", "{}", blocked.message);
+    assert_eq!(
+        count(&dir, "initialize"),
+        1,
+        "the blocked writer had no effect"
+    );
     fs::write(dir.join("release-initialize"), "go").unwrap();
 
     let response = task.join().unwrap();
@@ -315,17 +327,40 @@ takeover=["/bin/sh","{}","{{session}}"]
     let settled = call(&rt, "agent.await", json!({"tasks":["t1"],"timeout_ms":100}));
     assert_eq!(settled["done"][0]["status"], "cancelled", "{settled}");
     assert_eq!(settled["done"][0]["delivery"], "not_sent", "{settled}");
+    assert_eq!(settled["done"][0]["cancel"]["confirmed"], true, "{settled}");
+    let erased = call(
+        &rt,
+        "privacy.delete",
+        json!({"what": [], "confirm": "delete", "agent_tasks": true}),
+    );
+    assert_eq!(erased["deleted"], json!(["agent_tasks"]), "{erased}");
+    let accepted = call(&rt, "agent.task", competing);
+    assert_eq!(accepted["status"], "queued", "{accepted}");
+    assert_eq!(
+        count(&dir, "initialize"),
+        2,
+        "the writer can launch after cleanup proof"
+    );
+    let delivery_end = Instant::now() + Duration::from_secs(3);
+    while count(&dir, "prompt") == 0 && Instant::now() < delivery_end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(
+        count(&dir, "prompt"),
+        1,
+        "only the later task was delivered"
+    );
     let replay = call(&rt, "agent.task", request.clone());
     assert_eq!(replay["task"], "t1", "{replay}");
     assert_eq!(replay["replayed"], true, "{replay}");
     assert_eq!(
         count(&dir, "prompt"),
-        0,
-        "a cancelled task never writes a prompt"
+        1,
+        "the cancelled task never writes a prompt; the later task does"
     );
     assert_eq!(
         count(&dir, "initialize"),
-        1,
+        2,
         "a replay cannot launch another child"
     );
     assert!(
@@ -335,12 +370,6 @@ takeover=["/bin/sh","{}","{{session}}"]
             .iter()
             .all(|agent| agent["agent"] != "cancel-race")
     );
-    let erased = call(
-        &rt,
-        "privacy.delete",
-        json!({"what": [], "confirm": "delete", "agent_tasks": true}),
-    );
-    assert_eq!(erased["deleted"], json!(["agent_tasks"]), "{erased}");
     drop(rt);
     let restored = service(&dir);
     let after_restart = call(&restored, "agent.task", request);
@@ -348,7 +377,7 @@ takeover=["/bin/sh","{}","{{session}}"]
     assert_eq!(after_restart["replayed"], true, "{after_restart}");
     assert_eq!(
         count(&dir, "initialize"),
-        1,
+        2,
         "restart replay cannot launch a child"
     );
 }

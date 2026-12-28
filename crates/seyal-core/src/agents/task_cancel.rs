@@ -211,6 +211,7 @@ impl Runtime {
         enum Was {
             Ended(String),
             NotSent,
+            LaunchPending,
             Delivering,
             Delivered,
             Requested,
@@ -226,12 +227,16 @@ impl Runtime {
             Some(match t.status.as_str() {
                 s if is_terminal(s) || matches!(s, "closed" | "parent_closed") => Was::Ended(s.to_string()),
                 "waiting" | "queued" | "reserving" => {
+                    let launch_claimed = t.ext.as_ref().is_some_and(|e| e.launch_claimed);
                     t.status = "cancelled".into();
-                    t.delivery = "not_sent".into();
-                    if let Some(e) = t.ext.as_mut() {
-                        e.cancel = Some(json!({"requested_ms": now_ms(), "confirmed": true, "why": "it had not been delivered"}));
+                    if !launch_claimed {
+                        t.delivery = "not_sent".into();
                     }
-                    Was::NotSent
+                    if let Some(e) = t.ext.as_mut() {
+                        e.cancel = Some(json!({"requested_ms": now_ms(), "confirmed": !launch_claimed,
+                            "why": if launch_claimed { "launch cleanup is still pending" } else { "it had not been delivered" }}));
+                    }
+                    if launch_claimed { Was::LaunchPending } else { Was::NotSent }
                 }
                 "running" if t.delivery == "delivering" => Was::Delivering,
                 "cancel_requested" => Was::Requested,
@@ -276,6 +281,12 @@ impl Runtime {
                     json!({"task": id, "status": "cancelled", "changed": true, "order": [], "left_alone": [],
                     "note": "the task had not been delivered, so it is simply not sent; the agent was not interrupted"}),
                 );
+            }
+            Was::LaunchPending => {
+                self.persist_task(id);
+                return Ok(json!({"task": id, "status": "cancelled", "changed": true,
+                    "confirmed": false, "cleanup_pending": true, "order": [], "left_alone": [],
+                    "note": "the launch is stopping; its writer reservation stays held until cleanup is confirmed"}));
             }
             Was::Delivering => return Err(err("busy", "task delivery is still in progress")),
             Was::Cancelling => return Err(err("busy", "task cancellation is still in progress")),
