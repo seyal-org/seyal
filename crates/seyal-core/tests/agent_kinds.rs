@@ -453,7 +453,7 @@ register = ["/usr/bin/touch", "fictional-attach", "{launch...}"]
         Command::new(env!("CARGO_BIN_EXE_seyalctl"))
             .env("HOME", &home)
             .env("XDG_CONFIG_HOME", &config)
-            .env("XDG_STATE_HOME", &root.join("xdg-state"))
+            .env("XDG_STATE_HOME", root.join("xdg-state"))
             .env("SEYAL_CONFIG", config.join("seyal/config.toml"))
             .env("SEYAL_STATE_DIR", &state)
             .env("SEYAL_SOCKET", root.join("no-daemon.sock"))
