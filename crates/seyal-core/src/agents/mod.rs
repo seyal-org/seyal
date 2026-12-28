@@ -844,7 +844,7 @@ impl Runtime {
             "agent.interrupt" => {
                 let holder = p["holder"].as_str().map(String::from);
                 if let Some(name) = p["agent"].as_str().filter(|a| self.is_acp(a)) {
-                    return self.structured_cancel(name, &p, None, None);
+                    return self.structured_cancel(name, &p, None, None, None);
                 }
                 self.x_guard(p["agent"].as_str().unwrap_or(""), holder.as_deref())?;
                 return self.agent_call(m, p);

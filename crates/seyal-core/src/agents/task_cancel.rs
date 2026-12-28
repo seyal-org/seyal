@@ -55,11 +55,12 @@ impl Runtime {
     /// tasks other callers gave the same agent are reported and left alone. Returns what was done
     /// per agent (requested versus confirmed) and what was left alone.
     pub(super) fn stop_work(self: &Arc<Self>, id: &str, tree: bool) -> (Vec<Value>, Vec<Value>) {
-        let Some((child, child_session, child_generation)) = self.x_team(|i| {
+        let Some((child, child_session, child_run, child_generation)) = self.x_team(|i| {
             i.tasks.get(id).map(|t| {
                 (
                     t.child.clone(),
                     t.child_session.clone(),
+                    t.ext.as_ref().and_then(|e| e.run_id.clone()),
                     t.ext.as_ref().and_then(|e| e.submission),
                 )
             })
@@ -69,41 +70,67 @@ impl Runtime {
         if let Some(refused) = self.replaced_task_turn(id) {
             return (vec![refused], vec![]);
         }
-        let mut agents = if tree {
+        let mut agents: Vec<(String, String, String, Option<u64>)> = if tree {
             self.descendants_deepest_first(&child, &child_session)
+                .into_iter()
+                .map(|(name, session, run, generation)| {
+                    (name, session, run, Some(generation))
+                })
+                .collect()
         } else {
             vec![]
         };
         let subtree: HashSet<String> = agents
             .iter()
-            .map(|(_, session)| session.clone())
+            .map(|(_, session, _, _)| session.clone())
             .chain(std::iter::once(child_session.clone()))
             .collect();
-        agents.push((child, child_session.clone()));
+        let Some(child_run) = child_run else {
+            return (vec![], vec![]);
+        };
+        agents.push((child, child_session.clone(), child_run, child_generation));
         let (mut order, mut left): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
-        for (agent, session) in agents {
+        let task_ownership = |rt: &Runtime, session: &str, is_child: bool| {
+            rt.x_team(|i| {
+                let (mut mine, mut others) = (vec![], vec![]);
+                for (task_id, task) in i
+                    .tasks
+                    .iter()
+                    .filter(|(_, task)| task.child_session == session && !is_terminal(&task.status))
+                {
+                    if task_id == id || (!is_child && subtree.contains(&task.parent_session)) {
+                        mine.push(task_id.clone());
+                    } else {
+                        let occupies_worker = !matches!(
+                            task.status.as_str(),
+                            "queued" | "waiting" | "reserving"
+                        );
+                        others.push((task_id.clone(), task.parent.clone(), occupies_worker));
+                    }
+                }
+                (mine, others)
+            })
+        };
+        for (agent, session, run_id, sampled_generation) in agents {
             if let Some(refused) = self.replaced_task_turn(id) {
                 order.push(refused);
                 break;
             }
             let is_child = session == child_session;
-            let (mine, others) = self.x_team(|i| {
-                let (mut m, mut o) = (vec![], vec![]);
-                for (k, t) in i
-                    .tasks
-                    .iter()
-                    .filter(|(_, t)| t.child_session == session && !is_terminal(&t.status))
-                {
-                    if k == id || (!is_child && subtree.contains(&t.parent_session)) {
-                        m.push(k.clone());
+            let (_, others) = task_ownership(self, &session, is_child);
+            let shared = others.iter().any(|(_, _, occupies)| !is_child || *occupies);
+            if shared {
+                left.extend(others.into_iter().map(|(task, from, occupies)| {
+                    let why = if !is_child || occupies {
+                        "another caller has work on this agent; it was not interrupted"
                     } else {
-                        let occupies_worker =
-                            !matches!(t.status.as_str(), "queued" | "waiting" | "reserving");
-                        o.push((k.clone(), t.parent.clone(), occupies_worker));
-                    }
-                }
-                (m, o)
-            });
+                        "given by someone else; left queued"
+                    };
+                    json!({"task": task, "from": from, "agent": agent, "why": why})
+                }));
+                continue;
+            }
+            let (mine, others) = task_ownership(self, &session, is_child);
             let shared = others.iter().any(|(_, _, occupies)| !is_child || *occupies);
             left.extend(others.into_iter().map(|(task, from, occupies)| {
                 let why = if !is_child || occupies {
@@ -116,11 +143,12 @@ impl Runtime {
             if shared {
                 continue;
             }
-            self.discard_screen_reply(&session, child_generation);
-            let generation = if is_child { child_generation } else { None };
+            let generation = sampled_generation;
+            self.discard_screen_reply(&session, generation);
             let r = self.x_cancel_in_session(
                 &json!({"agent": agent, "wait_ms": 1500}),
                 Some(&session),
+                Some(&run_id),
                 generation,
             );
             match r {
