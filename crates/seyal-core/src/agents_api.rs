@@ -832,19 +832,37 @@ impl Runtime {
             .transpose()?;
         // Read before the agents lock: the session whose pane token this caller holds, if any.
         let pane_token_session = self.caller_pane_token_session();
+        let pane_approval = occupant.as_ref().is_some_and(|(_, session, _, _)| {
+            submission.is_none()
+                && a.agent_token.is_none()
+                && a.state == State::Blocked
+                && wait
+                    .as_ref()
+                    .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval)
+                && (pane_token_session.as_deref() == Some(*session)
+                    || crate::access::acts_for_person(&crate::access::current()))
+        });
         let mut ag = self.agents.locked();
         let x = if let Some((pane, session, created, _)) = &occupant {
             // A pane report may have resolved its provisional label just before an explicit
             // start renamed the same occupant. Re-find only this pane-bound caller's exact
             // occupant under the final registry lock; label-based callers keep their authority
             // tied to the label they supplied.
-            ag.values_mut()
-                .find(|agent| {
-                    agent.pane.as_deref() == Some(pane)
-                        && agent.session == *session
-                        && agent.created == *created
-                })
-                .ok_or_else(|| err("not_found", "pane occupant changed"))?
+            let Some(agent) = ag.values_mut().find(|agent| {
+                agent.pane.as_deref() == Some(pane)
+                    && agent.session == *session
+                    && agent.created == *created
+            }) else {
+                if pane_approval
+                    && let Some(name) = self.hold_changed_pane_approval(&mut ag, pane, session)
+                {
+                    return Ok(
+                        json!({"applied": false, "reason": "pane occupant changed", "agent":name}),
+                    );
+                }
+                return Err(err("not_found", "pane occupant changed"));
+            };
+            agent
         } else {
             ag.get_mut(&a.agent)
                 .ok_or_else(|| err("not_found", format!("no agent {}", a.agent)))?
@@ -952,15 +970,7 @@ impl Runtime {
         });
         if foreground_changed {
             // Keep only a sticky veto; never attribute this hook to the discovered process.
-            let ambiguous_approval = pane_occupant
-                && submission.is_none()
-                && a.agent_token.is_none()
-                && a.state == State::Blocked
-                && wait
-                    .as_ref()
-                    .is_some_and(|wait| wait.kind == crate::agent::WaitKind::Approval)
-                && (own_pane || via == "control");
-            if ambiguous_approval {
+            if pane_approval {
                 x.retain_ambiguous_approval();
             }
             return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));

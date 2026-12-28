@@ -142,6 +142,31 @@ pub(crate) type PaneReportOccupant<'a> = (
 );
 
 impl Runtime {
+    /// The pane's own approval arrived after a record retired. Protect exactly that
+    /// still-live pane/session without assigning the report to its replacement.
+    pub(crate) fn hold_changed_pane_approval(
+        &self,
+        agents: &mut std::collections::HashMap<String, crate::agent::Agent>,
+        pane: &str,
+        session: &str,
+    ) -> Option<String> {
+        let live = self.get(session).ok()?;
+        if live.has_exited() {
+            return None;
+        }
+        let model = self.model.locked();
+        if !model
+            .panes
+            .iter()
+            .any(|p| p.id == pane && p.session == session)
+        {
+            return None;
+        }
+        let name = add_pane_agent(agents, pane, session);
+        agents.get_mut(&name)?.retain_ambiguous_approval();
+        Some(name)
+    }
+
     /// The agent on this pane, or the name its record would get. Creates nothing.
     pub(crate) fn pane_agent_name(&self, pane: &str, session: &str) -> String {
         pane_agent(&self.agents.locked(), pane, session).0
@@ -585,5 +610,54 @@ mod refused_names_tests {
         assert_eq!(names(&[]), ["A_OK", "FOO_KEY", "myco_tok", "KEEP"]);
         let extra = vec!["FOO_KEY".to_owned(), "MYCO_*".to_owned()];
         assert_eq!(names(&extra), ["A_OK", "KEEP"]);
+    }
+}
+
+#[cfg(test)]
+mod report_race_tests {
+    use super::*;
+
+    #[test]
+    fn an_approval_still_protects_its_pane_if_the_old_record_retires() {
+        let rt = Runtime::new();
+        let pane = rt
+            .call("pane.new", json!({"argv":["/bin/sh","-c","sleep 60"]}))
+            .unwrap();
+        let registered = rt
+            .call(
+                "pane.report",
+                json!({"pane":pane["pane"],"state":"working"}),
+            )
+            .unwrap();
+        let old_name = registered["agent"].as_str().unwrap().to_owned();
+        let old_created = rt.agents.locked()[&old_name].created;
+        let weak_rt = Arc::downgrade(&rt);
+        *rt.pane_report_after_identity.locked() = Some(Arc::new(move || {
+            weak_rt
+                .upgrade()
+                .unwrap()
+                .agents
+                .locked()
+                .remove(&old_name)
+                .unwrap();
+        }));
+
+        let report = rt.call(
+            "pane.report",
+            json!({"pane":pane["pane"],"state":"blocked","wait":{"kind":"approval"},"message":"unattributed report"}),
+        ).unwrap();
+        assert_eq!(report["applied"], false);
+        let current = report["agent"].as_str().unwrap();
+        let agents = rt.agents.locked();
+        let occupant = &agents[current];
+        assert_ne!(occupant.created, old_created);
+        assert_eq!(json!(occupant.session), pane["session"]);
+        assert!(occupant.approval_guard.unwrap().ambiguous);
+        assert!(occupant.report.is_none());
+        drop(agents);
+
+        let view = rt.call("agent.get", json!({"agent":current})).unwrap();
+        assert_eq!(view["lifecycle_state"], "blocked");
+        assert_eq!(view["approval_pending"], true);
     }
 }
