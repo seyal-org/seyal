@@ -143,6 +143,14 @@ impl Runtime {
                         .locked()
                         .get(&session)
                         .is_some_and(|meta| meta.origin == Some("restored"));
+                if objective.is_none()
+                    && let Some((task, label)) = self.pane_assignment(&pane_id, &session)
+                {
+                    return answer(
+                        json!({"pane":pane_id,"objective":label,"source":"assignment",
+                        "task":task,"historical":false}),
+                    );
+                }
                 let objective = objective.map(|text| self.scrub_text(&text));
                 return answer(json!({"pane": pane_id, "objective": objective,
                     "source": objective.as_ref().map(|_| "manual"), "historical": historical}));

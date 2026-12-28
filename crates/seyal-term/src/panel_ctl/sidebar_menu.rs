@@ -350,10 +350,15 @@ impl App {
                     let objective = value["objective"]
                         .as_str()
                         .unwrap_or("No objective retained");
-                    let historical = value["historical"] == true;
+                    let label = if value["source"] == "assignment" {
+                        "Current assignment"
+                    } else if value["historical"] == true {
+                        "Objective · historical"
+                    } else {
+                        "Objective"
+                    };
                     self.confirm(format!(
-                        "Objective{}: {}",
-                        if historical { " · historical" } else { "" },
+                        "{label}: {}",
                         super::panels::plain(objective, 1024)
                     ));
                 }

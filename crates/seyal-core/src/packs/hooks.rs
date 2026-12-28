@@ -183,6 +183,10 @@ pub(crate) trait PackHooks: Any + Send + Sync {
     fn task_ends(&self, _task: &str) -> Option<(String, String)> {
         None
     }
+    /// Targeted local pane context only. Never add this label to broad agent facts.
+    fn assigned_objective(&self, _agent: &crate::agent::Agent) -> Option<(String, String)> {
+        None
+    }
     /// What the pack has to tell the person. Asked of every pack, on or off.
     fn inbox_items(&self) -> Vec<InboxEntry> {
         Vec::new()
@@ -498,6 +502,16 @@ impl PackRegistry {
     pub(crate) fn task_ends(&self, rt: &Runtime, task: &str) -> Option<(String, String)> {
         self.all.iter().find_map(|h| {
             crate::runtime::state::contain(rt, h.id(), || h.task_ends(task)).flatten()
+        })
+    }
+
+    pub(crate) fn assigned_objective(
+        &self,
+        rt: &Runtime,
+        ag: &crate::agent::Agent,
+    ) -> Option<(String, String)> {
+        self.all.iter().find_map(|h| {
+            crate::runtime::state::contain(rt, h.id(), || h.assigned_objective(ag)).flatten()
         })
     }
 

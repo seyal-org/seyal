@@ -74,6 +74,31 @@ impl Runtime {
         self.call_core("session.resize", p)
     }
 
+    /// A live assignment is never copied into a pane. Resolve it only for a local
+    /// person's explicit read/search, after the caller has checked for a manual pin.
+    pub(crate) fn pane_assignment(&self, pane: &str, session: &str) -> Option<(String, String)> {
+        use crate::access;
+        if !access::acts_for_person(&access::current())
+            || access::ambient().is_some_and(|a| !access::acts_for_person(&a))
+            || !access::objective_allowed("pane.objective.get", pane)
+            || self.pack_state("teamwork") != crate::packs::PackState::On
+        {
+            return None;
+        }
+        let (id, label) = {
+            let registry = self.agents.locked();
+            let ag = registry
+                .values()
+                .find(|a| a.session == session && a.pane.as_deref() == Some(pane))?;
+            if self.x_per_of(&ag.name, session, |p| p.private) != Some(false) {
+                return None;
+            }
+            self.packs.assigned_objective(self, ag)?
+        };
+        let label = self.scrub_text(&label);
+        (!label.is_empty()).then_some((id, label))
+    }
+
     pub(crate) fn mux_call(self: &Arc<Self>, m: &str, p: Value) -> CallResult {
         match m {
             "session.resize_owner" => {
@@ -218,11 +243,15 @@ impl Runtime {
                                 },
                             );
                             // Gate before matching, so the response count cannot disclose a private note.
-                            let objective = pane
-                                .objective
-                                .as_deref()
-                                .filter(|_| personal)
-                                .map(|t| self.scrub_text(t));
+                            let pinned = pane.objective.as_deref().filter(|_| personal);
+                            let assignment =
+                                (personal && pinned.is_none() && live.contains(&pane.session))
+                                    .then(|| self.pane_assignment(&pane.id, &pane.session))
+                                    .flatten();
+                            let objective = pinned
+                                .map(|t| self.scrub_text(t))
+                                .or_else(|| assignment.as_ref().map(|(_, text)| text.clone()));
+                            let matched = objective.as_deref().filter(|text| hit(text));
                             let fields = [
                                 pane.id.as_str(),
                                 pane.session.as_str(),
@@ -240,9 +269,10 @@ impl Runtime {
                                     "title": title, "name": name, "tab": t.id, "tab_name": t.name,
                                     "workspace": w.id, "workspace_name": w.name, "live": live.contains(&pane.session),
                                     "note": pane.note, "preview": preview, "cwd": cwd,
-                                    "objective_match": objective.as_deref().filter(|text| hit(text)).map(objective_snippet),
-                                    "objective_historical": !live.contains(&pane.session)
-                                        || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored")),
+                                    "objective_match": matched.map(objective_snippet),
+                                    "objective_source": matched.map(|_|if assignment.is_some() { "assignment" } else { "manual" }),
+                                    "objective_historical": assignment.is_none() && (!live.contains(&pane.session)
+                                        || meta.get(&pane.session).is_some_and(|m| m.origin == Some("restored"))),
                                     "host": host}));
                             }
                         }

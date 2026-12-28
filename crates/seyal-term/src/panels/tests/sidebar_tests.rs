@@ -586,7 +586,7 @@ fn a_managed_task_attention_projects_to_the_existing_pane_status() {
     let state = json!({"rows":[{"pane":"p1","process_status":"idle",
         "process_status_source":"agent_report",
         "agent":{"agent":"worker","state":"idle","wait":null,"run_id":"run-7","parent_run_id":"run-6","root_run_id":"run-1","driver":"custom",
-            "current_task":{"id":"task-7","status":"queued","parent":"task-6","needs_attention":{"kind":"approval","since_ms":1000}}}}]});
+            "current_task":{"id":"task-7","status":"queued","parent":"worker-lead","thread":"task-6","needs_attention":{"kind":"approval","since_ms":1000}}}}]});
     let row = pane_rows(&state).remove(0);
     assert_eq!(row.agent_status(), Some(Status::Approval));
     assert_eq!(
@@ -598,7 +598,7 @@ fn a_managed_task_attention_projects_to_the_existing_pane_status() {
     assert!(
         row.process_description(false, true)
             .unwrap()
-            .contains("Task task-7 · queued · follows task task-6")
+            .contains("Task task-7 · queued · from worker-lead · follows task task-6")
     );
     assert!(
         row.process_description(false, true)

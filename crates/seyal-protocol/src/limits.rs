@@ -68,6 +68,9 @@ pub const WAITING_METHODS: &[&str] = &[
     "agent.await",
     "run.scan",
     "run.resume",
+    "run.takeover",
+    // An adapter close can wait for a negotiated session close and bounded process shutdown.
+    "agent.close",
     "run.changes",
     // Waits up to 5 s for a delivery that is writing its text before it stops the agent.
     "agent.task_cancel",
@@ -411,6 +414,8 @@ mod tests {
         assert!(request_waits("events.poll", &none));
         assert!(!request_waits("agent.list", &none));
         assert!(!request_waits("plugin.x.do", &none));
+        assert!(request_waits("run.takeover", &none));
+        assert!(request_waits("agent.close", &none));
         assert!(!request_waits("agent.start", &none));
         assert!(request_waits("agent.start", &json!({"driver":"acp"})));
         assert!(request_waits(

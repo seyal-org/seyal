@@ -251,6 +251,21 @@ impl PackHooks for TeamworkPack {
         self.team.locked().facts(name, session, slots)
     }
 
+    fn assigned_objective(&self, ag: &crate::agent::Agent) -> Option<(String, String)> {
+        let team = self.team.locked();
+        let (id, task) = team.current_assignment(&ag.name, &ag.session)?;
+        let ext = task.ext.as_ref()?;
+        if ext.run_id.as_deref() != Some(ag.run.id.as_str())
+            || ext
+                .submission
+                .is_some_and(|g| g != ag.submission_generation)
+            || task.summary.is_empty()
+        {
+            return None;
+        }
+        Some((id.clone(), task.summary.clone()))
+    }
+
     fn task_ends(&self, task: &str) -> Option<(String, String)> {
         let i = self.team.locked();
         let t = i.tasks.get(task)?;

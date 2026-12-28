@@ -807,8 +807,29 @@ const WAIT_SITES: &[(&str, &[&str])] = &[
     // permission exchange run off the connection thread. Only a waiting prompt may await it.
     (
         "agents/acp/mod.rs",
-        &["agent.start", "agent.task", "agent.prompt"],
+        &[
+            "agent.start",
+            "agent.task",
+            "agent.prompt",
+            "agent.close",
+            "run.resume",
+            "run.takeover",
+        ],
     ),
+    // Admission waits for the exact adapter generation. Turn events and permissions
+    // run on the driver thread. Control-only zero-wait cancellation remains available.
+    (
+        "agents/acp/managed.rs",
+        &[
+            "agent.start",
+            "agent.task",
+            "agent.prompt",
+            "agent.close",
+            "run.resume",
+            "run.takeover",
+        ],
+    ),
+    ("agents/drivers.rs", &["agent.prompt", "agent.cancel"]),
     ("childenv.rs", &[]),
     // A start that finds the login-shell PATH lookup running waits for it, at most 10 s, once per
     // process (a condvar wait inside the program lookup). Any action that starts an agent can meet

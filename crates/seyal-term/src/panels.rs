@@ -409,18 +409,15 @@ impl PaneRow {
                     .task_status
                     .as_ref()
                     .map_or_else(String::new, |status| format!(" · {status}"));
-                let link = agent
+                let sender = agent
                     .task_parent
                     .as_ref()
-                    .map(|parent| format!(" · follows task {parent}"))
-                    .or_else(|| {
-                        agent
-                            .task_thread
-                            .as_ref()
-                            .map(|thread| format!(" · thread {thread}"))
-                    })
-                    .unwrap_or_default();
-                format!("Task {id}{state}{link}")
+                    .map_or_else(String::new, |parent| format!(" · from {parent}"));
+                let thread = agent
+                    .task_thread
+                    .as_ref()
+                    .map_or_else(String::new, |thread| format!(" · follows task {thread}"));
+                format!("Task {id}{state}{sender}{thread}")
             })
         });
         let run = self.agent.as_ref().and_then(|agent| {
