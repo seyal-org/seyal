@@ -178,6 +178,7 @@ pub(crate) fn snapshot_for_sessions(
                     && agent.role == role
                     && agent.lifetime == lifetime
                     && agent.discovered_pgid.is_none()
+                    && agent.approval_guard.is_none()
                     && agent.submission_generation == submission_generation
                     && agent.submission_seq == submission_seq
             }) && inner.per.get(&name).is_some_and(|per| {
