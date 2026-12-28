@@ -39,8 +39,11 @@ pub struct StyledPlaceholder {
     pub gap: u8,
     pub prefix: String,
     pub suffix: String,
-    pub build: String,
+    pub quote: String,
+    pub mode_label: String,
     pub rule: String,
+    pub rule_fill: String,
+    pub rule_fill_cells: u8,
     pub footer_key: String,
     pub footer_caption: String,
     pub footer_right: u8,
@@ -78,8 +81,10 @@ impl InputProfile {
             s.mark.is_empty()
                 || s.prefix.is_empty()
                 || s.suffix.is_empty()
-                || s.build.is_empty()
+                || s.quote.is_empty()
+                || s.mode_label.is_empty()
                 || s.rule.is_empty()
+                || s.rule_fill.is_empty()
                 || s.footer_key.is_empty()
                 || s.footer_caption.is_empty()
                 || s.gap > 8
@@ -89,8 +94,10 @@ impl InputProfile {
                     &s.mark,
                     &s.prefix,
                     &s.suffix,
-                    &s.build,
+                    &s.quote,
+                    &s.mode_label,
                     &s.rule,
+                    &s.rule_fill,
                     &s.footer_key,
                     &s.footer_caption,
                 ]
@@ -181,15 +188,18 @@ fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> 
     }
     let anchor = marks[0];
     let start = anchor.checked_add(1 + p.gap as usize)?;
+    if start >= cells.len() {
+        return None;
+    }
     if cells[..anchor].iter().any(|c| !c.text.trim().is_empty())
         || cells[anchor].flags != 0
         || cells[anchor + 1..start]
             .iter()
-            .any(|c| !c.text.is_empty() || c.flags != 0)
+            .any(|c| !c.text.trim().is_empty() || c.flags != 0)
     {
         return None;
     }
-    let candidate = read_cells(cells, start)?;
+    let (candidate, end) = candidate_cells(cells, start)?;
     if cursor.x as usize != start
         || candidate.is_empty()
         || !candidate.starts_with(&p.prefix)
@@ -197,15 +207,15 @@ fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> 
     {
         return None;
     }
-    if candidate.matches('"').count() != 2
+    if candidate.len() < p.prefix.len() + p.suffix.len()
+        || candidate[p.prefix.len()..candidate.len() - p.suffix.len()].contains(&p.quote)
         || candidate[p.prefix.len()..candidate.len() - p.suffix.len()]
             .trim()
             .is_empty()
     {
         return None;
     }
-    let end = start + candidate.chars().count();
-    if cells[end..].iter().any(|c| !c.text.is_empty()) {
+    if cells[end..].iter().any(|c| !c.text.trim().is_empty()) {
         return None;
     }
     if cells
@@ -234,21 +244,45 @@ fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> 
     for (offset, expected) in [
         (-1isize, p.mark.as_str()),
         (1, p.mark.as_str()),
-        (2, "BUILD"),
-        (3, p.rule.as_str()),
+        (2, p.mode_label.as_str()),
     ] {
         let target = row.checked_add_signed(offset)?;
         let target_cells = screen.rows.get(target)?;
-        let expected = if expected == "BUILD" {
-            format!("{}{}{}", p.mark, " ".repeat(p.gap as usize), p.build)
-        } else {
-            expected.to_owned()
-        };
-        if !exact_row(target_cells, anchor, &expected)
-            || screen.wrapped.get(target).copied().unwrap_or(false)
-        {
+        if offset == -1 || offset == 1 {
+            if !exact_row(target_cells, anchor, &p.mark) {
+                return None;
+            }
+        } else if !text_at(
+            target_cells,
+            anchor,
+            &format!("{}{}{}", p.mark, " ".repeat(p.gap as usize), expected),
+        ) {
             return None;
         }
+        if screen.wrapped.get(target).copied().unwrap_or(false) {
+            return None;
+        }
+    }
+    let rule_row = screen.rows.get(row.checked_add(3)?)?;
+    let rule_end = anchor
+        .checked_add(p.rule.chars().count())?
+        .checked_add(usize::from(p.rule_fill_cells))?;
+    if rule_end > rule_row.len()
+        || !text_at(
+            rule_row,
+            anchor,
+            &format!(
+                "{}{}",
+                p.rule,
+                p.rule_fill.repeat(usize::from(p.rule_fill_cells))
+            ),
+        )
+        || rule_row[rule_end..]
+            .iter()
+            .any(|c| !c.text.trim().is_empty() || c.flags != 0)
+        || screen.wrapped.get(row + 3).copied().unwrap_or(false)
+    {
+        return None;
     }
     let footer_row = screen.rows.get(row.checked_add(4)?)?;
     if screen.wrapped.get(row + 4).copied().unwrap_or(false) {
@@ -258,6 +292,9 @@ fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> 
     let key_end = footer_start + p.footer_key.chars().count();
     let caption_start = key_end + 1;
     let caption_end = caption_start + p.footer_caption.chars().count();
+    if caption_end > footer_row.len() {
+        return None;
+    }
     if read_cells(footer_row, footer_start)? != p.footer_key
         || read_cells(footer_row, caption_start)? != p.footer_caption
     {
@@ -269,7 +306,7 @@ fn styled_placeholder(screen: &Screen, p: &StyledPlaceholder) -> Option<String> 
         || caption_color != color
         || !footer_row
             .get(key_end)
-            .is_some_and(|c| c.text.is_empty() && c.flags == 0)
+            .is_some_and(|c| c.text.trim().is_empty() && c.flags == 0)
         || footer_row[footer_start..key_end]
             .iter()
             .any(|c| c.fg != key_color || c.flags != 0)
@@ -297,7 +334,7 @@ fn read_cells(cells: &[seyal_protocol::screen::Cell], start: usize) -> Option<St
         if c.flags & WIDE != 0 || c.text.chars().count() > 1 {
             return None;
         }
-        if c.text.is_empty() {
+        if c.text.trim().is_empty() {
             if out.is_empty() {
                 return None;
             }
@@ -306,6 +343,44 @@ fn read_cells(cells: &[seyal_protocol::screen::Cell], start: usize) -> Option<St
         out.push_str(&c.text);
     }
     Some(out)
+}
+
+fn candidate_cells(
+    cells: &[seyal_protocol::screen::Cell],
+    start: usize,
+) -> Option<(String, usize)> {
+    let end = cells
+        .get(start..)?
+        .iter()
+        .rposition(|c| !c.text.trim().is_empty())?
+        + start
+        + 1;
+    let mut text = String::new();
+    for cell in &cells[start..end] {
+        if cell.flags & WIDE != 0 || cell.text.chars().count() > 1 || cell.flags != 0 {
+            return None;
+        }
+        text.push_str(if cell.text.trim().is_empty() {
+            " "
+        } else {
+            &cell.text
+        });
+    }
+    Some((text, end))
+}
+
+fn text_at(cells: &[seyal_protocol::screen::Cell], start: usize, expected: &str) -> bool {
+    let chars: Vec<_> = expected.chars().collect();
+    let Some(range) = cells.get(start..start.saturating_add(chars.len())) else {
+        return false;
+    };
+    range.iter().zip(chars).all(|(cell, ch)| {
+        (if ch == ' ' {
+            cell.text.trim().is_empty()
+        } else {
+            cell.text == ch.to_string()
+        }) && cell.flags == 0
+    })
 }
 
 fn exact_row(cells: &[seyal_protocol::screen::Cell], start: usize, expected: &str) -> bool {
@@ -317,7 +392,7 @@ fn exact_row(cells: &[seyal_protocol::screen::Cell], start: usize, expected: &st
     }
     cells.iter().enumerate().all(|(i, c)| {
         if !(start..start + chars.len()).contains(&i) {
-            return c.text.is_empty() && c.flags == 0;
+            return c.text.trim().is_empty() && c.flags == 0;
         }
         let want = chars[i - start];
         (if want == ' ' {
@@ -447,8 +522,11 @@ mod tests {
                 gap: 2,
                 prefix: "Ask anything… \"".into(),
                 suffix: "\"".into(),
-                build: "Build".into(),
-                rule: "╹▀▀▀".into(),
+                quote: "\"".into(),
+                mode_label: "Build".into(),
+                rule: "╹".into(),
+                rule_fill: "▀".into(),
+                rule_fill_cells: 74,
                 footer_key: "ctrl+p".into(),
                 footer_caption: "commands".into(),
                 footer_right: 17,
@@ -470,7 +548,16 @@ mod tests {
     fn styled_screen(question: &str, hint: Rgb, key: Rgb) -> Screen {
         let mut screen = Screen {
             cols: 80,
-            rows: vec![vec![Cell::default(); 80]; 24],
+            rows: vec![
+                vec![
+                    Cell {
+                        text: " ".into(),
+                        ..Default::default()
+                    };
+                    80
+                ];
+                24
+            ],
             wrapped: vec![false; 24],
             ..Default::default()
         };
@@ -485,7 +572,14 @@ mod tests {
             hint,
         );
         put(&mut screen, 15, 6, "Build", Rgb(5, 5, 5));
-        put(&mut screen, 16, 3, "╹▀▀▀", Rgb(5, 5, 5));
+        put(
+            &mut screen,
+            16,
+            3,
+            &format!("╹{}", "▀".repeat(74)),
+            Rgb(5, 5, 5),
+        );
+        put(&mut screen, 15, 14, " · model", Rgb(5, 5, 5));
         put(&mut screen, 17, 63, "ctrl+p", key);
         put(&mut screen, 17, 70, "commands", hint);
         screen.cursor = Some(Cursor { x: 6, y: 13 });
@@ -504,7 +598,18 @@ mod tests {
                 input_line(&screen, &profile),
                 (Draft::Absent, format!("Ask anything… \"{question}\""))
             );
+            assert_eq!(
+                cursor_line(&screen, &profile),
+                Some((Draft::Absent, format!("Ask anything… \"{question}\"")))
+            );
         }
+        let mut empty_blanks = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
+        for cell in empty_blanks.rows.iter_mut().flatten() {
+            if cell.text == " " {
+                cell.text.clear();
+            }
+        }
+        assert_eq!(read_draft(&empty_blanks, &profile), Draft::Absent);
 
         let mut screen = styled_screen("random question", Rgb(1, 2, 3), Rgb(8, 8, 8));
         screen.cursor = Some(Cursor { x: 7, y: 13 });
