@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use super::{Per, task};
 use crate::{
     packs::{
-        hooks::{AgentClosed, AgentFacts, InboxEntry},
+        hooks::{AgentClosed, AgentFacts, CurrentTask, InboxEntry},
         slots::Slots,
     },
     runtime::Runtime,
@@ -32,6 +32,7 @@ const LIVE_TASK: &[&str] = &[
     "cancel_requested",
     "waiting",
     "blocked",
+    "needs_attention",
 ];
 
 pub(crate) struct Queued {
@@ -224,7 +225,37 @@ impl TeamState {
 
     /// What core shows about the agent `name` in `session`.
     pub(crate) fn facts(&self, name: &str, session: &str, slots: Option<&Slots>) -> AgentFacts {
+        let mut active = self.tasks.iter().filter(|(_, task)| {
+            task.child == name
+                && task.child_session == session
+                && LIVE_TASK.contains(&task.status.as_str())
+                && task
+                    .ext
+                    .as_ref()
+                    .is_some_and(|e| !e.finished && e.inferred.is_none())
+        });
+        // Neither an arbitrary hash-map entry nor the first queued follow-up establishes focus.
+        let current_task = active.next().and_then(|(id, task)| {
+            if active.next().is_some() {
+                return None;
+            }
+            let ext = task.ext.as_ref()?;
+            Some(CurrentTask {
+                id: id.clone(),
+                run_id: ext.run_id.clone()?,
+                submission_generation: ext.submission,
+                parent: task.parent.clone(),
+                thread: ext.thread.clone(),
+                status: task.status.clone(),
+                delivery: task.delivery.clone(),
+                needs_attention: ext
+                    .attention
+                    .as_ref()
+                    .map(|a| json!({"kind":a.kind, "since_ms":a.since_ms})),
+            })
+        });
         AgentFacts {
+            current_task,
             unread_mail: self
                 .mail
                 .get(name)

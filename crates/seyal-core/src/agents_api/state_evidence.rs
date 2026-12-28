@@ -280,6 +280,19 @@ impl Runtime {
             "parent": ag.parent, "role": ag.role, "lifetime": ag.lifetime,
             "state_secs": ag.state_since.elapsed().as_secs(), "age_secs": ag.created.elapsed().as_secs(),
             "provider_session": ag.provider_session, "reported_message": ag.report.as_ref().map(|r| &r.message)});
+        if crate::access::acts_for_person(&crate::access::current())
+            && self.pack_state("teamwork") == crate::packs::PackState::On
+            && let Some(task) = self
+                .packs
+                .agent_facts(self, &ag.name, &ag.session, None)
+                .current_task
+            && task.run_id == ag.run.id
+            && task
+                .submission_generation
+                .is_none_or(|g| g == ag.submission_generation)
+        {
+            view["current_task"] = json!(task);
+        }
         if let (Some(view), Value::Object(places)) = (
             view.as_object_mut(),
             self.agent_places(&ag.name, &ag.session),

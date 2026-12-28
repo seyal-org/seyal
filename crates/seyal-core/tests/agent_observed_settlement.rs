@@ -155,6 +155,12 @@ fn a_persistent_built_in_style_worker_settles_its_child_group_from_the_screen() 
         ok(&rt, "agent.children", json!({"agent":"parent"}))["all_children_settled"],
         false
     );
+    let context = &working["current_task"];
+    assert_eq!(context["id"], task, "{working}");
+    assert_eq!(context["run_id"], working["run_id"]);
+    assert_eq!(context["submission_generation"], submission["generation"]);
+    assert!(!context.to_string().contains("perform the turn"));
+    assert!(state(&rt, "parent")["current_task"].is_null());
     std::fs::write(&release, "go").unwrap();
     let screen_idle = until("the worker's recognized prompt to settle", || {
         let view = state(&rt, "worker");
@@ -186,6 +192,7 @@ fn a_persistent_built_in_style_worker_settles_its_child_group_from_the_screen() 
         Value::Null,
         "a hint is not a reported reply"
     );
+    assert!(state(&rt, "worker")["current_task"].is_null());
     assert_eq!(task_result["inferred"]["source"], "screen", "{task_result}");
     assert_eq!(task_result["inferred"]["untrusted"], true, "{task_result}");
     let events = ok(&rt, "events.poll", json!({"after":after}));
