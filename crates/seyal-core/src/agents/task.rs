@@ -146,7 +146,9 @@ impl Runtime {
         } else {
             &p["driver"]
         };
-        let (driver, driver_note) = self.choose_driver(&p["new"], requested)?;
+        let pane_permit = crate::pane_spawn::current_acp_task_permit();
+        let (driver, driver_note) =
+            self.choose_driver(&p["new"], requested, pane_permit.as_ref())?;
         let verify = match &p["verify"] {
             Value::Null => None,
             v => {
@@ -565,7 +567,27 @@ impl Runtime {
                     if shape == Shape::Task && sp["focus"].is_null() {
                         sp["focus"] = json!(false);
                     }
-                    let start = || self.ext_call("agent.start", sp);
+                    let start = || {
+                        if driver == super::drivers::Driver::Acp && Self::grant_token().is_some() {
+                            if !crate::pane_spawn::bind_acp_task_id(&id) {
+                                return Err(err(
+                                    "denied",
+                                    "pane ACP task identity could not be bound",
+                                ));
+                            }
+                            let permit = crate::pane_spawn::current_acp_task_permit()
+                                .ok_or_else(|| err("denied", "pane ACP task grant expired"))?;
+                            if !self.validate_pane_acp_task_permit(&permit, &sp, true) {
+                                return Err(err(
+                                    "denied",
+                                    "pane ACP task grant no longer matches this launch",
+                                ));
+                            }
+                            self.ext_start_pane_acp_task(sp, permit)
+                        } else {
+                            self.ext_call("agent.start", sp)
+                        }
+                    };
                     let r = if (cross_confirmed || expected_target_identity.is_some())
                         && let Some(target) = canonical_target.as_deref()
                     {
