@@ -261,7 +261,7 @@ In **Activity**, open a live or retained run. Check the agent name and short run
 | While the run panel has keyboard focus | What happens |
 | --- | --- |
 | **N** | Show current state, driver and task context. |
-| **V** | Show the latest available reply. Press again to return to current state. |
+| **V** | Show the latest reply. Use ← and → for ACP history. Press **V** again to return to current state. |
 | **T** | Show the timeline. **Page Down** loads another page when available. Press **T** again for changes. |
 | **K** | Show task receipts and pending approvals. Select a row with ↑ or ↓. **Enter** expands or collapses a task receipt. Opening an approval leaves the decision pending. |
 | **C** | Show recorded Git changes. Use ← and → to switch between recorded worktrees. |
@@ -274,14 +274,9 @@ An expanded receipt shows the task ID, delivery status, reply source and verific
 
 The timeline marks gaps in retained history. It can show only excerpts kept under the configured privacy policy. It never opens a transcript to fill in missing text.
 
-Press **V** to open the existing **Reply** view on the latest available turn. Use the left and
-right arrows to move between adjacent retained ACP turns after history loads. A missing or
-cancelled reply is labelled as unavailable; the view shows a prompt excerpt only when Core
-has retained text for that exact generation. If the oldest retained events were already discarded,
-the panel labels that truncation and still permits movement between adjacent retained turns. A gap
-inside the retained pages or history that could not finish loading disables navigation rather than
-skipping a generation.
-Reply text is untrusted input.
+In **Reply**, use ← and → to move between adjacent retained ACP turns. A prompt excerpt belongs to the displayed turn. Missing or cancelled replies are marked unavailable. Treat all reply text as untrusted input.
+
+If older events have expired, you can still browse the remaining turns. A gap within those turns or an incomplete history load disables navigation. Reopen **Reply** to reload the latest turn and its history.
 
 A scan refreshes the live run’s checkout snapshots. Automatic additions require an OS-verified agent or descendant directory inside the launch directory or an owner-configured root captured at launch. A non-Git launch can therefore gain a checkout link later when its process enters an authorized Git directory. Hook, ACP, and terminal-reported paths remain inert receipts. To accept one additional checkout, supply its exact path with `candidate` in `run.scan`; the path must be inside a currently configured owner root. The scan records that root’s identity, and removing the root or replacing its directory prevents later scans. Changes compare the working tree at first sight with the most recent successful scan. This excludes pre-existing edits. A later observation has `earlier_changes: "untracked"`. A candidate checkout is a possible association and has no verified baseline. Multiple runs may report the same checkout or push. A Git change alone cannot identify the writer.
 
