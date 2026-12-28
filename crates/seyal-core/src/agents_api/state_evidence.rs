@@ -36,6 +36,7 @@ pub(super) struct ApprovalAnswerEvidence {
     pub generation: u64,
     pub output_at: Option<Instant>,
     pub screen: Option<u64>,
+    pub changed_after_baseline: bool,
     pub confirmed_idle: bool,
     pub now: Instant,
 }
@@ -44,10 +45,13 @@ pub(super) fn approval_terminal_matches_guard(
     guard: ApprovalGuard,
     generation: u64,
     report: Option<&Report>,
+    now: Instant,
+    lim: crate::agent::Limits,
 ) -> bool {
     generation == guard.generation
         && report.is_some_and(|report| {
             report.at > guard.at
+                && report.is_fresh(now, lim)
                 && matches!(report.state, State::Idle | State::Done | State::Failed)
         })
 }
@@ -61,6 +65,7 @@ pub(super) fn approval_answered_on_screen(
             || (evidence.observed == State::Idle && evidence.confirmed_idle))
             && evidence.generation > guard.screen_gen
             && evidence.output_at.is_some_and(|at| at > guard.at)
+            && evidence.changed_after_baseline
             && guard.screen.is_some_and(|before| evidence.screen.is_some_and(|after| after != before))
             && evidence.now.saturating_duration_since(guard.at) >= WAIT_GRACE)
 }

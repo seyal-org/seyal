@@ -18,6 +18,7 @@ fn only_post_approval_pty_output_can_clear_screen_work_evidence() {
             generation,
             output_at,
             screen,
+            changed_after_baseline: screen != Some(7),
             confirmed_idle,
             now,
         }
@@ -52,9 +53,15 @@ fn direct_idle_clear_requires_a_correlated_terminal_in_the_guarded_generation() 
         reply: None,
         via: "token",
     };
-    assert!(approval_terminal_matches_guard(guard, 2, Some(&terminal)));
-    assert!(!approval_terminal_matches_guard(guard, 3, Some(&terminal)));
-    assert!(!approval_terminal_matches_guard(guard, 2, None));
+    assert!(approval_terminal_matches_guard(guard, 2, Some(&terminal), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    assert!(!approval_terminal_matches_guard(guard, 3, Some(&terminal), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    assert!(!approval_terminal_matches_guard(guard, 2, None, now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    let mut stale = terminal.clone();
+    stale.set_aside = true;
+    assert!(!approval_terminal_matches_guard(guard, 2, Some(&stale), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
+    let mut expired = terminal;
+    expired.at = now - Duration::from_secs(91);
+    assert!(!approval_terminal_matches_guard(guard, 2, Some(&expired), now, Limits { ttl: Duration::from_secs(60), wait_max: Duration::from_secs(90) }));
 }
 
 #[test]

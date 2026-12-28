@@ -468,7 +468,7 @@ impl Runtime {
             generation,
             hint: report,
             correlated: submission_report,
-            approval_guard,
+            mut approval_guard,
             awaiting_reported_idle,
             reported_work,
             turn,
@@ -569,6 +569,18 @@ impl Runtime {
             .ok_or_else(|| err("not_found", "agent disappeared"))?;
         self.check_agent_session(name, &ag.session, Some(&sid))?;
         evidence.check_agent(ag)?;
+        if live_observed == State::Blocked
+            && screen_wait == Some(crate::agent::WaitKind::Approval)
+            && snap.screen.scroll.offset == 0
+            && session.matches_screen(snap.generation, snap.exited)
+            && let Some(mut guard) = approval_guard
+        {
+            guard.screen = live_screen_fingerprint(&snap.screen);
+            guard.screen_gen = snap.generation;
+            ag.approval_guard = Some(guard);
+            approval_guard = Some(guard);
+            evidence.approval_guard = Some(guard);
+        }
         if action_state == State::Idle && !session.matches_screen(snap.generation, snap.exited) {
             return Err(err(
                 "screen_changed",
@@ -593,8 +605,16 @@ impl Runtime {
         }
         // Release only on qualified same-occupant output or confirmed shell return.
         let approval_answered = approval_guard.is_some_and(|guard| {
-            let confirmed_idle =
-                approval_terminal_matches_guard(guard, generation, submission_report.as_ref());
+            let confirmed_idle = approval_terminal_matches_guard(
+                guard,
+                generation,
+                submission_report.as_ref(),
+                now,
+                lim,
+            );
+            let changed_after_baseline = guard.screen.is_some_and(|screen| {
+                !ReportedWork::new(guard.at, Some(screen)).awaits_live_output(&text, &snap)
+            });
             approval_answered_on_screen(
                 guard,
                 ApprovalAnswerEvidence {
@@ -603,6 +623,7 @@ impl Runtime {
                     generation: snap.generation,
                     output_at: snap.output_at,
                     screen: live_screen_fingerprint(&snap.screen),
+                    changed_after_baseline,
                     confirmed_idle,
                     now,
                 },

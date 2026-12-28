@@ -507,6 +507,7 @@ fn a_correlated_answer_that_returns_directly_to_idle_clears_its_guard() {
     screen_until(&rt, &sid, |text| text.contains("Allow this?"));
     hook_report(&rt, &sent["submission"], "blocked", Some("approval"));
     agent_until(&rt, |a| a["state"] == "blocked");
+    rt.agent_state("gate", Some(&sid)).unwrap();
     backdate(&rt, 901);
 
     with_caller(Some(Caller::embedded()), || {
