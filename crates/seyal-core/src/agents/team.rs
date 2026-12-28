@@ -257,6 +257,8 @@ pub(crate) struct TeamState {
     pub mail_summary: HashMap<String, MailSummary>,
     pub next_mail: u64,
     pub tasks: HashMap<String, Task>,
+    /// One over-capacity reservation may be syncing while its planned ended rows remain intact.
+    pub task_eviction_syncing: Option<String>,
     /// Permanent bounded request tombstones; task bodies can be evicted independently.
     pub request_receipts: RequestReceipts,
     /// Serializes privacy erasure with new task admissions.

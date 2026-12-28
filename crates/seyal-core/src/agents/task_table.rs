@@ -93,34 +93,52 @@ pub(crate) fn cycle_in(
 
 /// Makes room: forgets the oldest ended tasks (whose closing steps are done) once the table is
 /// full. Live tasks are never dropped.
+#[cfg(test)]
 pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
+    evict_finished_protecting(i, &std::collections::HashSet::new());
+}
+
+pub(crate) fn eviction_plan(
+    i: &super::team::TeamState,
+    additionally_named: &std::collections::HashSet<String>,
+) -> Vec<String> {
+    eviction_plan_to(i, additionally_named, super::orch::MAX_TASKS * 3 / 4)
+}
+
+fn eviction_plan_to(
+    i: &super::team::TeamState,
+    additionally_named: &std::collections::HashSet<String>,
+    minimum_remaining: usize,
+) -> Vec<String> {
     if i.tasks.len() < super::orch::MAX_TASKS {
-        return;
+        return Vec::new();
     }
     // What a live task still names (the tasks it waits on, carries results of, or follows up) stays.
-    let named: std::collections::HashSet<String> = i
-        .tasks
-        .values()
-        .filter(|t| {
-            !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed")
-        })
-        .filter_map(|t| t.ext.as_ref())
-        .flat_map(|e| {
-            e.after
-                .iter()
-                .chain(e.results.iter())
-                .chain(e.thread.iter())
-                .cloned()
-                .collect::<Vec<_>>()
-        })
-        // And what a caller is awaiting right now: its short await calls loop on these ids.
-        .chain(
-            i.orch
-                .awaiting
-                .iter()
-                .flat_map(|(_, _, ids)| ids.iter().cloned()),
-        )
-        .collect();
+    let mut named: std::collections::HashSet<String> = additionally_named.clone();
+    named.extend(
+        i.tasks
+            .values()
+            .filter(|t| {
+                !is_terminal(&t.status) && !matches!(t.status.as_str(), "closed" | "parent_closed")
+            })
+            .filter_map(|t| t.ext.as_ref())
+            .flat_map(|e| {
+                e.after
+                    .iter()
+                    .chain(e.results.iter())
+                    .chain(e.thread.iter())
+                    .cloned()
+                    .collect::<Vec<_>>()
+            })
+            // And what a caller is awaiting right now: its short await calls loop on these ids.
+            .chain(
+                i.orch
+                    .awaiting
+                    .iter()
+                    .flat_map(|(_, _, ids)| ids.iter().cloned()),
+            )
+            .collect::<std::collections::HashSet<_>>(),
+    );
     let mut ended: Vec<(u64, String)> = i
         .tasks
         .iter()
@@ -134,9 +152,31 @@ pub(crate) fn evict_finished(i: &mut super::team::TeamState) {
         .map(|(k, t)| (t.created_ms, k.clone()))
         .collect();
     ended.sort();
-    let drop_n = (i.tasks.len() - super::orch::MAX_TASKS * 3 / 4).min(ended.len());
-    for (_, k) in ended.into_iter().take(drop_n) {
-        i.tasks.remove(&k);
+    let drop_n = i
+        .tasks
+        .len()
+        .saturating_sub(minimum_remaining)
+        .min(ended.len());
+    ended.into_iter().take(drop_n).map(|(_, id)| id).collect()
+}
+
+#[cfg(test)]
+pub(crate) fn evict_finished_protecting(
+    i: &mut super::team::TeamState,
+    additionally_named: &std::collections::HashSet<String>,
+) {
+    for id in eviction_plan(i, additionally_named) {
+        i.tasks.remove(&id);
+    }
+}
+
+pub(crate) fn finish_reservation_eviction(i: &mut super::team::TeamState) {
+    let mut incoming = std::collections::HashSet::new();
+    if let Some(id) = &i.task_eviction_syncing {
+        incoming.insert(id.clone());
+    }
+    for id in eviction_plan_to(i, &incoming, super::orch::MAX_TASKS * 3 / 4 + 1) {
+        i.tasks.remove(&id);
     }
 }
 
@@ -246,6 +286,29 @@ mod tests {
             "the owner-wait target stays pinned"
         );
         assert!(!i.tasks.contains_key("t1"), "another ended task is evicted");
+    }
+
+    #[test]
+    fn an_incoming_dependency_is_protected_by_the_pure_eviction_plan() {
+        let mut table = super::super::team::TeamState::default();
+        let max = super::super::orch::MAX_TASKS;
+        for n in 0..max {
+            table
+                .tasks
+                .insert(format!("t{n}"), task("done", n as u64, true));
+        }
+        let protected = std::collections::HashSet::from(["t0".to_string()]);
+        let before = table.tasks.len();
+        let victims = eviction_plan(&table, &protected);
+        assert_eq!(
+            table.tasks.len(),
+            before,
+            "planning never mutates the table"
+        );
+        assert!(!victims.contains(&"t0".to_string()));
+        evict_finished_protecting(&mut table, &protected);
+        assert!(table.tasks.contains_key("t0"));
+        assert!(table.tasks.len() < max);
     }
 
     #[test]

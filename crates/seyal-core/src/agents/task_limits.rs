@@ -430,9 +430,18 @@ impl Runtime {
                         return Err("request_capacity: durable task request receipt capacity is full".into());
                     }
                 }
-                if i.tasks.len() >= super::orch::MAX_TASKS {
-                    super::task_table::evict_finished(i);
+                if i.task_eviction_syncing.is_some() {
+                    return Err("busy: a task reservation is still syncing".into());
                 }
+                let incoming_named: std::collections::HashSet<String> = p["after"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(p["context"]["results"].as_array().into_iter().flatten())
+                    .filter_map(Value::as_str)
+                    .chain(p["thread"].as_str())
+                    .map(str::to_owned)
+                    .collect();
                 let has_writer = i.tasks.iter().any(|(id, t)| {
                     if !super::task_table::writer_held(id, t) { return false; }
                     let Some(ext) = t.ext.as_ref() else { return true; };
@@ -455,9 +464,6 @@ impl Runtime {
                     && !scope.separate_worktree
                 {
                     return Err("shared_writer: another task may write in this folder; retry with access:\"read\", worktree:true, or share:true".into());
-                }
-                if i.tasks.len() >= super::orch::MAX_TASKS {
-                    return Err("busy: too many live tasks".into());
                 }
                 if let Some((max_depth, max_children, max_parallel)) = check {
                     let in_root = |t: &Task| t.ext.as_ref().is_some_and(|e| e.root == root);
@@ -506,10 +512,29 @@ impl Runtime {
                         ).into());
                     }
                 }
-                i.next_task = i.next_task.checked_add(1).ok_or_else(|| {
+                let next_task = i.next_task.checked_add(1).ok_or_else(|| {
                     PlacementError::Message("persistence_unavailable: durable task identity sequence is exhausted".into())
                 })?;
-                let id = format!("t{}", i.next_task);
+                let eviction_syncing = i.tasks.len() >= super::orch::MAX_TASKS;
+                if eviction_syncing {
+                    let victims = super::task_table::eviction_plan(i, &incoming_named);
+                    if i.tasks.len().saturating_sub(victims.len()) >= super::orch::MAX_TASKS {
+                        return Err("busy: too many live tasks".into());
+                    }
+                    // If a previous durable reservation remained temporarily above capacity
+                    // because an await pinned its victims, it is safe to retry that cleanup now.
+                    // At exactly capacity, retain victims until this reservation syncs.
+                    if i.tasks.len() > super::orch::MAX_TASKS {
+                        for victim in victims {
+                            i.tasks.remove(&victim);
+                        }
+                    }
+                }
+                i.next_task = next_task;
+                let id = format!("t{next_task}");
+                if eviction_syncing {
+                    i.task_eviction_syncing = Some(id.clone());
+                }
                 if let Some((request_id, scope, fingerprint)) = request {
                     i.request_receipts.insert(
                         task_request_key(scope, request_id),
@@ -551,6 +576,9 @@ impl Runtime {
                             folder: if scope.separate_worktree { None } else { scope.folder.clone() },
                             folder_identity: if scope.separate_worktree { None } else { candidate_identity },
                             access_read: scope.read_only,
+                            thread: p["thread"].as_str().map(str::to_owned),
+                            after: p["after"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
+                            results: p["context"]["results"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect(),
                             writer_held: Some(!scope.read_only),
                             admission_pending: true,
                             shared_writer: scope.share,
@@ -630,6 +658,9 @@ impl Runtime {
             if let Err(why) = self.persist_task_checked(&id) {
                 self.x_team(|i| {
                     i.tasks.remove(&id);
+                    if i.task_eviction_syncing.as_deref() == Some(id.as_str()) {
+                        i.task_eviction_syncing = None;
+                    }
                     if let Some((request_id, scope, _)) = request {
                         let key = task_request_key(scope, request_id);
                         if i.request_receipts.get(&key).is_some_and(|receipt| {
@@ -642,6 +673,14 @@ impl Runtime {
                 if let Some(yes) = &spent { self.pane_spawn_refund(yes); }
                 return Err(err("persistence_unavailable", format!("task was not admitted because durable intent could not be synced: {why}")));
             }
+            // The durable reservation now contains its dependency edges. Recompute the plan
+            // under Teamwork after the write so an await that pinned a victim meanwhile wins.
+            self.x_team(|i| {
+                if i.task_eviction_syncing.as_deref() == Some(id.as_str()) {
+                    super::task_table::finish_reservation_eviction(i);
+                    i.task_eviction_syncing = None;
+                }
+            });
             Ok((id, spent, false))
         })
     }
@@ -671,6 +710,95 @@ mod tests {
                 "placement":"tab","argv":["/bin/sh","-c","sleep 60"]}),
         )
         .unwrap();
+    }
+
+    fn finished_task(id: usize, held: bool) -> Task {
+        Task {
+            parent: "lead".into(),
+            child: "worker".into(),
+            parent_session: "lead-session".into(),
+            child_session: "worker-session".into(),
+            depth: 1,
+            status: "done".into(),
+            result: None,
+            created_ms: id as u64,
+            summary: String::new(),
+            delivery: "delivered".into(),
+            kind: "task",
+            ext: Some(Box::new(TaskExt {
+                finished: true,
+                writer_held: Some(held),
+                ..Default::default()
+            })),
+        }
+    }
+
+    fn reserve_read(
+        rt: &Arc<Runtime>,
+        p: &Value,
+    ) -> Result<(String, Option<String>, bool), crate::proto::ErrorBody> {
+        rt.reserve_task(Reservation {
+            from: "lead",
+            from_session: "lead-session",
+            enforce: false,
+            creates: false,
+            depth: 1,
+            p,
+            request: None,
+            scope: &TaskScope {
+                read_only: true,
+                ..Default::default()
+            },
+        })
+    }
+
+    #[test]
+    fn full_admission_keeps_named_dependencies_and_the_new_row() {
+        let rt = Runtime::new();
+        let max = super::super::orch::MAX_TASKS;
+        rt.x_team(|team| {
+            for n in 0..max {
+                team.tasks.insert(format!("t{n}"), finished_task(n, false));
+            }
+            team.next_task = max as u64;
+        });
+        let (id, _, replay) = reserve_read(
+            &rt,
+            &json!({"thread":"t2","after":["t0"],"context":{"results":["t1"]}}),
+        )
+        .unwrap();
+        assert!(!replay);
+        rt.x_team(|team| {
+            assert!(team.tasks.contains_key("t0"));
+            assert!(team.tasks.contains_key("t1"));
+            assert!(team.tasks.contains_key("t2"));
+            let task = team.tasks.get(&id).unwrap();
+            let ext = task.ext.as_ref().unwrap();
+            assert_eq!(ext.after, vec!["t0"]);
+            assert_eq!(ext.results, vec!["t1"]);
+            assert_eq!(ext.thread.as_deref(), Some("t2"));
+            assert_eq!(team.tasks.len(), max * 3 / 4 + 1);
+            assert!(team.task_eviction_syncing.is_none());
+        });
+    }
+
+    #[test]
+    fn a_full_table_without_evictable_history_fails_without_consuming_an_id() {
+        let rt = Runtime::new();
+        let max = super::super::orch::MAX_TASKS;
+        rt.x_team(|team| {
+            for n in 0..max {
+                team.tasks.insert(format!("t{n}"), finished_task(n, true));
+            }
+            team.next_task = max as u64;
+            team.orch
+                .awaiting
+                .push((1, None, (0..max).map(|n| format!("t{n}")).collect()));
+        });
+        let before = rt.x_team(|team| (team.tasks.len(), team.next_task));
+        assert_eq!(reserve_read(&rt, &json!({})).unwrap_err().code, "busy");
+        assert_eq!(rt.x_team(|team| (team.tasks.len(), team.next_task)), before);
+        assert!(rt.x_team(|team| team.task_eviction_syncing.is_none()));
     }
 
     fn set_working_on_snapshot(rt: Arc<Runtime>, name: &'static str) {
