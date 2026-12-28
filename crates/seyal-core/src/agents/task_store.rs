@@ -1426,6 +1426,7 @@ impl Runtime {
         for id in revived {
             self.persist_task(&id);
         }
+        self.x_team(super::task_table::sweep_overfull);
     }
 }
 

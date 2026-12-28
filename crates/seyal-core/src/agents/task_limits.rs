@@ -51,6 +51,7 @@ pub(super) fn set_admission_hook(rt: &Arc<Runtime>, hook: impl FnOnce() + Send +
 enum PlacementError {
     Resample,
     StaleSource,
+    MissingTask(String),
     Message(String),
 }
 
@@ -71,6 +72,7 @@ impl std::fmt::Display for PlacementError {
         match self {
             Self::Resample => f.write_str("live agent activity changed during admission"),
             Self::StaleSource => f.write_str("handover source changed after review"),
+            Self::MissingTask(id) => write!(f, "no task {id}"),
             Self::Message(message) => f.write_str(message),
         }
     }
@@ -430,8 +432,23 @@ impl Runtime {
                         return Err("request_capacity: durable task request receipt capacity is full".into());
                     }
                 }
+                for task_id in p["after"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .chain(p["context"]["results"].as_array().into_iter().flatten())
+                    .filter_map(Value::as_str)
+                    .chain(p["thread"].as_str())
+                {
+                    if !i.tasks.contains_key(task_id) {
+                        return Err(PlacementError::MissingTask(task_id.to_owned()));
+                    }
+                }
                 if i.task_eviction_syncing.is_some() {
                     return Err("busy: a task reservation is still syncing".into());
+                }
+                if i.tasks.len() > super::orch::MAX_TASKS {
+                    return Err("busy: the task table is reconciling after a pinned reservation".into());
                 }
                 let incoming_named: std::collections::HashSet<String> = p["after"]
                     .as_array()
@@ -517,18 +534,12 @@ impl Runtime {
                 })?;
                 let eviction_syncing = i.tasks.len() >= super::orch::MAX_TASKS;
                 if eviction_syncing {
-                    let victims = super::task_table::eviction_plan(i, &incoming_named);
-                    if i.tasks.len().saturating_sub(victims.len()) >= super::orch::MAX_TASKS {
+                    let victim_count = super::task_table::eviction_plan(i, &incoming_named).len();
+                    if i.tasks.len().saturating_sub(victim_count) >= super::orch::MAX_TASKS {
                         return Err("busy: too many live tasks".into());
                     }
-                    // If a previous durable reservation remained temporarily above capacity
-                    // because an await pinned its victims, it is safe to retry that cleanup now.
-                    // At exactly capacity, retain victims until this reservation syncs.
-                    if i.tasks.len() > super::orch::MAX_TASKS {
-                        for victim in victims {
-                            i.tasks.remove(&victim);
-                        }
-                    }
+                    // Keep all candidate rows until this reservation itself syncs. At most one
+                    // admission may be over capacity while this exact id owns the syncing fence.
                 }
                 i.next_task = next_task;
                 let id = format!("t{next_task}");
@@ -627,6 +638,10 @@ impl Runtime {
             Err(PlacementError::StaleSource) => Err(err(
                 "stale_preview",
                 "the hand-off source or its reviewed reply changed before admission",
+            )),
+            Err(PlacementError::MissingTask(id)) => Err(err(
+                "not_found",
+                format!("no task {id} (after and context.results name tasks)"),
             )),
             Err(PlacementError::Message(why)) if why.starts_with("persistence_unavailable:") => Err(err(
                 "persistence_unavailable",
@@ -799,6 +814,66 @@ mod tests {
         assert_eq!(reserve_read(&rt, &json!({})).unwrap_err().code, "busy");
         assert_eq!(rt.x_team(|team| (team.tasks.len(), team.next_task)), before);
         assert!(rt.x_team(|team| team.task_eviction_syncing.is_none()));
+    }
+
+    #[test]
+    fn dependency_ids_are_rechecked_inside_reservation_before_allocating() {
+        let rt = Runtime::new();
+        let before = rt.x_team(|team| (team.tasks.len(), team.next_task));
+        let error = reserve_read(
+            &rt,
+            &json!({"thread":"t1","after":["t2"],"context":{"results":["t3"]}}),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "not_found");
+        assert!(error.message.contains("t2"));
+        assert_eq!(rt.x_team(|team| (team.tasks.len(), team.next_task)), before);
+    }
+
+    #[test]
+    fn failed_durable_reservation_keeps_staged_victims_and_clears_its_fence() {
+        let dir = std::env::temp_dir().join(format!(
+            "seyal-task-eviction-fail-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
+        let max = super::super::orch::MAX_TASKS;
+        rt.x_team(|team| {
+            for n in 0..max {
+                team.tasks.insert(format!("t{n}"), finished_task(n, false));
+            }
+            team.next_task = max as u64;
+        });
+        std::fs::create_dir_all(dir.join("runs/tasks.jsonl")).unwrap();
+        let error = reserve_read(&rt, &json!({})).unwrap_err();
+        assert_eq!(error.code, "persistence_unavailable", "{}", error.message);
+        rt.x_team(|team| {
+            assert_eq!(team.tasks.len(), max);
+            assert!(team.tasks.contains_key("t0"));
+            assert!(!team.tasks.contains_key(&format!("t{}", max + 1)));
+            assert_eq!(team.next_task, max as u64 + 1, "ids stay monotonic");
+            assert!(team.task_eviction_syncing.is_none());
+        });
+        let _ = rt.shutdown(std::time::Duration::from_secs(2));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn overfull_table_refuses_new_admission_until_pin_sweep() {
+        let rt = Runtime::new();
+        let max = super::super::orch::MAX_TASKS;
+        rt.x_team(|team| {
+            for n in 0..=max {
+                team.tasks.insert(format!("t{n}"), finished_task(n, false));
+            }
+            team.next_task = max as u64 + 1;
+        });
+        let before = rt.x_team(|team| (team.tasks.len(), team.next_task));
+        assert_eq!(reserve_read(&rt, &json!({})).unwrap_err().code, "busy");
+        assert_eq!(rt.x_team(|team| (team.tasks.len(), team.next_task)), before);
     }
 
     fn set_working_on_snapshot(rt: Arc<Runtime>, name: &'static str) {

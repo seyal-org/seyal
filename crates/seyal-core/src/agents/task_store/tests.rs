@@ -1061,3 +1061,34 @@ fn explicitly_unclaimed_with_state_keeps_task_receipts_in_memory_only() {
     drop(rt);
     let _ = crate::test_support::remove_own(&dir);
 }
+
+#[test]
+fn restore_reconciles_a_single_transient_overfull_task_row() {
+    let dir = crate::test_support::unique_dir("tasks-overfull-restore");
+    std::fs::create_dir_all(dir.join("runs")).unwrap();
+    let state = dir.join("state.json");
+    let max = super::super::orch::MAX_TASKS;
+    let mut journal = String::new();
+    for n in 1..=max + 1 {
+        journal.push_str(&format!(
+            "{}\n",
+            json!({"id":format!("t{n}"),"status":"done","delivery":"delivered","created_ms":n})
+        ));
+    }
+    journal.push_str(&format!(
+        "{}\n",
+        Runtime::task_sequence_record((max + 1) as u64)
+    ));
+    std::fs::write(dir.join("runs/tasks.jsonl"), journal).unwrap();
+
+    let restored = Runtime::try_with_state(Some(state)).unwrap();
+    restored.restore_tasks();
+    restored.x_team(|team| {
+        assert_eq!(team.tasks.len(), max);
+        assert!(!team.tasks.contains_key("t1"));
+        assert!(team.tasks.contains_key(&format!("t{}", max + 1)));
+    });
+
+    drop(restored);
+    let _ = crate::test_support::remove_own(&dir);
+}
