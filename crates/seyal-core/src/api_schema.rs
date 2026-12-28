@@ -120,6 +120,7 @@ pub const ERROR_CODES: &[&str] = &[
     "secret_unavailable",
     "spawn_failed",
     "stale_plan",
+    "task_stopped",
     "too_large",
     "unknown_method",
     "unsupported",
