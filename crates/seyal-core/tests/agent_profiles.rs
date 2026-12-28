@@ -376,16 +376,28 @@ fn script(path: &Path, body: &str) {
 
 /// `zeta` exists only as `<config>/agents/zeta.toml` and a stand-in executable: it is listed,
 /// launched with its presets and its resume form, detected by process name, reports state through
-/// the report channel and gets a hook install plan for its declared mechanism.
+/// a declared hook, previews MCP registration and accepts delegation and handover.
 #[test]
 fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     let work = common::unique_dir("zeta-profile");
     let argv_log = work.join("argv");
     let stand_in = work.join("zeta-stand-in");
+    let registration = work.join("registration");
     script(
         &stand_in,
         &format!(
-            "#!/bin/sh\necho \"$@\" >> '{}'\nprintf 'zeta agent ready\\n'\nexec sleep 120\n",
+            r#"#!/bin/sh
+case "$1" in
+    servers) exit 0 ;;
+    attach) touch '{}'; exit 0 ;;
+esac
+printf 'argv:%s\n' "$*" >> '{}'
+printf 'zeta agent ready\n> '
+while IFS= read -r line; do
+    printf 'got: %s\n> ' "$line"
+done
+"#,
+            registration.display(),
             argv_log.display()
         ),
     );
@@ -399,7 +411,15 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(
         agents.join("zeta.toml"),
-        profile_for("zeta", &stand_in, &hooks_dir),
+        format!(
+            r#"{}
+[mcp]
+register = ["{program}", "attach", "{{name}}", "--", "{{launch...}}"]
+list = ["{program}", "servers"]
+"#,
+            profile_for("zeta", &stand_in, &hooks_dir),
+            program = stand_in.display()
+        ),
     )
     .unwrap();
     let r = Runtime::with_state(Some(state_file("zeta-profile")));
@@ -420,23 +440,32 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
         .unwrap();
     assert_eq!(row["resume"], true);
 
-    // Launched with a preset (model and permission become its argv) and with resume.
-    ok(
+    // The configured default, an explicit preset, and a resume are three distinct launches.
+    let preset = ok(
         &r,
         "agent.start_preset",
-        json!({"name": "z1", "kind": "zeta", "model": "m1", "permission": "open", "confirm_weaken": true}),
+        json!({"name": "z1", "kind": "zeta", "model": "m1", "permission": "open", "confirm_weaken": true, "placement": "tab"}),
     );
     ok(
         &r,
         "agent.start",
         json!({"name": "z2", "kind": "zeta", "resume": "abc-123"}),
     );
-    let seen = until("stand-in recorded both launches", || {
+    ok(
+        &r,
+        "agent.start",
+        json!({"name":"z4","kind":"zeta","placement":"tab"}),
+    );
+    let seen = until("stand-in recorded all launch arguments", || {
         let t = std::fs::read_to_string(&argv_log).unwrap_or_default();
-        (t.lines().count() >= 2).then_some(t)
+        (t.lines().count() >= 3).then_some(t)
     });
-    assert!(seen.lines().any(|l| l == "--model m1 --open"), "{seen}");
-    assert!(seen.lines().any(|l| l == "--resume abc-123"), "{seen}");
+    assert!(
+        seen.lines().any(|l| l == "argv:--model m1 --open"),
+        "{seen}"
+    );
+    assert!(seen.lines().any(|l| l == "argv:--resume abc-123"), "{seen}");
+    assert!(seen.lines().any(|l| l == "argv:"), "{seen}");
     let screen = until("first screen", || {
         let t = ok(&r, "agent.read", json!({"agent": "z1", "redact": false}));
         let t = t["text"].as_str().unwrap_or("").to_string();
@@ -456,12 +485,6 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
     });
     assert_eq!(found["classification"], "process_name_only");
 
-    // State arrives through the report channel and is labelled as a claim.
-    common::report_ok(&r, json!({"agent": "z1", "state": "working"}));
-    let got = ok(&r, "agent.get", json!({"agent": "z1"}));
-    assert_eq!(got["kind"], "zeta");
-    assert_eq!(got["state"], "working", "{got}");
-
     // The declared mechanism produces a hook install plan; a dry run writes nothing.
     let plan = ok(&r, "hooks.install", json!({"agent": "zeta"}));
     assert_eq!(
@@ -478,7 +501,61 @@ fn a_made_up_kind_works_end_to_end_from_a_profile_file_alone() {
         "{plan}"
     );
 
-    for n in ["z1", "z2", "z3"] {
+    let guide = ok(&r, "agent.guide", json!({"kind":"zeta"}));
+    let command = guide["mcp"]["command"]
+        .as_array()
+        .expect("MCP registration preview");
+    assert_eq!(command[0], json!(stand_in));
+    assert_eq!(command[1], "attach");
+    assert_eq!(command[2], seyal_client::channel::DIR);
+    assert_eq!(command[3], "--");
+    assert!(
+        !registration.exists(),
+        "the preview never runs the registration"
+    );
+
+    let delegated = ok(
+        &r,
+        "agent.delegate",
+        json!({"parent":"z4","name":"z5",
+        "kind":"zeta","prompt":"delegated fixture"}),
+    );
+    assert_eq!(delegated["prompt_submitted"], true, "{delegated}");
+    let handover = ok(
+        &r,
+        "agent.handover",
+        json!({"from":"z4","to":"z1","task":"selected fixture finding"}),
+    );
+    for (name, text) in [
+        ("z5", "got: delegated fixture"),
+        ("z1", "got: selected fixture finding"),
+    ] {
+        until(text, || {
+            let v = ok(&r, "agent.read", json!({"agent":name}));
+            v["text"]
+                .as_str()
+                .is_some_and(|t| t.contains(text))
+                .then_some(())
+        });
+    }
+    let delivered = ok(&r, "agent.handovers", json!({"task":handover["task"]}));
+    assert_eq!(delivered["delivery"], "delivered", "{delivered}");
+
+    // The normalized hook event updates the same named, visible worker that took the handover.
+    let report = ok(
+        &r,
+        "pane.report",
+        json!({"pane":preset["pane"],
+        "hook":{"kind":"zeta","event":"Done","fields":{}}}),
+    );
+    assert_eq!(report["applied"], true, "{report}");
+    assert_eq!(report["agent"], "z1", "{report}");
+    let got = ok(&r, "agent.get", json!({"agent":"z1"}));
+    assert_eq!(got["kind"], "zeta", "{got}");
+    assert_eq!(got["state"], "idle", "{got}");
+    assert_eq!(got["source"], "reported", "{got}");
+
+    for n in ["z5", "z4", "z1", "z2", "z3"] {
         ok(&r, "agent.close", json!({"agent": n}));
     }
     let _ = std::fs::remove_file(agents.join("zeta.toml"));
