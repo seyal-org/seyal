@@ -199,6 +199,50 @@ fn bob_hook_snippet_and_dry_run_are_global_bounded_and_do_not_enable_approval() 
 }
 
 #[test]
+fn bob_shaped_session_hooks_cannot_admit_a_prompt_or_end_a_turn() {
+    let (rt, sock) = start();
+    let target = ok(
+        &rt,
+        "agent.start",
+        json!({"name":"setup", "kind":"bob", "placement":"tab",
+               "argv":["/bin/sh","-c","printf 'Setup pending\\n'; while IFS= read -r line; do echo received; done"]}),
+    );
+    let pane = target["pane"].as_str().unwrap();
+    let state = || ok(&rt, "agent.get", json!({"agent":"setup"}));
+    let send = |event: &str| {
+        let payload = json!({"hook_event_name":event,"session_id":"fixture-session",
+            "cwd":"/untrusted","last_assistant_message":"not a turn reply"});
+        let (status, out) = hook(&sock, pane, "bob", event, payload.to_string().as_bytes());
+        assert_eq!(status, 0, "{out}");
+    };
+    for event in ["SessionStart", "PreCompact", "PostCompact", "SessionEnd"] {
+        send(event);
+        let snapshot = state();
+        assert_eq!(snapshot["lifecycle_state"], "unknown", "{snapshot}");
+        assert_ne!(snapshot["submission_settled"], true);
+    }
+    let task = ok(
+        &rt,
+        "agent.task",
+        json!({"to":"setup", "task":"never type this",
+        "access":"read", "delivery_timeout_secs":1}),
+    );
+    let wait = ok(
+        &rt,
+        "agent.await",
+        json!({"tasks":[task["task"]], "timeout_ms":10_000}),
+    );
+    assert_eq!(wait["done"][0]["status"], "undelivered", "{wait}");
+    let screen = ok(&rt, "agent.read", json!({"agent":"setup"}));
+    assert!(!screen["text"].as_str().unwrap().contains("received"));
+    send("PostToolUse");
+    assert_eq!(state()["lifecycle_state"], "working");
+    send("SessionEnd");
+    assert_eq!(state()["lifecycle_state"], "working");
+    assert_ne!(state()["submission_settled"], true);
+}
+
+#[test]
 fn two_kinds_sharing_a_settings_file_keep_each_others_hooks() {
     let r = Runtime::new();
     let dir = settings_dir("shared");

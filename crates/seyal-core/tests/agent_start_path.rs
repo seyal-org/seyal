@@ -45,7 +45,7 @@ fn handover_and_delegate_replies_are_unchanged_and_both_are_recorded_like_tasks(
     let h = first
         .call(
             "agent.handover",
-            json!({"from":"boss","to":"kid","task":"hand this over","context":{"notes":"n"}}),
+            json!({"from":"boss","to":"kid","access":"read","task":"hand this over","context":{"notes":"n"}}),
         )
         .unwrap();
     assert_eq!(

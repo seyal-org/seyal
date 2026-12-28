@@ -295,7 +295,12 @@ const ADDED_SINCE: &[(&str, &str, &str)] = &[
     (
         "agent.task",
         "task, context?",
-        "task, request_id?, driver?:pty|acp|auto, context?",
+        "task, request_id?, access?:read|write, worktree?:boolean, share?:boolean, driver?:pty|acp|auto, context?",
+    ),
+    (
+        "agent.handover",
+        "task, context?",
+        "task, access?:read|write, worktree?:boolean, share?:boolean, context?",
     ),
     // #147: recovery can bind the restore to the pane's expected missing session.
     (

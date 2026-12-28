@@ -891,7 +891,7 @@ impl Runtime {
                 match self.x_team(|i| i.tasks.get(dep).map(|t| t.status.clone())) {
                     Some(s) if s == "done" => {
                         if let Err(why) = self.dependency_evidence(dep) {
-                            self.set_status(id, "dependency_failed", Some(&why));
+                            self.set_status(id, "dependency_failed", Some(&why.message));
                             return false;
                         }
                     }

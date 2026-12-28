@@ -199,14 +199,14 @@ fn bob_profile_contains_only_documented_launch_acp_and_hook_facts() {
     assert_eq!(
         events,
         [
-            ("SessionStart", "working"),
+            ("SessionStart", "hook"),
             ("UserPromptSubmit", "working"),
             ("PreToolUse", "hook"),
             ("PostToolUse", "hook"),
             ("PreCompact", "hook"),
             ("PostCompact", "hook"),
             ("Stop", "hook"),
-            ("SessionEnd", "idle"),
+            ("SessionEnd", "hook"),
         ]
     );
     assert_eq!(hooks.rules.len(), 2);
@@ -613,7 +613,7 @@ list = ["{program}", "servers"]
     let handover = ok(
         &r,
         "agent.handover",
-        json!({"from":"z4","to":"z1","task":"selected fixture finding"}),
+        json!({"from":"z4","to":"z1","access":"read","task":"selected fixture finding"}),
     );
     for (name, text) in [
         ("z5", "got: delegated fixture"),
