@@ -28,8 +28,8 @@ fn approval(review: Value) -> Value {
 fn agent_prompt(churning: bool, can_deny: bool, prompt: Vec<String>) -> Value {
     let review = json!({
         "kind": "agent_prompt", "version": 1, "agent": "worker", "session": "s1",
-        "pane": "p7", "digest": "a".repeat(64), "churning": churning,
-        "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(64),
+        "pane": "p7", "digest": "a".repeat(16), "churning": churning,
+        "agent_kind":"fixture", "rule":"confirm", "rule_digest":"b".repeat(16),
         "effect":"input",
         "can_approve": false, "can_deny": can_deny, "prompt": prompt,
     });
@@ -756,7 +756,7 @@ fn agent_prompt_is_not_a_generic_approval_and_only_shows_safe_navigation_or_deny
             .iter()
             .all(|c| c.target != Target::Allow && c.target != Target::Deny)
     );
-    assert!(joined(&no_keys).contains("answer in that pane"));
+    assert!(joined(&no_keys).contains("Grant permission there"));
 
     let (_, stable_deny) = laid_for(
         &agent_prompt(false, true, vec!["Continue?".into()]),
@@ -835,4 +835,36 @@ fn only_a_whole_repeated_separator_line_is_compressed_in_the_agent_prompt_previe
     assert!(shown.contains("<U+254C> x 72"));
     let complete_accessible_rows = wrap(&card.detail, 1200.0, approval::SIZE).join(" ");
     assert!(complete_accessible_rows.contains("<U+200B>"));
+}
+
+#[test]
+fn fourteen_core_prompt_rows_remain_a_reviewable_prompt_with_compact_open_pane() {
+    let request = agent_prompt(
+        false,
+        false,
+        (0..14).map(|line| format!("prompt line {line}")).collect(),
+    );
+    let (card, full) = laid_for(&request, 1300.0, 820.0);
+    assert!(matches!(card.kind, Kind::AgentPrompt(_)));
+    assert_eq!(card.detail.lines().count(), 14);
+    assert!(full.hits.iter().any(|hit| hit.target == Target::OpenPane));
+    assert!(!full.hits.iter().any(|hit| hit.target == Target::Allow));
+
+    let (_, compact) = laid_for(&request, 220.0, 420.0);
+    assert!(!compact.reviewable);
+    assert!(
+        compact
+            .hits
+            .iter()
+            .any(|hit| hit.target == Target::OpenPane)
+    );
+    assert!(!compact.hits.iter().any(|hit| hit.target == Target::Allow));
+
+    let mut legacy = request;
+    legacy["review"].as_object_mut().unwrap().remove("version");
+    legacy["review"].as_object_mut().unwrap().remove("pane");
+    let (legacy, legacy_layout) = laid_for(&legacy, 1300.0, 820.0);
+    assert_eq!(legacy.pane(), None);
+    let body = joined(&legacy_layout);
+    assert!(body.contains("No exact pane is available to open"));
 }

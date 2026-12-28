@@ -309,13 +309,35 @@ fn build(view: &View, refusal: bool) -> Laid {
         };
         b.wrapped(text, 15.0, true, Tone::Primary, TITLE_ROW);
         b.y += 6.0;
-        b.wrapped(
-            "Make the window taller, or read it with `seyal --ctl request.list` and answer it there. It can still be set aside or denied.",
-            approval::SIZE,
-            false,
-            Tone::Muted,
-            ROW,
-        );
+        let note = match &c.kind {
+            Kind::AgentPrompt(prompt) if prompt.pane.is_some() && prompt.can_deny => {
+                "Open pane shows the current prompt. Grant permission there, or choose Don't allow to deny this stable prompt."
+            }
+            Kind::AgentPrompt(prompt) if prompt.pane.is_some() => {
+                "Open pane shows the current prompt. Grant permission by answering there."
+            }
+            Kind::AgentPrompt(prompt) if prompt.can_deny => {
+                "No exact pane is available to open. You can deny this stable prompt or review it in another client."
+            }
+            Kind::AgentPrompt(_) => {
+                "No exact pane is available to open. Set this request aside or review it in another client."
+            }
+            _ => {
+                "Make the window taller, or read it with `seyal --ctl request.list` and answer it there. It can still be set aside or denied."
+            }
+        };
+        b.wrapped(note, approval::SIZE, false, Tone::Muted, ROW);
+        if let Kind::AgentPrompt(prompt) = &c.kind
+            && prompt.churning
+        {
+            b.wrapped(
+                "The preview is stale because the prompt kept changing.",
+                approval::SIZE,
+                true,
+                Tone::Danger,
+                ROW,
+            );
+        }
     } else {
         match &c.kind {
             Kind::Approve(Some(f)) => {
@@ -420,7 +442,11 @@ fn build(view: &View, refusal: bool) -> Laid {
             Kind::AgentPrompt(prompt) => {
                 b.y += 2.0;
                 b.wrapped(
-                    "Review the current prompt and answer in that pane. This card cannot send an answer.",
+                    if prompt.pane.is_some() {
+                        "Open pane to review the current prompt. Grant permission there."
+                    } else {
+                        "No exact pane is available to open. Set this request aside or review it in another client."
+                    },
                     approval::SIZE,
                     false,
                     Tone::Muted,
@@ -432,6 +458,15 @@ fn build(view: &View, refusal: bool) -> Laid {
                         approval::SIZE,
                         true,
                         Tone::Danger,
+                        ROW,
+                    );
+                }
+                if prompt.can_deny {
+                    b.wrapped(
+                        "Don't allow sends a denial bound to this stable prompt.",
+                        approval::SIZE,
+                        false,
+                        Tone::Muted,
                         ROW,
                     );
                 }
@@ -545,7 +580,11 @@ fn build(view: &View, refusal: bool) -> Laid {
     }
 
     // Buttons and the keyboard hint.
-    let pane = (!refusal).then(|| c.pane()).flatten();
+    let pane = if !refusal || matches!(c.kind, Kind::AgentPrompt(_)) {
+        c.pane()
+    } else {
+        None
+    };
     match &c.kind {
         Kind::Approve(_) => {
             if pane.is_some() {

@@ -257,16 +257,16 @@ fn agent_prompt(review: &Value) -> Option<(AgentPrompt, String)> {
     review["agent_kind"].as_str().filter(|s| !s.is_empty())?;
     review["rule"].as_str().filter(|s| !s.is_empty())?;
     let rule_digest = review["rule_digest"].as_str()?;
-    if rule_digest.len() != 64 || !rule_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if rule_digest.len() != 16 || !rule_digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let session = review["session"].as_str().filter(|s| !s.is_empty())?;
     let digest = review["digest"].as_str()?;
-    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if digest.len() != 16 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
     let lines = review["prompt"].as_array()?;
-    if lines.len() > 6
+    if lines.len() > 14
         || lines
             .iter()
             .any(|line| line.as_str().is_none_or(|s| s.len() > 1024))
