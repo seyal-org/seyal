@@ -254,9 +254,12 @@ impl Runtime {
             request_cache.identity(&root),
         ) else {
             request_cache.entries.remove(&key);
-            return Some(root);
+            return None;
         };
-        request_cache.marker(&Path::new(&root).join(".git"));
+        let marker = request_cache.marker(&Path::new(&root).join(".git"))?;
+        if !(marker.is_dir || marker.is_file) {
+            return None;
+        }
         request_cache.entries.insert(
             key.clone(),
             RepoCache {
@@ -701,6 +704,12 @@ mod tests {
             next_request.entries[&key].directory_identity,
             replacement_identity,
             "replaced path retained a stale request cache identity"
+        );
+        std::fs::remove_dir_all(path.join(".git")).unwrap();
+        assert!(
+            rt.resolve_checkout_root(&path, &[], &mut PlacesRequestCache::new())
+                .is_none(),
+            "a vanished checkout marker cannot preserve an earlier root"
         );
         crate::test_support::remove_own(&path).unwrap();
     }
