@@ -110,7 +110,14 @@ fn short_value(value: &Value, max_bytes: usize) -> Value {
     json!(&text[..end])
 }
 
-fn cancel_summary(cancel: &Value) -> Value {
+fn short_text(value: &Value, max_bytes: usize) -> Value {
+    value
+        .as_str()
+        .map(|text| short_value(&json!(text), max_bytes))
+        .unwrap_or(Value::Null)
+}
+
+fn cancel_summary(cancel: &Value, include_samples: bool) -> Value {
     if cancel.is_null() {
         return Value::Null;
     }
@@ -120,32 +127,86 @@ fn cancel_summary(cancel: &Value) -> Value {
             .as_u64()
             .or_else(|| original.map(|items| items.len() as u64))
             .unwrap_or(0);
-        let sample = original
-            .into_iter()
-            .flatten()
-            .take(8)
-            .map(|item| {
-                if item.is_object() {
+        let sample = include_samples.then(|| {
+            let rows = original.into_iter().flatten().take(8);
+            if key == "order" {
+                rows.map(|item| {
+                    let tasks = item["tasks"].as_array();
                     json!({
-                        "agent": short_value(&item["agent"], 96),
+                        "task": short_text(&item["task"], 64),
+                        "from": short_text(&item["from"], 96),
+                        "agent": short_text(&item["agent"], 96),
+                        "requested": item["requested"],
                         "confirmed": item["confirmed"],
-                        "task_count": item["tasks"].as_array().map_or(0, Vec::len),
-                        "tasks": item["tasks"].as_array().map(|tasks| tasks.iter().take(4)
-                            .map(|task| short_value(task, 64)).collect::<Vec<_>>())
+                        "code": short_text(&item["code"], 64),
+                        "method": short_text(&item["method"], 64),
+                        "was_working": item["was_working"],
+                        "why": short_text(&item["why"], 96),
+                        "error": short_text(&item["error"], 96),
+                        "task_count": item["task_count"].as_u64()
+                            .or_else(|| tasks.map(|values| values.len() as u64))
+                            .unwrap_or(0),
+                        "tasks": tasks.map(|values| values.iter().take(4)
+                            .map(|task| short_text(task, 64)).collect::<Vec<_>>())
                     })
-                } else {
-                    short_value(item, 96)
-                }
-            })
-            .collect::<Vec<_>>();
+                })
+                .collect::<Vec<_>>()
+            } else {
+                rows.map(|item| {
+                    json!({
+                        "task": short_text(&item["task"], 64),
+                        "from": short_text(&item["from"], 96),
+                        "agent": short_text(&item["agent"], 96),
+                        "why": short_text(&item["why"], 96)
+                    })
+                })
+                .collect::<Vec<_>>()
+            }
+        });
         (count, sample)
     };
     let (order_count, order) = items("order", "order_count");
     let (left_alone_count, left_alone) = items("left_alone", "left_alone_count");
+    let requested_count = cancel["requested_count"]
+        .as_u64()
+        .or_else(|| {
+            cancel["order"].as_array().map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["requested"] == true)
+                    .count() as u64
+            })
+        })
+        .unwrap_or(0);
+    let confirmed_count = cancel["confirmed_count"]
+        .as_u64()
+        .or_else(|| {
+            cancel["order"].as_array().map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["requested"] == true && item["confirmed"] == true)
+                    .count() as u64
+            })
+        })
+        .unwrap_or(0);
+    let failed_count = cancel["failed_count"]
+        .as_u64()
+        .or_else(|| {
+            cancel["order"].as_array().map(|items| {
+                items
+                    .iter()
+                    .filter(|item| item["requested"] == false || !item["code"].is_null())
+                    .count() as u64
+            })
+        })
+        .unwrap_or(0);
     json!({
         "why": short_value(&cancel["why"], 96),
         "changed": cancel["changed"], "confirmed": cancel["confirmed"],
-        "cleanup_pending": cancel["cleanup_pending"], "deadline_ms": cancel["deadline_ms"],
+        "requested": cancel["requested"], "cleanup_pending": cancel["cleanup_pending"],
+        "deadline_ms": cancel["deadline_ms"],
+        "requested_count": requested_count, "confirmed_count": confirmed_count,
+        "failed_count": failed_count,
         "order_count": order_count, "order": order,
         "left_alone_count": left_alone_count, "left_alone": left_alone
     })
@@ -190,7 +251,7 @@ fn severe_overflow_row(row: &Value) -> Value {
                 "candidate_changed_by_check": verify["candidate_changed_by_check"],
                 "rule": verify["rule"], "source": verify["source"], "truncated": true})
         },
-        "cancel": cancel_summary(&row["cancel"]),
+        "cancel": cancel_summary(&row["cancel"], true),
         "close": if row["close"].is_null() { Value::Null } else { json!({"why": short_value(&row["close"]["why"], 96)}) },
         "why": short_value(&row["why"], 96),
         "truncated": true
@@ -202,6 +263,31 @@ fn severe_overflow_projection(result: &mut Value) {
         if let Some(rows) = result[list].as_array_mut() {
             for row in rows {
                 *row = severe_overflow_row(row);
+            }
+        }
+    }
+}
+
+fn counts_only_cancel_summary(cancel: &Value) -> Value {
+    let mut summary = cancel_summary(cancel, false);
+    if let Some(fields) = summary.as_object_mut() {
+        fields.remove("order");
+        fields.remove("left_alone");
+    }
+    summary
+}
+
+fn counts_only_row(row: &Value) -> Value {
+    let mut compact = severe_overflow_row(row);
+    compact["cancel"] = counts_only_cancel_summary(&row["cancel"]);
+    compact
+}
+
+fn counts_only_projection(result: &mut Value) {
+    for list in ["done", "pending"] {
+        if let Some(rows) = result[list].as_array_mut() {
+            for row in rows {
+                *row = counts_only_row(row);
             }
         }
     }
@@ -243,7 +329,7 @@ fn bounded_await_result(mut result: Value) -> Value {
     }
     if !task_response_fits(&result) {
         compact_await_rows(&mut result, 0);
-        severe_overflow_projection(&mut result);
+        counts_only_projection(&mut result);
     }
     result
 }
@@ -394,7 +480,7 @@ impl Runtime {
 
 #[cfg(test)]
 mod response_size_tests {
-    use super::{bounded_await_result, severe_overflow_projection, task_response_fits};
+    use super::{bounded_await_result, severe_overflow_row, task_response_fits};
     use crate::runtime::Runtime;
     use serde_json::{Value, json};
     use seyal_protocol::{Frame, Response, encode_frame, limits::CONTROL_FRAME_BYTES};
@@ -486,10 +572,26 @@ mod response_size_tests {
         for id in 1..=16 {
             let mut row = row(id, "reply", "done");
             row["verify"]["repo"] = json!("r".repeat(6_000));
-            row["cancel"] = json!({"why":"cancelled", "order": (0..32).map(|worker| {
-                json!({"agent":format!("worker-{worker}"), "confirmed":true,
-                    "tasks":[format!("t{worker}"), format!("t{}", worker + 100)]})
-            }).collect::<Vec<_>>(), "left_alone": []});
+            row["cancel"] = json!({
+                "why":"cancelled", "requested":true, "confirmed":false, "cleanup_pending":true,
+                "order": (0..32).map(|worker| {
+                    let noisy = "🧪\\\"".repeat(30);
+                    json!({"task":format!("task-{worker}-{noisy}"),
+                        "from":format!("parent-{worker}-{noisy}"),
+                        "agent":format!("worker-{worker}-{noisy}"),
+                        "why":format!("why-{noisy}"), "error":format!("error-{noisy}"),
+                        "requested":worker % 3 != 0,
+                        "confirmed":worker % 2 == 0,
+                        "code":(worker % 3 == 0).then_some(json!("busy")).unwrap_or(Value::Null),
+                        "tasks":(0..6).map(|n| format!("nested-{worker}-{n}-{noisy}")).collect::<Vec<_>>()})
+                }).collect::<Vec<_>>(),
+                "left_alone": (0..17).map(|n| {
+                    let noisy = "🧪\\\"".repeat(30);
+                    json!({"task":format!("left-task-{n}-{noisy}"),
+                        "from":format!("parent-{n}-{noisy}"), "agent":format!("worker-{n}-{noisy}"),
+                        "why":format!("another owner retained this task {noisy}")})
+                }).collect::<Vec<_>>()
+            });
             rows.push(row);
         }
         let result = json!({"done": rows, "pending": [], "mode": "all", "timed_out": false});
@@ -507,18 +609,59 @@ mod response_size_tests {
             assert_eq!(row["verify"]["passed"], Value::Null);
             assert_eq!(row["verify"]["ran"], true);
             assert_eq!(row["cancel"]["order_count"], 32);
-            assert_eq!(row["cancel"]["order"][0]["agent"], "worker-0");
+            assert_eq!(row["cancel"]["left_alone_count"], 17);
+            assert_eq!(row["cancel"]["requested_count"], 21);
+            assert_eq!(row["cancel"]["confirmed_count"], 10);
+            assert_eq!(row["cancel"]["failed_count"], 11);
+            assert_eq!(row["cancel"]["cleanup_pending"], true);
+            assert!(row["cancel"]["order"].is_null());
+            assert!(row["cancel"]["left_alone"].is_null());
             assert_eq!(row["truncated"], true);
         }
-        let mut second_projection = bounded.clone();
-        severe_overflow_projection(&mut second_projection);
-        assert_eq!(second_projection["done"][0]["cancel"]["order_count"], 32);
-        assert!(
-            encode_frame(
-                &Frame::Response(Response::success(u64::MAX, second_projection)),
-                CONTROL_FRAME_BYTES
-            )
-            .is_ok()
+    }
+
+    #[test]
+    fn severe_cancel_samples_keep_exact_nested_and_left_alone_identity_on_reprojection() {
+        let mut row = row(3, "reply", "done");
+        row["cancel"] = json!({
+            "requested":true, "confirmed":false, "cleanup_pending":true,
+            "order":[{
+                "task":"task-live-7", "from":"parent-live", "agent":"worker-live",
+                "requested":true, "confirmed":false, "code":"still_working",
+                "tasks":["child-a", "child-b", "child-c", "child-d", "child-e"]
+            }],
+            "left_alone":[{
+                "task":"task-owned-9", "from":"outside-parent", "agent":"worker-shared",
+                "why":"another owner retained this task"
+            }]
+        });
+
+        let projected = severe_overflow_row(&row);
+        assert_eq!(projected["cancel"]["order"][0]["task"], "task-live-7");
+        assert_eq!(projected["cancel"]["order"][0]["from"], "parent-live");
+        assert_eq!(projected["cancel"]["order"][0]["agent"], "worker-live");
+        assert_eq!(projected["cancel"]["order"][0]["task_count"], 5);
+        assert_eq!(projected["cancel"]["left_alone"][0]["task"], "task-owned-9");
+        assert_eq!(
+            projected["cancel"]["left_alone"][0]["from"],
+            "outside-parent"
+        );
+        assert_eq!(
+            projected["cancel"]["left_alone"][0]["agent"],
+            "worker-shared"
+        );
+        assert_eq!(
+            projected["cancel"]["left_alone"][0]["why"],
+            "another owner retained this task"
+        );
+
+        let projected_again = severe_overflow_row(&projected);
+        assert_eq!(projected_again["cancel"]["order_count"], 1);
+        assert_eq!(projected_again["cancel"]["order"][0]["task_count"], 5);
+        assert_eq!(projected_again["cancel"]["left_alone_count"], 1);
+        assert_eq!(
+            projected_again["cancel"]["left_alone"][0]["task"],
+            "task-owned-9"
         );
     }
 
