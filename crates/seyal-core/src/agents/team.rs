@@ -244,6 +244,8 @@ pub(crate) struct TeamState {
     pub task_erase_in_progress: bool,
     /// A damaged journal might have lost request keys; never admit a fresh keyed effect then.
     pub request_store_untrusted: bool,
+    /// A malformed or exhausted durable task sequence prevents assigning reusable IDs.
+    pub task_sequence_untrusted: bool,
     pub next_task: u64,
     /// Startup prompts and notices queued outside a managed task.
     pub bare_deliveries: usize,

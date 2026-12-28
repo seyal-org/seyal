@@ -78,6 +78,113 @@ impl std::fmt::Display for TaskStoreError {
 }
 
 impl Runtime {
+    fn task_sequence_record(high_water: u64) -> Value {
+        json!({"kind":"task_sequence", "high_water":high_water})
+    }
+
+    fn task_id_number(id: &str) -> Result<u64, TaskStoreError> {
+        let digits = id.strip_prefix('t').ok_or_else(|| {
+            TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("malformed task identity".into()),
+            )
+        })?;
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("malformed task identity".into()),
+            ));
+        }
+        digits
+            .parse::<u64>()
+            .ok()
+            .filter(|number| *number > 0)
+            .ok_or_else(|| {
+                TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some("task identity overflow".into()),
+                )
+            })
+    }
+
+    /// The append-only journal's ID watermark survives body eviction and privacy erasure.
+    /// Legacy bodies and replay tombstones also contribute to the watermark.
+    fn task_high_water(file: &std::path::Path) -> Result<u64, TaskStoreError> {
+        let bytes = match crate::private::read_bounded(file, MAX_TASK_FILE.saturating_mul(16)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(error) => {
+                return Err(TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some(error.to_string()),
+                ));
+            }
+        };
+        let text = String::from_utf8(bytes).map_err(|_| {
+            TaskStoreError::new(
+                TaskStoreOperation::Read,
+                Some("task journal is not valid UTF-8".into()),
+            )
+        })?;
+        let mut high_water = 0u64;
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let row: Value = serde_json::from_str(line).map_err(|error| {
+                TaskStoreError::new(
+                    TaskStoreOperation::Read,
+                    Some(format!(
+                        "task journal line {} is malformed: {error}",
+                        index + 1
+                    )),
+                )
+            })?;
+            if row["kind"] == "task_sequence" {
+                let marker = row["high_water"].as_u64().ok_or_else(|| {
+                    TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some(format!(
+                            "task journal line {} has an invalid sequence watermark",
+                            index + 1
+                        )),
+                    )
+                })?;
+                if marker == u64::MAX {
+                    return Err(TaskStoreError::new(
+                        TaskStoreOperation::Read,
+                        Some("task identity sequence is exhausted".into()),
+                    ));
+                }
+                high_water = high_water.max(marker);
+            }
+            if let Some(id) = row["id"].as_str() {
+                high_water = high_water.max(Self::task_id_number(id).map_err(|mut error| {
+                    error.detail = Some(format!(
+                        "task journal line {}: {}",
+                        index + 1,
+                        error.detail.unwrap_or_default()
+                    ));
+                    error
+                })?);
+            }
+            if row["kind"] == "request_tombstone" {
+                if let Some(id) = row["task_id"].as_str() {
+                    high_water =
+                        high_water.max(Self::task_id_number(id).map_err(|mut error| {
+                            error.detail = Some(format!(
+                                "task journal line {}: {}",
+                                index + 1,
+                                error.detail.unwrap_or_default()
+                            ));
+                            error
+                        })?);
+                }
+            }
+        }
+        Ok(high_water)
+    }
+
     pub(crate) fn erase_task_bodies_preserving_requests(&self) -> Result<(), TaskStoreError> {
         if !self.task_store_required {
             return Err(TaskStoreError::new(TaskStoreOperation::NotOwner, None));
@@ -95,6 +202,7 @@ impl Runtime {
                     None,
                 ));
             }
+            let file_high_water = Self::task_high_water(&file)?;
             let staged = self.x_team(|team| {
                 if team.task_erase_in_progress {
                     return Err(TaskStoreError::new(
@@ -132,25 +240,28 @@ impl Runtime {
                     ));
                 }
                 team.task_erase_in_progress = true;
-                Ok(receipts)
+                Ok((receipts, team.next_task.max(file_high_water)))
             })?;
-            let receipts = staged;
-            let body = receipts
-                .iter()
-                .map(|(key, receipt)| {
-                    format!(
-                        "{}\n",
-                        json!({
-                            "kind":"request_tombstone",
-                            "key":key,
-                            "fingerprint":receipt.fingerprint,
-                            "task_id":receipt.task_id,
-                            "outcome":receipt.outcome,
-                            "erased":true
-                        })
-                    )
-                })
-                .collect::<String>();
+            let (receipts, high_water) = staged;
+            let mut body = format!("{}\n", Self::task_sequence_record(high_water));
+            body.push_str(
+                &receipts
+                    .iter()
+                    .map(|(key, receipt)| {
+                        format!(
+                            "{}\n",
+                            json!({
+                                "kind":"request_tombstone",
+                                "key":key,
+                                "fingerprint":receipt.fingerprint,
+                                "task_id":receipt.task_id,
+                                "outcome":receipt.outcome,
+                                "erased":true
+                            })
+                        )
+                    })
+                    .collect::<String>(),
+            );
             let (write_result, keep_fence) =
                 match crate::private::write_durable(&file, body.as_bytes()) {
                     Ok(()) => {
@@ -178,6 +289,7 @@ impl Runtime {
                                 .collect::<std::collections::BTreeMap<_, _>>();
                             if recovered.len() != receipts.len()
                                 || recovered.values().any(|receipt| !receipt.erased)
+                                || Self::task_high_water(&file)? != high_water
                             {
                                 return Err(TaskStoreError::new(
                                     TaskStoreOperation::EraseTaskBodies,
@@ -497,7 +609,8 @@ impl Runtime {
             let Some(record) = self.task_record(id) else {
                 return Ok(());
             };
-            let mut line = format!("{record}\n");
+            let high_water = self.x_team(|team| team.next_task);
+            let mut line = format!("{record}\n{}\n", Self::task_sequence_record(high_water));
             if record["admission_pending"] == true
                 && let Some(tombstone) = Self::task_request_tombstone(&record)
             {
@@ -599,6 +712,8 @@ impl Runtime {
     /// Keeps the newest record of each task: every record that has not ended, and the newest
     /// ended ones while the file stays under half of what triggers a compaction.
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
+        let high_water = Self::task_high_water(file)
+            .map_err(|error| std::io::Error::other(error.to_string()))?;
         let records = Self::read_task_records(file);
         let tombstones = Self::request_tombstones(file)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
@@ -630,7 +745,8 @@ impl Runtime {
                 idx += 1;
             }
         }
-        let mut body: String = keep.into_iter().map(|(_, l)| l).collect();
+        let mut body = format!("{}\n", Self::task_sequence_record(high_water));
+        body.push_str(&keep.into_iter().map(|(_, l)| l).collect::<String>());
         body.push_str(&tombstone_body);
         crate::private::write_durable(file, body.as_bytes())
     }
@@ -645,6 +761,13 @@ impl Runtime {
             return;
         };
         let records = Self::read_task_records(&file);
+        let high_water = match Self::task_high_water(&file) {
+            Ok(value) => value,
+            Err(_) => {
+                self.x_team(|team| team.task_sequence_untrusted = true);
+                0
+            }
+        };
         let tombstone_rows = match Self::request_tombstones(&file) {
             Ok(rows) => rows.into_values().collect::<Vec<_>>(),
             Err(_) => {
@@ -658,6 +781,7 @@ impl Runtime {
             .collect::<Vec<_>>();
         let mut revived = vec![];
         self.x_team(|i| {
+            i.next_task = i.next_task.max(high_water);
             for (key, receipt) in &tombstones {
                 i.request_receipts
                     .entry(key.clone())
@@ -665,10 +789,17 @@ impl Runtime {
             }
             for r in &records {
                 let Some(id) = r["id"].as_str() else { continue };
+                if Self::task_id_number(id).is_err() {
+                    i.task_sequence_untrusted = true;
+                    continue;
+                }
                 if i.tasks.contains_key(id) {
                     continue;
                 }
-                let n: u64 = id[1..].parse().unwrap_or(0);
+                let n = match Self::task_id_number(id) {
+                    Ok(number) => number,
+                    Err(_) => continue,
+                };
                 i.next_task = i.next_task.max(n);
                 let was = r["status"].as_str().unwrap_or("orphaned");
                 let status = if is_terminal(was) { was } else { "orphaned" };
@@ -1041,6 +1172,33 @@ mod tests {
         assert!(rt.x_team(|team| team.request_store_untrusted));
         drop(rt);
         let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn malformed_or_exhausted_task_sequence_fails_closed_after_restart() {
+        for (name, record) in [
+            (
+                "malformed",
+                r#"{"kind":"task_sequence","high_water":"four"}"#,
+            ),
+            (
+                "exhausted",
+                r#"{"kind":"task_sequence","high_water":18446744073709551615}"#,
+            ),
+        ] {
+            let dir = crate::test_support::unique_dir(&format!("task-sequence-{name}"));
+            let state = dir.join("state.json");
+            std::fs::create_dir_all(dir.join("runs")).unwrap();
+            std::fs::write(dir.join("runs/tasks.jsonl"), format!("{record}\n")).unwrap();
+            let rt = Runtime::try_with_state(Some(state)).unwrap();
+            rt.restore_tasks();
+            rt.x_team(|team| {
+                assert!(team.task_sequence_untrusted);
+                assert_eq!(team.next_task, 0);
+            });
+            drop(rt);
+            let _ = crate::test_support::remove_own(&dir);
+        }
     }
 
     #[test]
