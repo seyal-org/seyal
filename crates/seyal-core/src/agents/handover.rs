@@ -195,13 +195,9 @@ impl Runtime {
                         if x.status == "queued"
                             || (x.status == "running" && x.delivery == "delivering")
                         {
-                            // A delegation's child runs whether or not its prompt was taken.
-                            x.status = if x.kind == "delegate" {
-                                "running"
-                            } else {
-                                status
-                            }
-                            .into();
+                            // Worker lifetime is independent of the assignment. A deadline
+                            // or refused prompt remains terminal even for a live delegate.
+                            x.status = status.into();
                         }
                         x.delivery = delivery.into();
                     });
@@ -234,17 +230,15 @@ impl Runtime {
             let scope_matches = |rt: &Arc<Runtime>| match &task {
                 None => true,
                 Some(t) => {
-                    let (expected, read_only) = rt
-                        .x_team(|i| {
-                            i.tasks
-                                .get(t)
-                                .and_then(|x| x.ext.as_ref())
-                                .map(|e| (e.folder_identity, e.access_read))
-                        })
-                        .unwrap_or((None, false));
+                    let expected = rt.x_team(|i| {
+                        i.tasks
+                            .get(t)
+                            .and_then(|x| x.ext.as_ref())
+                            .and_then(|e| e.folder_identity)
+                    });
                     let actual = super::task_scope::target_cwd(rt, &agent, &session)
                         .and_then(|cwd| super::task_scope::physical_identity(&cwd));
-                    expected.is_some() && expected == actual && (read_only || actual.is_some())
+                    expected.is_some() && expected == actual
                 }
             };
             let claim = |rt: &Arc<Runtime>| match &task {
@@ -339,7 +333,7 @@ impl Runtime {
                     return;
                 }
                 if !scope_matches(&rt) {
-                    mark(&rt, "uncertain", "target_scope_changed");
+                    mark(&rt, "undelivered", "target_scope_changed");
                     return;
                 }
                 if grant.as_ref().is_some_and(|g| !rt.grant_alive(g)) {
@@ -467,8 +461,14 @@ impl Runtime {
                         mark(&rt, "deadline", "not_sent");
                         return;
                     }
-                    if !scope_matches(&rt) || !still_wanted(&rt) {
-                        mark(&rt, "uncertain", "target_or_deadline_changed");
+                    if !scope_matches(&rt) {
+                        mark(&rt, "undelivered", "target_scope_changed");
+                        return;
+                    }
+                    if !still_wanted(&rt) {
+                        if deadline_elapsed(&rt) {
+                            mark(&rt, "deadline", "not_sent");
+                        }
                         return;
                     }
                     match rt.ext_prompt(

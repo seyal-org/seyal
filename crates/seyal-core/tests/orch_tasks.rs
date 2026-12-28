@@ -1320,3 +1320,6 @@ fn an_early_explicit_result_waits_for_the_exact_turn_before_verification() {
 mod cancellation;
 #[path = "orch_tasks/consent.rs"]
 mod consent;
+
+#[path = "orch_tasks/scope.rs"]
+mod scope;

@@ -277,16 +277,16 @@ impl Runtime {
                     "next": "agent.await {tasks:[task]} returns the existing task; no effect was repeated"}));
             }
         }
-        let scope = self.task_scope(&from, p)?;
+        let scope = self.task_scope(&from, &from_session, p)?;
         if scope.separate_worktree && scope.repo.is_none() {
             return Err(err(
                 "invalid_params",
                 "worktree:true requires an existing Git repository folder",
             ));
         }
-        let cross_folder = self.check_cross_folder(&from, p)?;
-        let cross_confirmed = cross_folder.confirmed;
-        let canonical_target = cross_folder.canonical_target;
+        let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
+        let cross_confirmed = cross_folder.confirmed();
+        let canonical_target = cross_folder.canonical_target.take();
         // The usage ledger's budget, before anything is taken or started.
         // A handover or delegation passed its own budget check before it got here.
         let budget = match shape {
@@ -340,6 +340,14 @@ impl Runtime {
         let started = std::cell::Cell::new(false);
         crate::pane_spawn::clear_started();
         let res = (|| -> CallResult {
+            if let Some(path) = scope.target_path.as_deref()
+                && super::task_scope::physical_identity(path) != scope.target_identity
+            {
+                return Err(err(
+                    "target_changed",
+                    "the approved task directory changed before launch",
+                ));
+            }
             let ctx = &p["context"];
             let packs_more = shape != Shape::Delegate && ctx["recap"] == true
                 || ctx["files"].as_array().is_some_and(|f| !f.is_empty())
@@ -359,7 +367,7 @@ impl Runtime {
             let waiting = !after.is_empty();
             // A delegation without a prompt only starts the child and records the task.
             let no_delivery = shape == Shape::Delegate && task_text.trim().is_empty();
-            let mut cwd = p["new"]["cwd"].as_str().map(String::from);
+            let mut cwd = canonical_target.clone();
             let mut placement = Value::Null;
             let mut thread_created = false;
             let (to, to_session, created) = match (
@@ -374,12 +382,11 @@ impl Runtime {
                                 x.child.clone(),
                                 x.child_session.clone(),
                                 x.parent.clone(),
-                                x.ext.as_ref().and_then(|e| e.cwd.clone()),
                                 x.ext.as_ref().is_some_and(|e| e.created),
                             )
                         })
                     });
-                    let Some((child, session, parent, c_cwd, c_created)) = found else {
+                    let Some((child, session, parent, c_created)) = found else {
                         return Err(err("not_found", format!("no task {t} to follow up")));
                     };
                     if parent != from {
@@ -396,7 +403,6 @@ impl Runtime {
                             ),
                         ));
                     }
-                    cwd = c_cwd;
                     thread_created = c_created;
                     (child, session, false)
                 }
@@ -408,10 +414,6 @@ impl Runtime {
                         ));
                     }
                     let s = self.x_session(to)?;
-                    cwd = self
-                        .get(&s)
-                        .ok()
-                        .and_then(|x| crate::runtime::state::verified_cwd(&x));
                     (to.to_string(), s, false)
                 }
                 (None, None, true) => {
@@ -419,8 +421,11 @@ impl Runtime {
                     sp["driver"] = json!(driver.label());
                     if let Some(canonical) = &canonical_target {
                         sp["cwd"] = json!(canonical);
+                        if sp["worktree"]["repo"].is_string() {
+                            sp["worktree"]["repo"] = json!(canonical);
+                        }
                     }
-                    if scope.separate_worktree {
+                    if scope.separate_worktree && sp["worktree"].is_null() {
                         sp["worktree"] = json!({"repo": scope.repo});
                     }
                     if !person_or_client {
@@ -453,10 +458,24 @@ impl Runtime {
                 }
             };
             if cwd.is_none() {
-                cwd = self
-                    .get(&to_session)
-                    .ok()
-                    .and_then(|session| crate::runtime::state::verified_cwd(&session));
+                cwd = super::task_scope::target_cwd(self, &to, &to_session);
+            }
+            let directory_identity = cwd
+                .as_deref()
+                .and_then(super::task_scope::physical_identity);
+            if !scope.separate_worktree
+                && scope.target_identity.is_some()
+                && (scope.target_identity != directory_identity
+                    || (!created
+                        && super::task_scope::target_cwd(self, &to, &to_session)
+                            .as_deref()
+                            .and_then(super::task_scope::physical_identity)
+                            != directory_identity))
+            {
+                return Err(err(
+                    "target_changed",
+                    "the target directory changed during task admission",
+                ));
             }
             let task_folder = cwd
                 .as_deref()
@@ -472,11 +491,6 @@ impl Runtime {
             let structured = self.is_acp(&to);
             let driver = if structured { "acp" } else { "pty" };
             let reply = if structured { "turn" } else { reply };
-            if structured
-                && let Some(path) = self.agent_places(&to, &to_session)["home"]["path"].as_str()
-            {
-                cwd = Some(path.to_owned());
-            }
             let run_id = self
                 .agents
                 .locked()
@@ -679,7 +693,8 @@ impl Runtime {
                 json!({"_pack": {"included": pack["included"], "excluded": pack["excluded"], "redacted": pack["redacted"]},
                 "task": id, "to": to, "run": to, "from": from, "created": created, "depth": depth,
             "driver": driver, "driver_note": driver_note,
-            "status": if waiting { "waiting" } else { "queued" }, "delivery": if waiting { "waiting" } else { "queued" },
+            "status": if waiting { "waiting" } else if no_delivery { "running" } else { "queued" },
+            "delivery": if waiting { "waiting" } else if no_delivery { "none" } else { "queued" },
             "placement": placement, "thread": thread_task, "after": after,
             "run_id": run_id, "shared_writer": shared_writer, "mixed_changes": mixed_changes,
             "warning": if mixed_changes { Some("this task shares a writable folder; results may contain mixed changes") }
@@ -698,6 +713,9 @@ impl Runtime {
             }
             v
         });
+        if res.is_ok() || started.get() || crate::pane_spawn::started() {
+            cross_folder.consume();
+        }
         if res.is_err() && !started.get() && !crate::pane_spawn::started() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
             self.x_team(|i| {
