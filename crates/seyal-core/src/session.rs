@@ -1475,7 +1475,7 @@ impl Session {
                 let _ = child.kill();
             }
         }
-        self.stop_engine();
+        self.stop_engine(false);
     }
 
     fn prepare_rejected(&self) {
@@ -1495,7 +1495,7 @@ impl Session {
                 let _ = child.kill();
             }
         }
-        self.stop_engine();
+        self.stop_engine(true);
         self.pty.locked().close_master();
     }
 
@@ -1529,10 +1529,12 @@ impl Session {
     ///
     /// It also lets go of a held start: every end of a session (rejected, terminated, dropped)
     /// passes here, so a reader never waits for a `release` that cannot come.
-    fn stop_engine(&self) {
+    fn stop_engine(&self, stop_reader: bool) {
         self.stop.store(true, std::sync::atomic::Ordering::SeqCst);
         self.input_control.stop();
-        self.reader_control.stop();
+        if stop_reader {
+            self.reader_control.stop();
+        }
         drop(self.held.locked().take());
         let _ = self.tx.try_send(Msg::Stop);
     }
@@ -1552,7 +1554,7 @@ impl Drop for Session {
         {
             self.terminate();
         } else {
-            self.stop_engine();
+            self.stop_engine(true);
         }
         // Closing the PTY ends the reader; the engine thread stops on Stop or channel close. A
         // reader that a descendant of the child keeps alive is detached after a bound, never
