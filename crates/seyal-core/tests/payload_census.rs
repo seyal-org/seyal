@@ -297,6 +297,10 @@ fn every_argumentless_read_action_reply_fits_its_class() {
 /// are not covered: they are bounded only by the reply class of their name, `control`, and a typed
 /// `too_large` when they pass it.)
 const CONTENT_ACTIONS: &[(&str, &str)] = &[
+    (
+        "agent.handover.preview",
+        "scrubbed qualified reply is clipped to 4096 UTF-8 bytes; destination and hand-off fields are bounded by the control frame",
+    ),
     // The request carries the content: bounded by the 64 KiB control frame (and, for the input
     // methods, by the 16 KiB message limit with `bulk.transfer` above it).
     ("session.send_text", "input message 16 KiB"),
