@@ -530,7 +530,7 @@ impl Runtime {
                                 return Err(Error::Permission(PermissionError::RunEnded));
                             }
                             runtime
-                                .while_granted(Some(&permit.token_id), || send())
+                                .while_granted(Some(&permit.token_id), &mut send)
                                 .ok_or(Error::Permission(PermissionError::RunEnded))?
                         } else {
                             send()

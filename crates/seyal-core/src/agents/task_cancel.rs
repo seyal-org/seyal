@@ -16,56 +16,6 @@ struct StopTarget {
     generation: Option<u64>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sampled_stop_target_cannot_interrupt_a_successor_in_the_same_session() {
-        let runtime = Runtime::new();
-        let started = runtime
-            .call(
-                "agent.start",
-                json!({"name":"same-session-cancel","kind":"shell",
-                    "argv":["/bin/sh","-c","echo ready; sleep 60"],"placement":"tab"}),
-            )
-            .unwrap();
-        let session = started["session"].as_str().unwrap().to_owned();
-        let target = {
-            let agents = runtime.agents.locked();
-            let agent = agents.get("same-session-cancel").unwrap();
-            StopTarget {
-                agent: agent.name.clone(),
-                session: agent.session.clone(),
-                run_id: agent.run.id.clone(),
-                generation: Some(agent.submission_generation),
-            }
-        };
-        runtime.agents.locked().get_mut("same-session-cancel").unwrap().run.id =
-            "successor-run".into();
-        let err = runtime
-            .interrupt_stop_target(
-                &target.agent,
-                &target.session,
-                &target.run_id,
-                target.generation,
-            )
-            .unwrap_err();
-        assert_eq!(err.code, "turn_replaced");
-        assert_eq!(
-            runtime.agents.locked().get("same-session-cancel").unwrap().session,
-            session,
-            "the successor still occupies the same session"
-        );
-        runtime
-            .call(
-                "agent.close",
-                json!({"agent":"same-session-cancel","confirm":true}),
-            )
-            .unwrap();
-    }
-}
-
 /// A claim made under the task lock. Clear it on all exits, including unwind.
 pub(super) struct CancelClaim<'a>(pub(super) &'a Runtime, pub(super) &'a str);
 
@@ -156,27 +106,24 @@ impl Runtime {
             generation: child_generation,
         });
         let (mut order, mut left): (Vec<Value>, Vec<Value>) = (vec![], vec![]);
-        let task_ownership = |rt: &Runtime, session: &str, is_child: bool| {
-            rt.x_team(|i| {
-                let (mut mine, mut others) = (vec![], vec![]);
-                for (task_id, task) in i
-                    .tasks
-                    .iter()
-                    .filter(|(_, task)| task.child_session == session && !is_terminal(&task.status))
-                {
-                    if task_id == id || (!is_child && subtree.contains(&task.parent_session)) {
-                        mine.push(task_id.clone());
-                    } else {
-                        let occupies_worker = !matches!(
-                            task.status.as_str(),
-                            "queued" | "waiting" | "reserving"
-                        );
-                        others.push((task_id.clone(), task.parent.clone(), occupies_worker));
+        let task_ownership =
+            |rt: &Runtime, session: &str, is_child: bool| {
+                rt.x_team(|i| {
+                    let (mut mine, mut others) = (vec![], vec![]);
+                    for (task_id, task) in i.tasks.iter().filter(|(_, task)| {
+                        task.child_session == session && !is_terminal(&task.status)
+                    }) {
+                        if task_id == id || (!is_child && subtree.contains(&task.parent_session)) {
+                            mine.push(task_id.clone());
+                        } else {
+                            let occupies_worker =
+                                !matches!(task.status.as_str(), "queued" | "waiting" | "reserving");
+                            others.push((task_id.clone(), task.parent.clone(), occupies_worker));
+                        }
                     }
-                }
-                (mine, others)
-            })
-        };
+                    (mine, others)
+                })
+            };
         for target in agents {
             let StopTarget {
                 agent,
@@ -348,5 +295,65 @@ impl Runtime {
             "status": self.shown_status(id),
             "note": "requested means the agent was asked to stop; confirmed means the same agent became idle or ended"}),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sampled_stop_target_cannot_interrupt_a_successor_in_the_same_session() {
+        let runtime = Runtime::new();
+        let started = runtime
+            .call(
+                "agent.start",
+                json!({"name":"same-session-cancel","kind":"shell",
+                    "argv":["/bin/sh","-c","echo ready; sleep 60"],"placement":"tab"}),
+            )
+            .unwrap();
+        let session = started["session"].as_str().unwrap().to_owned();
+        let target = {
+            let agents = runtime.agents.locked();
+            let agent = agents.get("same-session-cancel").unwrap();
+            StopTarget {
+                agent: agent.name.clone(),
+                session: agent.session.clone(),
+                run_id: agent.run.id.clone(),
+                generation: Some(agent.submission_generation),
+            }
+        };
+        runtime
+            .agents
+            .locked()
+            .get_mut("same-session-cancel")
+            .unwrap()
+            .run
+            .id = "successor-run".into();
+        let err = runtime
+            .interrupt_stop_target(
+                &target.agent,
+                &target.session,
+                &target.run_id,
+                target.generation,
+            )
+            .unwrap_err();
+        assert_eq!(err.code, "turn_replaced");
+        assert_eq!(
+            runtime
+                .agents
+                .locked()
+                .get("same-session-cancel")
+                .unwrap()
+                .session,
+            session,
+            "the successor still occupies the same session"
+        );
+        runtime
+            .call(
+                "agent.close",
+                json!({"agent":"same-session-cancel","confirm":true}),
+            )
+            .unwrap();
     }
 }

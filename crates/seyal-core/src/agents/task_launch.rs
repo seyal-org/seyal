@@ -15,8 +15,7 @@ impl Runtime {
             let Some(task) = team.tasks.get_mut(id) else {
                 return false;
             };
-            if task.status != "reserving"
-                || task.ext.as_ref().is_none_or(|ext| ext.launch_claimed)
+            if task.status != "reserving" || task.ext.as_ref().is_none_or(|ext| ext.launch_claimed)
             {
                 return false;
             }
@@ -48,11 +47,16 @@ impl Runtime {
     /// A cancellation during launch remains held until the launcher proves no child survived.
     pub(super) fn settle_cancelled_launch(&self, id: &str) -> bool {
         let prior = self.x_team(|team| {
-            let Some(task) = team.tasks.get_mut(id).filter(|task| task.status == "cancelled") else {
-                return None;
-            };
+            let task = team
+                .tasks
+                .get_mut(id)
+                .filter(|task| task.status == "cancelled")?;
             let prior = task.ext.as_ref().map(|ext| {
-                (task.delivery.clone(), ext.admission_pending, ext.writer_held)
+                (
+                    task.delivery.clone(),
+                    ext.admission_pending,
+                    ext.writer_held,
+                )
             })?;
             task.delivery = "not_sent".into();
             if let Some(ext) = task.ext.as_mut() {
@@ -68,7 +72,10 @@ impl Runtime {
             return true;
         }
         self.x_team(|team| {
-            if let Some(task) = team.tasks.get_mut(id).filter(|task| task.status == "cancelled")
+            if let Some(task) = team
+                .tasks
+                .get_mut(id)
+                .filter(|task| task.status == "cancelled")
                 && let Some(ext) = task.ext.as_mut()
                 && !ext.admission_pending
                 && ext.writer_held == Some(false)
@@ -122,7 +129,10 @@ impl Runtime {
         });
         if changed {
             self.persist_task(id);
-            self.emit("agent.task_suspended", json!({"task": id, "reason": "teamwork_off"}));
+            self.emit(
+                "agent.task_suspended",
+                json!({"task": id, "reason": "teamwork_off"}),
+            );
         }
     }
 

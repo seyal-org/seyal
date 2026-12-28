@@ -699,8 +699,7 @@ impl Runtime {
             }
             self.x_team(|i| {
                 if let Some(t) = i.tasks.get_mut(&id).filter(|t| {
-                    t.status == "reserving"
-                        && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                    t.status == "reserving" && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
                 }) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
@@ -785,8 +784,7 @@ impl Runtime {
                     return Some(c);
                 }
                 if let Some(t) = i.tasks.get_mut(&id).filter(|t| {
-                    t.status == "reserving"
-                        && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                    t.status == "reserving" && t.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
                 }) {
                     t.child = to.clone();
                     t.child_session = to_session.clone();
@@ -963,13 +961,10 @@ impl Runtime {
         if res.is_err() && !started.get() && !crate::pane_spawn::started() {
             // Nothing was sent: give the place back, and a person's yes that was spent for it.
             self.x_team(|i| {
-                if i.tasks
-                    .get(&id)
-                    .is_some_and(|task| {
-                        task.status == "reserving"
-                            && task.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
-                    })
-                {
+                if i.tasks.get(&id).is_some_and(|task| {
+                    task.status == "reserving"
+                        && task.ext.as_ref().is_some_and(|ext| ext.launch_claimed)
+                }) {
                     i.tasks.remove(&id);
                 }
             });
@@ -1000,8 +995,7 @@ impl Runtime {
             self.persist_task(&id);
         }
         if res.is_err()
-            && ((!started.get() && !crate::pane_spawn::started())
-                || cancel_cleanup_confirmed.get())
+            && ((!started.get() && !crate::pane_spawn::started()) || cancel_cleanup_confirmed.get())
         {
             self.settle_cancelled_launch(&id);
         }
