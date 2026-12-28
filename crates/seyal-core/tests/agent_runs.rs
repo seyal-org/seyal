@@ -28,6 +28,45 @@ fn start(rt: &Arc<Runtime>, name: &str, parent: Option<&str>) -> Value {
 }
 
 #[test]
+fn large_export_pages_are_snapshot_bound_and_stale_after_run_changes() {
+    let rt = Runtime::new();
+    let run = start(&rt, "paged", None);
+    let id = run["run_id"].as_str().unwrap();
+    start(&rt, "paged-child", Some("paged"));
+    let first = call(
+        &rt,
+        "run.export",
+        json!({"run_id":id,"tree":true,"limit":1}),
+    );
+    assert_eq!(first["partial"], true, "{first}");
+    assert_eq!(first["runs"][0]["events"].as_array().unwrap().len(), 1);
+    let cursor = first["next"].clone();
+    let second = call(
+        &rt,
+        "run.export",
+        json!({"run_id":id,"tree":true,"limit":1,"cursor":cursor}),
+    );
+    assert_eq!(second["snapshot"], first["snapshot"]);
+    assert_eq!(second["runs"][0]["events"].as_array().unwrap().len(), 1);
+    assert!(
+        second["next"].is_object(),
+        "fixture must retain another page: {second}"
+    );
+    call(
+        &rt,
+        "agent.close",
+        json!({"agent":"paged-child","confirm":true}),
+    );
+    let stale = rt
+        .call(
+            "run.export",
+            json!({"run_id":id,"limit":1,"cursor":second["next"]}),
+        )
+        .unwrap_err();
+    assert_eq!(stale.code, "stale");
+}
+
+#[test]
 fn a_run_is_assigned_before_launch_survives_rename_and_never_follows_a_reused_name() {
     let rt = Runtime::new();
     let first = start(&rt, "first", None);

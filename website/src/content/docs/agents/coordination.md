@@ -145,7 +145,7 @@ seyal --ctl run.export '{"run_id":"<run-id>","tree":true,"format":"markdown"}'
 
 A live session is distinct from a settled turn. A closed run can have unfinished work. After a restart, a run that lost its process reads `orphaned`. Check the checkout and the task receipt before deciding whether to start new work. History never resends a prompt. `stalled` flags a quiet working session after `runs.quiet_secs` (900 by default). It doesn’t stop the program.
 
-The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. If a tree is too large for a single response, export the runs individually or page their timelines.
+The timeline keeps up to 256 events and 128 KiB per run. Pass the response’s `next` value as `after` for the next page. A `gap` means older events have been discarded. Export uses only recorded data. Choose `format:"json"` for structured output. Large exports return one run and a bounded event page with `partial`, `snapshot`, and `next`; repeat with that cursor and the same tree selection. A `stale` response means a run changed during export, so restart without a cursor. `limit` requests paged output even when the export would fit in one response.
 
 ### Choose what to keep
 
