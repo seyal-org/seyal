@@ -179,6 +179,7 @@ impl Runtime {
             BareDelivery(weak.clone())
         });
         let grant = Self::grant_token();
+        let teamwork_epoch = self.teamwork_epoch();
         let (agent, session, text) = (agent.to_string(), session.to_string(), text.to_string());
         self.life.spawn("seyal-handover", move |life| {
             let _bare_delivery = bare_delivery;
@@ -214,7 +215,8 @@ impl Runtime {
                 None => true,
                 Some(t) => rt.x_team(|i| {
                     i.tasks.get(t).is_some_and(|x| {
-                        !super::task::is_terminal(&x.status)
+                        matches!(x.status.as_str(), "queued" | "running")
+                            && (x.status != "running" || x.delivery == "delivering")
                             && !x
                                 .ext
                                 .as_ref()
@@ -327,7 +329,10 @@ impl Runtime {
                 if !still_wanted(&rt) {
                     return;
                 }
-                if task.is_some() && rt.pack_state("teamwork") == crate::packs::PackState::Off {
+                if task.is_some()
+                    && (rt.pack_state("teamwork") == crate::packs::PackState::Off
+                        || rt.teamwork_epoch() != teamwork_epoch)
+                {
                     if let Some(t) = &task {
                         rt.suspend_task(t);
                     }
@@ -397,7 +402,10 @@ impl Runtime {
                     if !claim(&rt) {
                         return;
                     }
-                    if task.is_some() && rt.pack_state("teamwork") == crate::packs::PackState::Off {
+                    if task.is_some()
+                        && (rt.pack_state("teamwork") == crate::packs::PackState::Off
+                            || rt.teamwork_epoch() != teamwork_epoch)
+                    {
                         if let Some(t) = &task {
                             rt.suspend_task_not_sent(t);
                         }
@@ -487,6 +495,15 @@ impl Runtime {
                         })
                     });
                     let prompt = json!({"agent": agent, "text": text});
+                    if task.is_some()
+                        && (rt.pack_state("teamwork") == crate::packs::PackState::Off
+                            || rt.teamwork_epoch() != teamwork_epoch)
+                    {
+                        if let Some(t) = &task {
+                            rt.suspend_task_not_sent(t);
+                        }
+                        return;
+                    }
                     let sent = if let Some(task_id) = correlate_task {
                         rt.ext_task_prompt(prompt, Some(&session), true, grant.as_deref(), task_id)
                     } else {
