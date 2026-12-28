@@ -317,7 +317,7 @@ impl Runtime {
                 ));
             }
         }
-        let scope = self.task_scope(&from, &from_session, p)?;
+        let mut scope = self.task_scope(&from, &from_session, p)?;
         let expected_target_identity = if p["expected_target_identity"].is_null() {
             None
         } else {
@@ -349,13 +349,14 @@ impl Runtime {
                 "the selected task directory changed after confirmation",
             ));
         }
+        let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
+        self.resolve_task_repo(p, &mut scope)?;
         if scope.separate_worktree && scope.repo.is_none() {
             return Err(err(
                 "invalid_params",
                 "worktree:true requires an existing Git repository folder",
             ));
         }
-        let mut cross_folder = self.check_cross_folder(&from, &from_session, p, &scope)?;
         let cross_confirmed = cross_folder.confirmed();
         let canonical_target = cross_folder.canonical_target.take();
         let ctx = &p["context"];

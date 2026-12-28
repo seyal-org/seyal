@@ -351,14 +351,35 @@ impl Runtime {
     fn export_page(&self, args: Export, rows: Vec<Record>, quiet: u64, format: &str) -> CallResult {
         let tree = args.tree.unwrap_or(false);
         let root_run_id = args.run_id.clone();
-        let snapshot_input = format!(
-            "{format}\n{tree}\n{root_run_id}\n{}",
-            rows.iter()
-                .map(|row| format!("{}:{}:{}", row.run_id, row.revision, row.dropped_events))
-                .collect::<Vec<_>>()
-                .join("\n")
-        );
-        let snapshot = crate::work::util::sha256_hex(snapshot_input.as_bytes());
+        let redactions = self.redactions();
+        let projections = rows
+            .iter()
+            .map(|row| {
+                let mut projection = self.redact_value(&row.view(quiet));
+                // These fields depend only on the wall clock and can change between pages
+                // without any run mutation. Keep paged exports stable across that boundary.
+                if let Some(fields) = projection.as_object_mut() {
+                    fields.remove("turn_elapsed_ms");
+                    fields.remove("stalled");
+                }
+                projection
+            })
+            .collect::<Vec<_>>();
+        let snapshot_input = json!({
+            "format":format,
+            "tree":tree,
+            "root_run_id":root_run_id,
+            "redactions":redactions,
+            "rows":rows.iter().zip(&projections).map(|(row, projection)| json!({
+                "run_id":row.run_id,
+                "revision":row.revision,
+                "dropped_events":row.dropped_events,
+                "projection":projection
+            })).collect::<Vec<_>>()
+        });
+        let snapshot_bytes = serde_json::to_vec(&snapshot_input)
+            .map_err(|_| err("internal", "run export snapshot could not be encoded"))?;
+        let snapshot = crate::work::util::sha256_hex(&snapshot_bytes);
         let (start_run, after) = if let Some(cursor) = &args.cursor {
             require_id(&cursor.run_id)?;
             if cursor.snapshot != snapshot
@@ -387,7 +408,7 @@ impl Runtime {
             .front()
             .map(|event| event.seq)
             .unwrap_or_else(|| row.dropped_events.saturating_add(1));
-        let mut detail = self.redact_value(&row.view(quiet));
+        let mut detail = projections[start_run].clone();
         let mut events = Vec::new();
         let limit = args.limit.unwrap_or(50).clamp(1, 128);
         for event in row

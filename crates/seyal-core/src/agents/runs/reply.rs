@@ -103,7 +103,11 @@ impl Runtime {
         });
         let text = reply
             .filter(|event| event.data["text_retained"] == true)
-            .and_then(|event| event.data["text"].as_str().map(str::to_owned));
+            .and_then(|event| event.data["text"].as_str())
+            .map(|text| {
+                let scrubbed = self.scrub_text(text);
+                crate::platform::clip(&scrubbed, crate::agents_api::REPLY_MAX)
+            });
         Ok(RetainedReply {
             generation: Some(generation),
             settled: turn_settled,

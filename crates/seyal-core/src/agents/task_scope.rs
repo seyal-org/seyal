@@ -134,20 +134,8 @@ impl Runtime {
                     return Err(err("invalid_params", "task folders must be absolute paths"));
                 }
             }
-            let cwd = p["new"]["cwd"].as_str();
-            let repo = p["new"]["worktree"]["repo"].as_str();
-            if let (Some(cwd), Some(repo)) = (cwd, repo) {
-                let directory = |s: &str| std::path::Path::new(s).canonicalize().ok();
-                let owner = |s: &str| directory(s).and_then(|d| crate::vcs::root_of(&d).ok());
-                if directory(cwd) != directory(repo)
-                    && (owner(cwd).is_none() || owner(cwd) != owner(repo))
-                {
-                    return Err(err(
-                        "invalid_params",
-                        "cwd and worktree.repo must select the same repository",
-                    ));
-                }
-            }
+            let cwd = requested["cwd"].as_str();
+            let repo = requested["worktree"]["repo"].as_str();
             // Use the source session even if this is an ordinary shell without a registered agent.
             // Worktree creation resolves an explicit repo before cwd. Admission must agree.
             repo.or(cwd).map(str::to_owned).or_else(|| {
@@ -183,10 +171,7 @@ impl Runtime {
         if !canonical.is_dir() {
             return Err(err("invalid_params", "task folder must be a directory"));
         }
-        let repo = crate::vcs::root_of(&canonical)
-            .ok()
-            .map(|path| path.canonicalize().unwrap_or(path));
-        let folder = repo.as_ref().unwrap_or(&canonical).display().to_string();
+        let folder = canonical.display().to_string();
         Ok(TaskScope {
             folder: Some(folder),
             target_identity: Some(
@@ -195,11 +180,45 @@ impl Runtime {
                 })?,
             ),
             target_path: Some(canonical.display().to_string()),
-            repo: repo.map(|path| path.display().to_string()),
+            repo: None,
             read_only: access == "read",
             separate_worktree,
             share: p["share"] == true,
         })
+    }
+
+    /// Resolve Git roots only after `check_cross_folder` has established that the selected
+    /// destination is in the caller's run scope or the person has approved the hand-off.
+    pub(super) fn resolve_task_repo(
+        &self,
+        p: &Value,
+        scope: &mut TaskScope,
+    ) -> Result<(), crate::proto::ErrorBody> {
+        let root = |path: &str| {
+            let canonical = std::path::Path::new(path).canonicalize().ok()?;
+            crate::vcs::root_of(&canonical)
+                .ok()
+                .map(|root| root.canonicalize().unwrap_or(root))
+        };
+        if let (Some(cwd), Some(repo)) = (
+            p["new"]["cwd"].as_str(),
+            p["new"]["worktree"]["repo"].as_str(),
+        ) {
+            let cwd_root = root(cwd);
+            let repo_root = root(repo);
+            if cwd_root.is_none() || cwd_root != repo_root {
+                return Err(err(
+                    "invalid_params",
+                    "cwd and worktree.repo must select the same repository",
+                ));
+            }
+        }
+        let repo = scope.target_path.as_deref().and_then(root);
+        scope.repo = repo.as_ref().map(|path| path.display().to_string());
+        if let Some(repo) = repo {
+            scope.folder = Some(repo.display().to_string());
+        }
+        Ok(())
     }
 
     fn outside_run_folders(&self, from: &str, from_session: &str, requested: &str) -> bool {
@@ -332,5 +351,24 @@ mod tests {
         let before = with_caller(Some(first), || task_request_scope("lead", "old-session"));
         let after = with_caller(Some(changed), || task_request_scope("lead", "new-session"));
         assert_eq!(before, after);
+    }
+
+    #[test]
+    fn scope_capture_defers_git_root_until_the_authorized_resolution_step() {
+        let rt = Runtime::new();
+        let cwd = std::env::current_dir().unwrap();
+        let params = json!({"new":{"cwd":cwd},"access":"read"});
+        let mut scope = rt.task_scope("", "", &params).unwrap();
+        let canonical = cwd.canonicalize().unwrap();
+        assert_eq!(scope.repo, None);
+        assert_eq!(scope.folder.as_deref(), canonical.to_str());
+        assert_eq!(
+            scope.target_identity,
+            physical_identity(canonical.to_str().unwrap())
+        );
+
+        rt.resolve_task_repo(&params, &mut scope).unwrap();
+        assert!(scope.repo.is_some());
+        assert_eq!(scope.folder, scope.repo);
     }
 }

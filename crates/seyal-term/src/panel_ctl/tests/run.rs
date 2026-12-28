@@ -78,6 +78,7 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
     app.panels.run_view_generation = 4;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-live".into(),
+        session: "session-a".into(),
         agent: "worker".into(),
         pane: Some("p-run".into()),
         disposition: "live".into(),
@@ -101,13 +102,13 @@ fn run_update_refreshes_now_and_tasks_without_changing_view() {
     app.run_io_finished(super::RunIoReply {
         ticket,
         result: json!({"run":{
-            "run_id":"run-live","agent":"worker","disposition":"live",
+            "run_id":"run-live","session":"session-a","agent":"worker","disposition":"live",
             "pane":"p-run",
             "state":"working","source":"observed","turns":1,"tools":2,
             "task_count":1,"tasks":{"t9":{"status":"running","delivery":"pending","source":"hook"}}
         },"agent":null,"requests":{"items":[
-            {"id":"req-for-run","status":"pending","return_pane":"p-run","title":"Approve write","kind":"permission"},
-            {"id":"req-other","status":"pending","return_pane":"p-other","title":"Other","kind":"permission"}
+            {"id":"req-for-run","status":"pending","agent":"worker","session":"session-a","return_pane":"p-run","title":"Approve write","kind":"permission"},
+            {"id":"req-other","status":"pending","agent":"worker","session":"old-session","return_pane":"p-run","title":"Other","kind":"permission"}
         ]}}),
     });
     let run = app.panels.run_evidence.as_ref().unwrap();
@@ -295,7 +296,7 @@ fn live_timeline_refresh_follows_only_the_live_edge_and_marks_older_views() {
 }
 
 #[test]
-fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
+fn focusing_an_agent_keeps_the_physical_ticket_until_the_worker_finishes() {
     let mut app = sidebar_app();
     app.panels.run_view_generation = 9;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
@@ -317,11 +318,12 @@ fn focusing_an_agent_clears_run_detail_and_drops_queued_reply() {
     app.panels.run_io_tickets.insert(ticket.id);
     app.after_action("agent.focus", &json!({"focused":true}));
     assert!(app.panels.run_evidence.is_none());
-    assert!(app.panels.run_io_tickets.is_empty());
+    assert!(app.panels.run_io_tickets.contains(&ticket.id));
     app.run_io_finished(super::RunIoReply {
         ticket,
         result: json!({"run":{"run_id":"run-a"}}),
     });
+    assert!(app.panels.run_io_tickets.is_empty());
     assert!(app.panels.run_evidence.is_none());
 }
 
@@ -474,6 +476,7 @@ fn run_approval_opens_only_the_matching_pending_pane_request() {
     app.panels.run_view_generation = 13;
     app.panels.run_evidence = Some(crate::app::panels::RunEvidence {
         run_id: "run-approval".into(),
+        session: "session-approval".into(),
         agent: "worker".into(),
         disposition: "live".into(),
         pane: Some("pane-1".into()),
@@ -503,8 +506,8 @@ fn run_approval_opens_only_the_matching_pending_pane_request() {
     app.run_io_finished(super::RunIoReply {
         ticket,
         result: json!({"items":[
-            {"id":"request-elsewhere","status":"pending","return_pane":"pane-2"},
-            {"id":"request-1","status":"pending","return_pane":"pane-1","title":"Allow file write"}
+            {"id":"request-elsewhere","status":"pending","agent":"worker","session":"old-session","return_pane":"pane-1"},
+            {"id":"request-1","status":"pending","agent":"worker","session":"session-approval","return_pane":"pane-1","title":"Allow file write"}
         ]}),
     });
     assert_eq!(app.pending_requests[0]["id"], "request-1");

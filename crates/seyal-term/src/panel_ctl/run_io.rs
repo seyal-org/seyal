@@ -57,7 +57,12 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
                 );
                 let agent = if *live {
                     let name = run["agent"].as_str().unwrap_or("");
-                    call(&mut conn, "agent.get", json!({"agent":name}))
+                    let agent = call(&mut conn, "agent.get", json!({"agent":name}));
+                    if exact_agent_for_run(&run, &agent) {
+                        agent
+                    } else {
+                        Value::Null
+                    }
                 } else {
                     Value::Null
                 };
@@ -75,7 +80,7 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
                 json!({"run":run})
             } else {
                 let agent = call(&mut conn, "agent.get", json!({"agent":run["agent"]}));
-                let exact = agent["run_id"] == run["run_id"] && agent["session"] == run["session"];
+                let exact = exact_agent_for_run(&run, &agent);
                 let requests = call(
                     &mut conn,
                     "request.list",
@@ -165,4 +170,35 @@ pub(super) fn perform(rt: &crate::app::backend::Backend, ticket: RunIoTicket) ->
         RunIoOperation::PrunePreview => call(&mut conn, "run.prune", json!({"run_id":run_id})),
     };
     RunIoReply { ticket, result }
+}
+
+fn exact_agent_for_run(run: &Value, agent: &Value) -> bool {
+    run["run_id"]
+        .as_str()
+        .is_some_and(|id| agent["run_id"] == id)
+        && run["session"]
+            .as_str()
+            .is_some_and(|session| agent["session"] == session)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn open_update_accept_only_exact_live_run_session_pairs() {
+        let run = json!({"run_id":"run-a","session":"session-a"});
+        assert!(exact_agent_for_run(
+            &run,
+            &json!({"run_id":"run-a","session":"session-a"})
+        ));
+        assert!(!exact_agent_for_run(
+            &run,
+            &json!({"run_id":"run-b","session":"session-a"})
+        ));
+        assert!(!exact_agent_for_run(
+            &run,
+            &json!({"run_id":"run-a","session":"session-b"})
+        ));
+    }
 }
