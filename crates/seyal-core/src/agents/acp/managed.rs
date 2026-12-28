@@ -751,6 +751,7 @@ impl Runtime {
         &self,
         name: &str,
         expected: Option<&str>,
+        expected_run: Option<&str>,
         generation: Option<u64>,
     ) -> CallResult {
         let (run, session) = {
@@ -760,6 +761,9 @@ impl Runtime {
                 .ok_or_else(|| err("not_found", format!("no agent {name}")))?;
             if expected.is_some_and(|s| s != a.session) {
                 return Err(err("agent_replaced", "agent session changed"));
+            }
+            if expected_run.is_some_and(|run| run != a.run.id) {
+                return Err(err("turn_replaced", "the worker run is no longer current"));
             }
             (a.run.id.clone(), a.session.clone())
         };

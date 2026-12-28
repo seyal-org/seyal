@@ -138,7 +138,7 @@ impl crate::runtime::Runtime {
         &self,
         root: &str,
         root_session: &str,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<(String, String, String, u64)> {
         let a = self.agents.locked();
         if a.get(root)
             .is_none_or(|agent| agent.session != root_session)
@@ -153,7 +153,15 @@ impl crate::runtime::Runtime {
                 .filter(|x| x.parent.as_deref() == Some(n.as_str()))
             {
                 if out.len() < 64 {
-                    out.push((d + 1, (k.name.clone(), k.session.clone())));
+                    out.push((
+                        d + 1,
+                        (
+                            k.name.clone(),
+                            k.session.clone(),
+                            k.run.id.clone(),
+                            k.submission_generation,
+                        ),
+                    ));
                     stack.push((k.name.clone(), d + 1));
                 }
             }
