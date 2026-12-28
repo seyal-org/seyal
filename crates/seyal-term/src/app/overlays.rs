@@ -16,6 +16,7 @@ impl App {
             self.palette_closed();
         }
         let next = self.cx_leaving(next);
+        self.lit_list = Default::default();
         if next != Overlay::Confirm {
             self.confirm_arrived = None;
         }

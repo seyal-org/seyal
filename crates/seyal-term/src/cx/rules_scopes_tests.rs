@@ -25,15 +25,15 @@ fn in_contexts() -> App {
 }
 
 #[test]
-fn a_context_typed_exactly_is_lit_and_part_of_a_name_lights_none() {
+fn a_context_typed_exactly_is_lit_first_and_part_of_a_name_searches() {
     let mut app = in_contexts();
     typing(&mut app, "prod");
     assert_eq!(lit(&app).as_deref(), Some("prod"), "{:?}", titles(&app));
     let mut app = in_contexts();
     typing(&mut app, "pro");
-    assert_eq!(lit(&app), None, "{:?}", titles(&app));
+    assert_eq!(lit(&app).as_deref(), Some("prod-eu"), "{:?}", titles(&app));
     key(&mut app, NamedKey::Enter);
-    assert_eq!(pills(&app).len(), 1, "nothing was opened");
+    assert_eq!(pills(&app).len(), 2, "the first match is opened");
 }
 
 #[test]

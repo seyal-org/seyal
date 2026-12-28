@@ -98,6 +98,28 @@ impl Moved {
     }
 }
 
+/// The lit row of a list that reads it from what is live (Sessions, the inbox): what it was
+/// when the person last acted, or when a frame last looked.
+#[derive(Default)]
+pub(crate) struct Watched {
+    last: Option<String>,
+    pub(crate) moved: Moved,
+}
+
+impl Watched {
+    /// What is lit now, with nothing done by the person since the last look.
+    pub(crate) fn look(&mut self, now: Option<String>) {
+        self.moved.by_itself(self.last.as_ref(), now.as_ref());
+        self.last = now;
+    }
+
+    /// What is lit now is where the person's key or pointer put it.
+    pub(crate) fn mine(&mut self, now: Option<String>) {
+        self.last = now;
+        self.moved.by_person();
+    }
+}
+
 /// When each thing now drawn was first drawn.
 pub(crate) struct Drawn<K>(RefCell<Vec<(K, Instant)>>);
 

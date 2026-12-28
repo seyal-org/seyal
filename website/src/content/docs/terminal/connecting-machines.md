@@ -83,7 +83,7 @@ Type a word on its own, in Quick Connect or in the command palette, then press *
 | Words | Pill | What you can do | Availability |
 |---|---|---|---|
 | `ssh`, `host` | SSH | Search saved hosts, type an address, or find a command about hosts and keys. **Tab** on a host lists its actions | **Not in release 2026.12.16** |
-| `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster | **Not in release 2026.12.16** |
+| `k8s`, `kube`, `kubectl` | Kubernetes | Pick a context, then a namespace: **Open Shell** or **Pods…**. Only **Pods…** asks the cluster. Part of a context's name searches the list and **Return** opens the first match; a name typed exactly is always first. A namespace that is not listed opens as you typed it | **Not in release 2026.12.16** |
 | `forward`, `fwd` | Forward | Pick a host, then a port. Turn a saved forward on or off, or start a new one from a port | **Not in release 2026.12.16** |
 
 A pasted `ssh staging-web` makes no pill: it runs as pasted. (**Not in release 2026.12.16**)

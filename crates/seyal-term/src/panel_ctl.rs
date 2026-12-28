@@ -1122,6 +1122,9 @@ impl App {
         self.pending_action = None;
         self.param_fields.clear();
         self.palette_presets = self.preset_rows();
+        // The person's own opening: what the rows before it were is nothing to compare with.
+        self.scopes.listed = String::from("\n");
+        self.cx.quick.moved.by_person();
         self.refilter();
     }
 

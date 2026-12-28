@@ -71,6 +71,7 @@ impl App {
             last_typed_at: None,
             typed_before: None,
             confirm_arrived: None,
+            lit_list: Default::default(),
             paste_summary: None,
             paste_focus: request_layout::Target::NotNow,
             event_seq: 0,
