@@ -101,27 +101,32 @@ impl Runtime {
                 }
                 if team.tasks.iter().any(|(id, task)| {
                     !is_terminal(&task.status)
+                        || task.status == "suspended"
                         || task.ext.as_ref().is_some_and(|ext| {
                             ext.admission_pending || super::task_table::writer_held(id, task)
                         })
                 }) {
                     return Err("active or unresolved Teamwork tasks must settle before erasure".to_owned());
                 }
-                team.task_erase_in_progress = true;
                 let mut receipts = team.request_receipts.clone();
-                let mut task_ids = team.tasks.keys().cloned().collect::<Vec<_>>();
-                for row in Self::request_tombstones(&file).into_values() {
+                for row in Self::request_tombstones(&file)
+                    .map_err(|detail| detail)?
+                    .into_values()
+                {
                     if let Some((key, receipt)) = Self::receipt_from_record(&row) {
-                        task_ids.push(receipt.task_id.clone());
                         receipts.entry(key).or_insert(receipt);
                     }
                 }
                 for receipt in receipts.values_mut() {
                     receipt.erased = true;
                 }
-                Ok((receipts, task_ids))
+                if receipts.len() > MAX_REQUEST_RECEIPTS {
+                    return Err("task request receipt capacity exceeded".into());
+                }
+                team.task_erase_in_progress = true;
+                Ok(receipts)
             }).map_err(|detail| TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some(detail)))?;
-            let (receipts, task_ids) = staged;
+            let receipts = staged;
             let body = receipts.iter().map(|(key, receipt)| format!("{}\n", json!({
                 "kind":"request_tombstone",
                 "key":key,
@@ -130,12 +135,12 @@ impl Runtime {
                 "outcome":receipt.outcome,
                 "erased":true
             }))).collect::<String>();
-            let write_result = crate::private::write_durable(&file, body.as_bytes()).map_err(|e| {
-                TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some(e.to_string()))
-            }).and_then(|_| {
-                let bytes = crate::private::read_bounded(&file, MAX_TASK_FILE).map_err(|e| {
-                    TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some(e.to_string()))
-                })?;
+            let (write_result, keep_fence) = match crate::private::write_durable(&file, body.as_bytes()) {
+                Ok(()) => {
+                    let verify = (|| {
+                        let bytes = crate::private::read_bounded(&file, MAX_TASK_FILE).map_err(|e| {
+                            TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some(e.to_string()))
+                        })?;
                 let rows = String::from_utf8_lossy(&bytes).lines()
                     .map(serde_json::from_str::<Value>)
                     .collect::<Result<Vec<_>, _>>()
@@ -145,38 +150,23 @@ impl Runtime {
                     return Err(TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some("durable tombstone verification failed".into())));
                 }
                 Ok(())
-            });
+                    })();
+                    (verify, true)
+                }
+                Err(error) => {
+                    let keep_fence = crate::private::written_not_durable(&error);
+                    (Err(TaskStoreError::new(TaskStoreOperation::EraseTaskBodies, Some(error.to_string()))), keep_fence)
+                }
+            };
             if let Err(error) = write_result {
-                self.x_team(|team| team.task_erase_in_progress = false);
+                if !keep_fence {
+                    self.x_team(|team| team.task_erase_in_progress = false);
+                }
                 return Err(error);
             }
             self.x_team(|team| {
-                for id in &task_ids {
-                    if let Some(task) = team.tasks.get_mut(id) {
-                        task.summary.clear();
-                        task.result = None;
-                        if let Some(ext) = task.ext.as_mut() {
-                            ext.body_erased = true;
-                            ext.request_id = None;
-                            ext.request_fingerprint = None;
-                            ext.request_scope = None;
-                            ext.requested_target = None;
-                            ext.thread = None;
-                            ext.after.clear();
-                            ext.reply.clear();
-                            ext.close.clear();
-                            ext.verify = None;
-                            ext.verify_grant = None;
-                            ext.verify_caller = None;
-                            ext.verify_source = None;
-                            ext.verified = None;
-                            ext.text.clear();
-                            ext.cwd = None;
-                            ext.inferred = None;
-                        }
-                    }
-                }
                 team.request_receipts = receipts;
+                team.tasks.clear();
                 team.task_erase_in_progress = false;
             });
             Ok(())
@@ -208,44 +198,69 @@ impl Runtime {
     fn insert_tombstone(
         receipts: &mut std::collections::BTreeMap<String, Value>,
         row: Value,
-    ) {
+    ) -> Result<(), String> {
         let Some(key) = row["key"].as_str() else {
-            return;
+            return Err("request receipt has no key".into());
         };
+        if let Some(previous) = receipts.get(key)
+            && (previous["fingerprint"] != row["fingerprint"] || previous["task_id"] != row["task_id"])
+        {
+            return Err("request receipt key has conflicting durable identities".into());
+        }
         receipts.insert(key.to_owned(), row.clone());
         if let Some(legacy_key) = row["legacy_key"].as_str().map(str::to_owned) {
+            if legacy_key.len() != 64 || !legacy_key.bytes().all(|b| b.is_ascii_hexdigit()) {
+                return Err("legacy request receipt key is malformed".into());
+            }
             let mut alias = row;
             alias["key"] = json!(&legacy_key);
             alias.as_object_mut().unwrap().remove("legacy_key");
             alias["legacy"] = json!(true);
+            if let Some(previous) = receipts.get(&legacy_key)
+                && (previous["fingerprint"] != alias["fingerprint"] || previous["task_id"] != alias["task_id"])
+            {
+                return Err("legacy request receipt key has conflicting durable identities".into());
+            }
             receipts.insert(legacy_key, alias);
         }
+        if receipts.len() > MAX_REQUEST_RECEIPTS {
+            return Err("task request receipt capacity exceeded".into());
+        }
+        Ok(())
     }
 
-    fn request_tombstones(file: &std::path::Path) -> std::collections::BTreeMap<String, Value> {
-        let Ok(text) = std::fs::read_to_string(file) else {
-            return Default::default();
+    fn request_tombstones(
+        file: &std::path::Path,
+    ) -> Result<std::collections::BTreeMap<String, Value>, String> {
+        let bytes = match crate::private::read_bounded(file, MAX_TASK_FILE.saturating_mul(16)) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Default::default()),
+            Err(error) => return Err(format!("could not read bounded task journal: {error}")),
         };
+        let text = String::from_utf8(bytes).map_err(|_| "task journal is not valid UTF-8".to_owned())?;
         let mut receipts = std::collections::BTreeMap::new();
-        for line in text.lines() {
-            let Ok(row) = serde_json::from_str::<Value>(line) else {
+        for (index, line) in text.lines().enumerate() {
+            if line.trim().is_empty() {
                 continue;
-            };
-            if row["kind"] == "request_tombstone"
-                && row["key"].as_str().is_some_and(|key| {
-                    key.len() == 64 && key.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-                && row["fingerprint"].as_str().is_some_and(|fp| {
-                    fp.len() == 64 && fp.bytes().all(|b| b.is_ascii_hexdigit())
-                })
-                && row["task_id"].as_str().is_some_and(|id| id.starts_with('t'))
-            {
-                Self::insert_tombstone(&mut receipts, row);
-            } else if let Some(tombstone) = Self::task_request_tombstone(&row) {
-                Self::insert_tombstone(&mut receipts, tombstone);
+            }
+            let row = serde_json::from_str::<Value>(line)
+                .map_err(|error| format!("task journal line {} is malformed: {error}", index + 1))?;
+            if row["kind"] == "request_tombstone" {
+                if row["key"].as_str().is_none_or(|key| key.len() != 64 || !key.bytes().all(|b| b.is_ascii_hexdigit()))
+                    || row["fingerprint"].as_str().is_none_or(|fp| fp.len() != 64 || !fp.bytes().all(|b| b.is_ascii_hexdigit()))
+                    || row["task_id"].as_str().is_none_or(|id| id.len() < 2 || !id.starts_with('t'))
+                    || row["outcome"].as_str().is_none()
+                {
+                    return Err(format!("task journal line {} has an invalid request receipt", index + 1));
+                }
+                Self::insert_tombstone(&mut receipts, row)?;
+            } else if row["request_id"].is_string() {
+                let tombstone = Self::task_request_tombstone(&row)
+                    .ok_or_else(|| format!("task journal line {} has incomplete replay metadata", index + 1))?;
+                Self::insert_tombstone(&mut receipts, tombstone)?;
             }
         }
-        receipts
+        Ok(receipts)
     }
 
     fn receipt_from_record(row: &Value) -> Option<(String, RequestReceipt)> {
@@ -286,14 +301,12 @@ impl Runtime {
         self.x_team(|i| {
             let t = i.tasks.get(id)?;
             let e = t.ext.as_ref()?;
-            let erased = e.body_erased
-                || i.request_receipts.values().any(|receipt| receipt.erased && receipt.task_id == id);
             Some(json!({"id": id, "parent": t.parent, "parent_session": t.parent_session,
                 "child": t.child, "child_session": t.child_session, "status": t.status,
-                "depth": t.depth, "created_ms": t.created_ms, "summary": if erased { "" } else { &t.summary },
-                "result": if erased { None } else { t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})) },
-                "source": if erased { "" } else { &e.source }, "thread": if erased { None } else { e.thread.as_ref() }, "after": if erased { Vec::<String>::new() } else { e.after.clone() }, "verified": if erased { None } else { e.verified.as_ref() },
-                "cwd": if erased { None } else { e.cwd.as_ref() }, "folder": if erased { None } else { e.folder.as_ref() },
+                "depth": t.depth, "created_ms": t.created_ms, "summary": bounded(&t.summary),
+                "result": t.result.as_ref().map(|(r, at)| json!({"text": bounded(r), "at_ms": at})),
+                "source": e.source, "thread": e.thread, "after": e.after, "verified": e.verified,
+                "cwd": e.cwd, "folder": e.folder,
                 "directory_identity": e.directory_identity.map(|(dev, ino)| json!([dev, ino])),
                 "folder_identity": e.folder_identity.map(|(dev, ino)| json!([dev, ino])),
                 "access_read": e.access_read,
@@ -301,9 +314,8 @@ impl Runtime {
                 "admission_pending": e.admission_pending,
                 "cancel": e.cancel,
                 "root": e.root, "kind": t.kind, "run_id": e.run_id,
-                "request_id": if erased { None } else { e.request_id.as_ref() }, "request_fingerprint": if erased { None } else { e.request_fingerprint.as_ref() },
-                "request_scope": if erased { None } else { e.request_scope.as_ref() }, "requested_target": if erased { None } else { e.requested_target.as_ref() },
-                "body_erased": erased,
+                "request_id": e.request_id, "request_fingerprint": e.request_fingerprint,
+                "request_scope": e.request_scope, "requested_target": e.requested_target,
                 "submission": e.submission,
                 "delivery": t.delivery, "verify_requested": e.verify_required || e.verify.is_some(),
                 "inferred": e.inferred.as_ref().map(|x| json!({"text": bounded(&x.text), "source": x.source, "at_ms": x.at_ms}))}))
@@ -381,28 +393,13 @@ impl Runtime {
             }
             // Snapshot under the writer lock so concurrent status updates cannot append stale
             // records out of order.
-            let Some(mut record) = self.task_record(id) else {
+            let Some(record) = self.task_record(id) else {
                 return Ok(());
             };
-            let erased = record["body_erased"] == true;
-            if erased {
-                record["summary"] = json!("");
-                record["result"] = Value::Null;
-                for key in [
-                    "source", "thread", "after", "verified", "cwd", "folder", "request_id",
-                    "request_fingerprint", "request_scope", "requested_target", "inferred",
-                ] {
-                    record[key] = Value::Null;
-                }
-            }
             let mut line = format!("{record}\n");
             if record["admission_pending"] == true
                 && let Some(tombstone) = Self::task_request_tombstone(&record)
             {
-                let mut tombstone = tombstone;
-                if erased {
-                    tombstone["erased"] = json!(true);
-                }
                 line.push_str(&format!("{tombstone}\n"));
             }
             if line.len() as u64 > MAX_TASK_FILE / 4 {
@@ -502,7 +499,7 @@ impl Runtime {
     /// ended ones while the file stays under half of what triggers a compaction.
     fn compact_tasks(file: &std::path::Path) -> std::io::Result<()> {
         let records = Self::read_task_records(file);
-        let tombstones = Self::request_tombstones(file);
+        let tombstones = Self::request_tombstones(file).map_err(std::io::Error::other)?;
         if tombstones.len() > MAX_REQUEST_RECEIPTS {
             return Err(std::io::Error::other("task request receipt capacity exceeded"));
         }
@@ -544,7 +541,13 @@ impl Runtime {
             return;
         };
         let records = Self::read_task_records(&file);
-        let tombstone_rows = Self::request_tombstones(&file).into_values().collect::<Vec<_>>();
+        let tombstone_rows = match Self::request_tombstones(&file) {
+            Ok(rows) => rows.into_values().collect::<Vec<_>>(),
+            Err(_) => {
+                self.x_team(|team| team.request_store_untrusted = true);
+                Vec::new()
+            }
+        };
         let tombstones = tombstone_rows
             .iter()
             .filter_map(Self::receipt_from_record)
@@ -582,7 +585,6 @@ impl Runtime {
                     request_id: r["request_id"].as_str().map(String::from),
                     request_fingerprint: r["request_fingerprint"].as_str().map(String::from),
                     request_scope: r["request_scope"].as_str().map(String::from),
-                    body_erased: r["body_erased"] == true,
                     requested_target: r["requested_target"].as_str().map(String::from),
                     submission: r["submission"].as_u64(),
                     verify_required: r["verify_requested"] == true,
@@ -858,7 +860,7 @@ mod tests {
         std::fs::write(&file, rows).unwrap();
         Runtime::compact_tasks(&file).unwrap();
         let compacted = std::fs::read_to_string(&file).unwrap();
-        assert_eq!(Runtime::request_tombstones(&file).len(), 1200);
+        assert_eq!(Runtime::request_tombstones(&file).unwrap().len(), 1200);
         assert!(!compacted.contains("request-0001"));
         let _ = rt.shutdown(std::time::Duration::from_secs(2));
         drop(rt);
@@ -917,6 +919,20 @@ mod tests {
             assert!(!team.tasks.contains_key("t1"));
         });
         drop(restored);
+        let _ = crate::test_support::remove_own(&dir);
+    }
+
+    #[test]
+    fn damaged_task_journal_marks_request_store_untrusted() {
+        let dir = crate::test_support::unique_dir("task-journal-damaged");
+        let state = dir.join("state.json");
+        let tasks = dir.join("runs/tasks.jsonl");
+        std::fs::create_dir_all(tasks.parent().unwrap()).unwrap();
+        std::fs::write(&tasks, "{torn tail\n").unwrap();
+        let rt = Runtime::try_with_state(Some(state)).unwrap();
+        rt.restore_tasks();
+        assert!(rt.x_team(|team| team.request_store_untrusted));
+        drop(rt);
         let _ = crate::test_support::remove_own(&dir);
     }
 

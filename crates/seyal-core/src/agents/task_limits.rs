@@ -205,6 +205,9 @@ impl Runtime {
                 if i.task_erase_in_progress {
                     return Err("persistence_unavailable: task history is being erased".into());
                 }
+                if i.request_store_untrusted {
+                    return Err("persistence_unavailable: task request receipts need repair".into());
+                }
                 let mut current_live: Vec<(String, String, String, u64)> = agents
                     .values()
                     .filter(|agent| {
@@ -415,6 +418,10 @@ impl Runtime {
         match place(self, limits) {
             // A yes the pane-spawn gate spent is given back by the gate itself.
             Ok((id, replay)) => Ok((id, None, replay)),
+            Err(why) if why.starts_with("persistence_unavailable:") => Err(err(
+                "persistence_unavailable",
+                why.trim_start_matches("persistence_unavailable: ").to_string(),
+            )),
             Err(why) if why.starts_with("shared_writer:") => Err(err("shared_writer", why.trim_start_matches("shared_writer: ").to_string())),
             Err(why) if why.starts_with("busy:") => Err(err("busy", why)),
             Err(why) if why.starts_with("request_capacity:") => Err(err("request_capacity", why.trim_start_matches("request_capacity: ").to_string())),
@@ -597,6 +604,27 @@ mod tests {
         assert_eq!(retry, original);
         assert!(replay);
         assert_eq!(rt.x_team(|team| team.tasks.len()), 1);
+        rt.x_team(|team| {
+            team.tasks.clear();
+            let key = task_request_key(request.1, request.0);
+            team.request_receipts.get_mut(&key).unwrap().erased = true;
+        });
+        let (archived, _, replay) = reserve().unwrap();
+        assert_eq!(archived, original);
+        assert!(replay);
+        assert!(rt.x_team(|team| team.tasks.is_empty()));
+        rt.x_team(|team| team.request_store_untrusted = true);
+        let error = rt.reserve_task(Reservation {
+            from: "lead",
+            from_session: "",
+            enforce: false,
+            creates: true,
+            depth: 1,
+            p: &json!({}),
+            request: Some((&"fresh-key".to_owned(), &request.1, &request.2)),
+            scope: &scope,
+        }).unwrap_err();
+        assert_eq!(error.code, "persistence_unavailable");
     }
 
     #[test]

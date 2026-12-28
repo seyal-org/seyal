@@ -248,8 +248,16 @@ impl Runtime {
                         return Ok(json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":problems}],"complete":false}));
                     }
                     if let Some(dir) = &self.st.dir {
-                        if let Err(e) = crate::private::remove_copies(&dir.join("runs").join("tasks.jsonl")) {
-                            return Ok(json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be removed ({:?})", e.kind())]}],"complete":false}));
+                        let runs = dir.join("runs");
+                        match std::fs::symlink_metadata(&runs) {
+                            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+                                if let Err(e) = crate::private::remove_copies(&runs.join("tasks.jsonl")) {
+                                    return Ok(json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be removed ({:?})", e.kind())]}],"complete":false}));
+                                }
+                            }
+                            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                            Ok(_) => return Ok(json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":["task journal directory is not a private directory"]}],"complete":false})),
+                            Err(e) => return Ok(json!({"deleted":[],"failed":[{"what":"agent_tasks","problems":[format!("task journal backups could not be checked ({:?})", e.kind())]}],"complete":false})),
                         }
                     }
                     return Ok(json!({"deleted":["agent_tasks"],"failed":[],"complete":true,

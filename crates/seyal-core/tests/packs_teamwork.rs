@@ -6,7 +6,11 @@ mod common;
 use std::{path::PathBuf, sync::Arc};
 
 use serde_json::{Value, json};
-use seyal_core::{packs, runtime::Runtime};
+use seyal_core::{
+    access::{Caller, with_caller},
+    packs,
+    runtime::Runtime,
+};
 
 fn ok(r: &Arc<Runtime>, m: &str, p: Value) -> Value {
     r.call(m, p)
@@ -121,6 +125,50 @@ fn with_the_pack_off_its_actions_refuse_and_the_data_stays() {
             .unwrap()
             .iter()
             .any(|t| t["title"] == "keep")
+    );
+}
+
+#[test]
+fn agent_task_erasure_reaches_off_teamwork_and_preserves_review_tasks() {
+    let dir = state_dir("agent-erase-off");
+    let r = Runtime::try_with_state(Some(dir.join("layout.json"))).unwrap();
+    let review = ok(&r, "task.create", json!({"title":"review task retained"}));
+    std::fs::create_dir_all(dir.join("runs")).unwrap();
+    std::fs::write(dir.join("runs/tasks.jsonl.v1.bak"), "old task journal").unwrap();
+    set(&r, "off", false).unwrap();
+
+    let mut grant = Caller::full();
+    grant.actions = Some(vec!["privacy.delete".into()]);
+    let denied = with_caller(Some(grant), || {
+        r.call(
+            "privacy.delete",
+            json!({"what":[],"confirm":"delete","agent_tasks":true}),
+        )
+    })
+    .unwrap_err();
+    assert_eq!(denied.code, "denied");
+    let mixed = r
+        .call(
+            "privacy.delete",
+            json!({"what":["settings"],"confirm":"delete","agent_tasks":true}),
+        )
+        .unwrap_err();
+    assert_eq!(mixed.code, "invalid_params");
+
+    let deleted = ok(
+        &r,
+        "privacy.delete",
+        json!({"what":[],"confirm":"delete","agent_tasks":true}),
+    );
+    assert_eq!(deleted["deleted"], json!(["agent_tasks"]));
+    assert!(!dir.join("runs/tasks.jsonl.v1.bak").exists());
+    set(&r, "on", false).unwrap();
+    assert!(
+        ok(&r, "task.list", json!({}))
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|task| task["id"] == review["id"])
     );
 }
 
