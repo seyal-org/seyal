@@ -22,6 +22,14 @@ pub(crate) struct Home {
     pub worktree: Option<(String, String)>,
 }
 
+#[derive(Clone, Debug)]
+struct RepoCache {
+    directory: String,
+    directory_identity: (u64, u64),
+    root: String,
+    root_identity: (u64, u64),
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Places {
     pub home: Option<Home>,
@@ -34,6 +42,8 @@ pub(crate) struct Places {
     /// Exact OS-qualified directories, kept separately from the display-only repo list.
     /// Run evidence checks authority before it performs repository discovery on these paths.
     observed_dirs: Vec<String>,
+    /// Metadata-only discovery cache. Every use rechecks identities and caller scope.
+    repo_cache: Vec<RepoCache>,
 }
 
 impl Places {
@@ -121,6 +131,7 @@ impl Runtime {
         self.authorize_repo(&path).ok()?;
         let mut current = path;
         for _ in 0..32 {
+            self.authorize_repo(&current).ok()?;
             let git = current.join(".git");
             if let Ok(meta) = std::fs::symlink_metadata(&git)
                 && (meta.is_dir() || meta.is_file())
@@ -139,10 +150,83 @@ impl Runtime {
         None
     }
 
+    fn cached_checkout_root(
+        &self,
+        path: &Path,
+        cache: &[RepoCache],
+    ) -> Option<String> {
+        let path = path.to_str()?;
+        let entry = cache.iter().find(|entry| entry.directory == path)?;
+        if super::task_scope::physical_identity(path) != Some(entry.directory_identity)
+            || super::task_scope::physical_identity(&entry.root) != Some(entry.root_identity)
+        {
+            return None;
+        }
+        let authorized_dir = self.authorize_repo(Path::new(path)).ok()?;
+        let authorized_root = self.authorize_repo(Path::new(&entry.root)).ok()?;
+        let git = std::fs::symlink_metadata(Path::new(&entry.root).join(".git")).ok()?;
+        if authorized_dir != Path::new(path)
+            || authorized_root != Path::new(&entry.root)
+            || !(git.is_dir() || git.is_file())
+        {
+            return None;
+        }
+        Some(entry.root.clone())
+    }
+
+    fn cache_checkout_root(&self, name: &str, session: &str, directory: &str, root: &str) {
+        let (Some(directory_identity), Some(root_identity)) = (
+            super::task_scope::physical_identity(directory),
+            super::task_scope::physical_identity(root),
+        ) else {
+            return;
+        };
+        self.x_per_of(name, session, |per| {
+            let cache = &mut per.places.repo_cache;
+            if let Some(previous) = cache.iter_mut().find(|entry| entry.directory == directory) {
+                *previous = RepoCache {
+                    directory: directory.to_owned(),
+                    directory_identity,
+                    root: root.to_owned(),
+                    root_identity,
+                };
+            } else if cache.len() < MAX_REPOS {
+                cache.push(RepoCache {
+                    directory: directory.to_owned(),
+                    directory_identity,
+                    root: root.to_owned(),
+                    root_identity,
+                });
+            }
+        });
+    }
+
+    fn current_verified_dir(&self, name: &str, session: &str) -> Option<String> {
+        let bound = self
+            .agents
+            .locked()
+            .get(name)
+            .is_some_and(|agent| agent.session == session);
+        if !bound {
+            return None;
+        }
+        let current = self.session(session)?;
+        if current.exit_recorded() {
+            return None;
+        }
+        let dir = crate::runtime::state::verified_cwd(&current)?;
+        let still_bound = self
+            .agents
+            .locked()
+            .get(name)
+            .is_some_and(|agent| agent.session == session);
+        still_bound.then_some(dir)
+    }
+
     /// Projects locations only after checking the current caller's repository scope. Saved
     /// observations are display hints and never grant access to a repository.
     pub(crate) fn scoped_agent_places(&self, name: &str, session: &str) -> Value {
-        let Some((mut home, known, observed, stored_more)) = self.x_inner(|inner| {
+        let Some((mut home, known, observed, cache, stored_more)) = self.x_inner(|inner| {
             inner
                 .per
                 .get(name)
@@ -151,6 +235,7 @@ impl Runtime {
                     per.places.home.clone(),
                     per.places.repos.clone(),
                     per.places.observed_dirs.clone(),
+                    per.places.repo_cache.clone(),
                     per.places.more,
                 ))
         }) else {
@@ -160,10 +245,10 @@ impl Runtime {
             if self.authorize_repo(Path::new(&saved.path)).is_err() {
                 home = None;
             } else {
-                saved.repo = saved
-                    .repo
-                    .as_deref()
-                    .and_then(|repo| self.authorized_checkout_root(Path::new(repo)));
+                saved.repo = saved.repo.as_deref().and_then(|repo| {
+                    self.cached_checkout_root(Path::new(repo), &cache)
+                        .or_else(|| self.authorized_checkout_root(Path::new(repo)))
+                });
             }
         }
 
@@ -172,45 +257,38 @@ impl Runtime {
             candidates.push(repo);
         }
         for repo in known {
-            if let Some(root) = self.authorized_checkout_root(Path::new(&repo))
+            if let Some(root) = self
+                .cached_checkout_root(Path::new(&repo), &cache)
+                .or_else(|| self.authorized_checkout_root(Path::new(&repo)))
                 && !candidates.contains(&root)
             {
                 candidates.push(root);
             }
         }
         for dir in observed {
-            if let Some(root) = self.authorized_checkout_root(Path::new(&dir))
-                && !candidates.contains(&root)
+            if let Some(root) = self
+                .cached_checkout_root(Path::new(&dir), &cache)
+                .or_else(|| self.authorized_checkout_root(Path::new(&dir)))
             {
-                candidates.push(root);
+                if !candidates.contains(&root) {
+                    candidates.push(root.clone());
+                }
+                self.cache_checkout_root(name, session, &dir, &root);
             }
         }
         // A current OS-qualified directory can be shown to this caller after exact session
         // occupancy and repository authorization checks. It is never read from screen text.
-        let current_cwd = self
-            .agents
-            .locked()
-            .get(name)
-            .filter(|agent| agent.session == session)
-            .and_then(|_| self.session(session))
-            .filter(|current| !current.exit_recorded())
-            .and_then(|current| crate::runtime::state::verified_cwd(&current));
+        let current_cwd = self.current_verified_dir(name, session);
         if let Some(dir) = current_cwd {
-            let root = self.authorized_checkout_root(Path::new(&dir));
-            let still_current = self
-                .agents
-                .locked()
-                .get(name)
-                .filter(|agent| agent.session == session)
-                .and_then(|_| self.session(session))
-                .filter(|current| !current.exit_recorded())
-                .and_then(|current| crate::runtime::state::verified_cwd(&current))
-                .is_some_and(|current| current == dir);
-            if still_current
-                && let Some(root) = root
-                && !candidates.contains(&root)
-            {
-                candidates.push(root);
+            let root = self
+                .cached_checkout_root(Path::new(&dir), &cache)
+                .or_else(|| self.authorized_checkout_root(Path::new(&dir)));
+            let still_current = self.current_verified_dir(name, session).as_deref() == Some(&dir);
+            if still_current && let Some(root) = root {
+                if !candidates.contains(&root) {
+                    candidates.push(root.clone());
+                }
+                self.cache_checkout_root(name, session, &dir, &root);
             }
         }
         let caller = crate::access::current();
@@ -397,7 +475,7 @@ mod tests {
             "seyal-agent-places-scope-{name}-{}",
             std::process::id()
         ));
-        let _ = std::fs::remove_dir_all(&path);
+        let _ = crate::test_support::remove_own(&path);
         std::fs::create_dir_all(path.join(".git")).unwrap();
         path
     }
@@ -459,7 +537,7 @@ mod tests {
         assert_eq!(scoped["repos_more"], 0, "hidden entries do not affect counts");
         let _ = rt.call("agent.close", json!({"agent":"scope-caller","confirm":true}));
         let _ = rt.call("agent.close", json!({"agent":"scope-target","confirm":true}));
-        let _ = std::fs::remove_dir_all(allowed);
-        let _ = std::fs::remove_dir_all(foreign);
+        let _ = crate::test_support::remove_own(&allowed);
+        let _ = crate::test_support::remove_own(&foreign);
     }
 }
