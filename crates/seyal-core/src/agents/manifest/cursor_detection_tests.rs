@@ -69,9 +69,16 @@ fn idle_tail_rejects_hidden_scrolled_or_draft_rows() {
     let hidden = screen(&["›"], None, 0);
     assert_eq!(loaded.detect_live("generic", &hidden).state, "unknown");
     let edge = screen(&["›"], Some((36, 0)), 0);
-    assert_eq!(loaded.detect_live("generic", &edge).state, "idle");
+    assert_eq!(loaded.detect_live("generic", &edge).state, "unknown");
     let outside = screen(&["›"], Some((37, 0)), 0);
     assert_eq!(loaded.detect_live("generic", &outside).state, "unknown");
+    let mut mismatch = screen(&["›"], Some((1, 0)), 0);
+    mismatch.cols = 1;
+    assert_eq!(loaded.detect_live("generic", &mismatch).state, "unknown");
+    let mut wide = screen(&["界›"], Some((1, 0)), 0);
+    wide.rows[0][0].flags = seyal_protocol::screen::WIDE;
+    wide.rows[0][1].text.clear();
+    assert_eq!(loaded.detect_live("generic", &wide).state, "unknown");
     let working = screen(&["output", "esc to interrupt"], None, 0);
     assert_eq!(loaded.detect_live("generic", &working).state, "working");
     let blocked = screen(&["output", "Press enter to confirm"], None, 0);
