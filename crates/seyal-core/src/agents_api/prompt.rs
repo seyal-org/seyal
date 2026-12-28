@@ -3,6 +3,65 @@
 use super::*;
 
 impl Runtime {
+    /// Publish the submission record and enqueue input under the occupant lock. Report
+    /// producers can read the stamp once the input has been queued.
+    pub(crate) fn submit_agent_input<T>(
+        &self,
+        name: &str,
+        session: &str,
+        evidence: StateEvidence,
+        typed: Option<&str>,
+        merge: bool,
+        send: impl FnOnce() -> Result<T, crate::proto::ErrorBody>,
+    ) -> Result<(crate::agent::Submission, T), crate::proto::ErrorBody> {
+        // Before the agents lock: reading the manifest takes the locks in the other order.
+        if !merge {
+            self.draft_gate(name, session)?;
+        }
+        let mut agents = self.agents.locked();
+        let agent = agents
+            .get_mut(name)
+            .ok_or_else(|| err("not_found", "agent disappeared"))?;
+        self.check_agent_session(name, &agent.session, Some(session))?;
+        evidence
+            .check_agent(agent)
+            .map_err(|e| err("not_ready", e.message))?;
+        if agent.approval_guard.is_some() {
+            return Err(err(
+                "blocked",
+                "agent cannot receive input while an approval remains unresolved",
+            ));
+        }
+        let generation = crate::agent::next_submission_generation()
+            .ok_or_else(|| err("limit", "submission generation exhausted"))?;
+        let screen = self.get(session)?.snapshot().screen;
+        let pending = ReportedWork::new(Instant::now(), live_screen_fingerprint(&screen));
+        let turn = TurnRecord::submitted(&screen_text(&screen), typed);
+        if crate::runtime::lifecycle::cancelled() {
+            return Err(err("not_ready", "caller cancelled before input was sent"));
+        }
+        let result = send()?;
+        self.x_per(name, session, |per| per.report_done = false);
+        agent.submission_generation = generation;
+        agent.submission_report = None;
+        agent.submission_seq = 0;
+        agent.awaiting_reported_idle = false;
+        agent.reported_work = Some(pending);
+        agent.turn_record = turn;
+        agent.completion_emitted = false;
+        if let Some(report) = agent.report.as_mut() {
+            report.set_aside = true;
+        }
+        Ok((
+            crate::agent::Submission {
+                session: session.into(),
+                generation,
+            },
+            result,
+        ))
+    }
+
+
     pub(super) fn sample_prompt_state(
         self: &Arc<Self>,
         name: &str,
