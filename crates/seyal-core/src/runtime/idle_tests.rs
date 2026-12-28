@@ -422,6 +422,13 @@ fn an_observed_process_exit_keeps_its_guard_and_rejects_reports_from_the_replace
     });
     let observed_name = rt.observed_agents.locked()[&sid].clone();
     let observed_pid = i32::from_str_radix(observed_name.rsplit_once('-').unwrap().1, 16).unwrap();
+    let accepted = rt
+        .call(
+            "pane.report",
+            json!({"pane": pane_id, "state": "working", "seq": 9}),
+        )
+        .expect("the discovered process can report its own working state");
+    assert_eq!(accepted["applied"], true);
     assert!(rt.agents.locked()[&observed_name].approval_guard.is_none());
     crate::platform::sys::signal_group(observed_pid, Signal::KILL).expect("end the agent process");
     wait_until("the shell remains after the agent process exits", || {
@@ -449,6 +456,7 @@ fn an_observed_process_exit_keeps_its_guard_and_rejects_reports_from_the_replace
             json!({
                 "pane": pane_id,
                 "state": "blocked",
+                "seq": 1,
                 "wait": {"kind": "approval"}
             }),
         )
@@ -462,7 +470,9 @@ fn an_observed_process_exit_keeps_its_guard_and_rejects_reports_from_the_replace
             .approval_guard
             .expect("ambiguous approval is retained");
         assert!(guard.ambiguous);
-        assert!(observed.report.is_none());
+        let prior_report = observed.report.as_ref().unwrap();
+        assert_eq!(prior_report.seq, 9);
+        assert_eq!(prior_report.state, crate::agent::State::Working);
         assert!(observed.provider_session.is_none());
         assert_eq!(observed.submission_generation, 0);
     }

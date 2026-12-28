@@ -930,23 +930,6 @@ impl Runtime {
                 ),
             ));
         }
-        if via == "control"
-            && !crate::agents::seq_in_bounds(previous.as_ref().map_or(0, |r| r.seq), a.seq)
-        {
-            return Err(err(
-                "invalid_params",
-                format!(
-                    "seq may move ahead by at most {} without the agent's token",
-                    crate::agents::SEQ_JUMP_MAX
-                ),
-            ));
-        }
-        if previous
-            .as_ref()
-            .is_some_and(|r| a.seq != 0 && a.seq <= r.seq)
-        {
-            return Ok(json!({"applied": false, "reason": "stale seq"}));
-        }
         let sid = x.session.clone();
         // Resolve the session handle before acquiring the model lock. Other
         // runtime operations take the sessions lock before the model lock.
@@ -974,6 +957,23 @@ impl Runtime {
                 x.retain_ambiguous_approval();
             }
             return Ok(json!({"applied": false, "reason": "discovered foreground changed"}));
+        }
+        if via == "control"
+            && !crate::agents::seq_in_bounds(previous.as_ref().map_or(0, |r| r.seq), a.seq)
+        {
+            return Err(err(
+                "invalid_params",
+                format!(
+                    "seq may move ahead by at most {} without the agent's token",
+                    crate::agents::SEQ_JUMP_MAX
+                ),
+            ));
+        }
+        if previous
+            .as_ref()
+            .is_some_and(|r| a.seq != 0 && a.seq <= r.seq)
+        {
+            return Ok(json!({"applied": false, "reason": "stale seq"}));
         }
         // Only the unscoped control action can supply the identity. A pane report
         // forwards state and can name a file but cannot choose the provider session.
