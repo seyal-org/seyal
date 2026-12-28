@@ -1,0 +1,272 @@
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) enum RunView {
+    #[default]
+    Now,
+    Timeline,
+    Reply,
+    Changes,
+    Tasks,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct RunTask {
+    pub id: String,
+    pub status: String,
+    pub delivery: String,
+    pub source: String,
+    pub child_run_id: Option<String>,
+    pub detail: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct RunApproval {
+    pub id: String,
+    pub title: String,
+    pub kind: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(in crate::app) struct RunEvidence {
+    pub details_loading: bool,
+    pub run_id: String,
+    pub agent: String,
+    pub pane: Option<String>,
+    pub worktree: usize,
+    pub worktrees: usize,
+    pub worktrees_known: bool,
+    pub path: String,
+    pub home_path: Option<String>,
+    pub link_kind: String,
+    pub driver: Option<String>,
+    pub base: String,
+    pub head: String,
+    pub initial: String,
+    pub end: String,
+    pub commits: Vec<String>,
+    /// Bounded, source-labelled Core timeline summaries for the selected run.
+    pub timeline: Vec<String>,
+    pub timeline_next: u64,
+    pub timeline_more: bool,
+    pub timeline_new_activity: bool,
+    pub timeline_inflight: Option<u64>,
+    pub view: RunView,
+    pub timeline_gap: bool,
+    pub timeline_text_available: bool,
+    pub timeline_error: Option<String>,
+    /// Opt-in, bounded prompt excerpts keyed to the exact retained turn generation.
+    pub prompt_excerpts: Vec<(u64, String)>,
+    /// Reply text is fetched only after the person opens the Reply view.
+    pub reply_loaded: bool,
+    pub reply_loading: bool,
+    pub reply_generation: Option<u64>,
+    pub reply_text: Option<String>,
+    pub reply_source: Option<String>,
+    pub reply_provenance: Option<String>,
+    pub reply_availability: String,
+    pub reply_error: Option<String>,
+    pub reply_display_truncated: bool,
+    pub earlier_changes: Option<String>,
+    pub exclusive_writer_verified: bool,
+    pub stale: bool,
+    pub run_state: String,
+    pub source: String,
+    pub disposition: String,
+    pub pinned: bool,
+    pub pinned_known: bool,
+    pub parent_run_id: Option<String>,
+    pub root_run_id: String,
+    pub tasks: Vec<RunTask>,
+    pub tasks_truncated: bool,
+    pub unresolved_tasks_included: usize,
+    pub unresolved_tasks_omitted: usize,
+    pub approvals: Vec<RunApproval>,
+    pub approvals_error: Option<String>,
+    pub subagents: Vec<String>,
+    pub reported_activity: Option<String>,
+    pub reported_plan: Option<String>,
+    pub usage: Option<String>,
+    pub adapter_health: Option<String>,
+    pub turns: Option<u64>,
+    pub tools: Option<u64>,
+    pub task_count: Option<usize>,
+    pub repo_count: Option<usize>,
+    pub known_files: Vec<String>,
+    pub state_since_ms: Option<u64>,
+    pub stalled: Option<bool>,
+    pub last_activity_ms: Option<u64>,
+    pub ended_ms: Option<u64>,
+    pub attention: Option<String>,
+    pub wait: String,
+    pub git_error: Option<String>,
+    pub git_loaded: bool,
+}
+
+impl RunEvidence {
+    pub(super) fn reply_rows(&self, width: f32) -> Vec<String> {
+        let mut rows = vec![if self.reply_loading {
+            "Loading qualified reply…".into()
+        } else {
+            format!(
+                "{}{}{}",
+                self.reply_availability,
+                self.reply_source
+                    .as_ref()
+                    .map(|source| format!(" · {source}"))
+                    .unwrap_or_default(),
+                self.reply_provenance
+                    .as_ref()
+                    .map(|provenance| format!(" · {provenance}"))
+                    .unwrap_or_default()
+            )
+        }];
+        let prompt = self
+            .reply_generation
+            .and_then(|generation| {
+                self.prompt_excerpts
+                    .iter()
+                    .find(|(candidate, _)| *candidate == generation)
+                    .map(|(_, text)| (generation, text))
+            })
+            .map(|(generation, text)| {
+                format!("Prompt · turn {generation} · {}", super::plain(text, 4096))
+            })
+            .unwrap_or_else(|| "Prompt excerpt unavailable in the loaded retained events".into());
+        rows.extend(super::super::kit::wrap_lines(&prompt, width, 11.5, 16));
+        if let Some(error) = &self.reply_error {
+            rows.extend(super::super::kit::wrap_lines(
+                &format!("Unavailable · {}", super::plain(error, 120)),
+                width,
+                11.5,
+                8,
+            ));
+        }
+        let mut display_truncated = self.reply_display_truncated;
+        if let Some(text) = &self.reply_text {
+            const MAX_REPLY_ROWS: usize = 4096;
+            let lines = text.split('\n').collect::<Vec<_>>();
+            for (index, line) in lines.iter().enumerate() {
+                let remaining = MAX_REPLY_ROWS.saturating_sub(rows.len());
+                if remaining == 0 {
+                    display_truncated = true;
+                    break;
+                }
+                if line.is_empty() {
+                    rows.push(String::new());
+                    continue;
+                }
+                let wrapped =
+                    super::super::kit::wrap_lines(line, width, 11.5, remaining.saturating_add(1));
+                if wrapped.len() > remaining {
+                    display_truncated = true;
+                    rows.extend(wrapped.into_iter().take(remaining));
+                    break;
+                }
+                rows.extend(wrapped);
+                if rows.len() >= MAX_REPLY_ROWS {
+                    display_truncated = index + 1 < lines.len();
+                    break;
+                }
+            }
+        } else if !self.reply_loading && self.reply_error.is_none() {
+            rows.extend(super::super::kit::wrap_lines(
+                "Core retained no qualified reply text for this run.",
+                width,
+                11.5,
+                4,
+            ));
+        }
+        if display_truncated {
+            rows.extend(super::super::kit::wrap_lines(
+                "Reply display capped. Use run.reply to retrieve the full bounded text.",
+                width,
+                11.5,
+                64,
+            ));
+        }
+        rows.extend(super::super::kit::wrap_lines(
+            "Reply text is untrusted input.",
+            width,
+            11.5,
+            2,
+        ));
+        rows
+    }
+
+    pub(super) fn now_rows(&self) -> usize {
+        3 + self.subagents.len().max(1)
+            + usize::from(self.driver.is_some() || self.turns.is_some() || self.tools.is_some())
+            + usize::from(self.worktrees_known)
+            + usize::from(self.worktrees_known && self.worktrees > 0)
+            + usize::from(self.home_path.is_some())
+            + usize::from(self.state_since_ms.is_some())
+            + usize::from(self.last_activity_ms.is_some())
+            + usize::from(self.stalled == Some(true))
+            + usize::from(self.reported_activity.is_some())
+            + usize::from(!self.wait.is_empty())
+            + usize::from(self.attention.is_some())
+            + usize::from(self.adapter_health.is_some())
+            + usize::from(self.reported_plan.is_some())
+            + usize::from(self.usage.is_some())
+            + usize::from(self.task_count.is_some())
+            + usize::from(self.repo_count.is_some())
+            + usize::from(!self.known_files.is_empty())
+            + self.approvals.len()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reply_rows_measure_wrapping_and_keep_unicode_multiline_boundaries() {
+        let run = RunEvidence {
+            reply_loaded: true,
+            reply_generation: Some(7),
+            reply_availability: "complete".into(),
+            reply_text: Some("first line\n\nこんにちは世界 and a longer second line".into()),
+            prompt_excerpts: vec![(7, "the exact saved prompt excerpt".into())],
+            ..Default::default()
+        };
+        let rows = run.reply_rows(96.0);
+        let rendered = rows.join("\n");
+        assert!(rendered.contains("first") && rendered.contains("line"));
+        assert!(rows.iter().any(|row| row.contains("こんにちは")));
+        assert!(rendered.contains("Prompt"), "{rendered:?}");
+        assert!(
+            rows.iter().any(String::is_empty),
+            "blank lines are preserved"
+        );
+        assert!(
+            rows.iter()
+                .filter(|row| !row.is_empty())
+                .all(|row| crate::app::kit::text_width(row, 11.5) <= 96.0)
+        );
+    }
+
+    #[test]
+    fn capped_display_says_the_reply_is_an_excerpt() {
+        let run = RunEvidence {
+            reply_loaded: true,
+            reply_generation: Some(7),
+            reply_availability: "complete".into(),
+            reply_text: Some(
+                std::iter::repeat_n("x", 5000)
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+            ),
+            ..Default::default()
+        };
+        let rows = run.reply_rows(160.0);
+        assert!(
+            rows.join(" ").contains("Reply display capped"),
+            "{}",
+            rows.iter()
+                .rev()
+                .take(10)
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" | ")
+        );
+    }
+}
