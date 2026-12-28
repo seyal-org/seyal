@@ -9,6 +9,10 @@
 - Merge rules: a file or load for an existing kind replaces the sections it names and keeps the capability sections it omits (resume, MCP, hooks, legacy hooks, transcript); `generic` rules merge with the shared ones as before. Order: bundled, saved loads, then `<config>/agents/*.toml`.
 - Not done: recorded real-provider fixtures and live qualification (Bob remains unqualified); environment-hint wiring (`identify::kind_of` takes the hint; no caller passes one yet).
 
+### Styled input hints on the development branch
+
+A profile can set `[input.styled]` for a single-line hint whose text changes. The bundled `opencode.toml` is a complete example. `mark` and `gap` locate the text. `prefix`, `suffix` and `quote` constrain its variable part. `mode_label`, `rule`, `rule_fill` and `rule_fill_cells` describe the surrounding rows. `footer_key`, `footer_caption` and `footer_right` identify the footer at an offset from the right edge. The hint must share the caption’s foreground and differ from the key. A wrap or mismatch leaves the normal draft checks in effect. Verify the empty field, copied hint with the cursor at the start, and a wrapped draft against the provider before distributing a rule.
+
 ### Audit: kind names left in Rust (non-test, baseline `tests/fixtures/agents/kind-name-baseline.txt`)
 | Place | What | Later slice |
 |---|---|---|

@@ -147,6 +147,8 @@ The three scenarios passed with the Codex ACP adapter 2.18.0 against `e4893fea` 
 
 ## OpenCode ACP and mixed drivers
 
+At `23572517`, a separate OpenCode 2.5.1 terminal running with `--standalone` accepted two guarded prompts on the same run and returned both expected markers. Four trials combined dark and light appearances, two themes and typing or paste. An empty input became ready. Typing the displayed hint and moving the cursor to the start still protected the draft. Wrapped input also stayed protected. These results cover the tested Build composer and terminal geometry. Recheck after a provider layout or theme change.
+
 At `8865bbb7`, OpenCode 2.5.1 with `opencode acp` returned two exact replies on one session. The task scenario passed 22 checks including isolated edits, review, dependency ordering, verification, cancellation and replay protection. The 16 restart checks covered a stopped writer, a cold service restart and a follow-up that recovered the original marker. The default permission scenario produced no request. With the disposable project configured to ask for shell and edit operations, all nine denial checks passed. No file was written and no answer could be replayed.
 
 A Codex CLI 0.180.0 lead used its pane grant to start a Codex terminal worker and an OpenCode ACP worker in separate linked worktrees. It awaited both replies, transferred one finding to the other worker and returned the expected combined result. The follow-up kept the worker’s run ID. The project selected an available model on an existing OpenAI connection. This verifies a third client, with two underlying providers across the trials.

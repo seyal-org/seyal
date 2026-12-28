@@ -120,6 +120,8 @@ At `cc685a6f`, a local owner assigned two structured tasks for a PTY lead. Both 
 
 The approved golden scenes remain unchanged. At `e51f3d0c` and `8696f50c`, all 17 native scene images matched the corresponding renders from `572296c9` pixel for pixel. The comparison between `a8df76b8` and `fa2c6f8d` also matched on all 17 scenes. Fourteen scenes exceeded the older reference tolerance in each build. The normal suite stops at the first discrepancy in each of three groups.
 
+At `23572517`, OpenCode returned both expected markers through the guarded terminal path. Four more checks distinguished the empty composer from typed and pasted drafts, including copies of its displayed hint.
+
 Bob Shell was unavailable. The [third client](agent-recording.md#opencode-acp-and-mixed-drivers) used an existing OpenAI connection. No account or subscription was provisioned. With an isolated session limit, 300 PTYs passed without tabs. The visible-tab variant reached the separate terminal token limit. Raw session and screenshot evidence stays local.
 
 ## 7. Reproducible acceptance matrix
