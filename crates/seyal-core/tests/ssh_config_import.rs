@@ -1066,3 +1066,48 @@ fn names_only_keeps_first_routes_even_when_the_first_value_is_omitted() {
         "names-only listing started SSH on this fixture",
     );
 }
+
+#[test]
+fn an_uncertain_global_include_cannot_give_later_fields_precedence() {
+    let Some(_) = under_wrapper("an_uncertain_global_include_cannot_give_later_fields_precedence")
+    else {
+        return;
+    };
+    let (r, d) = rt("names-global-include");
+    let config = d.join("config");
+    let known = d.join("aliases-a");
+    std::fs::write(&known, "Host sample\n  HostName from-file.invalid\n").unwrap();
+    let oversized = d.join("oversized");
+    std::fs::write(&oversized, vec![b' '; 2 << 20]).unwrap();
+    for unknown in [
+        "${UNRESOLVED_CONFIG_PATH}/aliases-a".to_owned(),
+        d.join("aliases-[ab]").display().to_string(),
+        oversized.display().to_string(),
+    ] {
+        for literal_first in [false, true] {
+            let prefix = if literal_first {
+                format!("Include {}\n", known.display())
+            } else {
+                String::new()
+            };
+            std::fs::write(
+                &config,
+                format!(
+                    "{prefix}Include {unknown}\nHost sample\n  HostName later.invalid\n  Port 2200\n"
+                ),
+            )
+            .unwrap();
+            let got = ok(
+                &r,
+                "host.import_ssh_config",
+                json!({"names_only": true, "path": config}),
+            );
+            let expected = if literal_first {
+                json!({"hostname": "from-file.invalid"})
+            } else {
+                json!({})
+            };
+            assert_eq!(by_alias(&got, "sample")["written"], expected);
+        }
+    }
+}

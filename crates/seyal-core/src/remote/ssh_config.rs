@@ -220,7 +220,7 @@ impl Walk {
             file.bytes().chain([0]).chain(text.bytes()).chain([0]),
         );
         self.listing.files.push(file.clone());
-        for (n, raw) in text.lines().enumerate() {
+        'lines: for (n, raw) in text.lines().enumerate() {
             let Some((key, args)) = split_line(raw) else {
                 self.listing.problems.push(format!(
                     "{file}:{}: unterminated quote, line ignored",
@@ -270,28 +270,45 @@ impl Walk {
                         _ => {}
                     }
                     for arg in args {
+                        let global = matches!(scope, Scope::Global);
                         if depth + 1 > MAX_DEPTH {
                             self.listing.problems.push(format!(
                                 "{file}:{}: Include nested deeper than {MAX_DEPTH}, not followed",
                                 n + 1
                             ));
+                            if global {
+                                self.taken |= PREVIEW_FIELDS;
+                            }
                             continue;
                         }
-                        for inc in expand_include(&arg, home) {
+                        let (paths, complete) = expand_include(&arg, home);
+                        if global && !complete {
+                            self.taken |= PREVIEW_FIELDS;
+                        }
+                        for inc in paths {
                             if self.listing.files.len() >= MAX_FILES {
                                 self.listing.problems.push(format!(
                                     "more than {MAX_FILES} files, the rest not read"
                                 ));
-                                return;
+                                if global {
+                                    self.taken |= PREVIEW_FIELDS;
+                                }
+                                break 'lines;
                             }
-                            let inner = match scope {
-                                Scope::Global => Scope::Global,
-                                _ => Scope::Conditional,
+                            let inner = if global {
+                                Scope::Global
+                            } else {
+                                Scope::Conditional
                             };
                             // ssh skips an include it cannot read; so does the listing, visibly.
                             match read_capped(&inc) {
                                 Ok(t) => self.file(&inc, &t, home, depth + 1, inner),
-                                Err(e) => self.listing.problems.push(e.0),
+                                Err(e) => {
+                                    self.listing.problems.push(e.0);
+                                    if global {
+                                        self.taken |= PREVIEW_FIELDS;
+                                    }
+                                }
                             }
                         }
                     }
@@ -438,9 +455,12 @@ pub fn split_line(raw: &str) -> Option<(String, Vec<String>)> {
     Some((key, args))
 }
 
-/// The files one `Include` argument names: `~/` is the home directory, a relative path is under
-/// `<home>/.ssh`, and `*`/`?` in any component expand (sorted, like glob(3)).
-pub fn expand_include(arg: &str, home: &Path) -> Vec<PathBuf> {
+/// Files named by one `Include`, and whether all candidates could be checked. Relative paths are
+/// under `<home>/.ssh`, and this preview reader supports `~/`, `*` and `?` without invoking SSH.
+fn expand_include(arg: &str, home: &Path) -> (Vec<PathBuf>, bool) {
+    if arg.contains(['$', '%', '[', ']']) || arg.starts_with('~') && !arg.starts_with("~/") {
+        return (Vec::new(), false);
+    }
     let full = if let Some(r) = arg.strip_prefix("~/") {
         home.join(r)
     } else if arg.starts_with('/') {
@@ -448,33 +468,64 @@ pub fn expand_include(arg: &str, home: &Path) -> Vec<PathBuf> {
     } else {
         home.join(".ssh").join(arg)
     };
+    let missing = |e: &std::io::Error| {
+        matches!(
+            e.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+    };
+    let mut complete = true;
     let mut found = vec![PathBuf::from("/")];
     for comp in full.components().skip(1) {
         let part = comp.as_os_str().to_string_lossy();
         let mut next = Vec::new();
         for base in &found {
+            if next.len() == MAX_FILES {
+                complete = false;
+                break;
+            }
             if part.contains(['*', '?']) {
-                let Ok(rd) = std::fs::read_dir(base) else {
-                    continue;
+                let rd = match std::fs::read_dir(base) {
+                    Ok(rd) => rd,
+                    Err(e) => {
+                        complete &= missing(&e);
+                        continue;
+                    }
                 };
-                let mut names: Vec<String> = rd
-                    .flatten()
-                    .filter_map(|e| e.file_name().to_str().map(str::to_string))
-                    .filter(|n| (part.starts_with('.') || !n.starts_with('.')) && wild(&part, n))
-                    .collect();
-                names.sort();
+                let mut names = std::collections::BTreeSet::new();
+                for entry in rd {
+                    let Some(name) = entry.ok().and_then(|e| e.file_name().into_string().ok())
+                    else {
+                        complete = false;
+                        continue;
+                    };
+                    if (part.starts_with('.') || !name.starts_with('.')) && wild(&part, &name) {
+                        names.insert(name);
+                        if names.len() > MAX_FILES.saturating_sub(next.len()) {
+                            names.pop_last();
+                            complete = false;
+                        }
+                    }
+                }
                 next.extend(names.into_iter().map(|n| base.join(n)));
             } else {
                 next.push(base.join(&*part));
             }
-            if next.len() > MAX_FILES {
-                break;
-            }
         }
         found = next;
     }
-    found.retain(|p| p.is_file());
-    found
+    found.retain(|p| match std::fs::metadata(p) {
+        Ok(meta) if meta.is_file() => true,
+        Ok(_) => {
+            complete = false;
+            false
+        }
+        Err(e) => {
+            complete &= missing(&e);
+            false
+        }
+    });
+    (found, complete)
 }
 
 /// `*` and `?` matching, iterative with one backtrack point.
