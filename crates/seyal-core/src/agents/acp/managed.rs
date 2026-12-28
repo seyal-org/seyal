@@ -2,7 +2,7 @@
 //! always joined back to one `Agent` identity before an effect.
 
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     path::Path,
     sync::Arc,
     time::Instant,
@@ -13,12 +13,15 @@ use serde_json::{Value, json};
 
 use super::takeover_support::{safe_provider_session, takeover_receipt, validate_resolved_argv};
 use super::{Binding, CancelHandle, Driver, Error, Event, PermissionDecision, PermissionError};
+#[path = "managed_reply.rs"]
+mod managed_reply;
 use crate::{
     agent::{Agent, Lifetime, State, TurnRecord, next_submission_generation},
     agents::runs::Identity,
     runtime::{CallResult, Runtime, err, params},
     sync::LockExt,
 };
+use managed_reply::append_reply_chunk;
 
 const EVENT_LIMIT: usize = 128;
 const REPLY_LIMIT: usize = 64 * 1024;
@@ -76,6 +79,8 @@ pub(crate) struct Managed {
     pub(crate) status: Status,
     stop_reason: Option<String>,
     reply: String,
+    reply_message_id: Option<String>,
+    seen_reply_message_ids: HashSet<String>,
     events: VecDeque<Value>,
     updated_ms: u64,
 }
@@ -264,6 +269,8 @@ impl Runtime {
             status: Status::Idle,
             stop_reason: None,
             reply: String::new(),
+            reply_message_id: None,
+            seen_reply_message_ids: HashSet::new(),
             events: VecDeque::new(),
             updated_ms: crate::agents::now_ms(),
         };
@@ -416,6 +423,8 @@ impl Runtime {
             m.generation = generation;
             m.status = Status::Working;
             m.reply.clear();
+            m.reply_message_id = None;
+            m.seen_reply_message_ids.clear();
             m.stop_reason = None;
             m.updated_ms = crate::agents::now_ms();
             (
@@ -650,9 +659,17 @@ impl Runtime {
                 } else {
                     None
                 };
-                let label = bounded_event(
-                    json!({"type":kind,"payload":safe_value(&update,0),"source":"acp"}),
-                );
+                let mut safe_update = safe_value(&update, 0);
+                if kind == "agent_message_chunk" {
+                    let content = safe_update["content"].as_object_mut();
+                    if let Some(content) = content {
+                        // Chunks can split a secret across event boundaries. Keep the event
+                        // shape but expose text only through the assembled, scrubbed reply.
+                        content.insert("text".into(), json!(""));
+                    }
+                }
+                let label =
+                    bounded_event(json!({"type":kind,"payload":safe_update,"source":"acp"}));
                 let mut registry = self.acp.lock().unwrap_or_else(|p| p.into_inner());
                 let m = registry
                     .by_run
@@ -664,7 +681,19 @@ impl Runtime {
                     })
                     .ok_or(PermissionError::RunEnded)?;
                 if let Some(text) = safe {
-                    append_bounded(&mut m.reply, &text, REPLY_LIMIT);
+                    if append_reply_chunk(
+                        &mut m.reply,
+                        &mut m.reply_message_id,
+                        &mut m.seen_reply_message_ids,
+                        update["messageId"].as_str(),
+                        &text,
+                    )
+                    .is_err()
+                    {
+                        return Err(PermissionError::RunEnded);
+                    }
+                    let (redacted, _) = crate::agents::manifest::redact(&m.reply);
+                    m.reply = crate::agents::sanitize(&redacted, REPLY_LIMIT, true);
                 }
                 if m.events.len() == EVENT_LIMIT {
                     m.events.pop_front();
@@ -1289,6 +1318,8 @@ impl Runtime {
             status: Status::Idle,
             stop_reason: None,
             reply: String::new(),
+            reply_message_id: None,
+            seen_reply_message_ids: HashSet::new(),
             events: VecDeque::new(),
             updated_ms: crate::agents::now_ms(),
         };
@@ -1454,13 +1485,5 @@ fn bounded_event(event: Value) -> Value {
         json!({"type":event["type"],"truncated":true,"source":"acp"})
     } else {
         event
-    }
-}
-fn append_bounded(into: &mut String, text: &str, max: usize) {
-    for ch in text.chars() {
-        if into.len().saturating_add(ch.len_utf8()) > max {
-            break;
-        }
-        into.push(ch);
     }
 }

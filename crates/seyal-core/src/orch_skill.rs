@@ -338,12 +338,15 @@ impl Runtime {
             if self.pack_state("teamwork") != crate::packs::PackState::On {
                 return Err(err("denied", "worker discovery needs Teamwork enabled"));
             }
-            // A pane caller has no target-bearing task to authorize here; a synthetic `new`
-            // request fails the target gate and could accidentally imply real admission. Check
-            // only the scopes and action capability that managed task creation needs.
+            // A pane caller has no target-bearing task to authorize here. Use the same pure
+            // spawn policy as `agent.task`; this checks the real pane credential without
+            // creating a task or spending an approval.
             if !caller.allows_action("agent.task")
-                || !caller.has("task")
                 || !caller.has(crate::access::SPAWN_SCOPE)
+                || !matches!(
+                    self.spawn_gate(&caller, "agent.task", &json!({"new":{"kind":"generic"}})),
+                    Some(Ok(()))
+                )
             {
                 return Err(err(
                     "denied",
@@ -369,13 +372,20 @@ impl Runtime {
             .into_iter()
             .map(|(id, kind)| {
                 let installed =
-                    crate::agent_path::find_for_inventory(&kind.command[0], &setting).is_some();
+                    crate::agent_path::find_cached_for_inventory(&kind.command[0], &setting)
+                        .is_some();
                 let acp_declared = kind
                     .profile
                     .as_ref()
                     .is_some_and(|profile| profile.acp.is_some());
+                let acp_command = kind
+                    .profile
+                    .as_ref()
+                    .and_then(|profile| profile.acp.as_ref())
+                    .and_then(|profile| profile.command.first());
+                let acp_installed = launch_available(acp_command.map(String::as_str), &setting);
                 json!({"kind":id,"enabled":true,"installed":installed,
-                    "available":{"pty":installed,"acp":installed && acp_declared},
+                    "available":{"pty":installed,"acp":acp_declared && acp_installed},
                     "configured":{"pty":true,"acp":acp_declared},
                     "negotiated":{"pty":null,"acp":null},"qualified":false})
             })
@@ -438,6 +448,43 @@ impl Runtime {
             out["mcp"] = json!({"outcome": format!("{o:?}"), "command": cmd});
         }
         Ok(out)
+    }
+}
+
+fn launch_available(command: Option<&str>, path: &str) -> bool {
+    command.is_some_and(|command| {
+        crate::agent_path::find_cached_for_inventory(command, path).is_some()
+    })
+}
+
+#[cfg(test)]
+mod worker_availability_tests {
+    use super::*;
+
+    #[test]
+    fn pty_and_acp_availability_resolve_their_own_executables() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::test_support::unique_dir("worker-availability");
+        std::fs::create_dir_all(&dir).unwrap();
+        let write_exec = |name: &str| {
+            let path = dir.join(name);
+            std::fs::write(&path, "").unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        };
+        write_exec("pty-fixture");
+        assert!(launch_available(Some("pty-fixture"), dir.to_str().unwrap()));
+        assert!(!launch_available(
+            Some("acp-fixture"),
+            dir.to_str().unwrap()
+        ));
+        std::fs::remove_file(dir.join("pty-fixture")).unwrap();
+        write_exec("acp-fixture");
+        assert!(!launch_available(
+            Some("pty-fixture"),
+            dir.to_str().unwrap()
+        ));
+        assert!(launch_available(Some("acp-fixture"), dir.to_str().unwrap()));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

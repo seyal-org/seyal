@@ -251,6 +251,15 @@ pub(crate) fn find_for_inventory(cmd: &str, setting: &str) -> Option<PathBuf> {
     find_in(cmd, &search_with(setting, SHELL_CACHE.cached()))
 }
 
+/// Inventory-only resolution that never starts a login shell, even for an owner. Uses the
+/// configured path, process PATH, and an already cached login-shell path when available.
+pub(crate) fn find_cached_for_inventory(cmd: &str, setting: &str) -> Option<PathBuf> {
+    if cmd.contains('/') {
+        return find_in(cmd, &[]);
+    }
+    find_in(cmd, &search_with(setting, SHELL_CACHE.cached()))
+}
+
 /// Agent CLIs may print help or version information on either stream.
 pub(crate) fn probe(
     executable: &Path,
